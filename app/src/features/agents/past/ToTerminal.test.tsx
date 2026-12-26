@@ -90,6 +90,15 @@ async function ask(wire: ProjectWire, over: object = {}) {
   fireEvent.click(await item(wire, over));
   await screen.findByText("이 대화를 터미널로 옮길까요?");
 }
+test("a terminal plan unable to exclude folder settings needs its own consent", async () => {
+  const wire = await mountTab({ tool: "claude" });
+  await ask(wire, { folderSettings: "confirm" });
+  fireEvent.click(button(move));
+  expect(wire.requests("agents.to_terminal")).toHaveLength(0);
+  fireEvent.click(screen.getByRole("checkbox", { name: /폴더의 도구 설정/ }));
+  fireEvent.click(button(move));
+  await waitFor(() => expect(wire.requests("agents.to_terminal")).toHaveLength(1));
+});
 test("profile options are named even without a chosen level", async () => {
   const wire = await mountTab({ tool: "codex" });
   await ask(wire, { rights: ["--dangerously-bypass-approvals-and-sandbox"], currentPermission: "read-only" });

@@ -13,10 +13,9 @@ import { useAskFirst } from "../chat/useAskFirst";
 import { latestDraft, putLast } from "../detail/drafts";
 import { terminalTakesPrompt, useReceiver } from "../handover/ConfirmReceiver";
 import { rememberProfile } from "../lastProfile";
-import type { AgentTask } from "../model";
 import { AloneDialog } from "../past/AloneDialog";
 import { useEarlier } from "../past/CarryOn";
-import { placeOf, rememberStart } from "./choices";
+import { gone, placeOf, rememberStart } from "./choices";
 import { useHeldStart, useStartMode } from "./ModeField";
 import type { StartDraft } from "./startDraft";
 import { inProject, startTarget } from "./startPlace";
@@ -27,7 +26,6 @@ interface Form {
   ownsDraft(): boolean;
   clearSent(sent: StartDraft): void;
   source: ReturnType<typeof useStartForm>["source"];
-  onHeld?(id: string): void;
   update: ReturnType<typeof useStartForm>["update"];
   record: ReturnType<typeof useStartForm>["record"];
   /** Whether what was written in the form can be sent. */
@@ -40,8 +38,8 @@ interface Form {
  */
 export function useStart(
   draft: StartDraft,
-  onStarted: (task: AgentTask) => void,
-  { record, valid, onHeld, ownsDraft, source, update, clearSent }: Form,
+  onStarted: (id: string) => void,
+  { record, valid, ownsDraft, source, update, clearSent }: Form,
 ) {
   const session = useRpcSession();
   const earlier = useEarlier(draft);
@@ -56,7 +54,11 @@ export function useStart(
   const project = projects.data?.items.find((p) => p.id === draft.projectId);
   // Only a list that was read can say so.
   const removed = !!projects.data && !projects.isError && !project;
-  const profile = toolOf(profiles.data?.items ?? [], draft, projects.data?.items ?? []);
+  const blocked = draft.handover ? profiles.data?.handoverBlocked : undefined;
+  const tools = profiles.data?.items ?? [];
+  const options = blocked ? tools.filter((tool) => !blocked.includes(tool.id)) : tools;
+  const excluded = blocked ? tools.filter((tool) => blocked.includes(tool.id)) : [];
+  const profile = toolOf(options, draft, projects.data?.items ?? []);
   const expected = profile?.hooks === "none" ? `registered:${profile.id}` : profile?.hooks;
   const changedTool = !!draft.past && !!profile && !!earlier.chat && expected !== earlier.chat.tool;
   const target = `${kind}:${draft.projectId}`;
@@ -66,7 +68,14 @@ export function useStart(
   const way = useStartMode(profile, draft, terminalUnavailable);
   const projectId = !rules && !draft.sent && removed ? null : draft.projectId;
   const refreshing = session.restoring || profiles.isFetching;
-  const receiver = useReceiver({ ...draft, projectId }, profile, project, way, update, refreshing);
+  const warning = !!(
+    draft.handover &&
+    profile &&
+    way.mode === "cli" &&
+    profiles.data?.terminalFolderWarning?.includes(profile.id)
+  );
+  const receiver = useReceiver({ ...draft, projectId }, profile, project, way, update, refreshing, warning);
+  const [lookupFailed, setLookupFailed] = useState(false);
   const mounted = useRef(true);
   const current = useRef(target);
   current.current = target;
@@ -78,7 +87,7 @@ export function useStart(
   }, []);
   const inFlight = useRef(false);
   const [submitting, setSubmitting] = useState(false);
-  // A request that may have arrived is sent again also when its project was removed since.
+  // A lost reply can still be looked up after a project was removed.
   const again = removed && !!draft.sent;
   const placed = draft.past
     ? !!source.data && !source.error && source.data.profile === profile?.id
@@ -88,6 +97,7 @@ export function useStart(
   const ready =
     (!draft.handover ||
       (receiver.agreed &&
+        (!receiver.warning || receiver.confirmed) &&
         !refreshing &&
         !!draft.prompt.trim() &&
         !receiver.tooLong &&
@@ -109,17 +119,42 @@ export function useStart(
     if (draft.past && (draft.past.alone || source.data?.imported) && !alone) return setConfirm(draft.past.task);
     inFlight.current = true;
     setSubmitting(true);
-    // What is sent is what is stored, so the same draft sends the same request again. A link to a
-    // project the list no longer has is dropped, but not from a request that may have arrived.
+    setLookupFailed(false);
+    // Keep the old request ID and destination through reconciliation.
     const sent = {
       ...draft,
       profile: profile.id,
       projectId,
     };
     try {
-      if (sent.handover && (!(await receiver.check()) || !receiver.matches() || !ownsDraft())) return;
-      record({ profile: sent.profile, projectId: sent.projectId });
-      // A project removed since cannot be asked about: the daemon finds the task of the request first.
+      if (sent.sent) {
+        let existing: string | null;
+        try {
+          existing = await session.client.call("agents.started", { requestId: sent.requestId });
+        } catch {
+          setLookupFailed(true);
+          return;
+        }
+        if (!mounted.current || !ownsDraft()) return;
+        if (existing) {
+          clearSent(sent);
+          onStarted(existing);
+          return;
+        }
+        if (sent.handover && !receiver.matches()) return;
+        if (
+          sent.handover &&
+          (mode === "cli"
+            ? !terminalTakesPrompt(profile, sent.kind)
+            : way.support?.state !== "ready" || gone(way.choice, way.support))
+        ) {
+          record({ sent: undefined, sentSettings: undefined }, sent.requestId);
+          return;
+        }
+      }
+      const chosen = { profile: sent.profile, projectId: sent.projectId };
+      if (!sent.handover) record(chosen);
+      // Persist handover text only after the final mask, including after a trust question.
       if (rules && project) {
         const id = sent.projectId!;
         const worktree = sent.kind === "worktree";
@@ -141,12 +176,17 @@ export function useStart(
         profile: sent.profile,
         prompt: sent.prompt,
         mode,
+        ...(sent.handover && { handover: true }),
+        ...(warning && { confirmFolderSettings: true }),
         ...(settings && { settings }),
       };
       const task = await ask.run(
         "시작",
-        (answers) => {
-          if (sent.handover && (!receiver.matches() || !ownsDraft())) return Promise.resolve(undefined);
+        async (answers) => {
+          if (sent.handover) {
+            if (!ownsDraft() || !(await receiver.check()) || !receiver.matches() || !ownsDraft()) return;
+            record(chosen, sent.requestId);
+          }
           return sendAs(
             (patch) => record(patch, sent.requestId),
             mode,
@@ -167,7 +207,7 @@ export function useStart(
       // refresh the authoritative list without treating refresh failure as create failure.
       qc.setQueryData(["agents.get", { id: task.id }], task);
       for (const queryKey of agentTaskKeys(task.id)) void qc.invalidateQueries({ queryKey }).catch(() => {});
-      onStarted(task);
+      onStarted(task.id);
     } catch (error) {
       if (sent.past && error instanceof RpcError) {
         if (error.code === "agents.confirm_alone") {
@@ -175,13 +215,13 @@ export function useStart(
           record({ past: { ...sent.past, alone: true } }, sent.requestId);
           setConfirm(sent.past.task);
         }
-        if (onHeld && error.code === "agents.conversation_held") {
+        if (error.code === "agents.conversation_held") {
           const { task } = error.detail as { task: string };
           if (wasDeleted(task)) return;
           if (sent.prompt) putLast(task, sent.prompt, latestDraft(task));
           clearSent(sent);
           useToasts.getState().push({ tone: "info", title: "다른 창에서 먼저 이어서 하고 있어 그 작업을 열었습니다." });
-          onHeld(task);
+          onStarted(task);
         }
       }
       // The number already made a task with other content. It is kept, so a press without a change
@@ -219,6 +259,8 @@ export function useStart(
     dialogs,
     projects,
     profiles,
+    options,
+    excluded,
     project,
     profile,
     way,
@@ -227,7 +269,7 @@ export function useStart(
     sending: submitting || waiting.held || !!confirm,
     /** A question before the start is open. */
     asking: trust.pending || ask.asking || !!confirm,
-    notice: trust.notice,
+    notice: lookupFailed && draft.sent ? "시작한 작업을 확인하지 못했습니다. 다시 시도하세요." : trust.notice,
     /** The refusal says nothing about what the form holds now. */
     forget: create.reset,
     /** Drops a trust check. */

@@ -14,6 +14,45 @@ import type { useStartMode } from "../start/ModeField";
 import type { StartDraft } from "../start/startDraft";
 import { bytes, receiverKey, visibleText } from "./compose";
 
+export const BLOCKED_RECEIVER = "이 프로필은 다른 폴더나 대화에서 시작할 수 있어 인계할 수 없습니다.";
+
+export function BlockedReceivers({ profiles }: { profiles: ToolProfile[] }) {
+  return (
+    <p className={s.muted}>
+      {profiles.map((tool) => shown(tool.label)).join(", ")} · {BLOCKED_RECEIVER}
+    </p>
+  );
+}
+
+export function FolderConsent({
+  checked,
+  disabled,
+  choose,
+}: {
+  checked: boolean;
+  disabled: boolean;
+  choose(value: boolean): void;
+}) {
+  return (
+    <div>
+      <p>
+        이 도구의 터미널에서는 폴더 설정을 제외할 수 없습니다. 폴더에 지정한 프로그램이나 명령이 실행될 수 있습니다.
+      </p>
+      <label className={s.check}>
+        <input
+          type="checkbox"
+          checked={checked}
+          disabled={disabled}
+          onChange={(event) => {
+            if (!composing()) choose(event.target.checked);
+          }}
+        />
+        이 폴더의 도구 설정 사용을 허용합니다
+      </label>
+    </div>
+  );
+}
+
 export function maskFailure(error: unknown) {
   return error instanceof RpcError && error.code === "secrets_locked" ? QUOTE_REFUSED.locked : QUOTE_REFUSED.failed;
 }
@@ -63,6 +102,7 @@ export function useReceiver(
   way: ReturnType<typeof useStartMode>,
   update: (patch: Partial<StartDraft>) => void,
   refreshing: boolean,
+  warning: boolean,
 ) {
   const session = useRpcSession();
   const { client, qc } = session;
@@ -84,6 +124,7 @@ export function useReceiver(
       profile?.promptArg,
       profile?.hooks,
       profile?.label,
+      warning,
       line,
     ]);
   // New consent gets a new identity, even if the fields have returned to their old values.
@@ -96,16 +137,28 @@ export function useReceiver(
       approved.current = undefined;
     };
   }, [yes]);
+  const [allowed, allow] = useState<string>();
+  if (allowed && allowed !== key) allow(undefined);
+  const confirmed = !!key && key === allowed;
   const agreed = !!key && key === yes?.key;
   const matches = () => {
-    if (!agreed || approved.current !== yes || composing() || client.state !== "ready" || session.restoring)
+    if (
+      (warning && !confirmed) ||
+      !agreed ||
+      approved.current !== yes ||
+      composing() ||
+      client.state !== "ready" ||
+      session.restoring
+    )
       return false;
     // A cache write can precede the next render. Structural sharing preserves unchanged profiles.
     const list = qc.getQueryState<AgentProfiles>(["agents.profiles", {}]);
     if (
       list?.fetchStatus !== "idle" ||
       list.status !== "success" ||
-      list.data?.items.find((p) => p.id === draft.profile) !== profile
+      list.data?.items.find((p) => p.id === draft.profile) !== profile ||
+      list.data?.handoverBlocked?.includes(profile?.id ?? "") ||
+      (mode === "cli" && !!list.data?.terminalFolderWarning?.includes(profile?.id ?? "")) !== warning
     )
       return false;
     if (project && (draft.kind === "project" || draft.kind === "worktree")) {
@@ -124,10 +177,9 @@ export function useReceiver(
   const [checking, setChecking] = useState(false);
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
-  // A lost reply is retried verbatim. Even an unchanged new request needs today's secret store.
+  // Even an unchanged request needs the current secret store after a lookup miss.
   const check = async () => {
     if (!matches()) return false;
-    if (draft.sent) return true;
     setChecking(true);
     setMessage("");
     setFailed(false);
@@ -170,6 +222,9 @@ export function useReceiver(
       : "";
   return {
     agreed,
+    warning,
+    confirmed,
+    allow: (value: boolean) => allow(value ? key : undefined),
     matches,
     acceptPath,
     refreshing,
@@ -201,6 +256,7 @@ export function ConfirmReceiver({
     <div className={s.field}>
       <p className={s.said}>{summary}</p>
       {receiver.files && <p role="status">{receiver.files}</p>}
+      {receiver.warning && <FolderConsent checked={receiver.confirmed} disabled={blocked} choose={receiver.allow} />}
       <label className={s.check}>
         <input
           type="checkbox"

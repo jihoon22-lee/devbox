@@ -47,7 +47,7 @@ async function open(closed = true, folder: string | null | false = "/fixture/wor
       ...history,
       items: [...history.items, { position: 2, body: { kind: "answer", text: answer } }],
     });
-    wire.reply("agents.changes", { files: [] });
+    wire.reply("agents.handover_changes", []);
     wire.reply("runtime.runs", { items: [] });
   });
   await screen.findByLabelText("남은 문제");

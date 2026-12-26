@@ -56,8 +56,8 @@ const status: Record<ChangeStatus, string> = {
 async function filesOf(client: RpcClient, task: AgentTask) {
   const id = task.id;
   if (task.baseBranch) {
-    const changes = await client.call("agents.changes", { id });
-    return { files: changes?.files.map(({ path, status: kind }) => ({ path, change: status[kind] })) ?? null };
+    const changes = await client.call("agents.handover_changes", { id });
+    return { files: changes?.map(({ path, status: kind }) => ({ path, change: status[kind] })) ?? null };
   }
   const latest = new Map<string, string>();
   let omittedFiles = 0;

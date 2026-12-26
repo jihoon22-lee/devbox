@@ -10,7 +10,7 @@ import s from "./Agents.module.css";
 import { useBranchName } from "./BranchName";
 import { shown } from "./chat/unseen";
 import { useComposeKeys } from "./detail/useComposeKeys";
-import { ConfirmReceiver } from "./handover/ConfirmReceiver";
+import { BlockedReceivers, ConfirmReceiver } from "./handover/ConfirmReceiver";
 import { HANDOVER_TITLE } from "./handover/HandoverDialog";
 import { FixedPlace } from "./past/CarryOn";
 import { pastText, toolName } from "./past/carryText";
@@ -74,9 +74,8 @@ function NewTaskForm(props: Props & { opening: Opening; replacing: boolean }) {
     onCreated(id);
     onOpenChange(false);
   };
-  const start = useStart(draft, (task) => started(task.id), {
+  const start = useStart(draft, started, {
     ...form,
-    onHeld: started,
     valid: !badTitle && !branch.problem,
   });
   const { projects, profiles, project, profile, way, refusal, sending } = start;
@@ -84,7 +83,7 @@ function NewTaskForm(props: Props & { opening: Opening; replacing: boolean }) {
   const [writing, setWriting] = useState(false);
   const { chat: prior } = start.earlier;
   const previous = prior?.chosen.permission && permissionName(prior, prior.chosen.permission);
-  const options = profiles.data?.items ?? [];
+  const { options, excluded } = start;
   const prompts = useRpcQuery("projects.prompts", { id: project?.id ?? "" }, { enabled: rules && !!project });
   const keys = useComposeKeys(`${kind}:${draft.projectId}`, start.start);
   const enterSends = usePreferences((preferences) => preferences.enterSends);
@@ -243,6 +242,7 @@ function NewTaskForm(props: Props & { opening: Opening; replacing: boolean }) {
                   />
                 )}
               </div>
+              {!!excluded.length && <BlockedReceivers profiles={excluded} />}
               {profile && (
                 <ModeField
                   state={way}

@@ -15,6 +15,7 @@ import { shown } from "../chat/unseen";
 import { useAskFirst } from "../chat/useAskFirst";
 import { useConversation } from "../chat/useFeed";
 import { useAgentResult } from "../detail/data";
+import { FolderConsent } from "../handover/ConfirmReceiver";
 import { HANDOVER_TITLE, HandoverDialog } from "../handover/HandoverDialog";
 import type { AgentTask } from "../model";
 import { useAgentsUi } from "../ui";
@@ -62,6 +63,7 @@ export function ToTerminal({
   const { key: paneKey } = usePane();
   const chat = useConversation(feed);
   const [plan, setPlan] = useState<TerminalPlan>();
+  const [consent, setConsent] = useState(false);
   const [planError, setPlanError] = useState("");
   const [changed, setChanged] = useState(false);
   const [menu, setMenu] = useState(false);
@@ -80,6 +82,7 @@ export function ToTerminal({
   const ask = useAskFirst();
   const load = async () => {
     const mine = ++sequence.current;
+    setConsent(false);
     setPlan(undefined);
     setPlanError("");
     try {
@@ -113,10 +116,12 @@ export function ToTerminal({
       : state !== "ready"
         ? "연결된 뒤에 옮길 수 있습니다."
         : undefined);
+  const needsConsent = plan?.folderSettings === "confirm";
+  const waiting = needsConsent && !consent;
   const { count, images } = counts(chat);
   const tool = toolName(chat.tool);
   const submit = async () => {
-    if (reason || sending.current || composing() || !plan) return;
+    if (waiting || reason || sending.current || composing() || !plan) return;
     const stayed = startedHere();
     sending.current = true;
     setBusy(true);
@@ -243,7 +248,11 @@ export function ToTerminal({
               <Button aria-disabled={busy || undefined} onClick={close}>
                 취소
               </Button>
-              <Button variant="primary" aria-disabled={busy || !!reason || undefined} onClick={() => void submit()}>
+              <Button
+                variant="primary"
+                aria-disabled={busy || !!reason || waiting || undefined}
+                onClick={() => void submit()}
+              >
                 {busy ? "옮기는 중…" : failure ? "다시 시도" : "터미널로 옮기기"}
               </Button>
             </>
@@ -257,6 +266,9 @@ export function ToTerminal({
           {plan && (
             <>
               <p>{terminalRights(chat, plan)}</p>
+              {plan.folderSettings === "exclude" && <p>터미널에서도 이 폴더의 도구 설정을 불러오지 않습니다.</p>}
+              {plan.folderSettings === "allow" && <p>터미널에서도 이 폴더의 도구 설정을 사용할 수 있습니다.</p>}
+              {needsConsent && <FolderConsent checked={consent} disabled={busy} choose={setConsent} />}
               {plan.rights.map((name) => (
                 <p key={name}>
                   프로필의 명령에 든 <code>{shown(name)}</code>도 터미널에서 적용됩니다.

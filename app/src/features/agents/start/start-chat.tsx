@@ -32,10 +32,11 @@ export async function openStart(support: ChatSupport | null, filled?: AgentDraft
     qc = useQueryClient();
     return null;
   }
+  const created = vi.fn();
   const view = render(
     <RpcProvider client={wire.client}>
       <Cache />
-      <NewTaskDialog open onOpenChange={vi.fn()} onCreated={vi.fn()} />
+      <NewTaskDialog open onOpenChange={vi.fn()} onCreated={created} />
     </RpcProvider>,
   );
   await waitFor(() => expect(wire.requests("agents.profiles")).toHaveLength(1));
@@ -44,7 +45,7 @@ export async function openStart(support: ChatSupport | null, filled?: AgentDraft
     wire.reply("agents.profiles", { items: tools });
   });
   await waitFor(() => expect(wire.requests("agents.capabilities").length).toBeGreaterThan(0));
-  return { wire, view, qc };
+  return { wire, view, qc, created };
 }
 
 export const radio = (name: "대화" | "터미널") => screen.getByRole("radio", { name });

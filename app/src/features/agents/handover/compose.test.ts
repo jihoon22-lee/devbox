@@ -34,8 +34,8 @@ test("nothing_else_is_put_in", async () => {
             { defId: "검사", state: "exited", exit: { code: 0 }, startedMs: 10 },
           ],
         };
-      case "agents.changes":
-        return { files: [{ path: "foo\u202e", status: "modified", diff: "파일 내용" }] };
+      case "agents.handover_changes":
+        return [{ path: "foo\u202e", status: "modified", diff: "파일 내용" }];
       default:
         throw Error();
     }

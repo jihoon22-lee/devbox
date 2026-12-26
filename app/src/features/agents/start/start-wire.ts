@@ -6,6 +6,7 @@ type Answer = (params: Record<string, unknown>) => { result: unknown } | { error
 /** A wire that answers the reads the start dialog makes on its own. */
 export class StartWire extends ProjectWire {
   answers: Record<string, Answer> = {
+    "agents.started": () => ({ result: null }),
     "projects.prompts": () => ({ result: { items: [] } }),
     "projects.trust_preview": (params) => ({ result: trustPreview(String(params.id), { requiresApproval: false }) }),
     "system.info": () => ({ result: { homeDir: "/home/me" } }),

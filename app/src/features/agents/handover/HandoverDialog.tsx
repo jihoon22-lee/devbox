@@ -7,7 +7,7 @@ import s from "../Agents.module.css";
 import { INPUT_BYTES } from "../limits";
 import type { AgentTask } from "../model";
 import { useAgentsUi } from "../ui";
-import { maskFailure, program } from "./ConfirmReceiver";
+import { BLOCKED_RECEIVER, maskFailure, program } from "./ConfirmReceiver";
 import { collect, type HandoverFacts } from "./collect";
 import { ANSWER_BYTES, bytes, handoverText, limited, visibleText } from "./compose";
 import { maskHandover } from "./maskHandover";
@@ -55,7 +55,8 @@ export function HandoverDialog({ task, onClose }: { task: AgentTask; onClose: ()
   };
   const tools = profiles.data?.items;
   const [picked, pick] = useState<string>();
-  const profile = tools?.find((tool) => tool.id === picked);
+  const blocked = profiles.data?.handoverBlocked ?? [];
+  const profile = tools?.find((tool) => tool.id === picked && !blocked.includes(tool.id));
   const disabled = !facts || past.isPending || past.isFetching || reading || waiting || !profile || profiles.isError;
   const goalText = goal ?? facts?.goal ?? "";
   const leftText = left ?? facts?.left ?? "";
@@ -192,8 +193,15 @@ export function HandoverDialog({ task, onClose }: { task: AgentTask; onClose: ()
             <p>다음을 누르면 고른 도구를 실행해 지원하는 기능을 확인합니다.</p>
             {tools.map((tool) => (
               <label key={tool.id} className={s.check}>
-                <input type="radio" name="receiver" checked={profile === tool} onChange={() => pick(tool.id)} />
+                <input
+                  type="radio"
+                  name="receiver"
+                  disabled={blocked.includes(tool.id)}
+                  checked={profile === tool}
+                  onChange={() => pick(tool.id)}
+                />
                 {visibleText(tool.label)} ({visibleText(tool.id)}) · {program(tool, "chat")}
+                {blocked.includes(tool.id) && ` · ${BLOCKED_RECEIVER}`}
               </label>
             ))}
           </fieldset>

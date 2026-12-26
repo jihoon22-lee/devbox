@@ -259,6 +259,93 @@ test("cancel_leaves_nothing", async () => {
   expect(wire.starts()).toHaveLength(0);
 });
 
+test("handover excludes profiles that change the folder or resume a session", async () => {
+  const { qc, wire } = await open();
+  act(() => {
+    qc.setQueryData(["agents.profiles", {}], { items: profiles, handoverBlocked: ["claude"] });
+  });
+  await screen.findByText(/다른 폴더나 대화/);
+  act(() => screen.getByRole("combobox", { name: "도구" }).focus());
+  await userEvent.keyboard("{Enter}");
+  await screen.findByRole("listbox");
+  expect(screen.queryByRole("option", { name: "Claude Code" })).toBeNull();
+  await userEvent.keyboard("{Escape}");
+  expect(wire.requests("agents.capabilities")).toHaveLength(1);
+});
+test("terminal handover separately confirms loading folder settings", async () => {
+  const { qc, wire } = await open();
+  act(() => {
+    qc.setQueryData(["agents.profiles", {}], { items: profiles, terminalFolderWarning: ["codex"] });
+  });
+  fireEvent.click(radio("터미널"));
+  await screen.findByRole("checkbox", { name: /폴더의 도구 설정/ });
+  fireEvent.click(yes());
+  fireEvent.click(send());
+  expect(send()).toHaveAttribute("aria-disabled", "true");
+  const allow = screen.getByRole("checkbox", { name: /폴더의 도구 설정/ });
+  fireEvent.click(allow);
+  fireEvent.click(send());
+  await waitFor(() => expect(wire.starts()).toHaveLength(1));
+  expect(wire.starts()[0]).toMatchObject({ handover: true, mode: "cli", confirmFolderSettings: true });
+});
+test.each(["found", "missing", "changed", "locked", "lookup failed"])(
+  "an uncertain handover is reconciled first: %s",
+  async (result) => {
+    useStartDraft
+      .getState()
+      .save({ ...filled, requestId: "unsure", baseBranch: "", branch: null, title: "", projectId: null, sent: "chat" });
+    const { wire, created } = await openStart(support);
+    wire.answers["agents.started"] = () =>
+      result === "lookup failed" ? { error: { code: "internal" } } : { result: result === "found" ? "existing" : null };
+    wire.answers["secrets.mask"] = ({ text }) =>
+      result === "locked"
+        ? { error: { code: "secrets_locked" } }
+        : { result: { text: result === "changed" ? "가린 글" : text, count: Number(result === "changed") } };
+    await waitFor(() => expect(radio("대화")).toBeChecked());
+    fireEvent.click(yes());
+    fireEvent.click(send());
+    await waitFor(() => expect(wire.requests("agents.started")).toHaveLength(1));
+    expect(wire.request("agents.started").params).toEqual({ requestId: "unsure" });
+    if (result === "found") expect(created).toHaveBeenCalledWith("existing");
+    if (result === "missing") expect(wire.starts()[0]).toMatchObject({ requestId: "unsure", handover: true });
+    if (result === "changed") {
+      await waitFor(() => expect(input()).toHaveValue("가린 글"));
+      expect(yes()).not.toBeChecked();
+    }
+    if (result === "locked") await screen.findByText(/비밀 저장소가 잠겨 있어/);
+    expect(wire.starts()).toHaveLength(Number(result === "missing"));
+    expect(wire.requests("secrets.mask")).toHaveLength(result === "found" || result === "lookup failed" ? 0 : 1);
+  },
+);
+
+test.each(["cli", "chat"] as const)("a lookup miss rechecks current receiver support for %s", async (sent) => {
+  useStartDraft
+    .getState()
+    .save({ ...filled, requestId: "lost", baseBranch: "", branch: null, title: "", projectId: null, sent });
+  const { wire } = await openStart({ state: "unsupported" }, undefined, true, [{ ...profiles[1]!, hooks: "none" }]);
+  wire.answers["secrets.mask"] = ({ text }) => ({ result: { text, count: 0 } });
+  await waitFor(() => expect(yes()).not.toHaveAttribute("aria-disabled", "true"));
+  fireEvent.click(yes());
+  fireEvent.click(send());
+  await waitFor(() => expect(wire.requests("agents.started")).toHaveLength(1));
+  await waitFor(() => expect(useStartDraft.getState().draft?.sent).toBeUndefined());
+  expect(wire.starts()).toHaveLength(0);
+  expect(input()).toHaveValue(filled.prompt);
+});
+
+test("a handover checks masking again after a trust question", async () => {
+  const { wire } = await openStart(support, { ...filled, kind: "project", projectId: "a" });
+  wire.answers["secrets.mask"] = ({ text }) => ({ result: { text, count: 0 } });
+  delete wire.answers["projects.trust_preview"];
+  await waitFor(() => expect(radio("대화")).toBeChecked());
+  fireEvent.click(yes());
+  fireEvent.click(send());
+  await waitFor(() => expect(wire.requests("projects.trust_preview")).toHaveLength(1));
+  wire.answers["secrets.mask"] = () => ({ result: { text: "새로 가린 글", count: 1 } });
+  await act(async () => wire.reply("projects.trust_preview", trustPreview("a", { requiresApproval: false })));
+  await waitFor(() => expect(input()).toHaveValue("새로 가린 글"));
+  expect(wire.starts()).toEqual([]);
+});
 test("a_lost_answer_does_not_start_twice", async () => {
   const { wire } = await open();
   fireEvent.click(yes());
@@ -275,7 +362,8 @@ test("a_lost_answer_does_not_start_twice", async () => {
   fireEvent.keyDown(input(), { key: "Enter", ctrlKey: true });
   await waitFor(() => expect(wire.starts()).toHaveLength(2));
   expect(wire.starts()[1]).toEqual(wire.starts()[0]);
-  expect(wire.requests("secrets.mask")).toHaveLength(1);
+  expect(wire.requests("agents.started")).toHaveLength(1);
+  expect(wire.requests("secrets.mask")).toHaveLength(2);
   expect(wire.starts()[1]).toMatchObject({
     requestId: expect.any(String),
     prompt: filled.prompt,
