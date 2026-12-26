@@ -134,7 +134,7 @@ impl AgentsService {
         out: Out,
     ) -> rusqlite::Result<Went> {
         let mut went = Went::default();
-        let stops = crate::chat::requests::due(tx, chat, task)?;
+        let stops = link.stops(tx, chat, task)?;
         if !stops.is_empty() {
             for command in stops {
                 self.give_stop(id, link, command);

@@ -1,4 +1,6 @@
 //! Stops on an open connection, including turns and requests arriving after Halt.
+mod backstop;
+
 use super::{
     Actor, ActorMessage, Ask,
     idle_tests::{Host, hosted},

@@ -8,7 +8,7 @@ use crate::{
     store,
 };
 use devbox_protocol::Internal;
-use rusqlite::{Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Halted {
@@ -17,10 +17,23 @@ pub(crate) enum Halted {
 }
 
 pub(crate) fn pending(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<bool> {
+    Ok(marked_at(tx, id)?.is_some())
+}
+
+pub(crate) fn marked_at(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<Option<i64>> {
     tx.prepare_cached(
-        "SELECT 1 FROM agents_children WHERE task=?1 AND state='bound' AND halt_ms IS NOT NULL",
+        "SELECT halt_ms FROM agents_children WHERE task=?1 AND state='bound' AND halt_ms IS NOT NULL",
     )?
-    .exists([id])
+    .query_row([id], |row| row.get(0)).optional()
+}
+
+/// A newly interrupted turn has its own grace period. Replay keeps the stored time.
+pub(crate) fn delivered(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<()> {
+    tx.execute(
+        "UPDATE agents_children SET halt_ms=?2 WHERE task=?1 AND state='bound' AND halt_ms IS NOT NULL",
+        params![id, now_ms()],
+    )?;
+    Ok(())
 }
 
 pub(crate) fn clear(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<()> {

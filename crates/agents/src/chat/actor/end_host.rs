@@ -92,7 +92,7 @@ impl Actor {
                         Some(at) => sleep_until(at).await,
                         None => std::future::pending().await,
                     }
-                } => self.due().await,
+                } => self.link_due().await,
                 entry = link.client.next() => match entry {
                     Some(entry) => self.records(Some(entry)).await,
                     None => break,

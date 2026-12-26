@@ -3,6 +3,7 @@
 //! after a crash the numbers tell what happened.
 
 mod attach;
+mod backstop;
 mod end_host;
 mod folder;
 mod hold;
@@ -522,7 +523,7 @@ impl Actor {
     }
 
     /// What a timer is due for.
-    async fn due(&mut self) {
+    async fn link_due(&mut self) {
         let Some(link) = &mut self.link else {
             return;
         };

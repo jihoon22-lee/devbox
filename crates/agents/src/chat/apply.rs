@@ -118,6 +118,8 @@ pub enum Change {
     Failed { at_ms: i64, failure: ChatFailure },
     /// A `Set` of this setting certainly did not reach the tool.
     NotSet { at_ms: i64, key: SettingKey },
+    /// A refusal can still be owed even though the host never got it.
+    UnwrittenAnswer { at_ms: i64, request: String },
     /// Recovery confirmed that the host never got this interrupt.
     UnwrittenInterrupt { at_ms: i64, turn: String },
     /// The process has ended. `asked`: we told it to.
@@ -328,6 +330,9 @@ impl<'a, 't> Applying<'a, 't> {
                     }
                 }
                 Change::Over { at_ms, asked } => self.over(at_ms, asked)?,
+                Change::UnwrittenAnswer { at_ms, request } => {
+                    self.answer_failed(at_ms, &request, true)?;
+                }
                 Change::UnwrittenInterrupt { at_ms, turn } => {
                     self.interrupt_failed(at_ms, turn, true)?;
                 }
@@ -443,6 +448,17 @@ impl<'a, 't> Applying<'a, 't> {
             return Ok(());
         }
         let turn = self.open_turn();
+        if asked
+            && self.task.delegated_by.is_some()
+            && crate::delegation::stop::pending(self.tx, &self.chat.id)?
+            && let Some(id) = turn.clone()
+        {
+            // No answer is confirmed by ending the process.
+            for row in chats::open_requests(self.tx, &self.chat.id)? {
+                item::close(self.tx, self.chat, row, ItemStatus::Stopped, false)?;
+            }
+            self.turn_ended(at_ms, id, TurnEnd::Interrupted)?;
+        }
         let left = process_over(self.tx, self.chat, at_ms)?;
         self.broke_off |= !asked;
         self.over_ms = at_ms;

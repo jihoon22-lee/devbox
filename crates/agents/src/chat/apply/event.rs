@@ -84,7 +84,7 @@ impl Applying<'_, '_> {
             Event::RequestClosed { request } => {
                 self.close(&request, ItemStatus::Stopped, true)?;
             }
-            Event::AnswerFailed { request } => self.answer_failed(at_ms, &request)?,
+            Event::AnswerFailed { request } => self.answer_failed(at_ms, &request, false)?,
             Event::InterruptFailed { turn } => self.interrupt_failed(at_ms, turn, false)?,
             Event::CardStopFailed { turn, request } => {
                 self.stop_answer_failed(at_ms, turn, &request)?
@@ -260,7 +260,12 @@ impl Applying<'_, '_> {
         Ok(())
     }
 
-    fn turn_ended(&mut self, at_ms: i64, id: String, end: TurnEnd) -> rusqlite::Result<()> {
+    pub(super) fn turn_ended(
+        &mut self,
+        at_ms: i64,
+        id: String,
+        end: TurnEnd,
+    ) -> rusqlite::Result<()> {
         let Some(open) = self.chat.record.turn.take_if(|open| open.id == id) else {
             return Ok(());
         };
@@ -346,7 +351,12 @@ impl Applying<'_, '_> {
     }
 
     /// The answer did not arrive: the request is open again and told again.
-    fn answer_failed(&mut self, at_ms: i64, key: &str) -> rusqlite::Result<()> {
+    pub(super) fn answer_failed(
+        &mut self,
+        at_ms: i64,
+        key: &str,
+        unwritten: bool,
+    ) -> rusqlite::Result<()> {
         let Some(mut row) = chats::item(self.tx, &self.chat.id, key)?.filter(|row| row.open) else {
             return Ok(());
         };
@@ -361,6 +371,11 @@ impl Applying<'_, '_> {
             && request.refused_by(answer)
             && crate::delegation::stop::pending(self.tx, &self.chat.id)?
         {
+            // A crash before the refusal went out leaves a live question. Keep it
+            // non-actionable until the tool closes it or its stop deadline expires.
+            if unwritten {
+                return Ok(());
+            }
             return item::close(self.tx, self.chat, row, ItemStatus::Stopped, false);
         }
         // Only the stop that went with this answer is taken back.
@@ -370,6 +385,28 @@ impl Applying<'_, '_> {
         chats::put_item(self.tx, self.chat, key, true, &row.stored)?;
         self.asked.push((key.to_owned(), at_ms));
         Ok(())
+    }
+
+    /// A card's stop and a separate interrupt can be in flight together.
+    pub(super) fn stop_answer_failed(
+        &mut self,
+        at_ms: i64,
+        turn: String,
+        request: &str,
+    ) -> rusqlite::Result<()> {
+        if self.open_turn().as_ref() != Some(&turn) {
+            return Ok(());
+        }
+        let record = &mut self.chat.record;
+        record.stop_answers.retain(|id| id != request);
+        record.settle_stop();
+        self.notice(
+            at_ms,
+            Some(turn),
+            NoticeLevel::Warning,
+            NoticeCode::InterruptFailed,
+            "",
+        )
     }
 
     /// One that crossed the end of its turn says nothing.
@@ -389,8 +426,10 @@ impl Applying<'_, '_> {
             record.interrupt_delivery = Some(InterruptDelivery::Retried);
             return Ok(());
         }
-        record.interrupt_delivery = Some(InterruptDelivery::Failed);
-        record.settle_stop();
+        if sent {
+            record.interrupt_delivery = Some(InterruptDelivery::Failed);
+            record.settle_stop();
+        }
         let code = NoticeCode::InterruptFailed;
         self.notice(at_ms, Some(turn), NoticeLevel::Warning, code, "")
     }

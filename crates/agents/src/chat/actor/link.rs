@@ -63,6 +63,8 @@ pub(super) struct Link {
     pub(super) save_at: Option<Instant>,
     pub(super) wake_at: Option<Instant>,
     pub(super) open_until: Option<Instant>,
+    /// The durable marker and its corresponding deadline on this connection.
+    pub(super) halt: Option<(i64, Instant)>,
     /// The tool could not open.
     pub(super) open_failed: bool,
     /// We told the tool to end.
@@ -99,10 +101,16 @@ impl Link {
 
     pub(super) fn deadline(&self) -> Option<Instant> {
         let publish = (!self.unsent.is_empty()).then(|| self.published + PUBLISH);
-        [self.save_at, self.wake_at, self.open_until, publish]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            self.save_at,
+            self.wake_at,
+            self.open_until,
+            publish,
+            self.halt_at(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
     /// A connection that has taken nothing yet; `chat` is as stored.
     pub(super) fn new(
@@ -130,6 +138,7 @@ impl Link {
             save_at: None,
             wake_at: None,
             open_until: None,
+            halt: None,
             open_failed: false,
             ending: false,
             rests: false,
@@ -188,6 +197,7 @@ impl AgentsService {
         // Other adapters ask for an idle interval. Codex waits on a held thread
         // regardless of unrelated input. The actor clears wake_at before Wake.
         link.wake_at = wake_deadline(link.wake_at.filter(|_| link.named == "codex"), wake);
+        let recovering = unwritten && link.replay.is_some();
         for mut event in step.events {
             if let Event::Append { key, text } = event {
                 add_unsent(link, key, text);
@@ -222,8 +232,11 @@ impl AgentsService {
             link.changes.push(match event {
                 // The adapter says the same for one the tool turned down.
                 Event::SettingRefused { key, .. } if unwritten => Change::NotSet { at_ms, key },
-                Event::InterruptFailed { turn } if unwritten && link.replay.is_some() => {
+                Event::InterruptFailed { turn } if recovering => {
                     Change::UnwrittenInterrupt { at_ms, turn }
+                }
+                Event::AnswerFailed { request } if recovering => {
+                    Change::UnwrittenAnswer { at_ms, request }
                 }
                 event => Change::Event { at_ms, event },
             });

@@ -365,3 +365,82 @@ async fn children_and_result_are_for_the_app() {
     assert!(result["text"].is_null());
     call(&family.app, calls[2].0, calls[2].1.clone()).await;
 }
+
+#[tokio::test]
+async fn the_stop_deadline_survives_a_crash_before_a_turnless_refusal() {
+    let mut chat = Chat::new();
+    let script = chat.folder.join("worker.json");
+    let body = json!({"kind":"request","id":"r","ask":{"type":"permission","action":"command","subject":"build"},
+        "answers":["allowOnce","refuse"],"complete":true,"state":{"type":"open"}});
+    let question = event(
+        "item",
+        json!({"key":"r","turn":null,"open":true,"body":body}),
+    );
+    let finished = event("finished", json!({"instruction":"$id"}));
+    let worker = json!([{"on":"instruct","do":[finished,question]}, {"on":"answer","do":[]}]);
+    fs::write(&script, worker.to_string()).expect("worker");
+    chat.daemon
+        .write_config(&(profile("synth", &chat.script) + &profile("worker", &script)));
+    chat.daemon.launch();
+    let app = chat.daemon.client().await;
+    let parent = chat.start(&app, "parent").await;
+    state(&app, &parent, "idle").await;
+    let target = json!({"kind":"directory","path":chat.folder,"projectId":null});
+    let child = start(&app, request(target, "worker", "child")).await;
+    state(&app, &child, "waiting").await;
+    drop(app);
+    drop(chat.delegated(&parent, &[&child]).await);
+    chat.terminate(PATIENCE).await;
+    chat.daemon
+        .extra_env
+        .push(("DEVBOX_TEST_FAULT".into(), "stop.stored".into()));
+    chat.daemon.launch();
+    let app = chat.daemon.client().await;
+    let _ = app.raw_call("agents.interrupt", stop(&child), None).await;
+    drop(app);
+    chat.dies().await;
+    assert!(
+        received(&script)
+            .iter()
+            .all(|line| line["command"]["type"] != "answer")
+    );
+    // The daemon was away longer than the grace period.
+    assert_eq!(
+        chat.query("SELECT task FROM agents_children WHERE halt_ms IS NOT NULL")
+            .await,
+        std::slice::from_ref(&child)
+    );
+    chat.execute("UPDATE agents_children SET halt_ms=halt_ms-31000")
+        .await;
+    chat.relaunch();
+    let app = chat.daemon.client().await;
+    conversation_when(&app, &child, |c| c["process"] == "off").await;
+    state(&app, &child, "idle").await;
+    assert!(received(&script).iter().any(|line| line["close"] == true));
+    assert!(
+        received(&script)
+            .iter()
+            .all(|line| line["command"]["type"] != "answer"
+                || line["command"]["answer"]["choice"] == "refuse")
+    );
+    assert!(
+        items(&app, &child)
+            .await
+            .iter()
+            .any(|row| row["body"]["state"]["type"] == "gone")
+    );
+    assert!(
+        chat.query("SELECT task FROM agents_children WHERE halt_ms IS NOT NULL")
+            .await
+            .is_empty()
+    );
+    fs::write(&script, "[]").expect("ordinary next instruction");
+    submit(&app, &child, "new", "send").await;
+    until("new tool received the instruction", || {
+        instructs(&received(&script)) == 2
+    })
+    .await;
+    let after = conversation(&app, &child).await;
+    assert_eq!(after["generation"], 2);
+    assert_eq!(after["process"], "on");
+}
