@@ -186,7 +186,8 @@ fn assert_started(family: Family, server: &Value, tool: u64) {
     assert_eq!(server["stdin"], stdin, "{family:?}");
     // The one that started it is also the one that writes to it.
     assert_eq!(server["feeder"], json!([parent]), "{family:?}");
-    if family == Family::OpenCode {
+    // With --process-per-session, Antigravity's worker starts the server over a pipe.
+    if matches!(family, Family::OpenCode | Family::Antigravity) {
         assert_ne!(parent, tool);
         assert_eq!(server["grandparent"], tool);
         assert_eq!(server["exe"], server["grandExe"]);

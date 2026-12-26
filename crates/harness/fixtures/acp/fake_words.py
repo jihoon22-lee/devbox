@@ -193,7 +193,7 @@ class OpenCodeWords(Words, OpenCodeTalk):
 
 
 class AntigravityWords(Words, AntigravityTalk):
-    SERVER = "pipe"
+    SERVER = "worker"
     SHELL = {"terminal": True}
     QUESTION = ("색", ["빨강", "파랑"])
 

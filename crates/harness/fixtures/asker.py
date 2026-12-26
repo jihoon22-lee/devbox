@@ -8,7 +8,8 @@
 The server is started the way the real tool starts it, which the check of the caller is proven against: who is its
 parent and what is its standard input (the "Way in" table of PR11's tool facts).
 
-    "pipe"    the tool itself, over pipes (Codex, Antigravity)
+    "pipe"    the tool itself, over pipes (Codex)
+    "worker"  a child of the tool that runs the same program, over pipes (agy --process-per-session)
     "socket"  the tool itself, over a socket pair (Claude Code, Pi, the synthetic one)
     "child"   a child of the tool that runs the same program, over a socket pair (OpenCode)
 
@@ -55,7 +56,10 @@ class Server:
     def __init__(self, shape, command, arguments, env, cwd, codex, observe=None):
         self.observe = observe
         argv = [command, *arguments]
-        if shape == "child":
+        if shape == "worker":
+            argv = [sys.executable, os.path.realpath(__file__), "worker", *argv]
+            shape = "pipe"
+        elif shape == "child":
             argv = [sys.executable, os.path.realpath(__file__), "serve", *argv]
         self.process, self.input, output, self.end = start(shape, argv, env, cwd)
         self.lock = threading.Lock()
@@ -381,9 +385,9 @@ def from_extension(path):
     return {}
 
 
-def serve(argv):
-    """The child of "child": it starts the server over a socket pair and carries the lines both ways."""
-    process, to, back, end = start("socket", argv)
+def serve(shape, argv):
+    """The intermediate process starts the server and carries the lines both ways."""
+    process, to, back, end = start(shape, argv)
 
     def carry(source, target):
         for line in source:
@@ -400,7 +404,9 @@ def serve(argv):
 
 if __name__ == "__main__":
     if sys.argv[1] == "serve":
-        serve(sys.argv[2:])
+        serve("socket", sys.argv[2:])
+    elif sys.argv[1] == "worker":
+        serve("pipe", sys.argv[2:])
     else:
         # "shell": `sh` stays as the parent of the command, as another program does in OpenCode.
         sys.exit(subprocess.run(["sh", "-c", 'bash -c "$1"; exit $?', "sh", sys.argv[2]]).returncode)
