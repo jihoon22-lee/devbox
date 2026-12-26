@@ -24,8 +24,13 @@ class Rest(unittest.TestCase):
         (self.root / 'codex/work').mkdir(parents=True)
         with closing(sqlite3.connect(self.box.db)) as db:
             db.execute('CREATE TABLE agents_chats(id TEXT, body TEXT)')
-            db.execute('INSERT INTO agents_chats VALUES(?,?)', ('task-2', '{"idleStopped":true}'))
+            db.execute('INSERT INTO agents_chats VALUES(?,?)', ('task-2', '{"idleStopped":true,"toolProcess":[20,200]}'))
             db.commit()
+        self.proc = self.root / 'proc'
+        self.process(10, 1, 10, 100)
+        self.process(20, 10, 20, 200)
+        self.process(30, 20, 20, 300)
+        self.process(40, 10, 10, 400)
         self.fixture = fake = fixtures.ScriptedRun()
         fake.tasks, fake.stored, fake.settings, fake.turn = {}, {}, {}, None
         fake.history = {'codex': []}
@@ -38,10 +43,16 @@ class Rest(unittest.TestCase):
         self.ledger = self.root / 'ledger'
         self.report = self.root / 'report'
 
+    def process(self, pid, parent, group, started):
+        folder = self.proc / str(pid)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / 'stat').write_text(f'{pid} (odd ) name) S {parent} {group} ' + '0 ' * 16 + str(started))
+        (folder / 'cgroup').write_text('0::/user.slice/active')
+
     def scopes(self, task):
         if self.fixture.tasks[task]['state'] == 'closed':
             return []
-        if task == 'task-2' and self.waiting > 1 and not self.sent and self.problem != 'scope':
+        if task == 'task-2' and self.waiting > (2 if self.problem == 'late' else 1) and not self.sent and self.problem != 'scope':
             return []
         return ['active']
 
@@ -53,13 +64,25 @@ class Rest(unittest.TestCase):
         if method == 'conversation':
             if not self.sent:
                 self.waiting += 1
+                if self.waiting == 2 and self.problem == 'late':
+                    self.process(50, 20, 20, 500)
+                    return result
                 if self.waiting > 1:
+                    if self.problem == 'late':
+                        self.process(50, 1, 99, 500)
                     if self.problem == 'question':
                         result['requests'] = [1]
                     elif self.problem == 'failure':
                         result['failure'] = {'type': 'lost'}
                     elif self.problem != 'awake':
                         result['process'] = 'off'
+                        for pid in (10, 20, 30, 40):
+                            if self.problem == pid:
+                                self.process(pid, 1, 99, pid * 10)
+                            elif self.problem == 'reused':
+                                self.process(pid, 1, pid, 999)
+                            else:
+                                (self.proc / str(pid) / 'stat').unlink(missing_ok=True)
             elif self.waking:
                 result['process'] = self.waking.pop(0)
             elif self.problem == 'settings':
@@ -83,7 +106,8 @@ class Rest(unittest.TestCase):
                 self.marker = self.fixture.history['codex'][1]['text']
             return command
         inputs = iter(['codex 1', 'codex 2', 'codex 3', *commands])
-        with patch.object(use, 'new_box', return_value=self.box), patch('sys.stdout'), patch('builtins.input', read):
+        with patch('conversation_rest.PROC', self.proc), patch.object(use, 'new_box', return_value=self.box), \
+                patch('sys.stdout'), patch('builtins.input', read):
             use.run(None, self.report, False, self.ledger)
         return [json.loads(line) for line in self.report.read_text().splitlines()]
 
@@ -132,9 +156,42 @@ class Rest(unittest.TestCase):
         with patch('conversation_rest.LIMIT_SECONDS', .05):
             self.check_failure('scope', 'timeout', 0)
 
+    def test_tool_left_with_empty_scopes(self):
+        self.check_failure(20, 'running', 0)
+
+    def test_host_left_with_empty_scopes(self):
+        self.check_failure(10, 'running', 0)
+
+    def test_helper_changed_groups_but_survived(self):
+        self.check_failure(30, 'running', 0)
+
+    def test_host_group_helper_survived(self):
+        self.check_failure(40, 'running', 0)
+
+    def test_late_helper_escapes_the_group(self):
+        self.check_failure('late', 'running', 0)
+
+    def test_unknown_identity(self):
+        with closing(sqlite3.connect(self.box.db)) as db:
+            db.execute("UPDATE agents_chats SET body=json_remove(body,'$.toolProcess')")
+            db.commit()
+        self.check_failure(None, 'running', 0)
+
+    def test_unknown_host(self):
+        (self.proc / '10/stat').unlink()
+        self.check_failure(None, 'running', 0)
+
+    def test_wrong_tool_start_time(self):
+        self.process(20, 10, 20, 201)
+        self.check_failure(None, 'running', 0)
+
+    def test_recycled_pids_are_different_processes(self):
+        self.problem = 'reused'
+        self.assertEqual(self.play()[3]['verdict'], 'PASS')
+
     def test_off_without_idle_stop(self):
         with closing(sqlite3.connect(self.box.db)) as db:
-            db.execute("UPDATE agents_chats SET body='{}'")
+            db.execute("UPDATE agents_chats SET body=json_remove(body,'$.idleStopped')")
             db.commit()
         with patch('conversation_rest.LIMIT_SECONDS', .05):
             self.check_failure(None, 'timeout', 0)
