@@ -19,6 +19,7 @@ import {
   writeSaid,
 } from "./chatScreen";
 import { CHAT_TOOLS, instructions, type Received } from "./chatTools";
+import { changedLine, pasteImage, pastJourney } from "./chatVisits";
 import { placeOf, watchEnd, watchText } from "./frames";
 import { Ime } from "./ime";
 import { settingsJourney } from "./settingsJourney";
@@ -390,6 +391,8 @@ for (const tool of CHAT_TOOLS) {
       expect(instructions(received())).toEqual([...asked, "셋째"]);
       for (const window of [page, popup]) await expect(queue(window)).toHaveCount(0);
     });
+
+    await step("send the lines as quoted after the file changed", () => changedLine(page, folder, received));
   });
 
   test(`keys: what Enter does while a word is written, with ${tool.name}`, async ({ page, stack }) => {
@@ -554,6 +557,7 @@ for (const tool of CHAT_TOOLS) {
       await arrives("@main");
     });
 
+    if (tool.images) await step("paste a picture, send and reload", () => pasteImage(page));
     if (tool.name !== "synthetic") return;
     await step("the list at 125 %", async () => {
       await showScale(page, chatUrl(stack, id), 1.25);
@@ -574,4 +578,7 @@ for (const tool of CHAT_TOOLS) {
 
   test(`settings: what is chosen and what the tool says, with ${tool.name}`, ({ page, stack }) =>
     settingsJourney(page, stack, tool));
+
+  test(`past: two windows carry on one conversation, with ${tool.name}`, ({ page, stack }) =>
+    pastJourney(page, stack, tool));
 }

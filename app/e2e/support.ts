@@ -311,6 +311,12 @@ export class Stack {
       client.call(method, params, { clientRequestId: randomUUID(), signal: AbortSignal.timeout(10_000) }),
     );
   }
+  /** A main window with the fixture tool selected before the start dialog probes it. */
+  async agentsPage(page: Page, view: "list" | "history" = "list") {
+    await page.addInitScript(() => localStorage.setItem("devbox.lastProfile", "chat"));
+    await page.goto(`/agents?view=${view}&gateway=${encodeURIComponent(this.gatewayUrl)}&renderer=dom`);
+    await expect(page.getByText("데몬 연결됨")).toBeVisible();
+  }
   async gammaProjectId() {
     const path = join(this.home, "projects/gamma");
     const list = await this.rpc("projects.list", {});

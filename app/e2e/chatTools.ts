@@ -26,6 +26,7 @@ export interface ChatTool {
   profile: string;
   /** Whether it may take a text that begins with `/` for a command, so that the daemon does not send one. */
   slashText: boolean;
+  images: boolean;
   /** The two commands it offers, in their order. */
   commands: typeof COMMANDS;
   /** Its settings, by their names on the screen. */
@@ -250,7 +251,7 @@ function claude(lines: ClaudeLine[]): Received[] {
     }
     if (line?.type === "control_response") return line.response?.response?.behavior ? [{ what: "answer" }] : [];
     if (line?.type !== "user") return [];
-    const text = line.message!.content[0]!.text;
+    const text = line.message!.content.find((part) => part.text !== undefined)!.text;
     // Not an instruction: Devbox compacts the context with it.
     if (text === "/compact") return [];
     // A text that begins with `/` is never sent as one.
@@ -294,7 +295,7 @@ function acp({ arguments: args, opencode, line }: AcpLine): Received[] {
     }
     case "session/prompt":
     case "_session/steering": {
-      const text = line.params!.prompt!.map((part) => part.text).join("\n");
+      const text = line.params!.prompt!.flatMap((part) => part.text ?? []).join("\n");
       // Not an instruction: Devbox compacts the context with it.
       if (text === "/compact") return [];
       const what = line.method === "session/prompt" ? "instruct" : "steer";
@@ -346,6 +347,7 @@ export const CHAT_TOOLS: ChatTool[] = [
   {
     name: "synthetic",
     profile: "Chat Fake",
+    images: false,
     slashText: true,
     commands: COMMANDS,
     card: APPROVAL,
@@ -366,6 +368,7 @@ export const CHAT_TOOLS: ChatTool[] = [
   {
     name: "codex",
     profile: "Codex Fake",
+    images: true,
     slashText: false,
     commands: COMMANDS,
     card: APPROVAL,
@@ -386,6 +389,7 @@ export const CHAT_TOOLS: ChatTool[] = [
   {
     name: "claude",
     profile: "Claude Fake",
+    images: true,
     slashText: true,
     commands: COMMANDS,
     card: APPROVAL,
@@ -408,6 +412,7 @@ export const CHAT_TOOLS: ChatTool[] = [
   {
     name: "antigravity",
     profile: "Antigravity Fake",
+    images: true,
     slashText: true,
     commands: ANTIGRAVITY,
     card: APPROVAL,
@@ -426,6 +431,7 @@ export const CHAT_TOOLS: ChatTool[] = [
   {
     name: "opencode",
     profile: "OpenCode Fake",
+    images: true,
     slashText: true,
     commands: OPENCODE,
     card: APPROVAL,
@@ -445,6 +451,7 @@ export const CHAT_TOOLS: ChatTool[] = [
   {
     name: "pi",
     profile: "Pi Fake",
+    images: true,
     slashText: true,
     commands: COMMANDS,
     card: CONFIRM,
@@ -456,6 +463,7 @@ export const CHAT_TOOLS: ChatTool[] = [
   {
     name: "omp",
     profile: "Omp Fake",
+    images: true,
     slashText: true,
     commands: OMP,
     card: APPROVAL,
