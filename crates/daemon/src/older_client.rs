@@ -22,6 +22,21 @@ pub(crate) fn is_older(version: &str, daemon: &str) -> bool {
 /// Leaves out of an `agents.list` or `runtime.runs` answer only the items that the v1.0.5
 /// shape cannot read. `rev`, the cursors and the answers of other methods stay as they are.
 pub(crate) fn readable(method: &str, answer: Box<RawValue>) -> Box<RawValue> {
+    if method == "logs.search" {
+        let Ok(mut page) = serde_json::from_str::<devbox_observe::SearchResult>(answer.get())
+        else {
+            return answer;
+        };
+        for line in &mut page.items {
+            crate::logs::whole_run(&mut line.src);
+        }
+        if let Some(cursor) = &mut page.next_cursor {
+            for entry in &mut cursor.sources {
+                crate::logs::whole_run(&mut entry.source);
+            }
+        }
+        return serde_json::value::to_raw_value(&page).unwrap_or(answer);
+    }
     let reads: fn(&Value) -> bool = match method {
         "agents.list" => reads_as_1_0_5,
         // A personal run has no project, which 1.0.5 requires.
@@ -113,3 +128,7 @@ mod tests {
         assert_eq!(readable("agents.get", other).get(), text);
     }
 }
+
+#[cfg(test)]
+#[path = "older_log_tests.rs"]
+mod older_logs;
