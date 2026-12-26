@@ -1,6 +1,64 @@
 use super::*;
 
 #[tokio::test]
+async fn a_new_session_below_the_same_launcher_needs_its_own_confirmation() {
+    use nix::{
+        sys::signal::{Signal, kill},
+        unistd::Pid,
+    };
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let f = conversations().await;
+    let task = f.task("a").await;
+    // A stable launcher adds a new session only after the first scan.
+    let script = r#"
+import signal, subprocess
+panes = []
+signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGUSR1])
+try:
+    for n in (1, 2):
+        panes.append(subprocess.Popen(["sleep", "60"], start_new_session=True))
+        print(n, flush=True)
+        signal.sigtimedwait([signal.SIGUSR1], 30)
+finally:
+    for pane in panes:
+        pane.terminate()
+        pane.wait()
+"#;
+    let mut launcher = tokio::process::Command::new("/usr/bin/python3")
+        .args(["-IS", "-c", script])
+        .env("DEVBOX_AGENT_ID", "a")
+        .env("DEVBOX_INSTANCE", f.svc.paths.instance.as_str())
+        .stdout(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("launcher");
+    let pid = Pid::from_raw(launcher.id().expect("pid") as i32);
+    let mut panes = BufReader::new(launcher.stdout.take().expect("ready")).lines();
+    let mut ready = async || {
+        timeout(SOON, panes.next_line())
+            .await
+            .expect("ready")
+            .expect("pipe")
+            .expect("pane")
+    };
+    assert_eq!(ready().await, "1");
+    let shown = f.svc.still_running(&task).await;
+    kill(pid, Signal::SIGUSR1).expect("add pane");
+    assert_eq!(ready().await, "2");
+    let changed = f.svc.check_work(&task, Some(&shown.state)).await;
+    kill(pid, Signal::SIGUSR1).expect("finish");
+    assert!(launcher.wait().await.expect("cleanup").success());
+    assert_eq!(shown.total, 2);
+    assert!(
+        matches!(
+            changed,
+            Err(Fail::Domain(AgentsError::WorkRunning { total: 3, .. }))
+        ),
+        "{changed:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_job_can_replace_workers_but_an_independent_job_needs_consent() {
     use tokio::io::{AsyncBufReadExt, BufReader};
     let f = conversations().await;

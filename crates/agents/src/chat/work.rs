@@ -85,9 +85,11 @@ impl Consent {
         // started independently by the tool each need their own confirmation.
         let starts: std::collections::HashMap<_, _> = work.iter().map(|proc| proc.id()).collect();
         for proc in work {
-            if starts
-                .get(&proc.ppid)
-                .is_none_or(|start| *start > proc.started)
+            // A multiplexer can launch a new session under an already confirmed job.
+            if proc.pid == proc.session
+                || starts
+                    .get(&proc.ppid)
+                    .is_none_or(|start| *start > proc.started)
             {
                 self.work.insert(digest(("process", proc.id())));
             }

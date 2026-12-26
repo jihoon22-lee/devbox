@@ -23,6 +23,7 @@ pub(crate) struct Proc {
     /// The start time of `/proc/<pid>/stat`, which tells the process from a later one.
     pub started: u64,
     pub ppid: i32,
+    pub session: i32,
     /// As the kernel calls it (`comm`).
     pub name: String,
     pub command: String,
@@ -68,11 +69,12 @@ fn process(proc_root: &Path, pid: i32) -> io::Result<Option<Proc>> {
         let fields: Vec<&str> = rest.split_whitespace().collect();
         let ended = matches!(*fields.first()?, "Z" | "X");
         let ppid = fields.get(1)?.parse().ok()?;
+        let session = fields.get(3)?.parse().ok()?;
         let flags: u32 = fields.get(6)?.parse().ok()?;
         let started = fields.get(19)?.parse().ok()?;
-        Some((name.to_owned(), ended, ppid, flags, started))
+        Some((name.to_owned(), ended, ppid, session, flags, started))
     });
-    let Some((name, ended, ppid, flags, started)) = read else {
+    let Some((name, ended, ppid, session, flags, started)) = read else {
         return Err(io::ErrorKind::InvalidData.into());
     };
     if ended {
@@ -84,6 +86,7 @@ fn process(proc_root: &Path, pid: i32) -> io::Result<Option<Proc>> {
         pid,
         started,
         ppid,
+        session,
         command: if command.is_empty() {
             name.clone()
         } else {
