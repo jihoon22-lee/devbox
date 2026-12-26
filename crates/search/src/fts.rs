@@ -470,18 +470,12 @@ impl NoteIndex {
                             let (title, body): (String, String) = (r.get(1)?, r.get(2)?);
                             let found = find_all(&m, &body, MAX_RANGES);
                             let shown = display_title(&title);
-                            let title_marks = find_all(&m, shown, MAX_RANGES);
-                            if found.is_empty() {
-                                // Clipping can hide a hit or create a new regex end anchor.
-                                let missed = if shown.len() == title.len() {
-                                    title_marks.is_empty()
-                                } else {
-                                    find_all(&m, &title, 1).is_empty()
-                                };
-                                if missed {
-                                    continue;
-                                }
+                            // Clipping before matching would create a false regex end anchor.
+                            let mut title_marks = find_all(&m, &title, MAX_RANGES);
+                            if found.is_empty() && title_marks.is_empty() {
+                                continue;
                             }
+                            title_marks.retain(|m| m.end <= shown.len());
                             out.push(hit(r.get(0)?, shown, &body, &found, &title_marks));
                         }
                     }

@@ -43,6 +43,12 @@ fn utf16(path: &str, spans: &mut [(u32, u32)]) {
     }
 }
 
+struct Walk {
+    score: i64,
+    ranges: Vec<(u32, u32)>,
+    has_adjacent: bool,
+}
+
 struct Pattern {
     chars: Vec<char>,
     prefix: Vec<usize>,
@@ -185,12 +191,13 @@ impl FileScorer {
         let mut best = self.walk(path, name, in_name, false)?;
         if in_name
             && self.literal.is_none()
+            && best.has_adjacent
             && let Some(other) = self.walk(path, name, true, true)
-            && other.0 > best.0
+            && other.score > best.score
         {
             best = other;
         }
-        Some((best.0 - penalty, best.1))
+        Some((best.score - penalty, best.ranges))
     }
 
     /// Both walks use the same viable suffixes. The caller deducts path length.
@@ -200,10 +207,11 @@ impl FileScorer {
         name: usize,
         in_name: bool,
         jump: bool,
-    ) -> Option<(i64, Vec<(u32, u32)>)> {
+    ) -> Option<Walk> {
         let q = &self.compact.chars;
         let folded = |i: usize| fold(path[i].into(), self.sensitive);
         let mut jumps = 0;
+        let mut has_adjacent = false;
         let mut at = if in_name { name } else { 0 };
         let mut ranges: Vec<(u32, u32)> = Vec::new();
         let mut score = 200 * i64::from(in_name);
@@ -232,6 +240,7 @@ impl FileScorer {
             }
             score += WORD_START_BONUS * i64::from(boundary) + 10 * i64::from(next >= name);
             if index > 0 && at == next {
+                has_adjacent = true;
                 if let Some((_, end)) = ranges.last_mut()
                     && *end == next as u32
                 {
@@ -249,7 +258,11 @@ impl FileScorer {
         let cap = if self.literal.is_some() { 4 } else { 7 };
         let gap_penalty =
             2 * gaps as i64 + WORD_START_BONUS * (jumps + interior_skips.min(cap)) as i64;
-        Some((score.min(900) - gap_penalty, ranges))
+        Some(Walk {
+            score: score.min(900) - gap_penalty,
+            ranges,
+            has_adjacent,
+        })
     }
 }
 
@@ -270,8 +283,8 @@ mod tests {
         let (_, marks) = scorer.score(name).expect("match");
         let first = scorer.walk(name.as_bytes(), 0, true, false).expect("first");
         let second = scorer.walk(name.as_bytes(), 0, true, true).expect("second");
-        assert_eq!(first.0, second.0);
-        assert_eq!(second.1, [(2, 3), (4, 6)]);
+        assert_eq!(first.score, second.score);
+        assert_eq!(second.ranges, [(2, 3), (4, 6)]);
         assert_eq!(marks, [(2, 4), (5, 6)]);
     }
 

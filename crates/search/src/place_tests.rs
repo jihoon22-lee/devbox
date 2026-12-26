@@ -215,3 +215,45 @@ async fn a_code_hit_names_its_column() {
     let rows = stream(&s, end).await;
     assert!(!rows.is_empty() && rows.iter().all(|r| r.column_utf16.is_none()));
 }
+
+#[tokio::test]
+async fn regex_places_follow_editor_line_endings() -> T {
+    let s = fixture();
+    for (body, pattern, expected) in [
+        ("🚀 TODO fix\r\nnext", "TODO.*", Some("TODO fix")),
+        ("🚀 \r\nnext", r"\r", None),
+        ("🚀 \rnext", r"\r", Some("\r")),
+    ] {
+        s.index_note("scan.md", "memo", body).await?;
+        let mut query = q(pattern, &[Scope::Notes]);
+        query.regex = true;
+        let rows = stream(&s, query).await;
+        let found = rows[0].found.as_ref();
+        assert_eq!(found.map(|p| p.text.as_str()), expected);
+        if let Some(place) = found {
+            let editor = body.replace("\r\n", "\n");
+            let end = place.at_utf16 + place.text.encode_utf16().count() as u32;
+            assert_eq!(hl(&editor, (place.at_utf16, end)), place.text);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn regex_title_marks_use_the_full_title() -> T {
+    let s = fixture();
+    let title = format!("{}endmore", " ".repeat(253));
+    s.index_note("scan.md", &title, "end").await?;
+    for pattern in ["end$", "end.*", "end"] {
+        let mut query = q(pattern, &[Scope::Notes]);
+        query.regex = true;
+        let rows = stream(&s, query).await;
+        let marks = &rows[0].title_ranges_utf16;
+        if pattern == "end" {
+            assert_eq!(marks, &[(253, 256)]);
+        } else {
+            assert!(marks.is_empty());
+        }
+    }
+    Ok(())
+}

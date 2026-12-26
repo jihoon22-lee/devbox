@@ -29,15 +29,19 @@ pub(crate) fn note_found(body: &str, matches: &[Range<usize>]) -> Option<crate::
         end = m.end;
     }
     let before = &body[..first.start];
-    let at_utf16 = (before.encode_utf16().count() - before.matches("\r\n").count()) as u32;
+    // Count a CR only when it stands alone, even at either match boundary.
+    let split_pair = before.ends_with("\r") && body[first.start..].starts_with("\n");
+    let at_utf16 = (before.encode_utf16().count()
+        - before.matches("\r\n").count()
+        - usize::from(split_pair)) as u32;
     let matched = &body[first.start..end];
-    let text = matched
+    let text: String = matched
         .char_indices()
-        .filter(|&(i, _)| !matched[i..].starts_with("\r\n"))
+        .filter(|&(i, _)| !body[first.start + i..].starts_with("\r\n"))
         .map(|(_, c)| c)
         .take(256)
         .collect();
-    Some(crate::NoteFound { at_utf16, text })
+    (!text.is_empty()).then_some(crate::NoteFound { at_utf16, text })
 }
 
 /// An excerpt of at most `max_chars` characters starting at the first match's
