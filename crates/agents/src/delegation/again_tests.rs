@@ -301,6 +301,8 @@ async fn only_one_of_three_wakes_a_child() {
         f.write(id, move |_, chat, task| {
             task.workdir = dir.display().to_string();
             task.location = TaskLocation::Directory;
+            task.project_id = None;
+            task.worktree_path = None;
             task.profile = "synth".into();
             chat.record.tool = "synthetic".into();
             chat.record.process = ChatProcess::Off;

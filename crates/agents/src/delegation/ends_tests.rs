@@ -1,4 +1,7 @@
 //! Exercise the writes that close, move, continue and delete a conversation.
+mod repairs;
+use repairs::{rest_child, still_spent};
+
 use super::{
     pairs_tests::{choice, confirm},
     seats::{self, Body, Caller, No},
@@ -250,76 +253,16 @@ async fn a_continued_parent_has_no_more_starts() {
         f.svc.get("b").await.expect("child").delegated_by.as_deref(),
         Some("parent")
     );
-    let generation = f.row(&id).await.generation;
-    let wrote = f
-        .svc
-        .chat_write(&id, generation, |_, chat, _| {
-            chat.record.version = Some("1.0.0".into());
-            chat.record.reported.permission = Some(ReportedPermission {
-                value: Some("narrow".into()),
-                ..Default::default()
-            });
-            Ok(())
-        })
-        .await
-        .expect("permission");
-    assert!(matches!(wrote, ChatWrite::Done(())));
-    let target = choice(&folder(&f), "claude", "default");
-    let saved = f
-        .svc
-        .set_delegation(SetDelegation {
-            id: id.clone(),
-            generation,
-            version: 1,
-            enabled: true,
-            pairs: vec![target.clone()],
-            trust: None,
-            stop_running: false,
-            confirmed: None,
-        })
-        .await
-        .expect("enable");
-    assert_eq!(saved.used, 3);
-    let wrote = f
-        .svc
-        .chat_write(&id, generation, |tx, chat, _| {
-            chat.record.turn = Some(OpenTurn {
-                id: "turn".into(),
-                by: TurnBy::User,
-                started_ms: 1,
-                quiet: false,
-            });
-            tx.execute(
-                "INSERT INTO agents_calls VALUES (?1,?2,'one','turn','hash','asked','{}')",
-                params![chat.id, chat.generation],
-            )
-            .expect("call");
-            Ok(())
-        })
-        .await
-        .expect("turn");
-    assert!(matches!(wrote, ChatWrite::Done(())));
-    let caller = Caller {
-        parent: id.clone(),
-        generation,
-        turn: "turn".into(),
-        call: "one".into(),
-    };
-    assert!(matches!(
-        f.svc
-            .start_child(&caller, "t1", "test")
-            .await
-            .expect("refused"),
-        Err(No::Used)
-    ));
+    still_spent(&f, &id, true).await;
     close(&f, &id, CloseHow::Ended).await;
     devbox_test_support::write_executable(
         &f.svc.paths.home.join("fixture-bin/synthetic"),
         "#!/bin/sh\necho '{\"probed\":{\"type\":\"ready\",\"version\":\"1.0.0\",\"support\":[]}}'\n",
     );
-    let mut again = request(&id);
-    again.delegation = Some(vec![target]);
+    let mut again = request("parent");
+    again.delegation = Some(vec![choice(&folder(&f), "claude", "default")]);
     let next = continued(&f, again).await;
+    rest_child(&f).await;
     f.svc
         .delete_one("parent")
         .await
@@ -327,7 +270,9 @@ async fn a_continued_parent_has_no_more_starts() {
         .expect("closed");
     let settings = f
         .svc
-        .delegation(GetAgent { id: next.id })
+        .delegation(GetAgent {
+            id: next.id.clone(),
+        })
         .await
         .expect("settings");
     assert_eq!(
@@ -339,6 +284,7 @@ async fn a_continued_parent_has_no_more_starts() {
         ),
         (1, true, 1, 3)
     );
+    still_spent(&f, &next.id, false).await;
     assert_eq!(count(&f, "SELECT count(*) FROM agents_lines").await, 1);
     assert_eq!(f.svc.get("b").await.expect("ordinary").delegated_by, None);
 }
@@ -528,8 +474,8 @@ async fn a_child_in_the_terminal_is_the_users() {
 #[tokio::test]
 async fn deleting_a_child_leaves_its_number_and_cost() {
     let f = family(&["a", "b", "c"], 3).await;
-    let news = "INSERT INTO agents_news(parent,number,what,mark,at_ms)
-              VALUES ('parent',1,'done','mark',1)";
+    let news = "INSERT INTO agents_news(parent,number,what,mark,at_ms,taken)
+              VALUES ('parent',1,'done','mark',1,1)";
     f.write("parent", move |tx, _, _| tx.execute(news, []))
         .await;
     close(&f, "a", CloseHow::Ended).await;
@@ -543,6 +489,7 @@ async fn deleting_a_child_leaves_its_number_and_cost() {
                  WHERE number=1 AND task IS NULL AND body='{}' AND halt_ms IS NULL";
     assert_eq!(count(&f, empty).await, 1);
     assert_eq!(count(&f, "SELECT count(*) FROM agents_news").await, 0);
+    rest_child(&f).await;
     close(&f, "parent", CloseHow::Ended).await;
     f.svc
         .delete_one("parent")

@@ -386,7 +386,13 @@ impl AgentsService {
                 let root = self.work_root().await?;
                 self.start_trust(&start, &profile, folder, &root).await?
             }
-            Some(folder) => self.start_trust(&start, &profile, folder, folder).await?,
+            Some(folder) => {
+                let owner = match &start.carried {
+                    Some(from) => self.return_owner(from, folder).await?,
+                    None => folder.clone(),
+                };
+                self.start_trust(&start, &profile, folder, &owner).await?;
+            }
             // The one folder that may exist before a refusal, empty: its answer is stored for it.
             None if start.chat.is_some() => {
                 let root = self.work_root().await?;

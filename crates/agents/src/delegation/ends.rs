@@ -11,7 +11,11 @@ use crate::{
     state::AgentState,
     store,
 };
-use rusqlite::{Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
 pub(crate) fn parent_ends(tx: &Transaction<'_>, parent: &str) -> rusqlite::Result<()> {
     settings::switch_off(tx, parent)?;
@@ -36,20 +40,76 @@ pub(crate) fn moved(tx: &Transaction<'_>, task: &AgentTask) -> rusqlite::Result<
     Ok(())
 }
 
-/// Compare the conversation actually carried into the new chat, including a
-/// fallback to the original one when the terminal left no usable record.
-fn same_conversation(tx: &Transaction<'_>, before: &str, now: &str) -> rusqlite::Result<bool> {
-    let read = |id: &str| match chats::read(tx, id)? {
-        ReadChat::Found(chat) => Ok(chat.record),
-        _ => Err(rusqlite::Error::QueryReturnedNoRows),
+fn identity(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<(String, String)> {
+    let ReadChat::Found(chat) = chats::read(tx, id)? else {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
     };
-    let old = read(before)?;
-    let new = read(now)?;
-    Ok(old.tool == new.tool
-        && old
-            .conversation
-            .zip(new.conversation)
-            .is_some_and(|(a, b)| !a.id.is_empty() && a.id == b.id))
+    let talk = chat
+        .record
+        .conversation
+        .filter(|c| !c.id.is_empty())
+        .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+    Ok((chat.record.tool, talk.id))
+}
+
+/// A history selection can predate several terminal moves. The seat belongs
+/// to the last holder, even when the user selected the first one.
+pub(super) fn terminal_seat(
+    tx: &Transaction<'_>,
+    before: &AgentTask,
+    tool: &str,
+    talk: &str,
+) -> rusqlite::Result<Option<String>> {
+    let Some(parent) = before.delegated_by.as_ref().filter(|_| before.was_chat) else {
+        return Ok(None);
+    };
+    let (old, original) = identity(tx, &before.id)?;
+    if old != tool || talk.is_empty() {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+    // A different conversation started by the user in the terminal is independent.
+    if original != talk {
+        return Ok(None);
+    }
+    let mut seats = tx.prepare(
+        "SELECT task FROM agents_children
+        WHERE parent=?1 AND state='bound' AND task IS NOT NULL",
+    )?;
+    let mut holder = None;
+    for id in seats.query_map([parent], |row| row.get::<_, String>(0))? {
+        let id = id?;
+        let candidate = store::get(tx, &id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+        if !candidate.was_chat {
+            continue;
+        }
+        let (of, conversation) = identity(tx, &id)?;
+        if of != tool || conversation != talk {
+            continue;
+        }
+        // For a different history entry the earlier terminal check must
+        // have covered this holder too, including its current session.
+        if holder.is_some()
+            || candidate.delegated_by.as_ref() != Some(parent)
+            || candidate.mode != AgentMode::Cli
+            || candidate.state != AgentState::Closed
+            || candidate.workdir != before.workdir
+            || (id != before.id
+                && (candidate.session_id.is_none()
+                    || candidate.session_id != crate::past::users::cli_id(tool, talk)
+                    || crate::past::users::last_user(tx, tool, talk)?
+                        .is_none_or(|last| last.id != id)))
+        {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        holder = Some(id);
+    }
+    Ok(Some(holder.ok_or(rusqlite::Error::QueryReturnedNoRows)?))
+}
+
+pub(super) fn uncertain() -> AgentsError {
+    AgentsError::PastUnavailable {
+        reason: crate::PastReason::Unreadable,
+    }
 }
 
 /// Both the task and its chat have been inserted. A refusal rolls back the
@@ -59,29 +119,42 @@ pub(crate) fn carried_on(
     before: &AgentTask,
     now: &mut AgentTask,
 ) -> rusqlite::Result<Result<(), Full>> {
-    if let Some(parent) = &before.delegated_by {
-        if !before.was_chat || !same_conversation(tx, &before.id, &now.id)? {
-            return Ok(Ok(()));
-        }
-        // The old task keeps its parent for history. Only the task currently
-        // named by the seat can pass that seat on.
+    let (tool, talk) = identity(tx, &now.id)?;
+    if let Some(holder) = terminal_seat(tx, before, &tool, &talk)? {
         let moved = tx.execute(
             "UPDATE agents_children SET task=?1,halt_ms=NULL,waking=NULL
              WHERE parent=?2 AND task=?3 AND state='bound'",
-            params![now.id, parent, before.id],
+            params![now.id, before.delegated_by, holder],
         )?;
-        if moved != 0 {
-            now.delegated_by = Some(parent.clone());
-            store::put(tx, now)?;
-            return again::room(tx, &now.id);
+        if moved != 1 {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
         }
-    } else {
-        tx.execute(
-            r#"INSERT INTO agents_delegation(parent,line,version,enabled,body)
-               SELECT ?1,line,1,0,'{"next":1,"pairs":[],"refused":null}'
-               FROM agents_delegation WHERE parent=?2"#,
-            params![now.id, before.id],
+        now.delegated_by = before.delegated_by.clone();
+        store::put(tx, now)?;
+        return again::room(tx, &now.id);
+    }
+    if before.delegated_by.is_none() && !before.imported {
+        // An older entry can predate the first time delegation was enabled.
+        let mut lines = tx.prepare(
+            "SELECT DISTINCT d.line FROM agents_delegation d
+             JOIN agents_chats c ON c.id=d.parent
+             WHERE d.parent=?1 OR (json_valid(c.body) AND json_extract(c.body,'$.tool')=?2
+                AND json_extract(c.body,'$.conversation.id')=?3) LIMIT 2",
         )?;
+        let lines = lines
+            .query_map(params![before.id, tool, talk], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        match lines.as_slice() {
+            [] => {}
+            [line] => {
+                tx.execute(
+                    r#"INSERT INTO agents_delegation(parent,line,version,enabled,body)
+                       VALUES (?1,?2,1,0,'{"next":1,"pairs":[],"refused":null}')"#,
+                    params![now.id, line],
+                )?;
+            }
+            _ => return Err(rusqlite::Error::QueryReturnedNoRows),
+        }
     }
     Ok(Ok(()))
 }
@@ -95,8 +168,14 @@ pub(crate) fn start(
 ) -> rusqlite::Result<Result<(), AgentsError>> {
     if let Some(id) = &now.continues {
         let before = store::get(tx, id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
-        if let Err(full) = carried_on(tx, &before, now)? {
-            return Ok(Err(full.into()));
+        match carried_on(tx, &before, now) {
+            Ok(Ok(())) => {}
+            Ok(Err(full)) => return Ok(Err(full.into())),
+            Err(
+                rusqlite::Error::QueryReturnedNoRows
+                | rusqlite::Error::FromSqlConversionFailure(..),
+            ) => return Ok(Err(uncertain())),
+            Err(error) => return Err(error),
         }
     }
     if let Some(stored) = confirmed {
@@ -121,7 +200,8 @@ pub(crate) fn start(
 
 /// Remove dependants first. A deleted child's number still denotes a spent
 /// start. No instruction, settings or outstanding stop survives in that seat.
-pub(crate) fn forget(tx: &Transaction<'_>, task: &str) -> rusqlite::Result<()> {
+pub(crate) fn forget(tx: &Transaction<'_>, task: &str) -> rusqlite::Result<Vec<Survivor>> {
+    let mut changed = BTreeSet::<String>::new();
     let lines = tx
         .prepare(
             "SELECT line FROM agents_delegation WHERE parent=?1
@@ -135,11 +215,15 @@ pub(crate) fn forget(tx: &Transaction<'_>, task: &str) -> rusqlite::Result<()> {
         [task],
     )?;
     tx.execute("DELETE FROM agents_calls WHERE parent=?1", [task])?;
-    tx.execute(
-        "UPDATE agents_children SET task=NULL,body='{}',halt_ms=NULL,waking=NULL
-         WHERE task=?1",
-        [task],
-    )?;
+    for id in tx
+        .prepare(
+            "UPDATE agents_children SET task=NULL,body='{}',halt_ms=NULL,waking=NULL
+         WHERE task=?1 RETURNING parent",
+        )?
+        .query_map([task], |r| r.get(0))?
+    {
+        changed.insert(id?);
+    }
     tx.execute("DELETE FROM agents_children WHERE parent=?1", [task])?;
     tx.execute("DELETE FROM agents_delegation WHERE parent=?1", [task])?;
     for line in lines {
@@ -148,18 +232,131 @@ pub(crate) fn forget(tx: &Transaction<'_>, task: &str) -> rusqlite::Result<()> {
     // Include earlier tasks that passed their seat on. Preserve fields this
     // version does not know by removing only the matching references.
     for field in ["$.delegatedBy", "$.continues"] {
-        tx.execute(
-            "UPDATE agents_tasks SET body=json_remove(body,?2)
-             WHERE instr(body,?1)>0 AND json_valid(body) AND json_extract(body,?2)=?1",
-            [task, field],
-        )?;
+        for id in tx
+            .prepare(
+                "UPDATE agents_tasks SET body=json_remove(body,?2)
+             WHERE instr(body,?1)>0 AND json_valid(body) AND json_extract(body,?2)=?1 RETURNING id",
+            )?
+            .query_map([task, field], |r| r.get(0))?
+        {
+            changed.insert(id?);
+        }
     }
     // A folder conflict can name another task and include its title.
-    tx.execute(
-        "UPDATE agents_delegation SET body=json_remove(body,'$.refused')
+    for id in tx
+        .prepare(
+            "UPDATE agents_delegation SET body=json_remove(body,'$.refused')
          WHERE instr(body,?1)>0 AND json_valid(body)
-           AND json_extract(body,'$.refused.why.task.id')=?1",
-        [task],
-    )?;
-    Ok(())
+           AND json_extract(body,'$.refused.why.task.id')=?1 RETURNING parent",
+        )?
+        .query_map([task], |r| r.get(0))?
+    {
+        changed.insert(id?);
+    }
+    changed.remove(task);
+    changed
+        .into_iter()
+        .map(|id| Survivor::record(tx, id))
+        .collect()
+}
+
+/// The worktree is still the directory that is read. Only the folder
+/// confirmation is owned by the project named in the original target.
+impl crate::AgentsService {
+    pub(crate) async fn target_owner(
+        &self,
+        place: &super::PairPlace,
+        work: &Path,
+    ) -> crate::service::Result<PathBuf> {
+        let super::PairPlace::Project { project_id, .. } = place else {
+            return Ok(work.to_owned());
+        };
+        let project = self
+            .projects
+            .get(project_id)
+            .await
+            .map_err(|_| uncertain())?
+            .ok_or_else(uncertain)?;
+        Ok(project.path.into())
+    }
+
+    pub(crate) async fn return_owner(
+        &self,
+        from: &crate::past::Carried,
+        work: &Path,
+    ) -> crate::service::Result<PathBuf> {
+        let (id, tool, talk) = (
+            from.task.clone(),
+            from.tool.clone(),
+            from.conversation.id.clone(),
+        );
+        let target = self
+            .db
+            .read(move |tx| {
+                let before = store::get(tx, &id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+                terminal_seat(tx, &before, &tool, &talk)?
+                    .map(|id| super::seats::bound(tx, &id).map(|seat| seat.confirmed.pair.place))
+                    .transpose()
+            })
+            .await
+            .map_err(|_| uncertain())?;
+        match target {
+            Some(place) => self.target_owner(&place, work).await,
+            None => Ok(work.to_owned()),
+        }
+    }
+
+    pub(crate) async fn continued_owner(
+        &self,
+        task: &AgentTask,
+        work: &Path,
+    ) -> crate::service::Result<PathBuf> {
+        // The predecessor may have been deleted since the return. A worktree
+        // carried on as a directory keeps its project link in that case.
+        if task.delegated_by.is_none() || (task.continues.is_none() && task.project_id.is_none()) {
+            return Ok(work.to_owned());
+        }
+        let id = task.id.clone();
+        let seat = self
+            .db
+            .read(move |tx| super::seats::bound(tx, &id))
+            .await
+            .map_err(|_| uncertain())?;
+        self.target_owner(&seat.confirmed.pair.place, work).await
+    }
+}
+
+/// The conversation reader follows the head, independently of the task list.
+pub(crate) struct Survivor {
+    id: String,
+    timeline: Option<crate::TimelineChanged>,
+}
+
+impl Survivor {
+    fn record(tx: &Transaction<'_>, id: String) -> rusqlite::Result<Self> {
+        let timeline = tx
+            .query_row(
+                "UPDATE agents_chats SET body=json_set(body,'$.head',
+                    coalesce(json_extract(body,'$.head'),0)+1)
+                 WHERE id=?1 AND json_valid(body) RETURNING change,json_extract(body,'$.head')",
+                [&id],
+                |r| {
+                    Ok(crate::TimelineChanged {
+                        id: id.clone(),
+                        change: r.get(0)?,
+                        head: r.get(1)?,
+                        live: vec![],
+                    })
+                },
+            )
+            .optional()?;
+        Ok(Self { id, timeline })
+    }
+
+    pub(crate) fn announce(&self, hub: &devbox_core::Hub, rev: u64) {
+        crate::events::changed_id(hub, &self.id, rev);
+        if let Some(timeline) = &self.timeline {
+            hub.publish::<crate::AgentsTimelineChangedTopic>(rev, timeline);
+        }
+    }
 }

@@ -22,8 +22,8 @@ pub(super) async fn seed_child(f: &Fixture, id: &str) {
                 [&parent, &bound],
             )?;
             tx.execute(
-                "INSERT INTO agents_news(parent,number,what,mark,at_ms)
-                VALUES (?1,1,'done','child',1),(?1,2,'done','other',2)",
+                "INSERT INTO agents_news(parent,number,what,mark,at_ms,taken)
+                VALUES (?1,1,'done','child',1,1),(?1,2,'done','other',2,1)",
                 [&parent],
             )?;
             tx.execute(

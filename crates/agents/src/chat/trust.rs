@@ -473,7 +473,8 @@ impl AgentsService {
                     project.ok_or_else(|| AgentsError::ProjectNotFound { id: id.into() })?;
                 PathBuf::from(project.path)
             }
-            TaskLocation::Project | TaskLocation::Directory => work.to_owned(),
+            TaskLocation::Project => work.to_owned(),
+            TaskLocation::Directory => self.continued_owner(task, work).await?,
         };
         let open = ToOpen {
             family,
@@ -506,26 +507,25 @@ impl AgentsService {
         let changed = || LaunchError::Refused {
             text: CHANGED_FOLDER.into(),
         };
-        let seen = self
+        if !matches!(
+            task.location,
+            TaskLocation::Directory | TaskLocation::Worktree
+        ) {
+            return Err(changed());
+        }
+        let confirmed = self
             .db
             .read(move |tx| crate::delegation::seats::bound(tx, &id))
             .await
             .map_err(|_| changed())?
-            .confirmed
-            .seen;
-        let owner = match task.location {
-            TaskLocation::Directory => chat.record.folder.clone(),
-            TaskLocation::Worktree => {
-                self.projects
-                    .get(task.owner_project().map_err(|_| changed())?)
-                    .await
-                    .map_err(|_| changed())?
-                    .ok_or_else(changed)?
-                    .path
-            }
-            _ => return Err(changed()),
-        };
-        if seen.folder != owner {
+            .confirmed;
+        let work = Path::new(&chat.record.folder);
+        let owner = self
+            .target_owner(&confirmed.pair.place, work)
+            .await
+            .map_err(|_| changed())?;
+        let seen = confirmed.seen;
+        if Path::new(&seen.folder) != owner {
             return Err(changed());
         }
         Ok(Some(ChildCheck {
@@ -535,7 +535,7 @@ impl AgentsService {
                 family,
                 command: command.into(),
                 home: self.paths.home.clone(),
-                owner: owner.into(),
+                owner,
                 folder_id: seen.folder_id,
                 settings: seen.settings,
                 shown: vec![],
@@ -584,8 +584,7 @@ impl AgentsService {
             match &trust {
                 Ok(Trust::Ready { settings, shown, .. })
                     if *settings == check.settings
-                        || (*settings == FolderSettings::NotAsked
-                            && task.location == TaskLocation::Worktree) =>
+                        || (*settings == FolderSettings::NotAsked && check.owner != work) =>
                 {
                     check.settings = *settings;
                     check.shown = shown.clone();

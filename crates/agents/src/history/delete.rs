@@ -289,6 +289,7 @@ impl AgentsService {
         };
         let checked = task;
         let (asked, now, stops) = (id.to_owned(), now_ms(), self.stops_at_deletion());
+        let hub = self.hub.clone();
         let written = self
             .db
             .write_checked_with_commit(
@@ -315,12 +316,16 @@ impl AgentsService {
                     if reason.is_some() {
                         return Ok(Err(reason));
                     }
-                    crate::delegation::ends::forget(tx, &asked)?;
-                    store::delete(tx, &asked, &task, now).map(Ok)
+                    let changed = crate::delegation::ends::forget(tx, &asked)?;
+                    store::delete(tx, &asked, &task, now)?;
+                    Ok(Ok(changed))
                 },
-                move |(), _| {
+                move |changed, rev| {
                     if stops {
                         std::process::abort();
+                    }
+                    for survivor in changed {
+                        survivor.announce(&hub, rev);
                     }
                 },
             )
