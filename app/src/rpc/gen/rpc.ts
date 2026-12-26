@@ -484,7 +484,7 @@ tool?: ToolCheck, };
 export type CheckRef = { id: string, };
 export type ChildNews = { id: number, number: number, task: string, what: NewsKind, atMs: number, };
 export type ChildResult = { text: string | null, shortenedFrom: number | null, };
-export type ChildState = "preparing" | "running" | "waiting" | "stopping" | "unsure" | "finished" | "failed" | "stopped" | "inTerminal" | "closed" | "deleted";
+export type ChildState = "preparing" | "running" | "waiting" | "paused" | "stopping" | "unsure" | "finished" | "failed" | "stopped" | "inTerminal" | "closed" | "deleted";
 export type Choice = { value: string, name: string, };
 export type ChosenSettings = { model?: string, effort?: string, permission?: string, };
 export type ClaimDocument = { key: DocKey, policy: DocPolicy, windowId: string, };
@@ -1518,7 +1518,7 @@ export type RecoverConversation = { id: string, updatedMs: number, action: Conve
 export type Recovery = { recovery: string, };
 export type Redirect = { status: number, location: string, };
 export type RefreshEnvResult = { restarting: boolean, };
-export type RefusedStart = { name: string, why: RefusedWhy, atMs: number, };
+export type RefusedStart = { name: string, child?: number, why: RefusedWhy, atMs: number, };
 export type RefusedWhy = { "kind": "confirm", recheck: Recheck, } | { "kind": "permission", } | { "kind": "shared", task: TaskRef, };
 export type RelayMessage = { json: string, leaseId?: string, };
 export type RemoteExpect = { branch: string | null, headOid: string | null, upstream: Upstream | null, upstreamOid: string | null, };

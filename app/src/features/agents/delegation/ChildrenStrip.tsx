@@ -90,7 +90,7 @@ function ChildLine({
         <span aria-live={state === "running" ? "off" : "polite"}>{childState(child, now)}</span>
         {id && state !== "deleted" && (
           <>
-            {state === "waiting" && (
+            {state === "waiting" && child.request !== null && (
               <Button size="sm" onClick={() => openConversation(id, child.request)}>
                 요청 보기
               </Button>
@@ -191,7 +191,7 @@ export function ChildrenStrip({
       {missing && <Missing task={task} />}
       {refused && (
         <div className={s.line}>
-          <span role="status">{refusedText(refused)}</span>
+          <span role="status">{refusedText(refused, children)}</span>
           {onSettings && (
             <Button size="sm" onClick={onSettings}>
               작업 위임 설정

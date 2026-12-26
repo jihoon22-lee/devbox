@@ -53,7 +53,7 @@ async fn the_first_instruction_can_be_parked_too() {
         .expect("read")
         .expect("child");
     restart_and_open(&f, &id, 0).await;
-    assert!(status(&f, "2").await.contains("waiting_for_user"));
+    assert!(status(&f, "2").await.contains(": paused"));
 }
 
 #[tokio::test]
@@ -77,9 +77,18 @@ async fn a_parked_follow_up_neither_returns_nor_takes_the_previous_answer() {
     assert_eq!(send(&f, "1").await, "Sent.");
     opened.reached().await;
     restart_and_open(&f, "a", 2).await;
+    let list = f
+        .svc
+        .children(crate::GetAgent { id: "p".into() })
+        .await
+        .expect("children");
+    assert_eq!(
+        serde_json::to_value(&list.children[0]).expect("child")["state"],
+        "paused"
+    );
     let reply = status(&f, "2").await;
     assert!(
-        reply.contains("waiting_for_user") && !reply.contains("previous answer"),
+        reply.contains(": paused") && !reply.contains("previous answer"),
         "{reply}"
     );
     delivered(&f, "2").await;
@@ -143,7 +152,7 @@ async fn a_tool_turn_leaves_the_parked_instruction_and_its_own_news_separate() {
     let reply = status(&f, "2").await;
     delivered(&f, "2").await;
     assert!(
-        reply.contains("waiting_for_user") && !reply.contains("extension answer"),
+        reply.contains(": paused") && !reply.contains("extension answer"),
         "{reply}"
     );
     assert_eq!(

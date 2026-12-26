@@ -25,6 +25,7 @@ pub enum ChildState {
     Preparing,
     Running,
     Waiting,
+    Paused,
     Stopping,
     Unsure,
     Finished,
@@ -41,6 +42,7 @@ impl ChildState {
             Self::Preparing => "preparing",
             Self::Running => "running",
             Self::Waiting => "waiting_for_user",
+            Self::Paused => "paused",
             Self::Stopping => "stopping",
             Self::Unsure => "start_not_confirmed",
             Self::Finished => "finished",
@@ -124,7 +126,7 @@ pub(crate) fn state_of(
     } else if seats::busy(tx, &id)? {
         Running
     } else if r.child_instruction.is_some() {
-        Waiting
+        Paused
     } else if r.child_not_sent.is_some() {
         Stopped
     } else if let Some((generation, turn)) = &r.last_child_turn {
@@ -278,7 +280,6 @@ pub(super) fn original(
 
 struct Status {
     inferred: bool,
-    parked: bool,
     task: Option<String>,
     state: ChildState,
     last: Option<String>,
@@ -311,7 +312,6 @@ impl Status {
         };
         let mut result = Status {
             inferred: false,
-            parked: false,
             task,
             state,
             last,
@@ -320,15 +320,10 @@ impl Status {
             gave: None,
             not_sent: None,
         };
-        if (state.has_result() || state == ChildState::Waiting)
+        if state.has_result()
             && let Some(id) = &result.task
             && let ReadChat::Found(chat) = chats::read(tx, id)?
         {
-            if state == ChildState::Waiting {
-                result.parked =
-                    chat.record.child_instruction.is_some() && chat.record.direct.is_none();
-                return Ok(Some(result));
-            }
             result.not_sent = chat.record.child_not_sent;
             let failed = chat.record.failure.is_some()
                 || (state == ChildState::Failed
@@ -354,7 +349,7 @@ impl Status {
             ChildState::Finished if self.inferred => Some(
                 "Devbox inferred the end of the turn from silence. The answer may be incomplete.",
             ),
-            ChildState::Waiting if self.parked => {
+            ChildState::Paused => {
                 Some("The instruction is paused. The user can resume it in Devbox.")
             }
             ChildState::Waiting => {

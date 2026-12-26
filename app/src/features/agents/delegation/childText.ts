@@ -14,6 +14,8 @@ export function childState(child: AgentChild, nowMs: number): string {
       return "실행 중 · " + elapsed(Math.floor(ms / 1000));
     case "waiting":
       return "답을 기다립니다";
+    case "paused":
+      return "지시가 멈춰 있습니다. 작업을 열어 예약 목록을 확인하세요.";
     case "stopping":
       return ms > 10000 ? "도구가 중단에 답하지 않습니다. 작업을 열어 [재연결]을 누르세요." : "중단 확인 중";
     case "unsure":
@@ -39,13 +41,18 @@ export function childTitle(child: AgentChild, children: AgentChild[]) {
   return collision ? title + " · " + child.number + "번" : title;
 }
 
-export function refusedText({ name, why }: RefusedStart) {
+export function refusedText({ name, why, child }: RefusedStart, children: AgentChild[]) {
   const reason =
     why.kind === "confirm"
       ? recheckText(why.recheck)
       : why.kind === "permission"
         ? "이 대화의 권한보다 넓습니다"
         : shown(why.task.title) + " 작업이 같은 폴더에서 실행 중입니다";
+  if (child !== undefined) {
+    const task = children.find((c) => c.number === child);
+    const title = task ? childTitle(task, children) : name + " · " + child + "번";
+    return "‘" + shown(title) + "’에 지시를 보내지 않았습니다: " + reason;
+  }
   return "‘" + shown(name) + "’를 시작하지 않았습니다: " + reason;
 }
 export const canStopChild = (child: AgentChild) =>

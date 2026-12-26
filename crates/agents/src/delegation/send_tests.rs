@@ -19,6 +19,33 @@ use serde_json::json;
 mod models;
 
 #[tokio::test]
+async fn only_a_matching_follow_up_clears_its_warning() {
+    let f = child("acceptEdits").await;
+    let permission = |mode: &'static str| {
+        f.write("p", move |_, chat, _| {
+            chat.record.chosen.permission = Some(mode.into());
+            Ok(())
+        })
+    };
+    let warning = || {
+        f.write("p", |tx, _, _| {
+            let row = crate::delegation::store::delegation(tx, "p")?.expect("row");
+            Ok(serde_json::to_value(row.stored.refused).expect("warning"))
+        })
+    };
+    permission("read-only").await;
+    let reply = send(&f, "1").await;
+    assert!(
+        reply.contains("may do more") && reply.contains("Nothing was sent."),
+        "{reply}"
+    );
+    assert_eq!(warning().await["child"], 1);
+    permission("workspace").await;
+    assert_eq!(send(&f, "2").await, "Sent.");
+    assert_eq!(warning().await, json!(null));
+}
+
+#[tokio::test]
 async fn the_target_list_separates_permission_notes_from_delegation_levels() {
     let f = child("default").await;
     for (profile, mode, note) in [

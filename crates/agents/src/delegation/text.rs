@@ -85,6 +85,11 @@ pub(crate) fn refused(
 ) -> rusqlite::Result<String> {
     let child = echo(&args.child);
     let name = echo(name);
+    let outcome = if child.is_empty() {
+        "Nothing was started."
+    } else {
+        "Nothing was sent."
+    };
     let reply: String = match no {
         No::Off | No::Child => OFF.into(),
         No::Version => "Devbox could not confirm the version of this tool. Nothing was done. Do not try again; tell the user.".into(),
@@ -105,9 +110,9 @@ pub(crate) fn refused(
                 Recheck::Project => "the project or its base branch cannot be used",
                 Recheck::Permission => "its permission cannot be used now",
             };
-            format!("The user has to confirm \"{name}\" again in Devbox before it can be used: {reason}. Nothing was started.")
+            format!("The user has to confirm \"{name}\" again in Devbox before it can be used: {reason}. {outcome}")
         }
-        No::Permission => format!("\"{name}\" may do more than this conversation may now. Nothing was started."),
+        No::Permission => format!("\"{name}\" may do more than this conversation may now. {outcome}"),
         No::Shared(task) => {
             use rusqlite::OptionalExtension;
             let sql = "SELECT number FROM agents_children WHERE parent=?1 AND task=?2 AND state='bound'";
@@ -117,7 +122,7 @@ pub(crate) fn refused(
                 tx.query_row(sql, [parent, &task.id], |r| Ok(format!("child-{}", r.get::<_,u32>(0)?)))
                 .optional()?.unwrap_or_else(||"Another task of the user".into())
             };
-            format!("{who} is working in that folder and the user has not allowed both to change it. Nothing was started.")
+            format!("{who} is working in that folder and the user has not allowed both to change it. {outcome}")
         }
         No::Used => format!("All {STARTS} starts of this conversation are used. Give further work to an existing child with send_child."),
         No::Busy => format!("{RUNNING} children are running. Wait with child_status until one stops, then try again."),

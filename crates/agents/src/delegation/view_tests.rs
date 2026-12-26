@@ -31,8 +31,8 @@ async fn first(f: &Fixture) -> AgentChild {
 async fn every_child_state_comes_from_the_seat() {
     use ChildState::*;
     for state in [
-        Preparing, Running, Waiting, Stopping, Unsure, Finished, Failed, Stopped, InTerminal,
-        Closed, Deleted,
+        Preparing, Running, Waiting, Paused, Stopping, Unsure, Finished, Failed, Stopped,
+        InTerminal, Closed, Deleted,
     ] {
         let f = family().await;
         f.write("a", move |tx, chat, task| {
@@ -40,6 +40,7 @@ async fn every_child_state_comes_from_the_seat() {
                 Preparing => task.state = AgentState::Preparing,
                 Running => task.state = AgentState::Running,
                 Waiting => task.state = AgentState::Waiting,
+                Paused => chat.record.child_instruction = Some("held".into()),
                 Stopping => {
                     task.state = AgentState::Running;
                     tx.execute("UPDATE agents_children SET halt_ms=3 WHERE task='a'", [])?;

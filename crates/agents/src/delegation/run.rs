@@ -275,6 +275,7 @@ fn finish(
         .as_ref()
         .and_then(|r| r.stored.pairs.iter().find(|p| p.pair.id == args.target));
     let label = target.map_or(args.target.as_str(), |p| &p.pair.name);
+    let child = text::number(&args.child);
     let (reply, refused) = match result {
         Ok(reply) => (reply, None),
         Err(no) => {
@@ -293,6 +294,7 @@ fn finish(
                     status: None,
                 },
                 why.map(|why| RefusedStart {
+                    child,
                     name: label.into(),
                     why,
                     at_ms: now_ms(),
@@ -300,7 +302,13 @@ fn finish(
             )
         }
     };
-    if (refused.is_some() || (name == "start_child" && !reply.error))
+    let retried = !reply.error
+        && matches!(name, "start_child" | "send_child")
+        && row
+            .as_ref()
+            .and_then(|r| r.stored.refused.as_ref())
+            .is_some_and(|last| last.child == child && (child.is_some() || last.name == label));
+    if (refused.is_some() || retried)
         && let Some(row) = row.as_mut()
         && row.enabled
         && row.stored.refused != refused

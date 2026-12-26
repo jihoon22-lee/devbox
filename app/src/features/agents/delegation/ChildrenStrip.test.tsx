@@ -47,7 +47,13 @@ test.each<[ChildState, string, string[]]>([
   ["deleted", "기록을 지웠습니다", []],
 ])("%s has the right words and buttons", async (state, words, buttons) => {
   await mount(
-    group(child(state, 1, { sinceMs: Date.now() - (state === "running" ? 180000 : 0), answer: "첫 줄\n다음 줄" })),
+    group(
+      child(state, 1, {
+        request: state === "waiting" ? 42 : null,
+        sinceMs: Date.now() - (state === "running" ? 180000 : 0),
+        answer: "첫 줄\n다음 줄",
+      }),
+    ),
   );
   expand();
   expect(screen.getByText(words)).toBeInTheDocument();
@@ -68,6 +74,22 @@ test("repeated targets use their own titles and stop the selected task", async (
   expect(screen.getByRole("group", { name: "파일 B" })).toHaveTextContent("파일 B");
   fireEvent.click(button("파일 B 중단"));
   await waitFor(() => expect(wire.request("agents.interrupt").params).toMatchObject({ id: "t2" }));
+});
+
+test("a parked instruction points to the queue with no request or stop", async () => {
+  await mount(group(child("paused")));
+  expand();
+  expect(screen.getByText(/예약 목록/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: /요청 보기|중단/ })).toBeNull();
+  expect(button("열기")).toBeEnabled();
+});
+
+test("a refused follow-up identifies the child and what was not sent", async () => {
+  await mount({
+    ...group(child("finished", 1, { title: "파일 A" })),
+    refused: { name: "검토", why: { kind: "permission" }, atMs: 1, child: 1 },
+  });
+  expect(screen.getByText(/파일 A.*지시를 보내지 않았습니다/)).toBeVisible();
 });
 
 test("a_seat_without_a_task_has_no_buttons", async () => {
@@ -136,7 +158,7 @@ test("a_refused_start_is_told", async () => {
   expect(settings).toHaveBeenCalledOnce();
 });
 test("a_waiting_child_opens_the_strip", async () => {
-  await mount(group(child("waiting"), child("finished", 2)));
+  await mount(group(child("waiting", 1, { request: 42 }), child("finished", 2)));
   expect(button("맡긴 작업 2/3 · 실행 중 1 · 답을 기다림 1")).toHaveAttribute("aria-expanded", "true");
   expect(button("요청 보기")).toBeInTheDocument();
 });

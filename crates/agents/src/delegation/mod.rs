@@ -132,6 +132,10 @@ pub enum Recheck {
 #[serde(rename_all = "camelCase")]
 pub struct RefusedStart {
     pub name: String,
+    // Present only for a follow-up to an existing child.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub child: Option<u32>,
     pub why: RefusedWhy,
     pub at_ms: i64,
 }
