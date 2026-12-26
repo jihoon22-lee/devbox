@@ -20,8 +20,6 @@ pub(super) const NOT_STARTED: &str =
 pub(crate) const OFF: &str =
     "Delegation is switched off for this conversation. Do not try again; tell the user.";
 pub(crate) const UNREADABLE: &str = "The call could not be read.";
-pub(super) const OFF: &str =
-    "Delegation is switched off for this conversation. Do not try again; tell the user.";
 pub(crate) const STOPPED: &str = "The user stopped this conversation. Nothing was done.";
 pub(crate) const NO_TURN: &str = "This conversation has no open turn. Nothing was done.";
 pub(crate) const TERMINAL: &str =

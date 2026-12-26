@@ -21,9 +21,10 @@ fn configured() -> Chat {
 fn parent_request(chat: &Chat, prompt: &str) -> Value {
     let mut request = chat.request(prompt);
     request["settings"] = json!({"permission":"wide"});
+    // The synthetic profile runs through python3, so its child step is All even in narrow mode.
     request["delegation"] = json!([{
         "name":"worker","profile":"synth","settings":{"permission":"narrow"},
-        "place":{"kind":"folder","path":chat.folder},"shared":true,"confirm":true
+        "place":{"kind":"folder","path":chat.folder},"shared":true,"confirm":true,"step":"all"
     }]);
     request
 }

@@ -301,7 +301,12 @@ class Tool(Words):
         if not replaced and conversation and not chosen.get("model") and reported and reported != kept:
             self.emit("openFailed", {"type": "otherSettings"})
             return
-        self.emit("opened", {"conversation": identifier, "version": "1.0.0", "replaced": replaced})
+        opened = {"conversation": identifier, "version": "1.0.0", "replaced": replaced}
+        # A child can receive its first instruction as soon as Opened is committed.
+        # Unlike an adapter step, two lines may be committed separately.
+        child = self.words is not None and self.words.get("child")
+        if not child:
+            self.emit("opened", opened)
         usual = "synthetic" if self.words is None else self.usual_model()
         settings = {"model": chosen.get("model") or kept or usual}
         if chosen.get("effort"):
@@ -310,6 +315,8 @@ class Tool(Words):
         if permission:
             settings["permission"] = {"value": permission, "detail": permission}
         self.emit("reported", settings)
+        if child:
+            self.emit("opened", opened)
         if self.words is not None:
             self.now = {"model": settings["model"], "effort": settings.get("effort"), "permission": permission}
             if "commands" in self.words:

@@ -329,7 +329,10 @@ async fn recovery_reopens_only_its_turn_and_invalidates_earlier_receipts() {
                 Err(KeptReason::Result)
             );
             told(&f, "final").await;
-            assert_eq!(f.svc.delete_one("b", false).await.expect("released"), Ok(()));
+            assert_eq!(
+                f.svc.delete_one("b", false).await.expect("released"),
+                Ok(())
+            );
         }
     }
 }
