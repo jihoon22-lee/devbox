@@ -116,6 +116,7 @@ fn prompt_with_a_leading_dash_quotes_and_dollar_is_passed_verbatim() {
             fs::write(&script, render_start_script(&p)).expect("script");
             let output = Command::new("/bin/bash")
                 .arg(&script)
+                .env_remove("OPENCODE_CONFIG_CONTENT")
                 .current_dir(root.path())
                 .env("PATH", format!("{}:/usr/bin:/bin", root.path().display()))
                 .env("DEVBOX_ARGV_RECEIPT", &receipt)

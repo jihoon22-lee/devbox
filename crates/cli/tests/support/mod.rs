@@ -116,6 +116,7 @@ impl TestDaemon {
             "TMUX",
             "TMUX_TMPDIR",
             "DEVBOX_NO_SCOPE",
+            "OPENCODE_CONFIG_CONTENT",
         ] {
             command.env_remove(key);
         }

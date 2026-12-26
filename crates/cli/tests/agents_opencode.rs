@@ -267,3 +267,14 @@ fn opencode_config_merges_the_environment_or_exits_silently() {
     assert_eq!(bad.status.code(), Some(1));
     assert!(bad.stdout.is_empty() && bad.stderr.is_empty());
 }
+
+#[test]
+fn opencode_fixture_clears_inherited_inline_settings() {
+    let fixture = fixture();
+    let launch = fixture.environment(env!("CARGO_BIN_EXE_devbox"));
+    assert!(
+        launch
+            .get_envs()
+            .any(|(key, value)| key == "OPENCODE_CONFIG_CONTENT" && value.is_none())
+    );
+}
