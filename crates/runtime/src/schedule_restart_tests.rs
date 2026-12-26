@@ -528,6 +528,43 @@ async fn a_claim_is_on_the_disk_before_anything_starts() {
     assert_eq!(levels, [FULL, FULL]);
 }
 
+#[tokio::test]
+async fn a_legacy_exit_belongs_only_to_the_unreplaced_attempt() {
+    if !in_a_fake_manager(
+        module_path!(),
+        "a_legacy_exit_belongs_only_to_the_unreplaced_attempt",
+    ) {
+        return;
+    }
+    let f = both_owners(AT_NOON, MissedPolicy::Skip).await;
+    killed_at_noon(&f, &Arc::new(AtomicI64::new(BASE)), Killed::AfterTheExit).await;
+    for run in rows(&f).await {
+        // 1.0.5 wrote the attempt and exit without a location or a binding.
+        let path = record(&f.runs, &run.id).log_path();
+        for suffix in ["location", "attempt.location"] {
+            std::fs::remove_file(path.with_extension(suffix)).expect("legacy layout");
+        }
+        let observed = f.runs.reconcile_one(&run.id).await.expect("old exit");
+        assert_eq!(observed.state, RunState::Exited);
+        assert_eq!(observed.exit, Some(ended(0)));
+        let mut replacement = f.runs.stored(&run.id).await.expect("previous");
+        replacement.schedule = None;
+        replacement.run.kind = RunKind::Task;
+        replacement.run.state = RunState::Starting;
+        replacement.run.attempt_id = None;
+        replacement.run.exit = None;
+        replacement.run.ended_ms = None;
+        f.runs
+            .save_starting_run(&replacement)
+            .await
+            .expect("replacement");
+        let observed = f.runs.reconcile_one(&run.id).await.expect("missing unit");
+        assert_eq!(observed.state, RunState::Failed);
+        assert!(observed.exit.is_none());
+        assert_ne!(observed.ended_ms, Some(ended(0).ended_ms));
+    }
+}
+
 #[path = "schedule_result_tests.rs"]
 mod results;
 

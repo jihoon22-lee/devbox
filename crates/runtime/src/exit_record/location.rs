@@ -7,8 +7,13 @@ use crate::log_observation::RunLocationContext;
 impl ExitStore {
     pub(crate) fn prepare_location(&self, location: &RunLocationContext) -> Result<(), ExitError> {
         let _guard = self.lock()?;
-        if self.path("location").exists() || self.path("attempt").exists() {
-            atomic_write(&self.path("replaced"), b"")?;
+        let previous = self.current_attempt()?;
+        if previous.is_some() || self.path("location").try_exists()? {
+            // Pre-upgrade attempts have no per-invocation location to compare.
+            atomic_write(
+                &self.path("replaced"),
+                previous.as_deref().unwrap_or_default().as_bytes(),
+            )?;
         }
         atomic_write(&self.path("location"), &serde_json::to_vec(location)?)
     }
@@ -26,6 +31,9 @@ impl ExitStore {
             return Ok(None);
         };
         if self.path("replaced").try_exists()? {
+            if fs::read(self.path("replaced"))? == record.attempt_id.as_bytes() {
+                return Ok(None);
+            }
             let bound = self.path(&format!("{}.location", record.attempt_id));
             if bound.try_exists()? {
                 let old = fs::metadata(bound)?;
