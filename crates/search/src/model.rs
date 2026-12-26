@@ -39,6 +39,15 @@ pub struct SearchQuery {
     pub limit: u32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NoteFound {
+    /// 편집기가 세는 자리. 앞 글의 UTF-16 단위 수이고 `\r\n`은 하나로 센다. BOM은 세지 않고 속성(앞부분)은 센다.
+    pub at_utf16: u32,
+    /// 그 자리의 글, 많아야 256글자. `\r\n`은 `\n`이다. 앱은 지금 글이 이것과 같을 때만 고른다.
+    pub text: String,
+}
+
 /// One result. `root` is the documents root id (`vault`, `project:<id>`), so
 /// `{ root, path }` opens the file with `documents.read`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -50,10 +59,21 @@ pub struct SearchHit {
     pub title: Option<String>,
     /// 1-based line (code scope).
     pub line: Option<u32>,
+    /// 줄에서 처음 맞은 글자의 자리, 0부터(코드).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub column_utf16: Option<u32>,
     /// A single-line excerpt (notes, code) or the path (files).
     pub snippet: String,
     /// `[from, to)` UTF-16 offsets into `snippet`.
     pub ranges_utf16: Vec<(u32, u32)>,
+    /// `title` 안의 강조. 제목이 맞지 않았으면 비어 있다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub title_ranges_utf16: Vec<(u32, u32)>,
+    /// 본문에서 처음 맞은 자리. 제목만 맞았으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub found: Option<NoteFound>,
 }
 
 /// One JSON line of the `search.query` stream.
@@ -84,6 +104,13 @@ pub struct NoteHit {
     pub title: String,
     pub snippet: String,
     pub ranges_utf16: Vec<(u32, u32)>,
+    /// `title` 안의 강조. 제목이 맞지 않았으면 비어 있다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub title_ranges_utf16: Vec<(u32, u32)>,
+    /// 본문에서 처음 맞은 자리. 제목만 맞았으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub found: Option<NoteFound>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]

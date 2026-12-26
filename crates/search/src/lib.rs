@@ -59,4 +59,6 @@ mod fixture;
 #[cfg(test)]
 mod fts_tests;
 #[cfg(test)]
+mod place_tests;
+#[cfg(test)]
 mod service_tests;

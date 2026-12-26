@@ -252,14 +252,38 @@ fn upsert_one(tx: &Transaction<'_>, n: &IndexedNote) -> rusqlite::Result<bool> {
     Ok(true)
 }
 
-fn hit(path: String, title: String, body: &str, found: &[Range<usize>]) -> NoteHit {
+fn hit(
+    path: String,
+    title: &str,
+    body: &str,
+    found: &[Range<usize>],
+    title_marks: &[Range<usize>],
+) -> NoteHit {
     let (snippet, ranges_utf16) = excerpt(body, found, NOTE_SNIPPET, NOTE_LEAD);
+    let title_ranges_utf16 = title_marks
+        .iter()
+        .map(|m| {
+            (
+                crate::matcher::utf16_at(title, m.start),
+                crate::matcher::utf16_at(title, m.end),
+            )
+        })
+        .collect();
     NoteHit {
         path,
-        title: title.chars().take(MAX_TITLE_CHARS).collect(),
+        title: title.to_owned(),
         snippet,
         ranges_utf16,
+        title_ranges_utf16,
+        found: crate::snippet::note_found(body, found),
     }
+}
+
+fn display_title(title: &str) -> &str {
+    title
+        .char_indices()
+        .nth(MAX_TITLE_CHARS)
+        .map_or(title, |(end, _)| &title[..end])
 }
 
 #[derive(Clone)]
@@ -428,7 +452,10 @@ impl NoteIndex {
                             }
                             let body: String = r.get(2)?;
                             let found = fts_matches(&marks, &body);
-                            out.push(hit(r.get(0)?, r.get(1)?, &body, &found));
+                            let title: String = r.get(1)?;
+                            let shown = display_title(&title);
+                            let title_marks = fts_matches(&marks, shown);
+                            out.push(hit(r.get(0)?, shown, &body, &found, &title_marks));
                         }
                     }
                     Mode::Scan(m) => {
@@ -442,10 +469,20 @@ impl NoteIndex {
                             }
                             let (title, body): (String, String) = (r.get(1)?, r.get(2)?);
                             let found = find_all(&m, &body, MAX_RANGES);
-                            if found.is_empty() && find_all(&m, &title, 1).is_empty() {
-                                continue;
+                            let shown = display_title(&title);
+                            let title_marks = find_all(&m, shown, MAX_RANGES);
+                            if found.is_empty() {
+                                // Clipping can hide a hit or create a new regex end anchor.
+                                let missed = if shown.len() == title.len() {
+                                    title_marks.is_empty()
+                                } else {
+                                    find_all(&m, &title, 1).is_empty()
+                                };
+                                if missed {
+                                    continue;
+                                }
                             }
-                            out.push(hit(r.get(0)?, title, &body, &found));
+                            out.push(hit(r.get(0)?, shown, &body, &found, &title_marks));
                         }
                     }
                 }

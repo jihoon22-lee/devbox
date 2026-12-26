@@ -443,6 +443,9 @@ impl SearchService {
                 line: None,
                 snippet: h.snippet,
                 ranges_utf16: h.ranges_utf16,
+                title_ranges_utf16: h.title_ranges_utf16,
+                found: h.found,
+                column_utf16: None,
             })
             .collect();
         chunks.whole(Scope::Notes, items, truncated, last).await

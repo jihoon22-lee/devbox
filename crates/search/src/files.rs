@@ -292,6 +292,9 @@ impl Candidate<'_> {
             title: None,
             line: None,
             ranges_utf16: self.ranges,
+            title_ranges_utf16: Vec::new(),
+            found: None,
+            column_utf16: None,
         }
     }
 }
