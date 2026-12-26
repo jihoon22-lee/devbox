@@ -152,7 +152,12 @@ class Handle implements PluginValue {
   private hover(event: PointerEvent) {
     if (this.press || event.buttons || this.dom.contains(event.target as Node)) return;
     const { view } = this;
-    const { from } = view.elementAtHeight(event.clientY - view.documentTop);
+    // A diagram can resize before CodeMirror measures it. Trust the line the pointer actually hit.
+    const line = event.target instanceof Element && event.target.closest(".cm-line");
+    const from =
+      line && line.parentElement === view.contentDOM
+        ? view.posAtDOM(line)
+        : view.elementAtHeight(event.clientY - view.documentTop).from;
     const beside = besideAt(view.state, from);
     if (!beside) return this.hide();
     if (beside.from === this.from) return;
