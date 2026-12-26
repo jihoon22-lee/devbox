@@ -53,7 +53,7 @@ async fn renderer(d: &TestDaemon, method: &str, params: Value) -> ServerMessage 
             id: 1,
             method: method.into(),
             params: serde_json::value::to_raw_value(&params).expect("params"),
-            client_request_id: Some("owned-app-only-1".into()),
+            client_request_id: Some(uuid::Uuid::new_v4().simple().to_string()),
         },
     ))
     .await
@@ -430,7 +430,7 @@ async fn a_shell_client_cannot_change_a_row() {
             .remove(member);
         let reply = renderer(&d, "notes.row_update", malformed).await;
         assert!(
-            matches!(reply, ServerMessage::Response { error: Some(_), .. }),
+            matches!(&reply, ServerMessage::Response { error: Some(error), .. } if error.code == "invalid_params"),
             "{reply:?}"
         );
         assert_eq!(
