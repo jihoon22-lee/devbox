@@ -69,6 +69,18 @@ pub(crate) fn profile_identity(
     direct: Option<&Path>,
 ) -> Option<ProfileIdentity> {
     let launch = plain_launch(&profile.command, Some(home));
+    if profile.acp.is_none() {
+        // Keep the PATH evidence only when it reaches the program the
+        // conversation parser found. A wrapper such as nice is insufficient.
+        let invocation = devbox_harness::profile::invocation(&profile.command, Some(home))?;
+        let identified = launch
+            .as_ref()
+            .map(|line| line.words[0].as_str())
+            .or_else(|| program_of(&profile.command))?;
+        if identified != invocation.words[0] {
+            return None;
+        }
+    }
     let mut programs = Vec::new();
     let program = match &launch {
         Some(line) if profile.acp.is_none() && (direct.is_none() || !line.envs.is_empty()) => {

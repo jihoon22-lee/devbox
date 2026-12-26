@@ -235,6 +235,39 @@ async fn a_replaced_project_gets_no_git_writes() {
 }
 
 #[tokio::test]
+async fn nice_cannot_hide_a_retargetable_launcher() {
+    let mut f = Fixture::new();
+    let bin = f.svc.paths.home.join("bin");
+    fs::create_dir(&bin).expect("bin");
+    devbox_test_support::write_executable(&bin.join("one"), "#!/bin/sh\nexit 1\n");
+    let tool = bin.join("claude");
+    symlink("one", &tool).expect("link");
+    let mut profile = crate::profile::resolve(&[], "claude").expect("profile");
+    profile.command = format!("/usr/bin/nice -n 5 {}", tool.display());
+    Arc::get_mut(&mut f.svc)
+        .expect("service")
+        .profiles
+        .push(profile);
+    let mut target = choice(&bin, "claude", "default");
+    target.step = Some(crate::delegation::Rights::All);
+    let result = f
+        .svc
+        .prepare_targets(
+            &[target],
+            None,
+            crate::delegation::Rights::All,
+            None,
+            None,
+            None,
+        )
+        .await;
+    let Err(Fail::Domain(AgentsError::PairInvalid { why, .. })) = result else {
+        panic!("cannot confirm only nice: {result:?}");
+    };
+    assert_eq!(why, crate::delegation::settings::PairProblem::Launcher);
+}
+
+#[tokio::test]
 async fn a_retargeted_launcher_never_reaches_the_host() {
     let mut f = Fixture::new();
     let bin = f.svc.paths.home.join("bin");

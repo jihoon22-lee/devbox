@@ -31,6 +31,8 @@ const pairProblems: Record<PairProblem, string> = {
   changed: "값이 바뀌었습니다. 다시 확인하세요.",
   settings: "폴더의 도구 설정 파일이 너무 크거나 읽을 수 없어 맡길 수 없습니다",
   profile: "도구 프로필이 바뀌었습니다",
+  launcher: "도구의 실제 실행 파일을 확인할 수 없습니다. 도구를 직접 실행하는 프로필을 선택하세요.",
+  askEveryTime: "열 때마다 확인해야 하는 도구 설정이 있어 자동으로 작업을 맡길 수 없습니다.",
   project: "프로젝트나 기준 브랜치를 쓸 수 없습니다",
 };
 type Domain = "agents" | "projects" | "terminal";

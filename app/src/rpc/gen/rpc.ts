@@ -1361,7 +1361,7 @@ export type OverviewState = "live" | "failed" | "other";
 export type Pair = { name: string, value: string, };
 export type PairChoice = { id?: string, name: string, profile: string, settings: ChosenSettings, place: PairPlace, shared: boolean, confirm: boolean, step?: Rights, };
 export type PairPlace = { "kind": "project", projectId: string, baseBranch: string, } | { "kind": "folder", path: string, };
-export type PairProblem = "wider" | "permission" | "shared" | "changed" | "profile" | "project" | "settings";
+export type PairProblem = "wider" | "permission" | "shared" | "changed" | "profile" | "launcher" | "askEveryTime" | "project" | "settings";
 export type Part = { "kind": "text", name: string, value: string, contentType: string | null, } | { "kind": "file", name: string, path: string, fileName: string | null, contentType: string | null, };
 export type PastLeaves = { folder: string | null, branch: string | null, 
 /**

@@ -30,6 +30,9 @@ fn problem(name: &str, (reason, error): (Recheck, Fail<AgentsError>)) -> Fail<Ag
         return error;
     }
     let why = match reason {
+        Recheck::Profile if matches!(error, Fail::Domain(AgentsError::InvalidInput)) => {
+            PairProblem::Launcher
+        }
         Recheck::Profile => PairProblem::Profile,
         Recheck::Project => PairProblem::Project,
         Recheck::Folder => PairProblem::Changed,

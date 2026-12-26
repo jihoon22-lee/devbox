@@ -103,6 +103,8 @@ pub enum PairProblem {
     Shared,
     Changed,
     Profile,
+    Launcher,
+    AskEveryTime,
     Project,
     Settings,
 }
