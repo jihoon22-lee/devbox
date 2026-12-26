@@ -93,14 +93,14 @@ async fn run(test: impl AsyncFnOnce(&mut Fixture)) {
 }
 
 async fn run_with_buffer(buffer: Buffer, test: impl AsyncFnOnce(&mut Fixture)) {
-    generation(buffer, 1, true, ServerParent::Tool, test).await;
+    generation(buffer, 1, true, (ServerParent::Tool, TOOL), test).await;
 }
 
 async fn generation(
     buffer: Buffer,
     number: u32,
     again: bool,
-    parent: ServerParent,
+    (parent, script): (ServerParent, &str),
     test: impl AsyncFnOnce(&mut Fixture),
 ) {
     let dir = tempfile::tempdir().expect("work");
@@ -111,7 +111,7 @@ async fn generation(
         generation: number,
         socket: folder.join("host"),
     };
-    let script = admission::script(parent);
+    admission::prepare(folder, script);
     let spec = StartFile {
         protocol: PROTOCOL,
         socket: target.socket.clone(),
