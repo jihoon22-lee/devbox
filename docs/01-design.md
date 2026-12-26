@@ -888,7 +888,7 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 | `observe` | 포트(`/proc/net/tcp*`)·프로세스(`/proc`)·사용자 systemd unit 목록(읽기 전용)·문제 추출·WSL 자원(PSI·meminfo·df)·로그 소스(파일 tail·컨테이너 로그) | `observe.port_list/processes/units/problems/system`, `logs.search/quote`(인용은 저장한 비밀 값과 알려진 토큰 형식만 가린다) | `observe.problems.changed` |
 | `lsp` | 서버 수명(프로젝트·언어별, 세션 0개부터 15분 유휴 종료), 메시지 단위 중계(데몬이 Content-Length 프레이밍을 벗기고 붙여 JSON 문자열을 주고받음, `@codemirror/lsp-client`의 `Transport`와 맞춤) + `publishDiagnostics` 엿보기, URI 권위, UTF-16 위치만 광고, 재시작 백오프(5분 3회 초과면 실패), 서버 감지·설치 명령. `/mnt/c`의 Windows 쪽 변경은 inotify가 감지하지 못함 | `lsp.open/close/servers/install` | 스트림, `lsp.restarted` |
 | `documents` | 문서 lease·읽기·저장(CAS·원자적 교체·mode/EOL/BOM 보존)·저널·rename·외부 변경 감시. 저널은 데이터 폴더(`<data>/journals/`)에만 둔다. 원자적 교체의 같은 폴더 임시 파일은 `.devbox-tmp-<난수>` 이름을 쓰고, 트리·감시·색인·링크 재작성에서 제외하며, 데몬 시작 때 1시간 넘은 것을 지운다(CV-F06) | `documents.claim/release/save/journal/rename` | `documents.changed` |
-| `notes` | vault·frontmatter·위키링크·백링크·템플릿·첨부·링크 재작성·일일 기록·살균 HTML·태그별 목록·되풀이해도 한 번만 넣기·데이터베이스 | `notes.tree/daily/render/links/with_tag/insert_preview/insert/...`, `notes.database_view`, `notes.row`, `notes.row_update`, `notes.database_update`, `notes.database_create`, `notes.row_create`, `notes.row_attach` | `notes.changed` | |
+| `notes` | vault·frontmatter·위키링크·백링크·템플릿·첨부·링크 재작성·일일 기록·살균 HTML·태그별 목록·되풀이해도 한 번만 넣기·데이터베이스 | `notes.tree/daily/render/links/with_tag/insert_preview/insert/...`, `notes.database_view`, `notes.row`, `notes.row_update`, `notes.database_update`, `notes.database_create`, `notes.row_create`, `notes.row_preview`, `notes.row_attach` | `notes.changed` |
 | `search` | 노트 FTS5(`index.db`) + 코드 검색(`grep-searcher`·`ignore`) + 파일 이름, 저장된 검색 | `search.query/saved` | — |
 | `activity` | 이벤트 저장(묶어 쓰기), sessionizer(idle), 개인정보 규칙 검증·저장, 프로젝트 귀속, 요약·내보내기 | `activity.ingest/day/range/rules/summary` | `activity.changed` |
 | `api` | HTTP·GraphQL·WS·SSE·gRPC·MCP 실행, 환경·변수·비밀, 인증·쿠키·TLS, assertion·캡처, 실행기, 코드 생성, 가져오기, 기록 | `api.send/cancel/collections/import/codegen/...` | 스트림 |
@@ -1085,7 +1085,7 @@ CV·AR이 확정한 v0.9.0 결함을 새 구조에서 어떻게 막는지 적는
 |---|---|---|---|
 | L1 | Rust 단위: 도메인 순수 로직, `mux` 라우팅, 이식한 기존 테스트 | Linux | 매 PR |
 | L2 | 데몬 통합: `DEVBOX_INSTANCE=test-<난수>`로 실제 git·tmux·systemd user에서 데몬을 띄워 RPC 시나리오 실행 | Linux(WSL·CI) | 매 PR |
-| L3 | 화면 E2E 106개. Playwright(Chromium) + dev-gateway + 실제 데몬으로 여정을 검증한다. 별도로 측정할 때만 켜는 시험 11개가 있다 | Linux | 매 PR 전부(측정 제외) |
+| L3 | 화면 E2E 117개. Playwright(Chromium) + dev-gateway + 실제 데몬으로 여정을 검증한다. 별도로 측정할 때만 켜는 시험 12개가 있다 | Linux | 매 PR 전부(측정 제외) |
 | 브라우저 부품 시험 | 실제 Chromium에서 데몬 없이 노트 편집기만 띄워 키·조합·초점·선택·배치를 검증한다(146개) | Linux | 매 PR 전부 |
 | L4 | Windows: `crates/win` 단위 테스트, 앱 빌드, self-check | Windows CI | 태그, 수동 실행, `app/src-tauri/**`·`crates/win/**`를 바꾼 PR |
 | L5 | 에이전트 Windows CI 설치본 스모크 | Windows(WSL에서 절대 경로 PowerShell 호출) | S1부터 하위 프로젝트마다 PR 전 1회. 사용자 실사용은 기능 완성 뒤 기본, S2 뒤 선택적 조기 사용 |

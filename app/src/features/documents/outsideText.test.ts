@@ -381,10 +381,9 @@ describe("in the editor of the documents", () => {
       const random = numbers(14_8);
       const paths = ["a.md", "b.md", "c.md", "d.md"];
       const row = "---\ndevbox-row: ops/a\nstate: doing\n---\n";
-      const extensions = rowNote;
       await open(Object.fromEntries(paths.map((path, i) => [path, (i % 2 ? row : "") + writing(random, PIECES, 30)])));
       let shown = "a.md";
-      const rendered = render(host(shown, { extensions, layer, onLayerFailed: failed }));
+      const rendered = render(host(shown, { extensions: rowNote, layer, onLayerFailed: failed }));
       let held = 0;
       const check = (step: string) => {
         const view = editor();
@@ -464,7 +463,7 @@ describe("in the editor of the documents", () => {
           shown = random.pick(paths);
           // The edit view gets another chance, to fail more than once in each document.
           failedLayers.clear();
-          rendered.rerender(host(shown, { extensions, layer, onLayerFailed: failed }));
+          rendered.rerender(host(shown, { extensions: rowNote, layer, onLayerFailed: failed }));
         }
         check(`step ${i}, ${what}`);
       }

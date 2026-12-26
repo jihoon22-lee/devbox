@@ -111,10 +111,7 @@ test("seven headings keep their eight pixel offset with known pictures", async (
   const section = "\n\n" + picture + "\n\n" + "본문\n\n".repeat(22);
   const headings = Array.from({ length: 7 }, (_, i) => "제목 " + i);
   const text = "위" + section + headings.map((name) => "# " + name + section.replace("![글]", `![${name}]`)).join("");
-  await editor.open(text, {
-    views: true,
-    outline: true,
-  });
+  await editor.open(text, { views: true, outline: true });
   await expect(page.locator(".cm-note-picture img").first()).toHaveJSProperty("naturalHeight", 120);
   for (const name of [6, 2, 4, 0, 5, 1, 3].map((i) => headings[i]!)) {
     await page.getByRole("button", { name, exact: true }).click();
