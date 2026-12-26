@@ -14,7 +14,7 @@ use devbox_harness::adapter::{Event, FolderSettings, Open, TurnBy};
 use std::path::PathBuf;
 
 /// A direct instruction was given to the tool, which is another one than its folder's files say.
-async fn held_back(f: &Fixture, before: Option<PauseReason>) {
+pub(super) async fn held_back(f: &Fixture, before: Option<PauseReason>) {
     f.running("a").await;
     queue_tests::asked(f, "a", "later", SubmitHow::Queue).await;
     queue_tests::asked(f, "a", "typed", SubmitHow::Send).await;

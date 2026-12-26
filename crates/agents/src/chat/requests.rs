@@ -14,7 +14,10 @@ use crate::{
 };
 use devbox_harness::{
     adapter::Command,
-    model::{ChatAnswer, ChatAsk, ChatChoice, ChatItemBody, RequestState, check_answer},
+    model::{
+        ChatAnswer, ChatAsk, ChatChoice, ChatItemBody, ChatRequest, FieldAnswer, OPTION,
+        RequestState, check_answer,
+    },
 };
 use devbox_protocol::Done;
 use rusqlite::Transaction;
@@ -175,6 +178,10 @@ fn everything(
         return Ok(None);
     }
     if record.turn.is_some() || record.awaiting_turn.is_some() || chats::sending(tx, &chat.id)? {
+        if record.interrupt_delivery == Some(InterruptDelivery::Failed) {
+            // The user explicitly asked again.
+            record.interrupt_delivery = None;
+        }
         record.stopping = Some(at_ms);
         if linked && let Some(turn) = &record.turn {
             record.interrupting = true;
@@ -195,7 +202,19 @@ pub(super) fn halt(
     if !stop::pending(tx, &chat.id)? {
         return Ok(None);
     }
-    everything(tx, chat, linked, now_ms())
+    halt_marked(tx, chat, linked)
+}
+
+fn halt_marked(
+    tx: &Transaction<'_>,
+    chat: &mut ChatRow,
+    linked: bool,
+) -> rusqlite::Result<Option<Command>> {
+    if chat.record.interrupt_delivery == Some(InterruptDelivery::Failed) {
+        return Ok(None);
+    }
+    let at_ms = chat.record.stopping.unwrap_or_else(now_ms);
+    everything(tx, chat, linked, at_ms)
 }
 
 /// The turn arrived after the stop, or the host is reachable again.
@@ -206,7 +225,7 @@ pub(super) fn deferred(
     let r = &chat.record;
     if let Some(at_ms) = r.stopping
         && !r.interrupting
-        && r.stop_answers.is_empty()
+        && (r.stop_answers.is_empty() || r.interrupt_delivery == Some(InterruptDelivery::Retried))
         && r.turn.is_some()
     {
         return everything(tx, chat, true, at_ms);
@@ -214,20 +233,82 @@ pub(super) fn deferred(
     Ok(None)
 }
 
-/// A reconnect can also report that a stored interrupt never reached the host.
+/// A child may open another turn on the same connection while a steer or compaction
+/// keeps its marker alive. Check it before choosing any new work.
 pub(super) fn due(
     tx: &Transaction<'_>,
     chat: &mut ChatRow,
     task: &crate::AgentTask,
-    replaying: bool,
-) -> rusqlite::Result<Option<Command>> {
-    if replaying
-        && task.delegated_by.is_some()
-        && let Some(command) = halt(tx, chat, true)?
-    {
-        return Ok(Some(command));
+) -> rusqlite::Result<Vec<Command>> {
+    let mut commands = Vec::new();
+    if task.delegated_by.is_some() && stop::pending(tx, &chat.id)? {
+        commands.extend(halt_marked(tx, chat, true)?);
+        refuse_unscoped(tx, chat, &mut commands)?;
+    } else {
+        commands.extend(deferred(tx, chat)?);
     }
-    deferred(tx, chat)
+    Ok(commands)
+}
+
+/// An adapter can detach a request from the turn. Its end will no longer close the card.
+fn refuse_unscoped(
+    tx: &Transaction<'_>,
+    chat: &mut ChatRow,
+    commands: &mut Vec<Command>,
+) -> rusqlite::Result<()> {
+    for mut row in chats::open_requests(tx, &chat.id)? {
+        if row.stored.turn.is_some() {
+            continue;
+        }
+        let ChatItemBody::Request(request) = &mut row.stored.item else {
+            continue;
+        };
+        if request.state != RequestState::Open {
+            continue;
+        }
+        let open = if let Some(answer) = refusal(request) {
+            request.state = RequestState::Answering {
+                answer: answer.clone(),
+            };
+            commands.push(Command::Answer {
+                request: row.key.clone(),
+                answer,
+            });
+            true
+        } else {
+            request.state = RequestState::Gone;
+            false
+        };
+        chats::put_item(tx, chat, &row.key, open, &row.stored)?;
+    }
+    Ok(())
+}
+
+fn refusal(request: &ChatRequest) -> Option<ChatAnswer> {
+    for choice in [ChatChoice::Refuse, ChatChoice::RefuseAndStop] {
+        if request.answers.contains(&choice) {
+            return Some(ChatAnswer::Choice { choice });
+        }
+    }
+    if !matches!(request.ask, ChatAsk::Permission { .. }) {
+        return None;
+    }
+    let option = request.options.iter().find(|option| option.refuses)?;
+    if request
+        .options
+        .iter()
+        .any(|other| other.value == option.value && !other.refuses)
+    {
+        return None;
+    }
+    let answer = ChatAnswer::Fields {
+        fields: vec![FieldAnswer {
+            name: OPTION.into(),
+            values: vec![option.value.clone()],
+        }],
+    };
+    check_answer(request, &answer).ok()?;
+    Some(answer)
 }
 
 impl AgentsService {

@@ -13,7 +13,7 @@ use crate::{
 };
 use devbox_core::log::place_only;
 use devbox_harness::{
-    adapter::{Adapter, Event, Input, Open, OpenFailure, ProcessStep, Step, Tool, Write},
+    adapter::{Adapter, Command, Event, Input, Open, OpenFailure, ProcessStep, Step, Tool, Write},
     client::HostClient,
 };
 use std::{
@@ -222,6 +222,9 @@ impl AgentsService {
             link.changes.push(match event {
                 // The adapter says the same for one the tool turned down.
                 Event::SettingRefused { key, .. } if unwritten => Change::NotSet { at_ms, key },
+                Event::InterruptFailed { turn } if unwritten && link.replay.is_some() => {
+                    Change::UnwrittenInterrupt { at_ms, turn }
+                }
                 event => Change::Event { at_ms, event },
             });
             link.urgent = true;
@@ -283,13 +286,25 @@ impl AgentsService {
 }
 
 impl AgentsService {
+    /// An adapter drops an answer to a card it has already closed. Do not wait for
+    /// a confirmation that cannot follow that refusal.
+    pub(super) fn give_stop(&self, id: &str, link: &mut Link, command: Command) {
+        let Command::Answer { request, .. } = &command else {
+            return self.give(id, link, command);
+        };
+        let request = request.clone();
+        let before = (link.writes.len(), link.changes.len());
+        self.give(id, link, command);
+        if before == (link.writes.len(), link.changes.len()) {
+            link.changes.push(Change::Event {
+                at_ms: crate::service::now_ms(),
+                event: Event::AnswerFailed { request },
+            });
+        }
+    }
+
     /// Gives the adapter a command within the write that stores what it answers.
-    pub(super) fn give(
-        &self,
-        id: &str,
-        link: &mut Link,
-        command: devbox_harness::adapter::Command,
-    ) {
+    pub(super) fn give(&self, id: &str, link: &mut Link, command: Command) {
         if self
             .step(id, link, Input::Do(command), crate::service::now_ms())
             .is_err()

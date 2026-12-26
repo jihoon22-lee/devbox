@@ -257,3 +257,62 @@ async fn a_stop_catches_a_turn_on_its_way() {
         assert_eq!(stop(&f, "a", turn("one")).await.expect("again"), None);
     }
 }
+
+#[tokio::test]
+async fn a_turnless_finish_stops_before_selecting_the_next_reservation() {
+    use super::settings_turn_tests::step;
+    for accepted in [false, true] {
+        let f = Fixture::new();
+        f.running("a").await;
+        asked(&f, "a", "A", SubmitHow::Send).await;
+        assert_eq!(step(&f, vec![]).await, "send");
+        stop(&f, "a", InterruptWhat::Everything {})
+            .await
+            .expect("stop");
+        asked(&f, "a", "B", SubmitHow::Queue).await;
+        if accepted {
+            assert_eq!(
+                step(
+                    &f,
+                    vec![event(Event::Accepted {
+                        instruction: "A".into()
+                    })]
+                )
+                .await,
+                "nothing"
+            );
+        }
+        assert_eq!(
+            step(
+                &f,
+                vec![event(Event::Finished {
+                    instruction: "A".into()
+                })]
+            )
+            .await,
+            "nothing"
+        );
+        let r = f.row("a").await.record;
+        assert_eq!(r.stopping, None);
+        assert_eq!(r.paused, Some(PauseReason::Interrupted));
+        assert_eq!(f.instruction("B").await.state, InstructionState::Queued);
+        asked(&f, "a", "new", SubmitHow::Send).await;
+        assert_eq!(send_next(&f, "a").await.as_deref(), Some("new"));
+        f.apply(
+            "a",
+            vec![
+                event(Event::Accepted {
+                    instruction: "new".into(),
+                }),
+                started("new"),
+            ],
+        )
+        .await;
+        assert!(
+            f.write("a", |tx, chat, task| requests::due(tx, chat, task))
+                .await
+                .is_empty()
+        );
+        assert_eq!(step(&f, vec![completed("new")]).await, "nothing");
+    }
+}

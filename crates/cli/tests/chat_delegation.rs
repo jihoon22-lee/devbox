@@ -197,7 +197,17 @@ async fn stopping_a_parent_reaches_every_child() {
 
 #[tokio::test]
 async fn a_stop_survives_the_daemon() {
-    let mut f = family(false, false).await;
+    crash_after_stop(false).await;
+}
+
+#[tokio::test]
+async fn a_direct_child_stop_survives_the_daemon() {
+    crash_after_stop(true).await;
+}
+
+async fn crash_after_stop(direct: bool) {
+    let mut f = family(direct, false).await;
+    let target = if direct { &f.child } else { &f.parent };
     drop(f.app);
     f.chat.terminate(PATIENCE).await;
     f.chat
@@ -206,14 +216,22 @@ async fn a_stop_survives_the_daemon() {
         .push(("DEVBOX_TEST_FAULT".into(), "stop.stored".into()));
     f.chat.daemon.launch();
     let app = f.chat.daemon.client().await;
-    let _ = app
-        .raw_call("agents.interrupt", stop(&f.parent), None)
-        .await;
+    let _ = app.raw_call("agents.interrupt", stop(target), None).await;
     drop(app);
     f.chat.dies().await;
     assert_eq!(interrupted(&f.script), 0);
+    assert_eq!(interrupted(&f.chat.script), 0);
     f.chat.relaunch();
     let app = f.chat.daemon.client().await;
+    if direct {
+        state(&app, &f.parent, "running").await;
+        state(&app, f.waiting.as_deref().expect("sibling"), "waiting").await;
+        assert_eq!(interrupted(&f.chat.script), 0);
+        assert_eq!(interrupted(&f.chat.folder.join("waiting.json")), 0);
+    } else {
+        stopped(&app, &f.parent).await;
+        assert_eq!(interrupted(&f.chat.script), 1);
+    }
     stopped(&app, &f.child).await;
     assert_eq!(interrupted(&f.script), 1);
 }
@@ -262,7 +280,16 @@ async fn a_deaf_child_stays_stopping() {
             .await,
         std::slice::from_ref(&f.child)
     );
+    let sql = format!(
+        "SELECT CAST(json_extract(body,'$.sentWrite') AS TEXT) FROM agents_chats WHERE id='{}'",
+        f.child
+    );
+    let before = f.chat.query(&sql).await;
     call(&f.app, "agents.interrupt", stop(&f.parent)).await;
+    // A no-op on the same actor waits behind Halt. Check even writes still in transit.
+    let fence = json!({"id":f.child,"generation":1,"what":{"type":"work","work":"absent"}});
+    call(&f.app, "agents.interrupt", fence).await;
+    assert_eq!(f.chat.query(&sql).await, before);
     assert_eq!(interrupted(&f.script), 1);
 }
 

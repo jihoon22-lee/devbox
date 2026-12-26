@@ -85,9 +85,9 @@ impl Applying<'_, '_> {
                 self.close(&request, ItemStatus::Stopped, true)?;
             }
             Event::AnswerFailed { request } => self.answer_failed(at_ms, &request)?,
-            Event::InterruptFailed { turn } => self.interrupt_failed(at_ms, turn, None)?,
+            Event::InterruptFailed { turn } => self.interrupt_failed(at_ms, turn, false)?,
             Event::CardStopFailed { turn, request } => {
-                self.interrupt_failed(at_ms, turn, Some(request))?
+                self.stop_answer_failed(at_ms, turn, &request)?
             }
             Event::Work(work) => {
                 self.chat.record.work = work.map(|mut work| {
@@ -339,9 +339,9 @@ impl Applying<'_, '_> {
     fn stop_over(&mut self) -> rusqlite::Result<()> {
         if self.chat.record.stopping.is_some() {
             self.chat.record.stopped = self.chat.record.sends;
-            self.chat.record.clear_stop();
             queue::pause(self.tx, self.chat, PauseReason::Interrupted)?;
         }
+        self.chat.record.clear_stop();
         Ok(())
     }
 
@@ -353,8 +353,15 @@ impl Applying<'_, '_> {
         let ChatItemBody::Request(request) = &mut row.stored.item else {
             return Ok(());
         };
-        if !matches!(request.state, RequestState::Answering { .. }) {
+        let RequestState::Answering { answer } = &request.state else {
             return Ok(());
+        };
+        // An unavailable refusal cannot count as an answer or loop on the same card.
+        if row.stored.turn.is_none()
+            && request.refused_by(answer)
+            && crate::delegation::stop::pending(self.tx, &self.chat.id)?
+        {
+            return item::close(self.tx, self.chat, row, ItemStatus::Stopped, false);
         }
         // Only the stop that went with this answer is taken back.
         self.chat.record.stop_answers.retain(|of| of != key);
@@ -366,22 +373,24 @@ impl Applying<'_, '_> {
     }
 
     /// One that crossed the end of its turn says nothing.
-    fn interrupt_failed(
+    pub(super) fn interrupt_failed(
         &mut self,
         at_ms: i64,
         turn: String,
-        card: Option<String>,
+        unwritten: bool,
     ) -> rusqlite::Result<()> {
         if self.open_turn().as_ref() != Some(&turn) {
             return Ok(());
         }
-        if let Some(key) = card {
-            // Its row may already have closed, independently of this interrupt.
-            self.chat.record.stop_answers.retain(|of| *of != key);
-        } else {
-            self.chat.record.interrupting = false;
+        let record = &mut self.chat.record;
+        let sent = std::mem::take(&mut record.interrupting);
+        if unwritten && sent && record.interrupt_delivery.is_none() {
+            // Keep the original stop. The actor gives this turn one more interrupt.
+            record.interrupt_delivery = Some(InterruptDelivery::Retried);
+            return Ok(());
         }
-        self.chat.record.settle_stop();
+        record.interrupt_delivery = Some(InterruptDelivery::Failed);
+        record.settle_stop();
         let code = NoticeCode::InterruptFailed;
         self.notice(at_ms, Some(turn), NoticeLevel::Warning, code, "")
     }

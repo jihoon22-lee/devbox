@@ -56,6 +56,9 @@ pub(crate) fn stop_with_children(
     at_ms: i64,
 ) -> rusqlite::Result<Vec<String>> {
     let id = &parent.id;
+    // A direct stop of a child also covers its pending turns and unscoped requests.
+    // Only a bound child can be marked. Its parent and siblings are untouched.
+    mark(tx, id, at_ms)?;
     let returned = seats::give_back(tx, id, None)?;
     // Settle before this stop marks children: those marks are not effects of earlier calls.
     let tells = super::calls::settle(tx, id, parent.generation, super::calls::Why::Stopped)?;

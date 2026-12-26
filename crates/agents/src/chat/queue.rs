@@ -31,6 +31,8 @@ pub(crate) fn stop(record: &mut ChatRecord, reason: PauseReason) {
         record.capacity_pause = Some(reason);
     } else if matches!(record.paused, None | Some(PauseReason::Returned)) {
         record.paused = Some(reason);
+    } else if record.paused == Some(PauseReason::Trust) && reason == PauseReason::Interrupted {
+        record.interrupted_under_trust = true;
     }
 }
 
@@ -62,9 +64,11 @@ pub fn pause(
 pub(super) fn end_empty_stop(tx: &Transaction<'_>, chat: &mut ChatRow) -> rusqlite::Result<()> {
     use PauseReason::{Trust, User};
     let ends = !matches!(chat.record.paused, None | Some(Trust | User));
-    if (ends || chat.record.capacity_pause.is_some()) && chats::unfinished(tx, &chat.id)?.is_empty()
+    if (ends || chat.record.capacity_pause.is_some() || chat.record.interrupted_under_trust)
+        && chats::unfinished(tx, &chat.id)?.is_empty()
     {
         chat.record.capacity_pause = None;
+        chat.record.interrupted_under_trust = false;
         if ends {
             chat.record.paused = None;
         }
@@ -413,6 +417,9 @@ pub(super) fn change(
                     chat.record.capacity_pause = capacity;
                     return Err(AgentsError::from(full).into());
                 }
+            }
+            if chat.record.paused.is_none() {
+                chat.record.interrupted_under_trust = false;
             }
         }
         QueueChange::Settle {

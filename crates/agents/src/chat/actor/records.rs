@@ -134,8 +134,11 @@ impl AgentsService {
         out: Out,
     ) -> rusqlite::Result<Went> {
         let mut went = Went::default();
-        if let Some(command) = crate::chat::requests::due(tx, chat, task, link.replay.is_some())? {
-            self.give(id, link, command);
+        let stops = crate::chat::requests::due(tx, chat, task)?;
+        if !stops.is_empty() {
+            for command in stops {
+                self.give_stop(id, link, command);
+            }
             return Ok(went);
         }
         if self.chat_profile(task, &chat.record.tool).is_err() {
@@ -330,8 +333,6 @@ impl Actor {
                 baseline = read.ok().map(|processes| processes.now);
             }
             self.svc.seal(&self.id, link, false);
-            link.urgent = false;
-            link.save_at = None;
             if std::mem::take(&mut link.instruction_written) {
                 self.svc.reached(Fault::SendWritten);
             }
@@ -393,6 +394,7 @@ impl Actor {
                 })?;
                 if let Some(link) = &mut link {
                     link.urgent = false;
+                    link.save_at = None;
                     if let Some(last) = link.writes.iter().map(|write| write.id).max() {
                         link.reached.sent = link.reached.sent.max(last);
                     }

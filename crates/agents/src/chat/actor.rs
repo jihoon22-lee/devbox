@@ -18,6 +18,8 @@ mod retry_open_tests;
 #[cfg(test)]
 mod retry_tests;
 mod setting;
+#[cfg(test)]
+mod stop_tests;
 mod trust;
 #[cfg(test)]
 mod waits_tests;

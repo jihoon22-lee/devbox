@@ -144,8 +144,7 @@ impl Actor {
         } else if stopped {
             // It has its answer now. A stop for another reason is not lifted by that.
             ask = ask.and(move |_, chat, task| {
-                let trust = |why: &mut PauseReason| *why == PauseReason::Trust;
-                chat.record.paused.take_if(trust);
+                chat.record.lift_trust();
                 settings::trusted(&mut chat.record);
                 chat.record.folder_changed = changed;
                 end_question(task);

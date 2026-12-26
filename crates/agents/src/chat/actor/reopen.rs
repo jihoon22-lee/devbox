@@ -120,7 +120,7 @@ impl Actor {
                 chat.record.folder_changed = false;
                 raise_generation(chat, folder, fresh);
                 // Nothing is opened before that question is answered.
-                chat.record.paused.take_if(|why| *why == PauseReason::Trust);
+                chat.record.lift_trust();
                 // What the user opens again sends nothing by itself, and tells of nothing before.
                 if why.is_some_and(ReopenFor::by_user) {
                     pause(tx, chat, PauseReason::Ended).internal("pause instructions")?;
@@ -436,7 +436,9 @@ impl Actor {
             .filter(|id| queue.iter().any(|row| row.id == *id))
             .map(str::to_owned);
         // A request that is let through answers the folder's question, so that stop is over.
-        let lifted = |why: &PauseReason| *why == PauseReason::Trust && sends != Sends::Settled;
+        let lifted = |why: &PauseReason| {
+            *why == PauseReason::Trust && sends != Sends::Settled && !record.interrupted_under_trust
+        };
         let mut paused = record
             .paused
             .filter(|why| !lifted(why))

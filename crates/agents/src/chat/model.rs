@@ -283,6 +283,14 @@ pub enum PauseReason {
     Folder,
 }
 
+/// The exceptional outcomes of this turn's interrupt. An ordinary write waits for the end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum InterruptDelivery {
+    Retried,
+    Failed,
+}
+
 /// The stored body of a conversation.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -361,6 +369,9 @@ pub struct ChatRecord {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub capacity_pause: Option<PauseReason>,
     pub paused: Option<PauseReason>,
+    /// The user stopped the reservations while the folder question was already showing.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) interrupted_under_trust: bool,
     /// An instruction that goes out ahead of the reservations.
     pub direct: Option<String>,
     /// The commands the tool told of.
@@ -377,6 +388,9 @@ pub struct ChatRecord {
     pub stopped: u64,
     /// An interrupt for that turn went to the tool and has not failed.
     pub interrupting: bool,
+    /// Scoped to the stored generation and open turn, like `interrupting`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) interrupt_delivery: Option<InterruptDelivery>,
     /// The requests whose answer asked for that stop too and has not failed.
     pub stop_answers: Vec<String>,
     /// What ran in this generation, `(pid, start time)`, right before its first instruction went
@@ -417,7 +431,15 @@ impl ChatRecord {
     pub(crate) fn clear_stop(&mut self) {
         self.stopping = None;
         self.interrupting = false;
+        self.interrupt_delivery = None;
         self.stop_answers.clear();
+    }
+
+    pub(super) fn lift_trust(&mut self) {
+        if self.paused == Some(PauseReason::Trust) {
+            self.paused = std::mem::take(&mut self.interrupted_under_trust)
+                .then_some(PauseReason::Interrupted);
+        }
     }
 
     /// Other files were there than the open tool was opened with, and it may have taken them. One

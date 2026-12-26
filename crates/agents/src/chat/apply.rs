@@ -118,6 +118,8 @@ pub enum Change {
     Failed { at_ms: i64, failure: ChatFailure },
     /// A `Set` of this setting certainly did not reach the tool.
     NotSet { at_ms: i64, key: SettingKey },
+    /// Recovery confirmed that the host never got this interrupt.
+    UnwrittenInterrupt { at_ms: i64, turn: String },
     /// The process has ended. `asked`: we told it to.
     Over { at_ms: i64, asked: bool },
     /// The files of the folder are not those the open tool was opened with, so an instruction was
@@ -299,16 +301,6 @@ impl<'a, 't> Applying<'a, 't> {
         self.take_in(changes)?;
         let more = then(self.tx, self.chat, self.task)?;
         self.take_in(more)?;
-        // An instruction can finish without ever opening its turn.
-        let record = &mut self.chat.record;
-        if record.stopping.is_some()
-            && record.turn.is_none()
-            && record.awaiting_turn.is_none()
-            && !chats::sending(self.tx, &self.chat.id)?
-        {
-            record.clear_stop();
-            queue::pause(self.tx, self.chat, PauseReason::Interrupted)?;
-        }
         self.settle()
     }
 
@@ -336,6 +328,9 @@ impl<'a, 't> Applying<'a, 't> {
                     }
                 }
                 Change::Over { at_ms, asked } => self.over(at_ms, asked)?,
+                Change::UnwrittenInterrupt { at_ms, turn } => {
+                    self.interrupt_failed(at_ms, turn, true)?;
+                }
                 Change::NotSet { at_ms, key } => {
                     settings::not_set(&mut self.chat.record, key, at_ms);
                 }
@@ -352,6 +347,17 @@ impl<'a, 't> Applying<'a, 't> {
             }
         }
         self.write_texts()?;
+        // Settle a turnless finish before choosing another instruction, including when
+        // the finish itself was the adapter's immediate reply to a command.
+        let record = &mut self.chat.record;
+        if record.stopping.is_some()
+            && record.turn.is_none()
+            && record.awaiting_turn.is_none()
+            && !chats::sending(self.tx, &self.chat.id)?
+        {
+            record.clear_stop();
+            queue::pause(self.tx, self.chat, PauseReason::Interrupted)?;
+        }
         let failed = !self.failed_before && self.chat.record.failure.is_some();
         if self.broke_off && self.chat.record.direct.is_some() {
             self.not_sent = Some((None, self.over_ms));
