@@ -22,7 +22,8 @@ export function useReading(text: string, open: boolean, keep: string): Reading |
   const prior = slow.done ?? last.current ?? (cached && { reading: cached, open: true });
   const before = prior?.reading;
   const waiting =
-    text.length > LONG && (!before || text.length - before.text.length > LONG || !text.startsWith(before.text));
+    text.length > LONG &&
+    (!before || (!open && !!cached) || text.length - before.text.length > LONG || !text.startsWith(before.text));
   const latest = useRef({ text, open });
   latest.current = { text, open };
 

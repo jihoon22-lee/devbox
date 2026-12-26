@@ -1,5 +1,6 @@
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { OpenedContext } from "../opened";
 import { drawSelection, ReadingPlace } from "./deferredParts";
 import { Markdown } from "./Markdown";
 
@@ -105,4 +106,28 @@ it("draws the saved chunk immediately and fills a selection before copying", () 
   expect(view.container.querySelector("[data-pending-part]")).not.toBeNull();
   act(() => drawSelection(view.container));
   expect(view.container.querySelectorAll("pre")).toHaveLength(300);
+});
+
+it("yields before mounting a long answer that closed while away", async () => {
+  const owner = new Map<string, unknown>();
+  const text = "x".repeat(300000) + "\n\n" + growing;
+  const answer = (open: boolean) => (
+    <OpenedContext.Provider value={owner}>
+      <Markdown text={open ? text : text + "finished"} open={open} keep="9:answer" />
+    </OpenedContext.Provider>
+  );
+  const first = render(answer(true));
+  await waitFor(() => expect(first.container.textContent?.includes("x = 299;")).toBe(true));
+  first.unmount();
+  let ready = false;
+  const tick = new Promise<void>((done) =>
+    setTimeout(() => {
+      ready = !!document.querySelector("[data-chunk]");
+      done();
+    }, 0),
+  );
+  const view = render(answer(false));
+  await act(() => tick);
+  expect(ready).toBe(false);
+  await waitFor(() => expect(view.container.textContent?.endsWith("finished")).toBe(true));
 });
