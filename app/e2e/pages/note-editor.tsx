@@ -1,8 +1,9 @@
 /** The editor alone over a fake documents daemon, for the browser tests in `editor-page.ts`. Not in the product. */
-import { isolateHistory, undo } from "@codemirror/commands";
+import { isolateHistory, redoDepth, undo, undoDepth } from "@codemirror/commands";
 import { forceParsing } from "@codemirror/language";
 import { type EditorState, type Extension, Transaction } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView } from "@codemirror/view";
+import { createSlot } from "../../src/features/notes/database/slot";
 import "../../src/ui/tokens.css";
 import "../../src/ui/global.css";
 import { createRoot } from "react-dom/client";
@@ -32,8 +33,9 @@ import { NoteBody } from "../../src/features/notes/NoteBody";
 import { useNoteMode } from "../../src/features/notes/noteMode";
 import { useNoteViews } from "../../src/features/notes/noteViews";
 import { pasteImage } from "../../src/features/notes/pasteImage";
-import { drawLines, NotesWire } from "../../src/features/notes/test-wire";
+import { databasePage, drawLines, NotesWire } from "../../src/features/notes/test-wire";
 import { ViewSwitch } from "../../src/features/notes/ViewSwitch";
+import { RpcError } from "../../src/rpc/client";
 import { RpcProvider } from "../../src/rpc/RpcProvider";
 import { ToastHost } from "../../src/ui";
 import { codeColors } from "../../src/ui/code/theme";
@@ -149,8 +151,21 @@ const image = () => {
   canvas.getContext("2d")?.fillRect(0, 0, 280, 120);
   return '<img alt="그림" src="' + canvas.toDataURL() + '">';
 };
+let idCheck: Promise<void> | undefined;
+let releaseId: (() => void) | undefined;
+wire.handlers["notes.database_view"] = async ({ view, at }) => {
+  if ((at as { by: string }).by === "id") {
+    await idCheck;
+    throw new RpcError("notes.not_found");
+  }
+  return databasePage(key.path, view);
+};
 wire.handlers["notes.render"] = (params) =>
-  String(params.text).startsWith("![") ? { html: image(), mermaid: [] } : drawLines(params);
+  String(params.text).includes("~~~devbox-db")
+    ? { html: '<pre><code class="language-devbox-db"></code></pre>', mermaid: [] }
+    : String(params.text).startsWith("![")
+      ? { html: image(), mermaid: [] }
+      : drawLines(params);
 let copied = "";
 const daemon = wire.docs;
 const counts = { starts: 0, ends: 0, failed: 0 };
@@ -214,6 +229,9 @@ const extensions = [
   folds,
   held,
   noteHost.of({
+    database: createSlot(),
+    newDatabase() {},
+    source() {},
     docId: () => useDocuments.getState().find(key)?.id,
     async render() {
       const template = document.createElement("template");
@@ -279,6 +297,9 @@ const noteEditor = {
       useDocuments.getState().connect(daemon, { journal: memoryJournal(), windowId: "main" });
       useDocuments.getState().open(other, { kind: "note" });
     }
+    // Picture widgets can request a render during the first layout, before
+    // the provider's passive effect. The app has a session before opening a note.
+    if (options.views) wire.client.start();
     if (options.made) useNoteViews.getState().settle(key.path, true);
     daemon.write(key, text);
     useDocuments.getState().open(key, { kind: "note" });
@@ -299,6 +320,45 @@ const noteEditor = {
         throw Error(message);
       },
     });
+  },
+  storedText: () => useDocuments.getState().find(key)?.text,
+  holdIdCheck(hold: boolean) {
+    if (hold)
+      idCheck = new Promise<void>((resolve) => {
+        releaseId = resolve;
+      });
+    else {
+      releaseId?.();
+      idCheck = undefined;
+    }
+  },
+  databaseInput() {
+    const host = editor().contentDOM.querySelector("[data-database-host]")!;
+    const input = document.createElement("input");
+    input.setAttribute("aria-label", "시험 입력");
+    host.append(input);
+  },
+  databaseHistory() {
+    const view = editor();
+    const snapshot = () => ({
+      text: view.state.doc.toString(),
+      selection: view.state.selection.toJSON(),
+      undo: undoDepth(view.state),
+      redo: redoDepth(view.state),
+    });
+    const before = snapshot();
+    const steps = ["historyUndo", "historyRedo"].map((inputType) => {
+      const cancelled = !view.contentDOM.dispatchEvent(
+        new InputEvent("beforeinput", { inputType, bubbles: true, cancelable: true }),
+      );
+      return { cancelled, after: snapshot() };
+    });
+    return { before, steps };
+  },
+  reverseMatch() {
+    const view = editor();
+    const { from, to } = view.state.selection.main;
+    view.dispatch({ selection: { anchor: to, head: from }, userEvent: "select.search" });
   },
   focus: () => editor().focus(),
   /** Another text in the same editor, not to be undone. `¦` is the cursor, two of them are a selection. */

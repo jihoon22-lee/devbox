@@ -1,7 +1,9 @@
 mod support;
 use devbox_notes::{
-    CreateNote, DailyParams, InsertSummary, NotePath, NotesBacklinks, NotesCreate, NotesDaily,
-    NotesInsertSummary, NotesRename, NotesRenameStatus, RenameNote, RenameOp, RenameState,
+    CellValue, CreateDatabase, CreateNote, CreateRow, DailyParams, DatabaseAt, InsertSummary,
+    NotePath, NotesBacklinks, NotesChanged, NotesCreate, NotesDaily, NotesDatabaseCreate,
+    NotesDatabaseView, NotesInsertSummary, NotesRename, NotesRenameStatus, NotesRow,
+    NotesRowCreate, RenameNote, RenameOp, RenameState, RowAt, RowParams, ShownDatabase, ViewParams,
 };
 use std::time::{Duration, Instant};
 use support::TestDaemon;
@@ -442,4 +444,152 @@ async fn markdown_subpage_of_a_hash_name_resolves_and_links_back_over_rpc() {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+#[tokio::test]
+async fn a_database_view_and_a_row_come_from_a_running_daemon() {
+    let page = "```devbox-db\n{\"version\":1,\"id\":\"ops\",\"fields\":[],\"views\":[{\"id\":\"all\",\"name\":\"전체\",\"type\":\"table\",\"columns\":[],\"filters\":[],\"sort\":[]}]}\n```\n";
+    let mut d = TestDaemon::fixture();
+    let vault = d.home.path().join("notes");
+    std::fs::create_dir_all(&vault).expect("owned fixture");
+    std::fs::write(vault.join("db.md"), page).expect("owned fixture");
+    std::fs::write(vault.join("row.md"), "---\ndevbox-row: ops/a1\n---\n").expect("owned fixture");
+    d.launch();
+    let client = d.client().await;
+    let asked = ViewParams {
+        at: DatabaseAt::Path {
+            path: "db.md".into(),
+        },
+        view: None,
+        cursor: None,
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let view = loop {
+        let view = support::bounded(client.call::<NotesDatabaseView>(&asked))
+            .await
+            .expect("notes.database_view");
+        if view.total == 1 || Instant::now() >= deadline {
+            break view;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!((view.view.as_deref(), view.total), (Some("all"), 1));
+    // The row is indexed now, so its definition is found.
+    let row = support::bounded(client.call::<NotesRow>(&RowParams {
+        at: RowAt::Path {
+            path: "row.md".into(),
+        },
+    }))
+    .await
+    .expect("notes.row");
+    assert_eq!(row.database.as_deref(), Some("ops"));
+    d.stop();
+
+    let mut d = with_config("[notes]\nvault = 'relative'\n");
+    d.launch();
+    let client = d.client().await;
+    for (method, params) in [
+        (
+            "notes.database_view",
+            serde_json::json!({"at": {"by": "path", "path": "db.md"}, "view": null, "cursor": null}),
+        ),
+        (
+            "notes.row",
+            serde_json::json!({"at": {"by": "path", "path": "row.md"}}),
+        ),
+    ] {
+        match client.raw_call(method, params, None).await {
+            Err(devbox_cli::client::ClientError::Rpc { code, .. }) => {
+                assert_eq!(code, "notes.disabled", "{method}")
+            }
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+    d.stop();
+}
+
+/// The user edits a row in another editor.
+#[tokio::test]
+async fn every_external_change_reaches_the_view() {
+    external_changes().await;
+}
+
+/// Run on a quiet host to measure the one-second target separately from correctness.
+#[tokio::test]
+#[ignore = "latency measurement on a quiet host"]
+async fn a_value_changed_outside_is_in_the_view_within_a_second() {
+    let elapsed = external_changes().await;
+    for (status, delay) in &elapsed {
+        assert!(*delay <= Duration::from_secs(1), "{status}: {elapsed:?}");
+    }
+}
+
+async fn external_changes() -> Vec<(&'static str, Duration)> {
+    let mut d = TestDaemon::fixture();
+    d.launch();
+    let client = d.client().await;
+    let wanted = CreateDatabase {
+        folder: "".into(),
+        name: "운영 점검".into(),
+        id: "ops".into(),
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let made = loop {
+        match support::bounded(client.call::<NotesDatabaseCreate>(&wanted)).await {
+            Ok(made) => break made,
+            Err(devbox_cli::client::ClientError::Rpc { code, .. })
+                if code == "notes.scanning" && Instant::now() < deadline =>
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            Err(error) => panic!("{error:?}"),
+        }
+    };
+    let asked = ViewParams {
+        at: DatabaseAt::Path { path: made.path },
+        view: None,
+        cursor: None,
+    };
+    let view = || support::bounded(client.call::<NotesDatabaseView>(&asked));
+    let shown = view().await.expect("notes.database_view");
+    let definition = shown.definition.expect("the definition");
+    let wanted = CreateRow {
+        database: ShownDatabase {
+            path: shown.path,
+            id: definition.id,
+            fields_rev: definition.fields_rev,
+        },
+        id: "check".into(),
+        title: "로그 점검".into(),
+    };
+    let row = support::bounded(client.call::<NotesRowCreate>(&wanted));
+    let row = row.await.expect("notes.row_create");
+    let mut changed = support::bounded(client.subscribe("notes.changed"))
+        .await
+        .expect("subscribe");
+
+    let file = d.home.path().join("notes").join(&row.path);
+    let text = std::fs::read_to_string(&file).expect("the row");
+    let mut elapsed = Vec::new();
+    for status in ["todo", "doing", "done"] {
+        let new = text.replace("ops/check\n", &format!("ops/check\nstatus: {status}\n"));
+        std::fs::write(&file, new).expect("edit the row");
+        let start = Instant::now();
+        loop {
+            let event = support::bounded(changed.next_event()).await;
+            let event = event.expect("a notice");
+            let notice: NotesChanged = serde_json::from_str(&event.payload).expect("notice");
+            if !notice.databases {
+                continue;
+            }
+            let view = view().await.expect("notes.database_view");
+            let cell = view.groups[0].rows[0].cells.get("status");
+            if cell.and_then(|cell| cell.value.clone()) == Some(CellValue::Text(status.into())) {
+                break;
+            }
+        }
+        elapsed.push((status, start.elapsed()));
+    }
+    d.stop();
+    elapsed
 }

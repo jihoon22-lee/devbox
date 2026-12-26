@@ -2,6 +2,7 @@ import { history, redo, undo } from "@codemirror/commands";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { expect, test, vi } from "vitest";
+import { createSlot } from "../../database/slot";
 import { noteLanguage } from "../../markdown/language";
 import { noteHost } from "../guard";
 import { editLayer } from "../index";
@@ -20,6 +21,9 @@ function make(doc = text) {
       history(),
       editLayer,
       noteHost.of({
+        database: createSlot(),
+        newDatabase() {},
+        source() {},
         docId: () => "a",
         say,
         menu: vi.fn(),

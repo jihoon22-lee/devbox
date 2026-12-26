@@ -13,9 +13,9 @@ use devbox_core::{CoreError, Hub, HubMessage, IndexDb};
 use devbox_documents::{DocKey, DocumentChanged, DocumentsError, DocumentsService};
 use devbox_protocol::router::BoxFuture;
 use devbox_protocol::{Fail, Internal, Topic};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Milliseconds from an arbitrary start (tests inject one).
@@ -87,10 +87,29 @@ pub(crate) struct Inner {
     pub sink: Arc<dyn NoteSink>,
     pub replay_sink: bool,
     pub rev: AtomicU64,
+    /// Version of the database views: one up with each notice that says `databases`,
+    /// so never above `rev`.
+    pub databases_rev: AtomicU64,
+    /// The first scan ran to its end, well or not.
+    pub first_scan_ended: AtomicBool,
+    /// The last scan failed, was cut short, or could not read a folder or a note.
+    pub scan_failed: AtomicBool,
+    /// The last scan ended in an error: the index may lack notes that can be read, and
+    /// `behind` does not name them.
+    pub scan_error: AtomicBool,
     pub tree: Mutex<crate::tree::Snapshots>,
+    /// Paths a refresh could not read or index, until one does.
+    pub behind: Mutex<BTreeSet<String>>,
+    /// Unlike failed reads these paths compete for the next free index slot.
+    pub omitted: Mutex<BTreeSet<String>>,
+    /// The orders that the pages of database views walk.
+    pub pages: Mutex<crate::database_pages::Orders>,
     /// Serializes updates. While a complete scan is outstanding, the guarded
     /// revision tracks saves already processed for the readable paths only.
     pub update: tokio::sync::Mutex<Option<u64>>,
+    /// Held from before the used IDs are read until the index has the new one, so that
+    /// two requests never write one ID. Always taken before `update`.
+    pub ids: tokio::sync::Mutex<()>,
     /// Last fully indexed commit snapshot, including link sources.
     pub committed: AtomicU64,
     pub rename_dir: PathBuf,
@@ -130,7 +149,7 @@ impl NotesService {
     pub fn new(c: NotesConfig) -> Result<Self, CoreError> {
         Ok(Self {
             s: Arc::new(Inner {
-                index: NoteIndex::open(c.index)?,
+                index: NoteIndex::open(c.index, c.settings.vault.clone())?,
                 settings: c.settings,
                 docs: Arc::new(c.documents.scoped_to(VAULT)),
                 hub: c.hub,
@@ -140,8 +159,16 @@ impl NotesService {
                 sink: c.sink,
                 replay_sink: c.replay_sink,
                 rev: AtomicU64::new(0),
+                databases_rev: AtomicU64::new(0),
+                first_scan_ended: AtomicBool::new(false),
+                scan_failed: AtomicBool::new(false),
+                scan_error: AtomicBool::new(false),
                 tree: Mutex::default(),
+                behind: Mutex::default(),
+                omitted: Mutex::default(),
+                pages: Mutex::default(),
                 update: tokio::sync::Mutex::new(Some(0)),
+                ids: tokio::sync::Mutex::default(),
                 committed: AtomicU64::new(0),
                 rename_dir: c.rename_dir,
                 stop: c.stop,
@@ -279,6 +306,7 @@ impl NotesService {
     }
 
     pub async fn resolve(&self, p: ResolveLink) -> R<ResolvedLink> {
+        self.ensure_vault().await?;
         let from = match p.from.as_deref() {
             Some(from) if !vault::valid_note_path(from) => return invalid(),
             from => from,
@@ -336,6 +364,7 @@ impl NotesService {
     }
 
     pub async fn backlinks(&self, p: NotePath) -> R<Backlinks> {
+        self.ensure_vault().await?;
         if !vault::valid_note_path(&p.path) {
             return invalid();
         }
@@ -369,6 +398,7 @@ impl NotesService {
         })
     }
     pub async fn tags(&self, _: NoParams) -> R<Tags> {
+        self.ensure_vault().await?;
         let rev = self.rev().to_string();
         let mut all = self.s.index.tags().await.internal("read note index")?;
         let truncated = all.len() > MAX_ROWS;
@@ -383,6 +413,7 @@ impl NotesService {
         })
     }
     pub async fn templates(&self, _: NoParams) -> R<Templates> {
+        self.ensure_vault().await?;
         let prefix = format!("{}/", self.s.settings.templates_folder);
         let list = self.s.index.list().await.internal("read note index")?;
         let items = list
@@ -393,10 +424,12 @@ impl NotesService {
             })
             .take(MAX_ROWS)
             .collect();
-        Ok(Templates { items })
+        let folder = self.s.settings.templates_folder.clone();
+        Ok(Templates { items, folder })
     }
     /// Index title of a note (tests and later tasks).
     pub async fn title(&self, path: &str) -> R<Option<String>> {
+        self.ensure_vault().await?;
         self.s
             .index
             .title(path.into())

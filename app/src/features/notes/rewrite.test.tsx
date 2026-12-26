@@ -262,3 +262,18 @@ test("a rewrite cannot claim success for a note frozen for handoff", async () =>
   expect(replies()).toEqual([{ opId: "op1", key, applied: false, declinedLeaseId: rewrite.leaseId }]);
   expect(disk()).toBe("see [[a]] draft");
 });
+
+test("a rewrite during window close is refused and the journal keeps the typing when the save fails", async () => {
+  await dirtyJournaled("see [[a]] draft");
+  const rewrite = request();
+  daemon.failing.set("documents.save", "documents.conflict");
+  const closing = docs().prepareWindowClose();
+  daemon.emit("notes.rewrite_request", rewrite);
+  expect(doc()?.text).toBe("see [[a]] draft");
+  expect(await closing).toBe(false);
+  expect(replies()).toEqual([{ opId: "op1", key, applied: false, declinedLeaseId: rewrite.leaseId }]);
+  for (const stop of stops) stop();
+  stops = [];
+  expect(daemon.journals.get(keyId(key))?.text).toBe("see [[a]] draft");
+  expect(disk()).toBe("see [[a]]");
+});

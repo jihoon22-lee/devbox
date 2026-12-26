@@ -10,7 +10,9 @@ const documents = vi.hoisted(() => ({
   cancelWindowClose: vi.fn(),
 }));
 const api = vi.hoisted(() => vi.fn());
-vi.mock("../features/documents/store", () => ({ useDocuments: { getState: () => documents } }));
+vi.mock("../features/documents/store", () => ({
+  useDocuments: { subscribe: () => () => {}, getState: () => documents },
+}));
 vi.mock("../features/tools/api/quitGuard", () => ({ prepareApiQuit: api }));
 
 const CAPTURE = "popout-capture-main";

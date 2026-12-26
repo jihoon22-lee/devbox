@@ -21,10 +21,10 @@ import { span } from "../blocks/unit";
 import { noteParser, type SyntaxNode } from "../markdown/language";
 import { callout } from "./drawn/callout";
 import { code } from "./drawn/code";
-import { database } from "./drawn/database";
+import { DatabaseBox, database, databaseRange } from "./drawn/database";
 import { diagram } from "./drawn/diagram";
 import { picture } from "./drawn/picture";
-import { front as properties } from "./drawn/properties";
+import { front as properties, rowNote } from "./drawn/properties";
 import { type Fold, foldOf, folds, holds, setFold } from "./folds";
 import { front } from "./front";
 import { atoms, drawn, field, keys } from "./guard";
@@ -49,11 +49,17 @@ export interface Seen {
 
 /** Draws one kind of block. Null for any other kind, and for a block that is to be seen as it is written. */
 export interface Drawer {
+  /** Replaces the source even with a cursor inside it. */
+  closed?(state: EditorState, seen: Seen): boolean;
+  enter?(view: EditorView, from: number, side: "above" | "below"): boolean;
   draw(state: EditorState, seen: Seen): readonly Range<Decoration>[] | null;
 }
 
 /** They are asked in order, and the first answer is taken. */
 export const drawers: readonly Drawer[] = [properties, callout, picture, diagram, database, code, table];
+
+// Carry the responsible drawer with a replacement even beyond the parsed prefix.
+const fixed = new WeakMap<Decoration, Drawer>();
 
 class Block implements Seen {
   private made?: string;
@@ -141,6 +147,9 @@ class Fresh {
     for (const drawer of drawers) {
       const found = drawer.draw(this.state, seen);
       if (!found) continue;
+      if (drawer.closed?.(this.state, seen)) {
+        for (const range of found) if (replaces(range)) fixed.set(range.value, drawer);
+      }
       this.drawn.push(...found);
       this.parts.push(part.range(from, to));
       return;
@@ -368,7 +377,8 @@ function update(value: Screen, tr: Transaction): Screen {
   // for it with the release.
   if (tr.isUserEvent("select.pointer") && !tr.docChanged && !asks(tr)) return value;
   const { state, startState, changes } = tr;
-  if (state.readOnly !== startState.readOnly) return create(state);
+  if (state.readOnly !== startState.readOnly || state.field(rowNote, false) !== startState.field(rowNote, false))
+    return create(state);
   const made = basis(state);
   const { known, body, selection } = made;
   const set = tr.effects.filter((effect) => effect.is(setFold));
@@ -416,11 +426,24 @@ function update(value: Screen, tr: Transaction): Screen {
   const opened = new Set<number>();
   if (known < ALL) {
     readApart(fresh, state, carried, known, merged(changed));
-    for (const { from } of cursors)
-      if (from >= known)
-        whole.between(from, from, (from, to) => {
-          if (from >= known && entered(state, from, to)) opened.add(from);
+    // Reuse the parsed body, even when the definition exceeds APART.
+    const retained = new Set<number>();
+    for (const { from: pos } of [...cursors, ...former])
+      if (pos >= known)
+        whole.between(pos, pos, (from, to, value) => {
+          if (from < known) return;
+          const widget = value.spec.widget;
+          if (widget instanceof DatabaseBox) {
+            if (retained.has(from) || fresh.has(from)) return;
+            retained.add(from);
+            const range = databaseRange(state, from, to, widget.source, widget.id);
+            fixed.set(range.value, database);
+            fresh.drawn.push(range);
+            fresh.parts.push(part.range(from, to));
+          } else if (!fixed.has(value) && entered(state, from, to)) opened.add(from);
         });
+    for (const from of retained) fresh.cuts.push({ from, to: from + 1 });
+    if (retained.size) fresh.cuts.sort((a, b) => a.from - b.from);
   }
   const bounds = { filterFrom: ALL, filterTo: 0 };
   for (const { from, to } of [...fresh.cuts, ...[...opened].map(at)]) {
@@ -464,6 +487,19 @@ export function hiddenAt(state: EditorState, pos: number): Fold | undefined {
 export const foldsOver = (state: EditorState, at: number): Fold[] =>
   (state.field(screen, false)?.closed ?? []).filter((fold) => fold.at === at || (fold.from < at && at <= fold.to));
 
+export interface ClosedBlock extends Span {
+  drawer: Drawer;
+}
+export function closedAt(state: EditorState, pos: number): ClosedBlock | null {
+  let found: ClosedBlock | null = null;
+  if (pos < 0 || pos > state.doc.length) return null;
+  state.field(screen, false)?.whole.between(pos, pos, (from, to, value) => {
+    const drawer = fixed.get(value);
+    if (drawer) found = { from, to, drawer };
+  });
+  return found;
+}
+
 /** The block at `pos` that something else stands for now. */
 export function drawnAt(state: EditorState, pos: number): Span | null {
   let found: Span | null = null;
@@ -486,8 +522,11 @@ export function atEdge(view: EditorView, head: number, end: number, forward: boo
 /** Puts the cursor into the text of the drawn block at `pos`. CodeMirror goes over what something stands for. */
 export function enterAt(view: EditorView, pos: number, forward: boolean): boolean {
   const { state } = view;
-  const block = state.readOnly || pos < 0 || pos > state.doc.length ? null : drawnAt(state, pos);
+  const block = pos < 0 || pos > state.doc.length ? null : drawnAt(state, pos);
   if (!block) return false;
+  const closed = closedAt(state, pos);
+  if (closed) return closed.drawer.enter?.(view, closed.from, forward ? "above" : "below") ?? false;
+  if (state.readOnly) return false;
   if (syntaxTree(state).topNode.childAfter(block.from)?.name === "Table" && state.field(held, false) !== undefined) {
     view.dispatch(enterTable(block.from, { row: forward ? 0 : Infinity, column: 0 }));
     return true;

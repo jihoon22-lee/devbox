@@ -101,6 +101,10 @@ pub(crate) fn scope_fail(e: ScopeError) -> Fail<DocumentsError> {
 pub(crate) fn sys_fail(e: SysError) -> Fail<DocumentsError> {
     match e {
         SysError::Conflict(rev) => DocumentsError::Conflict { rev }.into(),
+        SysError::NoteTooLarge => DocumentsError::TooLarge {
+            limit: crate::NOTE_LIMIT,
+        }
+        .into(),
         SysError::Exists => DocumentsError::Exists.into(),
         SysError::NotFound => DocumentsError::NotFound.into(),
         SysError::Unsupported => DocumentsError::Unsupported.into(),
@@ -456,7 +460,15 @@ impl DocumentsService {
                 limit: lease.kind.limit(),
                 lease_format: Some((lease.eol, lease.bom)),
             };
-            let base = p.base_rev.map(sys::WriteBase::Content);
+            // A holder rewrite always starts from a bounded note. Keep the editor's
+            // explicit replacement of a previously read oversized file separate.
+            let base = p.base_rev.map(|rev| {
+                if lease.kind == DocKind::Note && rev.size <= crate::NOTE_LIMIT {
+                    sys::WriteBase::Note(rev)
+                } else {
+                    sys::WriteBase::Content(rev)
+                }
+            });
             let rev = write_checked(&s, &r, contents, p.expect, base, stop)?;
             if s.journals.drop_upto(&r.key, seq, |_| true).is_err() {
                 tracing::warn!("saved document journal was not removed");

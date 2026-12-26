@@ -7,6 +7,7 @@ import s from "./Menu.module.css";
 
 export interface MenuItem {
   label: string;
+  description?: string;
   /** Tells items of one label apart. */
   key?: string;
   /** Marks the item that stands for what is shown now. */
@@ -40,6 +41,8 @@ function Items({ items, onChoose }: { items: MenuItem[]; onChoose: (item: MenuIt
     ) : (
       <M.Item
         key={item.key ?? item.label}
+        aria-label={item.description ? item.label : undefined}
+        aria-description={item.description}
         aria-current={item.current ? "page" : undefined}
         className={s.item}
         data-danger={item.danger || undefined}
@@ -47,6 +50,7 @@ function Items({ items, onChoose }: { items: MenuItem[]; onChoose: (item: MenuIt
         onSelect={() => onChoose(item)}
       >
         <span>{item.label}</span>
+        {item.description && <small>{item.description}</small>}
         {item.shortcut && <Kbd keys={item.shortcut} />}
       </M.Item>
     ),

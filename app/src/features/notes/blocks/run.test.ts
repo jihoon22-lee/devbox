@@ -4,6 +4,7 @@ import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { afterEach, expect, test, vi } from "vitest";
 import { watchComposition } from "../../documents/composition";
+import { createSlot } from "../database/slot";
 import { blockKeys } from "../editor/blockKeys";
 import { blocks, hiddenFolds } from "../editor/blocks";
 import { foldAt, folding } from "../editor/folds";
@@ -38,6 +39,9 @@ function mount(marked: string, more: Extension = [], first: Extension = language
         blockKeys,
         keymap.of(defaultKeymap),
         noteHost.of({
+          database: createSlot(),
+          newDatabase() {},
+          source() {},
           render: async () => document.createDocumentFragment(),
           copy() {},
           docId: () => "note",

@@ -111,6 +111,7 @@ fn parse_cursor(cursor: &str) -> Option<(u64, usize)> {
 
 impl NotesService {
     pub async fn tree(&self, p: TreeParams) -> R<NoteTree> {
+        self.ensure_vault().await?;
         let now = (self.s.clock)();
         // Read before `rev` and the listing, which may be older than a flag read after them.
         let whole = self.s.tree.lock().expect("tree").whole();

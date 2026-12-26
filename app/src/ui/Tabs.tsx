@@ -6,6 +6,7 @@ export interface TabItem {
   id: string;
   label: string;
   badge?: ReactNode;
+  action?: ReactNode;
   closable?: boolean;
 }
 export function Tabs({
@@ -69,6 +70,7 @@ export function Tabs({
               {item.label}
               {item.badge}
             </button>
+            {item.action}
             {item.closable && onClose && (
               <button
                 type="button"

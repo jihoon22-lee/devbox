@@ -7,7 +7,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { usePageVisible } from "../shell/visibility";
 import { readAgentList } from "./agentPages";
 import { type RpcClient, RpcError } from "./client";
@@ -268,7 +268,11 @@ export function pacersOf(qc: QueryClient, prefix: QueryKey): readonly Pacer[] {
     .map((entry) => entry.pacer);
 }
 
-type Member = { keys: readonly QueryKey[]; paced: readonly PacedKey[] };
+type Member = {
+  keys: readonly QueryKey[];
+  paced: readonly PacedKey[];
+  accepts(payload: unknown): boolean;
+};
 type SharedTopic = {
   client: RpcClient;
   topic: keyof Topics;
@@ -282,23 +286,33 @@ const subscriptions = new WeakMap<QueryClient, Set<SharedTopic>>();
 export function useTopicInvalidation<T extends keyof Topics>(
   topic: T,
   keys: readonly QueryKey[],
-  options: { paced?: boolean } = {},
-) {
+  options: { paced?: boolean } | ((payload: Topics[T]) => boolean) = {},
+): void {
+  const when = typeof options === "function" ? options : undefined;
+  const filter = useRef(when);
+  useLayoutEffect(() => {
+    filter.current = when;
+  });
   const session = useRpcSession();
   const qc = useQueryClient();
   const keyHash = hashKey(keys);
-  const paced = options.paced ?? false;
+  const paced = typeof options !== "function" && !!options.paced;
   // biome-ignore lint/correctness/useExhaustiveDependencies: Match React Query key identity, including reordered fields. The session has a live restoring getter.
   useEffect(() => {
     const { client } = session;
-    const member: Member = paced ? { keys: [], paced: keys.map((key) => holdPacedKey(qc, key)) } : { keys, paced: [] };
+    const member: Member = {
+      keys: paced ? [] : keys,
+      paced: paced ? keys.map((key) => holdPacedKey(qc, key)) : [],
+      accepts: (payload) => filter.current?.(payload as Topics[T]) !== false,
+    };
     const release = () => {
       for (const entry of member.paced) releasePacedKey(qc, entry);
     };
     if (topic !== "runtime.changed" && topic !== "observe.problems.changed" && topic !== "notes.changed") {
       const off = client.subscribe(
         topic,
-        (rev) => {
+        (rev, payload) => {
+          if (!member.accepts(payload)) return;
           void invalidateIfNewer(qc, member.keys, rev);
           readPaced(qc, member.paced, rev);
         },
@@ -330,13 +344,15 @@ export function useTopicInvalidation<T extends keyof Topics>(
       subscriptions.set(qc, topics);
       // An in-process transport can ACK synchronously, so membership must already be visible.
       let lastRev: string | undefined;
+      let previous: readonly QueryKey[] = [];
       shared.unsubscribe = client.subscribe(
         topic,
-        (rev) => {
-          const live = allKeys();
+        (rev, payload) => {
+          const live = [...shared.members].flatMap((member) => (member.accepts(payload) ? member.keys : []));
           const repeated = shared.acknowledged === client.welcomeCount && rev === lastRev;
           lastRev = rev;
-          void invalidateIfNewer(qc, live, rev, repeated ? live : []);
+          void invalidateIfNewer(qc, live, rev, repeated ? previous : []);
+          previous = live;
           readPaced(qc, allPaced(), rev);
         },
         () => {

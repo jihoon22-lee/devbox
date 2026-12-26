@@ -44,6 +44,7 @@ const MAX_BYTES: usize = 4096;
 
 impl NotesService {
     pub async fn with_tag(&self, p: WithTag) -> R<TaggedNotes> {
+        self.ensure_vault().await?;
         // Both are only compared, never opened: the index holds names `valid_note_path`
         // refuses, and a page may end on one.
         let bad = |text: &str| text.is_empty() || text.len() > MAX_BYTES || text.contains('\0');

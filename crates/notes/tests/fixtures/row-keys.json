@@ -1,0 +1,16 @@
+[
+  ["devbox-row: ops/a",true],
+  ["'devbox-row': ops/a",true],
+  ["\"devbox-row\"  : ops/a",true],
+  ["\"devbox\\u002drow\": ops/a",true],
+  ["\"devbox\\x2Drow\": ops/a",true],
+  ["\"devbox\\U0000002drow\": ops/a",true],
+  ["\"\\u0064evbox-\\x72ow\": ops/a",true],
+  ["memo: devbox-row: ops/a",false],
+  ["# devbox-row: ops/a",false],
+  ["  devbox-row: ops/a",false],
+  ["'devbox\\u002drow': ops/a",false],
+  ["\"devbox\\u00xxrow\": ops/a",false],
+  ["devbox-row:ops/a",false],
+  ["\"devbox-row\" # : ops/a",false]
+]

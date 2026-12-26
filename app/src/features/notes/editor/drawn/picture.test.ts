@@ -4,6 +4,7 @@ import { EditorView } from "@codemirror/view";
 import { afterEach, expect, test, vi } from "vitest";
 import { documentId } from "../../../documents/editorLayer";
 import { useDocuments } from "../../../documents/store";
+import { createSlot } from "../../database/slot";
 import { noteLanguage } from "../../markdown/language";
 import { sanitizePreview } from "../../safeHtml";
 import { holdNote } from "../../test-wire";
@@ -28,6 +29,9 @@ const state = (id: string, render: (text: string) => Promise<DocumentFragment>, 
       guard,
       documentId.of(id),
       noteHost.of({
+        database: createSlot(),
+        newDatabase() {},
+        source() {},
         docId: () => id,
         render,
         copy() {},

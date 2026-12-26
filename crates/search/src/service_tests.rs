@@ -174,6 +174,7 @@ async fn project_ids_exclude_vault_paths_before_the_quick_open_limit() -> T {
     query.limit = 300;
     s.svc
         .index_notes(
+            Vec::new(),
             (0..query.limit)
                 .map(|i| IndexedNote {
                     path: format!("ts{i:03}.md"),

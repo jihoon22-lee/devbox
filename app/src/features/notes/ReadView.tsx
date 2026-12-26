@@ -2,6 +2,7 @@ import { type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef } fro
 import { Button } from "../../ui";
 import { usePane } from "../../workbench/pane";
 import type { Target } from "../../workbench/target";
+import type { DatabaseSlot } from "./database/slot";
 import s from "./notes.module.css";
 import { RenderedPreview } from "./RenderedPreview";
 import { pickedBlocks, type ReadBlock } from "./readMarks";
@@ -27,6 +28,7 @@ export interface Reader {
 export function ReadView({
   ref,
   path,
+  database,
   rendering,
   kept,
   staying,
@@ -35,6 +37,7 @@ export function ReadView({
 }: {
   ref: Ref<Reader>;
   path: string;
+  database?: DatabaseSlot;
   rendering: Rendering;
   /** Where to begin; and where the reader was, once this view or its drawing goes. */
   kept: { current: KeptPlace | undefined };
@@ -124,6 +127,7 @@ export function ReadView({
         </div>
       )}
       <RenderedPreview
+        database={database}
         label="읽기"
         tabIndex={0}
         callouts

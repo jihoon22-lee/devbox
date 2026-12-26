@@ -1,0 +1,67 @@
+.noteColumn {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+}
+.bodyArea {
+  flex: 1;
+  min-height: 0;
+}
+.rowPanel {
+  max-height: 40%;
+  overflow: auto;
+  flex-shrink: 0;
+  padding: var(--space-2) var(--space-3);
+  color: var(--fg);
+  background: var(--bg-1);
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.rowPanel button,
+.rowPanel input,
+.rowPanel textarea,
+.rowPanel select {
+  color: var(--fg);
+  font: inherit;
+  background: var(--bg-0);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-2);
+  max-width: 100%;
+}
+.rowPanel button {
+  cursor: pointer;
+  text-align: left;
+}
+.rowPanel button:hover {
+  background: var(--bg-2);
+}
+.rowPanel button[aria-disabled="true"] {
+  cursor: default;
+}
+.rowPanel :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.rowToggle {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.rowFields {
+  display: grid;
+  grid-template-columns: minmax(5rem, 25%) minmax(0, 1fr);
+  gap: var(--space-1) var(--space-2);
+  align-items: baseline;
+  margin: var(--space-2) 0;
+}
+.rowFields dd {
+  margin: 0;
+}
+.rowFields textarea {
+  width: 100%;
+  resize: vertical;
+}

@@ -1,4 +1,4 @@
-import { RPC_ERROR_CODES } from "./gen/rpc";
+import { type DefinitionProblem, RPC_ERROR_CODES } from "./gen/rpc";
 import { localizedError, messageFor, messageText } from "./messages";
 
 test("all generated codes have Korean messages and uncertain results stay explicit", () => {
@@ -211,6 +211,124 @@ test("response export distinguishes pending history from unavailable provenance 
     }
     expect(JSON.stringify(messageFor(code, { reason: "fixture-sensitive-detail" }))).not.toContain("fixture-sensitive");
   }
+});
+
+test("a row that is not changed says why, in the note's own lines", () => {
+  const title = (code: "notes.front_problem" | "notes.row_problem" | "notes.invalid_value", problem: unknown) =>
+    messageFor(code, { problem }).title;
+  expect(messageFor("notes.state_changed", { what: "value", current: "done" })).toEqual({
+    title: "다른 곳에서 이 값을 먼저 바꿨습니다.",
+    action: "지금 값을 확인한 뒤 다시 시도해 주세요.",
+  });
+  expect(messageFor("notes.state_changed", { what: "row", current: null }).title).toContain(
+    "내용이 바뀌어 같은 행인지 확인하지 못했습니다",
+  );
+  expect(messageFor("notes.state_changed", { what: "definition", current: null }).title).toContain("속성이나 선택지가");
+  expect(title("notes.front_problem", { kind: "open" })).toBe("맨 앞의 `---`가 닫히지 않아 속성을 고칠 수 없습니다.");
+  expect(title("notes.front_problem", { kind: "too_large" })).toBe("속성이 64 KiB를 넘어 고칠 수 없습니다.");
+  expect(title("notes.front_problem", { kind: "twice", key: "기한", first: 2, second: 4 })).toBe(
+    "`기한` 속성이 두 번 있습니다(2번째 줄, 4번째 줄).",
+  );
+  expect(title("notes.front_problem", { kind: "unread", line: 7 })).toBe(
+    "이 값은 여기서 고칠 수 없는 모양입니다(7번째 줄).",
+  );
+  // Also for nested and unclosed values.
+  expect(title("notes.front_problem", { kind: "not_properties", line: 3 })).toBe(
+    "맨 앞 `---` 사이에서 속성 이름이나 값의 범위를 확인할 수 없어 고치지 않았습니다(3번째 줄).",
+  );
+  expect(messageFor("notes.front_problem", { problem: { kind: "open" } }).action).toBe("원문에서 고쳐 주세요.");
+  expect(messageFor("notes.row_problem", { problem: { kind: "same_id", paths: ["a.md", "b.md"] } })).toEqual({
+    title: "같은 행 ID를 쓰는 노트가 또 있습니다.",
+    action: "[새 행으로 만들기]로 하나에 새 ID를 붙여 주세요.",
+  });
+  expect(title("notes.row_problem", { kind: "uncertain", line: 4 })).toBe("속성 이름을 확인할 수 없습니다(4번째 줄).");
+  expect(title("notes.row_problem", { kind: "bad_row_id" })).toBe("행 ID에 쓸 수 없는 글자가 있습니다.");
+  const values = [
+    [{ kind: "number" }, "숫자만 적을 수 있습니다. 예: 12, -3.5"],
+    [{ kind: "date" }, "있는 날짜를 YYYY-MM-DD로 적어 주세요."],
+    [{ kind: "option", value: "x" }, "없는 선택지입니다."],
+    [{ kind: "long" }, "1,000자까지 적을 수 있습니다."],
+    [{ kind: "checkbox" }, "이 속성에 쓸 수 없는 값입니다."],
+    [{ kind: "shape" }, "이 속성에 쓸 수 없는 값입니다."],
+  ] as const;
+  for (const [problem, text] of values) expect(title("notes.invalid_value", problem)).toBe(text);
+});
+
+test("a definition that is not changed says what is wrong and in which line", () => {
+  const texts: [Partial<DefinitionProblem>, string][] = [
+    [{ kind: "open_fence", line: 3 }, "`devbox-db` 블록이 닫히지 않았습니다. (3번째 줄)"],
+    [
+      { kind: "two_blocks", line: 9, found: "3" },
+      "이 페이지에 데이터베이스 블록이 둘 이상 있습니다. 하나만 남겨 주세요. (9번째 줄)",
+    ],
+    [{ kind: "bad_json", line: 6 }, "JSON으로 읽을 수 없습니다. (6번째 줄)"],
+    [
+      { kind: "repeated", at: "fields[3].key", found: "status" },
+      '같은 이름이나 ID가 두 번 있습니다: `fields[3].key` "status"',
+    ],
+    [
+      { kind: "unknown_version", at: "version", line: 5, found: "2" },
+      "이 앱이 모르는 판입니다: 2. 앱을 업데이트해 주세요. (5번째 줄)",
+    ],
+    [
+      { kind: "unknown_type", at: "fields[2].type", found: "relation" },
+      '모르는 종류입니다: `fields[2].type` "relation"',
+    ],
+    [{ kind: "wrong_shape", at: "views[1].groupBy" }, "값의 모양이 맞지 않습니다: `views[1].groupBy`"],
+    [{ kind: "wrong_shape", line: 4 }, "값의 모양이 맞지 않습니다. (4번째 줄)"],
+    [{ kind: "bad_name", at: "fields[0].key", found: "yes" }, '쓸 수 없는 이름입니다: `fields[0].key` "yes"'],
+    [
+      { kind: "unknown_name", at: "views[0].columns[2]", found: "담당" },
+      '없는 속성이나 선택지를 가리킵니다: `views[0].columns[2]` "담당"',
+    ],
+    [
+      { kind: "limit", at: "devbox-db", found: "768 KiB" },
+      "데이터베이스 정의가 한 페이지에 들어가지 않습니다(768 KiB). 속성이나 선택지를 줄여 주세요.",
+    ],
+    [{ kind: "limit", at: "fields", found: "65개(64개까지)" }, "한도를 넘었습니다: `fields` 65개(64개까지)"],
+    [{ kind: "limit", line: 4, found: "33겹(32겹까지)" }, "한도를 넘었습니다: 33겹(32겹까지) (4번째 줄)"],
+    [{ kind: "same_id", paths: ["a.md", "b.md"] }, "같은 ID의 데이터베이스가 또 있습니다."],
+  ];
+  // Without a line it is the change that cannot be, and the page is right.
+  for (const [problem, text] of texts)
+    expect(messageFor("notes.definition_problem", { problem: { paths: [], ...problem } })).toEqual(
+      problem.line
+        ? { title: `정의에 문제가 있어 바꾸지 않았습니다. ${text}`, action: "원문에서 고쳐 주세요." }
+        : { title: "이렇게 바꿀 수 없습니다.", action: text },
+    );
+  expect(messageFor("notes.definition_problem").title).toBe("정의에 문제가 있어 바꾸지 않았습니다.");
+  expect(messageFor("notes.field_in_use", { views: ["상태별"] })).toEqual({
+    title: "이 속성으로 묶은 보드가 있어 지우지 않았습니다: 상태별.",
+    action: "보드의 묶음을 바꾸거나 보드를 지운 뒤 다시 시도해 주세요.",
+  });
+  expect(messageFor("notes.field_in_use", { views: ["상태별", "단계"] }).title).toContain(": 상태별, 단계.");
+  expect(messageFor("notes.field_in_use").title).toBe("이 속성으로 묶은 보드가 있어 지우지 않았습니다.");
+});
+
+test("a database or a row that is not made says what is there already", () => {
+  expect(messageFor("notes.id_taken", { path: "운영/점검.md", free: "ops-2" })).toEqual({
+    title: "이미 쓰는 ID입니다(운영/점검.md).",
+    action: "다른 ID를 적어 주세요.",
+  });
+  expect(messageFor("notes.id_taken", { path: "운영/점검 2.md", free: "ops-2-10" }).title).toBe(
+    "이미 쓰는 ID입니다(운영/점검 2.md).",
+  );
+  const free = "가".repeat(62) + "-2";
+  expect(messageFor("notes.id_taken", { path: "점검.md", free }).title).toBe("이미 쓰는 ID입니다(점검.md).");
+  expect(messageFor("notes.id_taken").title).toBe("이미 쓰는 ID입니다.");
+  expect(messageFor("notes.already_row", { database: "자산" })).toEqual({
+    title: "이미 다른 데이터베이스의 행입니다: 자산.",
+    action: "그 노트의 devbox-row를 지운 뒤 다시 추가해 주세요.",
+  });
+  // An empty `devbox-row` names none.
+  for (const detail of [undefined, { database: "" }])
+    expect(messageFor("notes.already_row", detail).title).toBe("이미 다른 데이터베이스의 행입니다.");
+  const values = [{ key: "status", value: "todo", raw: "todo" }];
+  for (const detail of [undefined, { values }])
+    expect(messageFor("notes.row_has_values", detail)).toEqual({
+      title: "이 노트에 이미 값이 있어 아직 추가하지 않았습니다.",
+      action: "값을 확인한 뒤 [그대로 추가]를 눌러 주세요.",
+    });
 });
 
 test("no message attaches the wrong particle to 파일", () => {

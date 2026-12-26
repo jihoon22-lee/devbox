@@ -14,8 +14,12 @@ import { linkAt } from "./editor/links";
 import { NoteView } from "./NoteView";
 import { noteKey } from "./notePaths";
 import { NotesSession } from "./session";
-import { NotesWire } from "./test-wire";
+import { databasePage, NotesWire } from "./test-wire";
 
+// jsdom has no canvas or window scrolling. The browser tests cover both.
+vi.hoisted(() => {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+});
 Object.defineProperties(Range.prototype, {
   getClientRects: { configurable: true, value: () => [] },
   getBoundingClientRect: { configurable: true, value: () => new DOMRect() },
@@ -27,7 +31,7 @@ vi.mock("mermaid", () => ({
 }));
 
 const AWKWARD = resolve(__dirname, "../../../../crates/notes/tests/fixtures/awkward");
-const NOTES = readdirSync(AWKWARD).filter((name) => name.endsWith(".md"));
+const NOTES = [...readdirSync(AWKWARD).filter((name) => name.endsWith(".md")), "row-panel"];
 /** The text of the file as the editor has it: no byte order mark, one kind of line end. */
 const textOf = (name: string) =>
   readFileSync(resolve(AWKWARD, name), "utf8")
@@ -35,6 +39,7 @@ const textOf = (name: string) =>
     .replace(/\r\n?/g, "\n");
 
 beforeEach(() => {
+  vi.spyOn(window, "scrollBy").mockImplementation(() => {});
   localStorage.clear();
   // Else CodeMirror finds every line flat, and the pointer is always over the same one.
   const { getBoundingClientRect } = Element.prototype;
@@ -151,8 +156,17 @@ async function visitBlocks(view: EditorView): Promise<boolean> {
 }
 
 test.each(NOTES)("looking at %s writes nothing", async (name) => {
-  const text = textOf(name);
+  const text = name === "row-panel" ? "---\ndevbox-row: ops/a\ntags: 운영\n---\n# 행\n\n본문" : textOf(name);
   const wire = new NotesWire();
+  wire.handlers["notes.database_view"] = ({ view }) => databasePage("a.md", view);
+  wire.handlers["notes.row"] = () => ({
+    rev: "1",
+    database: "ops",
+    page: { path: "ops.md", title: "운영" },
+    problem: null,
+    definition: { id: "ops", fieldsRev: "a", fields: [], views: [] },
+    row: { id: "a", path: "a.md", title: "행", cells: {}, problem: null },
+  });
   wire.docs.write(noteKey("a.md"), text);
   wire.handlers["notes.render"] = () => ({ html: '<span data-at="0"></span>\n<p>그린 글</p>', mermaid: [] });
   render(
@@ -179,6 +193,28 @@ test.each(NOTES)("looking at %s writes nothing", async (name) => {
   for (let round = 0; round < 3; round++) {
     choose("편집");
     if (!round) {
+      if (name === "row-panel") {
+        const panel = await screen.findByRole("region", { name: "행 속성" });
+        const toggle = within(panel).getByRole("button", { name: "행 속성" });
+        fireEvent.click(toggle);
+        expect(toggle).toHaveAttribute("aria-expanded", "false");
+        fireEvent.click(toggle);
+        expect(toggle).toHaveAttribute("aria-expanded", "true");
+      }
+      if (name === "database.md") {
+        const all = await screen.findByRole("tab", { name: "전체" });
+        act(() => all.focus());
+        fireEvent.keyDown(all, { key: "ArrowRight" });
+        await screen.findByText("행이 없습니다.");
+        const empty = screen.getByRole("tab", { name: "빈 보기", selected: true });
+        fireEvent.keyDown(empty, { key: "ArrowLeft" });
+        const table = await screen.findByRole("grid");
+        fireEvent.scroll(table, { target: { scrollTop: 200 } });
+        act(() => all.focus());
+        fireEvent.keyDown(all, { key: "Escape" });
+        expect(view.hasFocus).toBe(true);
+        expect(screen.getByText("이 페이지에 데이터베이스 블록이 둘 이상 있습니다.")).toBeInTheDocument();
+      }
       if (name === "tables.md") {
         const cells = [...view.dom.querySelectorAll<HTMLElement>(".cm-note-grid [role=textbox]")];
         expect(cells.length).toBeGreaterThan(0);
@@ -233,6 +269,7 @@ test.each(NOTES)("looking at %s writes nothing", async (name) => {
   expect(update.mock.calls.flatMap(([transactions]) => transactions).filter((tr) => tr.docChanged)).toEqual([]);
   expect(view.state.doc).toBe(first);
   expect(useDocuments.getState().find(noteKey("a.md"))).toMatchObject({ editSeq: 0, state: "Clean" });
+  expect(wire.requests("notes.row_update")).toHaveLength(0);
   expect(wire.docs.count("documents.save")).toBe(0);
   expect(wire.docs.count("documents.journal")).toBe(0);
 });

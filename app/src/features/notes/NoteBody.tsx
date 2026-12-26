@@ -1,13 +1,34 @@
-import { type CSSProperties, type Ref, useCallback, useImperativeHandle, useLayoutEffect, useRef } from "react";
+import {
+  type CSSProperties,
+  type Ref,
+  useCallback,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
 import { SplitPane, useToasts } from "../../ui";
 import { useNarrow } from "../../ui/useNarrow";
 import type { Target } from "../../workbench/target";
 import { activeEditors } from "../documents/editorStates";
 import { useDocuments } from "../documents/store";
+import { visibleTrustText as visible } from "../projects/visibleTrustText";
 import { BlockMenu, type BlockMenuRef } from "./BlockMenu";
+import type { Spot } from "./blocks/insert";
+import { CreateDatabase } from "./database/CreateDatabase";
+import { DatabaseBlock } from "./database/DatabaseBlock";
+import { RowPanel } from "./database/RowPanel";
+import rowStyles from "./database/rowPanel.module.css";
+import { useDatabaseSlot } from "./database/slot";
+import { noteFront, useRow } from "./database/useRow";
 import { editLayer } from "./editor";
+import { clippedSelection } from "./editor/closed";
+import { maybeRow } from "./editor/drawn/properties";
+import { insertDatabase } from "./editor/slash";
 import { NoteEditor } from "./NoteEditor";
-import { noteKey } from "./notePaths";
+import { noteKey, stem } from "./notePaths";
+import { requestPlace } from "./notePlace";
 import s from "./notes.module.css";
 import { type NoteMode, useNoteViews } from "./noteViews";
 import { Preview } from "./Preview";
@@ -54,16 +75,53 @@ export function NoteBody({
   onOpenTarget?(target: Target, show?: "behind"): void;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  const [placing, place] = useState<{ spot: Spot; id: string }>();
   const narrow = useNarrow(box, 640);
   const wide = useNoteViews((views) => views.wide);
   const docId = useDocuments((docs) => docs.find(noteKey(path))?.id);
+  const front = useDocuments((store) => noteFront(store.find(noteKey(path))?.text ?? ""));
+  const { row, reload } = useRow(path, maybeRow(front));
   const screen = useNoteScreen(path, docId, wanted, failed);
   const { reading, rendering, reader } = screen;
+  if (placing && (placing.id !== docId || screen.mode !== "edit")) place(undefined);
+  const { slot, show, editor } = useDatabaseSlot(path, screen.docId);
+  const text = () => useDocuments.getState().find(noteKey(path))?.text ?? "";
+  // While the reader is still on screen it would consume the editor's request.
+  const pendingSource = useRef<{ path: string; at: number; focus?: boolean }>(undefined);
+  useLayoutEffect(() => {
+    const pending = pendingSource.current;
+    if (!pending) return;
+    if (pending.path === path && screen.mode === "source") {
+      const view = docId && activeEditors.get(docId);
+      if (pending.focus && view) {
+        view.focus();
+        view.dispatch({
+          selection: { anchor: Math.min(pending.at, view.state.doc.length) },
+          userEvent: "select.place",
+        });
+      }
+      requestPlace(path, { at: pending.at });
+    }
+    if (pending.path !== path || screen.mode === "source") pendingSource.current = undefined;
+  }, [path, screen.mode, docId]);
+  const source = (line: number, focus = false) => {
+    const doc = docId ? activeEditors.get(docId)?.state.doc : undefined;
+    const at = doc?.line(Math.min(doc.lines, Math.max(1, line))).from ?? 0;
+    sourceAt(at, focus);
+  };
+  const sourceAt = (at: number, focus = false) => {
+    if (screen.mode === "source") requestPlace(path, { at });
+    else {
+      pendingSource.current = { path, at, focus };
+      useNoteViews.getState().choose(path, "source");
+    }
+  };
   const split = preview && !reading;
   useImperativeHandle(selected, () => () => {
     if (reading) return reader.current?.picked() ?? "";
     const state = screen.docId ? activeEditors.get(screen.docId)?.state : undefined;
-    const ranges = state?.selection.ranges.filter((range) => !range.empty) ?? [];
+    const picked = state && screen.mode === "edit" ? clippedSelection(state) : undefined;
+    const ranges = (picked ?? state?.selection)?.ranges.filter((range) => !range.empty) ?? [];
     return ranges.map(({ from, to }) => state?.sliceDoc(from, to)).join("\n");
   });
   const { follow, choice } = useNoteLinks(path, onOpen, onOpenTarget);
@@ -91,36 +149,64 @@ export function NoteBody({
       data-narrow={narrow || undefined}
     >
       <SplitPane dir="row" ratio={split ? ratio : 1} min={split ? 0.15 : 0} onRatio={onRatio} label="미리보기 너비">
-        <div ref={screen.area} className={s.views}>
-          <div className={s.views} style={reading ? { display: "none" } : undefined}>
-            <NoteEditor
-              path={path}
-              candidates={candidates}
-              hidden={reading}
-              layer={screen.mode === "edit" ? editLayer : undefined}
-              place={screen.place}
-              onLayerFailed={onLayerFailed}
-              onFollow={follow}
-              onMenu={(at, items, label) => blockMenu.current?.open(at, items, label)}
-              goTo={reading ? goTo : undefined}
-              arrived={!reading || !!rendering.drawing}
-            />
-          </div>
-          {reading && (
-            <ReadView
-              key={screen.docId}
-              ref={reader}
-              path={path}
-              rendering={rendering}
-              kept={screen.kept}
-              staying={wanted === "read"}
+        <div ref={screen.area} className={rowStyles.noteColumn}>
+          {screen.mode !== "source" && row?.row && (
+            <RowPanel
+              key={path}
+              answer={row}
+              front={front}
+              reload={reload}
               onOpen={onOpen}
-              onOpenTarget={onOpenTarget}
+              onSource={(line) => source(line, true)}
             />
           )}
+          <div className={rowStyles.bodyArea}>
+            <div className={s.views} style={reading ? { display: "none" } : undefined}>
+              <NoteEditor
+                isRow={!!row?.row}
+                database={editor}
+                onSource={sourceAt}
+                onNewDatabase={(spot) => {
+                  if (docId) place({ spot, id: docId });
+                }}
+                path={path}
+                candidates={candidates}
+                hidden={reading}
+                layer={screen.mode === "edit" ? editLayer : undefined}
+                place={screen.place}
+                onLayerFailed={onLayerFailed}
+                onFollow={follow}
+                onMenu={(at, items, label) => blockMenu.current?.open(at, items, label)}
+                goTo={reading ? goTo : undefined}
+                arrived={!reading || !!rendering.drawing}
+              />
+            </div>
+            {reading && (
+              <ReadView
+                key={screen.docId}
+                ref={reader}
+                database={slot}
+                path={path}
+                rendering={rendering}
+                kept={screen.kept}
+                staying={wanted === "read"}
+                onOpen={onOpen}
+                onOpenTarget={onOpenTarget}
+              />
+            )}
+          </div>
         </div>
         {/* Its own for each note: a popout must not keep showing the former one. */}
-        {split ? <Preview key={path} path={path} onOpenNote={onOpen} onOpenTarget={onOpenTarget} /> : null}
+        {split ? (
+          <Preview
+            database={slot}
+            besideEditor={screen.mode === "edit"}
+            key={path}
+            path={path}
+            onOpenNote={onOpen}
+            onOpenTarget={onOpenTarget}
+          />
+        ) : null}
       </SplitPane>
       {(outline || backlinks) && (
         <SidePanel
@@ -137,6 +223,19 @@ export function NoteBody({
                 }
               : undefined
           }
+        />
+      )}
+      {slot &&
+        show &&
+        createPortal(<DatabaseBlock path={path} text={text} onOpen={onOpen} onSource={source} />, slot.host)}
+      {placing && placing.id === docId && screen.mode === "edit" && (
+        <CreateDatabase
+          name={visible(candidates.find((item) => item.path === path)?.title.trim() || stem(path))}
+          onClose={() => place(undefined)}
+          insert={(id) => {
+            const view = activeEditors.get(placing.id);
+            return !!view && insertDatabase(view, placing.spot, id);
+          }}
         />
       )}
       {choice}

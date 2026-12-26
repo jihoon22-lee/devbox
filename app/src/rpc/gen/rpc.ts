@@ -85,6 +85,15 @@ export type AttachImage = { notePath: string, name: string,
  * Standard base64 of the image bytes.
  */
 data: string, };
+export type AttachRow = { 
+/**
+ * DiskRev.hash of the selected note.
+ */
+rev: string, database: ShownDatabase, path: string, id: string, 
+/**
+ * The values of the note that were shown to the user.
+ */
+seen: Array<SeenValue>, };
 export type AttachSession = { id: string, cols: number, rows: number, readOnly: boolean, };
 export type Attached = { path: string, markdown: string, };
 export type Attention = { kind: string, message: string, atMs: number, seq?: number, previousIdle?: PreviousIdleAttention, 
@@ -109,6 +118,9 @@ export type BlameLine = { oid: string, originalLine: number, line: number, autho
 export type Body = { "kind": "none" } | { "kind": "raw", text: string, encoding?: RawEncoding, contentType: string | null, } | { "kind": "json", text: string, } | { "kind": "form", fields: Array<Pair>, } | { "kind": "multipart", parts: Array<Part>, } | { "kind": "binary", path: string, } | { "kind": "graphql", query: string, variables: string, operationName: string | null, method: GraphqlMethod, };
 export type Candidate = { path: string, name: string, isGit: boolean, registered: boolean, };
 export type CatalogSource = "reflection" | "protoFiles";
+export type Cell = { value: CellValue | null, issue: CellIssue | null, };
+export type CellIssue = { "kind": "unread", raw: string, line: number, } | { "kind": "invalid" } | { "kind": "long" } | { "kind": "unknown", items: Array<string>, suggest: string | null, };
+export type CellValue = string | Array<string>;
 export type ChangeQueue = { id: string, generation: number, change: QueueChange, 
 /**
  * The answer to `agents.folder_trust`, when this request may open the tool.
@@ -123,6 +135,7 @@ stopRunning?: boolean,
  */
 confirmed?: string, };
 export type ChangeStatus = "added" | "modified" | "deleted" | "renamed" | "unmerged";
+export type ChangedPart = "definition" | "row" | "value";
 export type ChatAnswer = { "type": "choice", choice: ChatChoice, } | { "type": "fields", fields: Array<FieldAnswer>, };
 export type ChatApplies = { model: Applies, effort: Applies, 
 /**
@@ -347,6 +360,7 @@ export type Check = { id: string, status: Status, message: string, fix: string |
  */
 tool?: ToolCheck, };
 export type CheckRef = { id: string, };
+export type Choice = { value: string, name: string, };
 export type ChosenSettings = { model?: string, effort?: string, permission?: string, };
 export type ClaimDocument = { key: DocKey, policy: DocPolicy, windowId: string, };
 export type Claimed = { key: DocKey, leaseId: string | null, rev: DiskRev | null, text: string | null, eol: Eol, bom: boolean, readOnly: ReadOnly | null, journal: JournalView | null, journalOrigin?: string, };
@@ -472,6 +486,11 @@ export type CreateAgentTask = { projectId: string, title: string, profile: strin
  * `agents.branch_exists`; only a task with a work folder has a branch to name.
  */
 branch?: string, };
+export type CreateDatabase = { 
+/**
+ * Vault-relative folder, `""` for the vault root.
+ */
+folder: string, name: string, id: string, };
 export type CreateNote = { 
 /**
  * Vault-relative folder, `""` for the vault root.
@@ -481,6 +500,7 @@ folder: string, title: string,
  * Template name from `notes.templates`, or `null` for the default body.
  */
 template: string | null, };
+export type CreateRow = { database: ShownDatabase, id: string, title: string, };
 export type CreateSession = { projectId: string | null, cwd: string | null, title: string | null, command: string | null, attachZellij: string | null, };
 export type CreatedNote = { path: string, rev: DiskRev, };
 export type CurrentDirectory = { 
@@ -513,6 +533,42 @@ export type DailyParams = {
  * `YYYY-MM-DD`; `null` is today (local).
  */
 date: string | null, };
+export type DatabaseAt = { "by": "path", path: string, } | { "by": "id", id: string, };
+export type DatabaseChange = { "kind": "add_view", view: View, } | { "kind": "set_view", view: View, origins?: ViewOrigins, } | { "kind": "remove_view", id: string, } | { "kind": "add_field", field: Field, 
+/**
+ * The view that shows it, as its last column.
+ */
+view: string | null, } | { "kind": "rename_field", key: string, name: string, } | { "kind": "set_options", key: string, options: Array<Choice>, } | { "kind": "remove_field", key: string, };
+export type DatabaseCreated = { path: string, id: string, };
+export type DatabaseDefinition = { id: string, rev: string, fieldsRev: string, fields: Array<Field>, views: Array<View>, };
+export type DatabasePage = { path: string, title: string, };
+export type DatabaseUpdated = { definition: DatabaseDefinition, };
+export type DatabaseView = { 
+/**
+ * Version of the database views.
+ */
+rev: string, path: string, title: string, id: string | null, 
+/**
+ * Only one of this and `problem` is there.
+ */
+definition: DatabaseDefinition | null, problem: DefinitionProblem | null, 
+/**
+ * The view that is drawn: the first one when the asked ID is not there.
+ */
+view: string | null, 
+/**
+ * One for a table. A board has one for each choice and one for the rest. A cursor
+ * gets its group only.
+ */
+groups: Array<RowGroup>, 
+/**
+ * Rows that pass the filters.
+ */
+count: number, 
+/**
+ * All rows of this database.
+ */
+total: number, incomplete: Incomplete | null, };
 export type DayActivity = { rev: string, date: string, totalMs: number, apps: Array<AppMs>, projects: Array<ProjectMs>, 
 /**
  * Top 50 non-empty titles.
@@ -540,6 +596,24 @@ export type Definition = { source: DefinitionSource, def: RunDef, };
 export type DefinitionCursor = { id: string, shadowed: boolean, };
 export type DefinitionKind = "task" | "service";
 export type DefinitionList = { rev: string, defs: Array<Definition>, shadowed: Array<Definition>, runs: Array<Run>, trust: TrustPreviewStatus, nextCursor: DefinitionCursor | null, };
+export type DefinitionProblem = { kind: ProblemKind, 
+/**
+ * Where in the JSON, as `views[1].groupBy`.
+ */
+at?: string, 
+/**
+ * Line of the file, from 1.
+ */
+line?: number, 
+/**
+ * Depends on `kind`: the line of the first block for `two_blocks`, Korean text such
+ * as `65개(64개까지)` for `limit`, else what was written where it went wrong.
+ */
+found?: string, 
+/**
+ * The pages that share an ID.
+ */
+paths: Array<string>, };
 export type DefinitionSource = "projectFile" | "thisPc";
 export type DefinitionState = { "state": "known", source: DefinitionSource, needsApproval: boolean, } | { "state": "gone" } | { "state": "unknown" };
 export type DeleteFile = { root: CollectionRoot, path: string, digest: string, };
@@ -552,6 +626,7 @@ export type DepsError = { "code": "deps.invalid_project" } | { "code": "deps.no_
 export type DetectRuns = { projectId: string, };
 export type Diagnostic = "missing" | "ambiguous" | "limitExceeded" | "invalid" | "unsafePath" | "unavailable";
 export type DiffSnapshot = { path: string, oldPath: string | null, staged: boolean, patch: string, hunks: Array<Hunk>, fileOnly: boolean, expect: FileExpect, };
+export type Dir = "asc" | "desc";
 export type Direction = "sent" | "received";
 export type DiscardAgent = { id: string, expect: ReviewExpect & { unmergedCommits: number }, 
 /**
@@ -610,6 +685,11 @@ export type ExportQuery = {
 from: string, to: string, format: ExportFormat, };
 export type Exported = { path: string, };
 export type FailedRewrite = { path: string, reason: RewriteFailure, };
+export type Field = { key: string, type: FieldType, name: string, 
+/**
+ * Only `select`, `status` and `multi` have them.
+ */
+options?: Array<Choice>, };
 export type FieldAnswer = { name: string, values: Array<string>, };
 export type FieldKind = "one" | "many" | "text" | "number" | "date";
 export type FieldOption = { 
@@ -617,6 +697,7 @@ export type FieldOption = {
  * What an answer names the option by. An adapter may map it to a value of the tool's own.
  */
 value: string, label: string, description?: string, };
+export type FieldType = "text" | "url" | "number" | "date" | "checkbox" | "select" | "status" | "multi";
 export type FileChange = { path: string, oldPath: string | null, status: ChangeStatus, added: number, removed: number, };
 export type FileEntry = { key: DocKey, name: string, kind: EntryKind, };
 export type FileExpect = { fingerprint: string, };
@@ -629,6 +710,11 @@ export type FileTreeCursor = { after: string, rev: string, };
 export type FileTreeQuery = { projectId: string, dir: string, showHidden: boolean, cursor: FileTreeCursor | null, };
 export type FilesError = { "code": "files.invalid_input" } | { "code": "files.out_of_scope" } | { "code": "files.not_found" } | { "code": "files.exists" } | { "code": "files.state_changed" } | { "code": "files.not_empty" } | { "code": "files.limit_exceeded" } | { "code": "files.editor_unavailable" };
 export type FilesystemInfo = { totalBytes: number, availableBytes: number, usedBytes: number, };
+export type Filter = { 
+/**
+ * A field key, or `title`.
+ */
+key: string, op: Op, value?: CellValue, };
 export type FirstInstruction = { delivery: InstructionDelivery, 
 /**
  * When `delivery` last changed.
@@ -684,6 +770,7 @@ export type FolderView = { id: string, path: string, git: boolean, };
 export type FolderViewRef = { view: string, };
 export type FoldersError = { "code": "folders.source_not_found" } | { "code": "folders.gone", "detail": { path: string, } } | { "code": "folders.private", "detail": { path: string, } } | { "code": "folders.not_found" } | { "code": "folders.entry_not_found" } | { "code": "folders.state_changed" } | { "code": "folders.limit_exceeded" } | { "code": "folders.invalid_input" } | { "code": "folders.no_permission" } | { "code": "folders.not_repo" } | { "code": "folders.git_unsupported" } | { "code": "folders.git_failed" } | { "code": "folders.diff_too_large" } | { "code": "folders.diff_not_text" };
 export type FollowUp = { atMs: number, text: string, instructionId?: string, delivery?: InstructionDelivery, };
+export type FrontProblem = { "kind": "open" } | { "kind": "too_large" } | { "kind": "twice", key: string, first: number, second: number, } | { "kind": "unread", line: number, } | { "kind": "not_properties", line: number, };
 export type GetAgent = { id: string, };
 export type GetAgentPatch = { id: string, path: string, };
 export type GetCapabilities = { profile: string, 
@@ -774,6 +861,19 @@ export type IgnoredOption = { name: string,
  */
 rights: boolean, };
 export type ImageProblem = "empty" | "too_large" | "unsupported" | "dimensions" | "encoding";
+export type Incomplete = { 
+/**
+ * The first scan has not ended.
+ */
+scanning: boolean, 
+/**
+ * A folder or a note could not be read, or the index could not be written.
+ */
+failed: boolean, 
+/**
+ * Notes that are not read as text.
+ */
+unread: number, unreadPaths: Array<string>, };
 export type IncompleteReason = "failed" | "target_exists" | "source_missing" | "move_failed" | "unreadable";
 export type Ingest = { 
 /**
@@ -922,8 +1022,13 @@ export type NoteTree = { rev: string, items: Array<TreeItem>, nextCursor: string
  * folder or a note: a note that is not listed may still exist.
  */
 incomplete: boolean, };
-export type NotesChanged = { rev: string, paths: Array<string>, };
-export type NotesError = { "code": "notes.not_found" } | { "code": "notes.exists" } | { "code": "notes.out_of_vault" } | { "code": "notes.invalid_name" } | { "code": "notes.invalid_template", "detail": { problem: TemplateProblem, } } | { "code": "notes.invalid_image", "detail": { problem: ImageProblem, } } | { "code": "notes.invalid_input" } | { "code": "notes.response_unavailable", "detail": { reason: string, } } | { "code": "notes.response_target_changed" } | { "code": "notes.append_uncertain" } | { "code": "notes.append_operation_mismatch" } | { "code": "notes.busy" } | { "code": "notes.target_unsaved" } | { "code": "notes.link_scan_incomplete" } | { "code": "notes.stale_cursor" } | { "code": "notes.too_large", "detail": { limit: number, } } | { "code": "notes.open_unsaved" } | { "code": "notes.summary_broken" } | { "code": "notes.conflict" } | { "code": "notes.insert_target_changed" } | { "code": "notes.insert_has_secret" } | { "code": "notes.insert_title_has_secret" } | { "code": "notes.insert_vault_changed" } | { "code": "notes.through_link" } | { "code": "notes.not_writable" } | { "code": "secrets_locked" } | { "code": "notes.disabled" };
+export type NotesChanged = { rev: string, paths: Array<string>, 
+/**
+ * What the database views show changed: a definition, a row, or what could not be
+ * read. Only then does the app read them again.
+ */
+databases: boolean, };
+export type NotesError = { "code": "notes.not_found" } | { "code": "notes.exists" } | { "code": "notes.out_of_vault" } | { "code": "notes.invalid_name" } | { "code": "notes.invalid_template", "detail": { problem: TemplateProblem, } } | { "code": "notes.invalid_image", "detail": { problem: ImageProblem, } } | { "code": "notes.invalid_input" } | { "code": "notes.response_unavailable", "detail": { reason: string, } } | { "code": "notes.response_target_changed" } | { "code": "notes.append_uncertain" } | { "code": "notes.append_operation_mismatch" } | { "code": "notes.busy" } | { "code": "notes.target_unsaved" } | { "code": "notes.link_scan_incomplete" } | { "code": "notes.stale_cursor" } | { "code": "notes.scanning" } | { "code": "notes.note_limit" } | { "code": "notes.state_changed", "detail": { what: ChangedPart, current: CellValue | null, } } | { "code": "notes.row_problem", "detail": { problem: RowProblem, } } | { "code": "notes.front_problem", "detail": { problem: FrontProblem, } } | { "code": "notes.invalid_value", "detail": { problem: ValueProblem, } } | { "code": "notes.definition_problem", "detail": { problem: DefinitionProblem, } } | { "code": "notes.field_in_use", "detail": { views: Array<string>, } } | { "code": "notes.id_taken", "detail": { path: string, free: string, } } | { "code": "notes.row_has_values", "detail": { values: Array<SeenValue>, } } | { "code": "notes.already_row", "detail": { database: string, } } | { "code": "notes.too_large", "detail": { limit: number, } } | { "code": "notes.open_unsaved" } | { "code": "notes.summary_broken" } | { "code": "notes.conflict" } | { "code": "notes.insert_target_changed" } | { "code": "notes.insert_has_secret" } | { "code": "notes.insert_title_has_secret" } | { "code": "notes.insert_vault_changed" } | { "code": "notes.through_link" } | { "code": "notes.not_writable" } | { "code": "secrets_locked" } | { "code": "notes.disabled" };
 export type NotesQuery = { text: string, 
 /**
  * `1..=50`.
@@ -949,6 +1054,7 @@ lastInputMs: number, };
 export type ObservationKind = "foreground" | "input" | "idle" | "pause";
 export type ObserveError = { "code": "observe.invalid_input" } | { "code": "observe.state_changed" } | { "code": "observe.permission_denied" } | { "code": "observe.project_not_found" } | { "code": "observe.source_without_project" } | { "code": "observe.invalid_regex" } | { "code": "observe.file_outside_roots" } | { "code": "observe.source_unavailable" } | { "code": "observe.run_not_found" } | { "code": "observe.invalid_cursor" } | { "code": "observe.limit_exceeded" } | { "code": "observe.stream_unsupported" } | { "code": "secrets_locked" } | { "code": "secrets.key_mismatch" };
 export type ObserveQuery = Record<symbol, never>;
+export type Op = "is" | "contains" | "before" | "after" | "between" | "any" | "all" | "empty" | "filled";
 export type OpenFailure = { "type": "signIn" } | { "type": "gone" } | { "type": "notReopened" } | { "type": "inUse" } | { "type": "otherConversation" } | { "type": "otherSettings" } | { "type": "folderFiles", files: Array<string>, } | { "type": "tooOld", version: string, } | { "type": "tool", message: string, };
 export type OpenLogs = { sources: Array<LogSource>, from: LogFrom, filter?: LogFilter, };
 export type OpenLsp = { projectId: string, language: Language, };
@@ -1035,6 +1141,7 @@ export type Pressure = { some: PressureLine | null, full: PressureLine | null, }
 export type PressureLine = { avg10: number, avg60: number, avg300: number, totalUs: number, };
 export type PreviewFile = { key: DocKey, text?: string, };
 export type PreviewInsert = { place: InsertPlace, text: string, sources: Array<InsertSource>, };
+export type PreviewRow = { path: string, database: ShownDatabase | null, };
 export type PreviousIdleAttention = "absent" | { "notice": { message: string, atMs: number, seq?: number, } };
 export type PrivacyRules = { 
 /**
@@ -1054,6 +1161,7 @@ redactTitlePatterns: Array<string>,
  */
 maskAllTitles: boolean, };
 export type Problem = { file: string, line: number, col: number | null, severity: ProblemSeverity, message: string, source: string, };
+export type ProblemKind = "open_fence" | "two_blocks" | "bad_json" | "repeated" | "unknown_version" | "unknown_type" | "wrong_shape" | "bad_name" | "unknown_name" | "limit" | "same_id";
 export type ProblemSeverity = "error" | "warning" | "info";
 export type ProblemsChange = { rev: string, projectId: string, };
 export type ProblemsCursor = { rev: string, offset: number, };
@@ -1229,6 +1337,40 @@ export type RewriteReply = { opId: string, key: DocKey,
  */
 applied: boolean, declinedLeaseId?: string, };
 export type RewriteRequest = { opId: string, key: DocKey, leaseId: string, journalSeq: number, edits: Array<TextEdit>, };
+export type Row = { 
+/**
+ * Documents' hash of the original file bytes, only for rows without an ID.
+ */
+rev: string | null, path: string, id: string | null, title: string, cells: { [key in string]: Cell }, problem: RowProblem | null, };
+export type RowAt = { "by": "path", path: string, } | { "by": "id", database: string, id: string, };
+export type RowChange = { "kind": "set", key: string, 
+/**
+ * `Cell.value` as it was shown.
+ */
+was: CellValue | null, value: CellValue | null, } | { "kind": "new_id" };
+export type RowGroup = { option: string | null, count: number, rows: Array<Row>, nextCursor: string | null, };
+export type RowMade = { path: string, id: string, };
+export type RowOfNote = { rev: string, 
+/**
+ * `null` for a note that is not a row.
+ */
+row: Row | null, database: string | null, 
+/**
+ * `null` when no definition has the row's database ID.
+ */
+page: DatabasePage | null, definition: DatabaseDefinition | null, problem: DefinitionProblem | null, };
+export type RowParams = { at: RowAt, };
+export type RowPreview = { path: string, title: string, rev: string, values: Array<SeenValue>, };
+export type RowProblem = { "kind": "twice", key: string, first: number, second: number, } | { "kind": "uncertain", line: number, } | { "kind": "bad_row_id" } | { "kind": "same_id", paths: Array<string>, };
+export type RowUpdated = { path: string, row: string, 
+/**
+ * The property as `Cell.value` now. `null` for a new row ID.
+ */
+value: CellValue | null, 
+/**
+ * The first filter of `view` that the row does not pass now.
+ */
+left: Filter | null, };
 export type RuleField = "excludedProcesses" | "excludedTitlePatterns" | "redactTitlePatterns";
 export type RuleProblem = "empty" | "too_long" | "too_many" | "syntax";
 export type RulesRev = { rev: string, };
@@ -1361,6 +1503,15 @@ export type SearchResult = { items: Array<LogLine>, nextCursor: SearchCursor | n
 export type SecretInfo = { name: string, hasValue: boolean, };
 export type SecretsError = { "code": "secrets_locked" } | { "code": "secrets.key_mismatch" } | { "code": "secrets.invalid_input" } | { "code": "secrets.missing", "detail": { names: Array<string>, } } | { "code": "secrets.unavailable" } | { "code": "secrets.config_invalid", "detail": { file: string, } };
 export type SectionEffect = "disabled" | "ignored";
+export type SeenValue = { key: string, 
+/**
+ * `null` when it is not read.
+ */
+value: CellValue | null, 
+/**
+ * As it is written, its first 200 characters.
+ */
+raw: string, };
 export type SelectResponseNote = { target: ResponseNoteTarget, };
 export type SendEvent = { "type": "started", historyId: string, sentAtMs: number, } | { "type": "authorize", url: string, } | { "type": "head", status: number, reason: string, httpVersion: string, headers: Array<Pair>, elapsedMs: number, redirects: Array<Redirect>, } | { "type": "body", dataBase64: string, } | { "type": "end", sizeBytes: number, elapsedMs: number, binary: boolean, historyTruncated: boolean, } | { "type": "failed", error: WireError, };
 export type SendRequest = { sourceRoot?: CollectionRoot, snapshot: RequestSnapshot, env: EnvSnapshot, runId: string | null, origin: RequestOrigin | null, cookieJar: string | null, };
@@ -1403,7 +1554,9 @@ export type SettingChange = { "type": "set", key: SettingKey,
  */
 value: string | null, } | { "type": "cancel", key: SettingKey, };
 export type SettingKey = "model" | "effort" | "permission";
+export type ShownDatabase = { path: string, id: string, fieldsRev: string, };
 export type SignIn = "file" | "noFile" | "signedIn" | "signedOut" | "notChecked";
+export type Sort = { key: string, dir: Dir, };
 export type SourceBranch = { name: string, oid: string, current: boolean, remote: boolean, upstream: string | null, };
 export type SourceCursor = { source: LogSource, identity: string, stream: LogStream, offset: number, };
 export type SourceEditor = "code" | "cursor" | "zed";
@@ -1498,7 +1651,11 @@ export type TaskDef = { id: string, command: string, cwd: string | null, env: { 
 export type TaskLocation = "managed" | "directory" | "project" | "worktree";
 export type TemplateItem = { name: string, path: string, };
 export type TemplateProblem = "not_found" | "unknown_placeholder" | "invalid_content" | "invalid_target" | "invalid_title" | "invalid_date" | "invalid_time" | "output_too_large";
-export type Templates = { items: Array<TemplateItem>, };
+export type Templates = { items: Array<TemplateItem>, 
+/**
+ * The folder that holds them. What is below it is neither a database nor a row.
+ */
+folder: string, };
 export type TerminalAttached = { streamId: number, cols: number, rows: number, 
 /**
  * This attachment accepts input and its tmux server is 3.5 or newer, so the app may
@@ -1641,6 +1798,24 @@ projectsUnavailable: boolean, reason?: UnitsUnavailableReason, items: Array<User
 truncated: boolean, };
 export type UnitsUnavailableReason = "cliMissing" | "managerUnavailable";
 export type UnknownReason = "shellNoAnswer" | "versionNoAnswer" | "notChecked";
+export type UpdateDatabase = { path: string, id: string, 
+/**
+ * `rev` of the definition that was shown.
+ */
+rev: string, change: DatabaseChange, };
+export type UpdateRow = { 
+/**
+ * The shown Row.rev, required without an ID.
+ */
+rev: string | null, database: ShownDatabase, path: string, 
+/**
+ * The row ID that was shown. `null` when the row had none.
+ */
+row: string | null, change: RowChange, 
+/**
+ * The view that was shown: the answer says when its filters leave the row out.
+ */
+view: string | null, };
 export type Upstream = { remote: string, destinationRef: string, };
 export type UseSchedule = { id: string, 
 /**
@@ -1664,7 +1839,12 @@ triggers?: string,
  */
 projectId?: string, };
 export type UserUnitKind = "service" | "timer";
+export type ValueProblem = { "kind": "number" } | { "kind": "date" } | { "kind": "checkbox" } | { "kind": "option", value: string, } | { "kind": "long" } | { "kind": "shape" };
 export type VarOrigin = "environment" | "capture";
+export type View = { id: string, name: string, type: ViewType, columns: Array<string>, groupBy?: string, filters: Array<Filter>, sort: Array<Sort>, };
+export type ViewOrigins = { filters: Array<number | null>, sort: Array<number | null>, };
+export type ViewParams = { at: DatabaseAt, view: string | null, cursor: string | null, };
+export type ViewType = "table" | "board";
 export type WebhookEmpty = Record<symbol, never>;
 export type WebhookFixture = { id: string, name: string, request: WebhookReceivedDetail, };
 export type WebhookHistoryQuery = { listenerId: string, before: string | null, limit: number, };
@@ -1838,6 +2018,9 @@ export interface Methods {
   "notes.backlinks": { kind: "query"; confirm: "none"; params: NotePath; result: Backlinks; error: NotesError };
   "notes.create": { kind: "mutation"; confirm: "none"; params: CreateNote; result: CreatedNote; error: NotesError };
   "notes.daily": { kind: "mutation"; confirm: "none"; params: DailyParams; result: DailyNote; error: NotesError };
+  "notes.database_create": { kind: "mutation"; confirm: "none"; params: CreateDatabase; result: DatabaseCreated; error: NotesError };
+  "notes.database_update": { kind: "mutation"; confirm: "none"; params: UpdateDatabase; result: DatabaseUpdated; error: NotesError };
+  "notes.database_view": { kind: "query"; confirm: "none"; params: ViewParams; result: DatabaseView; error: NotesError };
   "notes.delete": { kind: "mutation"; confirm: "reversible"; params: NotePath; result: Trashed; error: NotesError };
   "notes.insert": { kind: "mutation"; confirm: "none"; params: InsertNote; result: InsertedNote; error: NotesError };
   "notes.insert_preview": { kind: "query"; confirm: "none"; params: PreviewInsert; result: InsertPreview; error: NotesError };
@@ -1849,6 +2032,11 @@ export interface Methods {
   "notes.resolve": { kind: "query"; confirm: "none"; params: ResolveLink; result: ResolvedLink; error: NotesError };
   "notes.restore": { kind: "mutation"; confirm: "none"; params: RestoreNote; result: Done; error: NotesError };
   "notes.rewrite_reply": { kind: "mutation"; confirm: "none"; params: RewriteReply; result: Done; error: NotesError };
+  "notes.row": { kind: "query"; confirm: "none"; params: RowParams; result: RowOfNote; error: NotesError };
+  "notes.row_attach": { kind: "mutation"; confirm: "none"; params: AttachRow; result: RowMade; error: NotesError };
+  "notes.row_create": { kind: "mutation"; confirm: "none"; params: CreateRow; result: RowMade; error: NotesError };
+  "notes.row_preview": { kind: "query"; confirm: "none"; params: PreviewRow; result: RowPreview; error: NotesError };
+  "notes.row_update": { kind: "mutation"; confirm: "none"; params: UpdateRow; result: RowUpdated; error: NotesError };
   "notes.select_response_target": { kind: "mutation"; confirm: "none"; params: SelectResponseNote; result: ResponseNoteSelection; error: NotesError };
   "notes.tags": { kind: "query"; confirm: "none"; params: NoParams; result: Tags; error: NotesError };
   "notes.templates": { kind: "query"; confirm: "none"; params: NoParams; result: Templates; error: NotesError };
@@ -2088,6 +2276,9 @@ export const METHOD_INFO = {
   "notes.backlinks": { kind: "query", confirm: "none" },
   "notes.create": { kind: "mutation", confirm: "none" },
   "notes.daily": { kind: "mutation", confirm: "none" },
+  "notes.database_create": { kind: "mutation", confirm: "none" },
+  "notes.database_update": { kind: "mutation", confirm: "none" },
+  "notes.database_view": { kind: "query", confirm: "none" },
   "notes.delete": { kind: "mutation", confirm: "reversible" },
   "notes.insert": { kind: "mutation", confirm: "none" },
   "notes.insert_preview": { kind: "query", confirm: "none" },
@@ -2099,6 +2290,11 @@ export const METHOD_INFO = {
   "notes.resolve": { kind: "query", confirm: "none" },
   "notes.restore": { kind: "mutation", confirm: "none" },
   "notes.rewrite_reply": { kind: "mutation", confirm: "none" },
+  "notes.row": { kind: "query", confirm: "none" },
+  "notes.row_attach": { kind: "mutation", confirm: "none" },
+  "notes.row_create": { kind: "mutation", confirm: "none" },
+  "notes.row_preview": { kind: "query", confirm: "none" },
+  "notes.row_update": { kind: "mutation", confirm: "none" },
   "notes.select_response_target": { kind: "mutation", confirm: "none" },
   "notes.tags": { kind: "query", confirm: "none" },
   "notes.templates": { kind: "query", confirm: "none" },
@@ -2373,12 +2569,17 @@ export const RPC_ERROR_CODES = [
   "lsp.stream_unavailable",
   "method_not_found",
   "not_found",
+  "notes.already_row",
   "notes.append_operation_mismatch",
   "notes.append_uncertain",
   "notes.busy",
   "notes.conflict",
+  "notes.definition_problem",
   "notes.disabled",
   "notes.exists",
+  "notes.field_in_use",
+  "notes.front_problem",
+  "notes.id_taken",
   "notes.insert_has_secret",
   "notes.insert_target_changed",
   "notes.insert_title_has_secret",
@@ -2387,14 +2588,20 @@ export const RPC_ERROR_CODES = [
   "notes.invalid_input",
   "notes.invalid_name",
   "notes.invalid_template",
+  "notes.invalid_value",
   "notes.link_scan_incomplete",
   "notes.not_found",
   "notes.not_writable",
+  "notes.note_limit",
   "notes.open_unsaved",
   "notes.out_of_vault",
   "notes.response_target_changed",
   "notes.response_unavailable",
+  "notes.row_has_values",
+  "notes.row_problem",
+  "notes.scanning",
   "notes.stale_cursor",
+  "notes.state_changed",
   "notes.summary_broken",
   "notes.target_unsaved",
   "notes.through_link",

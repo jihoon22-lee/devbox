@@ -14,6 +14,11 @@ fn note_reads_stay_in_fixture_vault_and_write_is_hidden_and_rejected_by_default(
     let outside = d.home.path().join("outside.md");
     std::fs::write(&outside, "outside private fixture").expect("owned fixture");
     std::os::unix::fs::symlink(&outside, vault.join("escape.md")).expect("owned fixture");
+    let definition =
+        "# 점검\n\n```devbox-db\n{\"version\":1,\"id\":\"ops\",\"fields\":[],\"views\":[]}\n```\n";
+    let row = "---\ndevbox-row: ops/a1 # 행\nstatus: 'open'\n---\n본문\n";
+    std::fs::write(vault.join("db.md"), definition).expect("owned fixture");
+    std::fs::write(vault.join("row.md"), row).expect("owned fixture");
     d.launch();
     let mut m = Mcp::start(&d);
     let listed = names(&m.call(json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})));
@@ -24,6 +29,13 @@ fn note_reads_stay_in_fixture_vault_and_write_is_hidden_and_rejected_by_default(
         body(&m.tool("devbox_note_read", json!({"path":"a.md"})))["text"],
         "owned note"
     );
+    // A definition and a row come as their files have them.
+    for (path, text) in [("db.md", definition), ("row.md", row)] {
+        assert_eq!(
+            body(&m.tool("devbox_note_read", json!({"path":path})))["text"],
+            text
+        );
+    }
     for path in ["../outside.md", "escape.md"] {
         let reply = m.tool("devbox_note_read", json!({"path":path}));
         assert_eq!(reply["result"]["isError"], true, "{reply}");

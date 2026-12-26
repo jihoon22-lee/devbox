@@ -2,8 +2,13 @@
  * Folded headings and callouts, and the properties of a note in the edit view: what keys, the pointer and a
  * deletion do there.
  */
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Locator } from "@playwright/test";
 import { call, type EditorPage, expect, test } from "./editor-page";
+import { Ime } from "./ime";
+import { test as withDaemon } from "./support";
+import { at } from "./themes";
 
 const inLine = (text: string) => text.replaceAll("\n", "⏎");
 const lines = (text: string) => text.replaceAll("⏎", "\n");
@@ -342,4 +347,81 @@ test("a note that is only read folds, and its properties stay one line", async (
   expect(await folded(editor)).toEqual(["가"]);
   await button(editor, "가").click();
   expect(await folded(editor)).toEqual([]);
+});
+
+withDaemon("a row keeps its properties through selection, composition, saves and undo", async ({ page, stack }) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const dir = join(stack.home, "notes");
+  mkdirSync(dir, { recursive: true });
+  const definition = {
+    version: 1,
+    id: "ops",
+    fields: [
+      {
+        key: "state",
+        name: "상태",
+        type: "status",
+        options: [
+          { name: "진행 중", value: "doing" },
+          { name: "완료", value: "done" },
+        ],
+      },
+    ],
+    views: [{ id: "all", name: "전체", type: "table", columns: ["state"], filters: [], sort: [] }],
+  };
+  writeFileSync(join(dir, "ops.md"), "~~~devbox-db\n" + JSON.stringify(definition) + "\n~~~\n");
+  const file = join(dir, "row.md");
+  const before = "---\ndevbox-row: ops/a\nstate: doing\n---\n";
+  const after = before.replace("doing", "done");
+  const disk = () => readFileSync(file, "utf8");
+  writeFileSync(file, before + "본문");
+  await page.goto(at("/notes", stack.gatewayUrl) + "&path=row.md");
+  const editor = page.getByRole("textbox", { name: "노트 편집기" });
+  const row = page.getByRole("region", { name: "행 속성" });
+  await expect(row).toBeVisible({ timeout: 15000 });
+  const save = async (expected: string) => {
+    await page.keyboard.press("Control+s");
+    await expect.poll(disk).toBe(expected);
+  };
+  const body = editor.locator(".cm-line", { hasText: "본문" });
+  await body.click();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Backspace");
+  const ime = new Ime(page, await page.context().newCDPSession(page));
+  await ime.type("한");
+  await expect(body).toHaveText("한본문");
+  await row.getByRole("button", { name: /상태.*진행 중/ }).click();
+  await page.getByRole("option", { name: /완료/ }).click();
+  await expect.poll(disk).toBe(after + "한본문");
+  await expect(row.getByRole("button", { name: /상태.*완료/ })).toHaveAttribute("aria-disabled", "false");
+  await body.click();
+  await page.keyboard.press("End");
+  await ime.type("글");
+  await save(after + "한본문글");
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Control+z");
+  await save(after + "본문");
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Control+c");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("본문");
+  for (const [key, expected] of [
+    ["x", "x"],
+    ["Delete", ""],
+    ["Control+x", ""],
+    ["Control+v", "붙임"],
+  ] as const) {
+    if (key === "Control+v") await page.evaluate(() => navigator.clipboard.writeText("붙임"));
+    await page.keyboard.press("Control+a");
+    await page.keyboard.press(key);
+    if (key === "Control+x") expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("본문");
+    await save(after + expected);
+    await page.keyboard.press("Control+z");
+    await expect(body).toHaveText("본문");
+  }
+  await page.getByRole("group", { name: "노트 보기" }).getByRole("button", { name: "원문", exact: true }).click();
+  await expect(row).toHaveCount(0);
+  await editor.click();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Control+c");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(after + "본문");
 });

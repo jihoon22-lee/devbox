@@ -24,8 +24,13 @@ pub(crate) const APP_ONLY: &[&str] = &[
     "folders.tree",
     // A client that may ask for one can try values until its own text comes back masked.
     "logs.quote",
+    "notes.database_create",
+    "notes.database_update",
     "notes.insert",
     "notes.insert_preview",
+    "notes.row_attach",
+    "notes.row_create",
+    "notes.row_update",
     // What a personal schedule runs is what the user confirmed in the app.
     "runtime.schedule_use",
 ];

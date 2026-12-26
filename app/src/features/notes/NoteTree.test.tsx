@@ -9,6 +9,11 @@ import { noteKey } from "./notePaths";
 import { NotesWire } from "./test-wire";
 import { useNoteList } from "./useNoteList";
 
+// Preview dependencies probe canvas on import. These tests exercise DOM controls.
+vi.hoisted(() => {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+});
+
 beforeEach(() => {
   // jsdom has no layout: give the virtual list a viewport.
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
@@ -22,11 +27,12 @@ afterEach(() => {
 });
 
 const templateAsked = vi.fn();
+const databaseAsked = vi.fn();
 
 function show(wire: NotesWire) {
   return render(
     <RpcProvider client={wire.client}>
-      <NoteTree onTemplate={templateAsked} />
+      <NoteTree onDatabase={databaseAsked} onTemplate={templateAsked} />
     </RpcProvider>,
   );
 }
@@ -134,7 +140,7 @@ test("an incomplete reading says so, and the empty change that ends it reads the
   show(wire);
   await screen.findByText("노트를 읽는 중이거나 읽지 못한 폴더가 있습니다.");
   incomplete = false;
-  wire.emit("notes.changed", { rev: "2", paths: [] });
+  wire.emit("notes.changed", { rev: "2", paths: [], databases: false });
   await screen.findByText("노트가 없습니다");
   expect(screen.queryByText("노트를 읽는 중이거나 읽지 못한 폴더가 있습니다.")).toBeNull();
 });
@@ -187,7 +193,7 @@ test("a lost favourite stays lost while the tree is read again, until a whole tr
     new Promise((done) => {
       finish = done;
     });
-  wire.emit("notes.changed", { rev: "2", paths: ["a.md"] });
+  wire.emit("notes.changed", { rev: "2", paths: ["a.md"], databases: false });
   await waitFor(() => expect(wire.requests("notes.tree")).toHaveLength(2));
   await settle();
   expect(row).toHaveAttribute("aria-disabled", "true");
@@ -216,11 +222,11 @@ test.each([
   const row = await screen.findByRole("button", { name: "far 보관함" });
   await waitFor(() => expect(row).toHaveAttribute("aria-disabled", "true"));
   tree = page("2", ["b.md"], part);
-  wire.emit("notes.changed", { rev: "2", paths: [] });
+  wire.emit("notes.changed", { rev: "2", paths: [], databases: false });
   await screen.findByRole("button", { name: "b" });
   expect(row).toHaveAttribute("aria-disabled", "true");
   tree = page("3", ["far.md"], part);
-  wire.emit("notes.changed", { rev: "3", paths: [] }, "3");
+  wire.emit("notes.changed", { rev: "3", paths: [], databases: false }, "3");
   await waitFor(() => expect(row).not.toHaveAttribute("aria-disabled"));
 });
 
@@ -237,6 +243,8 @@ test("the menu of a folder makes a note there, plain or from a template", async 
   await waitFor(() =>
     expect(wire.requests("notes.create")).toEqual([{ folder: "운영", title: "새 노트", template: null }]),
   );
+  await menu("새 데이터베이스…");
+  await waitFor(() => expect(databaseAsked).toHaveBeenCalledWith("운영"));
   await menu("여기에 템플릿으로 만들기…");
   await waitFor(() => expect(templateAsked).toHaveBeenCalledWith("운영"));
   expect(wire.requests("notes.create")).toHaveLength(1);

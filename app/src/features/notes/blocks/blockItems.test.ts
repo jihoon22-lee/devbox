@@ -3,6 +3,7 @@ import { EditorView } from "@codemirror/view";
 import { afterEach, expect, test, vi } from "vitest";
 import type { MenuItem } from "../../../ui";
 import { watchComposition } from "../../documents/composition";
+import { createSlot } from "../database/slot";
 import { blocks, hiddenFolds } from "../editor/blocks";
 import { noteHost } from "../editor/guard";
 import { refusalText } from "./plan";
@@ -19,6 +20,9 @@ function menuOf(marked: string, needle?: string, more: Extension = []) {
   const say = vi.fn();
   const copy = vi.fn();
   const host = {
+    database: createSlot(),
+    newDatabase() {},
+    source() {},
     render: async () => document.createDocumentFragment(),
     copy,
     docId: () => "note",

@@ -10,6 +10,17 @@ pub type T = Result<(), Box<dyn std::error::Error>>;
 /// Local `(date, time)` shared with the services under test.
 pub type FixedToday = Arc<std::sync::Mutex<(String, String)>>;
 
+/// Before database rows, versions 2–4 had the same tables but different indexing rules.
+pub const LEGACY_NOTES_SCHEMA: &str = "
+CREATE TABLE notes_files(path TEXT PRIMARY KEY, title TEXT NOT NULL, hash TEXT NOT NULL);
+CREATE TABLE notes_keys(key TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY(key, path));
+CREATE INDEX notes_keys_path ON notes_keys(path);
+CREATE TABLE notes_links(src TEXT NOT NULL, raw TEXT NOT NULL, key TEXT, heading TEXT,
+  kind TEXT NOT NULL, line INTEGER NOT NULL, from_utf16 INTEGER NOT NULL, to_utf16 INTEGER NOT NULL);
+CREATE INDEX notes_links_key ON notes_links(key);
+CREATE INDEX notes_links_src ON notes_links(src);
+CREATE TABLE notes_tags(path TEXT NOT NULL, tag TEXT NOT NULL, PRIMARY KEY(path, tag));";
+
 pub struct Nx {
     pub _tmp: tempfile::TempDir,
     pub home: PathBuf,
@@ -52,6 +63,11 @@ impl Nx {
         let path = self.vault().join(rel);
         std::fs::create_dir_all(path.parent().expect("fixture parent")).expect("fixture dir");
         std::fs::write(path, text).expect("write fixture note");
+    }
+    pub fn file_rev(&self, rel: &str) -> String {
+        vault::read_note(&self.vault(), rel)
+            .map(|(hash, _)| hash)
+            .unwrap_or_default()
     }
     pub fn read(&self, rel: &str) -> String {
         std::fs::read_to_string(self.vault().join(rel)).expect("read fixture note")
@@ -205,9 +221,7 @@ impl Nx {
     }
     /// `(inode, mtime ns)`: a rewrite replaces the file, so both change.
     pub fn identity(&self, rel: &str) -> (u64, i64) {
-        use std::os::unix::fs::MetadataExt;
-        let m = std::fs::metadata(self.vault().join(rel)).expect("fixture note metadata");
-        (m.ino(), m.mtime_nsec() + m.mtime() * 1_000_000_000)
+        identity(&self.vault().join(rel))
     }
     /// Opens `rel` in window `window`; with `draft`, also journals unsaved text.
     pub async fn open_note(
@@ -244,6 +258,12 @@ impl Nx {
         }
         claimed
     }
+}
+/// [`Nx::identity`] where the fixture cannot be borrowed.
+pub fn identity(path: &Path) -> (u64, i64) {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(path).expect("fixture note metadata");
+    (m.ino(), m.mtime_nsec() + m.mtime() * 1_000_000_000)
 }
 pub fn failed(status: &RenameStatus) -> Vec<(&str, RewriteFailure)> {
     status

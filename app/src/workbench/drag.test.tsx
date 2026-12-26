@@ -10,6 +10,9 @@ import { targetKey } from "./target";
 import { change, mounts, renderArea, run, section } from "./test-kinds";
 import s from "./workbench.module.css";
 
+// The fake panes have no terminal. Avoid probing canvas when the real pane registry loads.
+vi.mock("../features/terminal/TerminalView", () => ({ TerminalView: () => null }));
+
 const box = (x: number, y: number, width: number, height: number) =>
   ({ x, y, width, height, left: x, top: y, right: x + width, bottom: y + height, toJSON() {} }) as DOMRect;
 /** How much of the row is in view; tabs past it have overflowed under the buttons. */

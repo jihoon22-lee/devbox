@@ -2,34 +2,18 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import type { EditorView } from "@codemirror/view";
 import type { Page } from "@playwright/test";
 import { bigNote } from "./big-note";
 import { Ime } from "./ime";
+import { frames, goTo, held, installLook, type Look, topOf, type View } from "./noteLook";
 import { expect, test } from "./support";
 
-type View = "편집" | "원문" | "읽기";
-interface Look {
-  /** The editor of the note on the screen, also while it is hidden behind what is read. */
-  view(): EditorView;
-  /** Where the letters of `text`, which stands once in the note, are on the screen. */
-  topOf(text: string, region?: string): number;
-  /** Presses the button of a view and waits until it is painted. Many times faster than from outside. */
-  choose(name: View): Promise<void>;
-  /** What `read` finds in the next frame, right before it is painted: with nothing the page still has to correct. */
-  painted<T>(read: () => T): Promise<T>;
-  /** Where the letters of `text` are in every frame from now on. */
-  watch(text: string): number[];
-}
 declare const look: Look;
 
 const button = (page: Page, view: View) =>
   page.getByRole("group", { name: "노트 보기" }).getByRole("button", { name: view, exact: true });
 const reading = (page: Page) => page.getByRole("region", { name: "읽기" });
 const editor = (page: Page) => page.getByRole("textbox", { name: "노트 편집기" });
-const frames = (page: Page) =>
-  page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-
 /** Presses the button and waits until the view is on the screen. */
 async function choose(page: Page, view: View) {
   await button(page, view).click();
@@ -60,81 +44,6 @@ async function open(page: Page, stack: { gatewayUrl: string }, path: string) {
   await installLook(page);
 }
 
-async function installLook(page: Page) {
-  await page.evaluate(async (path) => {
-    const { activeEditors } = (await import(/* @vite-ignore */ path)) as { activeEditors: Map<string, EditorView> };
-    // New sizes are told right before a frame is painted, those of elements further in last.
-    const outer = document.body.appendChild(document.createElement("div"));
-    const inner = outer.appendChild(document.createElement("div"));
-    outer.style.cssText = "position: fixed; visibility: hidden; width: 1px";
-    const flip = ({ style }: HTMLElement) => {
-      style.height = style.height === "1px" ? "2px" : "1px";
-    };
-    let readers: (() => void)[] = [];
-    const sizes = new ResizeObserver((entries) => {
-      if (entries.every(({ target }) => target !== inner)) return flip(inner);
-      const now = readers;
-      readers = [];
-      for (const read of now) read();
-    });
-    sizes.observe(outer);
-    sizes.observe(inner);
-    const look: Look = {
-      view() {
-        const view = [...activeEditors.values()].find(({ dom }) => dom.closest("article")?.getClientRects().length);
-        if (!view) throw new Error("No note on the screen");
-        return view;
-      },
-      topOf(text, region) {
-        const view = look.view();
-        if (view.scrollDOM.clientHeight && !region) {
-          const at = view.state.doc.toString().indexOf(text);
-          return view.coordsAtPos(at)?.top ?? view.lineBlockAt(at).top + view.documentTop;
-        }
-        const page = document.querySelector(`[aria-label="${region ?? "읽기"}"] [data-preview=""]`);
-        const texts = document.createTreeWalker(page as Element, NodeFilter.SHOW_TEXT);
-        while (texts.nextNode()) {
-          const node = texts.currentNode as Text;
-          const at = node.data.indexOf(text);
-          if (at < 0) continue;
-          const range = document.createRange();
-          range.setStart(node, at);
-          range.setEnd(node, at + 1);
-          return (range.getClientRects()[0] as DOMRect).top;
-        }
-        throw new Error(`Not on the screen: ${text}`);
-      },
-      async choose(name) {
-        const buttons = [...document.querySelectorAll<HTMLElement>('[aria-label="노트 보기"] button')];
-        buttons.find(({ textContent }) => textContent === name)?.click();
-        const frame = () => new Promise((done) => requestAnimationFrame(done));
-        const read = () => !!document.querySelector('[aria-label="읽기"]');
-        do await frame();
-        while (read() !== (name === "읽기"));
-        await frame();
-      },
-      painted(read) {
-        return new Promise((done) =>
-          requestAnimationFrame(() => {
-            // Once for all that wait: twice would be no change.
-            if (readers.push(() => done(read())) === 1) flip(outer);
-          }),
-        );
-      },
-      watch(text) {
-        const tops: number[] = [];
-        const next = async () => {
-          tops.push(await look.painted(() => look.topOf(text)));
-          void next();
-        };
-        void next();
-        return tops;
-      },
-    };
-    Object.assign(window, { look });
-  }, "/src/features/documents/editorStates.ts");
-}
-
 /** Brings the tab of a note to the front, a new one when it has none. */
 async function go(page: Page, path: string, place?: "preview") {
   await page.evaluate(
@@ -147,30 +56,6 @@ async function go(page: Page, path: string, place?: "preview") {
   await expect(page.locator(`[data-pane-target*=${JSON.stringify(path)}]`).getByRole("article")).toBeVisible();
 }
 
-const topOf = (page: Page, text: string, region?: string) =>
-  page.evaluate(([text, region]) => look.painted(() => look.topOf(text, region)), [text, region] as const);
-/** What the editor holds. */
-const held = (page: Page) =>
-  page.evaluate(() => {
-    const { doc, selection } = look.view().state;
-    return { text: doc.toString(), anchor: selection.main.anchor, head: selection.main.head };
-  });
-
-/** Brings `text` to `y` pixels below the top of the editor. The cursor goes there too, or to the start of the note. */
-async function goTo(page: Page, text: string, y: number, cursor: boolean) {
-  await page.evaluate(
-    ([text, y, cursor]) => {
-      const view = look.view();
-      const at = view.state.doc.toString().indexOf(text);
-      view.dispatch({
-        selection: { anchor: cursor ? at : 0 },
-        effects: (view.constructor as typeof EditorView).scrollIntoView(at, { y: "start", yMargin: y }),
-      });
-    },
-    [text, y, cursor] as const,
-  );
-  await frames(page);
-}
 /** Scrolls what is read as a wheel does, until `text` is at the top. Its diagrams are drawn by then. */
 async function readFrom(page: Page, text: string) {
   await expect(reading(page).locator(".mermaid-block:empty")).toHaveCount(0, { timeout: 15_000 });
@@ -259,7 +144,9 @@ test("eighteen places scrolled to in the editor and in the reading view are ther
 });
 
 test("[읽기] in the middle of a word shows the word", async ({ page, stack }) => {
-  write(stack, "낱말.md", "# 제목\n\n둘째 \n");
+  const definition = readFileSync(resolve("../crates/notes/tests/fixtures/default-definition.txt"), "utf8");
+  const before = "# 제목\n\n~~~devbox-db\n" + definition + "~~~\n\n둘째 ";
+  write(stack, "낱말.md", before + "\n");
   await open(page, stack, "낱말.md");
   await editor(page).focus();
   await page.keyboard.press("Control+End");
@@ -268,7 +155,8 @@ test("[읽기] in the middle of a word shows the word", async ({ page, stack }) 
   await ime.type("하나", { finish: false });
   await choose(page, "읽기");
   await expect(reading(page)).toContainText("둘째 하나");
-  expect((await held(page)).text).toBe("# 제목\n\n둘째 하나\n");
+  await expect(reading(page)).toContainText("행이 없습니다.");
+  expect((await held(page)).text).toBe(before + "하나\n");
 });
 
 test("one line break is a new line in every view and in the split", async ({ page, stack }) => {
@@ -330,6 +218,7 @@ async function menus(page: Page, path: string) {
     "callouts.md": "접는 안내",
     "crlf.md": "첫 줄",
     "database.md": "항목",
+    "점검 목록.md": "점검 목록",
     "fence-open.md": "문단",
     "fences.md": "문단",
     "front-open.md": "본문",
@@ -378,11 +267,23 @@ test("looking changes nothing", async ({ page, stack }) => {
   expect(notes.size).toBe(17);
   notes.set("빈 줄.md", "\n\n\n");
   notes.set("앞부분.md", "---\ntags: [하나]\n---");
+  const template = readFileSync(resolve("../crates/notes/tests/fixtures/default-definition.txt"), "utf8");
+  const definition = "점검 목록.md";
+  notes.set(definition, "# 점검 목록\n\n~~~devbox-db\n" + template.replace('"ops"', '"quiet"') + "~~~\n");
+  const title = (index: number) => "검토 " + String(index).padStart(2, "0");
+  const rows = Array.from({ length: 48 }, (_, index) =>
+    write(
+      stack,
+      title(index) + ".md",
+      `---\ntitle: ${title(index)}\ndevbox-row: quiet/r${index}\nstatus: doing\n---\n본문\n`,
+    ),
+  );
   const print = (file: string) => ({
     hash: createHash("sha256").update(readFileSync(file)).digest("hex"),
     mtime: statSync(file, { bigint: true }).mtimeNs,
   });
   const files = [...notes].map(([path, text]) => write(stack, path, text));
+  files.push(...rows);
   const before = files.map(print);
   const data = join(stack.home, "data", "devbox", stack.instance);
   const journals = join(data, "journals");
@@ -437,6 +338,40 @@ test("looking changes nothing", async ({ page, stack }) => {
     ).toHaveAttribute("aria-readonly", "false", { timeout: 15_000 });
     await installLook(page);
   }
+  const db = page.locator('[data-pane-target*="점검 목록.md"]');
+  const grid = db.getByRole("grid");
+  await expect(grid).toBeVisible();
+  await grid.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await expect(grid.getByRole("button", { name: title(47) })).toBeInViewport();
+  const cancel = async (name: string, close = "취소") => {
+    await db.getByRole("button", { name, exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: close, exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  };
+  await cancel("새 행");
+  await cancel("기존 노트 추가…");
+  await cancel("속성…", "닫기");
+  await db.getByRole("button", { name: "전체 메뉴" }).click();
+  await page.getByRole("menuitem", { name: "보기 설정…" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "취소" }).click();
+  await db.getByRole("tab", { name: "상태별", exact: true }).click();
+  const board = db.getByRole("region", { name: "데이터베이스의 보드" });
+  await board.getByRole("button", { name: title(0), exact: true }).hover();
+  await page.mouse.down();
+  await page.mouse.move(2, 2, { steps: 5 });
+  await page.mouse.up();
+  await expect(board.getByRole("group", { name: "진행 중 48" })).toBeVisible();
+  await db.getByRole("tab", { name: "전체", exact: true }).click();
+  await go(page, title(0) + ".md", "preview");
+  const panel = page.getByRole("region", { name: "행 속성" });
+  await expect(panel).toBeVisible();
+  await panel.getByRole("button", { name: "행 속성", exact: true }).click();
+  await panel.getByRole("button", { name: /행 속성/ }).click();
+  await change(page, "원문", "읽기", "편집");
+  // A change would be saved a second after it.
+  await page.waitForTimeout(1500);
   expect(files.map(print)).toEqual(before);
   expect(existsSync(journals) ? readdirSync(journals) : []).toEqual([]);
   expect(external).toEqual([]);
@@ -545,4 +480,91 @@ test("an attachment and every blocked or missing picture are the same in editing
   await choose(page, "읽기");
   expect(await content(reading(page))).toEqual(edited);
   expect(external).toEqual([]);
+});
+
+test("a database follows the files in the reading view without writing them", async ({ page, stack }) => {
+  const definition = readFileSync(resolve("../crates/notes/tests/fixtures/default-definition.txt"), "utf8");
+  const source = "# 운영\n\n~~~devbox-db\n" + definition + "~~~\n";
+  const db = write(stack, "운영.md", source);
+  const note = (id: string, status: string) =>
+    `---\ntitle: 점검 ${id}\ndevbox-row: ops/${id}\nstatus: ${status}\n---\n본문 ${id}\n`;
+  const files = ["c", "a", "b"].map((id) => write(stack, id + ".md", note(id, "todo")));
+  const hashes = () => [db, ...files].map((file) => createHash("sha256").update(readFileSync(file)).digest("hex"));
+  const before = hashes();
+  await open(page, stack, "운영.md");
+  await choose(page, "읽기");
+  const grid = reading(page).getByRole("grid");
+  const titles = grid.getByRole("button");
+  await expect(titles).toHaveText(["점검 a", "점검 b", "점검 c"]);
+  const first = grid.getByRole("row").nth(1);
+  await first.getByRole("gridcell").nth(1).focus();
+  // Time the DOM update itself. The last Playwright poll can precede the one-second deadline.
+  const timing = await first.evaluateHandle((row) => {
+    const seen = { at: 0 };
+    const observer = new MutationObserver(() => {
+      if (!row.textContent?.includes("완료")) return;
+      seen.at = Date.now();
+      observer.disconnect();
+    });
+    observer.observe(row, { subtree: true, characterData: true, childList: true });
+    return seen;
+  });
+  const wrote = Date.now();
+  write(stack, "a.md", note("a", "done"));
+  await expect(first).toContainText("완료");
+  const elapsed = (await timing.evaluate((seen) => seen.at)) - wrote;
+  expect(elapsed).toBeGreaterThanOrEqual(0);
+  expect.soft(elapsed).toBeLessThanOrEqual(1000);
+  await expect(first.getByRole("gridcell").nth(1)).toBeFocused();
+  write(stack, "a.md", note("a", "todo"));
+  await expect(first).toContainText("할 일");
+  await reading(page).focus();
+  write(stack, "운영.md", source.replace('"version": 1', '"version": !'));
+  await expect(reading(page)).toContainText(/JSON으로 읽을 수 없습니다\. \(\d+번째 줄\)/);
+  write(stack, "운영.md", source);
+  await expect(titles).toHaveText(["점검 a", "점검 b", "점검 c"]);
+  await titles.nth(1).click();
+  await expect(reading(page)).toContainText("본문 b");
+  expect(hashes()).toEqual(before);
+});
+
+test("a pointer transfer inside a database keeps the pending drawing until focus leaves", async ({ page, stack }) => {
+  const definition = readFileSync(resolve("../crates/notes/tests/fixtures/default-definition.txt"), "utf8");
+  const source = (task: string) => `- [ ] ${task}\n\n~~~devbox-db\n${definition}~~~\n`;
+  write(stack, "보기.md", source("앞의 일"));
+  await open(page, stack, "보기.md");
+  await choose(page, "읽기");
+  const read = reading(page);
+  const preview = read.locator("[data-preview]");
+  const first = read.getByRole("tab", { name: "전체" });
+  const second = read.getByRole("tab", { name: "상태별" });
+  await first.click();
+  await expect(first).toBeFocused();
+  const old = read.getByRole("checkbox", { name: "앞의 일" });
+  await expect(old).toBeEnabled();
+  const changes = await preview.evaluateHandle((root) => {
+    const state = { count: 0 };
+    const observer = new MutationObserver((records) => {
+      for (const record of records)
+        if ([...record.addedNodes].some((node) => node instanceof HTMLUListElement)) state.count++;
+    });
+    observer.observe(root, { childList: true });
+    return { state, observer };
+  });
+  write(stack, "보기.md", source("바뀐 일"));
+  await expect(preview).toHaveAttribute("aria-busy", "true");
+  await expect(old).toBeDisabled();
+  await second.click();
+  await expect(second).toBeFocused();
+  await expect(second).toHaveAttribute("aria-selected", "true");
+  await expect(old).toBeDisabled();
+  await read.focus();
+  await expect(read.getByRole("checkbox", { name: "바뀐 일" })).toBeEnabled();
+  await frames(page);
+  expect(
+    await changes.evaluate(({ state, observer }) => {
+      observer.disconnect();
+      return state.count;
+    }),
+  ).toBe(1);
 });

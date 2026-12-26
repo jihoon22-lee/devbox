@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { NativeCaptureSession } from "./features/capture/CaptureSession";
 import { DocumentCloseDialog } from "./features/documents/DocumentCloseDialog";
+import { CellCloseDialog } from "./features/notes/database/CellCloseDialog";
 import { ApiQuitDialog } from "./features/tools/api/quitGuard";
 import { RpcClient, type Transport } from "./rpc/client";
 import { RpcProvider } from "./rpc/RpcProvider";
@@ -32,6 +33,7 @@ export function App({ loadTransport = pickTransport }: { loadTransport?: () => P
       <>
         <NativeQuitPreparation />
         <DocumentCloseDialog />
+        <CellCloseDialog />
         <ApiQuitDialog />
         <NativeMainController ready={ready} />
         <NativeCaptureSession>

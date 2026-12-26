@@ -1,7 +1,114 @@
-import { type Messages, restart } from "./messageDetail";
+import type { ChangedPart, DefinitionProblem, FrontProblem, RowProblem, ValueProblem } from "./gen/rpc";
+import { field, type Message, type Messages, names, restart } from "./messageDetail";
 import { responseExportMessage } from "./responseExportMessage";
 
 type Domain = "documents" | "search" | "notes";
+
+/** What was shown and is not so any more. */
+const stateChanged = (detail: unknown): Message => {
+  switch (field(detail, "what") as ChangedPart | undefined) {
+    case "definition":
+      return {
+        title: "속성이나 선택지가 그사이 바뀌어 저장하지 않았습니다.",
+        action: "새 정의를 확인한 뒤 다시 시도해 주세요.",
+      };
+    case "row":
+      return {
+        title: "이 노트가 옮겨졌거나 내용이 바뀌어 같은 행인지 확인하지 못했습니다.",
+        action: "목록을 확인한 뒤 다시 시도해 주세요.",
+      };
+    case "value":
+      return {
+        title: "다른 곳에서 이 값을 먼저 바꿨습니다.",
+        action: "지금 값을 확인한 뒤 다시 시도해 주세요.",
+      };
+    default:
+      return { title: "그사이 바뀌어 저장하지 않았습니다.", action: "지금 내용을 확인한 뒤 다시 시도해 주세요." };
+  }
+};
+const fixInSource = "원문에서 고쳐 주세요.";
+const twice = (key: string, first: number, second: number) =>
+  `\`${key}\` 속성이 두 번 있습니다(${first}번째 줄, ${second}번째 줄).`;
+const rowProblem = (detail: unknown): Message => {
+  const problem = field(detail, "problem") as RowProblem | undefined;
+  switch (problem?.kind) {
+    case "twice":
+      return { title: twice(problem.key, problem.first, problem.second), action: fixInSource };
+    case "uncertain":
+      return { title: `속성 이름을 확인할 수 없습니다(${problem.line}번째 줄).`, action: fixInSource };
+    case "bad_row_id":
+      return { title: "행 ID에 쓸 수 없는 글자가 있습니다.", action: fixInSource };
+    default:
+      return {
+        title: "같은 행 ID를 쓰는 노트가 또 있습니다.",
+        action: "[새 행으로 만들기]로 하나에 새 ID를 붙여 주세요.",
+      };
+  }
+};
+const frontTitle = (problem: FrontProblem | undefined): string => {
+  switch (problem?.kind) {
+    case "open":
+      return "맨 앞의 `---`가 닫히지 않아 속성을 고칠 수 없습니다.";
+    case "too_large":
+      return "속성이 64 KiB를 넘어 고칠 수 없습니다.";
+    case "twice":
+      return twice(problem.key, problem.first, problem.second);
+    case "unread":
+      return `이 값은 여기서 고칠 수 없는 모양입니다(${problem.line}번째 줄).`;
+    case "not_properties":
+      return `맨 앞 \`---\` 사이에서 속성 이름이나 값의 범위를 확인할 수 없어 고치지 않았습니다(${problem.line}번째 줄).`;
+    default:
+      return "이 노트의 속성은 여기서 고칠 수 없습니다.";
+  }
+};
+const invalidValue = (problem: ValueProblem | undefined): string => {
+  switch (problem?.kind) {
+    case "number":
+      return "숫자만 적을 수 있습니다. 예: 12, -3.5";
+    case "date":
+      return "있는 날짜를 YYYY-MM-DD로 적어 주세요.";
+    case "option":
+      return "없는 선택지입니다.";
+    case "long":
+      return "1,000자까지 적을 수 있습니다.";
+    default:
+      return "이 속성에 쓸 수 없는 값입니다.";
+  }
+};
+const definitionSentence = ({ kind, at, found }: DefinitionProblem): string => {
+  const place = at ? ` \`${at}\`` : "";
+  switch (kind) {
+    case "open_fence":
+      return "`devbox-db` 블록이 닫히지 않았습니다.";
+    case "two_blocks":
+      return "이 페이지에 데이터베이스 블록이 둘 이상 있습니다. 하나만 남겨 주세요.";
+    case "bad_json":
+      return "JSON으로 읽을 수 없습니다.";
+    case "repeated":
+      return `같은 이름이나 ID가 두 번 있습니다:${place} "${found}"`;
+    case "unknown_version":
+      return `이 앱이 모르는 판입니다: ${found}. 앱을 업데이트해 주세요.`;
+    case "unknown_type":
+      return `모르는 종류입니다:${place} "${found}"`;
+    case "wrong_shape":
+      return place ? `값의 모양이 맞지 않습니다:${place}` : "값의 모양이 맞지 않습니다.";
+    case "bad_name":
+      return `쓸 수 없는 이름입니다:${place} "${found}"`;
+    case "unknown_name":
+      return `없는 속성이나 선택지를 가리킵니다:${place} "${found}"`;
+    case "limit":
+      if (at === "devbox-db")
+        return `데이터베이스 정의가 한 페이지에 들어가지 않습니다(${found}). 속성이나 선택지를 줄여 주세요.`;
+      return `한도를 넘었습니다:${place} ${found}`;
+    // The screen that lists `paths` says which ones.
+    case "same_id":
+      return "같은 ID의 데이터베이스가 또 있습니다.";
+  }
+};
+/** What is wrong with the definition of a database, and in which line of its page. */
+export const definitionText = (problem: DefinitionProblem): string =>
+  definitionSentence(problem) + (problem.line ? ` (${problem.line}번째 줄)` : "");
+const notDefined = "정의에 문제가 있어 바꾸지 않았습니다.";
 /** Messages for documents, search and notes. */
 export const KNOWLEDGE_MESSAGES: Messages<Domain> = {
   "documents.not_empty": { title: "빈 폴더만 삭제할 수 있습니다." },
@@ -48,6 +155,45 @@ export const KNOWLEDGE_MESSAGES: Messages<Domain> = {
     action: "파일과 폴더의 읽기 권한, 노트 수(최대 20,000개)를 확인한 뒤 다시 시도해 주세요.",
   },
   "notes.stale_cursor": { title: "노트 목록이 바뀌었습니다.", action: "목록을 처음부터 다시 불러와 주세요." },
+  "notes.note_limit": {
+    title: "노트가 20,000개라 더 만들 수 없습니다.",
+    action: "노트를 노트 폴더 밖으로 옮긴 뒤 다시 시도해 주세요.",
+  },
+  "notes.scanning": { title: "노트를 아직 읽는 중이라 확인하지 못했습니다.", action: "잠시 뒤 다시 시도해 주세요." },
+  "notes.state_changed": stateChanged,
+  "notes.row_problem": rowProblem,
+  "notes.front_problem": (d) => ({ title: frontTitle(field(d, "problem") as FrontProblem), action: fixInSource }),
+  "notes.invalid_value": (d) => ({ title: invalidValue(field(d, "problem") as ValueProblem) }),
+  "notes.definition_problem": (d) => {
+    const problem = field(d, "problem") as DefinitionProblem | undefined;
+    // The page is right and what was asked for is not: there is nothing to do in the source.
+    if (problem && !problem.line) return { title: "이렇게 바꿀 수 없습니다.", action: definitionText(problem) };
+    return { title: problem ? `${notDefined} ${definitionText(problem)}` : notDefined, action: fixInSource };
+  },
+  "notes.field_in_use": (d) => {
+    const views = names({ names: field(d, "views") });
+    return {
+      title: `이 속성으로 묶은 보드가 있어 지우지 않았습니다${views && `: ${views}`}.`,
+      action: "보드의 묶음을 바꾸거나 보드를 지운 뒤 다시 시도해 주세요.",
+    };
+  },
+  "notes.id_taken": (d) => {
+    const path = field(d, "path");
+    const used = path ? `(${path})` : "";
+    return { title: `이미 쓰는 ID입니다${used}.`, action: "다른 ID를 적어 주세요." };
+  },
+  // The screen that adds the row shows the values.
+  "notes.row_has_values": {
+    title: "이 노트에 이미 값이 있어 아직 추가하지 않았습니다.",
+    action: "값을 확인한 뒤 [그대로 추가]를 눌러 주세요.",
+  },
+  "notes.already_row": (d) => {
+    const database = field(d, "database");
+    return {
+      title: `이미 다른 데이터베이스의 행입니다${database ? `: ${database}` : ""}.`,
+      action: "그 노트의 devbox-row를 지운 뒤 다시 추가해 주세요.",
+    };
+  },
   "notes.too_large": {
     title: "노트가 너무 크거나 복잡해 처리하지 못했습니다.",
     action: "내용을 줄이거나 나눈 뒤 다시 시도해 주세요.",

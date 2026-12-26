@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { DocumentMoved } from "../../rpc/gen/rpc";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { useCommands } from "../../shell/commands";
@@ -10,6 +10,7 @@ import { openTarget } from "../../workbench/open";
 import { useWorkbench } from "../../workbench/store";
 import { createNote, openDaily } from "./actions";
 import { askBlockMenu, askInsert, whyNoBlockMenu } from "./BlockMenu";
+import { CreateDatabase } from "./database/CreateDatabase";
 import { askRelated } from "./linkRelated";
 import { noteMemory, useVaultNotes } from "./noteMemory";
 import { whyNotView } from "./noteMode";
@@ -18,6 +19,7 @@ import { moveNoteViews, NOTE_MODES, type NoteMode, useNoteViews } from "./noteVi
 import { SendToNote } from "./SendToNoteDialog";
 import { NotesSession } from "./session";
 import { askSubPage, whyNoSubPage } from "./subPage";
+import { newNoteFolder } from "./useNoteList";
 
 const VIEW_LABELS: Record<NoteMode, string> = {
   edit: "노트: 편집으로 보기",
@@ -157,6 +159,7 @@ function useMovedViews(): void {
  */
 export function NotesCommands({ navigate }: { navigate: () => void }) {
   const { client } = useRpcSession();
+  const [databaseIn, setDatabaseIn] = useState<string>();
   const latest = useRef({ client, navigate });
   latest.current = { client, navigate };
   const busy = useRef(false);
@@ -215,6 +218,7 @@ export function NotesCommands({ navigate }: { navigate: () => void }) {
         keys: ["Ctrl", "Alt", "D"],
         run: () => void actions.daily(),
       }),
+      register({ id: "notes.newDatabase", label: "노트: 새 데이터베이스", run: () => setDatabaseIn(newNoteFolder()) }),
       register({
         id: "notes.new",
         label: "새 노트",
@@ -231,6 +235,15 @@ export function NotesCommands({ navigate }: { navigate: () => void }) {
     <>
       <NotesSession />
       <SendToNote />
+      {databaseIn !== undefined && (
+        <CreateDatabase
+          folder={databaseIn}
+          onOpened={() => {
+            if (window.location.pathname !== "/notes") latest.current.navigate();
+          }}
+          onClose={() => setDatabaseIn(undefined)}
+        />
+      )}
     </>
   );
 }

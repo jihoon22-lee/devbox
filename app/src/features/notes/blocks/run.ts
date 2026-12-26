@@ -3,7 +3,7 @@ import type { EditorState, Line, StateEffect, TransactionSpec } from "@codemirro
 import { EditorView } from "@codemirror/view";
 import type { MenuItem } from "../../../ui";
 import { composing, heldSinceComposing } from "../../documents/composition";
-import { foldsOver, hiddenAt } from "../editor/blocks";
+import { closedAt, foldsOver, hiddenAt } from "../editor/blocks";
 import { body, fence } from "../editor/drawn/code";
 import { foldAt, folding, setFold } from "../editor/folds";
 import { noteHost } from "../editor/guard";
@@ -54,7 +54,12 @@ export function selected(state: EditorState): Unit | null | "unread" | "many" {
     const { main, ranges } = state.selection;
     if (!main.empty || ranges.length !== 1 || main.head !== place.from) return null;
     const block = unitAt(state, place.from);
-    return block && block !== "unread" && block.from === place.from && block.kind === "Table" ? block : null;
+    return block &&
+      block !== "unread" &&
+      block.from === place.from &&
+      (block.kind === "Table" || (block.kind === "FencedCode" && closedAt(state, place.from)))
+      ? block
+      : null;
   }
   const { first, last } = ends(state);
   const unit = unitAt(state, first.from);

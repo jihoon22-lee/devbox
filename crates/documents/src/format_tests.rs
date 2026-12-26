@@ -166,3 +166,16 @@ async fn stale_save_after_reformatting_does_not_replace_the_newer_file() -> T {
     assert_eq!(fx.read("a.md"), "even newer\n");
     Ok(())
 }
+
+#[tokio::test]
+async fn look_holder_save_rejects_an_oversized_replacement() -> T {
+    let (fx, root) = fixture_with_note("a.md", "old\n");
+    let doc = claimed(&fx.svc, "a.md", "writer").await;
+    let disk = fx.svc.read_exact_note(&key("a.md")).await.expect("read").0;
+    let file = fs::OpenOptions::new().write(true).open(root.join("a.md"))?;
+    file.set_len(NOTE_LIMIT * 8)?;
+    let saved = fx.svc.save(save(&doc, disk.rev, "mine\n")).await;
+    assert_eq!(domain(saved), DocumentsError::Conflict { rev: None });
+    assert_eq!(file.metadata()?.len(), NOTE_LIMIT * 8);
+    Ok(())
+}

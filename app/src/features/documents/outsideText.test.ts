@@ -7,6 +7,7 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { DocKey } from "../../rpc/gen/rpc";
+import { rowNote } from "../notes/editor/drawn/properties";
 import { composing, quiet, watchComposition } from "./composition";
 import { EditorHost, type EditorHostProps } from "./EditorHost";
 import { editorStates, failedLayers } from "./editorStates";
@@ -342,7 +343,6 @@ describe("in the editor of the documents", () => {
     }
     await docs().settled();
   }
-  // The host swaps states in the same view. Resolve its accessible name once per mount, not at every random step.
   let mounted: EditorView | undefined;
   const editor = () => {
     if (!mounted?.dom.isConnected)
@@ -380,9 +380,10 @@ describe("in the editor of the documents", () => {
       const failed = vi.fn();
       const random = numbers(14_8);
       const paths = ["a.md", "b.md", "c.md", "d.md"];
-      await open(Object.fromEntries(paths.map((path) => [path, writing(random, PIECES, 30)])));
+      const row = "---\ndevbox-row: ops/a\nstate: doing\n---\n";
+      await open(Object.fromEntries(paths.map((path, i) => [path, (i % 2 ? row : "") + writing(random, PIECES, 30)])));
       let shown = "a.md";
-      const rendered = render(host(shown, { layer, onLayerFailed: failed }));
+      const rendered = render(host(shown, { extensions: rowNote, layer, onLayerFailed: failed }));
       let held = 0;
       const check = (step: string) => {
         const view = editor();
@@ -442,7 +443,8 @@ describe("in the editor of the documents", () => {
           );
         } else if (what < 6) {
           const path = random.chance(0.7) ? shown : random.pick(paths);
-          act(() => docs().replace(key(path), changed(random, stored(path))));
+          const next = changed(random, stored(path));
+          act(() => docs().replace(key(path), i % 7 === 0 ? row + next : next));
         } else if (what === 6) {
           const path = random.pick(paths);
           // A change of the disk comes in by itself only while nothing waits for a save.
@@ -461,7 +463,7 @@ describe("in the editor of the documents", () => {
           shown = random.pick(paths);
           // The edit view gets another chance, to fail more than once in each document.
           failedLayers.clear();
-          rendered.rerender(host(shown, { layer, onLayerFailed: failed }));
+          rendered.rerender(host(shown, { extensions: rowNote, layer, onLayerFailed: failed }));
         }
         check(`step ${i}, ${what}`);
       }

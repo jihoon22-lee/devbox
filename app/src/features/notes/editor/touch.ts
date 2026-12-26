@@ -71,5 +71,6 @@ export function cursorIn(state: EditorState, from: number, to: number): boolean 
 
 /** When a drawn block opens as its source. */
 export function entered(state: EditorState, from: number, to: number): boolean {
-  return state.field(held, false)?.from !== from && !state.readOnly && cursorIn(state, from, to);
+  if (state.field(held, false)?.from === from || state.readOnly || !cursorIn(state, from, to)) return false;
+  return !/^ {0,3}(?:`{3,}|~{3,})[ \t]*devbox-db(?:\s|$)/.test(state.doc.lineAt(from).text);
 }

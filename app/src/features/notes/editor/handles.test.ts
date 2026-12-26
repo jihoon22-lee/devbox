@@ -9,6 +9,7 @@ import { moveTo } from "../blocks/move";
 import { refusalText } from "../blocks/plan";
 import { inLine, lines } from "../blocks/test-notes";
 import { siblings, unitAt } from "../blocks/unit";
+import { createSlot } from "../database/slot";
 import { noteLanguage } from "../markdown/language";
 import { blocks } from "./blocks";
 import { foldAt, folding } from "./folds";
@@ -52,6 +53,9 @@ function mount(note: string, { readOnly = false, parsed = true } = {}) {
         language,
         keymap.of([{ key: "Tab", run: tab }, ...defaultKeymap]),
         noteHost.of({
+          database: createSlot(),
+          newDatabase() {},
+          source() {},
           render: async () => document.createDocumentFragment(),
           copy() {},
           docId: () => docId,
@@ -198,7 +202,7 @@ function add({ view }: Mounted, needle: string) {
 test("[+] opens the list and writes nothing, or says why it does not", async () => {
   const mounted = mount("하나⏎⏎둘⏎");
   const { view, text, say } = mounted;
-  expect(add(mounted, "하나")).toBe(17);
+  expect(add(mounted, "하나")).toBe(18);
   expect(view.dom.querySelector("input")).toBe(document.activeElement);
   expect(plus(view).title).toBe("블록 넣기");
   expect(plus(view).tabIndex).toBe(-1);
@@ -215,7 +219,7 @@ test("[+] ends an open syllable first, and does nothing where the text has chang
   const { view, say } = mounted;
   compose(mounted, true);
   expect(add(mounted, "둘")).toBe(0);
-  await vi.waitFor(() => expect(view.dom.querySelectorAll("[role=option]")).toHaveLength(17));
+  await vi.waitFor(() => expect(view.dom.querySelectorAll("[role=option]")).toHaveLength(18));
   const other = mount("하나⏎⏎둘⏎");
   compose(other, true);
   add(other, "둘");

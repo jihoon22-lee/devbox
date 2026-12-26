@@ -168,6 +168,7 @@ const NODES: Record<string, string> = {
   table: "Table",
   code: "FencedCode",
   diagram: "FencedCode",
+  database: "FencedCode",
   rule: "Paragraph",
 };
 
@@ -202,4 +203,16 @@ test.each(Object.entries(PLACES))("%s: each block that is offered is what is typ
     for (; node; node = node.parent as typeof node) names.push(node.name);
     expect(names, one.name).toContain(NODES[one.id] ?? `ATXHeading${one.id.slice(1)}`);
   }
+});
+
+test.each([
+  ["- ¦", false],
+  ["> ¦", false],
+  ["~~~devbox-db⏎{}⏎~~~⏎⏎¦", false],
+  ["> ~~~devbox-db⏎> {}⏎> ~~~⏎⏎¦", true],
+  ["~~~text⏎devbox-db⏎~~~⏎⏎¦", true],
+] as const)("database placement considers only top-level fences in %s", (marked, allowed) => {
+  const { state, spot } = typed(marked);
+  expect(insertable(state, spot).has("database")).toBe(allowed);
+  expect(!!place(state, spot, entry("database"))).toBe(allowed);
 });

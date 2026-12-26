@@ -1,6 +1,6 @@
 import { RpcClient, RpcError, type Transport, type TransportState } from "../../rpc/client";
 import { decodeFrame, jsonFrame } from "../../rpc/frame";
-import type { Methods, Topics, TreeItem } from "../../rpc/gen/rpc";
+import type { DatabaseView, Methods, Topics, TreeItem } from "../../rpc/gen/rpc";
 import type { Doc } from "../documents/machine";
 import { useDocuments } from "../documents/store";
 import { FakeDocumentsDaemon } from "../documents/test-daemon";
@@ -31,6 +31,43 @@ export function drawLines({ text }: { text?: unknown }) {
   return { html, mermaid: [] };
 }
 
+/** The editor and its no-write test share a long table and an empty view. */
+export function databasePage(path: string, view: unknown): DatabaseView {
+  const empty = view === "empty";
+  const rows = Array.from({ length: empty ? 0 : 200 }, (_, index) => ({
+    id: String(index),
+    title: "노트 " + index,
+    path: index + ".md",
+    rev: null,
+    cells: {},
+    problem: null,
+  }));
+  const count = rows.length;
+  const common = { type: "table" as const, columns: [], filters: [], sort: [] };
+  return {
+    path,
+    rev: "1",
+    id: "ops",
+    title: "운영",
+    view: empty ? "empty" : "all",
+    problem: null,
+    incomplete: null,
+    definition: {
+      id: "ops",
+      rev: "a",
+      fieldsRev: "a",
+      fields: [],
+      views: [
+        { id: "all", name: "전체", ...common },
+        { id: "empty", name: "빈 보기", ...common },
+      ],
+    },
+    count,
+    total: count,
+    groups: [{ option: null, count, rows, nextCursor: null }],
+  };
+}
+
 type Handler = (params: Record<string, unknown>) => unknown;
 type Request = { id: number; method: string; params: Record<string, unknown> };
 
@@ -48,6 +85,11 @@ export class NotesWire implements Transport {
     "notes.backlinks": () => ({ rev: "1", items: [], truncated: false }),
     "notes.render": () => ({ html: "", mermaid: [] }),
     "notes.templates": () => ({ items: [] }),
+    "notes.row_preview": async ({ path }) => {
+      const disk = await this.docs.call("documents.read", { key: noteKey(String(path)) });
+      if (!disk.rev || disk.text === null) throw new RpcError("notes.not_found");
+      return { path, title: String(path), rev: disk.rev.hash, values: [] };
+    },
   };
   client = new RpcClient(this, { version: "1.0.0-dev", instance: "notes-test", client: "test" });
   private frames = new Set<(frame: Uint8Array) => void>();

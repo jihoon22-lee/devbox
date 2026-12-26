@@ -21,7 +21,10 @@ pub(super) struct Knowledge {
 /// Note index results go to search (the two crates do not depend on each other).
 struct SearchSink(Arc<SearchService>);
 impl NoteSink for SearchSink {
-    fn indexed(&self, notes: Vec<SinkNote>) -> BoxFuture<()> {
+    fn rebound(&self) {
+        self.0.notes_changed();
+    }
+    fn indexed(&self, source: Vec<u8>, notes: Vec<SinkNote>) -> BoxFuture<()> {
         let search = self.0.clone();
         let notes = notes
             .into_iter()
@@ -31,7 +34,7 @@ impl NoteSink for SearchSink {
                 body: n.body,
             })
             .collect();
-        Box::pin(async move { search.index_notes(notes).await })
+        Box::pin(async move { search.index_notes(source, notes).await })
     }
     fn removed(&self, paths: Vec<String>) -> BoxFuture<()> {
         let search = self.0.clone();
@@ -228,7 +231,7 @@ pub(super) fn build(
     };
     let mut documents_config = DocumentsConfig::new(
         paths.data_dir.clone(),
-        roots(vault, projects.clone()),
+        roots(vault.clone(), projects.clone()),
         hub.clone(),
     );
     documents_config.hooks.before_lease_insert = test_gate(paths);
@@ -244,6 +247,7 @@ pub(super) fn build(
     search_config.private = paths.private_dirs();
     search_config.replay_marker = Some(paths.data_dir.join("search-reindex"));
     search_config.notes_enabled = notes_enabled;
+    search_config.vault = vault;
     let search = Arc::new(SearchService::new(search_config)?);
     let mut notes_config = NotesConfig::new(
         settings,

@@ -19,6 +19,7 @@ export interface BlockEntry {
     | "table"
     | "code"
     | "diagram"
+    | "database"
     | "rule";
   name: string;
   /** Other words it is found by. */
@@ -97,6 +98,14 @@ export const blockEntries: readonly BlockEntry[] = [
     lines: ["|  |  |", "|---|---|", "|  |  |"],
     at: [0, 2],
     sees: ["Table", "*"],
+  },
+  {
+    id: "database",
+    name: "데이터베이스",
+    words: ["database", "db", "표", "보드"],
+    lines: ["```devbox-db", "{}", "```"],
+    at: [1, 0],
+    sees: FENCE,
   },
   { id: "code", name: "코드", words: ["code"], lines: ["```", "", "```"], at: [1, 0], sees: FENCE },
   {

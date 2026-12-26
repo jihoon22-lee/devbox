@@ -6,6 +6,7 @@ import type { Doc } from "../documents/machine";
 import { keyId } from "../documents/offlineJournal";
 import { needsQuiet } from "../documents/outsideText";
 import { type DocumentsClient, useDocuments } from "../documents/store";
+import { noteKey } from "./notePaths";
 
 /** The daemon waits 30 s; answer well before it gives up. */
 const REPLY_WITHIN_MS = 20_000;
@@ -64,6 +65,21 @@ function savedThrough(id: string, seq: number, ms: number): Promise<boolean> {
     off = useDocuments.subscribe((s) => check(s.docs[id]));
     check(useDocuments.getState().docs[id]);
   });
+}
+
+export async function settleNote(path: string): Promise<void> {
+  const store = useDocuments.getState();
+  const doc = store.find(noteKey(path));
+  if (!doc || store.windowClosing || store.closingDocs[doc.id] || (doc.state !== "Dirty" && doc.state !== "Saving"))
+    return;
+  if (doc.state === "Dirty") store.save(doc.key);
+  await savedThrough(doc.id, doc.editSeq, 2000);
+}
+
+export function readAgain(path: string): void {
+  const store = useDocuments.getState();
+  const doc = store.find(noteKey(path));
+  if (doc) store.dispatch(doc.id, { type: "resync" });
 }
 
 /** Match the note save's byte encoding before changing the holder's buffer. */

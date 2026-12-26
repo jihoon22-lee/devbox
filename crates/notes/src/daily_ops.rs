@@ -47,8 +47,33 @@ async fn preflight_failed<I: Intent>(
 
 /// The note an append or summary edits.
 struct Edit<'a> {
+    database: Option<DatabaseEdit<'a>>,
     path: &'a str,
     key: DocKey,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum DatabaseEdit<'a> {
+    Definition,
+    Row(Option<&'a str>),
+    Attach(&'a crate::AttachRow),
+}
+
+impl<'a> DatabaseEdit<'a> {
+    fn rev(self) -> Option<&'a str> {
+        match self {
+            Self::Definition => None,
+            Self::Row(rev) => rev,
+            Self::Attach(p) => Some(&p.rev),
+        }
+    }
+
+    fn check_front(self, bytes: &[u8]) -> R<()> {
+        if matches!(self, Self::Definition) {
+            return Ok(());
+        }
+        check_front_size(bytes)
+    }
 }
 
 impl NotesService {
@@ -173,14 +198,20 @@ impl NotesService {
     /// `edit` maps the current text (`None` = absent) to the new text; `done(draft,
     /// saved)` tells whether a window's saved note carries the edit it applied to
     /// its buffer `draft`.
-    async fn edit_note(
+    pub(crate) async fn edit_note(
         &self,
         path: &str,
         edit: impl Fn(Option<&str>) -> R<String>,
         done: impl Fn(&str, &str) -> bool,
     ) -> R<DiskRev> {
-        self.edit_note_inner(path, edit, done, None::<&AppendGuard<AppendResponseNote>>)
-            .await
+        self.edit_note_inner(
+            path,
+            edit,
+            done,
+            None::<&AppendGuard<AppendResponseNote>>,
+            None,
+        )
+        .await
     }
     /// [`Self::edit_note`] whose outcome `guard` keeps in the receipt.
     pub(crate) async fn edit_note_once<I: Intent>(
@@ -190,7 +221,24 @@ impl NotesService {
         done: impl Fn(&str, &str) -> bool,
         guard: &AppendGuard<I>,
     ) -> R<DiskRev> {
-        self.edit_note_inner(path, edit, done, Some(guard)).await
+        self.edit_note_inner(path, edit, done, Some(guard), None)
+            .await
+    }
+    pub(crate) async fn edit_database_note(
+        &self,
+        path: &str,
+        database: DatabaseEdit<'_>,
+        edit: impl Fn(Option<&str>) -> R<String>,
+        done: impl Fn(&str, &str) -> bool,
+    ) -> R<DiskRev> {
+        self.edit_note_inner(
+            path,
+            edit,
+            done,
+            None::<&AppendGuard<AppendResponseNote>>,
+            Some(database),
+        )
+        .await
     }
     async fn edit_note_inner<I: Intent>(
         &self,
@@ -198,8 +246,10 @@ impl NotesService {
         edit: impl Fn(Option<&str>) -> R<String>,
         done: impl Fn(&str, &str) -> bool,
         guard: Option<&AppendGuard<I>>,
+        database: Option<DatabaseEdit<'_>>,
     ) -> R<DiskRev> {
         let at = Edit {
+            database,
             path,
             key: self.key(path),
         };
@@ -207,9 +257,19 @@ impl NotesService {
             if self.rename_holds(path) {
                 return Err(NotesError::Busy.into());
             }
-            let state = self.s.docs.edit_state(&at.key).await.map_err(docs_fail)?;
-            let disk = self.s.docs.read_disk(&at.key, DocKind::Note).await;
-            let disk = disk.map_err(docs_fail)?;
+            let state = if at.database.is_some() {
+                self.s.docs.exact_note_state(&at.key).await
+            } else {
+                self.s.docs.edit_state(&at.key).await
+            }
+            .map_err(docs_fail)?;
+            let (disk, eol) = self.edit_disk(&at).await?;
+            // Recheck the exact read used for this attempt, even for an open draft.
+            if let Some(expected) = at.database.and_then(DatabaseEdit::rev)
+                && disk.rev.as_ref().map(|rev| rev.hash.as_str()) != Some(expected)
+            {
+                return Err(crate::row_ops::changed(crate::ChangedPart::Row));
+            }
             if let Some(guard) = guard {
                 guard.validate(disk.rev.as_ref()).await?;
             }
@@ -218,7 +278,28 @@ impl NotesService {
                 let Some(lease_id) = state.lease_id else {
                     return Err(NotesError::OpenUnsaved.into());
                 };
+                // Only the saved snapshot can supply or confirm an attachment preview.
+                if let Some(DatabaseEdit::Attach(_)) = at.database
+                    && disk.text.as_deref() != Some(draft.as_str())
+                {
+                    return Err(NotesError::OpenUnsaved.into());
+                }
                 let next = edit(Some(&draft))?;
+                if let Some(database) = at.database {
+                    let (encoded, current) = self
+                        .s
+                        .docs
+                        .encoded_note_rewrite(&at.key, &lease_id, &next)
+                        .await
+                        .map_err(docs_fail)?;
+                    if current.as_ref().map(|r| &r.hash) != disk.rev.as_ref().map(|r| &r.hash) {
+                        if database.rev().is_some() {
+                            return Err(crate::row_ops::changed(crate::ChangedPart::Row));
+                        }
+                        continue;
+                    }
+                    database.check_front(&encoded)?;
+                }
                 return self
                     .ask_holder(&at, (lease_id, seq, &draft, &next), disk.rev, &done, guard)
                     .await;
@@ -251,6 +332,13 @@ impl NotesService {
                     hook().await;
                 }
                 self.s.docs.write_selected_note(&at.key, base, &next).await
+            } else if let Some(database) = at.database {
+                let base = disk.rev.ok_or(NotesError::NotFound)?;
+                database.check_front(&devbox_documents::encode_text(&next, eol, false))?;
+                self.s
+                    .docs
+                    .write_exact_note(&at.key, Some(base), &next)
+                    .await
             } else {
                 let expect = match disk.rev {
                     Some(_) => Expect::Present,
@@ -292,6 +380,28 @@ impl NotesService {
             }
         }
         Err(NotesError::Conflict.into())
+    }
+
+    async fn edit_disk(
+        &self,
+        at: &Edit<'_>,
+    ) -> R<(devbox_documents::DiskDocument, devbox_documents::Eol)> {
+        let docs = &self.s.docs;
+        if at.database.is_some() {
+            match docs.read_exact_note(&at.key).await {
+                Err(Fail::Domain(DocumentsError::TooLarge { .. }))
+                    if at.database.and_then(DatabaseEdit::rev).is_some() =>
+                {
+                    Err(crate::row_ops::changed(crate::ChangedPart::Row))
+                }
+                other => other.map_err(docs_fail),
+            }
+        } else {
+            docs.read_disk(&at.key, DocKind::Note)
+                .await
+                .map(|disk| (disk, devbox_documents::Eol::Lf))
+                .map_err(docs_fail)
+        }
     }
 
     /// Sends the holder one edit for its buffer (journal `seq`) and waits for the
@@ -357,8 +467,7 @@ impl NotesService {
         if !reply.as_ref().is_some_and(|r| r.applied) {
             return Err(NotesError::OpenUnsaved.into());
         }
-        let disk = self.s.docs.read_disk(&at.key, DocKind::Note).await;
-        match disk.map_err(docs_fail)? {
+        match self.edit_disk(at).await?.0 {
             devbox_documents::DiskDocument {
                 rev: Some(rev),
                 text: Some(text),
@@ -412,4 +521,21 @@ impl NotesService {
             .remove(&slot)
             .flatten()
     }
+}
+
+/// Use the index reader on the bytes that will be published. The BOM precedes
+/// the opening fence, and CRs between the fences count toward the same limit.
+fn check_front_size(bytes: &[u8]) -> R<()> {
+    use crate::properties::{Front, read_front};
+    let text = std::str::from_utf8(bytes).map_err(|_| NotesError::InvalidInput)?;
+    if matches!(
+        read_front(text.strip_prefix('\u{feff}').unwrap_or(text)),
+        Front::TooLarge
+    ) {
+        return Err(NotesError::FrontProblem {
+            problem: crate::FrontProblem::TooLarge,
+        }
+        .into());
+    }
+    Ok(())
 }

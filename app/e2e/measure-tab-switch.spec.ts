@@ -3,6 +3,7 @@ import { loadavg } from "node:os";
 import { dirname, join } from "node:path";
 import type { Page } from "@playwright/test";
 import { bigNote, PICTURE } from "./big-note";
+import { databaseVault, recordSets } from "./database-vault";
 import {
   attachJson,
   livePane,
@@ -22,7 +23,7 @@ import { expect, test } from "./support";
 test.skip(!process.env.DEVBOX_MEASURE, "측정할 때만 실행한다");
 test.use({ runtimeEnabled: true });
 
-const TARGETS = ["shell", "agent", "note", "log", "chat", "blocks"] as const;
+const TARGETS = ["shell", "agent", "note", "log", "chat", "blocks", "database"] as const;
 type Name = (typeof TARGETS)[number] | "anchor";
 
 /** What tells that a target is drawn: `text` is in sight inside `lines` (or `root` itself). */
@@ -52,7 +53,7 @@ const section = (page: Page, label: string) =>
  * last press.
  */
 async function lastPressOnSections(page: Page, name: Name) {
-  if (name === "note" || name === "blocks") return section(page, "노트");
+  if (name === "note" || name === "blocks" || name === "database") return section(page, "노트");
   if (name === "log") return section(page, "실행");
   if (name === "chat") {
     await section(page, "에이전트").click();
@@ -190,6 +191,7 @@ test("time from the last press to an open target being shown again", async ({ pa
   // With scopes on, as the runtime fixture has them, the fake tool exits before its script runs. The finished run
   // is kept, so the task is made by a daemon set up as the other specs' is.
   await stack.stopDaemon();
+  const data = databaseVault(vault, 1000);
   stack.env.DEVBOX_NO_SCOPE = "1";
   await stack.startDaemon();
   await stack.waitingAgent();
@@ -293,8 +295,18 @@ test("time from the last press to an open target being shown again", async ({ pa
     await present("blocks");
     await page.locator('button[title="blocks.md"]').click();
     await ready("blocks");
+    shown.database = { root: '[data-database-host] [role="grid"]', text: data.token() };
+    await page.evaluate(
+      async ([module, path]) => {
+        const { openTarget } = (await import(/* @vite-ignore */ module)) as typeof import("../src/workbench/open");
+        openTarget({ kind: "document", root: "vault", path });
+      },
+      ["/src/workbench/open.ts", data.name] as const,
+    );
+    await expect(page.locator(shown.database.root)).toHaveAttribute("aria-rowcount", "1001", { timeout: 60_000 });
+    await ready("database");
   }
-  const targetNames = TARGETS.filter((name) => workbench || name !== "blocks");
+  const targetNames = TARGETS.filter((name) => name !== "database" && (workbench || name !== "blocks"));
 
   const select = async (name: Name) => {
     const tabId = tabIds.get(name);
@@ -312,10 +324,11 @@ test("time from the last press to an open target being shown again", async ({ pa
     log: false,
     chat: false,
     blocks: false,
+    database: false,
   };
-  const measure = async () => {
+  const measure = async (names: readonly (typeof TARGETS)[number][] = targetNames) => {
     const times = {} as Record<(typeof TARGETS)[number], Times>;
-    for (const name of targetNames) {
+    for (const name of names) {
       await (await select("anchor")).click();
       // The anchor's tab may already be the one on screen, and then pressing it leaves the keyboard on the tab.
       await page.locator(shown.anchor.root).click();
@@ -336,6 +349,20 @@ test("time from the last press to an open target being shown again", async ({ pa
     rounds.push({ ...round, after: loadavg()[0] as number });
     return times;
   };
+  // Database rounds are separate so a busy set repeats only this target.
+  const database = workbench ? await recordSets(async () => (await measure(["database"])).database.drawn) : undefined;
+  if (process.env.DEVBOX_MEASURE_DATABASE) {
+    if (!database) throw new Error("The database benchmark requires workbench tabs");
+    await attachJson(info, "tab-switch", {
+      environment: "WSL Chromium",
+      screen: "tabs",
+      fixture: data.fixture,
+      runsPerSet: RUNS,
+      warmup: WARMUP,
+      targets: { database: { measured: ["drawn"], targetP95Ms: 100, drawn: database } },
+    });
+    return;
+  }
   const sets = await sampleSets(noted);
   const setLoads = Array.from({ length: SETS }, (_, set) => {
     const own = rounds.slice(WARMUP + set * RUNS, WARMUP + (set + 1) * RUNS);
@@ -378,6 +405,7 @@ test("time from the last press to an open target being shown again", async ({ pa
     startedAt: rounds[0]?.at,
     load,
     setLoads,
-    targets,
+    ...(database && { fixture: data.fixture }),
+    targets: { ...targets, ...(database && { database: { measured: ["drawn"], targetP95Ms: 100, drawn: database } }) },
   });
 });

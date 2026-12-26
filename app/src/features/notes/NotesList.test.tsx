@@ -14,6 +14,11 @@ import { showNotes } from "./test-pane";
 import { NotesWire } from "./test-wire";
 import { newNoteFolder, useNoteList } from "./useNoteList";
 
+// Preview dependencies probe canvas on import. These tests exercise DOM controls.
+vi.hoisted(() => {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+});
+
 let wire: NotesWire;
 const lists = (favorites: string[], recent: string[] = []) =>
   localStorage.setItem("devbox.notes", JSON.stringify({ version: 1, vaults: { "/v": { favorites, recent } } }));
@@ -347,7 +352,7 @@ test("a tag lists its notes, the next page follows, and [태그 목록] goes bac
     { tag: "업무", cursor: "t/1.md" },
   ]);
   expect(screen.queryByRole("button", { name: "더 보기" })).toBeNull();
-  act(() => wire.emit("notes.changed", { rev: "2", paths: [] }, "2"));
+  act(() => wire.emit("notes.changed", { rev: "2", paths: [], databases: false }, "2"));
   await waitFor(() => expect(wire.requests("notes.with_tag").length).toBeGreaterThan(2));
   await press("태그 목록");
   expect(await screen.findByRole("list", { name: "태그" })).toBeVisible();

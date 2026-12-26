@@ -5,7 +5,13 @@ import { createNote } from "./actions";
 import { newNoteFolder, useNoteList } from "./useNoteList";
 
 /** The other places and ways for a new note, beside [새 노트]. */
-export function NewNoteMenu({ onTemplate }: { onTemplate(folder: string): void }) {
+export function NewNoteMenu({
+  onTemplate,
+  onDatabase,
+}: {
+  onTemplate(folder: string): void;
+  onDatabase(folder: string): void;
+}) {
   const { client } = useRpcSession();
   const chosen = useNoteList(() => newNoteFolder());
   return (
@@ -18,6 +24,7 @@ export function NewNoteMenu({ onTemplate }: { onTemplate(folder: string): void }
       items={[
         { label: "보관함 맨 위에 새 노트", onSelect: () => void createNote(client, "") },
         ...(chosen ? [{ label: `"${chosen}"에 새 노트`, onSelect: () => void createNote(client, chosen) }] : []),
+        { label: "새 데이터베이스…", afterClose: true, onSelect: () => onDatabase(newNoteFolder()) },
         { label: "템플릿으로 만들기…", afterClose: true, onSelect: () => onTemplate(newNoteFolder()) },
       ]}
     />

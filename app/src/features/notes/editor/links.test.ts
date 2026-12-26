@@ -5,6 +5,7 @@ import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorState, type Extension, Text, type TransactionSpec } from "@codemirror/state";
 import { Decoration, EditorView, showTooltip } from "@codemirror/view";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { createSlot } from "../database/slot";
 import { noteLanguage } from "../markdown/language";
 import { wikiCompletion } from "../wikiComplete";
 import { noteHost } from "./guard";
@@ -253,6 +254,9 @@ describe("on the screen", () => {
           more,
           EditorView.contentAttributes.of({ tabindex: "0" }),
           noteHost.of({
+            database: createSlot(),
+            newDatabase() {},
+            source() {},
             render: async () => document.createDocumentFragment(),
             copy() {},
             docId: () => "note",

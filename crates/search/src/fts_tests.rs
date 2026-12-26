@@ -234,7 +234,7 @@ async fn search_index_rebuilds_only_its_domain_when_version_changes() -> T {
         (1, 1)
     );
     let next_version = crate::fts::SCHEMA_VERSION + 1;
-    let (index, rebuilt) = NoteIndex::open(s.index.clone(), next_version)?;
+    let (index, rebuilt) = NoteIndex::open(s.index.clone(), next_version, None)?;
     assert!(rebuilt);
     assert_eq!(
         (count("search_docs").await?, count("search_notes").await?),
@@ -242,7 +242,7 @@ async fn search_index_rebuilds_only_its_domain_when_version_changes() -> T {
     );
     assert_eq!((count("notes_x").await?, count("api_y").await?), (1, 1));
     index.retain(Vec::new(), true).await?;
-    let (_, again) = NoteIndex::open(s.index.clone(), next_version)?;
+    let (_, again) = NoteIndex::open(s.index.clone(), next_version, None)?;
     assert!(!again, "the same version keeps the domain");
     Ok(())
 }
@@ -344,7 +344,7 @@ async fn note_results_are_bounded_and_inputs_checked() -> T {
             body: "needle".into(),
         })
         .collect();
-    s.svc.index_notes(notes).await;
+    s.svc.index_notes(Vec::new(), notes).await;
     let hits = s.notes("needle", 50).await?;
     assert_eq!((hits.items.len(), hits.truncated), (50, true));
     let hits = s.notes("needle", 10).await?;

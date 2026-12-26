@@ -12,7 +12,7 @@ enum Seen {
 #[derive(Default)]
 struct Recorder(Mutex<Vec<Seen>>);
 impl NoteSink for Recorder {
-    fn indexed(&self, notes: Vec<SinkNote>) -> BoxFuture<()> {
+    fn indexed(&self, _: Vec<u8>, notes: Vec<SinkNote>) -> BoxFuture<()> {
         let mut seen = self.0.lock().expect("recorder");
         seen.extend(
             notes
@@ -127,7 +127,7 @@ async fn bom_notes_indexed_by_schema_2_are_reindexed_and_other_domains_kept() ->
     n.write("a.md", "\u{feff}---\ntitle: Alpha\n---\nbody");
     // The index as schema 2 left it: the BOM note under its file name title.
     let index = devbox_core::IndexDb::open(&n.data.join("index.db"))?;
-    index.ensure_domain("notes", 2, NOTES_SCHEMA)?;
+    index.ensure_domain("notes", 2, LEGACY_NOTES_SCHEMA)?;
     index.ensure_domain("api", 1, "CREATE TABLE api_y(v TEXT);")?;
     index.ensure_domain("search", 1, "CREATE TABLE search_x(v TEXT);")?;
     let (hash, _) = crate::vault::read_note(&n.vault(), "a.md").ok_or("fixture note")?;
@@ -269,7 +269,7 @@ impl PausedSink {
     }
 }
 impl NoteSink for PausedSink {
-    fn indexed(&self, notes: Vec<SinkNote>) -> BoxFuture<()> {
+    fn indexed(&self, source: Vec<u8>, notes: Vec<SinkNote>) -> BoxFuture<()> {
         let pause = self.once.swap(false, std::sync::atomic::Ordering::SeqCst);
         let (seen, reached, release) = (
             self.seen.clone(),
@@ -281,7 +281,7 @@ impl NoteSink for PausedSink {
                 reached.notify_one();
                 release.notified().await;
             }
-            seen.indexed(notes).await;
+            seen.indexed(source, notes).await;
         })
     }
     fn removed(&self, paths: Vec<String>) -> BoxFuture<()> {

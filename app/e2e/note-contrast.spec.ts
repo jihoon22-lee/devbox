@@ -1,7 +1,10 @@
 /** The text of a note is readable in each theme, and has the same size where it is written and where it is read. */
+
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
+import { decodeFrame, jsonFrame } from "../src/rpc/frame";
+import { Ime } from "./ime";
 import { each, pixelsOf, type Rgba } from "./pixels";
 import { expect, test } from "./support";
 import {
@@ -57,7 +60,7 @@ pie
 ~~~
 
 ~~~devbox-db
-{"id":"ops"}
+{"version":1,"id":"ops","fields":[{"key":"day","name":"날짜","type":"date"},{"key":"num","name":"수","type":"number"},{"key":"state","type":"status","name":"상태","options":[{"value":"doing","name":"진행 중"},{"value":"done","name":"완료"}]}],"views":[{"id":"all","name":"전체","type":"table","columns":["day","num"],"filters":[],"sort":[]},{"id":"board","name":"보드","type":"board","groupBy":"state","columns":[],"filters":[],"sort":[]}]}
 ~~~
 
 ---
@@ -69,6 +72,9 @@ const SIZES = ["24px", "20px", "16px", "14px", "14px", "14px"];
 
 /** The box is the browser's own: only its pixels tell its colours. */
 async function expectVisibleBox(page: Page, box: Locator, label: string) {
+  // Reading resumes near the editor cursor. A database below the tasks can
+  // leave a checkbox clipped by the scroll container when we sample the page.
+  await box.evaluate((node) => node.scrollIntoView({ block: "center", behavior: "instant" }));
   const fill = backdrop((await look(box.locator(".."))).layers);
   const seen = each(await pixelsOf(page, box));
   const apart = seen.filter((color) => contrast(color as Rgba, fill) >= 3).length / seen.length;
@@ -87,7 +93,32 @@ for (const theme of THEMES)
     test.slow();
     mkdirSync(join(stack.home, "notes"), { recursive: true });
     writeFileSync(join(stack.home, "notes/contrast.md"), NOTE);
+    writeFileSync(
+      join(stack.home, "notes/row.md"),
+      "---\ntitle: 점검\ndevbox-row: ops/a\nstate: doing\nday: no-date\n---\n",
+    );
     await page.setViewportSize({ width: 1100, height: 900 });
+    let refuse: (() => void) | undefined;
+    const releaseRefusal = () => {
+      refuse?.();
+      refuse = undefined;
+    };
+    await page.routeWebSocket(/\/ws\?token=/, (socket) => {
+      const server = socket.connectToServer();
+      socket.onMessage((message) => {
+        if (typeof message !== "string" && message[4] === 0) {
+          const body = JSON.parse(new TextDecoder().decode(decodeFrame(message).body));
+          if (body.method === "notes.row_update" || body.method === "notes.database_update") {
+            refuse = () =>
+              socket.send(
+                Buffer.from(jsonFrame({ type: "response", id: body.id, error: { code: "notes.open_unsaved" } })),
+              );
+            return;
+          }
+        }
+        server.send(message);
+      });
+    });
     await showTheme(page, `${at("/notes", stack.gatewayUrl)}&path=contrast.md`, theme);
     const views = page.getByRole("group", { name: "노트 보기" });
     const editor = page.getByRole("textbox", { name: "노트 편집기" });
@@ -174,11 +205,18 @@ for (const theme of THEMES)
     await expectVisibleBox(page, boxes.nth(1), "a ticked box");
     const code = editor.locator(".cm-line", { hasText: "const text" });
     await code.hover();
-    for (const name of ["copy", "reason", "database"]) {
+    for (const name of ["copy", "reason"]) {
       const element = find(name === "reason" ? ".cm-note-diagram .cm-note-reason" : ".cm-note-" + name);
       await expect(element).toBeVisible();
       expectReadable(await look(element), name);
     }
+    const editing = find(".cm-note-database").getByRole("grid");
+    await expect(editing).toBeVisible();
+    expectReadable(await look(editing.getByRole("columnheader", { name: "제목" })), "database heading while editing");
+    expectReadable(
+      await look(editing.getByRole("gridcell", { selected: true }).getByRole("button")),
+      "selected title while editing",
+    );
     const block = (await painted(code, "::before")).color;
     const colours = await code
       .locator("span")
@@ -320,6 +358,97 @@ for (const theme of THEMES)
       fill: getComputedStyle(document.body).backgroundColor,
     }));
     expect(contrast(parse(color), parse(fill)), "a rule, read").toBeGreaterThanOrEqual(3);
+    const grid = read.getByRole("grid");
+    const selected = grid.getByRole("gridcell", { selected: true });
+    await expect(selected).toBeVisible();
+    expectReadable(await look(grid.getByRole("columnheader", { name: "제목" })), "database heading");
+    expectReadable(await look(selected.getByRole("button")), "selected title");
+    expectReadable(await look(grid.getByText("확인 필요", { exact: true })), "cell issue");
+    const outline = await selected.evaluate((node) => getComputedStyle(node).outlineColor);
+    expectVisibleMark(
+      outline,
+      backdrop((await look(selected)).layers),
+      backdrop((await look(grid)).layers),
+      "selected cell",
+    );
     await expectVisibleBox(page, read.locator("input[type=checkbox]").nth(0), "an open box, read");
     await expectVisibleBox(page, read.locator("input[type=checkbox]").nth(1), "a ticked box, read");
+    const create = read.getByRole("button", { name: "새 행", exact: true });
+    const attach = read.getByRole("button", { name: "기존 노트 추가…" });
+    expectReadable(await look(create), "create row");
+    expectReadable(await look(attach), "attach note");
+    await create.click();
+    const rowDialog = page.getByRole("dialog", { name: "새 행" });
+    expectReadable(await look(rowDialog.getByRole("textbox", { name: "제목" })), "row title");
+    await rowDialog.getByRole("button", { name: "취소" }).click();
+    await grid.getByRole("gridcell").nth(2).dblclick();
+    const number = grid.getByRole("textbox");
+    await number.fill("12a");
+    await number.press("Enter");
+    expectReadable(await look(number), "a number being edited");
+    expectReadable(await look(grid.getByText("숫자만 적을 수 있습니다. 예: 12, -3.5")), "a number error");
+    await number.press("Escape");
+    await read.getByRole("button", { name: "전체 메뉴" }).click();
+    await page.getByRole("menuitem", { name: "보기 설정…" }).click();
+    const settings = page.getByRole("dialog", { name: "보기 설정" });
+    const name = settings.getByLabel("이름", { exact: true });
+    await expect(name).toHaveValue("전체");
+    expectReadable(await look(name), "view name");
+    await name.fill("");
+    const session = await page.context().newCDPSession(page);
+    const ime = new Ime(page, session);
+    await ime.type("한글", { finish: false });
+    await ime.enter("passes");
+    await expect(name).toHaveValue("한글");
+    await expect(name).toBeFocused();
+    const apply = settings.getByRole("button", { name: "적용" });
+    await apply.click();
+    await expect(apply).toHaveAttribute("aria-disabled", "true");
+    await expect(apply).toBeFocused();
+    await expect.poll(() => !!refuse).toBe(true);
+    releaseRefusal();
+    await expect(settings.getByText(/그 창에서 저장한 뒤/)).toBeVisible();
+    await expect(name).toHaveValue("한글");
+    await settings.getByRole("button", { name: "취소" }).click();
+    await read.getByRole("button", { name: "속성…" }).click();
+    const fields = page.getByRole("dialog", { name: "속성", exact: true });
+    await fields.getByRole("button", { name: "속성 추가" }).click();
+    const fieldName = fields.getByLabel("이름", { exact: true });
+    await fieldName.click();
+    await ime.type("작업", { finish: false });
+    await ime.enter("passes");
+    await expect(fieldName).toHaveValue("작업");
+    const key = fields.getByLabel("키", { exact: true });
+    await expect(key).toHaveValue("작업");
+    expectReadable(await look(key), "suggested property key");
+    await session.detach();
+    await fields.getByRole("button", { name: "취소" }).click();
+    await read.getByRole("tab", { name: "보드" }).click();
+    const board = read.getByRole("region", { name: "데이터베이스의 보드" });
+    const card = board.getByRole("button", { name: "점검" });
+    await expect(card).toBeVisible();
+    expectReadable(await look(board.getByText("점검", { exact: true })), "a card");
+    await card.hover();
+    const lane = board.getByRole("group", { name: "완료 0" });
+    const target = (await lane.boundingBox())!;
+    await page.mouse.down();
+    await page.mouse.move(target.x + 36, target.y + 60, { steps: 3 });
+    await expect(lane).toHaveAttribute("data-over", "true");
+    const mark = await look(lane);
+    expectVisibleMark(mark.outline, backdrop(mark.layers), backdrop((await look(board)).layers), "drop column");
+    await page.mouse.up();
+    const moving = board.getByText("‘완료’로 옮기는 중");
+    await expect(moving).toBeVisible();
+    await expect(card).toBeFocused();
+    expectReadable(await look(moving), "moving");
+    await expect.poll(() => !!refuse).toBe(true);
+    releaseRefusal();
+    const refusal = read.getByText(/그 창에서 저장한 뒤/);
+    await expect(refusal).toBeVisible();
+    expectReadable(await look(refusal), "kept request");
+    await showTheme(page, `${at("/notes", stack.gatewayUrl)}&path=row.md`, theme);
+    const propertiesPanel = page.getByRole("region", { name: "행 속성" });
+    await expect(propertiesPanel).toBeVisible({ timeout: 15000 });
+    expectReadable(await look(propertiesPanel.getByText("상태", { exact: true })), "row property name");
+    expectReadable(await look(propertiesPanel.getByRole("button", { name: /상태.*진행 중/ })), "row property value");
   });
