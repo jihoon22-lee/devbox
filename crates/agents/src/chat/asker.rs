@@ -69,6 +69,19 @@ impl AgentsService {
     }
 }
 
+pub(super) fn registered(record: &mut ChatRecord, on: bool) {
+    if record.delegate != DelegateLink::Off {
+        set(
+            record,
+            if on {
+                DelegateLink::On
+            } else {
+                DelegateLink::Missing
+            },
+        );
+    }
+}
+
 pub(super) fn expired(record: &mut ChatRecord) {
     if record.delegate == DelegateLink::Waiting && record.opened_ms.is_some() {
         set(record, DelegateLink::Missing);
@@ -236,6 +249,56 @@ mod tests {
             Ok(())
         })
         .await;
+    }
+
+    #[tokio::test]
+    async fn a_refused_registration_owns_nothing() {
+        use super::super::apply_fixture::{event, item};
+        use devbox_harness::{
+            adapter::Event,
+            model::{ChatItemBody, ItemStatus},
+        };
+        let f = Fixture::new();
+        waiting(&f).await;
+        f.write("parent", |_, chat, _| {
+            opening(&mut chat.record, true, DelegateWay::OwnLine);
+            let open = chat.record.open.as_mut().expect("open");
+            open.delegate.as_mut().expect("host tools").server.clear();
+            Ok(())
+        })
+        .await;
+        let tool = |key: &str| {
+            item(
+                key,
+                None,
+                false,
+                ChatItemBody::Tool {
+                    server: None,
+                    name: "devbox_start_child".into(),
+                    input: String::new(),
+                    output: Default::default(),
+                    status: ItemStatus::Done,
+                },
+            )
+        };
+        f.apply(
+            "parent",
+            vec![
+                tool("pending"),
+                event(Event::Delegates(true)),
+                tool("ours"),
+                event(Event::Delegates(false)),
+                tool("user"),
+            ],
+        )
+        .await;
+        assert_eq!(f.row("parent").await.record.delegate, DelegateLink::Missing);
+        let items = f.items("parent").await;
+        assert_eq!(
+            items.iter().map(|i| i.own).collect::<Vec<_>>(),
+            [false, true, false]
+        );
+        assert!(matches!(&items[2].body,ChatItemBody::Tool{name,..} if name=="devbox_start_child"));
     }
 
     #[tokio::test]

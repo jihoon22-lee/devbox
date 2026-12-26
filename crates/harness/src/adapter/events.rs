@@ -60,6 +60,11 @@ pub struct Open {
     rename_all_fields = "camelCase"
 )]
 pub enum Command {
+    Tell {
+        call: String,
+        error: bool,
+        text: String,
+    },
     /// A new turn. `settings` is everything that has to hold for this instruction. A value that
     /// applies `ByItself` has already been set and is not sent again.
     Instruct {
@@ -108,6 +113,14 @@ pub enum Command {
     rename_all_fields = "camelCase"
 )]
 pub enum Event {
+    Asked(crate::delegate::Asked),
+    AskOver {
+        call: String,
+    },
+    Told {
+        call: String,
+    },
+    Delegates(bool),
     Opened {
         conversation: String,
         /// The version the tool said it is.

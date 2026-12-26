@@ -377,7 +377,7 @@ impl Adapter for Session {
                 }
             }
             // Pi tells of no background work.
-            Input::Do(Command::EndWork { .. }) => {}
+            Input::Do(Command::EndWork { .. } | Command::Tell { .. }) => {}
             Input::Close => {
                 self.0.closed = true;
                 step.process = Some(ProcessStep::CloseInput);

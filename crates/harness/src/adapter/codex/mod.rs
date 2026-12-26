@@ -519,7 +519,7 @@ impl Session {
             Command::Compact => self.compact(step),
             Command::EndWork { work } => self.end_work(step, work),
             // Every setting of Codex goes with an instruction.
-            Command::Set { .. } => {}
+            Command::Set { .. } | Command::Tell { .. } => {}
         }
     }
 

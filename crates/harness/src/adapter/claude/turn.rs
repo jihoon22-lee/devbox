@@ -162,7 +162,7 @@ impl Session {
                 message: String::new(),
             },
             Command::Interrupt { turn } => Event::InterruptFailed { turn },
-            Command::Answer { .. } | Command::EndWork { .. } => return,
+            Command::Tell { .. } | Command::Answer { .. } | Command::EndWork { .. } => return,
         };
         step.events.push(event);
     }

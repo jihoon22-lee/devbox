@@ -202,7 +202,16 @@ impl Session {
         };
         let opening = self.0.phase == Phase::Opening;
         match line.kind.as_str() {
-            "ready" if opening && !self.0.ready => self.ready(step, &line),
+            "ready" => {
+                if opening && !self.0.ready {
+                    self.ready(step, &line);
+                }
+                if self.0.phase != Phase::Failed {
+                    self.register(step);
+                }
+            }
+            "host_tool_call" => self.host_call(step, &line),
+            "host_tool_cancel" => self.0.host.cancel(step, &line),
             "response" => self.response(step, &line),
             "session_settled" if !opening => self.settled(step),
             "available_commands_update" => self.commands(step, line.read::<Commands>().commands),
@@ -326,6 +335,7 @@ impl Session {
             return;
         }
         match why {
+            Why::HostTools => self.0.host.registered(step, head.success, line),
             Why::State { after } => {
                 let state = head.success.then(|| data::<ToolState>(line));
                 if after == After::Open {

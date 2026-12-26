@@ -493,7 +493,7 @@ fn refusal(command: &Command) -> Option<Event> {
         },
         Command::Interrupt { turn } => Event::InterruptFailed { turn: turn.clone() },
         // Its card is closed: a late answer.
-        Command::Answer { .. } => return None,
+        Command::Answer { .. } | Command::Tell { .. } => return None,
         Command::Set { key, .. } => Event::SettingRefused {
             key: *key,
             message: String::new(),

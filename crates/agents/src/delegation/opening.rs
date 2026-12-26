@@ -159,7 +159,11 @@ impl AgentsService {
                 DelegateWay::OwnLine => (String::new(), vec![]),
             };
             Ok(Some(Delegate {
-                server: server_name(&profile, new_server_name),
+                server: if way == DelegateWay::OwnLine {
+                    String::new()
+                } else {
+                    server_name(&profile, new_server_name)
+                },
                 program,
                 arguments,
             }))

@@ -412,6 +412,9 @@ impl Actor {
         let Some(link) = &mut self.link else {
             return;
         };
+        if std::mem::take(&mut link.telling) {
+            self.svc.at(crate::chat::fault::Fault::TellReady).await;
+        }
         if let Some((id, check)) = link.parent_instruction.take()
             && writes.iter().any(|w| link.instructions.contains(&w.id))
         {

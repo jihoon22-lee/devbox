@@ -429,6 +429,16 @@ fn written_card(asked: &Asked, talk: &Talk, jobs: &Jobs, mode: Option<&str>, fit
 impl Session {
     /// One `extension_ui_request` of an open conversation.
     pub(super) fn asked(&mut self, step: &mut Step, asked: &Asked) {
+        if self.approve_host_tool(asked) {
+            self.0.pipe.reply(
+                step,
+                None,
+                &asked.id,
+                serde_json::json!({"value":"Approve"}),
+            );
+            Rights::asked(&mut self.0.talk, asked);
+            return;
+        }
         let State {
             dialogs,
             pipe,

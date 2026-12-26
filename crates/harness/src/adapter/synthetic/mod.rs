@@ -332,6 +332,7 @@ impl SyntheticAdapter {
             Command::Set { key, .. } => WriteKind::Setting(*key),
             Command::Compact => WriteKind::Compact,
             Command::EndWork { .. } => WriteKind::Other,
+            Command::Tell { .. } => return,
         };
         self.send(step, Some(kind), ToTool::Command(&command));
     }

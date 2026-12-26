@@ -4,7 +4,11 @@ use crate::{
     chat::asker::Action,
     delegation::{calls, seats::Caller},
 };
-use devbox_harness::wire::ToHost;
+use devbox_harness::{
+    adapter::{Command, Input},
+    delegate::DelegateWay,
+    wire::ToHost,
+};
 use rusqlite::{Transaction, params};
 
 // Rebuild the handoff even when a previous connection was lost just
@@ -106,8 +110,33 @@ impl Actor {
         match pending {
             Ok(((answers, resume), _)) => {
                 self.dispatch(resume);
-                for (id, reply) in answers {
-                    self.reply_call(id, reply.error, reply.text.into_bytes());
+                if let Some(link) = &mut self.link
+                    && link.tool.delegates() == DelegateWay::OwnLine
+                {
+                    let before = link.writes.len();
+                    for (call, reply) in answers {
+                        let tell = Command::Tell {
+                            call,
+                            error: reply.error,
+                            text: reply.text,
+                        };
+                        if self
+                            .svc
+                            .step(&self.id, link, Input::Do(tell), crate::service::now_ms())
+                            .is_err()
+                        {
+                            return self.panicked().await;
+                        }
+                    }
+                    if link.writes.len() != before {
+                        link.telling = true;
+                        self.commit(true).await;
+                        self.svc.at(crate::chat::fault::Fault::TellSent).await;
+                    }
+                } else {
+                    for (id, reply) in answers {
+                        self.reply_call(id, reply.error, reply.text.into_bytes());
+                    }
                 }
             }
             Err(_) => {
@@ -115,5 +144,33 @@ impl Actor {
                 self.again();
             }
         }
+    }
+}
+
+impl crate::AgentsService {
+    pub(super) fn refuse_on_pipe(
+        &self,
+        id: &str,
+        link: &mut super::link::Link,
+        chat: &mut crate::chat::store::ChatRow,
+    ) {
+        if link.tool.delegates() != DelegateWay::OwnLine {
+            return;
+        }
+        chat.record.dispatch.retain(|action| {
+            let Action::Refuse(call, text) = action else {
+                return true;
+            };
+            self.give(
+                id,
+                link,
+                Command::Tell {
+                    call: call.clone(),
+                    error: true,
+                    text: (*text).into(),
+                },
+            );
+            false
+        });
     }
 }

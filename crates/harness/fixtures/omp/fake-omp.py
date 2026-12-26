@@ -108,7 +108,23 @@ class Fake(Kept, Tools):
         # A steer is kept as the command that carried it; `put_in` still owe their result.
         self.steers, self.put_in, self.stops, self.answers, self.jobs = [], [], [], {}, {}
         self.approved, self.current, self.numbered = set(), None, 0
-        self.host = asker.Host(self.send)
+        self.host = asker.Host(self.host_message)
+        self.host_calls = {}
+
+    def host_message(self, line):
+        if line["type"] == "host_tool_call":
+            fields = {"toolCallId": line["toolCallId"], "toolName": line["toolName"]}
+            self.host_calls[line["id"]] = fields
+            self.event("tool_execution_start", args=line["arguments"], **fields)
+        elif line["type"] == "host_tool_cancel":
+            self.host_calls.pop(line["targetId"], None)
+        self.send(line)
+
+    def host_answer(self, line):
+        fields = self.host_calls.pop(line["id"], None)
+        if fields:
+            self.event("tool_execution_end", result=line["result"], isError=line.get("isError", False), **fields)
+        self.host.result(line)
 
     # The conversation and its file.
 
@@ -426,6 +442,7 @@ class Fake(Kept, Tools):
             return self.response(asked, error="Invalid host tool definition")
         names = [tool["name"] for tool in tools]
         own = "read bash edit ask eval glob grep task wait todo web_search write".split()
+        own.extend(self.script.get("taken", []))
         taken = next((name for name in names if name in own), None)
         if taken:  # one of its own tools (`omp-basic-1:83`)
             return self.response(asked, error=f'RPC host tool "{taken}" conflicts with an existing tool')
@@ -563,7 +580,7 @@ def serve():
                     stopping = False
                 fake.answered(line)
             elif line.get("type") == "host_tool_result":
-                fake.host.result(line)
+                fake.host_answer(line)
             else:
                 stopping = stopping or line.get("type") == "abort_and_restore_queue"
                 lines.put(line)

@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 pub const ASK_PROTOCOL: u32 = 1;
+pub const MAX_ASK: usize = 128 * 1024;
 pub const MAX_ASKS: usize = 8;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

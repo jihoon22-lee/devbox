@@ -77,6 +77,8 @@ pub(super) fn put(
     let own = if let ChatItemBody::Tool { server, name, .. } = &mut item
         && let Some(open) = &chat.record.open
         && open.generation == chat.generation
+        && (server.is_some()
+            || chat.record.delegate == crate::delegation::settings::DelegateLink::On)
         && let Some(known) = devbox_harness::delegate::own_tool(server.as_deref(), name, open)
     {
         *name = known.into();

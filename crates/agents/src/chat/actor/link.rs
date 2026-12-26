@@ -14,7 +14,8 @@ use crate::{
 use devbox_core::log::place_only;
 use devbox_harness::{
     adapter::{Adapter, Command, Event, Input, Open, OpenFailure, ProcessStep, Step, Tool, Write},
-    client::HostClient,
+    client::{HostClient, Received},
+    wire::Entry,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -83,6 +84,7 @@ pub(super) struct Link {
     /// The writes that carry an instruction, and whether one was just confirmed.
     pub(super) instructions: HashSet<u64>,
     pub(super) parent_instruction: Option<(String, Arc<crate::delegation::send::Check>)>,
+    pub(super) telling: bool,
     pub(super) instruction_written: bool,
     /// One of them was not sent for the files of the folder, which is among the changes.
     pub(super) held_back: bool,
@@ -98,6 +100,16 @@ pub(super) struct Link {
 }
 
 impl Link {
+    // Keep the stdout record's sequence number for the grant boundary.
+    fn delegation_entry(&self, at_ms: i64, entry: Entry, body: Vec<u8>) -> Change {
+        Change::Entry(Received {
+            seq: self.reached.seq,
+            at_ms,
+            entry,
+            body,
+        })
+    }
+
     /// An instruction written now reaches a tool that takes it.
     pub(super) fn takes_instructions(&self) -> bool {
         self.adapter.is_some() && !self.ending && !self.over && !self.open_failed
@@ -156,6 +168,7 @@ impl Link {
             instructed: chat.record.baseline.is_some(),
             instructions: HashSet::new(),
             parent_instruction: None,
+            telling: false,
             instruction_written: false,
             held_back: false,
             unsent: Vec::new(),
@@ -209,6 +222,13 @@ impl AgentsService {
         link.wake_at = wake_deadline(link.wake_at.filter(|_| link.named == "codex"), wake);
         let recovering = unwritten && link.replay.is_some();
         for mut event in step.events {
+            if matches!(
+                event,
+                Event::Asked(_) | Event::AskOver { .. } | Event::Told { .. }
+            ) && link.tool.delegates() != devbox_harness::delegate::DelegateWay::OwnLine
+            {
+                continue;
+            }
             if let Event::Append { key, text } = event {
                 add_unsent(link, key, text);
                 continue;
@@ -248,6 +268,18 @@ impl AgentsService {
                 Event::AnswerFailed { request } if recovering => {
                     Change::UnwrittenAnswer { at_ms, request }
                 }
+                Event::Asked(ask) => link.delegation_entry(
+                    at_ms,
+                    Entry::Asked {
+                        call: ask.call,
+                        name: ask.name,
+                    },
+                    ask.arguments.into_bytes(),
+                ),
+                Event::AskOver { call } => {
+                    link.delegation_entry(at_ms, Entry::AskOver { call }, vec![])
+                }
+                Event::Told { call } => link.delegation_entry(at_ms, Entry::Told { call }, vec![]),
                 event => Change::Event { at_ms, event },
             });
             link.urgent = true;

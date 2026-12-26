@@ -392,6 +392,7 @@ impl Actor {
                         return Ok(Vec::new());
                     };
                     if send && link.takes_instructions() {
+                        svc.refuse_on_pipe(&id, link, chat);
                         // An answer, a stop or a compaction is no instruction: nothing follows
                         // its write.
                         let other = command.take_if(|c| !matches!(c, Command::Steer { .. }));

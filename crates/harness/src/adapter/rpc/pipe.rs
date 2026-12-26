@@ -23,6 +23,7 @@ pub enum Why {
     Stats,
     LastText,
     Filter,
+    HostTools,
     Prompt {
         #[serde(default)]
         instruction: String,
@@ -242,6 +243,13 @@ impl Pipe {
     /// Whether this write is still on its way.
     pub fn writing(&self, id: u64) -> bool {
         self.writes.pending(id)
+    }
+
+    /// Unlike a protocol retry the answer text must not go into Saved.
+    pub fn host_result(&mut self, step: &mut Step, id: &str, result: Value) -> u64 {
+        let line = line(result, "host_tool_result", id);
+        self.writes.push(step, WriteKind::Other, line);
+        step.writes.last().expect("just written").id
     }
 
     pub fn wrote(&mut self, id: u64) -> Option<WriteKind> {

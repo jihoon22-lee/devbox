@@ -81,9 +81,11 @@ pub const INSTRUCTIONS: &str = "Hand separate tasks to other coding agents the u
 /// Match only the server supplied for this opening and its exact tool names.
 pub fn own_tool(server: Option<&str>, name: &str, open: &Open) -> Option<&'static str> {
     let delegate = open.delegate.as_ref()?;
-    if server? != delegate.server {
-        return None;
-    }
+    let name = match server {
+        None if delegate.server.is_empty() => name.strip_prefix("devbox_")?,
+        Some(server) if !server.is_empty() && server == delegate.server => name,
+        _ => return None,
+    };
     TOOLS
         .iter()
         .find(|tool| tool.name == name)

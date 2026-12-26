@@ -127,8 +127,10 @@ impl Applying<'_, '_> {
                     self.notice(at_ms, turn, NoticeLevel::Error, code, &message)?;
                 }
             }
-            // It comes as `Change::Text`.
-            Event::Append { .. } => {}
+            Event::Delegates(on) => crate::chat::asker::registered(&mut self.chat.record, on),
+            // These arrive as numbered entries or text.
+            Event::Append { .. } | Event::Asked(_) | Event::AskOver { .. } | Event::Told { .. } => {
+            }
         }
         Ok(())
     }
