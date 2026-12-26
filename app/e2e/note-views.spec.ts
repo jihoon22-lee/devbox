@@ -10,6 +10,9 @@ import { expect, test } from "./support";
 
 declare const look: Look;
 
+// Each journey owns its vault and stack. Keep both workers busy during the long view checks.
+test.describe.configure({ mode: "parallel" });
+
 const button = (page: Page, view: View) =>
   page.getByRole("group", { name: "노트 보기" }).getByRole("button", { name: view, exact: true });
 const reading = (page: Page) => page.getByRole("region", { name: "읽기" });
