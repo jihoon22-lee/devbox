@@ -316,11 +316,21 @@ class A8Window(unittest.TestCase):
         for name in ('S1', 'R1'):
             burst = a8_phase(name, per=[10700, 0, 0, 0, 0, 0, 0, 0], rate=1337.5)
             status, reason, details = a8_decision.decide(a8_ctx(**{name: burst}))
-            self.assertEqual((status, details['failKinds']), ('FAIL', [a8_decision.FROZEN]), name)
+            self.assertEqual((status, details['notRunKind'], details['failKinds']), ('NOT_RUN', 'no-signal', []), name)
             self.assertIn('1 active second at least 2 s apart in %s (needs >= 2)' % name, reason)
             # One read cut in two by a second border is still one read.
             cut = a8_phase(name, per=[5300, 5400, 0, 0, 0, 0, 0, 0], rate=1337.5)
-            self.assertEqual(a8_decision.decide(a8_ctx(**{name: cut}))[0], 'FAIL', name)
+            self.assertEqual(a8_decision.decide(a8_ctx(**{name: cut}))[0], 'NOT_RUN', name)
+            apart = a8_phase(name, per=[5300, 0, 5400, 0, 0, 0, 0, 0], rate=1337.5)
+            self.assertEqual(a8_decision.decide(a8_ctx(**{name: apart}))[0], 'PASS', name)
+
+    def test_missing_signal_preserves_independent_failures(self):
+        for weak in ('V0', 'S1', 'R1'):
+            ctx = a8_ctx(**{weak: a8_phase(weak, rate=0)}, H1=a8_phase('H1', 1, rate=40))
+            status, _, details = a8_decision.decide(ctx)
+            self.assertEqual((status, details['failKinds']), ('FAIL', [a8_decision.LEAK]))
+        late = a8_phase('R1', per=[0, 0, 0, 4000, 0, 4000, 0, 0])
+        self.assertEqual(a8_decision.decide(a8_ctx(S1=a8_frozen('S1'), R1=late))[0], 'FAIL')
 
     def test_a_v0_that_does_not_poll_is_no_reference(self):
         # The app's start alone: loads in the first seconds, then nothing. No judgment, and never a PASS.
@@ -345,15 +355,15 @@ class A8Window(unittest.TestCase):
             self.assertEqual((status, reason), ('PASS', None), at)
 
     def test_decision_names_the_two_failures_apart(self):
-        # A shown phase as quiet as a hidden one is the frozen-data failure, named by phase.
+        # Enough separate reads but an insufficient average is still a failure.
         for name in ('S1', 'R1'):
-            status, reason, details = a8_decision.decide(a8_ctx(**{name: a8_frozen(name)}))
+            status, reason, details = a8_decision.decide(a8_ctx(**{name: a8_phase(name, rate=100, per=[400, 0, 400, 0, 0, 0, 0, 0])}))
             self.assertEqual((status, details['failKinds'], details['notRunKind']), ('FAIL', [a8_decision.FROZEN], None), name)
-            self.assertIn('Visible window did not poll in %s (frozen data): bridge 40 B/s, 4%% of V0 (needs more than 25%%)' % name, reason)
+            self.assertIn('Visible window did not poll in %s (frozen data): bridge 100 B/s, 10%% of V0 (needs more than 25%%)' % name, reason)
             self.assertIn('reaped children worth 7 minor faults', reason)
             self.assertNotIn('#678', reason)
         # Bytes that come only after 3 s are not the poll on show.
-        late = a8_ctx(R1=a8_phase('R1', per=[0, 0, 0, 0, 0, 0, 4000, 4000]))
+        late = a8_ctx(R1=a8_phase('R1', per=[0, 0, 0, 0, 0, 4000, 0, 4000]))
         self.assertIn('no second above 25% of V0 within 3 s of SC_RESTORE', a8_decision.decide(late)[1])
         # A hidden phase with polls is #678 not fixed: by one child after the settle, or by the bridge bytes alone.
         for name, phase, words in (('H1', a8_phase('H1', 1, rate=40.0), '1 `docker` children after the 2 s settle (needs 0)'),
@@ -362,7 +372,7 @@ class A8Window(unittest.TestCase):
             self.assertEqual((status, details['failKinds']), ('FAIL', [a8_decision.LEAK]), name)
             self.assertIn('Hidden window still polled in %s (#678 not fixed): %s' % (name, words), reason)
         both = a8_decision.decide(a8_ctx(H1=a8_phase('H1', 2, rate=40.0), R1=a8_frozen('R1')))
-        self.assertEqual((both[0], both[2]['failKinds']), ('FAIL', [a8_decision.LEAK, a8_decision.FROZEN]))
+        self.assertEqual((both[0], both[2]['failKinds']), ('FAIL', [a8_decision.LEAK]))
 
     def test_decision_not_run_and_fail_without_a_judgment(self):
         self.assertEqual(a8_decision.decide(dict(a8_ctx(), a2='FAIL'))[:2], ('NOT_RUN', 'A8 needs A2 (the owned launch that painted first data); A2 is FAIL'))

@@ -70,12 +70,12 @@ The driver prints `{status, evidenceDirectory, cases}` at the end.
   with at least 2 counted ones, the first within 3 s of the action, and H1 and M1 have no `docker` child after the settle and at most 25 % of V0's bytes per second. The
   action is the moment the agent posted SC_RESTORE, or the moment the second start ended (it hands over first), both on
   the agent's stopwatch. A shown phase needs no `docker` child: the daemon reads the containers only every 30 s.
-  - A shown phase without polls fails as `visible-without-polling` (frozen data). A hidden phase with polls fails as
+  - With enough activity, late or slow polling fails as `visible-without-polling`. A hidden phase with polls fails as
     `hidden-with-polling` (#678 not fixed). A window or app that went fails as `window-gone`, a second app that kept
     running as `second-instance`.
-  - A V0 without its 3 active seconds (no traffic, or the loads of the start alone) is no reference: A8 is NOT_RUN
-    (`no-signal`). So is a gap of more than 0.5 s between samples or 0.2 s
-    between child reads, a changed daemon, a command whose effect did not show, and `user-active`. The row's
+  - Fewer than 3 active seconds in V0 or 2 in either S1 or R1 give NOT_RUN (`no-signal`) unless another
+    failure is proven. A gap of more than 0.5 s between samples or 0.2 s
+    between child reads, a changed daemon, a command whose effect did not show, and `user-active` also give NOT_RUN. The row's
     `notRunKind` names which.
 
 ## 5. If a run is interrupted

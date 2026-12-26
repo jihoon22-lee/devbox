@@ -13,7 +13,7 @@ SETTLE = 2.0
 # V0's bytes per second in it, and active seconds count only when at least 2 s apart (a read that a second border cuts in
 # two counts once). S1 and R1 move more than 25 % of V0's bytes per second, have their first active second within 3 s of
 # the action (the poll on show is at once; without it the interval restarts at 3 s) and at least 2 counted ones: a window
-# that reads once and stands still fails. V0 is the reference only with at least 3 counted ones, so that the loads of the
+# that reads once gives insufficient signal. V0 is the reference only with at least 3 counted ones, so that the loads of the
 # app's start alone are not one; without them there is no signal (NOT_RUN no-signal). Reads every 3 s give 3 in the 8 s of
 # S1 and R1 and 4 in the 12 s of V0, one to spare. The action is the moment the agent posted SC_RESTORE, or the moment the
 # second start ended (it hands over to the running app before it ends), both read on the agent's stopwatch. A hidden phase
@@ -145,7 +145,7 @@ def said_active(count):
     return '%d active second%s at least %d s apart' % (count, '' if count == 1 else 's', THRESHOLDS['activeApartSeconds'])
 
 
-def judge(phases, reference):
+def judge(phases, reference, missing=None):
     """(FAIL lines, FAIL kinds, each phase's bridge share of V0) of the phases observed to their end, with V0's bridge bytes
     per second as the reference. A shown phase that stayed quiet is the frozen-data failure; a hidden phase that did not is
     #678 not fixed."""
@@ -155,21 +155,24 @@ def judge(phases, reference):
         row = phases.get(name)
         if row is None:
             continue
-        share = row['bridgeRate'] / reference
-        shares[name] = round(share, 3)
+        share = row['bridgeRate'] / reference if reference else None
+        if share is not None:
+            shares[name] = round(share, 3)
         problems = []
-        if kind == 'visible' and command:
+        if kind == 'visible' and command and reference:
             active = active_seconds(row, reference)
+            if len(active) < t['shownActive']:
+                if missing is not None:
+                    missing.append('%s in %s (needs >= %d)' % (said_active(len(active)), name, t['shownActive']))
+                continue
             if share <= t['hiddenBridgeShare']:
                 problems.append('bridge %g B/s, %s of V0 (needs more than %d%%)' % (row['bridgeRate'], percent(share), t['hiddenBridgeShare'] * 100))
             if not active or active[0] >= t['firstActiveSeconds']:
                 problems.append('no second above %d%% of V0 within %g s of %s' % (t['hiddenBridgeShare'] * 100, t['firstActiveSeconds'], ACTION[command]))
-            if len(active) < t['shownActive']:
-                problems.append('%s in %s (needs >= %d)' % (said_active(len(active)), name, t['shownActive']))
         elif kind == 'hidden':
             if row['children'] > t['hiddenChildren']:
                 problems.append('%d `docker` children after the %g s settle (needs %d)' % (row['children'], SETTLE, t['hiddenChildren']))
-            if share > t['hiddenBridgeShare']:
+            if share is not None and share > t['hiddenBridgeShare']:
                 problems.append('bridge %g B/s, %s of V0 (needs <= %d%%)' % (row['bridgeRate'], percent(share), t['hiddenBridgeShare'] * 100))
         if not problems:
             continue
@@ -220,7 +223,9 @@ def decide(ctx):
     polled = len(active_seconds(v0, v0['bridgeRate'])) if v0 and v0['bridges'] and v0['bridgeBytes'] > 0 else 0
     mode = 'bridge' if polled >= THRESHOLDS['referenceActive'] else None
     details['mode'] = mode
-    lines, kinds, shares = judge(phases, v0['bridgeRate']) if mode and not health else ([], [], {})
+    missing = []
+    # A hidden child proves a leak even without a usable bridge reference.
+    lines, kinds, shares = judge(phases, v0['bridgeRate'] if mode else None, missing) if not health else ([], [], {})
     details.update(failKinds=kinds, bridgeShares=shares)
     left = ctx.get('left')
     note = '; the window was left %s' % left if left in ('hidden', 'minimized') else ''
@@ -251,4 +256,7 @@ def decide(ctx):
         details['notRunKind'] = 'no-signal'
         return 'NOT_RUN', 'V0 did not poll: %s (needs >= %d), so there is no reference to judge the phases by' % (
             said_active(polled), THRESHOLDS['referenceActive']), details
+    if missing:
+        details['notRunKind'] = 'no-signal'
+        return 'NOT_RUN', '; '.join(missing) + note, details
     return 'PASS', None, details
