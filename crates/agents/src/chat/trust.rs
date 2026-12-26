@@ -13,6 +13,7 @@ use super::{
     write::ChatWrite,
 };
 use crate::{
+    delegation::seats,
     model::{AgentTask, AgentsError, TaskLocation},
     reserve::{is_registered, tool_name},
     service::{AgentsService, Result},
@@ -394,16 +395,13 @@ impl AgentsService {
         let changed = || LaunchError::Refused {
             text: CHANGED_FOLDER.into(),
         };
-        // Direct user sends follow normal trust. A resumed parent reservation
-        // must use the same checkout as the first opening.
-        let first = chat.generation == 1;
+        // Setup can run again after failure, even on a manual reconnect.
+        let needs_check = chat.generation == 1 || !chat.record.prepare.is_empty();
         let direct = chat.record.direct.clone();
         let resume = chat.record.paused.is_none() && chat.record.capacity_pause.is_none();
         let Some(seat) = self
             .db
-            .read(move |tx| {
-                crate::delegation::seats::for_opening(tx, &id, first, direct.as_deref(), resume)
-            })
+            .read(move |tx| seats::for_opening(tx, &id, needs_check, direct.as_deref(), resume))
             .await
             .map_err(|_| changed())?
         else {

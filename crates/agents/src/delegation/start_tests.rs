@@ -384,3 +384,61 @@ async fn a_refused_chat_leaves_no_cli_creation_marker() {
     assert!(matches!(start(&f.svc, "p", 1).await, Err(No::Shared(_))));
     assert!(f.svc.created.lock().expect("created").is_empty());
 }
+
+#[tokio::test]
+async fn a_manual_reconnect_checks_the_checkout_until_setup_succeeds() {
+    let mut f = Fixture::new();
+    let home = f.svc.paths.home.clone();
+    let host = home.join("fake-host");
+    devbox_test_support::write_executable(&host, "#!/bin/sh\ntouch host-started\nexit 1\n");
+    Arc::get_mut(&mut f.svc).expect("owned").devbox_bin = host.display().to_string();
+    let repo = home.join("repo");
+    fs::create_dir(&repo).expect("repo");
+    let mut target = choice(&repo, "synth", "narrow");
+    target.place = project(&f.svc, &repo).await.place;
+    parent(&f, "p", confirm(&f.svc, target, TrustChoice::Use).await).await;
+    let id = start(&f.svc, "p", 1).await.expect("bound").task;
+    failed(&f, &id).await;
+    let work = std::path::PathBuf::from(f.svc.get(&id).await.expect("child").workdir);
+    assert!(work.join("host-started").exists());
+    f.write(&id, |_, chat, _| {
+        chat.record.failure = Some(ChatFailure::Prepare { code: 1 });
+        chat.record.prepare = vec!["./setup.sh".into()];
+        Ok(())
+    })
+    .await;
+    fs::rename(&work, home.join("original")).expect("move");
+    fs::create_dir(&work).expect("replacement");
+    let reconnect = async |generation| {
+        f.svc
+            .reopen(crate::ReopenChat {
+                id: id.clone(),
+                generation,
+                stop_running: false,
+                confirmed: None,
+                trust: None,
+                ask_again: false,
+            })
+            .await
+            .expect("manual reconnect");
+        failed(&f, &id).await
+    };
+    let text = reconnect(1).await;
+    assert!(
+        !work.join("host-started").exists(),
+        "replacement reached the host"
+    );
+    assert!(text.contains("폴더"), "{text}");
+    f.svc
+        .chat_write(&id, 2, |_, chat, _| {
+            chat.record.prepare.clear();
+            Ok(())
+        })
+        .await
+        .expect("setup completed");
+    reconnect(2).await;
+    assert!(
+        work.join("host-started").exists(),
+        "normal direct reopening after setup"
+    );
+}

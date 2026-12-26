@@ -103,11 +103,11 @@ pub(crate) fn bound(tx: &Transaction<'_>, task: &str) -> rusqlite::Result<Body> 
 pub(crate) fn for_opening(
     tx: &Transaction<'_>,
     id: &str,
-    first: bool,
+    needs_check: bool,
     direct: Option<&str>,
     resume: bool,
 ) -> rusqlite::Result<Option<Body>> {
-    let delegated = if first {
+    let delegated = if needs_check {
         true
     } else if let Some(instruction) = direct {
         chats::instruction(tx, instruction)?
