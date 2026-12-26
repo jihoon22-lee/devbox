@@ -78,7 +78,7 @@ for line in sys.stdin:
         send({"id": message["id"], "result": {"protocolVersion": message["params"]["protocolVersion"],
               "capabilities": {"tools": {}}, "serverInfo": {"name": "ping", "version": "1"}}})
     elif method == "tools/list":
-        send({"id": message["id"], "result": {"tools": [{"name": "ping", "inputSchema": {"type": "object"}}]}})
+        send({"id": message["id"], "result": {"tools": [{"name": sys.argv[2] if len(sys.argv) > 2 else "ping", "inputSchema": {"type": "object"}}]}})
     elif method == "tools/call":
         threading.Thread(target=answer, args=(message,), daemon=True).start()
     else:

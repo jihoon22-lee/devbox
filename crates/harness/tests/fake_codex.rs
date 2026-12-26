@@ -2,6 +2,9 @@
 //! traces, and the adapter gets through a conversation with it.
 #![cfg(unix)]
 
+#[path = "fake_codex/delegate.rs"]
+mod delegate;
+
 use devbox_harness::adapter::*;
 use devbox_harness::model::*;
 use serde_json::{Value, json};
@@ -58,6 +61,17 @@ impl Drop for Live {
 
 impl Live {
     fn open(place: &Place, conversation: Option<Conversation>, unsettled: Vec<String>) -> Self {
+        Self::with_open(
+            place,
+            Open {
+                conversation,
+                unsettled,
+                ..Open::default()
+            },
+        )
+    }
+
+    fn with_open(place: &Place, open: Open) -> Self {
         let mut child = Process::new("python3")
             .arg("-I")
             .arg(fixtures().join("fake-codex.py"))
@@ -80,17 +94,10 @@ impl Live {
         let adapter = tool(Family::Codex).open(Open {
             generation: 1,
             folder: place.folder(),
-            conversation,
             fresh: "f-1".into(),
-            settings: ChosenSettings::default(),
-            reported: ReportedSettings::default(),
-            tokens: None,
             trust: FolderSettings::NotAsked,
-            shown: Vec::new(),
-            unsettled,
-            ignored: Vec::new(),
             client: "0.0.0".into(),
-            ..Open::default()
+            ..open
         });
         let mut live = Self {
             adapter,

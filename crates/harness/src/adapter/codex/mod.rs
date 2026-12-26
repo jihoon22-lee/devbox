@@ -36,6 +36,7 @@ use super::{
     Importing, Input, Open, OpenFailure, PastAsk, PastReader, Place, Probe, ProcessStep, Saved,
     Step, Stream, Support, SupportItem, Tool, TrustFiles, WriteKind, Writes, same_id, same_talk,
 };
+use crate::delegate::{DelegateWay, ServerParent};
 use crate::model::text::{Cleaner, clean, cut_end};
 use crate::model::{Applies, PermissionChoice, SettingKey};
 use serde::{Deserialize, Serialize};
@@ -51,6 +52,9 @@ pub const CODEX_MIN_VERSION: &str = "0.180.0";
 const MAX_STDERR: usize = 4 * 1024;
 /// For a message of the tool in an event.
 const MAX_MESSAGE: usize = 4 * 1024;
+// Enable only after the installed tool passes the host and shell checks.
+const DELEGATION_VERIFIED: bool = false;
+
 /// Each `Yes` was seen in a recorded trace of `CODEX_MIN_VERSION`.
 const SUPPORT: [(SupportItem, Support); 11] = {
     use Support::{Unknown, Yes};
@@ -66,7 +70,7 @@ const SUPPORT: [(SupportItem, Support); 11] = {
         (Context, Yes),
         (Compact, Yes),
         (Work, Yes),
-        (Delegation, Unknown),
+        (Delegation, if DELEGATION_VERIFIED { Yes } else { Unknown }),
     ]
 };
 
@@ -82,6 +86,17 @@ pub fn codex_version(user_agent: &str) -> Option<String> {
 pub struct Codex;
 
 impl Tool for Codex {
+    fn delegates(&self) -> DelegateWay {
+        if DELEGATION_VERIFIED {
+            DelegateWay::Server {
+                parent: ServerParent::Tool,
+                again: false,
+            }
+        } else {
+            DelegateWay::No
+        }
+    }
+
     fn support(&self) -> &'static [(SupportItem, Support)] {
         &SUPPORT
     }

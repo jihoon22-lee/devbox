@@ -31,6 +31,7 @@ import signal
 import sys
 import threading
 import time
+from subprocess import TimeoutExpired
 
 # Also under `-I`, and nothing is to appear beside the fixtures.
 sys.dont_write_bytecode = True
@@ -178,7 +179,11 @@ class Server(Words, Threads):
     def open_thread(self, params, thread):
         config = params.get("config", {})
         profile = params.get("permissions")
-        self.asker.take(config.get("mcp_servers", {}), base=asker.CODEX_ENV)
+        servers = config.get("mcp_servers", {})
+        if params.get("approvalPolicy") == "never":
+            servers = {name: server for name, server in servers.items()
+                       if server.get("default_tools_approval_mode") == "approve"}
+        self.asker.take(servers, base=asker.CODEX_ENV)
         thread.update({
             "approvalPolicy": params.get("approvalPolicy", "on-request"),
             "approvalsReviewer": params.get("approvalsReviewer", "user"),
@@ -486,6 +491,14 @@ class Server(Words, Threads):
             self.send({"id": message["id"], "result": result})
             if then:
                 then()
+        if self.asker.server:
+            process = self.asker.server.process
+            self.asker.close()
+            try:
+                process.wait(timeout=2)
+            except TimeoutExpired:
+                process.kill()
+                process.wait()
         self.leave()
 
 
