@@ -6,11 +6,18 @@ use tokio::sync::mpsc;
 pub const MAX_LINE: usize = 1024 * 1024;
 const INPUT_DEADLINE: Duration = Duration::from_secs(30);
 
+pub enum Overflow {
+    Drain,
+    Stop,
+}
+
 pub enum Line {
     Message(Vec<u8>),
     Oversized,
 }
 pub struct Input {
+    max_line: usize,
+    overflow: Overflow,
     chunks: mpsc::Receiver<std::io::Result<Vec<u8>>>,
     chunk: Vec<u8>,
     offset: usize,
@@ -19,7 +26,7 @@ pub struct Input {
     deadline: Option<tokio::time::Instant>,
 }
 impl Input {
-    pub fn stdin() -> std::io::Result<Self> {
+    pub fn stdin(max_line: usize, overflow: Overflow) -> std::io::Result<Self> {
         let (tx, chunks) = mpsc::channel(2);
         std::thread::Builder::new()
             .name("mcp-input".into())
@@ -43,6 +50,8 @@ impl Input {
                 }
             })?;
         Ok(Self {
+            max_line,
+            overflow,
             chunks,
             chunk: Vec::new(),
             offset: 0,
@@ -79,9 +88,12 @@ impl Input {
                 }
                 self.deadline
                     .get_or_insert_with(|| tokio::time::Instant::now() + INPUT_DEADLINE);
-                if self.line.len() < MAX_LINE && !self.oversized {
+                if self.line.len() < self.max_line && !self.oversized {
                     self.line.push(byte);
                 } else {
+                    if matches!(self.overflow, Overflow::Stop) {
+                        return Ok(Some(Line::Oversized));
+                    }
                     self.oversized = true;
                     self.line.clear();
                 }
@@ -118,6 +130,8 @@ mod tests {
     fn fixture() -> (mpsc::Sender<std::io::Result<Vec<u8>>>, Input) {
         let (tx, chunks) = mpsc::channel(2);
         let input = Input {
+            max_line: MAX_LINE,
+            overflow: Overflow::Drain,
             chunks,
             chunk: Vec::new(),
             offset: 0,
