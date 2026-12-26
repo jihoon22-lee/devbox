@@ -71,31 +71,39 @@ impl Drop for Flight {
 
 async fn probe(paths: &Paths, dir: &Path) -> Probe {
     let key = (dir.to_owned(), paths.private_dirs());
-    let mut launch = None;
-    let mut result = {
-        let mut probes = PROBES.lock().expect("folder reads");
-        probes
-            .entry(key.clone())
-            .or_insert_with(|| {
-                let (send, receive) = watch::channel(None);
-                launch = Some((Flight { key }, send));
-                receive
-            })
-            .clone()
-    };
-    if let Some((flight, send)) = launch {
-        let mount = mount::reserve(dir).await;
-        let permit = READERS.acquire().await.ok()?;
-        let paths = paths.clone();
-        tokio::task::spawn_blocking(move || {
-            let _permits = (mount, permit);
-            let answer = read(&paths, &flight.key.0);
-            drop(flight);
-            send.send_replace(answer);
-        });
+    loop {
+        let mut launch = None;
+        let mut result = {
+            let mut probes = PROBES.lock().expect("folder reads");
+            probes
+                .entry(key.clone())
+                .or_insert_with(|| {
+                    let (send, receive) = watch::channel(None);
+                    launch = Some((Flight { key: key.clone() }, send));
+                    receive
+                })
+                .clone()
+        };
+        let joined = launch.is_none();
+        if let Some((flight, send)) = launch {
+            let mount = mount::reserve(dir).await;
+            let permit = READERS.acquire().await.ok()?;
+            let paths = paths.clone();
+            tokio::task::spawn_blocking(move || {
+                let _permits = (mount, permit);
+                let answer = read(&paths, &flight.key.0);
+                drop(flight);
+                send.send_replace(answer);
+            });
+        }
+        match result.changed().await {
+            Ok(()) => return result.borrow_and_update().clone(),
+            // The first caller may have left while waiting for a permit. A joiner
+            // can take over within its own inspect deadline.
+            Err(_) if joined => continue,
+            Err(_) => return None,
+        }
     }
-    result.changed().await.ok()?;
-    result.borrow_and_update().clone()
 }
 
 fn read(paths: &Paths, dir: &Path) -> Probe {

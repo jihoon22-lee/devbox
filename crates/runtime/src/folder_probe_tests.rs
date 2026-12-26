@@ -117,3 +117,36 @@ async fn look_two_paths_on_a_stalled_mount_leave_room_for_local_work() {
     );
     assert_eq!(started, 1);
 }
+
+#[tokio::test]
+async fn folder_check_survives_the_first_waiter_leaving_the_mount_queue() {
+    let f = crate::personal_run_tests::fixture().await;
+    let paths = &f.runs.execution().expect("config").paths;
+    let check = FolderCheck {
+        wait: Duration::from_secs(5),
+        silent: false,
+    };
+    let busy = f.root.path().join("busy");
+    let gate = Gate::new(busy.clone());
+    // Drop this caller after its blocking read has taken the mount.
+    tokio::select! {
+        () = gate.entered() => {}
+        _ = check.inspect(paths, &busy, false) => panic!("the gate holds the read"),
+    }
+
+    let repo = f.root.path().join("repo");
+    let mut first = Box::pin(check.inspect(paths, &repo, true));
+    let mut second = Box::pin(check.inspect(paths, &repo, true));
+    // Poll both in order so the second has joined the first before cancellation.
+    tokio::select! {
+        biased;
+        _ = &mut first => panic!("mount is busy"),
+        _ = &mut second => panic!("mount is busy"),
+        () = std::future::ready(()) => {}
+    }
+    drop(first);
+    drop(gate);
+    let (path, id) = second.await.expect("the joined check gets its own answer");
+    assert_eq!(path, repo.to_string_lossy());
+    assert_eq!(id, identity(&repo));
+}
