@@ -247,7 +247,9 @@ test("a_moved_task_carries_on_as_a_conversation", async () => {
       error: { code: "agents.past_unavailable", detail: { reason: "folderGone" } },
     }),
   );
-  expect(await screen.findByText("이 대화의 폴더가 없어 이어서 할 수 없습니다.")).toBeVisible();
+  expect(
+    await screen.findByText("작업 폴더를 열 수 없거나 경로가 다른 곳을 가리킵니다. 위치를 다시 확인하세요."),
+  ).toBeVisible();
 });
 
 test("an open continuation forgets a deleted source but keeps my writing", async () => {

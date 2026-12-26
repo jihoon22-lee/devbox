@@ -18,7 +18,7 @@ export function pastText(reason: PastReason, tool: string): string {
     running: `터미널에서 ${tool}가 아직 실행 중입니다. 그 프로그램을 끝낸 뒤 이어서 하세요.`,
     command: "터미널에서 시작한 작업은 이어서 할 수 없습니다.",
     neverUsed: "지시를 받은 적이 없는 대화라 이어서 할 수 없습니다.",
-    folderGone: "이 대화의 폴더가 없어 이어서 할 수 없습니다.",
+    folderGone: "작업 폴더를 열 수 없거나 경로가 다른 곳을 가리킵니다. 위치를 다시 확인하세요.",
     recordGone: `${tool}에 이 대화의 기록이 없어 이어서 할 수 없습니다.`,
     tool: `${tool}는 지난 대화를 다시 열지 못합니다.`,
     unreadable: "이 버전에서 읽을 수 없는 대화입니다.",

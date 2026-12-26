@@ -33,7 +33,7 @@ afterEach(() => {
 });
 
 const GOES =
-  "지워지는 것: 제목, 지시와 답, 보낸 그림, 닫을 때 저장한 변경 내용, 찾기 결과, 쓰던 초안. 되돌릴 수 없습니다.";
+  "지워지는 것: 제목, 지시와 답, 보낸 그림, 닫을 때 저장한 변경 내용, 찾기 결과, 쓰던 초안, 에이전트 알림. 되돌릴 수 없습니다.";
 const BACKUP = "앞서 만든 Devbox 백업에는 이 기록이 그대로 있습니다.";
 const RUNS = "[실행]의 기록";
 const LEFT = "지우면 이 작업 폴더와 브랜치를 앱에서 정리할 수 없습니다. 먼저 정리하는 것이 좋습니다.";
@@ -172,6 +172,14 @@ test("a_cleanup_that_is_left_is_said_first", async () => {
   expect(within(dialog()).queryByRole("button", { name: "정리하러 가기" })).toBeNull();
 });
 
+test("cleanup can still be lost when only a branch remains", async () => {
+  const row = entry("1", { location: "worktree", projectId: "b" });
+  await ask([row], { "1": linked({ branch: "agent/1", cleanup: true }) });
+  await within(dialog()).findByText("지우면 이 브랜치를 앱에서 정리할 수 없습니다. 먼저 정리하는 것이 좋습니다.");
+  expect(stays()).toContain("브랜치 agent/1");
+  expect(button("정리하러 가기")).toBeVisible();
+});
+
 test("of several, those with a cleanup left are counted first", async () => {
   const rows = [
     entry("1", { location: "worktree" }),
@@ -195,17 +203,19 @@ test("of several, those with a cleanup left are counted first", async () => {
   await answer(2, { error: { code: "agents.not_found" } });
   expect(within(dialog()).getByText("정리가 남은 작업을 확인하는 중… 3 / 4")).toBeInTheDocument();
   await answer(3, { error: { code: "internal" } });
-  const warning = within(dialog()).getByText(/^작업 폴더 정리가 남은 작업이 1개 있습니다\./);
+  const warning = within(dialog()).getByText(/^작업 폴더나 브랜치 정리가 남은 작업이 1개 있습니다\./);
   expect(warning).toHaveTextContent("먼저 정리하는 것이 좋습니다.");
   expect(before(warning, within(dialog()).getByText(GOES))).toBe(true);
   expect(stays()).toEqual(["작업 폴더", "브랜치", "도구가 가진 대화 기록", RUNS]);
   // One that could not be read is said, and read again on request.
-  expect(within(dialog()).getByRole("alert")).toHaveTextContent("1개는 작업 폴더 정리가 남았는지 확인하지 못했습니다.");
+  expect(within(dialog()).getByRole("alert")).toHaveTextContent(
+    "1개는 작업 폴더나 브랜치 정리가 남았는지 확인하지 못했습니다.",
+  );
   expect(locked("기록 5개 지우기")).toBe(false);
   fireEvent.click(button("다시 확인"));
   await waitFor(() => expect(asked()).toEqual(["1", "2", "5", "6", "6"]));
   await answer(4, { result: linked({ cleanup: true }) });
-  expect(within(dialog()).getByText(/^작업 폴더 정리가 남은 작업이 2개 있습니다\./)).toBeInTheDocument();
+  expect(within(dialog()).getByText(/^작업 폴더나 브랜치 정리가 남은 작업이 2개 있습니다\./)).toBeInTheDocument();
   expect(within(dialog()).queryByRole("alert")).toBeNull();
   expect(locked("기록 6개 지우기")).toBe(false);
   fireEvent.click(button("기록 6개 지우기"));
@@ -251,7 +261,7 @@ test("a newly available cleanup needs a warning before retry", async () => {
   await act(async () =>
     wire.reply("agents.history_delete", { deleted: [], kept: [{ id: "a", reason: "cleanupUnconfirmed" }] }),
   );
-  await within(dialog()).findByText(/작업 폴더 정리가 남아/);
+  await within(dialog()).findByText(/작업 폴더나 브랜치 정리가 남아/);
   fireEvent.click(button("다시 시도"));
   await waitFor(() => expect(wire.requests("agents.past")).toHaveLength(2));
   await act(async () => wire.reply("agents.past", linked({ cleanup: true })));

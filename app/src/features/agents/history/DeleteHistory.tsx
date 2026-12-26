@@ -38,13 +38,13 @@ interface Question extends Props {
 }
 
 export const IN_BACKUPS = "앞서 만든 Devbox 백업에는 이 기록이 그대로 있습니다.";
-const CLEAN_FIRST = "작업 폴더와 브랜치를 앱에서 정리할 수 없습니다. 먼저 정리하는 것이 좋습니다.";
+const CLEAN_FIRST = "앱에서 정리할 수 없습니다. 먼저 정리하는 것이 좋습니다.";
 const RUNS = "[실행]의 기록";
 const WHY: Record<Exclude<KeptReason, "missing">, string> = {
   open: "아직 열려 있어 지우지 않았습니다.",
   ending: "도구를 끝내는 중입니다. 잠시 뒤 다시 하세요.",
   cleaning: "작업 폴더 정리가 끝나지 않았습니다.",
-  cleanupUnconfirmed: "작업 폴더 정리가 남아 지우지 않았습니다. 다시 확인해 주세요.",
+  cleanupUnconfirmed: "작업 폴더나 브랜치 정리가 남아 지우지 않았습니다. 다시 확인해 주세요.",
 };
 /** What a question about a task that was deleted meanwhile, as in another window, is answered with. */
 const GONE = ["agents.task_deleted", "agents.not_found"];
@@ -224,8 +224,8 @@ function Ask({
             {items.length > 1 && scope && <p>선택한 범위 · {scope}</p>}
             {warning}
             <p>
-              지워지는 것: 제목, 지시와 답, 보낸 그림, 닫을 때 저장한 변경 내용, 찾기 결과, 쓰던 초안. 되돌릴 수
-              없습니다.
+              지워지는 것: 제목, 지시와 답, 보낸 그림, 닫을 때 저장한 변경 내용, 찾기 결과, 쓰던 초안, 에이전트 알림.
+              되돌릴 수 없습니다.
             </p>
             {stays.length > 0 && (
               <>
@@ -257,6 +257,7 @@ function AskOne({ item, ...rest }: Question & { item: Past }) {
   const past = isFetchedAfterMount ? data : undefined;
   const { folder, branch, record, cleanup } = past?.leaves ?? {};
   const { carryOn } = past ?? {};
+  const target = folder && !branch ? "작업 폴더를" : branch && !folder ? "브랜치를" : "작업 폴더와 브랜치를";
   // The tool has none.
   const without = !record && carryOn?.state === "no" && ["recordGone", "neverUsed"].includes(carryOn.reason);
   const project = item.projectId;
@@ -306,7 +307,9 @@ function AskOne({ item, ...rest }: Question & { item: Past }) {
       warning={
         cleanup && (
           <>
-            <p className={agents.problem}>지우면 이 {CLEAN_FIRST}</p>
+            <p className={agents.problem}>
+              지우면 이 {target} {CLEAN_FIRST}
+            </p>
             {project && mainWindow() && (
               <Button size="sm" className={s.cleanUp} onClick={cleanUp}>
                 정리하러 가기
@@ -375,14 +378,14 @@ function AskMany(props: Question) {
         !known
           ? `정리가 남은 작업을 확인하는 중… ${looked} / ${total}`
           : !items.length
-            ? "작업 폴더 정리가 남았는지 다시 확인해 주세요."
+            ? "작업 폴더나 브랜치 정리가 남았는지 다시 확인해 주세요."
             : undefined
       }
       warning={
         known &&
         left.length > 0 && (
           <p className={agents.problem}>
-            작업 폴더 정리가 남은 작업이 {left.length}개 있습니다. 지우면 그 {CLEAN_FIRST}
+            작업 폴더나 브랜치 정리가 남은 작업이 {left.length}개 있습니다. 지우면 남은 폴더나 브랜치를 {CLEAN_FIRST}
           </p>
         )
       }
@@ -390,7 +393,7 @@ function AskMany(props: Question) {
         known &&
         unread.size > 0 && (
           <p role="alert">
-            {unread.size}개는 작업 폴더 정리가 남았는지 확인하지 못했습니다. 이번에는 제외합니다.{" "}
+            {unread.size}개는 작업 폴더나 브랜치 정리가 남았는지 확인하지 못했습니다. 이번에는 제외합니다.{" "}
             <Button size="sm" onClick={again}>
               다시 확인
             </Button>
