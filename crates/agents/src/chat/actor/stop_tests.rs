@@ -60,6 +60,7 @@ async fn halt(actor: &mut Actor) {
 async fn everything(actor: &mut Actor, generation: u32) -> crate::service::Result<()> {
     let (reply, result) = oneshot::channel();
     let request = InterruptChat {
+        children: None,
         id: "a".into(),
         generation,
         what: InterruptWhat::Everything {},

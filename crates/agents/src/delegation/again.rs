@@ -7,7 +7,7 @@ use std::path::Path;
 
 #[derive(Debug)]
 pub(crate) enum Full {
-    Seats(Vec<TaskRef>),
+    Seats(Vec<crate::RunningSeat>),
     Folder(TaskRef),
 }
 

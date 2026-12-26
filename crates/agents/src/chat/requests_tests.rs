@@ -79,6 +79,7 @@ pub(super) async fn answer_shown(
 
 pub(super) async fn stop(f: &Fixture, id: &str, what: InterruptWhat) -> Said {
     let p = InterruptChat {
+        children: None,
         id: id.into(),
         generation: 1,
         what,

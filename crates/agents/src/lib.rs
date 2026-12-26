@@ -5,7 +5,7 @@ pub mod delegation;
 pub use delegation::news::{ChildNews, NewsKind, TakeNews};
 pub use delegation::result::ChildState;
 pub use delegation::settings::*;
-pub use delegation::view::{AgentChild, AgentChildren, ChildResult, GetChild};
+pub use delegation::view::{AgentChild, AgentChildren, ChildResult, GetChild, RunningSeat};
 mod error;
 mod history;
 pub mod hooks;

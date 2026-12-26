@@ -214,6 +214,10 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     title: "그 사이 대화가 다시 열렸습니다",
     action: "지금 내용을 확인하고 다시 보내세요.",
   },
+  "agents.children_changed": {
+    title: "함께 멈출 맡긴 작업이 바뀌었습니다",
+    action: "지금 실행 중인 작업을 확인한 뒤 다시 누르세요.",
+  },
   "agents.seats_full": {
     title: "함께 실행할 수 있는 맡긴 작업이 모두 실행 중입니다",
     action: "하나를 중단하거나 끝나기를 기다린 뒤 다시 하세요.",

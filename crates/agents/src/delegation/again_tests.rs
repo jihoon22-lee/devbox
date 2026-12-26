@@ -141,6 +141,10 @@ async fn a_child_that_waits_keeps_its_seat() {
         running.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
         ["a", "b"]
     );
+    assert_eq!(
+        serde_json::to_value(&running[0]).expect("seat")["generation"],
+        1
+    );
     assert_eq!(f.dump("c").await, before);
     assert!(f.write("p", |tx, _, _| again::partner(tx, "p")).await);
     rest(&f, "b").await;

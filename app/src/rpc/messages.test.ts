@@ -42,6 +42,7 @@ test("a conversation that is not imported names the folder's settings when they 
 });
 
 test("a delegated task says what keeps it from running again", () => {
+  expect(messageFor("agents.children_changed").title).toBe("함께 멈출 맡긴 작업이 바뀌었습니다");
   expect(messageFor("agents.seats_full").title).toBe("함께 실행할 수 있는 맡긴 작업이 모두 실행 중입니다");
   expect(messageFor("agents.folder_shared", { task: { title: "검토" } }).title).toBe(
     "검토 작업이 같은 폴더에서 실행 중입니다",

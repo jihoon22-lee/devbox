@@ -244,6 +244,7 @@ async fn interrupt(f: &Fixture) {
             tx,
             chat,
             &InterruptChat {
+                children: None,
                 id: "p".into(),
                 generation: 1,
                 what: InterruptWhat::Everything {},

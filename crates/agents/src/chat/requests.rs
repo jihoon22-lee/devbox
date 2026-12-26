@@ -8,7 +8,7 @@ use super::{
     submit::Refusal,
 };
 use crate::{
-    delegation::stop,
+    delegation::{seats, stop},
     model::AgentsError,
     service::{AgentsService, Result, now_ms},
 };
@@ -126,6 +126,14 @@ pub(super) fn interrupt(
     let off = || Refusal::from(AgentsError::ChatOff {});
     match &p.what {
         InterruptWhat::Everything {} => {
+            // A stale child button must not pause reservations after its turn has ended.
+            if tx
+                .prepare_cached("SELECT 1 FROM agents_children WHERE task=?1 AND state='bound'")?
+                .exists([&chat.id])?
+                && !seats::busy(tx, &chat.id)?
+            {
+                return Err(AgentsError::TurnOver {}.into());
+            }
             let at_ms = now_ms();
             let command = everything(tx, chat, linked, at_ms)?;
             chat.record.halts = Some(stop::stop_with_children(tx, chat, at_ms)?);
@@ -148,6 +156,12 @@ pub(super) fn interrupt(
                 return Err(off());
             }
             let at_ms = now_ms();
+            if let Some(confirmed) = &p.children {
+                let running = stop::running(tx, &chat.id)?;
+                if running.iter().any(|child| !confirmed.contains(&child.id)) {
+                    return Err(AgentsError::ChildrenChanged { running }.into());
+                }
+            }
             let command = everything(tx, chat, true, at_ms)?;
             chat.record.halts = Some(stop::stop_with_children(tx, chat, at_ms)?);
             Ok(command)

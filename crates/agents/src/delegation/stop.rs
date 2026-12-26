@@ -63,6 +63,34 @@ fn mark(tx: &Transaction<'_>, child: &str, at_ms: i64) -> rusqlite::Result<bool>
     )? == 1)
 }
 
+/// Checked in the same transaction as the marks, before even the queue can be changed.
+pub(crate) fn running(tx: &Transaction<'_>, parent: &str) -> rusqlite::Result<Vec<crate::TaskRef>> {
+    let mut stmt = tx.prepare(
+        "SELECT task, json_extract(body,'$.confirmed.pair.name') FROM agents_children
+        WHERE parent=?1 AND state='bound' AND task IS NOT NULL ORDER BY number",
+    )?;
+    let mut running = Vec::new();
+    for row in stmt.query_map([parent], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+    })? {
+        let (id, name) = row?;
+        if seats::busy(tx, &id)? {
+            let title = match name {
+                Some(name) => name,
+                None => store::get(tx, &id)?
+                    .map(|task| task.title)
+                    .unwrap_or_default(),
+            };
+            running.push(crate::TaskRef {
+                id,
+                title,
+                closed: false,
+            });
+        }
+    }
+    Ok(running)
+}
+
 pub(crate) fn stop_with_children(
     tx: &Transaction<'_>,
     parent: &mut ChatRow,
@@ -71,7 +99,7 @@ pub(crate) fn stop_with_children(
     let id = &parent.id;
     // A direct stop of a child also covers its pending turns and unscoped requests.
     // Only a bound child can be marked. Its parent and siblings are untouched.
-    mark(tx, id, at_ms)?;
+    parent.record.announce |= mark(tx, id, at_ms)?;
     let returned = seats::give_back(tx, id, None)?;
     // Settle before this stop marks children: those marks are not effects of earlier calls.
     let tells = super::calls::settle(tx, id, parent.generation, super::calls::Why::Stopped)?;

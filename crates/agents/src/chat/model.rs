@@ -130,6 +130,10 @@ pub struct InterruptChat {
     pub id: String,
     pub generation: u32,
     pub what: InterruptWhat,
+    // Only stop-and-send supplies IDs. The ordinary stop and older clients omit them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub children: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -441,8 +445,7 @@ pub struct ChatRecord {
     pub idle_stopped: bool,
     /// The user was told that it could not be opened again after that. Cleared with it.
     pub idle_stop_told: bool,
-    /// The tool's own terminal program had this conversation before the task did, and the tool has
-    /// not opened it here yet ([`Open::from_terminal`]).
+    /// The tool has yet to open this terminal conversation here ([`Open::from_terminal`]).
     pub from_terminal: bool,
     /// The tool that is opening waits until another program lets go of the conversation.
     pub waits_tool: bool,
@@ -481,9 +484,7 @@ pub struct UsedTrust {
 }
 
 impl UsedTrust {
-    /// Whether the tool that was opened with `open` finds nothing else. Where the files are left
-    /// out, so is what came since: with one that cannot be, `Without` is no answer. Nor does it
-    /// matter there that they are gone.
+    /// Without ignores later files only if the tool can still omit folder settings.
     pub(super) fn is_of(&self, open: &Open) -> bool {
         if open.trust == FolderSettings::Without {
             return self.settings != FolderSettings::Use;

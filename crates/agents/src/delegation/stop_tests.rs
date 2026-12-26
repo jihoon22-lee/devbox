@@ -316,3 +316,81 @@ async fn a_turnless_finish_stops_before_selecting_the_next_reservation() {
         assert_eq!(step(&f, vec![completed("new")]).await, "nothing");
     }
 }
+
+// The optional field must work through the same wire shape as an older client.
+#[tokio::test]
+async fn reviewed_children_are_checked_before_any_stop() {
+    let f = family().await;
+    f.apply("p", vec![started("parent")]).await;
+    let interrupt = |children: Vec<&str>| {
+        let p: InterruptChat = serde_json::from_value(json!({
+            "id": "p",
+            "generation": 1,
+            "what": {"type": "turn", "turn": "parent"},
+            "children": children
+        }))
+        .expect("checked stop");
+        f.write("p", move |tx, chat, _| {
+            super::requests_tests::said_as(requests::interrupt(tx, chat, &p, true))
+        })
+    };
+    let before = f.dump("p").await;
+    let error = interrupt(vec![]).await.expect_err("b not confirmed");
+    let crate::AgentsError::ChildrenChanged { running } = error else {
+        panic!("expected the current children");
+    };
+    assert_eq!(running.len(), 1);
+    assert_eq!(running[0].id, "b");
+    assert_eq!(f.dump("p").await, before);
+    assert!(marks(&f).await.is_empty());
+    interrupt(vec!["a", "b"]).await.expect("a finished");
+    assert_eq!(marks(&f).await, vec!["b"]);
+    let old = json!({"id":"p","generation":1,"what":{"type":"turn","turn":"parent"}});
+    let legacy: InterruptChat = serde_json::from_value(old.clone()).expect("old stop");
+    assert_eq!(serde_json::to_value(legacy).expect("old stop"), old);
+}
+
+#[tokio::test]
+async fn reviewed_direct_stop_is_announced_and_uses_the_stop_time() {
+    use futures::FutureExt;
+    let f = family().await;
+    f.apply("a", vec![started("t")]).await;
+    f.write("a", |_, _, task| {
+        task.created_ms = 1;
+        Ok(())
+    })
+    .await;
+    let mut events = f.svc.hub.subscribe("agents.changed");
+    stop(&f, "a", InterruptWhat::Everything {})
+        .await
+        .expect("direct");
+    let row = f
+        .svc
+        .children(crate::GetAgent { id: "p".into() })
+        .await
+        .expect("direct stop time")
+        .children
+        .remove(0);
+    assert_eq!(Some(row.since_ms), f.row("a").await.record.stopping);
+    assert!(matches!(
+        events.recv().now_or_never(),
+        Some(Some(devbox_core::HubMessage::Event { .. }))
+    ));
+    mark(&f, "b").await;
+    let other = f
+        .svc
+        .children(crate::GetAgent { id: "p".into() })
+        .await
+        .expect("parent stop time")
+        .children
+        .remove(1);
+    assert_eq!(other.since_ms, 5);
+}
+
+#[tokio::test]
+async fn reviewed_stop_leaves_an_idle_childs_queue_alone() {
+    let f = family().await;
+    let before = f.dump("a").await;
+    assert!(stop(&f, "a", InterruptWhat::Everything {}).await.is_err());
+    assert_eq!(before, f.dump("a").await);
+}

@@ -5,6 +5,7 @@ use super::{
     result::{self, ChildState, state_of},
     seats,
     settings::DelegateLink,
+    stop,
     store::delegation,
 };
 use crate::{
@@ -18,6 +19,17 @@ use devbox_protocol::Internal;
 use rusqlite::{Transaction, params};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RunningSeat {
+    pub id: String,
+    pub title: String,
+    pub closed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub generation: Option<u32>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -112,9 +124,16 @@ fn entry(tx: &Transaction<'_>, parent: &str, n: u32) -> rusqlite::Result<Option<
         row.folder = Some(task.workdir);
         row.branch = task.branch;
         row.title = Some(task.title);
-        row.since_ms = task.created_ms;
+        row.since_ms = if state == ChildState::Stopping {
+            stop::marked_at(tx, &id)?.unwrap_or(row.since_ms)
+        } else {
+            task.created_ms
+        };
         if let ReadChat::Found(chat) = chats::read(tx, &id)? {
             row.generation = Some(chat.generation);
+            if let Some(at) = chat.record.stopping {
+                row.since_ms = at;
+            }
             row.request = chats::open_requests(tx, &id)?.first().map(|r| r.position);
             row.answer = result::last(tx, parent, n, &chat)?
                 .text()

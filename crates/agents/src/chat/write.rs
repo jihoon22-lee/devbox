@@ -132,7 +132,8 @@ fn write<T>(
         reported |= news::failure(tx, &task, failed, now_ms())?;
     }
     let parent = task.delegated_by.clone().filter(|_| reported);
-    let announce = std::mem::take(&mut chat.record.announce);
+    let announce = std::mem::take(&mut chat.record.announce)
+        || (task.delegated_by.is_some() && chat.record.stopping != before.record.stopping);
     let tells = std::mem::take(&mut chat.record.tells);
     // The head only grows, and grows with every change of the record.
     let head = chat.record.head.max(before.record.head);

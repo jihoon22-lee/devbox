@@ -5,7 +5,7 @@ use super::{
     store::{Seen, StoredPair, delegation},
 };
 use crate::{
-    AgentMode, AgentTask, ChatProcess, TaskRef,
+    AgentMode, AgentTask, ChatProcess, RunningSeat, TaskRef,
     chat::store::{self as chats, ChatRow, ReadChat},
     reserve::named_family,
     state::AgentState,
@@ -345,7 +345,7 @@ pub(crate) fn running(
     tx: &Transaction<'_>,
     line: &str,
     but: Option<&str>,
-) -> rusqlite::Result<Vec<TaskRef>> {
+) -> rusqlite::Result<Vec<RunningSeat>> {
     let mut stmt = tx.prepare(
         "SELECT state,task FROM agents_children WHERE line=?1
          AND state<>'returned' ORDER BY parent,number",
@@ -357,7 +357,8 @@ pub(crate) fn running(
     for row in rows {
         let (state, task) = row?;
         if state == "held" {
-            found.push(TaskRef {
+            found.push(RunningSeat {
+                generation: None,
                 id: String::new(),
                 title: String::new(),
                 closed: false,
@@ -366,12 +367,15 @@ pub(crate) fn running(
             && Some(id.as_str()) != but
             && busy(tx, &id)?
         {
-            let title = match store::get(tx, &id) {
-                Ok(Some(task)) => task.title,
-                Ok(None) | Err(rusqlite::Error::FromSqlConversionFailure(..)) => String::new(),
+            let (title, generation) = match store::get(tx, &id) {
+                Ok(Some(task)) => (task.title, task.chat.map(|chat| chat.generation)),
+                Ok(None) | Err(rusqlite::Error::FromSqlConversionFailure(..)) => {
+                    (String::new(), None)
+                }
                 Err(e) => return Err(e),
             };
-            found.push(TaskRef {
+            found.push(RunningSeat {
+                generation,
                 id,
                 title,
                 closed: false,
