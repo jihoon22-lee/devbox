@@ -269,10 +269,11 @@ async fn problems_metadata_keeps_live_history_and_manual_starting_has_no_previou
         .expect("fixture result")
         .id;
     let p = project.clone();
+    let paths = daemon.paths.clone();
     services.db.write(move|tx| {
         for i in 0..300 {
             let id=format!("history-{i}");
-            let row=serde_json::json!({"run":{"id":id,"projectId":p,"defId":"fixture","kind":"task","state":if i==0 {"running"} else {"stopped"},"exit":null,"startedMs":i,"endedMs":null,"restarts":0,"unit":"devbox-test-problems.service","ready":false,"pid":null,"port":null,"attemptId":"old"},"restart":"no","start_limit":null,"worktree":null,"start_limit_notified":false}).to_string();
+            let row=serde_json::json!({"run":{"id":id,"projectId":p,"defId":"fixture","kind":"task","state":if i==0 {"running"} else {"stopped"},"exit":null,"startedMs":i,"endedMs":null,"restarts":0,"unit":devbox_runtime::launch::unit_name(&id,&paths),"ready":false,"pid":null,"port":null,"attemptId":"old"},"restart":"no","start_limit":null,"worktree":null,"start_limit_notified":false}).to_string();
             tx.execute("INSERT INTO runtime_runs(id,owner,project_id,started_ms,body) VALUES(?1,'project:'||?2,?2,?3,?4)",(&id,&p,i,&row))?;
         } Ok(())
     }).await.expect("fixture result");

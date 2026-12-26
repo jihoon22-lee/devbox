@@ -274,14 +274,15 @@ async fn project_notice_ids_do_not_change() {
 /// A personal row must not fail a query that every project shares.
 #[tokio::test]
 async fn one_personal_row_does_not_fail_what_projects_read() {
-    let f = Fixture::new().await;
+    let f = crate::personal_run_tests::fixture().await;
+    let paths = f.runs.execution().expect("config").paths.clone();
     let project = f.project.clone();
     f.db.write(move |tx| {
         for (id, owner, project) in [
             ("mine", "personal".to_owned(), None),
             ("theirs", format!("project:{project}"), Some(&project)),
         ] {
-            let body = json!({"run": {"id":id,"projectId":project,"state": "running", "defId": "task", "unit": id}});
+            let body = json!({"run": {"id":id,"projectId":project,"state": "running", "defId": "task", "unit": launch::unit_name(id,&paths)}});
             tx.execute(
                 "INSERT INTO runtime_runs(id,owner,project_id,started_ms,body) VALUES(?1,?2,?3,1,?4)",
                 rusqlite::params![id, owner, project, body.to_string()],
@@ -364,4 +365,18 @@ async fn review_migrated_run_controls_never_follow_a_conflicting_body() {
     assert!(visible.iter().all(|run| run.project_id.is_some()
         && run.id != "another"
         && run.id != "run-scheduled-running-1900006260000"));
+}
+
+#[tokio::test]
+async fn look_newer_project_cannot_borrow_another_runs_live_unit() {
+    let f = crate::personal_run_tests::fixture().await;
+    stored_runs(&f).await;
+    let unit = launch::unit_name("mine-1", &f.runs.execution().expect("config").paths);
+    f.db.write(move |tx|tx.execute(
+        "UPDATE runtime_runs SET body=json_set(body,'$.run.unit',?1,'$.run.state','running') WHERE id IN ('mine-1','other')",[unit]
+    )).await.expect("two live records");
+    let live = f.runs.live_unit_runs().await.expect("live units");
+    assert_eq!(live.len(), 1);
+    assert_eq!(live[0].run_id, "mine-1");
+    assert_eq!(live[0].project_id.as_ref(), Some(&f.project));
 }

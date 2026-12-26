@@ -1,11 +1,11 @@
 use crate::{
     run_store::{self, StoredRun},
-    service_tests::Fixture,
     *,
 };
 #[tokio::test]
 async fn live_unit_lookup_keeps_runs_older_than_the_history_page() {
-    let f = Fixture::new().await;
+    let f = crate::personal_run_tests::fixture().await;
+    let paths = f.runs.execution().expect("config").paths.clone();
     let project = f.project.clone();
     f.db.write(move |tx| {
         for i in 0..300 {
@@ -29,7 +29,7 @@ async fn live_unit_lookup_keeps_runs_older_than_the_history_page() {
                         started_ms: i,
                         ended_ms: None,
                         restarts: 0,
-                        unit: format!("devbox-run-{i}.service"),
+                        unit: launch::unit_name(&format!("run-{i}"), &paths),
                         ready: true,
                         pid: None,
                         port: None,
