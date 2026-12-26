@@ -2,6 +2,7 @@
 
 use super::{Applying, TurnOver, chats, item};
 use crate::chat::{conversation::features_of, model::*, queue, settings};
+use crate::delegation::calls;
 use crate::{model::Tokens, state::AgentState};
 use devbox_harness::{
     adapter::{ChatCommand, Conversation, Event, ItemUpdate, TurnBy, TurnEnd},
@@ -215,25 +216,21 @@ impl Applying<'_, '_> {
         }
         // A stop while sending belongs to the first turn that opens.
         if self.chat.record.turn.is_some() {
-            crate::delegation::calls::end_turn(
-                self.tx,
-                self.chat,
-                crate::delegation::calls::Why::NoTurn,
-            )?;
+            calls::end_turn(self.tx, self.chat, calls::Why::NoTurn)?;
             self.stop_over()?;
         }
         if by == TurnBy::User {
-            crate::delegation::calls::opened_turn(self.tx, self.chat, &id)?;
+            calls::opened_turn(self.tx, self.chat, &id)?;
             self.chat.record.lost_turn = false;
         } else if self.chat.record.awaiting_turn.is_some() {
-            crate::delegation::calls::end_turn(
-                self.tx,
-                self.chat,
-                crate::delegation::calls::Why::NoTurn,
-            )?;
+            calls::end_turn(self.tx, self.chat, calls::Why::NoTurn)?;
         }
         self.chat.record.child_answer = None;
         if !quiet {
+            // An unsolicited tool turn cannot supersede a parked instruction.
+            if by == TurnBy::User {
+                self.chat.record.child_instruction = None;
+            }
             self.chat.record.last_child_turn = None;
             self.chat.record.child_not_sent = None;
         }
@@ -283,11 +280,7 @@ impl Applying<'_, '_> {
         let Some(open) = self.chat.record.turn.take_if(|open| open.id == id) else {
             return Ok(());
         };
-        crate::delegation::calls::end_turn(
-            self.tx,
-            self.chat,
-            crate::delegation::calls::Why::NoTurn,
-        )?;
+        calls::end_turn(self.tx, self.chat, calls::Why::NoTurn)?;
         if !open.quiet && self.task.delegated_by.is_some() {
             crate::delegation::news::ended(self.tx, self.task, self.chat, &id, &end, at_ms)?;
         }
@@ -411,11 +404,7 @@ impl Applying<'_, '_> {
                 .is_some()
             && self.chat.record.turn.is_none()
         {
-            crate::delegation::calls::end_turn(
-                self.tx,
-                self.chat,
-                crate::delegation::calls::Why::NoTurn,
-            )?;
+            calls::end_turn(self.tx, self.chat, calls::Why::NoTurn)?;
         }
         let Some((before, stored)) = item::move_instruction(
             self.tx,

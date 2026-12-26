@@ -227,6 +227,10 @@ fn current(
     chat: &chats::ChatRow,
     failed: bool,
 ) -> rusqlite::Result<Option<Outcome>> {
+    // Even a lost tool's last item belongs only to its own news while the send waits.
+    if chat.record.child_instruction.is_some() {
+        return Ok(None);
+    }
     if failed {
         let generation = chat.record.child_loss_generation.unwrap_or(chat.generation);
         return Outcome::find(

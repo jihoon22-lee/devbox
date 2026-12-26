@@ -110,6 +110,77 @@ async fn a_parked_follow_up_neither_returns_nor_takes_the_previous_answer() {
 }
 
 #[tokio::test]
+async fn a_tool_turn_leaves_the_parked_instruction_and_its_own_news_separate() {
+    let f = child("default").await;
+    f.write("a", |_, chat, _| {
+        chat.record.process = ChatProcess::Off;
+        Ok(())
+    })
+    .await;
+    let opened = f.svc.gate.stop(Fault::ReopenStored);
+    assert_eq!(send(&f, "1").await, "Sent.");
+    opened.reached().await;
+    restart_and_open(&f, "a", 2).await;
+    f.svc
+        .chat_write("a", 2, |tx, chat, task| {
+            apply::apply(
+                tx,
+                chat,
+                task,
+                vec![
+                    event(Event::TurnStarted {
+                        turn: "extension".into(),
+                        by: devbox_harness::adapter::TurnBy::Tool,
+                        quiet: false,
+                    }),
+                    said("extra", "extension", false, "extension answer"),
+                    completed("extension"),
+                ],
+            )
+        })
+        .await
+        .expect("tool turn");
+    let reply = status(&f, "2").await;
+    delivered(&f, "2").await;
+    assert!(
+        reply.contains("waiting_for_user") && !reply.contains("extension answer"),
+        "{reply}"
+    );
+    assert_eq!(
+        f.row("a").await.record.child_instruction.as_deref(),
+        Some("delegate-1-1-p")
+    );
+    let news = f
+        .svc
+        .db
+        .read(|tx| {
+            tx.query_row(
+                "SELECT id FROM agents_news WHERE task='a' AND turn='extension' AND taken=0",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+        })
+        .await
+        .expect("no receipt for the tool turn");
+    let result = |news| {
+        f.svc.child_result(GetChild {
+            id: "p".into(),
+            number: 1,
+            news,
+        })
+    };
+    assert!(result(None).await.expect("current").text.is_none());
+    assert_eq!(
+        result(Some(news))
+            .await
+            .expect("separate news")
+            .text
+            .as_deref(),
+        Some("extension answer")
+    );
+}
+
+#[tokio::test]
 async fn withholding_a_parked_row_keeps_a_newer_turn_result() {
     let f = child("default").await;
     f.write("a", |_, chat, _| {
