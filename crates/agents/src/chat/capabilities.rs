@@ -201,12 +201,7 @@ impl AgentsService {
                 });
             }
         }
-        // A tool installed or updated a moment ago is looked up again.
-        if let (true, Some(program)) = (p.fresh, program_of(&profile.command)) {
-            let path = std::env::var_os("PATH").unwrap_or_default();
-            self.lookups.refresh(program, &path, &self.shell).await;
-        }
-        let found = match self.resolve_tool(&profile).await {
+        let found = match self.resolve_tool_with(&profile, p.fresh).await {
             Ok(found) => found,
             Err(Fail::Domain(AgentsError::ToolMissing { command })) => {
                 return Ok(ChatSupport::Missing { command });

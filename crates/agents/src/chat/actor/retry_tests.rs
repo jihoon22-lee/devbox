@@ -160,7 +160,11 @@ async fn a_launch_is_not_answered_before_the_arrival() {
     let _ = actor.arrive(None).await;
     let (reply, answered) = oneshot::channel();
     actor
-        .handle(ActorMessage::Launch { reply, once: None })
+        .handle(ActorMessage::Launch {
+            reply,
+            once: None,
+            tool: None,
+        })
         .await;
     assert!(answered.await.expect("answer").is_err());
 }

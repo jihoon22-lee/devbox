@@ -9,7 +9,7 @@ use super::{
     write::ChatWrite,
 };
 use crate::{
-    command_path::{ResolvedCommand, end_reaches, program_of, tool_path},
+    command_path::{ResolvedCommand, end_reaches, tool_path},
     model::AgentTask,
     profile::ToolProfile,
     reserve::program_name,
@@ -118,12 +118,10 @@ pub(super) fn tool_line(
         tool.push_str(&crate::plan::sh_quote(argument));
     }
     // A command whose program cannot be told keeps the inherited `PATH`.
-    let path = found
-        .filter(|_| program_of(&profile.command).is_some())
-        .and_then(|found| {
-            let service = std::env::var_os("PATH").unwrap_or_default();
-            tool_path(&found.program, &service).into_string().ok()
-        });
+    let path = found.and_then(|found| {
+        let service = std::env::var_os("PATH").unwrap_or_default();
+        tool_path(&found.program, &service).into_string().ok()
+    });
     ToolLine { tool, path }
 }
 
@@ -312,6 +310,7 @@ impl AgentsService {
         chat: &ChatRow,
         task: &AgentTask,
         once: Option<super::wire::TrustAnswer>,
+        admitted: Option<ResolvedCommand>,
     ) -> std::result::Result<HostTarget, LaunchError> {
         let target = HostTarget {
             socket: self.paths.agent_socket(&task.id, chat.generation),
@@ -324,7 +323,9 @@ impl AgentsService {
             return Err(LaunchError::SocketTooLong);
         }
         let until = Instant::now() + self.opening_limit();
-        let start = self.opening(until, chat, task, &target, once).await?;
+        let start = self
+            .opening(until, chat, task, &target, once, admitted)
+            .await?;
         let path = self.paths.host_start_file(&task.id, chat.generation);
         if let Err(error) = start::write(&path, &start) {
             tracing::error!(agent = %task.id, kind = ?error.kind(), "cannot write a start file");
@@ -364,6 +365,7 @@ impl AgentsService {
         task: &AgentTask,
         target: &HostTarget,
         once: Option<super::wire::TrustAnswer>,
+        admitted: Option<ResolvedCommand>,
     ) -> std::result::Result<StartFile, LaunchError> {
         let (id, generation) = (task.id.as_str(), chat.generation);
         let (profile, family) = self
@@ -404,7 +406,10 @@ impl AgentsService {
         }
         let kept = open.clone();
         // Looked up once: a login shell that gives no answer is not asked twice.
-        let found = self.resolve_tool(&profile).await;
+        let found = match admitted {
+            Some(tool) => Ok(Some(tool)),
+            None => self.resolve_tool(&profile).await,
+        };
         let seen = found.as_ref().ok().cloned().flatten();
         let (features, version) = self.starting_tool(id, &profile, seen, family).await;
         let stored = self

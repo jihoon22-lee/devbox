@@ -67,6 +67,7 @@ const END: Duration = Duration::from_secs(10);
 
 pub(crate) enum ActorMessage {
     Launch {
+        tool: Option<crate::command_path::ResolvedCommand>,
         once: Option<super::wire::TrustAnswer>,
         reply: oneshot::Sender<Result<()>>,
     },
@@ -204,6 +205,7 @@ pub(super) struct Actor {
     turn: Option<Turn>,
     /// An ask of this actor stored an instruction that a tool which is off has to get.
     open_wanted: bool,
+    admitted: Option<crate::command_path::ResolvedCommand>,
     /// An answer for the last look of this opening only. Never read back from storage.
     once: Option<super::wire::TrustAnswer>,
     /// The last write found a setting that needs the tool opened again, and whether that write
@@ -228,6 +230,7 @@ impl Actor {
             watch: None,
             turn: None,
             open_wanted: false,
+            admitted: None,
             once: None,
             reopen_wanted: None,
             unstopped: false,
@@ -359,7 +362,8 @@ impl Actor {
             return;
         };
         match message {
-            ActorMessage::Launch { reply, once } => {
+            ActorMessage::Launch { reply, once, tool } => {
+                self.admitted = tool;
                 self.once = once;
                 self.start(reply).await;
             }

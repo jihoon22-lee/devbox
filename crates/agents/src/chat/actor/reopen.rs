@@ -97,7 +97,13 @@ impl Actor {
             let until = Instant::now() + self.svc.turn_limit();
             return self.watch_turn(chat.record.tool, until);
         }
-        match self.svc.launch(&chat, &task, self.once.take()).await {
+        // A delayed first turn still uses the program checked before folder consent.
+        let admitted = self.admitted.take().filter(|_| chat.generation == 1);
+        match self
+            .svc
+            .launch(&chat, &task, self.once.take(), admitted)
+            .await
+        {
             // A stopping daemon leaves the host for the next one.
             Ok(_) if self.svc.stop.is_cancelled() => {}
             Ok(target) => self.connect(target).await,

@@ -360,3 +360,38 @@ async fn an_ambiguous_config_is_terminal_only_before_the_probe() {
     );
     assert!(acp.starts().is_empty());
 }
+
+#[tokio::test]
+async fn acp_lookup_is_shared_by_admission_and_opening() {
+    for tool in BOTH {
+        let acp = AcpChat::launched(tool, json!({}));
+        let user = acp.chat.daemon.home.path();
+        let profile = user.join(".profile");
+        let body = std::fs::read_to_string(&profile).expect("fixture profile");
+        let silent =
+            "if [ \"$0\" = devbox-probe ]; then echo \"$1\" >> \"$HOME/asked\"; exit 0; fi\n";
+        std::fs::write(&profile, format!("{silent}{body}")).expect("silent shell");
+        let client = acp.chat.daemon.client().await;
+        let id = start(&client, acp.request("hi")).await;
+        state(&client, &id, "idle").await;
+        let asked = std::fs::read_to_string(user.join("asked")).expect("shell attempts");
+        assert_eq!(asked, format!("{}\n", tool.program));
+    }
+}
+
+#[tokio::test]
+async fn acp_lookup_is_shared_by_profiles_with_literal_settings() {
+    for (tool, command) in [
+        (OPENCODE, "OPENCODE_CONFIG=local.json opencode"),
+        (ANTIGRAVITY, "env LANG=C agy"),
+    ] {
+        let mut acp = AcpChat::new(tool);
+        acp.profile(command);
+        std::fs::remove_file(acp.program()).expect("remove scripted tool");
+        acp.chat.daemon.launch();
+        let client = acp.chat.daemon.client().await;
+        let missing = json!({"state":"missing", "command":tool.program});
+        assert_eq!(ask(&client, "other").await, missing);
+        assert!(acp.starts().is_empty());
+    }
+}

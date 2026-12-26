@@ -29,6 +29,8 @@ export class EnvWire extends ProjectWire {
   profiles = [
     { id: "claude", label: "Claude Code", command: "claude", hooks: "claude" },
     { id: "codex", label: "Codex", command: "codex", hooks: "codex" },
+    { id: "other-oc", label: "Other", command: "wrapper", hooks: "opencode" },
+    { id: "opencode", label: "opencode", command: "opencode", hooks: "opencode" },
     { id: "antigravity", label: "Antigravity", command: "agy", hooks: "antigravity" },
   ];
   override send(frame: Uint8Array) {

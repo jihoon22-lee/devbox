@@ -57,12 +57,12 @@ impl LookupCache {
             return Ok(None);
         }
         if program.contains('/') {
-            let usable = check_file(PathBuf::from(program)).await?;
+            let key = (program.to_owned(), service_path.to_owned());
+            let usable = check_file(PathBuf::from(program))
+                .await
+                .inspect_err(|_| self.forget_miss(&key))?;
             let resolved = preferred(None, || usable);
-            self.remember(
-                (program.to_owned(), service_path.to_owned()),
-                resolved.clone(),
-            );
+            self.remember(key, resolved.clone());
             return Ok(resolved);
         }
         let places = self.look_all(&[program], service_path, probe).await;
@@ -128,9 +128,14 @@ impl LookupCache {
                         Some(cmd) if cmd.source == CommandSource::InteractiveShell => {
                             places.shell = ShellAnswer::Answered(Some(cmd.program));
                         }
-                        other => {
+                        Some(cmd) => {
                             places.shell = ShellAnswer::Answered(None);
-                            places.service = Ok(other.map(|cmd| cmd.program));
+                            places.service = Ok(Some(cmd.program));
+                        }
+                        None => {
+                            // A cached miss cannot answer for a silent shell or unreadable PATH.
+                            self.forget_miss(&key);
+                            places.service = places.service.map(|_| None);
                         }
                     }
                 }

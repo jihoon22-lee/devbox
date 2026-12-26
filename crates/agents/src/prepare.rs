@@ -103,22 +103,33 @@ impl AgentsService {
         &self,
         profile: &ToolProfile,
     ) -> Result<Option<ResolvedCommand>> {
-        let Some(program) = crate::command_path::program_of(&profile.command) else {
+        self.resolve_tool_with(profile, false).await
+    }
+
+    /// The same decision for a start and for an explicit, fresh capabilities check.
+    pub(crate) async fn resolve_tool_with(
+        &self,
+        profile: &ToolProfile,
+        fresh: bool,
+    ) -> Result<Option<ResolvedCommand>> {
+        let Some(program) = profile.lookup_program() else {
             return Ok(None);
         };
         // systemd gives the daemon the settings env file's PATH, which new panes start with.
         let service_path = std::env::var_os("PATH").unwrap_or_default();
-        self.lookups
-            .for_start(program, &service_path, &self.shell)
-            .await
+        let found = if fresh {
+            self.lookups
+                .lookup(&program, &service_path, &self.shell)
+                .await
+        } else {
+            self.lookups
+                .for_start(&program, &service_path, &self.shell)
+                .await
+        };
+        found
             .map_err(|_| AgentsError::ToolUnavailable)?
             .map(Some)
-            .ok_or_else(|| {
-                AgentsError::ToolMissing {
-                    command: program.to_owned(),
-                }
-                .into()
-            })
+            .ok_or_else(|| AgentsError::ToolMissing { command: program }.into())
     }
     /// What a session loads devbox's connection from: the Claude settings or the pi extension, or
     /// the folder whose `index.ts` is the opencode plugin (opencode 2 loads no plugin file),
@@ -253,7 +264,11 @@ impl AgentsService {
         if task.mode == AgentMode::Chat {
             // The actor takes over: it starts the host, which runs the preparation commands.
             self.chats
-                .ask(&task.id, |reply| ActorMessage::Launch { reply, once })
+                .ask(&task.id, |reply| ActorMessage::Launch {
+                    reply,
+                    once,
+                    tool: tool.cloned(),
+                })
                 .await?;
             return Ok(());
         }
