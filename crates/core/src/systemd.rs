@@ -19,8 +19,27 @@ pub struct UnitState {
 }
 impl Systemd {
     pub async fn run_transient(&self, args: &[String]) -> Result<(), CoreError> {
-        let args: Vec<_> = args.iter().map(String::as_str).collect();
-        command("systemd-run", &args).await.map(|_| ())
+        // Only spawn failure proves that the request never reached the manager.
+        // Do not forward helper output, which could include the command or its environment.
+        let program = "systemd-run";
+        let mut child = invocation(program)
+            .args(args)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|_| CoreError::CommandUnavailable {
+                program: program.into(),
+            })?;
+        match tokio::time::timeout(COMMAND_LIMIT, child.wait()).await {
+            Ok(Ok(status)) if status.success() => Ok(()),
+            Ok(_) => Err(CoreError::CommandFailed {
+                program: program.into(),
+            }),
+            Err(_) => Err(CoreError::CommandTimedOut {
+                program: program.into(),
+            }),
+        }
     }
     pub async fn stop(&self, unit: &str) -> Result<(), CoreError> {
         command("systemctl", &["--user", "stop", "--", unit])

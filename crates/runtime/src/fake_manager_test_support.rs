@@ -7,6 +7,7 @@ pub(crate) const FAKE_MANAGER: &str = "DEVBOX_TEST_FAKE_MANAGER";
 const SYSTEMD_RUN: &str = r#"#!/bin/sh
 echo submitted >> "$DEVBOX_TEST_FAKE_MANAGER/submissions"
 case "$*" in *"exit 1") ;; *) : > "$DEVBOX_TEST_FAKE_MANAGER/$3" ;; esac
+if [ -e "$DEVBOX_TEST_FAKE_MANAGER/signal" ]; then kill -TERM "$$"; fi
 if [ -e "$DEVBOX_TEST_FAKE_MANAGER/timeout" ]; then exec sleep 30; fi
 "#;
 const SYSTEMCTL: &str = r#"#!/bin/sh

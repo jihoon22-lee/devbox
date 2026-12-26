@@ -178,3 +178,10 @@ async fn review_refusal_after_a_successful_step_has_no_run_link() {
     scheduler.drain().await;
     assert_eq!(last(&f).await, (ScheduleOutcome::Failed, None));
 }
+
+#[tokio::test]
+async fn look_helper_killed_after_acceptance() {
+    if in_a_fake_manager(module_path!(), "look_helper_killed_after_acceptance") {
+        lost_response("signal").await;
+    }
+}

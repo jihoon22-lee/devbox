@@ -321,13 +321,14 @@ impl RuntimeService {
             }
             let ambiguous = match Systemd.run_transient(&args).await {
                 Ok(()) => false,
-                Err(devbox_core::CoreError::CommandTimedOut { .. }) => true,
-                Err(_) => {
+                Err(devbox_core::CoreError::CommandUnavailable { .. }) => {
                     value.run.state = RunState::Failed;
                     value.run.ended_ms = Some(now_ms());
                     self.save_run(&value).await?;
                     return Err(Fail::Internal("start transient execution failed".into()));
                 }
+                // Once the helper was spawned, only observation can settle a lost reply.
+                Err(_) => true,
             };
             if let Some(permit) = &copy_permit {
                 permit.launched().await?;
