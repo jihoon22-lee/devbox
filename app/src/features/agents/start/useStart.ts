@@ -10,12 +10,13 @@ import { useProjectTrust } from "../../projects/useProjectTrust";
 import { agentTaskKeys } from "../AgentData";
 import { wasDeleted } from "../chat/parts/parts";
 import { useAskFirst } from "../chat/useAskFirst";
+import { choiceFor } from "../delegation/pairs";
 import { latestDraft, putLast } from "../detail/drafts";
 import { terminalTakesPrompt, useReceiver } from "../handover/ConfirmReceiver";
 import { rememberProfile } from "../lastProfile";
 import { AloneDialog } from "../past/AloneDialog";
 import { useEarlier } from "../past/CarryOn";
-import { gone, placeOf, rememberStart } from "./choices";
+import { delegationOf, gone, placeOf, rememberStart } from "./choices";
 import { useHeldStart, useStartMode } from "./ModeField";
 import type { StartDraft } from "./startDraft";
 import { inProject, startTarget } from "./startPlace";
@@ -91,6 +92,7 @@ export function useStart(
   const [submitting, setSubmitting] = useState(false);
   // A lost reply can still be looked up after a project was removed.
   const again = removed && !!draft.sent;
+  const delegation = delegationOf(draft, profile?.id ?? "", way.choice, way.support);
   const placed = draft.past
     ? !!source.data && !source.error && source.data.profile === profile?.id
     : rules
@@ -108,6 +110,7 @@ export function useStart(
         !receiver.checking)) &&
     !changedTool &&
     (!draft.past || !!earlier.chat) &&
+    (!delegation.wrong || (!!draft.sent && draft.profile === profile?.id)) &&
     session.state === "ready" &&
     placed &&
     !!profile &&
@@ -142,6 +145,9 @@ export function useStart(
         ...(sent.handover && { handover: true }),
         ...(warning && { confirmFolderSettings: true }),
         ...(settings && { settings }),
+        ...(delegation.pairs && {
+          delegation: delegation.pairs.map((pair) => ({ ...choiceFor(pair), confirm: true })),
+        }),
       };
       if (sent.sent) {
         let existing;
@@ -274,6 +280,7 @@ export function useStart(
     project,
     profile,
     way,
+    delegation,
     ready: ready && !submitting,
     /** The request is on its way: nothing in the form changes, and it stays open. */
     sending: submitting || waiting.held || !!confirm,

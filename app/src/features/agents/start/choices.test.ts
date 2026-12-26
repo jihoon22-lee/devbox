@@ -221,6 +221,12 @@ describe("a stored draft", () => {
     expect(old?.mode).toBeUndefined();
   });
 
+  test("malformed delegation cannot enable a new conversation or discard the prompt", async () => {
+    const stored = await read({ ...draft({ prompt: "p" }), delegation: { tool: "codex", pairs: [{ settings: {} }] } });
+    expect(stored?.prompt).toBe("p");
+    expect(stored?.delegation).toBeUndefined();
+  });
+
   test("keeps a filled way for the first tool", async () => {
     const filled = draft({ mode: "chat", modeFilled: true });
     expect(await read(filled)).toEqual(filled);

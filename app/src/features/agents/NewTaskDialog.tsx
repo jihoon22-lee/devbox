@@ -9,6 +9,9 @@ import { usePreferences } from "../settings/preferences";
 import s from "./Agents.module.css";
 import { useBranchName } from "./BranchName";
 import { shown } from "./chat/unseen";
+import { DelegationDialog } from "./delegation/DelegationDialog";
+import { delegationState } from "./delegation/delegationText";
+import { supportsDelegation } from "./delegation/pairs";
 import { useComposeKeys } from "./detail/useComposeKeys";
 import { BlockedReceivers, ConfirmReceiver } from "./handover/ConfirmReceiver";
 import { HANDOVER_TITLE } from "./handover/HandoverDialog";
@@ -109,8 +112,14 @@ function NewTaskForm(props: Props & { opening: Opening; replacing: boolean }) {
     update({ ...choose(draft, tool, patch), profile: tool });
   };
   const { mode, choice, support } = way;
+  const [editing, setEditing] = useState<string>();
+  const { pairs, wrong } = start.delegation;
   // While the tool is asked, last values are already there to be read.
   const told = mode === "chat" || (!mode && !!(choice.model ?? choice.effort ?? choice.permission));
+  const line = [told && settingsLine(choice, support), pairs && "작업 위임 켜짐 · 대상 " + pairs.length + "개"]
+    .filter(Boolean)
+    .join(" · ");
+
   const queryError = profiles.error ?? (rules ? (projects.error ?? prompts.error) : null);
   const error = refusal ?? queryError;
   const message = error && messageFor(error.code, error.detail);
@@ -304,22 +313,36 @@ function NewTaskForm(props: Props & { opening: Opening; replacing: boolean }) {
             titleProblem={badTitle}
             branch={branch}
             refusal={refusal ?? null}
-            line={told ? settingsLine(choice, support) : undefined}
+            line={line}
             settings={
               mode === "chat" &&
               profile && (
-                <StartSettings
-                  tool={profile.hooks === "none" ? `registered:${profile.id}` : profile.hooks}
-                  support={support}
-                  choice={choice}
-                  disabled={sending}
-                  // A value goes with its way: without it, it is lost when the tool cannot be asked.
-                  onChoose={(patch) => pick({ mode: "chat", ...patch })}
-                />
+                <>
+                  <StartSettings
+                    tool={profile.hooks === "none" ? `registered:${profile.id}` : profile.hooks}
+                    support={support}
+                    choice={choice}
+                    disabled={sending}
+                    // A value goes with its way: without it, it is lost when the tool cannot be asked.
+                    onChoose={(patch) => pick({ mode: "chat", ...patch })}
+                  />
+                  {(supportsDelegation(support) || pairs) && (
+                    <div className={s.choices}>
+                      <span role="status">
+                        {wrong ? "작업 위임: 대상 " + wrong + "개를 다시 선택하세요" : delegationState(!!pairs)}
+                      </span>
+                      {supportsDelegation(support) && (
+                        <Button size="sm" disabled={sending} onClick={() => setEditing(profile.id)}>
+                          설정…
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </>
               )
             }
             sending={sending}
-            missing={!!way.missing}
+            missing={!!way.missing || !!wrong}
           />
           {handover && (
             <ConfirmReceiver
@@ -347,6 +370,20 @@ function NewTaskForm(props: Props & { opening: Opening; replacing: boolean }) {
           )}
         </form>
       </Dialog>
+      {editing && (
+        <DelegationDialog
+          of={{
+            draft: { ...draft, ...choose(draft, editing, { permission: choice.permission }) },
+            tool: editing,
+            onChange: (targets) => {
+              if (!targets && draft.delegation?.tool !== editing) return;
+              start.forget();
+              update({ profile: editing, delegation: targets ? { tool: editing, pairs: targets } : undefined });
+            },
+          }}
+          onClose={() => setEditing(undefined)}
+        />
+      )}
       {start.dialogs}
       {conflict && !writing && (
         <DraftQuestion

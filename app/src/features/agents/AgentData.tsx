@@ -26,6 +26,7 @@ export const AGENT_KEYS = [
   ["agents.usage"],
   ["agents.discard_check"],
   ["agents.past"],
+  ["agents.delegation"],
 ];
 
 /** Query keys scoped to a single agent task mutation, avoiding cross-task cache wipes. */

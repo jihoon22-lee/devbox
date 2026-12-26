@@ -1,6 +1,7 @@
 // The values a start is made with. They are kept for each tool, by its profile: one tool never gets
 // the value of another.
 import type { AgentMode, ChatSupport, ChosenSettings, SettingKey } from "../../../rpc/gen/rpc";
+import { fits, stepsFor, supportsDelegation } from "../delegation/pairs";
 import type { StartDraft } from "./startDraft";
 import { inProject } from "./startPlace";
 
@@ -162,6 +163,14 @@ export function gone(choice: StartChoice, support: ChatSupport | undefined): Set
 export function settingsOf(choice: StartChoice): ChosenSettings | undefined {
   const settings = parseSettings(choice);
   return choice.mode === "chat" && Object.keys(settings).length ? settings : undefined;
+}
+
+/** Only this conversation of this profile may take the targets shown in its draft. */
+export function delegationOf(draft: StartDraft, tool: string, choice: StartChoice, support?: ChatSupport) {
+  const pairs = choice.mode === "chat" && draft.delegation?.tool === tool ? draft.delegation.pairs : undefined;
+  const parent = stepsFor(support, choice.permission)?.parent;
+  const wrong = pairs?.filter((pair) => !supportsDelegation(support) || !fits(pair.step, parent)).length ?? 0;
+  return { pairs, wrong };
 }
 
 /** Keeps for its place what a start was made with, and nothing of another place that was not in view. */

@@ -1,4 +1,9 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
+import { useRpcQuery } from "../../../rpc/query";
+import { Button } from "../../../ui";
+import { DelegationDialog } from "../delegation/DelegationDialog";
+import { delegationState } from "../delegation/delegationText";
+import { supportsDelegation } from "../delegation/pairs";
 import { HANDOVER } from "../limits";
 import { type AgentTask, isChat } from "../model";
 import { ToTerminal } from "../past/ToTerminal";
@@ -41,12 +46,32 @@ export function ChatHeader({
         )}
         <ContextMeter feed={feed} task={task} />
         <FolderLine feed={feed} task={task} popout={popout} />
+        {task.state !== "closed" && !task.delegatedBy && !task.imported && <DelegationButton feed={feed} task={task} />}
       </div>
       {refusal && task.state !== "closed" && (
         <p role="alert" className={s.process}>
           {refusal}
         </p>
       )}
+    </>
+  );
+}
+
+function DelegationButton({ feed, task }: { feed: Feed; task: AgentTask }) {
+  const [open, setOpen] = useState(false);
+  const child = useConversation(feed, (chat) => !!chat.delegatedBy);
+  const known = useConversation(feed, (chat) => chat.delegates);
+  const support = useRpcQuery("agents.capabilities", { profile: task.profile }, { enabled: !child });
+  const available = !child && !support.isError && supportsDelegation(support.data);
+  const state = useRpcQuery("agents.delegation", { id: task.id }, { enabled: available && !!known, staleTime: 0 });
+  const chat = useConversation(feed, (now) => (open ? now : undefined)) ?? feed.conversation();
+  if (!chat || (!open && (!available || (known && !state.data)))) return null;
+  return (
+    <>
+      <Button size="sm" aria-live="polite" onClick={() => setOpen(true)}>
+        {delegationState(!!state.data?.enabled)}
+      </Button>
+      {open && <DelegationDialog of={{ task, chat }} onClose={() => setOpen(false)} />}
     </>
   );
 }
