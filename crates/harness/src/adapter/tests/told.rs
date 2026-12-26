@@ -62,7 +62,7 @@ fn every_tool_tells_each_item_once() {
         other.copied().collect::<Vec<_>>()
     };
     let delegation = [(SupportItem::Delegation, Support::Unknown)];
-    assert_eq!(unknown(Family::Codex), delegation);
+    assert!(unknown(Family::Codex).is_empty());
     assert_eq!(unknown(Family::Claude), delegation);
     assert_eq!(unknown(Family::Synthetic), delegation);
     assert_eq!(tool(Family::Codex).resume_proven(), None);

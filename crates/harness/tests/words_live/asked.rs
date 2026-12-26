@@ -445,3 +445,42 @@ fn a_profile_with_its_own_servers_keeps_them() {
                 == json!({"behavior":"allow", "updatedInput": {}}))
     );
 }
+
+#[test]
+fn never_refuses_an_unapproved_call_in_a_restricted_sandbox() {
+    // codex-basic-2:44. The server starts, but never receives this call.
+    let place = Place::new(Family::Codex);
+    let script = fixtures().join("../tests/words_live/ping.py");
+    place.set_up(json!({"layers":[{
+        "name":{"type":"user","file":place.home.path().join("config.toml")},
+        "config":{"approval_policy":"never","sandbox_mode":"workspace-write"}
+    }]}));
+    let log = place.home.path().join("unapproved.jsonl");
+    let arguments = json!([script, log, "start_child"]);
+    let hook = Hook {
+        sent: Some(Box::new(move |line| {
+            if line["method"] != "thread/start" {
+                return false;
+            }
+            let params = &mut line["params"];
+            assert_eq!(params["approvalPolicy"], "never");
+            assert_eq!(params["sandbox"], "workspace-write");
+            params["config"]["mcp_servers"][NAME] =
+                json!({"command": "python3", "args": arguments});
+            true
+        })),
+        ..Hook::default()
+    };
+    let mut live = Live::hooked(&place, "f-1", None, hook);
+    live.opened();
+    assert_eq!(answers(&mut live, "tools"), ["결과: start_child"]);
+    assert_eq!(
+        answers(
+            &mut live,
+            r#"call: start_child {"target":"t1","instruction":"inspect"}"#
+        ),
+        ["결과: MCP tool call requires approval, but approval policy is never"]
+    );
+    let messages = std::fs::read_to_string(log).expect("server log");
+    assert!(!messages.contains("tools/call"));
+}

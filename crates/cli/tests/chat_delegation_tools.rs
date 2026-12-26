@@ -475,3 +475,24 @@ async fn a_users_server_called_devbox_is_not_ours() {
     let after = items(&app, &id).await;
     assert!(after.iter().any(|item| item == tools[1]));
 }
+
+#[tokio::test]
+async fn delegation_logs_do_not_name_the_socket_or_the_work() {
+    let mut chat = configured();
+    let (app, id) = open(&mut chat, &begin("private-fixture-instruction")).await;
+    assert!(answer(&app, &id).await.contains("Started child-1"));
+    let worker = child(&app, &id, 1).await;
+    state(&app, &worker, "idle").await;
+    drop(app);
+    chat.terminate(PATIENCE).await;
+    let log = chat.log();
+    assert!(log.contains("daemon ready"));
+    for path in [&chat.daemon.socket, &socket(&chat, &id), &chat.folder] {
+        assert!(
+            !log.contains(path.to_str().expect("fixture path")),
+            "path in log"
+        );
+    }
+    assert!(!log.contains("private-fixture-instruction"));
+    assert!(!log.contains("Started child-1"));
+}

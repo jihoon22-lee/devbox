@@ -391,7 +391,7 @@ pub async fn run(paths: Paths, foreground: bool) -> anyhow::Result<()> {
     let activity = services.activity.clone();
     let lsp = services.lsp.clone();
     socket::notify_ready()?;
-    tracing::info!(instance = paths.instance.as_str(), socket = %paths.socket.display(), "daemon ready");
+    tracing::info!(instance = paths.instance.as_str(), "daemon ready");
     let s2 = shutdown.clone();
     tokio::spawn(async move {
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())

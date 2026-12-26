@@ -116,18 +116,17 @@ fn the_folder_check_ignores_our_layer() {
 
 #[test]
 fn delegation_is_told_as_it_is() {
-    let support = match Codex.delegates() {
+    assert_eq!(
+        Codex.delegates(),
         DelegateWay::Server {
             parent: ServerParent::Tool,
-            again: false,
-        } => Support::Yes,
-        DelegateWay::No => Support::Unknown,
-        other => panic!("unexpected delegation route {other:?}"),
-    };
+            again: false
+        }
+    );
     assert!(
         Codex
             .support()
-            .contains(&(SupportItem::Delegation, support))
+            .contains(&(SupportItem::Delegation, Support::Yes))
     );
 }
 
