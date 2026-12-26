@@ -122,6 +122,7 @@ impl Actor {
 
     /// `alert`: what was lost is told as an alert too, not only in the conversation.
     pub(super) async fn over(&mut self, generation: u32, asked: bool, alert: bool) {
+        self.svc.clean_asker(&self.id, generation).await;
         let over = Change::Over {
             at_ms: now_ms(),
             asked,
@@ -142,6 +143,7 @@ impl Actor {
     /// out. The conversation does not go on, and says that something is missing. The numbers of
     /// `generation` and the later ones up to `used` are not used again.
     pub(super) async fn stale(&mut self, generation: u32, used: u32, alert: bool) -> Result<()> {
+        self.svc.clean_asker(&self.id, used).await;
         tracing::warn!(agent = %self.id, generation, used, "a host knows more than the database");
         let at_ms = now_ms();
         let lost = Received {
@@ -240,6 +242,7 @@ impl Actor {
                         lost
                     }
                     ReadChat::Found(chat) if chat.generation > generation => {
+                        self.svc.remove_asker(&self.id, generation);
                         self.attach(&Scopes::NotAsked).await;
                         Ok(())
                     }

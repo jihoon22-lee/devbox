@@ -5,6 +5,18 @@ use devbox_harness::settings_hash::FolderId;
 use rusqlite::{Transaction, params};
 use std::{fs, path::Path};
 
+pub(super) fn others(
+    tx: &Transaction<'_>,
+    path: &Path,
+    line: Option<&str>,
+    id: Option<&str>,
+) -> rusqlite::Result<Vec<TaskRef>> {
+    Ok(workers(tx, path, line, id)?
+        .into_iter()
+        .map(|w| w.task)
+        .collect())
+}
+
 fn contains(parent: &Path, child: &Path) -> std::io::Result<bool> {
     let identity = FolderId::of(parent)?;
     for ancestor in child.ancestors() {

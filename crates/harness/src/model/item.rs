@@ -212,6 +212,7 @@ pub enum NoticeCode {
     ImportUnreadable,
     DelegationOff,
     DelegationVersion,
+    AskerRefused,
 }
 
 impl ChatItemBody {

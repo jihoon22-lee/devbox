@@ -102,7 +102,7 @@ pub(crate) enum Sends {
 #[derive(Default)]
 struct Went {
     halts: Option<Vec<String>>,
-    tells: Vec<String>,
+    dispatch: Vec<crate::chat::asker::Action>,
     /// An instruction, the answer to a request, a setting or a compaction is on its way.
     sent: bool,
     answered: bool,
@@ -182,6 +182,17 @@ impl AgentsService {
 }
 
 impl Actor {
+    /// Takes in what has arrived and stores it, at once unless it is added text alone.
+    pub(super) async fn records(&mut self, first: Option<Received>) {
+        if let Some(first) = first {
+            self.batch(first, BATCH).await;
+        } else if self.link.is_some() {
+            // The host and the tool stay.
+            self.release().await;
+            self.again();
+        }
+    }
+
     pub(super) async fn batch(&mut self, first: Received, limit: usize) -> usize {
         self.rest.used = Instant::now();
         let (mut bytes, mut count, mut next) = (0, 0, Some(first));
@@ -244,26 +255,19 @@ impl Actor {
             Entry::PrepEnd {
                 signal: Some(_), ..
             } if link.ending => {}
-            Entry::Prep | Entry::PrepEnd { .. } | Entry::Lost { .. } | Entry::TooLong { .. } => {
-                link.preparing |= matches!(entry.entry, Entry::Prep);
-                self.svc.seal(&self.id, link, false);
-                link.changes.push(Change::Entry(entry.clone()));
-                link.urgent = true;
-            }
-            Entry::Err if !was_started => {
-                link.changes.push(Change::Entry(entry.clone()));
-                link.urgent = true;
-            }
+            Entry::Out => {}
+            Entry::Err if was_started => {}
             Entry::Wrote { id } => {
                 link.instruction_written |= link.instructions.remove(&id);
                 link.urgent = true;
             }
             Entry::WriteFailed { .. } | Entry::End { .. } => link.urgent = true,
-            Entry::Asker { .. }
-            | Entry::Asked { .. }
-            | Entry::AskOver { .. }
-            | Entry::Told { .. } => {}
-            Entry::Out | Entry::Err => {}
+            _ => {
+                link.preparing |= matches!(entry.entry, Entry::Prep);
+                self.svc.seal(&self.id, link, false);
+                link.changes.push(Change::Entry(entry.clone()));
+                link.urgent = true;
+            }
         }
         for input in inputs {
             self.svc.step(&self.id, link, input, at_ms)?;
@@ -436,7 +440,7 @@ impl Actor {
                     went.wake =
                         Some(Wake::mark(tx, &svc, chat, runtime).internal("claim reopening")?);
                 }
-                went.tells = std::mem::take(&mut chat.record.tells);
+                went.dispatch = std::mem::take(&mut chat.record.dispatch);
                 went.halts = chat.record.halts.take();
                 let answer = answer
                     .map(|answer| answer(tx, chat))
@@ -487,7 +491,9 @@ impl Actor {
             self.svc.at(Fault::StopStored).await;
             self.svc.chats.send_halts(&self.svc, children);
         }
-        self.svc.chats.tell(&self.id, went.tells);
+        if self.dispatch(went.dispatch) {
+            self.svc.at(Fault::CallsStored).await;
+        }
         self.wake = went.wake;
         self.open_wanted |= went.open;
         self.reopen_wanted = went.reopen.then_some(ends);
@@ -546,6 +552,7 @@ impl Actor {
             // The host leaves once it has the confirmation, which must be written first.
             let closed = async { while link.client.next().await.is_some() {} };
             let _ = timeout(Duration::from_secs(2), closed).await;
+            self.svc.remove_asker(&self.id, link.generation);
             self.link = None;
         }
     }
@@ -568,6 +575,7 @@ impl Actor {
             return;
         };
         if let ReadChat::Found(chat) = chat {
+            link.delegate_until = self.svc.connect_until(&chat.record);
             (link.change, link.head) = (chat.change, chat.record.head);
         }
         for item in items {

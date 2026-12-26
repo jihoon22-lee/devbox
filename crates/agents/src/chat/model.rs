@@ -83,6 +83,9 @@ pub struct TimelineItem {
     pub shown: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
+    pub own: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
     pub by_parent: bool,
 }
 
@@ -302,6 +305,12 @@ pub struct ChatRecord {
     pub(crate) halts: Option<Vec<String>>,
     #[serde(skip)]
     pub(crate) tells: Vec<String>,
+    #[serde(skip)]
+    pub(crate) dispatch: Vec<super::asker::Action>,
+    pub delegate: crate::delegation::settings::DelegateLink,
+    pub opened_ms: Option<i64>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) delegate_again: bool,
     #[serde(skip)]
     pub(crate) new_child_news: bool,
     /// The last answer item of the open delegated turn. Kept across process loss.
@@ -541,6 +550,8 @@ fn by_user() -> TurnBy {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredItem {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub by_parent: bool,
     #[serde(default)]

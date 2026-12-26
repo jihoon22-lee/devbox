@@ -372,6 +372,7 @@ impl Actor {
         };
         let held = link.replay.take().map(|replay| replay.held);
         self.send_writes(held.unwrap_or_default()).await;
+        self.tell_calls(None).await;
         if self.holds_back() {
             self.commit(true).await;
         }

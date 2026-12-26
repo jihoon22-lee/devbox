@@ -65,6 +65,7 @@ pub(super) struct Link {
     pub(super) open_until: Option<Instant>,
     /// The durable marker and its corresponding deadline on this connection.
     pub(super) halt: Option<(i64, Instant)>,
+    pub(super) delegate_until: Option<Instant>,
     /// The tool could not open.
     pub(super) open_failed: bool,
     /// We told the tool to end.
@@ -101,12 +102,14 @@ impl Link {
 
     pub(super) fn deadline(&self) -> Option<Instant> {
         let publish = (!self.unsent.is_empty()).then(|| self.published + PUBLISH);
+        let connect = self.delegate_until.filter(|_| self.replay.is_none());
         [
             self.save_at,
             self.wake_at,
             self.open_until,
             publish,
             self.halt_at(),
+            connect,
         ]
         .into_iter()
         .flatten()
@@ -139,6 +142,7 @@ impl Link {
             wake_at: None,
             open_until: None,
             halt: None,
+            delegate_until: None,
             open_failed: false,
             ending: false,
             rests: false,

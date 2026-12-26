@@ -286,6 +286,7 @@ struct State {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 enum ToTool<'a> {
+    TurnSeen(&'a str),
     Open(&'a Open),
     Command(&'a Command),
     Close(bool),
@@ -294,6 +295,7 @@ enum ToTool<'a> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum FromTool {
+    WaitForTurn(String),
     Event(Box<Event>),
     Process(ProcessStep),
     WakeMs(u64),
@@ -366,6 +368,7 @@ impl SyntheticAdapter {
                 }
                 step.events.push(*event);
             }
+            Ok(FromTool::WaitForTurn(turn)) => self.send(step, None, ToTool::TurnSeen(&turn)),
             Ok(FromTool::Process(process)) => step.process = Some(process),
             Ok(FromTool::WakeMs(ms)) => self.0.wake_ms = ms,
             Err(_) => {}

@@ -27,6 +27,7 @@ pub(crate) enum AskedAs {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Why {
+    Off,
     Stopped,
     NoTurn,
     Restarted,
@@ -35,6 +36,7 @@ pub(crate) enum Why {
 impl Why {
     pub(crate) fn text(self) -> &'static str {
         match self {
+            Self::Off => text::OFF,
             Self::Stopped => text::STOPPED,
             Self::NoTurn => text::NO_TURN,
             Self::Restarted => {
@@ -119,6 +121,15 @@ pub(crate) fn asked(
         Why::Stopped
     } else if turn.is_none() && parent.record.awaiting_turn.is_none() {
         Why::NoTurn
+    } else if matches!(
+        asked.name.as_str(),
+        "start_child" | "send_child" | "stop_child"
+    ) && !tx
+        .prepare_cached("SELECT 1 FROM agents_delegation WHERE parent=?1 AND enabled=1")?
+        .exists([id])?
+    {
+        // A call received while off cannot wait for the next grant.
+        Why::Off
     } else {
         return Ok(AskedAs::New(from));
     };

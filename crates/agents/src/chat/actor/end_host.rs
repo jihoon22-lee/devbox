@@ -283,7 +283,7 @@ fn host_of(cmdline: &[u8], instance: &str, task: &str, generation: u32) -> bool 
 }
 
 /// Whether nobody listens on `socket`, at once or within `within`. Nothing is written to it.
-pub(super) async fn gone(socket: &Path, within: Duration) -> bool {
+pub(in crate::chat) async fn gone(socket: &Path, within: Duration) -> bool {
     let deadline = Instant::now() + within;
     loop {
         let found = UnixStream::connect(socket).await;

@@ -17,6 +17,8 @@ use std::collections::BTreeMap;
 
 pub(super) const NOT_STARTED: &str =
     "The task could not be started: Devbox could not complete the request. Nothing was started.";
+pub(crate) const OFF: &str =
+    "Delegation is switched off for this conversation. Do not try again; tell the user.";
 pub(crate) const UNREADABLE: &str = "The call could not be read.";
 pub(crate) const STOPPED: &str = "The user stopped this conversation. Nothing was done.";
 pub(crate) const NO_TURN: &str = "This conversation has no open turn. Nothing was done.";
@@ -84,7 +86,7 @@ pub(crate) fn refused(
     let child = echo(&args.child);
     let name = echo(name);
     let reply: String = match no {
-        No::Off | No::Child => "Delegation is switched off for this conversation. Do not try again; tell the user.".into(),
+        No::Off | No::Child => OFF.into(),
         No::Version => "Devbox could not confirm the version of this tool. Nothing was done. Do not try again; tell the user.".into(),
         No::Stopping => STOPPED.into(),
         No::NoTurn => NO_TURN.into(),

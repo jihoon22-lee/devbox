@@ -2,7 +2,7 @@
 use super::{
     DelegationPair, PairChoice, PairPlace, RUNNING, Recheck, RefusedStart, STARTS, seats,
     store::{self, DelegationRow, Stored, StoredPair},
-    workers::workers,
+    workers::others,
 };
 use crate::{
     AgentMode, AgentTask, AgentsError, AgentsService, ChatProcess, GetAgent, TaskRef, TrustAnswer,
@@ -49,9 +49,10 @@ pub struct SeenPair {
     pub others: Vec<TaskRef>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum DelegateLink {
+    #[default]
     Off,
     Waiting,
     On,
@@ -106,18 +107,6 @@ pub enum PairProblem {
     Settings,
 }
 
-fn others(
-    tx: &Transaction<'_>,
-    path: &Path,
-    line: Option<&str>,
-    id: Option<&str>,
-) -> rusqlite::Result<Vec<TaskRef>> {
-    Ok(workers(tx, path, line, id)?
-        .into_iter()
-        .map(|w| w.task)
-        .collect())
-}
-
 pub(crate) fn new_line(tx: &Transaction<'_>, id: &str, stored: &Stored) -> rusqlite::Result<()> {
     let line = uuid::Uuid::new_v4().to_string();
     let body = serde_json::to_string(stored)
@@ -132,7 +121,8 @@ pub(crate) fn new_line(tx: &Transaction<'_>, id: &str, stored: &Stored) -> rusql
 
 pub(crate) fn disable(tx: &Transaction<'_>, chat: &mut ChatRow) -> rusqlite::Result<()> {
     chat.record.announce |= switch_off(tx, &chat.id)?;
-    Ok(())
+    // Close the old grant's calls even if the same targets are enabled again.
+    super::calls::end_turn(tx, chat, super::calls::Why::Off)
 }
 
 pub(super) fn switch_off(tx: &Transaction<'_>, parent: &str) -> rusqlite::Result<bool> {
@@ -145,6 +135,7 @@ pub(super) fn switch_off(tx: &Transaction<'_>, parent: &str) -> rusqlite::Result
 }
 
 struct Snapshot {
+    link: DelegateLink,
     row: Option<DelegationRow>,
     step: Option<Rights>,
     used: u32,
@@ -155,9 +146,9 @@ impl Snapshot {
     fn read(svc: &AgentsService, tx: &Transaction<'_>, task: &AgentTask) -> rusqlite::Result<Self> {
         let id = task.id.as_str();
         let row = store::delegation(tx, id)?;
-        let step = match chats::read(tx, id)? {
-            ReadChat::Found(chat) => step(svc, task, &chat),
-            _ => None,
+        let (step, link) = match chats::read(tx, id)? {
+            ReadChat::Found(chat) => (step(svc, task, &chat), chat.record.delegate),
+            _ => (None, DelegateLink::Off),
         };
         let mut nearby = vec![];
         let mut used = 0;
@@ -180,6 +171,7 @@ impl Snapshot {
             }
         }
         Ok(Self {
+            link,
             row,
             step,
             used,
@@ -196,7 +188,7 @@ impl Snapshot {
             limit: STARTS,
             running_limit: RUNNING,
             step: self.step,
-            link: DelegateLink::Off,
+            link: self.link,
             refused: None,
         };
         if let Some(row) = self.row {

@@ -219,6 +219,7 @@ pub(crate) fn item_row(row: &Row<'_>) -> rusqlite::Result<(ItemRow, u64, usize)>
     let stored = match body.and_then(|body| serde_json::from_str::<StoredItem>(&body).ok()) {
         Some(stored) => stored,
         None => StoredItem {
+            own: false,
             by_parent: false,
             at_ms: 0,
             generation: 0,

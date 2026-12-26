@@ -2,6 +2,7 @@
 //! connection to the host. Each step that sends something is stored with its number first, so that
 //! after a crash the numbers tell what happened.
 
+mod asker;
 mod attach;
 mod backstop;
 mod end_host;
@@ -30,6 +31,7 @@ mod wake_tests;
 mod watch;
 
 pub(super) use attach::runs;
+pub(super) use end_host::gone;
 pub(super) use hold::Inbox;
 pub(super) use records::{Ask, Sends};
 
@@ -50,7 +52,7 @@ use crate::{
 };
 use devbox_harness::{
     adapter::{self, ChatFeatures, Input},
-    client::{HostClient, HostTarget, Received},
+    client::{HostClient, HostTarget},
 };
 use devbox_protocol::{Fail, Internal};
 use hold::refuse;
@@ -328,8 +330,7 @@ impl Actor {
             return;
         };
         match message {
-            // Neither transport is connected yet. Leave the answer pending until a receipt.
-            ActorMessage::Tell { call } => drop(call),
+            ActorMessage::Tell { call } => self.tell_calls(Some(call)).await,
             ActorMessage::Delegate { ask, reply } => self.ask_to_send(*ask, reply).await,
             ActorMessage::Launch { reply, once, tool } => {
                 self.admitted = tool;
@@ -446,6 +447,7 @@ impl Actor {
             self.log_failure(&stuck);
             return self.not_taken_back(generation, error.failure()).await;
         }
+        self.svc.clean_asker(&self.id, generation).await;
         let failure = error.failure();
         let at_ms = now_ms();
         let changes = vec![
@@ -541,6 +543,11 @@ impl Actor {
                 return self.panicked().await;
             }
         }
+        if link.replay.is_none() && link.delegate_until.is_some_and(|at| now >= at) {
+            link.delegate_until = None;
+            link.changes.push(Change::ConnectExpired);
+            link.urgent = true;
+        }
         if link.open_until.is_some_and(|at| now >= at) {
             link.open_until = None;
             self.svc.forget_tool(&link.named);
@@ -557,17 +564,6 @@ impl Actor {
         }
         if link.urgent || link.save_at.is_some_and(|at| now >= at) {
             self.commit(true).await;
-        }
-    }
-
-    /// Takes in what has arrived and stores it, at once unless it is added text alone.
-    async fn records(&mut self, first: Option<Received>) {
-        if let Some(first) = first {
-            self.batch(first, BATCH).await;
-        } else if self.link.is_some() {
-            // The host and the tool stay.
-            self.release().await;
-            self.again();
         }
     }
 

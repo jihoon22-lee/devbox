@@ -175,8 +175,7 @@ pub(super) async fn recalled(
 mod error;
 pub(super) use error::LaunchError;
 
-/// Raises the generation. Every value that means something for one generation only is emptied
-/// here: left over, a permission the new tool never said would be shown as its own.
+/// Clear everything specific to the last generation, including reported permissions.
 pub(super) fn raise_generation(chat: &mut ChatRow, folder: String, fresh: String) {
     chat.generation += 1;
     chat.applied_seq = 0;
@@ -197,6 +196,7 @@ pub(super) fn raise_generation(chat: &mut ChatRow, folder: String, fresh: String
     record.unfound = trust.filter(|_| unshown || record.not_found);
     record.not_found = false;
     record.open = None;
+    super::asker::reset(record);
     record.awaiting_turn = None;
     record.setup_host = None;
     record.tool_process = None;
@@ -211,8 +211,7 @@ pub(super) fn raise_generation(chat: &mut ChatRow, folder: String, fresh: String
     record.clear_stop();
 }
 
-/// What the tool is started with counts from here on. That its record may hold an instruction
-/// stays known after the user has decided about that one: it is never replaced by a new one.
+/// Keep whether a recalled conversation may already hold an instruction.
 pub(super) fn opened_with(record: &mut ChatRecord, open: Open) {
     if let (Some(stored), Some(recalled)) = (&mut record.conversation, &open.conversation)
         && stored.id == recalled.id
@@ -390,13 +389,14 @@ impl AgentsService {
                 .await?;
             self.chats.probes.guarded(id, &version);
         }
+        let way = self.delegate_way(tool.delegates());
         let stored = self
             .chat_write(id, generation, move |tx, chat, task| {
                 let attached = delegate(tx, task).internal("read delegation for opening")?;
+                super::asker::opening(&mut chat.record, attached.is_some(), way);
                 kept.delegate = attached.clone();
                 opened_with(&mut chat.record, kept);
                 chat.record.features = features;
-                // Until the tool says its own.
                 chat.record.version = version;
                 Ok(attached)
             })
@@ -438,7 +438,7 @@ impl AgentsService {
             None => None,
         };
         Ok(StartFile {
-            ask: self.ask_start(id, &open, tool.delegates()),
+            ask: self.ask_start(id, &open, way),
             check,
             protocol: PROTOCOL,
             socket: target.socket.clone(),

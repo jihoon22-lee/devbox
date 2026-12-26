@@ -41,7 +41,7 @@ pub(crate) enum Refusal {
     Failed(String),
 }
 
-#[derive(Clone)]
+#[derive(Debug, PartialEq, Clone)]
 pub(crate) struct Caller {
     pub parent: String,
     pub generation: u32,

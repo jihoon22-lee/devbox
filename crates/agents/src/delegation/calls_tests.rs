@@ -324,7 +324,7 @@ async fn work_that_was_stopped_does_not_start() {
 
 #[tokio::test]
 async fn each_waiting_call_is_settled_by_what_exists() {
-    for why in [Why::Stopped, Why::NoTurn, Why::Restarted] {
+    for why in [Why::Stopped, Why::NoTurn, Why::Restarted, Why::Off] {
         for point in [Fault::SeatHeld, Fault::SeatBound] {
             let f = setup().await;
             let _prepare = f.svc.gate.stop(Fault::ChildPrepare);
@@ -372,6 +372,12 @@ async fn each_waiting_call_is_settled_by_what_exists() {
                 Ok(())
             }).await;
             match why {
+                Why::Off => {
+                    f.write("p", |tx, chat, _| {
+                        crate::delegation::settings::disable(tx, chat)
+                    })
+                    .await
+                }
                 Why::Stopped => interrupt(&f).await,
                 Why::NoTurn => f.apply("p", vec![completed("turn")]).await,
                 Why::Restarted => {

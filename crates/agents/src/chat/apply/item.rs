@@ -72,8 +72,18 @@ pub(super) fn put(
     open: bool,
     at_ms: i64,
     turn: Option<String>,
-    item: ChatItemBody,
+    mut item: ChatItemBody,
 ) -> rusqlite::Result<()> {
+    let own = if let ChatItemBody::Tool { server, name, .. } = &mut item
+        && let Some(open) = &chat.record.open
+        && open.generation == chat.generation
+        && let Some(known) = devbox_harness::delegate::own_tool(server.as_deref(), name, open)
+    {
+        *name = known.into();
+        true
+    } else {
+        false
+    };
     let earlier = chats::item(tx, &chat.id, key)?.map(|row| row.stored);
     let by_parent = match &item {
         ChatItemBody::User {
@@ -85,6 +95,7 @@ pub(super) fn put(
         _ => false,
     };
     let stored = StoredItem {
+        own,
         by_parent,
         at_ms: earlier
             .as_ref()

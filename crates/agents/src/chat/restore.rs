@@ -206,6 +206,7 @@ impl AgentsService {
             .read(|tx| store::list(tx, 0))
             .await
             .internal("list conversations")?;
+        self.remove_stale_askers().await;
         let mut sockets = self.sockets();
         let scopes = self.all_scopes().await;
         let unknown_scopes = scopes

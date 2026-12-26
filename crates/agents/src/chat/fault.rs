@@ -24,6 +24,7 @@ pub enum Fault {
     CallRetry,
     StatusHolding,
     ChildChecked,
+    CallsStored,
     SeatHeld,
     SeatBound,
     ChildPrepare,
@@ -59,6 +60,7 @@ impl Fault {
             Self::CallRetry => "call.retry",
             Self::StatusHolding => "status.holding",
             Self::ChildChecked => "child.checked",
+            Self::CallsStored => "calls.stored",
             Self::SeatHeld => "seat.held",
             Self::SeatBound => "seat.bound",
             Self::ChildPrepare => "child.prepare",
@@ -111,9 +113,22 @@ impl AgentsService {
     }
 
     /// The milliseconds a test has set as `name`.
-    fn test_limit(&self, name: &str) -> Option<Duration> {
+    pub(super) fn test_limit(&self, name: &str) -> Option<Duration> {
         let set = self.test_only().then(|| std::env::var(name).ok());
         set.flatten()?.parse().ok().map(Duration::from_millis)
+    }
+
+    pub(super) fn delegate_way(
+        &self,
+        mut way: devbox_harness::delegate::DelegateWay,
+    ) -> devbox_harness::delegate::DelegateWay {
+        if self.test_only()
+            && std::env::var_os("DEVBOX_TEST_NO_AGAIN").is_some()
+            && let devbox_harness::delegate::DelegateWay::Server { again, .. } = &mut way
+        {
+            *again = false;
+        }
+        way
     }
 
     /// Whether the daemon ends right after the commit of the deletion that is about to be written.

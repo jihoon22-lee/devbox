@@ -1,0 +1,71 @@
+//! A worker can outlive a connection. The database decides what can still go out.
+use super::Actor;
+use crate::{chat::asker::Action, delegation::calls};
+use devbox_harness::wire::ToHost;
+use rusqlite::params;
+
+impl Actor {
+    pub(super) fn dispatch(&mut self, actions: Vec<Action>) -> bool {
+        let acted = !actions.is_empty();
+        for action in actions {
+            match action {
+                Action::Run(from) => {
+                    self.svc.background.spawn(self.svc.clone().run_call(from));
+                }
+                Action::Refuse(call, text) => self.reply_call(call, true, text.as_bytes().to_vec()),
+            }
+        }
+        acted
+    }
+
+    fn reply_call(&mut self, call: String, error: bool, body: Vec<u8>) {
+        if let Some(link) = &self.link
+            && !link.over
+            && link
+                .client
+                .send(ToHost::Answer { call, error }, body)
+                .is_err()
+        {
+            self.link = None;
+            self.again();
+        }
+    }
+
+    /// On reconnection, wait for all buffered AskOver and Told records before
+    /// resending. The host accepts just one answer per outstanding call.
+    pub(super) async fn tell_calls(&mut self, call: Option<String>) {
+        let Some(link) = &self.link else { return };
+        if link.replay.is_some() || link.over || link.open.delegate.is_none() {
+            return;
+        }
+        let generation = link.generation;
+        let parent = self.id.clone();
+        let pending = self.svc.db.read(move |tx| {
+            let mut answers = Vec::new();
+            let ids = if let Some(call) = call {
+                vec![call]
+            } else {
+                tx.prepare("SELECT call FROM agents_calls WHERE parent=?1 AND generation=?2 AND state='answered'")?
+                    .query_map(params![parent, generation], |r| r.get::<_,String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            for id in ids {
+                if let Some(reply) = calls::pending(tx, &parent, generation, &id)? {
+                    answers.push((id, reply));
+                }
+            }
+            Ok(answers)
+        }).await;
+        match pending {
+            Ok(answers) => {
+                for (id, reply) in answers {
+                    self.reply_call(id, reply.error, reply.text.into_bytes());
+                }
+            }
+            Err(_) => {
+                self.link = None;
+                self.again();
+            }
+        }
+    }
+}

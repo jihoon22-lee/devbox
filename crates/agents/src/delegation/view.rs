@@ -140,7 +140,7 @@ fn read(
     };
     let mut list = AgentChildren {
         enabled: false,
-        link: DelegateLink::Off,
+        link: chat.record.delegate,
         used: 0,
         limit: STARTS,
         running: 0,

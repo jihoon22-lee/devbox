@@ -164,6 +164,7 @@ fn shown(title: &str) -> String {
 /// The end of a history that is kept, with a notice in front of it when there was more.
 fn history(items: Vec<PastItem>, mut cut: bool, now: i64) -> Vec<StoredItem> {
     let stored = |at_ms, turn, item| StoredItem {
+        own: false,
         by_parent: false,
         at_ms,
         generation: 0,

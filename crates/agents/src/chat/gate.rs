@@ -67,7 +67,6 @@ impl Gate {
 
 impl AgentsService {
     pub(crate) async fn at(&self, point: Fault) {
-        self.reached(point);
         #[cfg(debug_assertions)]
         if self.paths.instance.is_test() {
             #[cfg(test)]
@@ -84,5 +83,6 @@ impl AgentsService {
                 }
             }
         }
+        self.reached(point);
     }
 }

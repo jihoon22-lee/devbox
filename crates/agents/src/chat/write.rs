@@ -39,6 +39,7 @@ enum Stop {
 
 /// What is told after the commit.
 struct Written<T> {
+    tells: Vec<String>,
     /// `None` for a conversation that cannot be read.
     value: Option<T>,
     task: Option<AgentTask>,
@@ -100,6 +101,7 @@ fn write<T>(
             store::put(tx, &task)?;
             return Ok(Ok(Written {
                 value: None,
+                tells: Vec::new(),
                 task: Some(task),
                 parent: None,
                 attention: false,
@@ -129,6 +131,7 @@ fn write<T>(
     }
     let parent = task.delegated_by.clone().filter(|_| reported);
     let announce = std::mem::take(&mut chat.record.announce);
+    let tells = std::mem::take(&mut chat.record.tells);
     // The head only grows, and grows with every change of the record.
     let head = chat.record.head.max(before.record.head);
     chat.record.head = before.record.head;
@@ -164,6 +167,7 @@ fn write<T>(
         });
     Ok(Ok(Written {
         value: Some(value),
+        tells,
         parent,
         task: (task_changed || announce).then_some(task),
         attention,
@@ -205,15 +209,15 @@ impl AgentsService {
         generation: u32,
         f: impl FnOnce(&Transaction<'_>, &mut ChatRow, &mut AgentTask) -> Result<T> + Send + 'static,
     ) -> Result<ChatWrite<T>> {
-        let id = id.to_owned();
+        let task = id.to_owned();
         let signals = self.chats.calls.clone();
-        let parent = id.clone();
+        let parent = task.clone();
         let hub = self.hub.clone();
         let stops = self.stops_at(Fault::ApplyStored);
         let result = self
             .db
             .write_checked_with_commit(
-                move |tx| write(tx, &id, generation, f),
+                move |tx| write(tx, &task, generation, f),
                 move |written: &Written<T>, rev| {
                     if stops && written.attention {
                         std::process::abort();
@@ -230,7 +234,10 @@ impl AgentsService {
             .await
             .internal("write conversation")?;
         match result {
-            Ok((written, _)) => Ok(written.value.map_or(ChatWrite::Unreadable, ChatWrite::Done)),
+            Ok((written, _)) => {
+                self.chats.tell(id, written.tells);
+                Ok(written.value.map_or(ChatWrite::Unreadable, ChatWrite::Done))
+            }
             Err(Stop::Over) => Ok(ChatWrite::Over),
             Err(Stop::Unreadable) => Ok(ChatWrite::Unreadable),
             Err(Stop::Panicked) => Ok(ChatWrite::Panicked),

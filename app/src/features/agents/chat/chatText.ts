@@ -215,6 +215,7 @@ const NOTICE: Record<Exclude<NoticeCode, "tool">, string> = {
   interruptFailed: "중단하지 못했습니다",
   compactFailed: "문맥을 압축하지 못했습니다",
   delegationOff: "새 대화로 열려 작업 위임을 껐습니다",
+  askerRefused: "다른 프로그램이 위임 도구를 부르려 해서 막았습니다",
   delegationVersion: "이 도구 버전에서는 작업 위임을 확인하지 못해 껐습니다",
   idleStopOff: "이 도구의 대화를 다시 열지 못해, 쉬는 대화의 도구를 자동으로 끝내지 않습니다",
   importUnreadable: "대화 항목 일부를 읽지 못했습니다",

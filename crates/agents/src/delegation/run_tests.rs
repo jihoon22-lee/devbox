@@ -580,12 +580,18 @@ async fn off_lists_no_targets_and_cannot_start() {
     let parsed: serde_json::Value = serde_json::from_str(&targets).expect("list");
     assert_eq!(parsed["off"], true);
     assert_eq!(parsed["targets"], json!([]));
-    let reply = run(
-        &f,
-        "2",
-        "start_child",
-        json!({"target":"t1","instruction":"go"}),
-    )
+    f.write("p", |tx, chat, _| {
+        let request = devbox_harness::delegate::Asked {
+            name: "start_child".into(),
+            call: "2".into(),
+            arguments: json!({"target":"t1","instruction":"go"}).to_string(),
+        };
+        assert!(matches!(
+            calls::asked(tx, chat, &request)?,
+            calls::AskedAs::Again(Some(_))
+        ));
+        Ok(())
+    })
     .await;
-    assert!(reply.starts_with("Delegation is switched off"));
+    assert_eq!(answer(&f, "2").await, text::OFF);
 }

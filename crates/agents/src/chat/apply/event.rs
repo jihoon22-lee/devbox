@@ -164,6 +164,7 @@ impl Applying<'_, '_> {
             .any(|earlier| earlier.id == id && earlier.used);
         record.conversation = Some(Conversation { id, used });
         record.version = version;
+        record.opened_ms.get_or_insert(at_ms);
         record.process = ChatProcess::On;
         record.from_terminal = false;
         record.waits_tool = false;
