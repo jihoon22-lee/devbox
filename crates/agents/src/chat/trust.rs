@@ -63,7 +63,7 @@ pub(crate) struct AskTrust {
     pub digest: String,
     pub without: bool,
     pub note: Option<String>,
-    /// The normalized words hashed by answered_for, only for the app confirmation.
+    /// The normalized words hashed by answer_key, only for the app confirmation.
     pub acp: Option<Box<[String]>>,
 }
 
@@ -81,11 +81,11 @@ impl Trust {
                 location: ask.location,
                 worktree: ask.worktree,
                 folder: ask.folder.into_boxed_str(),
-                files: ask.files,
+                files: ask.files.into_boxed_slice(),
                 more: ask.more,
                 digest: ask.digest,
                 without: ask.without,
-                note: ask.note,
+                note: ask.note.map(String::into_boxed_str),
                 acp: ask.acp,
             }),
             Trust::NotKept => Err(AgentsError::SettingUnknown {
@@ -218,39 +218,21 @@ impl Found {
             Sha256::digest(shown)
         ))
     }
-
-    /// What a stored answer says about these files. `None`: the user has to be asked.
-    fn stored(&self, answer: FolderAnswer) -> Option<TrustChoice> {
-        let fits = match answer.answer {
-            TrustChoice::Use => self.names.iter().all(|name| answer.files.contains(name)),
-            // What came since is not read either.
-            TrustChoice::Without => self.files.without,
-        };
-        (fits && answer.inode == self.id).then_some(answer.answer)
-    }
-
-    fn question(&self, digest: String, tool: String, location: TaskLocation) -> AskTrust {
-        let count = self.files.unresolved.len() + self.names.len();
-        let listed = self.files.unresolved.iter().chain(&self.names);
-        AskTrust {
-            tool,
-            location,
-            worktree: location == TaskLocation::Worktree,
-            folder: visible(&self.owner),
-            more: u32::try_from(count.saturating_sub(NAMED)).unwrap_or(u32::MAX),
-            files: listed.take(NAMED).map(|n| visible(n)).collect(),
-            digest,
-            without: self.files.without,
-            note: self.files.note.clone(),
-            acp: None,
-        }
-    }
 }
 
 mod reader;
 #[path = "terminal_files.rs"]
 mod terminal_files;
 pub(super) use terminal_files::terminal_files;
+
+impl ChatRecord {
+    pub(super) fn lift_trust(&mut self) {
+        if self.paused == Some(PauseReason::Trust) {
+            self.paused = std::mem::take(&mut self.interrupted_under_trust)
+                .then_some(PauseReason::Interrupted);
+        }
+    }
+}
 
 /// The daemon would open the tool by itself for an instruction and nobody has answered for its
 /// folder. Preserve earlier pauses and remember a child's separate question
@@ -339,8 +321,13 @@ impl AgentsService {
         ask_again: bool,
         last: bool,
     ) -> Result<Trust> {
-        self.task_answer((task, original), work, permission, Reply::Single(answer, ask_again, last))
-            .await
+        self.task_answer(
+            (task, original),
+            work,
+            permission,
+            Reply::Single(answer, ask_again, last),
+        )
+        .await
     }
 
     /// With several questions the supplied answer may belong to a target.

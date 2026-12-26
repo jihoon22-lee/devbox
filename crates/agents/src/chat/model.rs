@@ -455,13 +455,6 @@ impl ChatRecord {
         self.stop_answers.clear();
     }
 
-    pub(super) fn lift_trust(&mut self) {
-        if self.paused == Some(PauseReason::Trust) {
-            self.paused = std::mem::take(&mut self.interrupted_under_trust)
-                .then_some(PauseReason::Interrupted);
-        }
-    }
-
     /// Other files were there than the open tool was opened with, and it may have taken them. One
     /// that has ended meanwhile says nothing about the next.
     pub(super) fn hold_folder(&mut self) {

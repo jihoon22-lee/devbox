@@ -269,7 +269,9 @@ function NewTaskForm(props: Props & { opening: Opening; replacing: boolean }) {
                 {enterSends ? "Enter로 시작, Shift+Enter 줄바꿈" : "Ctrl+Enter로 시작"}
               </p>
               {profile?.hooks === "antigravity" && way.mode === "cli" && kind !== "worktree" && (
-                <p role="status">이 작업에는 작업 폴더가 없어 첫 지시를 보내지 않습니다. 터미널에 직접 입력해 주세요.</p>
+                <p role="status">
+                  이 작업에는 작업 폴더가 없어 첫 지시를 보내지 않습니다. 터미널에 직접 입력해 주세요.
+                </p>
               )}
             </div>
             <MoreFields

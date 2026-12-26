@@ -485,7 +485,7 @@ async fn the_sentence_of_the_tool_goes_with_the_question() {
         panic!("not refused");
     };
     assert_eq!(note.as_deref(), Some("한 문장"));
-    assert_eq!(files, [".synthetic/config.json"]);
+    assert_eq!(&*files, [".synthetic/config.json"]);
 }
 
 #[tokio::test]

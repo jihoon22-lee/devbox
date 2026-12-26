@@ -170,7 +170,7 @@ fn the_new_errors_carry_their_fields() {
             location: crate::TaskLocation::Directory,
             worktree: true,
             folder: "/f".into(),
-            files: vec![".codex/config.toml".into()],
+            files: Box::new([".codex/config.toml".into()]),
             more: 0,
             digest: "d".into(),
             without: true,

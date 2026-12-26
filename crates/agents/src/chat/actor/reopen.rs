@@ -310,9 +310,8 @@ impl Actor {
         })
     }
 
-    /// The work folder is there, no other task has the conversation, and the tool and the host of
-    /// before are gone. What else an earlier generation left running is the user's and is not
-    /// looked at.
+    /// Check the folder and exclusive use of the conversation. Wait for the previous host
+    /// and tool to end, leaving any other processes the user started alone.
     pub(super) async fn clear_way(&mut self, why: ReopenFor) -> Result<()> {
         self.clear_for(why, None).await
     }

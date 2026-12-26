@@ -375,7 +375,8 @@ impl Actor {
                 match self.features().await {
                     Ok(features) => {
                         let adapter = self.link.as_ref().and_then(|link| link.adapter.as_deref());
-                        let ask = Ask::submit_to(request, features, self.svc.paths.clone(), adapter);
+                        let ask =
+                            Ask::submit_to(request, features, self.svc.paths.clone(), adapter);
                         self.ask_to_send(ask, reply).await
                     }
                     Err(error) => {

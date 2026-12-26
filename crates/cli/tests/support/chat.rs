@@ -103,9 +103,7 @@ impl Chat {
         }
         log
     }
-}
 
-impl Chat {
     /// Bind ordinary agents.start conversations while their hosts wait for the next daemon.
     pub async fn delegated(&mut self, parent: &str, children: &[&str]) -> Client {
         self.terminate(PATIENCE).await;
@@ -214,8 +212,7 @@ impl Chat {
 
     /// The scripted tools of `synth`, without the shells around them.
     pub fn tools(&self) -> Vec<i32> {
-        let script = self.script.to_str().expect("path").to_owned();
-        self.processes(&script)
+        self.processes(self.script.to_str().expect("path"))
     }
 
     /// Ends the daemon as systemd would and waits for it.

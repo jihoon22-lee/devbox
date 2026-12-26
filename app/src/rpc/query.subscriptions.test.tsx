@@ -17,9 +17,7 @@ import { useRpcQuery, useTopicInvalidation } from "./query";
 import { RpcProvider, useRpcSession } from "./RpcProvider";
 
 // The terminal probes canvas support on import. This fixture only tests subscriptions.
-vi.hoisted(() => {
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
-});
+vi.hoisted(() => vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null));
 
 class Wire extends ProjectWire {
   override deliver(msg: unknown) {

@@ -1,6 +1,25 @@
 use super::*;
 
 impl AgentsService {
+    /// Use the same coverage check as a chat start. A removed file needs no new approval.
+    /// A reader never asks for or saves a new answer.
+    async fn approved_read(
+        &self,
+        open: &ToOpen<'_>,
+        found: &Found,
+    ) -> Result<Option<FolderSettings>> {
+        if found.files.ask_each_time || !found.files.unresolved.is_empty() {
+            return Ok(None);
+        }
+        if found.names.is_empty() && !found.files.asks {
+            return Ok(Some(FolderSettings::NotAsked));
+        }
+        let name = answer_key(open.family, open.profile, open.acp)?;
+        let answer = self.stored_answer(&name, found).await?;
+        let approved = answer.and_then(|answer| found.stored(answer)) == Some(TrustChoice::Use);
+        Ok(approved.then_some(FolderSettings::Use))
+    }
+
     /// A running reader that started without suppression cannot acquire it later.
     pub(in crate::chat) async fn recheck_read(&self, open: &ToOpen<'_>) -> Result<bool> {
         let found = self

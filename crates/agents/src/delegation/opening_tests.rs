@@ -86,8 +86,22 @@ async fn a_parent_and_two_targets_ask_three_times() {
         p.trust = Some(answer(error, &mut asked));
         assert_eq!(count(&f).await, 0);
     }
-    let task = f.svc.start(p).await.expect("started");
+    let task = f.svc.start(p.clone()).await.expect("started");
     assert_eq!(count(&f).await, 1);
+    // A lost response is reconciled with the original choices, without replaying consent.
+    p.trust = None;
+    let original = f
+        .svc
+        .started(p.clone())
+        .await
+        .expect("lookup")
+        .expect("saved");
+    assert_eq!(original.id, task.id);
+    assert!(original.same);
+    p.delegation.as_mut().expect("two targets").pop();
+    let edited = f.svc.started(p).await.expect("lookup").expect("saved");
+    assert_eq!(edited.id, task.id);
+    assert!(!edited.same);
     let saved = f
         .svc
         .delegation(GetAgent { id: task.id })

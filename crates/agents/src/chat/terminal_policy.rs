@@ -131,13 +131,8 @@ pub(crate) fn checked_plan(
         empty.record.conversation = None;
         plan = preview(&empty, profile, family)?;
     }
-    let (files, allowed, ask_each_time) = super::trust::terminal_files(
-        Path::new(&task.workdir),
-        home,
-        family,
-        &profile.command,
-        &current.record,
-    )?;
+    let (files, allowed, ask_each_time) =
+        super::trust::terminal_files(task, home, family, profile, &current.record)?;
     use TerminalFolderSettings::*;
     if matches!(plan.folder_settings, Some(Allow)) && !allowed
         || matches!(plan.folder_settings, Some(Exclude)) && !files.without

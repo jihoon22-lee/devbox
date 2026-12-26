@@ -241,9 +241,20 @@ async fn a_stop_waits_for_a_process_out_of_reach() {
     let mut f = family(false, false).await;
     drop(f.app);
     f.chat.terminate(PATIENCE).await;
-    // Without the worker's profile the daemon cannot read its adapter.
-    let parent = profile("synth", &f.chat.script);
-    f.chat.daemon.write_config(&parent);
+    // This daemon recognizes the original tool even without its current profile.
+    // A newer version of the saved adapter really is out of reach.
+    let row = format!("WHERE id='{}'", f.child);
+    let version: u32 = f
+        .chat
+        .query(&format!(
+            "SELECT CAST(json_extract(adapter,'$.version') AS TEXT) FROM agents_chats {row}"
+        ))
+        .await[0]
+        .parse()
+        .expect("saved version");
+    let set_version =
+        |v: u32| format!("UPDATE agents_chats SET adapter=json_set(adapter,'$.version',{v}) {row}");
+    f.chat.execute(&set_version(version + 1)).await;
     f.chat.relaunch();
     let app = f.chat.daemon.client().await;
     conversation_when(&app, &f.child, |c| c["process"] == "unknown").await;
@@ -258,11 +269,24 @@ async fn a_stop_waits_for_a_process_out_of_reach() {
     assert_eq!(interrupted(&f.script), 0);
     drop(app);
     f.chat.terminate(PATIENCE).await;
-    f.chat
-        .daemon
-        .write_config(&(parent + &profile("worker", &f.script)));
+    f.chat.execute(&set_version(version)).await;
     f.chat.relaunch();
     let app = f.chat.daemon.client().await;
+    stopped(&app, &f.child).await;
+    assert_eq!(interrupted(&f.script), 1);
+}
+
+#[tokio::test]
+async fn a_missing_profile_does_not_prevent_a_stop_on_the_original_tool() {
+    let mut f = family(false, false).await;
+    drop(f.app);
+    f.chat.terminate(PATIENCE).await;
+    f.chat
+        .daemon
+        .write_config(&profile("synth", &f.chat.script));
+    f.chat.relaunch();
+    let app = f.chat.daemon.client().await;
+    call(&app, "agents.interrupt", stop(&f.parent)).await;
     stopped(&app, &f.child).await;
     assert_eq!(interrupted(&f.script), 1);
 }
