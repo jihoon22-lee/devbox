@@ -3,7 +3,7 @@
 
 use super::{command::tool_line, launch::unusable, probe, store as chats, wire::*};
 use crate::{
-    command_path::{ResolvedCommand, plain_words, program_of, version},
+    command_path::{ResolvedCommand, plain_words, program_of},
     model::AgentsError,
     profile::{ToolProfile, chat_family},
     reserve::{program_name, tool_name},
@@ -64,6 +64,7 @@ struct Told {
 #[derive(Clone)]
 struct Launched {
     key: Key,
+    family: Family,
     version: Option<String>,
 }
 
@@ -278,6 +279,7 @@ impl AgentsService {
         } else {
             None
         };
+        let rpc = matches!(family, Family::Pi | Family::Omp);
         super::locked(&slot.told).answer = None;
         let started = Instant::now();
         let mut line = tool_line(profile, found, &[]);
@@ -294,7 +296,15 @@ impl AgentsService {
                 .iter()
                 .skip(1)
                 .any(|arg| matches!(arg.split('=').next(), Some("--settings" | "--config")));
-            line.tool = parsed.prefix.into();
+            if rpc {
+                if super::command::isolate(&mut line, &parsed).is_none() {
+                    return Ok(Probed::Failed {
+                        message: super::launch::CHAINED.into(),
+                    });
+                }
+            } else {
+                line.tool = parsed.prefix.into();
+            }
         }
         let (arguments, asking) = tool.probe(env!("CARGO_PKG_VERSION"));
         let folder = self.paths.data_dir.join("agent-probe");
@@ -310,18 +320,11 @@ impl AgentsService {
                 support: tool.support().to_vec(),
             };
         }
-        // Pi and omp already ran --version during the probe. Neither opening reports it,
-        // and a short first turn can finish before a second lookup would return.
-        let mut told_version = match &probed {
-            Probed::Ready { version, .. } if matches!(family, Family::Pi | Family::Omp) => {
-                version.clone()
-            }
-            _ => None,
-        };
+        let mut told_version = None;
         if let Some(program) = &key.program {
             let read = async {
                 tokio::select! {
-                    read = read_version(&program.found) => read,
+                    read = probe::read_version(family,&program.found,&folder) => read,
                     () = self.stop.cancelled() => None,
                 }
             };
@@ -353,7 +356,11 @@ impl AgentsService {
         let mut told = super::locked(&slot.told);
         told.count += 1;
         told.answer = Some((probed.clone(), Instant::now()));
-        told.version = told_version.or(told.version.take());
+        // Pi and omp name their version in the probe answer. It must expire
+        // with that answer, including when another probe fails.
+        if !rpc {
+            told.version = told_version.or(told.version.take());
+        }
         Ok(probed)
     }
 
@@ -367,25 +374,33 @@ impl AgentsService {
         family: Family,
     ) -> (Option<ChatFeatures>, Option<String>) {
         let key = key_of(profile, family, found).await;
+        let rpc = matches!(family, Family::Pi | Family::Omp);
         let (features, version) = {
             let slot = super::locked(&self.chats.probes.slots).get(&key).cloned();
             match slot {
                 Some(slot) => {
                     let told = super::locked(&slot.told);
                     let current = |at: &Instant| key.program.is_some() || at.elapsed() < UNTOLD_FOR;
-                    let features = match &told.answer {
-                        Some((Probed::Ready { support, .. }, at)) if current(at) => {
-                            Some(features_with(adapter::tool(family), support))
+                    let fallback = if rpc { None } else { told.version.clone() };
+                    match &told.answer {
+                        Some((
+                            Probed::Ready {
+                                support, version, ..
+                            },
+                            at,
+                        )) if current(at) => {
+                            let features = features_with(adapter::tool(family), support);
+                            (Some(features), if rpc { version.clone() } else { fallback })
                         }
-                        _ => None,
-                    };
-                    (features, told.version.clone())
+                        _ => (None, fallback),
+                    }
                 }
                 None => (None, None),
             }
         };
         let launched = Launched {
             key,
+            family,
             version: version.clone(),
         };
         super::locked(&self.chats.probes.launched).insert(task.to_owned(), launched);
@@ -405,15 +420,18 @@ impl AgentsService {
         let service = self.chats.service().ok()?;
         let task = task.to_owned();
         self.background.spawn(async move {
+            let folder = service.paths.data_dir.join("agent-probe");
             let read = tokio::select! {
-                read = read_version(&program.found) => read,
+                read = probe::read_version(launched.family,&program.found,&folder) => read,
                 () = service.stop.cancelled() => return,
             };
             let Some(read) = read else {
                 return;
             };
-            let slot = service.chats.probes.slot(&launched.key);
-            super::locked(&slot.told).version = Some(read.clone());
+            if !matches!(launched.family, Family::Pi | Family::Omp) {
+                let slot = service.chats.probes.slot(&launched.key);
+                super::locked(&slot.told).version = Some(read.clone());
+            }
             // The opening may not be stored yet, which would take the version off again.
             for _ in 0..100 {
                 let read = read.clone();
@@ -445,10 +463,6 @@ impl AgentsService {
 
 fn stopping() -> Fail<AgentsError> {
     Fail::Internal("ask a tool: the daemon is stopping".into())
-}
-
-async fn read_version(program: &Path) -> Option<String> {
-    version(program, &std::env::var_os("PATH").unwrap_or_default()).await
 }
 
 #[cfg(test)]

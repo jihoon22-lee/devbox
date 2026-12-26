@@ -50,16 +50,17 @@ impl Actor {
         if keeps(&chat.record) {
             return false;
         }
+        let once = chat.record.generation_trust;
         let looked = self.svc.task_trust(
             (&task, &chat.record.tool),
             &open.folder,
             None,
-            None,
+            once.clone(),
             false,
-            false,
+            true,
         );
         let used = looked.await.and_then(|trust| Ok(trust.used()?));
-        used.is_ok_and(|(used, _)| used.is_of(open))
+        used.is_ok_and(|(used, checked)| used.is_of(open) && checked == once)
     }
 
     /// `writes` without the instructions the open tool must not get now. The adapter is told that

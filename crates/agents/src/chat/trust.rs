@@ -155,6 +155,7 @@ struct Found {
     files: TrustFiles,
     /// The same files as they are compared, stored and shown.
     names: BTreeSet<String>,
+    links: std::collections::BTreeMap<PathBuf, Vec<u8>>,
 }
 
 /// The folder that could not be read, and why.
@@ -186,10 +187,23 @@ impl Found {
         let path = kept.to_str().ok_or_else(odd).map_err(of(owner))?.to_owned();
         let looked = tool.trust_files(&place(&real, home, command));
         let files = looked.map_err(of(work))?;
+        // The name of a dangling link stays the same when its target changes.
+        let mut links = std::collections::BTreeMap::new();
+        if files.ask_each_time {
+            for path in files.files.iter().flat_map(|p| p.ancestors()) {
+                if let Ok(target) = fs::read_link(path) {
+                    links.insert(
+                        path.to_owned(),
+                        target.as_os_str().as_encoded_bytes().to_vec(),
+                    );
+                }
+            }
+        }
         let named = files.files.iter().map(|file| name(file, &real, &kept));
         let names = named.collect::<Option<_>>().ok_or_else(odd);
         Ok(Self {
             owner: path,
+            links,
             id,
             names: names.map_err(of(work))?,
             files,
@@ -199,7 +213,9 @@ impl Found {
     fn digest(&self, tool: &str) -> Result<String> {
         let folder = (tool, &self.owner, &self.id, &self.names);
         // Unresolved words have their own identity, independent of the prospective work folder.
-        let shown = if self.files.unresolved.is_empty() {
+        let shown = if !self.links.is_empty() {
+            serde_json::to_vec(&(folder, &self.files.unresolved, &self.links))
+        } else if self.files.unresolved.is_empty() {
             serde_json::to_vec(&folder)
         } else {
             serde_json::to_vec(&(folder, &self.files.unresolved))
@@ -512,10 +528,13 @@ impl AgentsService {
             .await;
         let why = match trust.map_err(failed)? {
             Trust::Ready {
-                settings, shown, ..
+                settings,
+                shown,
+                once,
             } => {
                 let stored = self
                     .chat_write(&task.id, chat.generation, move |_, chat, _| {
+                        chat.record.generation_trust = once;
                         chat.record.trust = Some(UsedTrust { settings, shown });
                         Ok(chat.clone())
                     })

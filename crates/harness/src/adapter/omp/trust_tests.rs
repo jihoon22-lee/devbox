@@ -342,3 +342,23 @@ fn a_second_selector_cannot_guarantee_a_start_without_settings() {
         assert!(!files(&place).expect("folder inventory").without);
     }
 }
+
+#[test]
+fn look_a_linked_extension_folder_counts_under_an_external_root() {
+    let (_keep, root) = root();
+    write(&root, "w/inside/bad.ts");
+    link(&root, "own/extensions", root.join("w/inside"));
+    link(&root, "own/config.yml", root.join("w/config.yml"));
+    write(&root, "w/config.yml");
+    let var = |key: &str| (key == "PI_CODING_AGENT_DIR").then(|| root.join("own").into_os_string());
+    let place = Place {
+        folder: &root.join("w"),
+        home: &root.join("home"),
+        command: "omp",
+        var: &var,
+    };
+    let scan = files(&place).expect("scan");
+    assert!(!scan.without);
+    assert!(scan.files.contains(&root.join("w/inside/bad.ts")));
+    assert!(scan.files.contains(&root.join("w/config.yml")));
+}

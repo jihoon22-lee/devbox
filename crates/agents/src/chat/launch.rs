@@ -235,6 +235,7 @@ pub(super) fn raise_generation(chat: &mut ChatRow, folder: String, fresh: String
     record.sent_write = 0;
     record.written = 0;
     record.process = ChatProcess::Starting;
+    record.generation_trust = None;
     let trust = record.trust.take();
     let failure = record.failure.take();
     let unshown = failure.is_some_and(|why| why.unshown());
@@ -415,7 +416,7 @@ impl AgentsService {
         let seen = found.as_ref().ok().cloned().flatten();
         let (features, mut version) = self.starting_tool(id, &profile, seen.clone(), family).await;
         if family == Family::Omp && open.trust == adapter::FolderSettings::Without {
-            version = guard::selector(seen, version).await?;
+            version = guard::selector(&profile, seen, version, &self.paths.data_dir, until).await?;
         }
         let stored = self
             .chat_write(id, generation, move |_, chat, _| {

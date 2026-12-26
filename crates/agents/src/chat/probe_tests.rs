@@ -35,6 +35,7 @@ impl Owned {
             line: ToolLine {
                 tool: tool.into(),
                 path: None,
+                remove: &[],
             },
         }
     }
@@ -455,6 +456,7 @@ async fn codex(setup: &str, before: &str) -> (Probed, TempDir) {
         )
         .into(),
         path: None,
+        remove: &[],
     };
     let codex = adapter::tool(Family::Codex);
     let (arguments, probe) = codex.probe("0.0.0");
@@ -527,6 +529,7 @@ async fn synthetic(script: &str) -> Probed {
     let line = ToolLine {
         tool: format!("python3 {} {}", quoted(&tool), quoted(&path)).into(),
         path: None,
+        remove: &[],
     };
     let (arguments, probe) = adapter::tool(Family::Synthetic).probe("0.0.0");
     let folder = dir.path().join("agent-probe");

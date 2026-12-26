@@ -118,42 +118,79 @@ pub fn inventory(
         return Ok(false);
     }
     let root = repository_root(place.folder)?.unwrap_or(place.folder);
+    let inside =
+        |p: &Path| p.starts_with(root) || (p != Path::new("/") && place.folder.starts_with(p));
     let mut local = false;
     for path in paths {
-        let given = place.folder.join(&path);
+        let given = place.folder.join(path);
         let real = destination(&given)?;
-        let inside =
-            |p: &Path| p.starts_with(root) || (p != Path::new("/") && place.folder.starts_with(p));
-        if !inside(&real) && !inside(&given) {
+        if inside(&given) || inside(&real) {
+            local = true;
+            if inside(&given) {
+                all.insert(given.clone());
+            }
+            all.insert(real.clone());
+            if real.is_dir() {
+                all.extend(found(&real, &[""], &[])?);
+            }
+        }
+        if !real.is_dir() {
             continue;
         }
-        local = true;
-        if inside(&given) && given != real {
-            all.insert(given);
-        }
-        all.insert(real.clone());
-        if real.is_dir() {
-            all.extend(found(
-                &real,
-                &[
-                    "",
-                    "extensions",
-                    "hooks/pre",
-                    "hooks/post",
-                    "tools",
-                    "commands",
-                    "plugins",
-                    "agent/extensions",
-                    "agent/tools",
-                    "agent/hooks/pre",
-                    "agent/hooks/post",
-                ],
-                &[],
-            )?);
+        // A settings root outside the checkout may point back into it,
+        // including through an individual entry in an extension directory.
+        for base in [real.clone(), real.join("agent")] {
+            for child in CHILDREN {
+                let given = base.join(child);
+                let resolved = destination(&given)?;
+                let local_child = inside(&given) || inside(&resolved);
+                if local_child && resolved.try_exists()? {
+                    local = true;
+                    all.insert(resolved.clone());
+                }
+                for entry in found(&resolved, &[""], &[])? {
+                    if local_child {
+                        all.insert(entry);
+                    } else if entry.is_symlink() {
+                        let target = destination(&entry)?;
+                        if inside(&target) {
+                            all.insert(target);
+                            local = true;
+                        }
+                    }
+                }
+            }
         }
     }
     Ok(local)
 }
+
+const CHILDREN: &[&str] = &[
+    "settings.json",
+    "config.yml",
+    "config.yaml",
+    "mcp.json",
+    ".mcp.json",
+    "plugin-overrides.json",
+    "lsp.json",
+    "lsp.yml",
+    "lsp.yaml",
+    ".lsp.json",
+    ".lsp.yml",
+    ".lsp.yaml",
+    "extensions",
+    "hooks/pre",
+    "hooks/post",
+    "tools",
+    "commands",
+    "plugins",
+    "plugins/node_modules",
+    "skills",
+    "prompts",
+    "themes",
+    "SYSTEM.md",
+    "APPEND_SYSTEM.md",
+];
 
 #[cfg(test)]
 mod tests {

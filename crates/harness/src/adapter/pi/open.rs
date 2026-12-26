@@ -38,7 +38,7 @@ pub(super) fn default_home(place: &crate::adapter::Place<'_>) -> Option<std::pat
     if line
         .assignments
         .iter()
-        .any(|k| k == "HOME" || k == "PI_CODING_AGENT_DIR" || k == "PI_SESSION_DIR")
+        .any(|(k, _)| k == "HOME" || k == "PI_CODING_AGENT_DIR" || k == "PI_SESSION_DIR")
         || ["PI_CODING_AGENT_DIR", "PI_SESSION_DIR"]
             .iter()
             .any(|k| (place.var)(k).is_some())

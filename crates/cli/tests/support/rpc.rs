@@ -57,7 +57,9 @@ impl RpcChat {
             .canonicalize()
             .expect("scripted tool");
         let fake = devbox_core::sh_quote(fake.to_str().expect("UTF-8 path"));
-        let body = format!("#!/bin/sh\nexec python3 -B {fake} \"$@\"\n");
+        let body = format!(
+            "#!/bin/sh\nexport PI_CODING_AGENT_DIR=\"${{PI_CODING_AGENT_DIR:-$HOME/scripted}}\"\nexec python3 -B {fake} \"$@\"\n"
+        );
         chat.fake(tool.profile, &body);
         Self { chat, tool, dir }
     }

@@ -12,6 +12,7 @@ use devbox_harness::host::start::ToolCommand;
 pub(super) struct ToolLine {
     pub tool: ToolCommand,
     pub path: Option<String>,
+    pub remove: &'static [&'static str],
 }
 
 /// More arguments, each of them one word for the tool.
@@ -53,5 +54,33 @@ pub(super) fn tool_line(
     ToolLine {
         tool: with(&tool, arguments),
         path,
+        remove: &[],
     }
+}
+
+pub(super) const REDIRECTS: &[&str] = &[
+    "PI_CODING_AGENT_DIR",
+    "PI_CONFIG_DIR",
+    "PI_CONFIG_FILES",
+    "PI_PROFILE",
+    "PI_SHELL_PREFIX",
+    "PI_SESSION_DIR",
+    "OMP_CODING_AGENT_DIR",
+    "OMP_CONFIG_DIR",
+    "OMP_CONFIG_FILES",
+    "OMP_PROFILE",
+    "OMP_SHELL_PREFIX",
+    "OMP_SESSION_DIR",
+];
+
+/// Keep quoting and program selection but drop settings before folder consent.
+pub(super) fn isolate(
+    line: &mut ToolLine,
+    parsed: &devbox_harness::profile::Invocation<'_>,
+) -> Option<()> {
+    line.remove = REDIRECTS;
+    let mut assigned = REDIRECTS.to_vec();
+    assigned.push("HOME");
+    line.tool = parsed.without_assignments(&assigned)?.into();
+    Some(())
 }

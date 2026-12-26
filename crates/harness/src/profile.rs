@@ -212,6 +212,28 @@ pub struct Invocation<'a> {
     pub unresolved: bool,
 }
 
+impl Invocation<'_> {
+    /// Drop selected assignments without changing quoting, wrappers or expansions.
+    pub fn without_assignments(&self, names: &[&str]) -> Option<String> {
+        let mut line = String::new();
+        let mut start = 0;
+        for word in split(self.prefix)? {
+            let raw = &self.prefix[start..word.end];
+            start = word.end;
+            if word.end != self.prefix.len()
+                && word
+                    .text
+                    .split_once('=')
+                    .is_some_and(|(key, _)| names.contains(&key))
+            {
+                continue;
+            }
+            line.push_str(raw);
+        }
+        Some(line)
+    }
+}
+
 /// Read past shell assignments, optionless env, exec, and nice with an optional adjustment.
 pub fn invocation<'a>(command: &'a str, home: Option<&Path>) -> Option<Invocation<'a>> {
     let mut words = split(command)?.into_iter().peekable();

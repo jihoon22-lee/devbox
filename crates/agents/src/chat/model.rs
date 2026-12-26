@@ -301,6 +301,8 @@ pub struct ChatRecord {
     /// How this generation was opened with the settings files of its folder. `None` before the
     /// last look at them.
     pub trust: Option<UsedTrust>,
+    /// An answer for uncertain settings, scoped to this generation only.
+    pub generation_trust: Option<TrustAnswer>,
     /// The files of the folder are others than the open tool was opened with, and the user has
     /// answered for them: it is opened again before anything else goes out. Not whether they also
     /// said yes to the end of what still runs, which holds for the moment it was given alone.

@@ -189,15 +189,7 @@ impl Probing {
     /// its answers may have another shape.
     fn ran(&mut self, code: Option<i32>, out: &[u8], err: &[u8]) -> ProbeStep {
         let needs = self.asks.needs;
-        // omp writes it to the standard error when the command has `--mode json`.
-        let [out, err] = [out, err].map(String::from_utf8_lossy);
-        // `1.10.0` or `omp/19.8.0`.
-        let words = out.split_whitespace().chain(err.split_whitespace());
-        let words = words.filter(|_| code == Some(0));
-        let version = words
-            .filter_map(|word| word.rsplit('/').next())
-            .find(|word| older(word, needs).is_some())
-            .map(message);
+        let version = version_of(code, out, err, needs);
         if let Some(version) = &version
             && older(version, needs) == Some(true)
         {
@@ -283,4 +275,17 @@ fn failed(text: &str) -> ProbeStep {
     ProbeStep::Done(Probed::Failed {
         message: message(text),
     })
+}
+
+/// The version in a successful standalone reply, shared with cold launches.
+pub fn version_of(code: Option<i32>, out: &[u8], err: &[u8], needs: &str) -> Option<String> {
+    // omp writes it to the standard error when the command has `--mode json`.
+    let [out, err] = [out, err].map(String::from_utf8_lossy);
+    // `1.10.0` or `omp/19.8.0`.
+    let words = out.split_whitespace().chain(err.split_whitespace());
+    let words = words.filter(|_| code == Some(0));
+    words
+        .filter_map(|word| word.rsplit('/').next())
+        .find(|word| older(word, needs).is_some())
+        .map(message)
 }
