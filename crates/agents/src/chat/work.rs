@@ -5,14 +5,14 @@ use super::{
     conversation::features_of,
     model::{ChatProcess, ChatRecord},
     procs::{self, Named, Own, Proc, host_generation, line, of_scopes, of_task},
-    reopen::ReopenFor,
+    reopen::{ReopenFor, timed_out_without_turn},
     store::{self as chats, ReadChat},
     wire::ConfigureChat,
 };
 use crate::{
     model::{AgentMode, AgentTask, AgentsError},
     resources::control_group,
-    service::{AgentsService, Result},
+    service::{AgentsService, Result, now_ms},
 };
 use devbox_harness::{
     adapter::{Tool, TurnBy},
@@ -49,6 +49,12 @@ struct Stored {
     /// The database did not answer, so nothing is known. `record` alone can also be missing
     /// because this version cannot read it.
     failed: bool,
+}
+
+fn live_compaction(record: &ChatRecord) -> Option<i64> {
+    record
+        .compacting
+        .filter(|&since| !timed_out_without_turn(since, record.turn.is_some(), now_ms()))
 }
 
 /// What an end of the conversation's tool would end too.
@@ -290,7 +296,7 @@ impl AgentsService {
                 r.sends,
                 &r.turn,
                 &r.awaiting_turn,
-                r.compacting,
+                live_compaction(r),
                 &r.work,
                 r.tool_process,
                 &r.baseline,
@@ -328,6 +334,7 @@ impl AgentsService {
         };
         let work = procs::work(&processes.all, &own);
         let jobs = record.work.iter().flatten().filter(|_| on);
+        let compacting = live_compaction(&record);
         let state = if stored.failed {
             String::new()
         } else {
@@ -345,7 +352,7 @@ impl AgentsService {
                     consent.work.insert(id);
                 }
             }
-            if let Some(since) = record.compacting {
+            if let Some(since) = compacting {
                 consent.work.insert(digest(("compact", since)));
             }
             for request in &stored.requests {
@@ -367,7 +374,7 @@ impl AgentsService {
         StillRunning {
             state,
             turn: record.turn.is_some()
-                || record.compacting.is_some()
+                || compacting.is_some()
                 || record.awaiting_turn.is_some()
                 || sending
                 || !stored.requests.is_empty(),

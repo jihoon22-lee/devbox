@@ -12,6 +12,11 @@ const STOP_MS: i64 = 10_000;
 /// The same for an instruction that is neither confirmed nor answered with a turn.
 const SENDING_MS: i64 = 30_000;
 
+/// Once a turn has opened, elapsed time alone cannot tell us the work stopped.
+pub(super) fn timed_out_without_turn(since: i64, turn: bool, now_ms: i64) -> bool {
+    !turn && now_ms.saturating_sub(since) > SENDING_MS
+}
+
 /// Why a conversation is opened again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReopenFor {
@@ -72,10 +77,12 @@ pub(crate) fn may_open(
     let longer = |since: Option<i64>, limit| since.is_some_and(|at| now_ms - at > limit);
     let gone = matches!(s.process, ChatProcess::Off | ChatProcess::Unknown) || s.failed;
     let sent = [s.sending_since, s.awaiting_since, s.compacting_since];
-    let unanswered = sent.into_iter().any(|since| longer(since, SENDING_MS));
+    let unanswered = sent
+        .into_iter()
+        .flatten()
+        .any(|since| timed_out_without_turn(since, s.turn, now_ms));
     // A turn shows that an instruction or the compaction arrived, and nothing of a setting.
-    let stuck =
-        longer(s.stopping, STOP_MS) || longer(s.asked_since, SENDING_MS) || (!s.turn && unanswered);
+    let stuck = longer(s.stopping, STOP_MS) || longer(s.asked_since, SENDING_MS) || unanswered;
     // Only the tool's own record can tell whether an unconfirmed instruction arrived.
     let idle = s.process == ChatProcess::On
         && !s.turn

@@ -137,7 +137,7 @@ async fn a_pending_send_does_not_cover_a_later_manual_compaction() {
     let sent = shown(&f, "a").await;
     f.write("a", |_, chat, _| {
         chat.record.awaiting_turn = None;
-        chat.record.compacting = Some(42);
+        chat.record.compacting = Some(crate::service::now_ms());
         Ok(())
     })
     .await;
