@@ -106,3 +106,68 @@ fn review_a_background_job_is_only_a_nested_parent() {
     let nested = fed(&mut drive, line);
     assert!(request(&nested).1.about.is_some());
 }
+
+#[test]
+fn look_task_and_elided_arguments_must_agree_with_the_title() {
+    for (tool, start, title) in [
+        (
+            "task",
+            json!({"agent":"writer","task":"original"}),
+            "Agent: reader\nTask:\nchanged",
+        ),
+        (
+            "task",
+            json!({"agent":"writer","task":"original"}),
+            "Agent: writer\nTask:\nchanged",
+        ),
+        (
+            "task",
+            json!({"tasks":[{"agent":"writer","task":"x"},{"agent":"reader","task":"original"}]}),
+            "Batch agents: writer ×1, reader ×1\nAgent: writer\nTask:\nx\nAgent: reader\nTask:\nchanged",
+        ),
+        (
+            "task",
+            json!({"agent":"writer","task":"original"}),
+            "Agent: changed",
+        ),
+        (
+            "mcp__x",
+            json!({"text":"original"}),
+            "Arguments:\n{\n  \"text\": \"changed[…4ch elided…]\"\n}",
+        ),
+        (
+            "bash",
+            json!({"command":"original"}),
+            "Command: ori[…4ch elided…]changed",
+        ),
+    ] {
+        let mut drive = running();
+        begin(&mut drive, "c", tool, start);
+        let title = format!("Allow tool: {tool}\n{title}");
+        let step = fed(&mut drive, select("u", "c", &title, &options(tool)));
+        let card = request(&step).1;
+        assert!(
+            !card.complete && card.answers == [ChatChoice::Refuse],
+            "{title}"
+        );
+        let text = format!("{:?}", card.ask);
+        assert!(
+            text.contains("original") && text.contains("changed"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn look_a_visible_prefix_and_suffix_can_identify_shortened_arguments() {
+    let mut drive = running();
+    let tool = "mcp__x";
+    begin(&mut drive, "c", tool, json!({"text":"original"}));
+    let title = "Allow tool: mcp__x\nArguments:\n{\n  \"text\": \"ori[…3ch elided…]al\"\n}";
+    let step = fed(&mut drive, select("u", "c", title, &options(tool)));
+    let card = request(&step).1;
+    assert!(
+        card.complete && card.answers.contains(&ChatChoice::AllowOnce),
+        "{card:?}"
+    );
+}

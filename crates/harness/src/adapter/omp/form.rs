@@ -519,8 +519,11 @@ fn asked_by(card: &Deck) -> (ChatField, String) {
 pub(super) fn card(asked: &Asked, of_ask: bool) -> Card {
     let (mut text, mut fields, hidden) = Form::new(pieces(&asked.html)).read();
     let mut sensitive = false;
+    let mut unsupported = false;
     for (field, _) in &mut fields {
-        if field.secret || (asked.secret && (field.kind == FieldKind::Text || field.other)) {
+        if field.secret || asked.secret {
+            // A fixed list of choices has no masked input for its value.
+            unsupported |= !field.other && matches!(field.kind, FieldKind::One | FieldKind::Many);
             sensitive = true;
             field.secret = true;
             field.multiline = false;
@@ -531,6 +534,9 @@ pub(super) fn card(asked: &Asked, of_ask: bool) -> Card {
         warn(&mut text);
     }
     let cut = asked.html.ends_with(ELIDED);
+    if unsupported {
+        fields.clear();
+    }
     let complete = !(asked.unread || cut || hidden || fields.is_empty());
     if !complete {
         text = [text.as_str(), UNREAD].join("\n").trim_start().to_owned();

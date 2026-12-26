@@ -34,7 +34,7 @@ fn delegated(args: Value, lines: &str) -> String {
 
 #[test]
 fn the_agent_is_said_when_the_input_names_none() {
-    let batch = "Batch agents: task ×1, quick_task ×1\nName: One\nAgent: task\nTask:\nx";
+    let batch = "Batch agents: task ×1, quick_task ×1\nName: One\nAgent: task\nTask:\nx\nAgent: quick_task\nTask:\ny";
     let cases = [
         // omp takes one by itself, and says it only in the title.
         (

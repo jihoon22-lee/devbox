@@ -264,69 +264,8 @@ fn cut(ask: &ChatAsk) -> bool {
     matches!(body, ChatItemBody::Request(request) if !request.complete)
 }
 
-/// Compare the title with the start before hiding any repeated arguments.
-fn consistent(tool: &str, args: &Map<String, Value>, title: &str) -> bool {
-    let mut lines = title.split('\n').skip(1).skip_while(|line| of_omp(line));
-    let Some(first) = lines.next() else {
-        return true;
-    };
-    let agrees = |key: &str, shown: &str| {
-        let Some(value) = args.get(key).and_then(Value::as_str) else {
-            return false;
-        };
-        if elided(shown) {
-            let prefix = shown.split_once("[…").map_or(shown, |(start, _)| start);
-            value.starts_with(prefix)
-        } else {
-            value == shown
-        }
-    };
-    match tool {
-        "bash" => {
-            let Some(start) = first.strip_prefix("Command: ") else {
-                return false;
-            };
-            agrees(
-                "command",
-                &std::iter::once(start)
-                    .chain(lines)
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            )
-        }
-        "edit" if first.starts_with("File: ") => {
-            let path = first.trim_start_matches("File: ");
-            agrees("path", path)
-                || args
-                    .get("input")
-                    .and_then(Value::as_str)
-                    .is_some_and(|input| {
-                        input
-                            .lines()
-                            .any(|line| line.strip_prefix("@@:open ") == Some(path))
-                    })
-        }
-        "eval" if first.starts_with("Language: ") => {
-            lines.next() == Some("Code:") && agrees("code", &lines.collect::<Vec<_>>().join("\n"))
-        }
-        "read" if first.starts_with("Path: ") => agrees("path", &first["Path: ".len()..]),
-        "write" => {
-            let Some(path) = first.strip_prefix("Path: ") else {
-                return false;
-            };
-            agrees("path", path)
-                && (lines.next() != Some("Content:")
-                    || agrees("content", &lines.collect::<Vec<_>>().join("\n")))
-        }
-        _ if first == "Arguments:" => {
-            let body = lines.collect::<Vec<_>>().join("\n");
-            elided(&body)
-                || serde_json::from_str::<Map<String, Value>>(&body)
-                    .is_ok_and(|shown| shown == *args)
-        }
-        _ => true,
-    }
-}
+mod title;
+use title::consistent;
 
 /// The card of an approval. What it does not show cannot be allowed.
 pub(super) fn card(asked: &Asked, talk: &Talk, jobs: &Jobs, mode: Option<&str>) -> Card {
@@ -407,6 +346,13 @@ fn written_card(asked: &Asked, talk: &Talk, jobs: &Jobs, mode: Option<&str>, fit
     }
     if !complete {
         say(UNTOLD);
+        if !inner
+            && args.is_none()
+            && let Some(call) = call
+        {
+            say("도구가 시작할 때 알린 입력");
+            say(&format!("{}\n{}", call.name, call.input));
+        }
     }
     if tool == "write" && !shown.files.is_empty() {
         let content = text("content").unwrap_or_default();

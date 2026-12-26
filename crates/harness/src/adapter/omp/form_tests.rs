@@ -533,3 +533,30 @@ fn review_marked_secrets_never_leave_with_a_preset() {
             .contains("private")
     );
 }
+
+#[test]
+fn look_a_secret_number_has_no_default_and_warns_about_the_model() {
+    let mut line = form(
+        "<input type=number name=pin value=123456><input type=date name=day value=2001-01-01>",
+    );
+    line["secret"] = true.into();
+    let (_, card) = asked(line);
+    let (text, fields) = read(&card);
+    assert!(text.contains("모델"));
+    assert!(
+        fields
+            .iter()
+            .all(|field| field.secret && field.preset.is_empty())
+    );
+    assert!(!format!("{card:?}").contains("123456"));
+}
+
+#[test]
+fn look_a_sensitive_control_without_a_masked_input_is_declined() {
+    let mut line =
+        form("<select name=secret><option value=private selected>Secret</option></select>");
+    line["secret"] = true.into();
+    let (_, request) = asked(line);
+    assert!(!request.complete && read(&request).1.is_empty());
+    assert!(!format!("{request:?}").contains("private"));
+}
