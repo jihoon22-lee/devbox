@@ -5,8 +5,9 @@ use crate::{
     profile::ToolProfile, reserve::named_family,
 };
 use devbox_harness::{
-    adapter::{self, Family, Support, SupportItem, older},
+    adapter::{self, Family, Open, Support, SupportItem, older},
     delegate::{Delegate, DelegateWay, new_server_name},
+    host::start::AskStart,
     model::{NoticeCode, PermissionChoice},
     rights::{self, delegates_from},
 };
@@ -16,6 +17,21 @@ pub(super) fn supported(family: Family, version: Option<&str>, available: bool) 
     available
         && adapter::tool(family).delegates() != DelegateWay::No
         && version.and_then(|v| older(v, delegates_from(family))) == Some(false)
+}
+
+fn server_name(profile: &ToolProfile, mut next: impl FnMut() -> String) -> String {
+    let words = profile
+        .acp
+        .clone()
+        .or_else(|| crate::command_path::plain_words(&profile.command));
+    loop {
+        let name = next();
+        if !profile.command.contains(&name)
+            && !words.iter().flatten().any(|word| word.contains(&name))
+        {
+            return name;
+        }
+    }
 }
 
 impl AgentsService {
@@ -41,6 +57,20 @@ impl AgentsService {
             return Err(crate::AgentsError::DelegationChanged { version: current }.into());
         }
         Ok(())
+    }
+
+    pub(crate) fn ask_start(&self, id: &str, open: &Open, way: DelegateWay) -> Option<AskStart> {
+        let delegate = open.delegate.as_ref()?;
+        let DelegateWay::Server { parent, again } = way else {
+            return None;
+        };
+        Some(AskStart {
+            program: delegate.program.as_str().into(),
+            socket: self.paths.agent_ask_socket(id, open.generation),
+            parent,
+            again,
+            file: None,
+        })
     }
 
     pub(crate) fn delegation_support(
@@ -81,9 +111,11 @@ impl AgentsService {
         family: Family,
         id: &str,
         generation: u32,
+        profile: &ToolProfile,
     ) -> impl FnOnce(&Transaction<'_>, &AgentTask) -> rusqlite::Result<Option<Delegate>> + use<>
     {
         let way = adapter::tool(family).delegates();
+        let profile = profile.clone();
         let socket = self.paths.agent_ask_socket(id, generation);
         let program = self.devbox_bin.clone();
         let available = self.delegation_available;
@@ -127,7 +159,7 @@ impl AgentsService {
                 DelegateWay::OwnLine => (String::new(), vec![]),
             };
             Ok(Some(Delegate {
-                server: new_server_name(),
+                server: server_name(&profile, new_server_name),
                 program,
                 arguments,
             }))
@@ -169,4 +201,59 @@ pub(crate) fn opened(
     };
     disable(tx, chat)?;
     Ok(Some(warning))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::test_fixture::Fixture;
+    use devbox_harness::delegate::ServerParent;
+
+    #[test]
+    fn a_name_in_the_profile_is_drawn_again() {
+        let used = "devbox_delegate_1a2b3c4d";
+        let free = "devbox_delegate_12345678";
+        let mut profile = crate::profile::builtin().remove(0);
+        for command in [
+            format!("claude --mcp-config='{{\"mcpServers\":{{\"{used}\":{{}}}}}}'"),
+            "codex -c mcp_servers.devbox_delegate_'1a2b3c4d'.command=x".to_owned(),
+        ] {
+            profile.command = command;
+            let mut names = [used, free].into_iter();
+            assert_eq!(
+                server_name(&profile, || names.next().expect("candidate").into()),
+                free
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_host_gets_the_openings_reconnect_policy() {
+        let f = Fixture::new();
+        let mut open = Open {
+            generation: 2,
+            ..Open::default()
+        };
+        for again in [false, true] {
+            let way = DelegateWay::Server {
+                parent: ServerParent::Tool,
+                again,
+            };
+            open.delegate = None;
+            assert!(f.svc.ask_start("p", &open, way).is_none());
+            open.delegate = Some(Delegate {
+                program: f.svc.devbox_bin.clone(),
+                arguments: vec![
+                    "agent-tools".into(),
+                    f.svc.paths.agent_ask_socket("p", 2).display().to_string(),
+                ],
+                server: "devbox_delegate_1a2b3c4d".into(),
+            });
+            let start = f.svc.ask_start("p", &open, way).expect("server");
+            assert_eq!(start.again, again);
+            assert_eq!(start.socket, f.svc.paths.agent_ask_socket("p", 2));
+            assert_eq!(start.parent, ServerParent::Tool);
+            assert!(f.svc.ask_start("p", &open, DelegateWay::OwnLine).is_none());
+        }
+    }
 }

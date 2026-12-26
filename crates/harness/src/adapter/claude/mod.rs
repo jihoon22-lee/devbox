@@ -4,6 +4,7 @@ mod command;
 pub use command::can_exclude;
 mod compact;
 mod config;
+mod delegate;
 mod git;
 mod guard;
 mod items;

@@ -33,6 +33,9 @@ pub struct AskStart {
     pub socket: PathBuf,
     pub program: PathBuf,
     pub parent: ServerParent,
+    /// Whether another server may take the place of one that left this generation.
+    #[serde(default)]
+    pub again: bool,
     pub file: Option<AskFile>,
 }
 

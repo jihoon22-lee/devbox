@@ -2,7 +2,7 @@
 
 mod card;
 
-use super::{Pending, Session, guard, items, questions, wire};
+use super::{Pending, Session, guard, questions, wire};
 use crate::adapter::{Event, ItemUpdate, Step, WriteKind};
 use crate::model::text::short_id;
 use crate::model::{
@@ -193,9 +193,11 @@ impl Session {
         let ask = request.request;
         let input: Option<Value> =
             (ask.input.as_deref()).and_then(|raw| serde_json::from_str(raw.get()).ok());
-        if let Some((server, name)) = ask.tool_name.as_deref().and_then(items::mcp)
-            && crate::delegate::own_tool(Some(server), name, &self.0.open).is_some()
-        {
+        let at = ask
+            .tool_use_id
+            .as_deref()
+            .and_then(|id| self.call_of(&short_id(id), ask.agent_id.as_deref()));
+        if self.delegation_call(step, ask, at) {
             let reply = match input {
                 Some(input) if input.is_object() && !self.stopping() && !self.0.closing => {
                     json!({"behavior": "allow", "updatedInput": input})
@@ -205,10 +207,9 @@ impl Session {
             self.write_protocol(step, response(request.request_id, reply));
             return;
         }
-        let call = ask.tool_use_id.as_deref().and_then(|id| {
+        let call = at.and_then(|at| {
             let tool = ask.tool_name.as_deref().unwrap_or_default();
             let ran = input.as_ref().filter(|input| input.is_object());
-            let at = self.call_of(&short_id(id), ask.agent_id.as_deref())?;
             self.asked_about(step, at, tool, ran)
         });
         let shown = input.as_ref().is_some_and(Value::is_object);

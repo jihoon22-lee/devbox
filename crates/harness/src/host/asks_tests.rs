@@ -1,3 +1,4 @@
+mod admission;
 use super::{
     buffer::Buffer,
     conn, serve,
@@ -92,12 +93,21 @@ async fn run(test: impl AsyncFnOnce(&mut Fixture)) {
 }
 
 async fn run_with_buffer(buffer: Buffer, test: impl AsyncFnOnce(&mut Fixture)) {
+    generation(buffer, 1, true, test).await;
+}
+
+async fn generation(
+    buffer: Buffer,
+    number: u32,
+    again: bool,
+    test: impl AsyncFnOnce(&mut Fixture),
+) {
     let dir = tempfile::tempdir().expect("work");
     let folder = dir.path();
     let private = folder.join("private");
     let target = HostTarget {
         task: "a".into(),
-        generation: 1,
+        generation: number,
         socket: folder.join("host"),
     };
     let spec = StartFile {
@@ -115,6 +125,7 @@ async fn run_with_buffer(buffer: Buffer, test: impl AsyncFnOnce(&mut Fixture)) {
         ask: Some(AskStart {
             socket: private.join("ask"),
             program: folder.join("missing"),
+            again,
             parent: ServerParent::Tool,
             file: Some(AskFile {
                 path: private.join("extension"),
@@ -166,7 +177,7 @@ async fn run_with_buffer(buffer: Buffer, test: impl AsyncFnOnce(&mut Fixture)) {
     };
     timeout(Duration::from_secs(60), async {
         tokio::join!(
-            serve::serve_with_buffer(&spec, "a", 1, taken, stopped, buffer),
+            serve::serve_with_buffer(&spec, "a", number, taken, stopped, buffer),
             exercise
         );
     })
@@ -253,22 +264,6 @@ async fn a_second_server_is_quiet() {
         assert_eq!(reply(&mut third).await.0, ToServer::Welcome);
         state(&mut client, AskerState::Left).await;
         state(&mut client, AskerState::Came).await;
-    })
-    .await;
-}
-
-// codex-sub-5:87 starts a second server from the same tool, with its own pipe.
-#[tokio::test]
-async fn an_inner_agent_has_no_tools() {
-    run(async |f| {
-        let mut parent = f.welcome().await;
-        let mut client = daemon(f).await;
-        let mut inner = f.server(b'p').await;
-        assert_eq!(reply(&mut inner).await, (ToServer::Closed, vec![]));
-        call(&mut parent, 1).await;
-        asked(&mut client, 1).await;
-        answer(&client, "1", "parent");
-        assert_eq!(reply(&mut parent).await.1, b"parent");
     })
     .await;
 }
@@ -549,6 +544,7 @@ async fn an_unreadable_tool_pipe_refuses_once_and_drops_the_endpoint() {
         ask: Some(AskStart {
             socket: socket.clone(),
             program: dir.path().join("missing"),
+            again: true,
             parent: ServerParent::Tool,
             file: Some(AskFile {
                 path: extension.clone(),

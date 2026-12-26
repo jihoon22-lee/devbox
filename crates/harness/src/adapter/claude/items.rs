@@ -1,7 +1,7 @@
 //! What the model says and calls, as items: answers, thinking and tool calls, and which of them
 //! are still open.
 
-use super::{Session, wire};
+use super::{Session, delegate, wire};
 use crate::adapter::diff::{marked, sides, whole};
 use crate::adapter::{Event, ItemUpdate, Step};
 use crate::model::text::{Cleaner, clean, sha256_hex, short_id, visible};
@@ -119,10 +119,6 @@ pub(super) fn files(
     }
 }
 
-pub(super) fn mcp(name: &str) -> Option<(&str, &str)> {
-    name.strip_prefix("mcp__")?.split_once("__")
-}
-
 /// The body of a call that has not run yet. `None` for the calls that are no items.
 pub(super) fn body(tool: &str, input: &Value) -> Option<ChatItemBody> {
     let name = tool;
@@ -159,7 +155,7 @@ pub(super) fn body(tool: &str, input: &Value) -> Option<ChatItemBody> {
             edited(&text(&input.notebook_path), ChatFileChange::Edit, diff)
         }
         _ => {
-            let (server, name) = match mcp(name) {
+            let (server, name) = match delegate::mcp(name) {
                 Some((server, tool)) => (Some(visible(server)), tool),
                 None => (None, name),
             };
@@ -487,9 +483,10 @@ impl Session {
         if name == "ExitPlanMode" {
             return self.plan_item(step, turn, &short_id(&id), key, &input);
         }
-        let Some(body) = body(&name, &input) else {
+        let Some(mut body) = body(&name, &input) else {
             return;
         };
+        delegate::pending(&self.0.open, &mut body);
         let key = self.new_key(key);
         self.0.items.push(OpenItem {
             key: key.clone(),
@@ -535,8 +532,9 @@ impl Session {
         if let Some(asked) = asked {
             *shown = true;
             if *input != hash(asked)
-                && let Some(body) = body(tool, asked)
+                && let Some(mut body) = body(tool, asked)
             {
+                delegate::pending(&self.0.open, &mut body);
                 **stored = kept(&body, again);
                 *input = hash(asked);
                 step.events.push(Event::Item(ItemUpdate {

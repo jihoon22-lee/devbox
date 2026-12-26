@@ -160,7 +160,8 @@ async fn the_same_conversation_keeps_it() {
 }
 
 async fn opened(f: &Fixture, id: &'static str, version: &'static str) -> Vec<String> {
-    let attach = f.svc.for_opening(Family::Synthetic, "p", 1);
+    let profile = crate::profile::resolve(&f.svc.profiles, "synth").expect("profile");
+    let attach = f.svc.for_opening(Family::Synthetic, "p", 1, &profile);
     f.write("p", move |tx, chat, task| {
         chat.record.process = ChatProcess::Starting;
         chat.record.open = Some(Open {

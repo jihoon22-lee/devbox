@@ -488,3 +488,53 @@ async fn an_undrained_host_does_not_keep_the_server_alive() {
     exits_promptly(server).await;
     drop(host);
 }
+
+#[tokio::test]
+async fn signed_zero_shares_a_pending_id_and_keeps_its_spelling() {
+    let (mut server, mut host) = accepted().await;
+    let negative = b"{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"id\":-0,\"params\":{\"name\":\"list_targets\",\"arguments\":{}}}\n";
+    server
+        .input
+        .as_mut()
+        .expect("stdin")
+        .write_all(negative)
+        .await
+        .expect("send");
+    let (id, _) = call(&mut host, "list_targets").await;
+    server
+        .send(json!({"jsonrpc":"2.0","id":0,"method":"tools/list"}))
+        .await;
+    server
+        .send(json!({"jsonrpc":"2.0","id":"marker","method":"tools/list"}))
+        .await;
+    assert_eq!(server.read().await["id"], "marker");
+    write_frame(&mut host, &ToServer::Answer { id, error: false }, b"ok")
+        .await
+        .expect("answer");
+    let line = timeout(WAIT, server.output.next_line())
+        .await
+        .expect("deadline")
+        .expect("line")
+        .expect("response");
+    assert!(line.contains("\"id\":-0,"));
+    assert_eq!(
+        receive(&mut host).await,
+        Some((FromServer::Told { id }, vec![]))
+    );
+    server
+        .input
+        .as_mut()
+        .expect("stdin")
+        .write_all(negative)
+        .await
+        .expect("reuse");
+    let (id, _) = call(&mut host, "list_targets").await;
+    server
+        .send(json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":0}}))
+        .await;
+    assert_eq!(
+        receive(&mut host).await,
+        Some((FromServer::Cancel { id }, vec![]))
+    );
+    server.finish().await;
+}

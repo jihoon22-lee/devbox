@@ -420,7 +420,7 @@ impl AgentsService {
             });
         }
         let mut kept = open.clone();
-        let delegate = self.for_opening(family, id, generation);
+        let delegate = self.for_opening(family, id, generation, &profile);
         // Looked up once: a login shell that gives no answer is not asked twice.
         let found = match admitted {
             Some(tool) => Ok(Some(tool)),
@@ -481,7 +481,7 @@ impl AgentsService {
             None => None,
         };
         Ok(StartFile {
-            ask: None,
+            ask: self.ask_start(id, &open, tool.delegates()),
             check,
             protocol: PROTOCOL,
             socket: target.socket.clone(),

@@ -89,7 +89,7 @@ pub(super) fn start_with_stat(
             parent: ask.parent,
             started: caller::started,
         };
-        tasks.spawn(listen(listener, Arc::new(ours), send));
+        tasks.spawn(listen(listener, Arc::new(ours), send, ask.again));
         Some(files)
     } else {
         // The tool is running. Leave its lifecycle to the host and retire the endpoint.
@@ -241,7 +241,7 @@ const REFUSALS: [AskerRefusal; 4] = [
 
 type Refusals = Arc<Mutex<Vec<(AskerRefusal, mpsc::OwnedPermit<Event>)>>>;
 
-async fn listen(listener: UnixListener, ours: Arc<Ours>, send: mpsc::Sender<Event>) {
+async fn listen(listener: UnixListener, ours: Arc<Ours>, send: mpsc::Sender<Event>, again: bool) {
     // One reserved slot per reason for the entire generation. Even a full
     // replay queue cannot keep a refused socket open.
     let mut slots = Vec::new();
@@ -262,7 +262,7 @@ async fn listen(listener: UnixListener, ours: Arc<Ours>, send: mpsc::Sender<Even
                     tokio::time::sleep(Duration::from_millis(100)).await;
                     continue;
                 };
-                peers.spawn(serve(socket, ours.clone(), send.clone(), one.clone(), refused.clone()));
+                peers.spawn(serve(socket, ours.clone(), send.clone(), one.clone(), refused.clone(), again));
             }
         }
     }
@@ -274,6 +274,7 @@ async fn serve(
     send: mpsc::Sender<Event>,
     one: Arc<Semaphore>,
     refused: Refusals,
+    again: bool,
 ) {
     let Ok(peer) = socket.peer_cred() else { return };
     if !same_user(&peer, own_uid()) {
@@ -309,8 +310,15 @@ async fn serve(
     if write_frame(&mut socket, &ToServer::Welcome, &[])
         .await
         .is_err()
-        || send.send(Event::State(AskerState::Came)).await.is_err()
     {
+        return;
+    }
+    // Codex starts another server for an inner agent. Neither a waiter
+    // nor a later connection may inherit the first server's place.
+    if !again {
+        one.close();
+    }
+    if send.send(Event::State(AskerState::Came)).await.is_err() {
         return;
     }
     exchange(socket, &send).await;

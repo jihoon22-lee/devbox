@@ -130,3 +130,22 @@ fn delegation_is_told_as_it_is() {
             .contains(&(SupportItem::Delegation, support))
     );
 }
+
+#[test]
+fn another_server_cannot_claim_a_delegation_tool() {
+    let open = delegated();
+    let mut drive = Drive::opened(open.clone());
+    drive.command(instruct("i-1", ChosenSettings::default()));
+    drive.line(&started("u-1"));
+    let step = drive.line(&item(
+        "item/completed",
+        json!({
+            "type":"mcpToolCall", "id":"call", "server":"other",
+            "tool":"start_child", "status":"completed", "arguments":{}
+        }),
+    ));
+    assert!(step.events.iter().any(|event| matches!(event,
+        Event::Item(ItemUpdate { body: ChatItemBody::Tool { server, name, .. }, .. })
+            if own_tool(server.as_deref(), name, &open).is_none()
+    )));
+}

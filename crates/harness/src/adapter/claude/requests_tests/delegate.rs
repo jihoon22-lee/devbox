@@ -127,17 +127,21 @@ fn a_subagent_uses_the_same_server() {
     let input = json!({"target": "t1", "instruction": "hi"});
     let mut usage = uses("toolu_1_0", START, input.clone());
     usage["parent_tool_use_id"] = json!("inner");
-    let step = drive.line(&usage);
-    assert!(step.events.iter().any(|event| matches!(event,
-        Event::Item(ItemUpdate { body: ChatItemBody::Tool { server, name, .. }, .. })
-            if own_tool(server.as_deref(), name, &open) == Some("start_child")
+    let pending = drive.line(&usage);
+    assert!(pending.events.iter().any(|event| matches!(event,
+        Event::Item(ItemUpdate { body: ChatItemBody::Tool { server: None, name, .. }, .. })
+            if name == START
     )));
     let step = drive.line(&asks(
         "a",
         START,
         input.clone(),
-        json!({"agent_id": "inner"}),
+        json!({"agent_id": "inner", "tool_use_id":"toolu_1_0"}),
     ));
+    assert!(step.events.iter().any(|event| matches!(event,
+        Event::Item(ItemUpdate { body: ChatItemBody::Tool { server, name, .. }, .. })
+            if own_tool(server.as_deref(), name, &open) == Some("start_child")
+    )));
     assert_eq!(
         sent(&step),
         [responds(
@@ -162,4 +166,45 @@ fn delegation_is_told_as_it_is() {
             .support()
             .contains(&(SupportItem::Delegation, support))
     );
+}
+
+#[test]
+fn conflicting_mcp_identity_gets_a_card_and_no_ownership() {
+    for metadata in [
+        json!({"name":"other", "source":"dynamic"}),
+        json!({"name":SERVER, "source":"user"}),
+        json!({"name":SERVER, "source":42}),
+        json!({"name":SERVER, "source":null}),
+        json!("invalid"),
+    ] {
+        let open = delegated();
+        let mut drive = Drive::opened(open.clone());
+        drive.line(
+            &json!({"type":"system","subtype":"status","status":"requesting","session_id":ID}),
+        );
+        let input = json!({"target":"t1","instruction":"hi"});
+        drive.line(&uses("use", START, input.clone()));
+        let line = asks(
+            "id",
+            START,
+            input,
+            json!({"tool_use_id":"use","mcp_server":metadata}),
+        );
+        let step = drive.line(&line);
+        assert!(step.writes.is_empty());
+        let key = card(&step).about.expect("the call");
+        let update = drive
+            .events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                Event::Item(update) if update.key == key => Some(update),
+                _ => None,
+            })
+            .expect("tool");
+        let ChatItemBody::Tool { server, name, .. } = &update.body else {
+            panic!("tool")
+        };
+        assert_eq!(own_tool(server.as_deref(), name, &open), None);
+    }
 }

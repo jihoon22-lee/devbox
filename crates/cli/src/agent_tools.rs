@@ -150,6 +150,7 @@ struct Cancelled {
 fn same_id(left: &RawValue, right: &RawValue) -> bool {
     // Keep integer IDs exact and compare string IDs after decoding JSON escapes.
     left.get() == right.get()
+        || matches!((left.get(), right.get()), ("0", "-0") | ("-0", "0"))
         || matches!(
             (serde_json::from_str::<String>(left.get()), serde_json::from_str::<String>(right.get())),
             (Ok(a), Ok(b)) if a == b
