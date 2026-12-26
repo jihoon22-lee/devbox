@@ -264,6 +264,11 @@ fn a_quick_followup_retires_completion_but_not_the_switch_after_restart() {
                 .await
                 .expect("second send");
             // Interrupted before another completion or quiet check.
+            f.next_turn(
+                &f.sessions.join("rollout-second.jsonl"),
+                "quick",
+                "2026-10-13T00:00:07Z",
+            );
             exit_tool(&f, "first").await;
             let profiles = f.svc.profiles.clone();
             f.svc = Fixture::service(f.svc.paths.clone());
@@ -301,6 +306,101 @@ fn a_quick_followup_retires_completion_but_not_the_switch_after_restart() {
                 .close_internal(resumed.terminal_id.as_deref().expect("terminal"))
                 .await
                 .expect("close fake");
+        },
+    );
+}
+
+#[test]
+fn a_fresh_switch_plan_follows_the_current_turn_and_offset_without_losing_the_report() {
+    with_fake_tmux(
+        "resume_switch_tests::a_fresh_switch_plan_follows_the_current_turn_and_offset_without_losing_the_report",
+        || async {
+            for moved in [false, true] {
+                let f = switched(true, moved).await;
+                let path = f.sessions.join("rollout-second.jsonl");
+                exit_tool(&f, "first").await;
+                let ask = || f.svc.terminal_plan(GetAgent { id: "a".into() });
+                let original = ask().await.expect("initial preview");
+                if moved {
+                    // Force the reported turn outside the normal tail window.
+                    writeln!(
+                        fs::OpenOptions::new()
+                            .append(true)
+                            .open(&path)
+                            .expect("rollout"),
+                        "{}",
+                        "x".repeat(8 * 1024 * 1024)
+                    )
+                    .expect("large intervening line");
+                }
+                f.next_turn(&path, "interrupted", "2026-10-13T00:00:08Z");
+                assert!(
+                    f.svc
+                        .resume_confirmed("a", Some(original.plan.clone()))
+                        .await
+                        .is_err()
+                );
+                assert!(resume_files(&f).is_empty());
+                let fresh = ask().await.expect("preview after interruption");
+                assert!(fresh.needs_confirmation);
+                assert_eq!(fresh.session.as_deref(), Some("second"));
+                assert_ne!(original.plan, fresh.plan);
+                f.next_turn(&path, "interrupted", "2026-10-13T00:00:09Z");
+                assert!(
+                    f.svc
+                        .resume_confirmed("a", Some(fresh.plan.clone()))
+                        .await
+                        .is_err()
+                );
+                assert!(resume_files(&f).is_empty());
+                let latest = ask().await.expect("new offset");
+                assert_ne!(fresh.plan, latest.plan);
+                let resumed = f
+                    .svc
+                    .resume_confirmed("a", Some(latest.plan))
+                    .await
+                    .expect("confirm current");
+                assert_eq!(resumed.session_id.as_deref(), Some("second"));
+                assert!(resume_script(&f, &current_launch(&f).await).contains(" resume 'second'"));
+                f.svc
+                    .terminal
+                    .close_internal(resumed.terminal_id.as_deref().expect("terminal"))
+                    .await
+                    .expect("close fake");
+            }
+        },
+    );
+}
+
+#[test]
+fn a_newer_turn_cannot_replace_the_original_report_at_its_saved_offset() {
+    with_fake_tmux(
+        "resume_switch_tests::a_newer_turn_cannot_replace_the_original_report_at_its_saved_offset",
+        || async {
+            let f = switched(true, false).await;
+            let path = f.sessions.join("rollout-second.jsonl");
+            exit_tool(&f, "first").await;
+            f.next_turn(&path, "next", "2026-10-13T00:00:08Z");
+            let text = fs::read_to_string(&path).expect("rollout");
+            let ask = || f.svc.terminal_plan(GetAgent { id: "a".into() });
+            fs::write(&path, text.replace(&f.workdir, "/owned/other")).expect("changed folder");
+            assert!(ask().await.is_err());
+            fs::write(&path, text.replace("\"second\"", "\"others\"")).expect("changed session");
+            assert!(ask().await.is_err());
+            let saved = f.sessions.join("original");
+            fs::rename(&path, &saved).expect("original file");
+            fs::write(&path, &text).expect("same content in a different file");
+            assert!(ask().await.is_err());
+            fs::rename(saved, &path).expect("restore original");
+            fs::write(&path, text.replace("\"two\"", "\"bad\"")).expect("different original");
+            assert!(
+                f.svc
+                    .terminal_plan(GetAgent { id: "a".into() })
+                    .await
+                    .is_err()
+            );
+            assert!(f.svc.resume("a").await.is_err());
+            assert!(resume_files(&f).is_empty());
         },
     );
 }

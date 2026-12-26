@@ -454,6 +454,7 @@ impl Binding {
             .find(|h| self.launch_id.is_some() && h.conflicts_with(self.thread_id.as_deref()))?;
         let mut candidate = self.clone();
         end.clone().bind(&mut candidate);
+        candidate.turn_started_ms = end.started_ms;
         Some(candidate)
     }
 

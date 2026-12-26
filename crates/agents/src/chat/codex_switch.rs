@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     chat::store::{self, ReadChat},
     service::{AgentsService, now_ms},
-    tracker::{self, Diagnostic},
+    tracker,
 };
 
 impl Binding {
@@ -29,23 +29,11 @@ impl AgentsService {
         let root = self.paths.home.join(".codex/sessions");
         let workdir = task.workdir.clone();
         let check = candidate.clone();
-        tokio::task::spawn_blocking(move || {
-            let latest = tracker::refresh(&root, &workdir, &check)?;
-            if latest.turn_id != check.turn_id
-                || latest.turn_offset != check.turn_offset
-                || !check
-                    .rollout_stamp
-                    .as_ref()
-                    .zip(latest.rollout_stamp.as_ref())
-                    .is_some_and(|(a, b)| a.file.matches(&b.file))
-            {
-                return Err(Diagnostic::Invalid);
-            }
-            Ok(())
-        })
-        .await
-        .internal("check the reported Codex turn")?
-        .map_err(|diagnostic| AgentsError::SessionMetadata { diagnostic })?;
+        let latest =
+            tokio::task::spawn_blocking(move || tracker::switch::latest(&root, &workdir, &check))
+                .await
+                .internal("check the reported Codex turn")?
+                .map_err(|diagnostic| AgentsError::SessionMetadata { diagnostic })?;
 
         candidate.select_switch(&mut task);
         let mut plan = if task.was_chat {
@@ -97,6 +85,9 @@ impl AgentsService {
             &candidate.launch_id,
             &candidate.thread_id,
             &candidate.turn_id,
+            candidate.turn_offset,
+            &latest.turn_id,
+            latest.turn_offset,
             &plan.plan,
         ))
         .internal("describe Codex switch")?;
