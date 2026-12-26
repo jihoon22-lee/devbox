@@ -376,10 +376,15 @@ function closedAfter(value: Screen, made: Screen, tr: Transaction, fresh: Fresh)
     const at = tr.docChanged ? changes.mapPos(fold.at, 1, MapMode.TrackAfter) : fold.at;
     if (at === null || opened.has(at)) continue;
     let is = fold;
-    if (tr.docChanged) {
+    // Outside the change both line boundaries move by the same amount. A change
+    // touching either boundary can join lines, so check those in the new document.
+    if (tr.docChanged && changes.touchesRange(fold.at, fold.to)) {
       const line = doc.lineAt(at);
       if (line.from !== at) continue;
       is = { ...fold, at, from: line.to, to: doc.lineAt(changes.mapPos(fold.to, 1)).to };
+    } else if (at !== fold.at) {
+      const shift = at - fold.at;
+      is = { ...fold, at, from: fold.from + shift, to: fold.to + shift };
     }
     if (at < made.known) {
       const own = closed.get(at);

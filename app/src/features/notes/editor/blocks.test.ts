@@ -277,6 +277,20 @@ const long = (piece: (index: number) => string) => {
   return note;
 };
 
+test("typing between folded callouts reads only nearby lines and shifts later folds", () => {
+  const side = "> [!NOTE]- 제목\n> 본문\n\n".repeat(256);
+  const state = read(make(side + "문단\n\n" + side));
+  const at = side.length + 1;
+  const before = hiddenFolds(state);
+  expect(before).toHaveLength(512);
+  const lines = vi.spyOn(Object.getPrototypeOf(state.doc), "lineAt");
+  const next = state.update({ changes: { from: at, insert: "한" }, selection: { anchor: at + 1 } }).state;
+  expect(lines.mock.calls.length).toBeLessThan(50);
+  lines.mockRestore();
+  expect(hiddenFolds(next)).toEqual(hiddenFolds(afresh(next)));
+  expect(hiddenFolds(next)[511]!.to).toBe(before[511]!.to + 1);
+});
+
 test("dense folded callouts take one pass for drag boundaries and a binary search for a cursor", () => {
   const count = 1024;
   const state = read(make("> [!NOTE]- 제목\n> 본문\n\n".repeat(count)));
