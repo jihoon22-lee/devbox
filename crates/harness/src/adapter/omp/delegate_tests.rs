@@ -43,7 +43,7 @@ fn every_ready_registers_the_five_tools() {
     }
 }
 
-fn running(success: bool) -> Drive {
+pub(super) fn running(success: bool) -> Drive {
     let mut d = Drive::ready(enabled());
     let opened = d.told(state(FRESH));
     assert!(

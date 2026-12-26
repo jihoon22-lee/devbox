@@ -122,6 +122,7 @@ impl Session {
             && q.approval
             && !q.unread
             && !q.id.is_empty()
+            && !q.tool_call_id.is_empty()
             && q.parent_tool_call_id.is_empty()
             && own_tool(None, name, &self.0.open).is_some()
             && self

@@ -113,12 +113,22 @@ fn only_our_exact_name_is_allowed() {
         })
         .expect("open turn");
     drive.command(Command::Interrupt { turn });
-    let stopped = asks("stopped", START, json!({}), json!({}));
+    let stopped = asks("stopped", START, json!({}), json!({"tool_use_id":"s"}));
     assert_eq!(sent(&drive.line(&stopped)), [refusal("stopped")]);
     let mut off = working();
     let step = off.line(&asks("off", START, json!({}), json!({})));
     assert!(step.writes.is_empty());
     card(&step);
+}
+
+#[test]
+fn delegation_without_a_tool_use_id_gets_a_card() {
+    for extra in [json!({}), json!({"tool_use_id":""})] {
+        let mut drive = Drive::opened(delegated());
+        let step = drive.line(&asks("no-id", START, json!({}), extra));
+        assert!(step.writes.is_empty());
+        card(&step);
+    }
 }
 
 #[test]

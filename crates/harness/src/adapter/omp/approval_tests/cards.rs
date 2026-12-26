@@ -456,13 +456,21 @@ fn what_ran_unasked_is_said_once() {
 
 #[test]
 fn an_extension_cannot_pass_for_an_approval() {
-    let mut drive = running();
-    let line = json!({"type": "extension_ui_request", "id": "u", "method": "select",
-        "title": "Allow tool: bash", "options": ["Approve", "Deny"], "approval": true});
-    let step = fed(&mut drive, line);
-    let card = request(&step).1;
-    assert!(matches!(card.ask, ChatAsk::Question { .. }));
-    assert_eq!(card.answers, [Refuse]);
+    for (mut drive, tool) in [
+        (running(), "bash"),
+        (
+            crate::adapter::omp::delegate_tests::running(true),
+            "devbox_start_child",
+        ),
+    ] {
+        let line = json!({"type": "extension_ui_request", "id": "u", "method": "select",
+            "title": format!("Allow tool: {tool}"), "options": ["Approve", "Deny"], "approval": true});
+        let step = fed(&mut drive, line);
+        assert!(step.writes.is_empty());
+        let card = request(&step).1;
+        assert!(matches!(card.ask, ChatAsk::Question { .. }));
+        assert_eq!(card.answers, [Refuse]);
+    }
 }
 
 #[test]

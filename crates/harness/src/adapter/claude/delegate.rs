@@ -25,6 +25,9 @@ impl Session {
         ask: &wire::CanUseTool,
         at: Option<usize>,
     ) -> bool {
+        if ask.tool_use_id.as_deref().is_none_or(str::is_empty) {
+            return false;
+        }
         let raw = ask.tool_name.as_deref().unwrap_or_default();
         let Some((server, name)) = mcp(raw) else {
             return false;
