@@ -2,6 +2,7 @@ import { openSearchPanel, SearchQuery, setSearchQuery } from "@codemirror/search
 import { EditorSelection, type Text, Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { NoteFound } from "../../rpc/gen/rpc";
+import { interrupted } from "../../workbench/open";
 import { enterTableAt } from "./editor/table/keys";
 
 /** Never relocate a stale hit, even if the same text occurs elsewhere. */
@@ -17,15 +18,16 @@ export function findText(text: string): string {
   return text.replaceAll("\\", "\\\\").replaceAll("\n", "\\n");
 }
 
-export function showFound(view: EditorView, found: NoteFound): void {
+export function showFound(view: EditorView, found: NoteFound, focus: boolean): void {
   const range = foundRange(view.state.doc, found);
   if (!range) {
-    openSearchPanel(view);
+    const search = focus && !interrupted();
+    if (search) openSearchPanel(view);
     view.dispatch({
       selection: { anchor: 0 },
       annotations: Transaction.addToHistory.of(false),
       effects: [
-        setSearchQuery.of(new SearchQuery({ search: findText(found.text) })),
+        ...(search ? [setSearchQuery.of(new SearchQuery({ search: findText(found.text) }))] : []),
         EditorView.scrollIntoView(0, { y: "start" }),
       ],
     });
@@ -41,11 +43,18 @@ export function showFound(view: EditorView, found: NoteFound): void {
     annotations: Transaction.addToHistory.of(false),
     effects: EditorView.scrollIntoView(EditorSelection.range(from, to), { y: "center" }),
   });
+  if (!focus || interrupted()) return;
   view.focus();
   // EditorHost installs the note language in a microtask on first open.
   const { doc, selection } = view.state;
   queueMicrotask(() => {
-    if (view.dom.isConnected && view.state.doc === doc && view.state.selection === selection)
+    if (
+      view.dom.isConnected &&
+      view.hasFocus &&
+      !interrupted() &&
+      view.state.doc === doc &&
+      view.state.selection === selection
+    )
       enterTableAt(view, from, true);
   });
 }

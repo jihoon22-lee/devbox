@@ -8,6 +8,7 @@ import {
   type TransactionSpec,
 } from "@codemirror/state";
 import { type EditorView, runScopeHandlers } from "@codemirror/view";
+import { interrupted } from "../../../../workbench/open";
 import { composing, heldSinceComposing } from "../../../documents/composition";
 import { unitAt } from "../../blocks/unit";
 import type { SeenPlace } from "../../viewPlace";
@@ -15,7 +16,7 @@ import { atEdge, drawnAt } from "../blocks";
 import { filter, handlers, keys, listener, on, plugin, soon } from "../guard";
 import { type Held, held, heldElement, hold, holding, inSource } from "../held";
 import { destination } from "./history";
-import { cellAt, content, readTable, type TableText, withoutLeading, written } from "./read";
+import { cellAt, content, readGrid, type TableText, withoutLeading, written } from "./read";
 
 interface Goal {
   row: number;
@@ -145,12 +146,14 @@ export function enterTableAt(view: EditorView, pos: number, found = false): bool
   if (ranges.length !== 1 || main.anchor !== pos || (!found && !main.empty)) return false;
   if (state.readOnly || state.field(held, false) === undefined || inSource(state) || composing(view)) return false;
   const unit = unitAt(state, pos);
-  if (!unit || unit === "unread" || unit.kind !== "Table" || pos < unit.from || pos > unit.to) return false;
-  const table = readTable(state.sliceDoc(unit.from, unit.to));
+  if (!unit || unit === "unread" || unit.kind !== "Table" || !unit.node || pos < unit.from || pos > unit.to)
+    return false;
+  const table = readGrid(unit.node, unit.from, state.sliceDoc(unit.from, unit.to));
   if (typeof table === "string" || cellAt(table, pos - unit.from).column === null) return false;
   view.dispatch({
     selection: { anchor: unit.from },
     effects: hold.of({ from: unit.from, at: pos }),
+    userEvent: found ? "select.search" : undefined,
     annotations: found ? Transaction.addToHistory.of(false) : undefined,
   });
   return true;
@@ -358,6 +361,11 @@ export const tableKeys: Extension = [
       }
       const dom = heldElement(view);
       const grid = dom && grids.get(dom);
+      // The selection came first. Keep it if the cell cannot take focus after the redraw.
+      if (transactions.some((tr) => tr.isUserEvent("select.search")) && (!grid || !view.hasFocus || interrupted())) {
+        view.dispatch({ selection: startState.selection, annotations: Transaction.addToHistory.of(false) });
+        return;
+      }
       if (!drawnAt(view.state, place.from) || (!grid && before && tableAt(startState, before.from))) {
         view.focus();
         view.dispatch({ selection: { anchor: place.at }, userEvent: "select" });

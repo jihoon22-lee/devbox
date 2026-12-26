@@ -1,22 +1,28 @@
-import { undoDepth } from "@codemirror/commands";
+import { redoDepth, undo, undoDepth } from "@codemirror/commands";
 import { forceParsing } from "@codemirror/language";
 import { getSearchQuery } from "@codemirror/search";
 import { EditorView } from "@codemirror/view";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcError } from "../../rpc/client";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { ToastHost, TooltipProvider, useToasts } from "../../ui";
+import { rowOpener } from "../../workbench/menus";
+import { openTarget } from "../../workbench/open";
+import { resetWorkbench, useWorkbench } from "../../workbench/store";
 import { memoryJournal } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { drawnAt, hiddenFolds } from "./editor/blocks";
 import { foldAt, folding } from "./editor/folds";
 import { NoteView } from "./NoteView";
-import { noteKey } from "./notePaths";
-import { requestPlace, usePlaces } from "./notePlace";
+import { noteKey, noteTarget } from "./notePaths";
+import { openNoteResult, requestPlace, usePlaces } from "./notePlace";
 import { useNoteViews } from "./noteViews";
 import { NotesSession } from "./session";
-import { drawLines, NotesWire } from "./test-wire";
+import { showNotes } from "./test-pane";
+import { databasePage, drawLines, NotesWire } from "./test-wire";
+import { useNoteList } from "./useNoteList";
 import * as places from "./viewPlace";
 
 vi.hoisted(() => {
@@ -33,11 +39,14 @@ const text = "# 첫째\n\n데몬 재시작\n\n끝";
 const found = { atUtf16: text.indexOf("재시작"), text: "재시작" };
 let wire: NotesWire;
 beforeEach(() => {
+  resetWorkbench();
+  useNoteList.setState(useNoteList.getInitialState());
   localStorage.clear();
   useNoteViews.setState({ modes: {}, failed: {}, last: "edit", wide: false });
   usePlaces.setState({ places: {} });
   useToasts.setState({ items: [] });
   wire = new NotesWire();
+  wire.handlers["system.info"] = () => ({ notesVaultReal: "/v" });
   wire.handlers["notes.render"] = drawLines;
   wire.docs.write(key, text);
 });
@@ -120,6 +129,21 @@ test("a stale hit fills the find field with the text that matched and makes no d
   unchanged(view);
 });
 
+test("a stale result leaves the find field the user returned to alone", async () => {
+  show();
+  const view = await editor();
+  ask({ atUtf16: 0, text: "다른 글" });
+  const input = view.dom.querySelector<HTMLInputElement>(".cm-search input")!;
+  view.focus();
+  act(() => {
+    requestPlace(path, { found: { ...found, atUtf16: 0 } });
+    input.focus();
+  });
+  expect(input).toHaveFocus();
+  expect(input).toHaveValue("다른 글");
+  unchanged(view);
+});
+
 test("reading shows the match a third of the way down, or the top with a notice, without selecting", async () => {
   useNoteViews.setState({ last: "read" });
   const showPlace = vi.spyOn(places, "showPlace");
@@ -166,6 +190,18 @@ test("a match opens a folded heading", async () => {
   unchanged(view);
 });
 
+test.each(["- 위", "> 위"])("a table attached to %s keeps both ends of the match", async (prefix) => {
+  const table = prefix + "\n| 항목 | 값 |\n|---|---|\n| 작업 | 재시작 |\n";
+  const atUtf16 = table.indexOf(found.text);
+  wire.docs.write(key, table);
+  requestPlace(path, { found: { ...found, atUtf16 } });
+  show();
+  const view = await editor();
+  await waitFor(() => expect(view.dom.querySelector(".cm-note-reason")).toHaveTextContent("윗글"));
+  expect(view.state.selection.main.toJSON()).toEqual({ anchor: atUtf16, head: atUtf16 + found.text.length });
+  unchanged(view, table);
+});
+
 test("a match in a table focuses its cell", async () => {
   const table = "글\n\n| 항목 | 값 |\n|---|---|\n| 작업 | 재시작 |\n";
   wire.docs.write(key, table);
@@ -176,6 +212,157 @@ test("a match in a table focuses its cell", async () => {
     expect(document.activeElement?.closest(".cm-note-grid [role=textbox]")).toHaveTextContent("재시작"),
   );
   unchanged(view, table);
+});
+
+test("a tree opening supersedes a search while the reader waits for its drawing", async () => {
+  useNoteViews.setState({ last: "read" });
+  const showPlace = vi.spyOn(places, "showPlace");
+  let draw!: () => void;
+  wire.handlers["notes.render"] = (params) =>
+    new Promise((resolve) => {
+      draw = () => resolve(drawLines(params));
+    });
+  showNotes(wire);
+  act(() => openNoteResult({ path, found }));
+  await waitFor(() => expect(draw).toBeDefined());
+  act(() => rowOpener(noteTarget(path)).onClick());
+  await act(async () => draw());
+  await waitFor(() => expect(screen.getByRole("region", { name: "읽기" })).toHaveTextContent("데몬 재시작"));
+  expect(showPlace.mock.calls.some((call) => call[3].pos === found.atUtf16)).toBe(false);
+  unchanged(await editor());
+});
+
+test("a failed drawing drops the hit before a retry", async () => {
+  useNoteViews.setState({ last: "read" });
+  wire.handlers["notes.render"] = () => {
+    throw new RpcError("notes.too_large", { limit: 1 });
+  };
+  requestPlace(path, { found });
+  show();
+  const alert = await screen.findByText(/^노트가 너무 크거나 복잡해 처리하지 못했습니다/);
+  const retry = within(alert).getByRole("button", { name: "다시 시도" });
+  expect(usePlaces.getState().places).toEqual({});
+  wire.handlers["notes.render"] = drawLines;
+  fireEvent.click(retry);
+  await waitFor(() => expect(screen.getByRole("region", { name: "읽기" })).toHaveTextContent("데몬 재시작"));
+  unchanged(await editor());
+});
+
+test.each(["manual", "automatic"])("%s retry after connection loss respects the document identity", async (retry) => {
+  wire.docs.failing.set("documents.claim", "connection_lost");
+  requestPlace(path, { found });
+  show();
+  await waitFor(() => expect(wire.docs.count("documents.claim")).toBeGreaterThan(0));
+  const button = await screen.findByRole("button", { name: "다시 시도" });
+  const docs = useDocuments.getState();
+  const id = docs.find(key)!.id;
+  wire.docs.failing.clear();
+  if (retry === "manual") fireEvent.click(button);
+  else act(() => docs.dispatch(id, { type: "reconnected" }));
+  const view = await editor();
+  if (retry === "manual") expect(view.state.selection.main.empty).toBe(true);
+  else expect(view.state.selection.main.toJSON()).toEqual({ anchor: found.atUtf16, head: found.atUtf16 + 3 });
+  unchanged(view);
+});
+
+function holdClaim() {
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const call = wire.docs.call.bind(wire.docs);
+  vi.spyOn(wire.docs, "call").mockImplementation(async (name, params) => {
+    const reply = await call(name, params);
+    if (name === "documents.claim") await wait;
+    return reply;
+  });
+  return release;
+}
+
+test("double-clicking a search result promotes it with its pending hit", async () => {
+  wire.handlers["search.notes"] = () => ({
+    rev: "1",
+    truncated: false,
+    items: [{ path, title: "첫째", snippet: text, rangesUtf16: [], found }],
+  });
+  showNotes(wire);
+  fireEvent.change(await screen.findByRole("searchbox", { name: "노트 찾기" }), { target: { value: found.text } });
+  const row = await screen.findByRole("button", { name: "첫째 보관함" });
+  const release = holdClaim();
+  await userEvent.dblClick(row);
+  expect(useWorkbench.getState().layout.tabs.some((tab) => tab.preview)).toBe(false);
+  await act(async () => release());
+  const view = await editor();
+  expect(view.state.selection.main.toJSON()).toEqual({ anchor: found.atUtf16, head: found.atUtf16 + 3 });
+  expect(view.hasFocus).toBe(true);
+  unchanged(view);
+});
+
+test.each(["selection", "redraw"])("cell focus respects a new destination after %s", async (step) => {
+  const table = "글\n\n| 항목 | 값 |\n|---|---|\n| 작업 | 재시작 |\n";
+  wire.docs.write(key, table);
+  showNotes(wire);
+  act(() => void openTarget(noteTarget(path)));
+  const view = await editor();
+  act(() => void forceParsing(view, table.length, 5000));
+  const atUtf16 = table.indexOf(found.text);
+  const input = screen.getByRole("searchbox", { name: "노트 찾기" });
+  act(() => openNoteResult({ path, found: { ...found, atUtf16 } }));
+  if (step === "redraw") await Promise.resolve();
+  input.focus();
+  await act(async () => Promise.resolve());
+  expect(input).toHaveFocus();
+  expect(view.state.selection.main.toJSON()).toEqual({ anchor: atUtf16, head: atUtf16 + found.text.length });
+  unchanged(view, table);
+});
+
+test.each(["match", "stale", "table"])("a late %s leaves typing in the list search field", async (kind) => {
+  const original = kind === "table" ? "글\n\n| 항목 | 값 |\n|---|---|\n| 작업 | 재시작 |\n" : text;
+  const atUtf16 = kind === "stale" ? 0 : original.indexOf(found.text);
+  wire.docs.write(key, original);
+  showNotes(wire);
+  const input = await screen.findByRole("searchbox", { name: "노트 찾기" });
+  const release = holdClaim();
+  act(() => openNoteResult({ path, found: { ...found, atUtf16 } }));
+  await waitFor(() => expect(wire.docs.count("documents.claim")).toBe(1));
+  input.focus();
+  await act(async () => release());
+  const view = await editor();
+  expect(input).toHaveFocus();
+  await userEvent.keyboard("x");
+  expect(input).toHaveValue("x");
+  if (kind === "stale") {
+    expect(view.state.selection.main.head).toBe(0);
+    expect(view.dom.querySelector(".cm-search input")).toBeNull();
+  } else expect(view.state.selection.main.toJSON()).toEqual({ anchor: atUtf16, head: atUtf16 + found.text.length });
+  unchanged(view, original);
+});
+
+test("opening matching and stale results preserves an edited database page and its undo", async () => {
+  const original = text + '\n~~~devbox-db\n{"id":"ops"}\n~~~';
+  wire.docs.write(key, original);
+  wire.handlers["notes.database_view"] = ({ view }) => databasePage(path, view);
+  showNotes(wire);
+  act(() => void openTarget(noteTarget(path)));
+  const view = await editor();
+  await screen.findByRole("grid");
+  act(() => view.dispatch({ changes: { from: 0, insert: "앞" }, userEvent: "input.type" }));
+  const doc = useDocuments.getState().find(key);
+  expect(doc).toMatchObject({ editSeq: 1, savedSeq: 0 });
+  const host = view.dom.querySelector("[data-database-host]");
+  expect(host).toBeTruthy();
+  for (const atUtf16 of [found.atUtf16 + 1, found.atUtf16]) {
+    act(() => openNoteResult({ path, found: { ...found, atUtf16 } }));
+    expect(view.state.selection.main.from).toBe(atUtf16 === found.atUtf16 ? 0 : atUtf16);
+    expect(view.dom.querySelector("[data-database-host]")).toBe(host);
+    expect(useDocuments.getState().find(key)).toBe(doc);
+    expect(wire.docs.count("documents.save")).toBe(0);
+    expect(wire.docs.count("documents.journal")).toBe(0);
+    expect(undoDepth(view.state)).toBe(1);
+    expect(redoDepth(view.state)).toBe(0);
+  }
+  act(() => void undo(view));
+  expect(view.state.doc.toString()).toBe(original);
 });
 
 test.each(["missing", "refused"])("a %s note forgets the hit before retry", async (failure) => {

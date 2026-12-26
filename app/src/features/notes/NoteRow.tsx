@@ -108,7 +108,10 @@ export function NoteRow({
   const second = useId();
   const where = folder || "보관함";
   const open = rowOpener(noteTarget(path));
-  if (hit) open.onClick = () => openNoteResult(hit, "visible");
+  if (hit) {
+    open.onClick = () => openNoteResult(hit, "visible");
+    if (hit.found) open.onDoubleClick = () => openNoteResult(hit, "tab");
+  }
   return (
     <div
       className={`${s.treeRow} ${s.noteRow}`}

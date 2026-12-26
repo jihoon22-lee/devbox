@@ -29,7 +29,7 @@ import { insertDatabase } from "./editor/slash";
 import { NoteEditor } from "./NoteEditor";
 import { NoteSelection } from "./NoteSelection";
 import { noteKey, stem } from "./notePaths";
-import { requestPlace } from "./notePlace";
+import { requestPlace, useForgetFound } from "./notePlace";
 import s from "./notes.module.css";
 import { type NoteMode, useNoteViews } from "./noteViews";
 import { Preview } from "./Preview";
@@ -86,6 +86,7 @@ export function NoteBody({
   const { row, reload } = useRow(path, maybeRow(front));
   const screen = useNoteScreen(path, docId, wanted, failed);
   const { reading, rendering, reader } = screen;
+  useForgetFound(path, reading && rendering.error !== undefined);
   const drawn = useDocuments(
     (docs) => !!rendering.drawing && rendering.drawing.text === docs.find(noteKey(path))?.text,
   );
