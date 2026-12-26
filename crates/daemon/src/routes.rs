@@ -255,6 +255,12 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         .register::<devbox_agents::AgentsCreate, _, _>(
             |s, _, p| async move { s.agents.create(p).await },
         )
+        .register::<devbox_agents::AgentsStarted, _, _>(|s, _, p| async move {
+            s.agents.started(p).await
+        })
+        .register::<devbox_agents::AgentsHandoverChanges, _, _>(|s, _, p| async move {
+            s.agents.handover_changes(&p.id).await
+        })
         .register::<devbox_agents::AgentsStart, _, _>(
             |s, _, p| async move { s.agents.start(p).await },
         )

@@ -175,7 +175,10 @@ impl AgentsService {
             }
         }
         items.sort_by_key(|profile| profile.acp.is_some());
-        AgentProfiles { items }
+        AgentProfiles {
+            items,
+            ..Default::default()
+        }
     }
     pub fn cleanup_after_close_enabled(&self) -> bool {
         self.cleanup_after_close

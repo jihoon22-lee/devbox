@@ -29,6 +29,8 @@ pub(crate) const APP_ONLY: &[&str] = &[
     "agents.respond",
     "agents.set_title",
     "agents.start",
+    "agents.started",
+    "agents.handover_changes",
     "agents.submit",
     "agents.timeline",
     "agents.terminal_plan",
@@ -121,6 +123,13 @@ mod tests {
         "agents.usage",
         "runtime.schedule_preview",
     ];
+
+    #[test]
+    fn handover_queries_are_private() {
+        for name in ["agents.started", "agents.handover_changes"] {
+            assert!(APP_ONLY.contains(&name));
+        }
+    }
 
     #[test]
     fn every_agent_folder_and_schedule_method_is_listed_once() {

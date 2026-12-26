@@ -274,9 +274,24 @@ pub struct AgentsList {
     #[ts(optional)]
     pub next_after_id: Option<String>,
 }
-#[derive(Debug, Serialize, Deserialize, TS)]
+#[derive(Default, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct AgentProfiles {
     pub items: Vec<crate::profile::ToolProfile>,
+    /// Profile IDs whose command can change the destination or resume another conversation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub handover_blocked: Vec<String>,
+    /// CLI handover needs separate confirmation of folder settings for these profile IDs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub terminal_folder_warning: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+pub struct HandoverFile {
+    pub path: String,
+    pub status: devbox_git::ChangeStatus,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

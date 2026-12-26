@@ -129,9 +129,21 @@ pub(crate) fn terminal_command(base: &str, record: &ChatRecord) -> (String, Opti
     (command, permission)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum TerminalFolderSettings {
+    Allow,
+    Exclude,
+    Confirm,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalPlan {
+    /// Confirm requires separate consent before submitting this plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub folder_settings: Option<TerminalFolderSettings>,
     pub generation: u32,
     pub settings_version: u32,
     pub used: bool,
@@ -259,6 +271,7 @@ fn preview(chat: &ChatRow, profile: &ToolProfile, family: Family) -> Result<Term
     .internal("describe the terminal command")?;
     let plan = format!("{:x}", Sha256::digest(data));
     Ok(TerminalPlan {
+        folder_settings: None,
         generation,
         settings_version,
         used,

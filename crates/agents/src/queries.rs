@@ -101,6 +101,24 @@ impl AgentsService {
     }
 
     /// `None` for a task with nothing to compare against (see `AgentTask::base`), open or ended.
+    pub async fn handover_changes(&self, id: &str) -> Result<Option<Vec<HandoverFile>>> {
+        let task = self.get(id).await?;
+        if task.base().is_err() || task.state != AgentState::Closed {
+            return Ok(None);
+        }
+        let saved = self.closed_review(id).await?.changes;
+        Ok(Some(
+            saved
+                .files
+                .into_iter()
+                .map(|file| HandoverFile {
+                    path: file.path,
+                    status: file.status,
+                })
+                .collect(),
+        ))
+    }
+
     pub async fn changes(&self, id: &str) -> Result<Option<AgentChanges>> {
         let task = self.get(id).await?;
         let Ok(base_branch) = task.base() else {

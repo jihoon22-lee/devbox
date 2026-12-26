@@ -395,6 +395,8 @@ async fn ended_launch(f: &Fixture, log: &Path, link: Option<String>) -> AgentTas
             profile: "claude".into(),
             prompt: String::new(),
             trust: None,
+            handover: false,
+            confirm_folder_settings: false,
         })
         .await
         .expect("start");

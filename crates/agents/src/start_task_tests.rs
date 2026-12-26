@@ -13,6 +13,8 @@ fn start(request_id: &str, target: StartTarget) -> StartAgentTask {
         mode: Default::default(),
         settings: None,
         trust: None,
+        handover: false,
+        confirm_folder_settings: false,
     }
 }
 
@@ -85,7 +87,15 @@ async fn register(f: &Fixture, name: &str, git_init: bool) -> (PathBuf, String) 
 async fn the_same_request_returns_the_same_task_after_a_restart_and_after_it_ended() {
     let mut f = Fixture::new().await;
     let request = start("req-1", worktree(&f.project));
+    let lookup = crate::GetStart {
+        request_id: request.request_id.clone(),
+    };
+    assert_eq!(f.svc.started(lookup.clone()).await.expect("before"), None);
     let first = f.svc.start(request.clone()).await.expect("start");
+    assert_eq!(
+        f.svc.started(lookup).await.expect("committed"),
+        Some(first.id.clone())
+    );
     f.drain().await;
     let made = counts(&f).await;
 

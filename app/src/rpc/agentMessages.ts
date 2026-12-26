@@ -195,6 +195,18 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     title: "이전에 실행한 도구가 남아 있어 바꿀 수 없습니다",
     action: "[재연결]하거나 작업을 끝내세요.",
   },
+  "agents.move_refused": {
+    title: "도구가 거절한 지시가 남아 있습니다",
+    action: "먼저 [초안으로 되돌리기]를 누르세요.",
+  },
+  "agents.handover_blocked": {
+    title: "이 프로필은 다른 폴더나 대화에서 시작할 수 있습니다",
+    action: "다른 프로필을 고르세요.",
+  },
+  "agents.confirm_folder_settings": {
+    title: "터미널에서 폴더의 도구 설정을 제외할 수 없습니다",
+    action: "폴더의 도구 설정을 사용해도 되는지 확인하세요.",
+  },
   "agents.turn_running": {
     title: "답변 중이라 보내지 않았습니다",
     action: "[전송 예약]을 누르거나 답변이 끝난 뒤 보내세요.",

@@ -189,6 +189,8 @@ fn request(id: &str, prompt: &str) -> StartAgentTask {
         mode: AgentMode::Cli,
         settings: None,
         trust: None,
+        handover: false,
+        confirm_folder_settings: false,
     }
 }
 

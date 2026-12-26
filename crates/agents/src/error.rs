@@ -48,6 +48,9 @@ domain_error! {
         ChatOpen {} = "agents.chat_open",
         // A process of before is still there and cannot be spoken to.
         OldProcess {} = "agents.old_process",
+        MoveRefused {} = "agents.move_refused",
+        HandoverBlocked {} = "agents.handover_blocked",
+        ConfirmFolderSettings {} = "agents.confirm_folder_settings",
         // A send while the tool is answering or about to.
         TurnRunning {} = "agents.turn_running",
         // The answer to steer is over.

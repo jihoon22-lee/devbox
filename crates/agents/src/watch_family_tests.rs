@@ -22,6 +22,7 @@ fn every_profile_of_a_tool_family_keeps_its_patterns_and_adds_its_own() {
             profile("opencode-alt", profile::Hooks::Opencode, &[]),
             profile("mine", profile::Hooks::None, &["(?m)^ready$"]),
         ],
+        ..Default::default()
     })
     .expect("owned profiles");
     let network = screen(include_str!(
@@ -103,6 +104,7 @@ fn builtin_waiting_patterns_report_specific_korean_reasons_while_custom_patterns
             prompt_arg: None,
             acp: None,
         }],
+        ..Default::default()
     })
     .expect("custom");
     assert_eq!(

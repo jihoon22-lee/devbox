@@ -47,7 +47,7 @@ pub use model::*;
 pub use past::{CarryOn, PastLeaves, PastReason, PastTask, TaskRef};
 pub use presets::{AgentPreset, AgentPresets, DeletePreset, NoParams, SavePreset};
 pub use service::{AgentRuntime, AgentsService};
-pub use start_task::{StartAgentTask, StartTarget};
+pub use start_task::{GetStart, StartAgentTask, StartTarget};
 pub use title::{SetAgentTitle, TitleExpect};
 pub const MIGRATIONS: &[Migration] = &[
     Migration {
@@ -90,6 +90,8 @@ method!(pub AgentsDeleted = "agents.deleted", query, GetDeleted => DeletedIds, A
 method!(pub AgentsHistoryKeep = "agents.history_keep", query, GetKeep => HistoryKeep, AgentsError);
 method!(pub AgentsHistoryKeepSet = "agents.history_keep_set", mutation(always), SetKeep => HistoryKeep, AgentsError);
 method!(pub AgentsCreate = "agents.create", mutation, CreateAgentTask => AgentTask, AgentsError);
+method!(pub AgentsStarted = "agents.started", query, GetStart => Option<String>, AgentsError);
+method!(pub AgentsHandoverChanges = "agents.handover_changes", query, GetAgent => Option<Vec<HandoverFile>>, AgentsError);
 method!(pub AgentsStart = "agents.start", mutation, StartAgentTask => AgentTask, AgentsError);
 method!(pub AgentsPast = "agents.past", query, GetAgent => PastTask, AgentsError);
 method!(pub AgentsImportCandidates = "agents.import_candidates", query, GetImportCandidates => ImportCandidates, AgentsError);
@@ -151,6 +153,8 @@ pub fn export<X: Exporter>(e: &mut X) {
     e.method::<AgentsHistoryKeep>();
     e.method::<AgentsHistoryKeepSet>();
     e.method::<AgentsCreate>();
+    e.method::<AgentsStarted>();
+    e.method::<AgentsHandoverChanges>();
     e.method::<AgentsStart>();
     e.method::<AgentsPast>();
     e.method::<AgentsImportCandidates>();

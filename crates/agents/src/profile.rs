@@ -127,6 +127,7 @@ pub fn configured(
         .collect::<Result<_, toml::de::Error>>()?;
     compiled(&crate::model::AgentProfiles {
         items: profiles.clone(),
+        ..Default::default()
     })?;
     Ok(profiles)
 }
@@ -191,6 +192,7 @@ fn entry(value: &toml::Value) -> Result<ToolProfile, String> {
         .map_err(|error: toml::de::Error| error.message().to_owned())?;
     compiled(&crate::model::AgentProfiles {
         items: vec![profile.clone()],
+        ..Default::default()
     })
     .map_err(|error| error.to_string())?;
     Ok(profile)
@@ -245,7 +247,8 @@ mod tests {
         second.waiting_patterns = vec!["second".into()];
         assert!(
             compiled(&crate::model::AgentProfiles {
-                items: vec![first, second]
+                items: vec![first, second],
+                ..Default::default()
             })
             .is_err()
         );
@@ -330,7 +333,13 @@ mod tests {
             "Claude Code"
         );
         assert!(resolve(&profiles, "codex").is_some());
-        assert!(compiled(&crate::model::AgentProfiles { items: profiles }).is_ok());
+        assert!(
+            compiled(&crate::model::AgentProfiles {
+                items: profiles,
+                ..Default::default()
+            })
+            .is_ok()
+        );
     }
     #[test]
     fn duplicate_custom_id_keeps_the_first_and_reports_the_second() {

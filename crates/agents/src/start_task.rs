@@ -55,6 +55,14 @@ pub enum StartTarget {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StartAgentTask {
+    /// A handover requires a fresh conversation at the exact destination shown.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub handover: bool,
+    /// CLI handover to a profile in AgentProfiles.terminalFolderWarning only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub confirm_folder_settings: bool,
     /// Chosen by the app: 1 to 128 bytes of letters, digits, `-` and `_`.
     pub request_id: String,
     pub target: StartTarget,
@@ -76,6 +84,12 @@ pub struct StartAgentTask {
     pub trust: Option<TrustAnswer>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GetStart {
+    pub request_id: String,
+}
+
 /// What makes two requests the same one: everything but the ID and the answers to a question about
 /// the folder or the conversation, as received.
 pub(crate) fn content_hash(p: &StartAgentTask) -> Result<String> {
@@ -95,6 +109,23 @@ pub(crate) fn content_hash(p: &StartAgentTask) -> Result<String> {
 }
 
 impl AgentsService {
+    /// Reconcile an uncertain start without re-sending its prompt or opening a tool.
+    pub async fn started(&self, p: GetStart) -> Result<Option<String>> {
+        use rusqlite::OptionalExtension;
+        crate::limits::identity(&p.request_id)?;
+        self.db
+            .read(move |tx| {
+                tx.query_row(
+                    "SELECT id FROM agents_tasks WHERE request_id=?1",
+                    [p.request_id],
+                    |row| row.get(0),
+                )
+                .optional()
+            })
+            .await
+            .internal("look up start request")
+    }
+
     pub async fn start(self: &Arc<Self>, p: StartAgentTask) -> Result<AgentTask> {
         crate::limits::identity(&p.request_id)?;
         let hash = content_hash(&p)?;
