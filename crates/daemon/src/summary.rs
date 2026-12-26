@@ -339,14 +339,15 @@ pub(super) async fn compose(src: &impl SummarySources, day: &Day, now_ms: i64) -
         .collect();
     section(&mut out, "열린 에이전트 작업", open_lines);
     section(&mut out, "끝난 실행", ended_lines(ended));
-    let failure_lines = failures
-        .iter()
-        .filter_map(|f| match &f.what {
+    let mut failure_lines = Vec::new();
+    let mut schedules = std::collections::HashMap::new();
+    for f in &failures {
+        match &f.what {
             Failed::Run {
                 kind: k,
                 id,
                 run_id,
-            } => Some(format!(
+            } => failure_lines.push(format!(
                 "{}: {} ({})",
                 clean(&f.project),
                 devbox_link(DevboxLink::Run, run_id, &clean(id)),
@@ -355,12 +356,22 @@ pub(super) async fn compose(src: &impl SummarySources, day: &Day, now_ms: i64) -
             Failed::Schedule {
                 run_id: Some(run_id),
                 ..
-            } if ran.contains(&(f.project_id.as_deref(), run_id.as_str())) => None,
+            } if ran.contains(&(f.project_id.as_deref(), run_id.as_str())) => {}
             Failed::Schedule { id, .. } => {
-                Some(format!("{}: 예약 {}", clean(&f.project), clean(id)))
+                let (_, count) = schedules.entry(f.project_id.as_deref()).or_insert_with(|| {
+                    let index = failure_lines.len();
+                    failure_lines.push(format!("{}: 예약 {}", clean(&f.project), clean(id)));
+                    (index, 0usize)
+                });
+                *count += 1;
             }
-        })
-        .collect();
+        }
+    }
+    for (index, count) in schedules.into_values() {
+        if count > 1 {
+            failure_lines[index].push_str(&format!(" 외 {}개", count - 1));
+        }
+    }
     section(&mut out, "실패한 실행·예약", failure_lines);
     if cut {
         out.push_str("- 실행이 많아 최근 256개만 보았습니다.\n");

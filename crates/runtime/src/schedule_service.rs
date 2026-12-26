@@ -271,6 +271,10 @@ impl RuntimeService {
         outcome: ScheduleOutcome,
         run: Option<String>,
     ) -> Result<(), ScheduleFailure> {
+        if self.schedule_results.terminal(&claim) {
+            // A runner and its worker can report the same occurrence. The first result wins.
+            return Ok(());
+        }
         self.record_schedule_result(claim, outcome, run, None).await
     }
 
@@ -284,6 +288,29 @@ impl RuntimeService {
     }
 
     async fn record_schedule_result(
+        &self,
+        claim: ScheduleClaim,
+        outcome: ScheduleOutcome,
+        run: Option<String>,
+        rejected_stamp: Option<String>,
+    ) -> Result<(), ScheduleFailure> {
+        let result = self
+            .persist_schedule_result(claim.clone(), outcome, run.clone(), rejected_stamp.clone())
+            .await;
+        if result.is_err() {
+            self.schedule_results.defer(
+                claim,
+                crate::schedule_results::ResultWrite::Claim {
+                    outcome,
+                    run,
+                    rejected_stamp,
+                },
+            );
+        }
+        result
+    }
+
+    pub(crate) async fn persist_schedule_result(
         &self,
         claim: ScheduleClaim,
         outcome: ScheduleOutcome,

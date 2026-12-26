@@ -26,6 +26,20 @@ impl RuntimeService {
     }
     /// `outcome` is what a scheduled run's claim becomes.
     pub(crate) async fn save_run_as(&self, value: &StoredRun, outcome: ScheduleOutcome) -> R<u64> {
+        let result = self.persist_run(value, outcome).await;
+        if result.is_err()
+            && !value.run.state.is_live()
+            && let Some(claim) = &value.schedule
+        {
+            self.schedule_results.defer(
+                claim.clone(),
+                crate::schedule_results::ResultWrite::Ended(Box::new(value.run.clone()), outcome),
+            );
+        }
+        result
+    }
+
+    pub(crate) async fn persist_run(&self, value: &StoredRun, outcome: ScheduleOutcome) -> R<u64> {
         let value = value.clone();
         let owner = RunOwner::of(value.run.project_id.as_deref());
         let hub = self.hub.clone();

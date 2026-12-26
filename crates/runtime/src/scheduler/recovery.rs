@@ -135,7 +135,7 @@ impl Scheduler {
                 Some(Pending::Retry(retry)) => Some(retry),
                 _ => None,
             };
-            let cutoff = waited.and_then(Pending::startup).or(startup);
+            let cutoff = waited.and_then(|p| p.startup(now)).or(startup);
             if !batch.writer_busy {
                 let mut due = Vec::new();
                 let result = {

@@ -66,6 +66,13 @@ impl RuntimeService {
                 return Ok(run);
             }
         }
+        if submitted
+            .schedule
+            .as_ref()
+            .is_some_and(|claim| self.schedule_results.terminal(claim))
+        {
+            return Err(RuntimeError::OutcomeUnknown.into());
+        }
         // No trustworthy observation. Preserve the unit for Stop and later
         // reconciliation; the schedule itself must not report a failure.
         self.save_run_as(submitted, ScheduleOutcome::Unknown)
@@ -105,9 +112,9 @@ impl RuntimeService {
                 _ => tracing::warn!("the end of a run without its folder is not recorded"),
             }
         }
-        let record = store.read().internal("read execution exit")?.filter(|r| {
-            Some(&r.attempt_id) == current.as_ref() && r.ended_ms >= value.run.started_ms
-        });
+        let record = store
+            .current_exit(current.as_deref())
+            .internal("read execution exit")?;
         let active = matches!(
             unit.active_state.as_str(),
             "active" | "activating" | "deactivating"

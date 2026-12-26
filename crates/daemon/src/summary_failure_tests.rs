@@ -147,3 +147,34 @@ async fn a_personal_failure_hides_no_projects_schedule() {
         .expect("compose");
     assert!(out.contains("  - 개인: 예약 nightly\n"), "{out}");
 }
+
+#[tokio::test]
+async fn the_day_summary_counts_other_failed_schedules_per_owner() {
+    let when = "2026-10-21T15:00:00+09:00";
+    let schedule = |project: &str, id: &str| {
+        failure(
+            project,
+            Failed::Schedule {
+                id: id.into(),
+                run_id: None,
+            },
+            when,
+        )
+    };
+    let fake = Fake {
+        failures: vec![
+            schedule("개인", "daily"),
+            schedule("p", "weekly"),
+            schedule("개인", "nightly"),
+            schedule("개인", "backup"),
+            schedule("p", "daily"),
+        ],
+        ..Fake::default()
+    };
+    let out = compose(&fake, &day("2026-10-21"), at(when))
+        .await
+        .expect("compose");
+    assert!(out.contains("  - 개인: 예약 daily 외 2개\n"), "{out}");
+    assert!(out.contains("  - p: 예약 weekly 외 1개\n"), "{out}");
+    assert_eq!(out.matches(": 예약 ").count(), 2);
+}

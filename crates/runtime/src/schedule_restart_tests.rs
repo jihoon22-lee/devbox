@@ -527,3 +527,6 @@ async fn a_claim_is_on_the_disk_before_anything_starts() {
     const FULL: i64 = 2;
     assert_eq!(levels, [FULL, FULL]);
 }
+
+#[path = "schedule_result_tests.rs"]
+mod results;

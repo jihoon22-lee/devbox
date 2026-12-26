@@ -50,8 +50,8 @@ pub(crate) enum Pending {
     Occurrence(i64),
     Retry(Retry),
     /// The owner's definitions could not be read, and only a change can tell when they can.
-    /// What came due before this boundary is missed then, not late.
-    Unread(i64),
+    /// The first successful read ends the outage.
+    Unread,
 }
 
 impl Pending {
@@ -59,15 +59,15 @@ impl Pending {
         match self {
             Self::Occurrence(at) => at <= now,
             Self::Retry(retry) => retry.at <= instant,
-            Self::Unread(_) => false,
+            Self::Unread => false,
         }
     }
     /// The startup boundary the next scan of the owner still has to use.
-    pub fn startup(self) -> Option<i64> {
+    pub fn startup(self, now: i64) -> Option<i64> {
         match self {
             Self::Occurrence(_) => None,
             Self::Retry(retry) => retry.startup,
-            Self::Unread(startup) => Some(startup),
+            Self::Unread => Some(now),
         }
     }
 }
@@ -81,6 +81,13 @@ pub(crate) struct Timers {
 }
 
 impl Timers {
+    /// Explicit scans ignore backoff but must remember an unreadable project.
+    pub fn reset_for_tick(&mut self) {
+        self.clock = None;
+        self.discovery = None;
+        self.owners.retain(|_, p| matches!(p, Pending::Unread));
+    }
+
     /// Whether Devbox stood still since the last scan. Then `now` is the startup boundary of
     /// everything that waits, so that a failed read cannot make a missed occurrence a live one.
     pub fn jumped(&mut self, now: i64, instant: Instant) -> bool {
@@ -102,7 +109,7 @@ impl Timers {
                     startup: Some(now),
                     ..retry
                 }),
-                Pending::Unread(_) => Pending::Unread(now),
+                Pending::Unread => Pending::Unread,
             };
         }
         if let Some(retry) = &mut self.discovery {
@@ -121,7 +128,7 @@ impl Timers {
                     Some(instant + Duration::from_millis(at.saturating_sub(now).max(0) as u64))
                 }
                 Pending::Retry(retry) => Some(retry.at),
-                Pending::Unread(_) => None,
+                Pending::Unread => None,
             })
             .chain(self.discovery.map(|retry| retry.at))
             .min();

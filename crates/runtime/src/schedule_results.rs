@@ -1,0 +1,121 @@
+//! Only failed writes wait here. A claim can be in preparation for a long time,
+//! so an ordinary scan must never settle all open claims like startup does.
+use crate::{Run, RuntimeService, ScheduleOutcome, schedule_model::ScheduleClaim};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+use tokio::sync::Notify;
+
+pub(crate) enum ResultWrite {
+    Claim {
+        outcome: ScheduleOutcome,
+        run: Option<String>,
+        rejected_stamp: Option<String>,
+    },
+    // Keep no command or environment. Reload the rest under the run lock.
+    Ended(Box<Run>, ScheduleOutcome),
+}
+
+impl ResultWrite {
+    fn terminal(&self) -> bool {
+        !matches!(
+            self,
+            Self::Claim {
+                outcome: ScheduleOutcome::Running,
+                ..
+            }
+        )
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Results {
+    pending: Mutex<HashMap<ScheduleClaim, Arc<ResultWrite>>>,
+    ready: Notify,
+}
+
+impl Results {
+    pub fn defer(&self, claim: ScheduleClaim, write: ResultWrite) {
+        let mut pending = self.pending.lock().expect("schedule results");
+        // Preserve the first terminal result even if a late worker reports another.
+        if !pending.get(&claim).is_some_and(|prior| prior.terminal()) {
+            pending.insert(claim, Arc::new(write));
+            self.ready.notify_one();
+        }
+    }
+
+    pub fn terminal(&self, claim: &ScheduleClaim) -> bool {
+        self.pending
+            .lock()
+            .expect("schedule results")
+            .get(claim)
+            .is_some_and(|write| write.terminal())
+    }
+}
+
+impl RuntimeService {
+    pub(crate) async fn retry_schedule_results(&self) {
+        let pending = &self.schedule_results.pending;
+        let snapshot = pending.lock().expect("schedule results").clone();
+        for (claim, write) in snapshot {
+            let saved = match write.as_ref() {
+                ResultWrite::Claim {
+                    outcome,
+                    run,
+                    rejected_stamp,
+                } => self
+                    .persist_schedule_result(
+                        claim.clone(),
+                        *outcome,
+                        run.clone(),
+                        rejected_stamp.clone(),
+                    )
+                    .await
+                    .is_ok(),
+                ResultWrite::Ended(run, outcome) => {
+                    let _held = self.run_lock(&run.id).await;
+                    match self.stored(&run.id).await {
+                        Ok(mut current)
+                            if current.schedule.as_ref() == Some(&claim)
+                                && current.run.state.is_live() =>
+                        {
+                            current.run = run.as_ref().clone();
+                            self.persist_run(&current, *outcome).await.is_ok()
+                        }
+                        // An explicit restart reuses the ID without the schedule.
+                        Ok(_)
+                        | Err(devbox_protocol::Fail::Domain(crate::RuntimeError::RunNotFound {
+                            ..
+                        })) => true,
+                        Err(_) => false,
+                    }
+                }
+            };
+            if saved {
+                let mut pending = pending.lock().expect("schedule results");
+                if pending.get(&claim).is_some_and(|v| Arc::ptr_eq(v, &write)) {
+                    pending.remove(&claim);
+                }
+            }
+        }
+    }
+
+    pub(crate) async fn retry_results_when_idle(&self) {
+        loop {
+            self.schedule_results.ready.notified().await;
+            let mut seconds = 1;
+            while !self
+                .schedule_results
+                .pending
+                .lock()
+                .expect("schedule results")
+                .is_empty()
+            {
+                tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;
+                self.retry_schedule_results().await;
+                seconds = (seconds * 2).min(30);
+            }
+        }
+    }
+}
