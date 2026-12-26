@@ -108,19 +108,13 @@ impl Actor {
             Err(error) => return self.log_failure(&error),
         }
         // The store was read meanwhile. A turn that began then would be cut off by the end.
-        for look in 0.. {
-            let Some(link) = &mut self.link else {
-                return;
-            };
-            let Some(entry) = link.client.next().now_or_never() else {
-                link.rests = true;
-                break;
-            };
-            // One that never falls silent is looked at again later.
-            if self.used_by(entry).await || look == 3 {
-                return;
-            }
+        if !self.silent().await {
+            return;
         }
+        let Some(link) = &mut self.link else {
+            return;
+        };
+        link.rests = true;
         tracing::info!(agent = %self.id, "ending the tool of a conversation that nobody uses");
         let ended = self.end_tool().await;
         let later = std::mem::take(&mut self.rest.later);
@@ -133,6 +127,24 @@ impl Actor {
             svc.reached(Fault::IdleStopping);
             self.open_for_waiting().await;
         }
+    }
+
+    /// Whether the tool has told nothing up to now that was a use.
+    pub(super) async fn silent(&mut self) -> bool {
+        // One that never falls silent is looked at again later.
+        for _ in 0..4 {
+            let Some(link) = &mut self.link else {
+                return false;
+            };
+            let Some(entry) = link.client.next().now_or_never() else {
+                // It also says nothing when this task has had its share of the runtime.
+                return link.client.queued() == Some(0);
+            };
+            if self.used_by(entry).await {
+                return false;
+            }
+        }
+        false
     }
 
     /// Takes in what the tool told during the look. Whether that was a use, or its host is gone.

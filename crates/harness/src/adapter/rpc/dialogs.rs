@@ -294,11 +294,16 @@ fn cancelled(step: &mut Step, pipe: &mut Pipe, to: &str) {
 pub fn only_draws(line: &[u8]) -> bool {
     #[derive(serde::Deserialize)]
     struct Head {
+        r#type: String,
         method: String,
     }
-    line.starts_with(br#"{"type":"extension_ui_request""#)
+    const REQUEST: &str = "extension_ui_request";
+    // Most lines are something else and are not read twice.
+    let mut start = line[..line.len().min(256)].windows(REQUEST.len());
+    start.any(|part| part == REQUEST.as_bytes())
         && serde_json::from_slice(line).is_ok_and(|head: Head| {
-            matches!(head.method.as_str(), "setStatus" | "setWidget" | "setTitle")
+            let draws = ["setStatus", "setWidget", "setTitle"].contains(&head.method.as_str());
+            head.r#type == REQUEST && draws
         })
 }
 

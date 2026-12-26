@@ -302,6 +302,29 @@ async fn what_extensions_only_draw_does_not_keep_the_tool() {
 }
 
 #[tokio::test]
+async fn a_turn_behind_many_redraws_is_not_overlooked() {
+    let f = Fixture::new();
+    let (mut actor, _sender, _) = conversation(&f, |_| ()).await;
+    let host = hosted(&f, &mut actor, true, true).await;
+    let draws = br#"{"type":"extension_ui_request","id":"1","method":"setStatus"}"#;
+    let turn = said("turnStarted", r#"{"turn":"t","by":"tool","quiet":false}"#);
+    // More than one turn of the runtime takes in.
+    for seq in 1..=200 {
+        let line = (entry(seq, Entry::Out), draws.to_vec());
+        assert!(host.says.send(line).is_ok());
+    }
+    assert!(host.says.send((entry(201, Entry::Out), turn)).is_ok());
+    let link = actor.link.as_ref().expect("a link");
+    soon(async {
+        while link.client.queued() != Some(201) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    assert!(!actor.silent().await);
+}
+
+#[tokio::test]
 async fn what_the_user_reads_is_a_use() {
     let f = Fixture::new();
     let (mut actor, _sender, _) = conversation(&f, |_| ()).await;
