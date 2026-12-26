@@ -99,8 +99,9 @@ it("formats the tail first while keeping distant code searchable", async () => {
 
 it("draws a long code block folded from the first moment", async () => {
   const long = `\`\`\`\n${Array.from({ length: 41 }, (_, i) => `line ${i};`).join("\n")}\n\`\`\`\n\n`;
-  const view = render(<Markdown text={long + growing} open={false} keep="4:answer" />);
-  const words = () => view.container.querySelector('[data-chunk="0"], [data-pending-part]')!.textContent;
+  const view = render(<Markdown text={long + growing} open keep="4:answer" />);
+  const words = () => view.container.textContent;
+  expect(view.container.querySelector("[data-pending-part]")).not.toBeNull();
   expect(words()).toContain("line 29;");
   expect(words()).not.toContain("line 30;");
   await waitFor(() => expect(view.container.querySelectorAll("pre")).toHaveLength(301), { timeout: 20000 });
