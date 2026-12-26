@@ -477,8 +477,8 @@
   pointer-events: none;
 }
 .editor:focus-within {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
 }
 .editor[data-as-text] :global(.cm-command) {
   all: unset;

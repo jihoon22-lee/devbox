@@ -361,3 +361,10 @@ test("writing_draws_only_the_buttons", async () => {
   await waitFor(() => expect(send).toBeEnabled());
   expect(drawn.list).toBe(0);
 });
+
+test("the composer draws just the outer focus ring", () => {
+  const { handle, box } = mount();
+  act(() => handle.current!.focus());
+  expect(box()).toHaveFocus();
+  expect(getComputedStyle(box()).boxShadow).toBe("none");
+});
