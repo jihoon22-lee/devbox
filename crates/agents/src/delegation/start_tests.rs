@@ -135,6 +135,68 @@ async fn a_second_windows_explicit_answer_wins() {
     }
 }
 
+async fn check_base_branch(delegated: bool) {
+    use crate::delegation::pairs_tests::{commit, git};
+    let f = Fixture::new();
+    let repo = f.svc.paths.home.join("project");
+    fs::create_dir(&repo).expect("repo");
+    let target = project(&f.svc, &repo).await;
+    write(&repo, "readme", "tag");
+    commit(&repo);
+    git(&repo, &["tag", "base"]);
+    let id = if delegated {
+        parent(&f, "p", confirm(&f.svc, target, TrustChoice::Use).await).await;
+        start(&f.svc, "p", 1).await.expect("child").task
+    } else {
+        f.svc.chats.connect(&f.svc);
+        let crate::delegation::PairPlace::Project {
+            project_id,
+            base_branch,
+        } = target.place
+        else {
+            panic!("project")
+        };
+        f.svc
+            .start(StartAgentTask {
+                request_id: "ordinary".into(),
+                target: StartTarget::Worktree {
+                    project_id,
+                    base_branch: Some(base_branch),
+                    branch: None,
+                },
+                profile: target.profile,
+                settings: Some(target.settings),
+                title: None,
+                prompt: "test".into(),
+                mode: AgentMode::Chat,
+                trust: None,
+                delegation: None,
+                handover: false,
+                confirm_folder_settings: false,
+            })
+            .await
+            .expect("start")
+            .id
+    };
+    failed(&f, &id).await; // The fixture has no host.
+    let task = f.svc.get(&id).await.expect("task");
+    assert_eq!(task.base_branch.as_deref(), Some("base"));
+    assert_eq!(
+        fs::read_to_string(Path::new(&task.workdir).join("readme")).expect("checkout"),
+        "hello"
+    );
+}
+
+#[tokio::test]
+async fn delegated_start_uses_the_branch_over_a_tag() {
+    check_base_branch(true).await;
+}
+
+#[tokio::test]
+async fn ordinary_start_uses_the_branch_over_a_tag() {
+    check_base_branch(false).await;
+}
+
 #[tokio::test]
 async fn a_replaced_project_gets_no_git_writes() {
     let f = Fixture::new();

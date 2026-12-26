@@ -43,7 +43,7 @@ pub(super) fn write(root: &Path, file: &str, contents: &str) -> PathBuf {
     path
 }
 
-fn git(repo: &Path, args: &[&str]) {
+pub(super) fn git(repo: &Path, args: &[&str]) {
     let output = std::process::Command::new("git")
         .current_dir(repo)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -60,7 +60,7 @@ fn git(repo: &Path, args: &[&str]) {
     assert!(output.status.success(), "{args:?}");
 }
 
-fn commit(root: &Path) {
+pub(super) fn commit(root: &Path) {
     git(root, &["add", "-A"]);
     git(root, &["commit", "-qm", "fixture"]);
 }

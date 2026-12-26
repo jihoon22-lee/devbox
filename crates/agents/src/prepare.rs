@@ -252,8 +252,15 @@ impl AgentsService {
             let repo = Path::new(&project.path);
             let base_branch = task.base().map_err(Fail::Domain)?;
             self.check_bound_project(task, repo).await?;
+            // A tag with the same short name wins Git's revision lookup. Only
+            // ordinary starts may also name a revision outside refs/heads.
+            let base = match devbox_git::checked_out::branch_commit(repo, base_branch).await {
+                Ok(commit) => commit,
+                Err(_) if task.delegated_by.is_none() => base_branch.to_owned(),
+                Err(error) => return Err(crate::model::git_failure(error).into()),
+            };
             if let Err(error) =
-                devbox_git::mutate::worktree_add(repo, Path::new(path), branch, base_branch).await
+                devbox_git::mutate::worktree_add(repo, Path::new(path), branch, &base).await
             {
                 if let devbox_git::GitError::WorktreeAddPartial {
                     branch: observed_branch,
