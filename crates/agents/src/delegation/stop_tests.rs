@@ -413,6 +413,49 @@ async fn reviewed_direct_stop_is_announced_and_uses_the_stop_time() {
 }
 
 #[tokio::test]
+async fn a_seat_stop_is_bound_to_the_shown_turn_or_instruction() {
+    let f = family().await;
+    let snapshot = || {
+        f.write("a", |tx, _, _| {
+            let seats = seats::running(tx, "l", None)?;
+            let seat = seats.iter().find(|s| s.id == "a").expect("seat");
+            Ok(seat.stop.clone().expect("stop choice"))
+        })
+    };
+    f.apply("a", vec![started("first")]).await;
+    asked(&f, "a", "next", SubmitHow::Queue).await;
+    let first = snapshot().await;
+    f.apply("a", vec![completed("first")]).await;
+    assert_eq!(send_next(&f, "a").await.as_deref(), Some("next"));
+    let waiting = snapshot().await;
+    f.apply(
+        "a",
+        vec![
+            event(Event::Accepted {
+                instruction: "next".into(),
+            }),
+            started("second"),
+        ],
+    )
+    .await;
+    let before = f.dump("a").await;
+    for old in [first, waiting] {
+        assert!(matches!(
+            stop(&f, "a", old).await,
+            Err(crate::AgentsError::TurnOver {})
+        ));
+        assert_eq!(f.dump("a").await, before);
+    }
+    assert!(marks(&f).await.is_empty());
+    assert_eq!(
+        stop(&f, "a", snapshot().await).await.expect("current"),
+        Some(Command::Interrupt {
+            turn: "second".into()
+        })
+    );
+}
+
+#[tokio::test]
 async fn reviewed_stop_leaves_an_idle_childs_queue_alone() {
     let f = family().await;
     let before = f.dump("a").await;

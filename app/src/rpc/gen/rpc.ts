@@ -1170,7 +1170,7 @@ export type Installed = { terminalId: string, };
 export type InstructionDelivery = "pending" | "delivered" | "unknown" | "queued" | "notSent";
 export type InstructionState = "queued" | "sending" | "accepted" | "refused" | "unknown" | "withdrawn";
 export type InterruptChat = { id: string, generation: number, what: InterruptWhat, children?: Array<string>, };
-export type InterruptWhat = { "type": "everything", } | { "type": "turn", turn: string, } | { "type": "work", work: string, };
+export type InterruptWhat = { "type": "everything", } | { "type": "instruction", instruction: string, } | { "type": "turn", turn: string, } | { "type": "work", work: string, };
 export type InvalidRule = { field: RuleField, 
 /**
  * Zero-based position in the submitted list. `TooMany` reports the first
@@ -1681,7 +1681,7 @@ export type RunState = "starting" | "running" | "restarting" | "exited" | "faile
 export type RunSummary = { rev: string, active: number, activeServices: number, };
 export type RunSummaryQuery = Record<symbol, never>;
 export type RunTarget = "linux" | "windows";
-export type RunningSeat = { id: string, title: string, closed: boolean, generation?: number, };
+export type RunningSeat = { id: string, title: string, closed: boolean, generation?: number, stop?: InterruptWhat, };
 export type RunsCursor = { "at": "newest" } | { "at": "after", startedMs: number, id: string, filter: string, };
 export type RunsQuery = { owner?: RunOwner, projectId: string | null, agentId?: string, limit: number, 
 /**

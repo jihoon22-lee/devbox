@@ -5,7 +5,13 @@ import { answerMask, mount } from "../chat/test-composer";
 import { useDrafts, useSending } from "../detail/drafts";
 import { conversation } from "../test-fixtures";
 
-const running = ["시험", "문서"].map((title, i) => ({ id: "t" + i, title, closed: false, generation: 8 }));
+const running = ["시험", "문서"].map((title, i) => ({
+  id: "t" + i,
+  title,
+  closed: false,
+  generation: 8,
+  stop: { type: "turn", turn: "t" },
+}));
 beforeEach(() => {
   localStorage.clear();
   forgetWindow();
@@ -68,10 +74,42 @@ test("a_full_seat_keeps_the_draft", async () => {
     ),
   );
   await waitFor(() =>
-    expect(wire.request("agents.interrupt").params).toEqual({ id: "t0", generation: 8, what: { type: "everything" } }),
+    expect(wire.request("agents.interrupt").params).toEqual({
+      id: "t0",
+      generation: 8,
+      what: { type: "turn", turn: "t" },
+    }),
   );
   await act(async () => wire.reply("agents.interrupt", {}));
   expect(screen.queryByRole("dialog")).toBeNull();
+  kept();
+});
+test("a changed instruction is withdrawn even if the change races the stop", async () => {
+  const what = { type: "instruction", instruction: "old" };
+  const { wire, kept } = await refused("agents.seats_full", { limit: 2, running: [{ ...running[0], stop: what }] });
+  const stop = await screen.findByRole("button", { name: "시험 중단" });
+  fireEvent.click(stop);
+  await waitFor(() => expect(wire.requests("agents.conversation")).toHaveLength(1));
+  await act(async () =>
+    wire.reply(
+      "agents.conversation",
+      conversation("t0", {
+        generation: 8,
+        delegatedBy: { id: "p", title: "부모", closed: false },
+        sending: 1,
+      }),
+    ),
+  );
+  await waitFor(() => expect(wire.request("agents.interrupt").params).toEqual({ id: "t0", generation: 8, what }));
+  await act(async () =>
+    wire.deliver({
+      type: "response",
+      id: wire.request("agents.interrupt").id,
+      error: { code: "agents.turn_over", detail: {} },
+    }),
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(/바뀌/);
+  expect(stop).toHaveAttribute("aria-disabled", "true");
   kept();
 });
 test("a_shared_folder_keeps_the_draft", async () => {
@@ -93,7 +131,7 @@ test("a reserved seat without a task cannot be interrupted", async () => {
   kept();
 });
 
-test.each(["reopened", "idle"])("reviewed seat cannot stop a %s child", async (state) => {
+test.each(["reopened", "idle", "next turn"])("reviewed seat cannot stop a %s child", async (state) => {
   const { wire, kept } = await refused("agents.seats_full", { limit: 2, running });
   const stop = await screen.findByRole("button", { name: "시험 중단" });
   stop.focus();
@@ -103,7 +141,7 @@ test.each(["reopened", "idle"])("reviewed seat cannot stop a %s child", async (s
     wire.reply(
       "agents.conversation",
       conversation("t0", {
-        generation: state === "idle" ? 8 : 9,
+        generation: state === "reopened" ? 9 : 8,
         delegatedBy: { id: "p", title: "부모", closed: false },
         turn: state === "idle" ? null : { id: "new", by: "user", startedMs: 1 },
       }),

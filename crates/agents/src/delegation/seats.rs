@@ -433,6 +433,33 @@ pub(crate) fn busy(tx: &Transaction<'_>, task: &str) -> rusqlite::Result<bool> {
     )
 }
 
+/// A generation can span several instructions. Only offer a stop we can check again.
+pub(crate) fn stop_choice(
+    tx: &Transaction<'_>,
+    chat: &ChatRow,
+) -> rusqlite::Result<Option<crate::InterruptWhat>> {
+    use crate::InterruptWhat;
+    let record = &chat.record;
+    if record.stopping.is_some() || super::stop::pending(tx, &chat.id)? {
+        return Ok(None);
+    }
+    if let Some(turn) = &record.turn {
+        return Ok(Some(InterruptWhat::Turn {
+            turn: turn.id.clone(),
+        }));
+    }
+    let sending = tx.query_row(
+        "SELECT id FROM agents_instructions WHERE chat=?1 AND state='sending' ORDER BY place LIMIT 1",
+        [&chat.id], |row| row.get(0),
+    ).optional()?;
+    let waiting = record
+        .awaiting_turn
+        .clone()
+        .or(sending)
+        .or_else(|| record.direct.clone());
+    Ok(waiting.map(|instruction| InterruptWhat::Instruction { instruction }))
+}
+
 pub(crate) fn running(
     tx: &Transaction<'_>,
     line: &str,
@@ -457,6 +484,7 @@ pub(crate) fn running(
             numbers.push(number);
             found.push(RunningSeat {
                 generation: None,
+                stop: None,
                 id: String::new(),
                 title: String::new(),
                 closed: false,
@@ -473,7 +501,14 @@ pub(crate) fn running(
                 Err(e) => return Err(e),
             };
             numbers.push(number);
+            let stop = match chats::read(tx, &id)? {
+                ReadChat::Found(chat) if generation == Some(chat.generation) => {
+                    stop_choice(tx, &chat)?
+                }
+                _ => None,
+            };
             found.push(RunningSeat {
+                stop,
                 generation,
                 id,
                 title,

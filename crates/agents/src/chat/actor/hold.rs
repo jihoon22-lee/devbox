@@ -160,7 +160,7 @@ impl Actor {
             | ActorMessage::Stop { .. }
             | ActorMessage::Halt { .. }
             | ActorMessage::Interrupt {
-                request: InterruptChat { what: InterruptWhat::Everything {}, .. },
+                request: InterruptChat { what: InterruptWhat::Everything {} | InterruptWhat::Instruction { .. }, .. },
                 ..
             }
             | ActorMessage::ReopenHeld { .. }

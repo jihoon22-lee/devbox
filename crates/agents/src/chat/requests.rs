@@ -125,12 +125,14 @@ pub(super) fn interrupt(
     same_generation(chat, p.generation)?;
     let off = || Refusal::from(AgentsError::ChatOff {});
     match &p.what {
-        InterruptWhat::Everything {} => {
-            // A stale child button must not pause reservations after its turn has ended.
-            if tx
+        InterruptWhat::Everything {} | InterruptWhat::Instruction { .. } => {
+            let child = tx
                 .prepare_cached("SELECT 1 FROM agents_children WHERE task=?1 AND state='bound'")?
-                .exists([&chat.id])?
-                && !seats::busy(tx, &chat.id)?
+                .exists([&chat.id])?;
+            // Check the waiting instruction before pausing any reservations.
+            if (child && !seats::busy(tx, &chat.id)?)
+                || (matches!(p.what, InterruptWhat::Instruction { .. })
+                    && (!child || seats::stop_choice(tx, chat)?.as_ref() != Some(&p.what)))
             {
                 return Err(AgentsError::TurnOver {}.into());
             }

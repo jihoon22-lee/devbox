@@ -2,9 +2,10 @@ import { useRef, useState } from "react";
 import type { AgentsError } from "../../../rpc/gen/rpc";
 import { useRpc } from "../../../rpc/RpcProvider";
 import { Button, Dialog } from "../../../ui";
+import { asRpcError } from "../chat/submission";
 import { shown } from "../chat/unseen";
 import { ignoreHeld } from "../chat/useHeadSaid";
-import { failure, interruptChild } from "./childActions";
+import { failure } from "./childActions";
 
 export type Seats = Extract<AgentsError, { code: "agents.seats_full" }>["detail"];
 /** A refusal is final. Only another press of Send may use the seat that becomes available. */
@@ -15,28 +16,25 @@ export function SeatsDialog({ detail: { limit, running }, onClose }: { detail: S
   const [error, setError] = useState("");
   const [withdrawn, setWithdrawn] = useState<string[]>([]);
   const off = (id: string) => busy || withdrawn.includes(id);
-  const stop = async ({ id, generation }: Seats["running"][number]) => {
-    if (off(id)) return;
+  const changed = (id: string) => {
+    setWithdrawn((old) => [...old, id]);
+    setError("실행 중인 맡긴 작업이 바뀌었습니다. 창을 닫고 다시 확인하세요.");
+    setBusy(false);
+  };
+  const stop = async ({ id, generation, stop: what }: Seats["running"][number]) => {
+    if (off(id) || generation === undefined || !what) return;
     setBusy(true);
     setError("");
     try {
       const chat = await client.call("agents.conversation", { id });
-      const active =
-        chat.turn ||
-        chat.sending !== null ||
-        chat.process === "starting" ||
-        chat.requests.length ||
-        chat.queue.direct ||
-        chat.compacting !== null;
-      if (!chat.delegatedBy || chat.generation !== generation || !active || chat.stopping !== null) {
-        setWithdrawn((old) => [...old, id]);
-        setError("실행 중인 맡긴 작업이 바뀌었습니다. 창을 닫고 다시 확인하세요.");
-        setBusy(false);
-        return;
-      }
-      await interruptChild(client, id, generation);
+      if (!chat.delegatedBy || chat.generation !== generation || chat.stopping !== null) return changed(id);
+      if (what.type === "turn" ? chat.turn?.id !== what.turn : what.type !== "instruction" || chat.turn)
+        return changed(id);
+      await client.call("agents.interrupt", { id, generation, what });
       onClose();
     } catch (e) {
+      const code = asRpcError(e).code;
+      if (code === "agents.turn_over" || code === "agents.chat_changed") return changed(id);
       setError(failure(e));
       setBusy(false);
     }
@@ -68,7 +66,9 @@ export function SeatsDialog({ detail: { limit, running }, onClose }: { detail: S
       }
     >
       {running
-        .filter((t) => t.id)
+        .filter(
+          (t) => t.id && t.generation !== undefined && (t.stop?.type === "turn" || t.stop?.type === "instruction"),
+        )
         .map((t) => (
           <Button key={t.id} aria-disabled={off(t.id) || undefined} onKeyDown={ignoreHeld} onClick={() => stop(t)}>
             {shown(t.title)} 중단

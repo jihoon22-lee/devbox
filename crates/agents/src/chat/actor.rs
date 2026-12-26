@@ -405,7 +405,10 @@ impl Actor {
             }),
             ActorMessage::Interrupt { request, reply } => Box::pin(async move {
                 // Do not send a waiting instruction in a preliminary commit.
-                let result = if matches!(request.what, InterruptWhat::Everything {}) {
+                let result = if matches!(
+                    request.what,
+                    InterruptWhat::Everything {} | InterruptWhat::Instruction { .. }
+                ) {
                     self.transact(true, Some(Ask::interrupt(request)))
                         .await
                         .map(|_| ())

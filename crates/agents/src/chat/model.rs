@@ -130,7 +130,6 @@ pub struct InterruptChat {
     pub id: String,
     pub generation: u32,
     pub what: InterruptWhat,
-    // Only stop-and-send supplies IDs. The ordinary stop and older clients omit them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub children: Option<Vec<String>>,
@@ -140,6 +139,7 @@ pub struct InterruptChat {
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum InterruptWhat {
     Everything {},
+    Instruction { instruction: String },
     Turn { turn: String },
     Work { work: String },
 }
