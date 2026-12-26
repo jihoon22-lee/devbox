@@ -135,9 +135,9 @@ mod tests {
     fn every_agent_folder_and_schedule_method_is_listed_once() {
         let declared = crate::routes::declared().methods;
         let areas = ["agents.", "folders.", "runtime.schedule_"];
-        let decided = declared
-            .iter()
-            .filter(|method| **method == "secrets.mask" || areas.iter().any(|area| method.starts_with(area)));
+        let decided = declared.iter().filter(|method| {
+            **method == "secrets.mask" || areas.iter().any(|area| method.starts_with(area))
+        });
         for method in decided {
             let listed = APP_ONLY.iter().chain(SHARED).filter(|m| *m == method);
             assert_eq!(listed.count(), 1, "decide who may call {method}");

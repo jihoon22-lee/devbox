@@ -293,6 +293,7 @@ fn look_an_ended_turn_cannot_be_steered_while_checking() {
             turn: "g1-t1".into(),
             content: ChatContent::Text {
                 text: "private".into(),
+                images: vec![],
             },
         },
     );

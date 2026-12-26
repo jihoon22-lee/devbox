@@ -125,7 +125,7 @@ async fn picking_one_of_two_same_titles_reads_only_that_one() {
                 assert_eq!(given["OPENCODE_CONFIG_PROJECT_DISABLE"], "1");
             }
             if let Some(folder) = entry.get("cwd") {
-                assert_eq!(*folder, json!(probe), "{tool:?}");
+                check_probe_folder(folder, &probe);
             }
         }
         let log = one.chat().log();

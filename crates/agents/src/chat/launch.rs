@@ -14,6 +14,7 @@ use super::{
 use crate::{
     command_path::{ResolvedCommand, end_reaches},
     model::AgentTask,
+    profile::ToolProfile,
     reserve::program_name,
     service::{AgentsService, Result, now_ms},
 };
@@ -107,10 +108,11 @@ pub(crate) fn unusable(family: Family, command: &str) -> Option<&'static str> {
     if ends_elsewhere(family, command) {
         return Some(CHAINED);
     }
-    apart::misplaced(family, command).or_else(|| {
-        super::command::action(family, command)
-            .then_some("프로필의 명령에서 지시나 하위 명령을 빼거나 [터미널]에서 여세요.")
-    })
+    apart::misplaced(family, command)
+        .or_else(|| {
+            super::command::action(family, command)
+                .then_some("프로필의 명령에서 지시나 하위 명령을 빼거나 [터미널]에서 여세요.")
+        })
         .or_else(|| adapter::rpc::overrides::terminal(family, command, &variable))
 }
 

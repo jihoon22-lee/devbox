@@ -156,7 +156,7 @@ async fn codex_opens_nothing_in_the_folder() {
     let mut methods = Vec::new();
     for entry in codex.received() {
         if let Some(cwd) = entry.get("cwd") {
-            assert_eq!(*cwd, json!(probe));
+            check_probe_folder(cwd, &probe);
         }
         let Some(line) = entry.get("line") else {
             continue;

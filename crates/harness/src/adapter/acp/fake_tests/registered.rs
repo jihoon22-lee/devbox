@@ -39,7 +39,8 @@ fn plain_features(events: &[Event]) {
             compact: false,
             slash_text: true,
             work: false,
-            stops_subagents: false
+            stops_subagents: false,
+            images: false,
         }]
     );
 }

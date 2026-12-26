@@ -28,7 +28,6 @@ pub(super) use records::{Ask, Sends};
 use super::{
     alone::Turn,
     apply::{Change, apply},
-    conversation::features_of,
     launch::{LaunchError, TAKE_OVER},
     model::*,
     reopen::ReopenFor,
@@ -42,7 +41,7 @@ use crate::{
     service::{AgentsService, Result, now_ms},
 };
 use devbox_harness::{
-    adapter::{self, ChatFeatures, Input},
+    adapter::{self, Input},
     client::{HostClient, HostTarget},
 };
 use devbox_protocol::{Fail, Internal};
@@ -304,12 +303,6 @@ impl Actor {
                 () = until(rests_at) => self.rest().await,
             }
         }
-    }
-
-    async fn features(&mut self) -> Result<ChatFeatures> {
-        let (chat, task) = self.row().await?;
-        self.svc.chat_profile(&task, &chat.record.tool)?;
-        Ok(features_of(&chat.record))
     }
 
     /// A task that closed or moved to a terminal while its conversation was held takes nothing any

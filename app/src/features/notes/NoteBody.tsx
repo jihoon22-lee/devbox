@@ -27,9 +27,9 @@ import { clippedSelection } from "./editor/closed";
 import { maybeRow } from "./editor/drawn/properties";
 import { insertDatabase } from "./editor/slash";
 import { NoteEditor } from "./NoteEditor";
+import { NoteSelection } from "./NoteSelection";
 import { noteKey, stem } from "./notePaths";
 import { requestPlace } from "./notePlace";
-import { NoteSelection } from "./NoteSelection";
 import s from "./notes.module.css";
 import { type NoteMode, useNoteViews } from "./noteViews";
 import { Preview } from "./Preview";
@@ -166,24 +166,24 @@ export function NoteBody({
           <div className={rowStyles.bodyArea}>
             <div className={s.views} style={reading ? { display: "none" } : undefined}>
               <NoteSelection path={path} popout={popout} edit={screen.mode === "edit"}>
-              <NoteEditor
-                isRow={!!row?.row}
-                database={editor}
-                onSource={sourceAt}
-                onNewDatabase={(spot) => {
-                  if (docId) place({ spot, id: docId });
-                }}
-                path={path}
-                candidates={candidates}
-                hidden={reading}
-                layer={screen.mode === "edit" ? editLayer : undefined}
-                place={screen.place}
-                onLayerFailed={onLayerFailed}
-                onFollow={follow}
-                onMenu={(at, items, label) => blockMenu.current?.open(at, items, label)}
-                goTo={reading ? goTo : undefined}
-                arrived={!reading || !!rendering.drawing}
-              />
+                <NoteEditor
+                  isRow={!!row?.row}
+                  database={editor}
+                  onSource={sourceAt}
+                  onNewDatabase={(spot) => {
+                    if (docId) place({ spot, id: docId });
+                  }}
+                  path={path}
+                  candidates={candidates}
+                  hidden={reading}
+                  layer={screen.mode === "edit" ? editLayer : undefined}
+                  place={screen.place}
+                  onLayerFailed={onLayerFailed}
+                  onFollow={follow}
+                  onMenu={(at, items, label) => blockMenu.current?.open(at, items, label)}
+                  goTo={reading ? goTo : undefined}
+                  arrived={!reading || !!rendering.drawing}
+                />
               </NoteSelection>
             </div>
             {reading && (

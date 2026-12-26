@@ -27,6 +27,7 @@ export function NoteSelection({
         label="노트 선택 작업"
         className={s.views}
         tabIndex={-1}
+        menuKey={!edit}
         getSelection={(host) => {
           const editor = host.querySelector<HTMLElement>(".cm-editor");
           const view = editor && EditorView.findFromDOM(editor);

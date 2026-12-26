@@ -6,6 +6,7 @@ export function SelectionMenu({
   getSelection,
   items,
   tabIndex = 0,
+  menuKey = true,
   label,
   className,
   dataKeyscope,
@@ -14,6 +15,8 @@ export function SelectionMenu({
   getSelection: (element: HTMLElement) => string;
   items: { label: string; onSelect: (text: string) => void }[];
   tabIndex?: number;
+  /** The edit view of a note owns the menu key for its block actions. */
+  menuKey?: boolean;
   label: string;
   className?: string;
   dataKeyscope?: string;
@@ -89,7 +92,7 @@ export function SelectionMenu({
             event.preventDefault();
             move(event.key);
           }
-        } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+        } else if (menuKey && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) {
           const rect = event.currentTarget.getBoundingClientRect();
           open(event, rect.left, rect.top);
         }

@@ -122,7 +122,14 @@ async fn a_tool_is_read_in_the_folder_of_devbox_and_leaves_nothing() {
     let (read, _) = read(&owned, READ).await;
     assert_eq!(read, nothing());
     let folder = owned.folder();
-    assert_eq!(owned.read("seen"), format!("go 1 {}\n", folder.display()));
+    let seen = owned.read("seen");
+    let cwd = Path::new(
+        seen.trim_end()
+            .strip_prefix("go 1 ")
+            .expect("reader environment"),
+    );
+    assert_eq!(cwd.parent(), Some(folder.as_path()));
+    assert!(!cwd.exists());
     for pid in ["self", "child"] {
         gone(&owned.read(pid), Duration::from_millis(500)).await;
     }

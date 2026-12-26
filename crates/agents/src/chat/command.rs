@@ -2,7 +2,7 @@
 //! registered it, as a program with arguments that no shell reads.
 
 use crate::{
-    command_path::{ResolvedCommand, program_of, tool_path},
+    command_path::{ResolvedCommand, tool_path},
     plan::sh_quote,
     profile::ToolProfile,
     reserve::program_name,

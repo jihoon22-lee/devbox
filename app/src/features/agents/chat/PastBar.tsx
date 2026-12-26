@@ -13,7 +13,7 @@ import { closedText, inOneLine } from "../history/historyText";
 import { HANDOVER } from "../limits";
 import { type AgentTask, isChat } from "../model";
 import { CarryOn } from "../past/CarryOn";
-import s from "./Chat.module.css";
+import s from "./PastBar.module.css";
 
 function Linked({ label, task }: { label: string; task: TaskRef }) {
   const open = () =>
