@@ -538,3 +538,6 @@ mod fixture;
 mod forms;
 #[path = "watch_prompt_tests.rs"]
 mod prompts;
+
+#[path = "watch_set_tests.rs"]
+mod watch_set_tests;

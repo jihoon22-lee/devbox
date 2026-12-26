@@ -51,6 +51,8 @@ mod code_tests;
 #[cfg(test)]
 mod file_quality_tests;
 #[cfg(test)]
+mod file_set_tests;
+#[cfg(test)]
 mod files_tests;
 #[cfg(test)]
 mod fixture;

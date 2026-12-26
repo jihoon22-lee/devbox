@@ -3,7 +3,7 @@ use tokio_util::sync::CancellationToken;
 
 // Frozen before tuning from c06291eb. One directory followed by up to eight
 // names per TSV row. No dependency on local git, project data or network.
-fn paths() -> Vec<String> {
+pub(super) fn paths() -> Vec<String> {
     let mut names = Vec::new();
     for row in include_str!("../tests/fixtures/file-catalog.tsv").lines() {
         let mut fields = row.split('\t');
@@ -19,7 +19,7 @@ fn paths() -> Vec<String> {
     names
 }
 
-fn ranked(paths: &[String], text: &str, limit: usize) -> (Vec<String>, bool) {
+pub(super) fn ranked(paths: &[String], text: &str, limit: usize) -> (Vec<String>, bool) {
     let candidates = paths.iter().map(|p| ("root", p.as_str()));
     let (hits, cut) = files::rank(
         text,

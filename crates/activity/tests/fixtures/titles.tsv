@@ -1,0 +1,360 @@
+6	indistinguishable	shell-local	operator@workbox:/opt/owned/fixtures/faraway/scripts	P6
+12	context	unc	\\wsl.localhost\Ubuntu\opt\owned\fixtures\sort_stage\app\src	P12
+2	context	more-than-one	새 파일 — 연말달력 | timber-kit	-
+10	context	project-name	빌드 — ferry.dev · 개발	P10
+12	context	token-not-alias	layerdesk_next.log | build	-
+9	context	token-not-name	goldenrod-release-notes.txt - Editor	-
+12	context	directory-after-space	Terminal: /opt/owned/fixtures/sort_stage/tools	P12
+6	context	unc	\\wsl.localhost\Ubuntu\opt\owned\fixtures\faraway\app\src	P6
+8	context	more-than-one	새 파일 — wind-view | goldenrod	-
+6	context	wrong-drive	E:\private\code\faraway-win\docs\guide.md	-
+18	context	two-roots	/opt/owned/fixtures/clover-bridge/bin | /opt/owned/fixtures/feather.pad/bin	-
+1	context	windows-drive	D:\private\code\birch-memo-win\docs\guide.md - 차이	D1
+1	context	unc	\\wsl.localhost\Ubuntu\opt\owned\fixtures\birch-memo\app\src	P1
+12	context	wrong-drive	E:\private\code\sort_stage-win\docs\guide.md	-
+15	context	editor-root	/opt/owned/fixtures/cottage/src/별장일지.ts — Editor	P15
+14	context	unrelated-url	https://example.invalid/v1/hat-trick/data?file=index	-
+3	context	windows-drive	D:\private\code\timber-kit-win\docs\guide.md - 차이	D3
+6	context	windows-drive	D:\private\code\faraway-win\docs\guide.md - 차이	D6
+13	context	directory-after-space	Terminal: /opt/owned/fixtures/바늘과실/tools	P13
+7	context	two-roots	/opt/owned/fixtures/수집기/bin | /opt/owned/fixtures/panorama/bin	-
+10	context	directory-after-space	Terminal: /opt/owned/fixtures/ferry.dev/tools	P10
+11	context	other-machine	\\wsl.localhost\Debian\opt\owned\fixtures\openGraph\apps	-
+9	context	project-name	빌드 — goldenrod · 개발	P9
+0	context	other-machine	\\wsl.localhost\Debian\opt\owned\fixtures\alder-box\apps	-
+3	context	git-branch	git (/opt/owned/fixtures/timber-kit) — review	P3
+7	context	directory-after-space	Terminal: /opt/owned/fixtures/수집기/tools	P7
+13	context	two-roots	/opt/owned/fixtures/바늘과실/bin | /opt/owned/fixtures/hat-trick/bin	-
+1	context	title-alias	운영 기록 [feuilles] — changelog	P1
+14	context	title-alias	운영 기록 [모자걸이] — changelog	P14
+2	context	unrelated-url	https://example.invalid/v1/달력-위젯/data?file=index	-
+19	context	more-than-one	새 파일 — 깃펜 | alder-box	-
+17	context	other-machine	\\wsl.localhost\Debian\opt\owned\fixtures\산책길\apps	-
+2	context	git-branch	git (/opt/owned/fixtures/달력-위젯) — review	P2
+1	context	other-project	/opt/other/build/birch-memo/docs.md	-
+3	context	unrelated-url	https://example.invalid/v1/timber-kit/data?file=index	-
+0	context	two-roots	/opt/owned/fixtures/alder-box/bin | /opt/owned/fixtures/birch-memo/bin	-
+16	context	editor-root	/opt/owned/fixtures/april-notes/src/봄기록.ts — Editor	P16
+16	context	unc	\\wsl.localhost\Ubuntu\opt\owned\fixtures\april-notes\app\src	P16
+4	context	other-machine	\\wsl.localhost\Debian\opt\owned\fixtures\fogbank\apps	-
+17	context	git-branch	git (/opt/owned/fixtures/산책길) — review	P17
+18	context	project-name	빌드 — clover-bridge · 개발	P18
+13	context	unc-classic	\\wsl$\Ubuntu\opt\owned\fixtures\바늘과실\tests	P13
+7	context	more-than-one	새 파일 — Gathering | panorama	-
+17	context	wrong-drive	E:\private\code\산책길-win\docs\guide.md	-
+19	context	unc-classic	\\wsl$\Ubuntu\opt\owned\fixtures\feather.pad\tests	P19
+10	indistinguishable	shell-local	operator@workbox:/opt/owned/fixtures/ferry.dev/scripts	P10
+2	context	editor-root	/opt/owned/fixtures/달력-위젯/src/연말달력.ts — Editor	P2
+11	context	other-project	/opt/other/build/openGraph/docs.md	-
+10	context	other-machine	\\wsl.localhost\Debian\opt\owned\fixtures\ferry.dev\apps	-
+9	context	title-alias	운영 기록 [진달래] — changelog	P9
+4	context	directory-after-space	Terminal: /opt/owned/fixtures/fogbank/tools	P4
+5	context	other-project	/opt/other/build/무지개/docs.md	-
+4	context	unc-classic	\\wsl$\Ubuntu\opt\owned\fixtures\fogbank\tests	P4
+5	context	wrong-drive	E:\private\code\무지개-win\docs\guide.md	-
+14	indistinguishable	shell-remote	operator@workbox:/opt/owned/fixtures/hat-trick/scripts	-
+14	context	editor-root	/opt/owned/fixtures/hat-trick/src/모자걸이.ts — Editor	P14
+4	context	unrelated-url	https://example.invalid/v1/fogbank/data?file=index	-
+18	context	other-machine	\\wsl.localhost\Debian\opt\owned\fixtures\clover-bridge\apps	-
+4	context	git-branch	git (/opt/owned/fixtures/fogbank) — review	P4
+5	context	token-not-name	무지개-release-notes.txt - Editor	-
+11	context	title-alias	운영 기록 [그래프뷰] — changelog	P11
+11	context	windows-drive	D:\private\code\openGraph-win\docs\guide.md - 차이	D11
+4	context	token-not-alias	MistRack_next.log | build	-
+10	context	more-than-one	새 파일 — 도선계획 | openGraph	-
+10	context	token-not-alias	도선계획_next.log | build	-
+8	context	git-branch	git (/opt/owned/fixtures/panorama) — review	P8
+2	indistinguishable	shell-remote	operator@workbox:/opt/owned/fixtures/달력-위젯/scripts	-
+16	context	more-than-one	새 파일 — 봄기록 | 산책길	-
+13	context	title-alias	운영 기록 [needleworks] — changelog	P13
+0	context	git-branch	git (/opt/owned/fixtures/alder-box) — review	P0
+0	context	editor-root	/opt/owned/fixtures/alder-box/src/leafbridge.ts — Editor	P0
+18	context	title-alias	운영 기록 [cloverline] — changelog	P18
+15	context	token-not-alias	별장일지_next.log | build	-
+12	context	more-than-one	새 파일 — layerdesk | 바늘과실	-
+7	context	unc-classic	\\wsl$\Ubuntu\opt\owned\fixtures\수집기\tests	P7
+14	context	wrong-drive	E:\private\code\hat-trick-win\docs\guide.md	-
+5	context	windows-drive	D:\private\code\무지개-win\docs\guide.md - 차이	D5
+0	context	token-not-alias	leafbridge_next.log | build	-
+1	context	other-machine	\\wsl.localhost\Debian\opt\owned\fixtures\birch-memo\apps	-
+7	context	token-not-alias	Gathering_next.log | build	-
+3	context	two-roots	/opt/owned/fixtures/timber-kit/bin | /opt/owned/fixtures/fogbank/bin	-
+1	context	git-branch	git (/opt/owned/fixtures/birch-memo) — review	P1
+1	context	unrelated-url	https://example.invalid/v1/birch-memo/data?file=index	-
+16	context	token-not-alias	봄기록_next.log | build	-
+15	context	title-alias	운영 기록 [별장일지] — changelog	P15
+9	context	windows-drive	D:\private\code\goldenrod-win\docs\guide.md - 차이	D9
+0	context	title-alias	운영 기록 [leafbridge] — changelog	P0
+19	context	two-roots	/opt/owned/fixtures/feather.pad/bin | /opt/owned/fixtures/alder-box/bin	-
+15	indistinguishable	shell-local	operator@workbox:/opt/owned/fixtures/cottage/scripts	P15
+7	context	token-not-name	수집기-release-notes.txt - Editor	-
+3	context	more-than-one	새 파일 — 목공도구 | fogbank	-
+16	context	unrelated-url	https://example.invalid/v1/april-notes/data?file=index	-
+14	context	unc	\\wsl.localhost\Ubuntu\opt\owned\fixtures\hat-trick\app\src	P14
+14	context	git-branch	git (/opt/owned/fixtures/hat-trick) — review	P14
+7	context	other-project	/opt/other/build/수집기/docs.md	-
+1	context	project-name	빌드 — birch-memo · 개발	P1
+19	context	editor-root	/opt/owned/fixtures/feather.pad/src/깃펜.ts — Editor	P19
+2	context	directory-after-space	Terminal: /opt/owned/fixtures/달력-위젯/tools	P2
+12	context	unc-classic	\\wsl$\Ubuntu\opt\owned\fixtures\sort_stage\tests	P12
+14	context	project-name	빌드 — hat-trick · 개발	P14
+12	context	git-branch	git (/opt/owned/fixtures/sort_stage) — review	P12
+7	context	wrong-drive	E:\private\code\수집기-win\docs\guide.md	-
+4	context	token-not-name	fogbank-release-notes.txt - Editor	-
+3	context	directory-after-space	Terminal: /opt/owned/fixtures/timber-kit/tools	P3
+13	context	windows-drive	D:\private\code\바늘과실-win\docs\guide.md - 차이	D13
+4	context	two-roots	/opt/owned/fixtures/fogbank/bin | /opt/owned/fixtures/무지개/bin	-
+6	context	token-not-alias	할일목록_next.log | build	-
+16	context	git-branch	git (/opt/owned/fixtures/april-notes) — review	P16
+16	context	title-alias	운영 기록 [봄기록] — changelog	P16
+2	context	title-alias	운영 기록 [연말달력] — changelog	P2
+12	indistinguishable	shell-remote	operator@workbox:/opt/owned/fixtures/sort_stage/scripts	-
+6	context	token-not-name	faraway-release-notes.txt - Editor	-
+15	context	other-machine	\\wsl.localhost\Debian\opt\owned\fixtures\cottage\apps	-
+0	indistinguishable	shell-remote	operator@workbox:/opt/owned/fixtures/alder-box/scripts	-
+8	context	other-project	/opt/other/build/panorama/docs.md	-
+12	context	other-project	/opt/other/build/sort_stage/docs.md	-
+17	context	two-roots	/opt/owned/fixtures/산책길/bin | /opt/owned/fixtures/clover-bridge/bin	-
+17	indistinguishable	shell-local	operator@workbox:/opt/owned/fixtures/산책길/scripts	P17
+17	context	unc	\\wsl.localhost\Ubuntu\opt\owned\fixtures\산책길\app\src	P17
+8	context	editor-root	/opt/owned/fixtures/panorama/src/wind-view.ts — Editor	P8
+16	context	wrong-drive	E:\private\code\april-notes-win\docs\guide.md	-
+19	context	windows-drive	D:\private\code\feather.pad-win\docs\guide.md - 차이	D19
+14	context	token-not-alias	모자걸이_next.log | build	-
+14	context	directory-after-space	Terminal: /opt/owned/fixtures/hat-trick/tools	P14
+10	context	token-not-name	ferry.dev-release-notes.txt - Editor	-
+18	context	wrong-drive	E:\private\code\clover-bridge-win\docs\guide.md	-
+15	context	other-project	/opt/other/build/cottage/docs.md	-
+19	context	title-alias	운영 기록 [깃펜] — changelog	P19
+9	context	editor-root	/opt/owned/fixtures/goldenrod/src/진달래.ts — Editor	P9
+3	context	editor-root	/opt/owned/fixtures/timber-kit/src/목공도구.ts — Editor	P3
+15	context	unc-classic	\\wsl$\Ubuntu\opt\owned\fixtures\cottage\tests	P15
+5	context	project-name	빌드 — 무지개 · 개발	P5
+6	context	other-machine	\\wsl.localhost\Debian\opt\owned\fixtures\faraway\apps	-
+15	indistinguishable	shell-remote	operator@workbox:/opt/owned/fixtures/cottage/scripts	-
+10	context	unrelated-url	https://example.invalid/v1/ferry.dev/data?file=index	-
+18	context	windows-drive	D:\private\code\clover-bridge-win\docs\guide.md - 차이	D18
+15	context	unc	\\wsl.localhost\Ubuntu\opt\owned\fixtures\cottage\app\src	P15
+3	context	unc-classic	\\wsl$\Ubuntu\opt\owned\fixtures\timber-kit\tests	P3
+11	context	unc-classic	\\wsl$\Ubuntu\opt\owned\fixtures\openGraph\tests	P11
+5	context	git-branch	git (/opt/owned/fixtures/무지개) — review	P5
+8	context	title-alias	운영 기록 [wind-view] — changelog	P8
+1	context	editor-root	/opt/owned/fixtures/birch-memo/src/feuilles.ts — Editor	P1
+15	context	wrong-drive	E:\private\code\cottage-win\docs\guide.md	-
+9	indistinguishable	shell-local	operator@workbox:/opt/owned/fixtures/goldenrod/scripts	P9
+10	context	editor-root	/opt/owned/fixtures/ferry.dev/src/도선계획.ts — Editor	P10
+14	context	other-machine	\\wsl.localhost\Debian\opt\owned\fixtures\hat-trick\apps	-
+13	context	unrelated-url	https://example.invalid/v1/바늘과실/data?file=index	-
+6	context	project-name	빌드 — faraway · 개발	P6
+2	context	unc-classic	\\wsl$\Ubuntu\opt\owned\fixtures\달력-위젯\tests	P2
+10	context	other-project	/opt/other/build/ferry.dev/docs.md	-
+2	indistinguishable	shell-local	operator@workbox:/opt/owned/fixtures/달력-위젯/scripts	P2
+9	context	token-not-alias	진달래_next.log | build	-
+16	indistinguishable	shell-local	operator@workbox:/opt/owned/fixtures/april-notes/scripts	P16
+18	context	other-project	/opt/other/build/clover-bridge/docs.md	-
+4	indistinguishable	shell-local	operator@workbox:/opt/owned/fixtures/fogbank/scripts	P4
+16	context	other-machine	\\wsl.localhost\Debian\opt\owned\fixtures\april-notes\apps	-
+12	context	token-not-name	sort_stage-release-notes.txt - Editor	-
+18	context	unrelated-url	https://example.invalid/v1/clover-bridge/data?file=index	-
+14	context	windows-drive	D:\private\code\hat-trick-win\docs\guide.md - 차이	D14
+13	indistinguishable	shell-remote	operator@workbox:/opt/owned/fixtures/바늘과실/scripts	-
+8	context	token-not-alias	wind-view_next.log | build	-
+2	context	unc	\\wsl.localhost\Ubuntu\opt\owned\fixtures\달력-위젯\app\src	P2
+11	context	two-roots	/opt/owned/fixtures/openGraph/bin | /opt/owned/fixtures/sort_stage/bin	-
+16	indistinguishable	shell-remote	operator@workbox:/opt/owned/fixtures/april-notes/scripts	-
+9	indistinguishable	shell-remote	operator@workbox:/opt/owned/fixtures/goldenrod/scripts	-
+15	context	windows-drive	D:\private\code\cottage-win\docs\guide.md - 차이	D15
+8	context	unrelated-url	https://example.invalid/v1/panorama/data?file=index	-
+5	context	editor-root	/opt/owned/fixtures/무지개/src/hue_studio.ts — Editor	P5
+4	context	title-alias	운영 기록 [MistRack] — changelog	P4
+17	context	other-project	/opt/other/build/산책길/docs.md	-
+6	indistinguishable	shell-remote	operator@workbox:/opt/owned/fixtures/faraway/scripts	-
+8	context	token-not-name	panorama-release-notes.txt - Editor	-
+9	context	other-project	/opt/other/build/goldenrod/docs.md	-
+2	context	wrong-drive	E:\private\code\달력-위젯-win\docs\guide.md	-
+14	context	two-roots	/opt/owned/fixtures/hat-trick/bin | /opt/owned/fixtures/cottage/bin	-
+10	context	git-branch	git (/opt/owned/fixtures/ferry.dev) — review	P10
+18	context	editor-root	/opt/owned/fixtures/clover-bridge/src/cloverline.ts — Editor	P18
+2	context	token-not-alias	연말달력_next.log | build	-
+9	context	wrong-drive	E:\private\code\goldenrod-win\docs\guide.md	-
+4	context	wrong-drive	E:\private\code\fogbank-win\docs\guide.md	-
+15	context	two-roots	/opt/owned/fixtures/cottage/bin | /opt/owned/fixtures/april-notes/bin	-
+0	context	more-than-one	새 파일 — leafbridge | birch-memo	-
+19	context	other-project	/opt/other/build/feather.pad/docs.md	-
+17	context	title-alias	운영 기록 [오솔길] — changelog	P17
+19	indistinguishable	shell-remote	operator@workbox:/opt/owned/fixtures/feather.pad/scripts	-
+0	context	token-not-name	alder-box-release-notes.txt - Editor	-
+12	context	windows-drive	D:\private\code\sort_stage-win\docs\guide.md - 차이	D12
+0	context	directory-after-space	Terminal: /opt/owned/fixtures/alder-box/tools	P0
+13	context	token-not-name	바늘과실-release-notes.txt - Editor	-
+15	context	directory-after-space	Terminal: /opt/owned/fixtures/cottage/tools	P15
+11	context	unc	\\wsl.localhost\Ubuntu\opt\owned\fixtures\openGraph\app\src	P11
+4	context	windows-drive	D:\private\code\fogbank-win\docs\guide.md - 차이	D4
+11	indistinguishable	shell-local	operator@workbox:/opt/owned/fixtures/openGraph/scripts	P11
+18	context	token-not-alias	cloverline_next.log | build	-
+19	context	unc	\\wsl.localhost\Ubuntu\opt\owned\fixtures\feather.pad\app\src	P19
+1	context	two-roots	/opt/owned/fixtures/birch-memo/bin | /opt/owned/fixtures/달력-위젯/bin	-
+2	context	other-machine	\\wsl.localhost\Debian\opt\owned\fixtures\달력-위젯\apps	-
+2	context	token-not-name	달력-위젯-release-notes.txt - Editor	-
+14	indistinguishable	shell-local	operator@workbox:/opt/owned/fixtures/hat-trick/scripts	P14
+17	indistinguishable	shell-remote	operator@workbox:/opt/owned/fixtures/산책길/scripts	-
+11	indistinguishable	shell-remote	operator@workbox:/opt/owned/fixtures/openGraph/scripts	-
+14	context	token-not-name	hat-trick-release-notes.txt - Editor	-
+18	context	directory-after-space	Terminal: /opt/owned/fixtures/clover-bridge/tools	P18
+17	context	unrelated-url	https://example.invalid/v1/산책길/data?file=index	-
+4	context	other-project	/opt/other/build/fogbank/docs.md	-
+12	context	other-machine	\\wsl.localhost\Debian\opt\owned\fixtures\sort_stage\apps	-
+11	context	directory-after-space	Terminal: /opt/owned/fixtures/openGraph/tools	P11
+11	context	project-name	빌드 — openGraph · 개발	P11
+2	context	other-project	/opt/other/build/달력-위젯/docs.md	-
+5	context	unrelated-url	https://example.invalid/v1/무지개/data?file=index	-
+0	indistinguishable	shell-local	operator@workbox:/opt/owned/fixtures/alder-box/scripts	P0
+6	context	two-roots	/opt/owned/fixtures/faraway/bin | /opt/owned/fixtures/수집기/bin	-
+17	context	unc-classic	\\wsl$\Ubuntu\opt\owned\fixtures\산책길\tests	P17
+6	context	editor-root	/opt/owned/fixtures/faraway/src/할일목록.ts — Editor	P6
+9	context	two-roots	/opt/owned/fixtures/goldenrod/bin | /opt/owned/fixtures/ferry.dev/bin	-
+4	context	unc	\\wsl.localhost\Ubuntu\opt\owned\fixtures\fogbank\app\src	P4
+7	context	unrelated-url	https://example.invalid/v1/수집기/data?file=index	-
+8	indistinguishable	shell-local	operator@workbox:/opt/owned/fixtures/panorama/scripts	P8
+9	context	unrelated-url	https://example.invalid/v1/goldenrod/data?file=index	-
+17	context	token-not-name	산책길-release-notes.txt - Editor	-
+14	context	more-than-one	새 파일 — 모자걸이 | cottage	-
+13	context	token-not-alias	needleworks_next.log | build	-
+9	context	unc-classic	\\wsl$\Ubuntu\opt\owned\fixtures\goldenrod\tests	P9
+9	context	git-branch	git (/opt/owned/fixtures/goldenrod) — review	P9
+12	context	project-name	빌드 — sort_stage · 개발	P12
+2	context	windows-drive	D:\private\code\달력-위젯-win\docs\guide.md - 차이	D2
+1	context	token-not-name	birch-memo-release-notes.txt - Editor	-
+10	context	title-alias	운영 기록 [도선계획] — changelog	P10
+0	context	project-name	빌드 — alder-box · 개발	P0
+12	context	editor-root	/opt/owned/fixtures/sort_stage/src/layerdesk.ts — Editor	P12
+14	context	unc-classic	\\wsl$\Ubuntu\opt\owned\fixtures\hat-trick\tests	P14
+5	context	more-than-one	새 파일 — hue_studio | faraway	-
+16	context	windows-drive	D:\private\code\april-notes-win\docs\guide.md - 차이	D16
+3	context	other-machine	\\wsl.localhost\Debian\opt\owned\fixtures\timber-kit\apps	-
+4	context	more-than-one	새 파일 — MistRack | 무지개	-
+0	context	wrong-drive	E:\private\code\alder-box-win\docs\guide.md	-
+18	indistinguishable	shell-remote	operator@workbox:/opt/owned/fixtures/clover-bridge/scripts	-
+7	context	editor-root	/opt/owned/fixtures/수집기/src/Gathering.ts — Editor	P7
+19	context	project-name	빌드 — feather.pad · 개발	P19
+18	indistinguishable	shell-local	operator@workbox:/opt/owned/fixtures/clover-bridge/scripts	P18
+12	indistinguishable	shell-local	operator@workbox:/opt/owned/fixtures/sort_stage/scripts	P12
+9	context	directory-after-space	Terminal: /opt/owned/fixtures/goldenrod/tools	P9
+10	context	unc-classic	\\wsl$\Ubuntu\opt\owned\fixtures\ferry.dev\tests	P10
+5	context	token-not-alias	hue_studio_next.log | build	-
+16	context	other-project	/opt/other/build/april-notes/docs.md	-
+6	context	unc-classic	\\wsl$\Ubuntu\opt\owned\fixtures\faraway\tests	P6
+8	context	directory-after-space	Terminal: /opt/owned/fixtures/panorama/tools	P8
+12	context	title-alias	운영 기록 [layerdesk] — changelog	P12
+10	indistinguishable	shell-remote	operator@workbox:/opt/owned/fixtures/ferry.dev/scripts	-
+8	context	unc	\\wsl.localhost\Ubuntu\opt\owned\fixtures\panorama\app\src	P8
+12	context	two-roots	/opt/owned/fixtures/sort_stage/bin | /opt/owned/fixtures/바늘과실/bin	-
+13	context	unc	\\wsl.localhost\Ubuntu\opt\owned\fixtures\바늘과실\app\src	P13
+0	context	windows-drive	D:\private\code\alder-box-win\docs\guide.md - 차이	D0
+15	context	project-name	빌드 — cottage · 개발	P15
+17	context	more-than-one	새 파일 — 오솔길 | clover-bridge	-
+0	context	unc	\\wsl.localhost\Ubuntu\opt\owned\fixtures\alder-box\app\src	P0
+3	indistinguishable	shell-local	operator@workbox:/opt/owned/fixtures/timber-kit/scripts	P3
+7	context	unc	\\wsl.localhost\Ubuntu\opt\owned\fixtures\수집기\app\src	P7
+17	context	directory-after-space	Terminal: /opt/owned/fixtures/산책길/tools	P17
+13	context	other-project	/opt/other/build/바늘과실/docs.md	-
+10	context	unc	\\wsl.localhost\Ubuntu\opt\owned\fixtures\ferry.dev\app\src	P10
+19	context	token-not-name	feather.pad-release-notes.txt - Editor	-
+1	indistinguishable	shell-local	operator@workbox:/opt/owned/fixtures/birch-memo/scripts	P1
+3	indistinguishable	shell-remote	operator@workbox:/opt/owned/fixtures/timber-kit/scripts	-
+13	context	project-name	빌드 — 바늘과실 · 개발	P13
+7	indistinguishable	shell-local	operator@workbox:/opt/owned/fixtures/수집기/scripts	P7
+6	context	directory-after-space	Terminal: /opt/owned/fixtures/faraway/tools	P6
+8	context	unc-classic	\\wsl$\Ubuntu\opt\owned\fixtures\panorama\tests	P8
+3	context	other-project	/opt/other/build/timber-kit/docs.md	-
+4	context	project-name	빌드 — fogbank · 개발	P4
+7	context	other-machine	\\wsl.localhost\Debian\opt\owned\fixtures\수집기\apps	-
+1	context	token-not-alias	feuilles_next.log | build	-
+17	context	project-name	빌드 — 산책길 · 개발	P17
+19	context	wrong-drive	E:\private\code\feather.pad-win\docs\guide.md	-
+9	context	unc	\\wsl.localhost\Ubuntu\opt\owned\fixtures\goldenrod\app\src	P9
+3	context	project-name	빌드 — timber-kit · 개발	P3
+4	context	editor-root	/opt/owned/fixtures/fogbank/src/MistRack.ts — Editor	P4
+19	indistinguishable	shell-local	operator@workbox:/opt/owned/fixtures/feather.pad/scripts	P19
+6	context	unrelated-url	https://example.invalid/v1/faraway/data?file=index	-
+19	context	directory-after-space	Terminal: /opt/owned/fixtures/feather.pad/tools	P19
+10	context	two-roots	/opt/owned/fixtures/ferry.dev/bin | /opt/owned/fixtures/openGraph/bin	-
+11	context	token-not-alias	그래프뷰_next.log | build	-
+5	context	directory-after-space	Terminal: /opt/owned/fixtures/무지개/tools	P5
+4	indistinguishable	shell-remote	operator@workbox:/opt/owned/fixtures/fogbank/scripts	-
+8	context	two-roots	/opt/owned/fixtures/panorama/bin | /opt/owned/fixtures/goldenrod/bin	-
+11	context	wrong-drive	E:\private\code\openGraph-win\docs\guide.md	-
+6	context	other-project	/opt/other/build/faraway/docs.md	-
+8	context	project-name	빌드 — panorama · 개발	P8
+6	context	more-than-one	새 파일 — 할일목록 | 수집기	-
+7	context	project-name	빌드 — 수집기 · 개발	P7
+17	context	windows-drive	D:\private\code\산책길-win\docs\guide.md - 차이	D17
+18	context	more-than-one	새 파일 — cloverline | feather.pad	-
+7	indistinguishable	shell-remote	operator@workbox:/opt/owned/fixtures/수집기/scripts	-
+3	context	wrong-drive	E:\private\code\timber-kit-win\docs\guide.md	-
+0	context	other-project	/opt/other/build/alder-box/docs.md	-
+6	context	title-alias	운영 기록 [할일목록] — changelog	P6
+5	indistinguishable	shell-local	operator@workbox:/opt/owned/fixtures/무지개/scripts	P5
+13	context	other-machine	\\wsl.localhost\Debian\opt\owned\fixtures\바늘과실\apps	-
+10	context	windows-drive	D:\private\code\ferry.dev-win\docs\guide.md - 차이	D10
+5	context	unc	\\wsl.localhost\Ubuntu\opt\owned\fixtures\무지개\app\src	P5
+7	context	title-alias	운영 기록 [Gathering] — changelog	P7
+1	context	more-than-one	새 파일 — feuilles | 달력-위젯	-
+0	context	unrelated-url	https://example.invalid/v1/alder-box/data?file=index	-
+15	context	token-not-name	cottage-release-notes.txt - Editor	-
+1	context	directory-after-space	Terminal: /opt/owned/fixtures/birch-memo/tools	P1
+2	context	two-roots	/opt/owned/fixtures/달력-위젯/bin | /opt/owned/fixtures/timber-kit/bin	-
+7	context	windows-drive	D:\private\code\수집기-win\docs\guide.md - 차이	D7
+8	indistinguishable	shell-remote	operator@workbox:/opt/owned/fixtures/panorama/scripts	-
+8	context	other-machine	\\wsl.localhost\Debian\opt\owned\fixtures\panorama\apps	-
+9	context	more-than-one	새 파일 — 진달래 | ferry.dev	-
+1	context	wrong-drive	E:\private\code\birch-memo-win\docs\guide.md	-
+0	context	unc-classic	\\wsl$\Ubuntu\opt\owned\fixtures\alder-box\tests	P0
+16	context	directory-after-space	Terminal: /opt/owned/fixtures/april-notes/tools	P16
+6	context	git-branch	git (/opt/owned/fixtures/faraway) — review	P6
+16	context	project-name	빌드 — april-notes · 개발	P16
+18	context	token-not-name	clover-bridge-release-notes.txt - Editor	-
+19	context	token-not-alias	깃펜_next.log | build	-
+13	indistinguishable	shell-local	operator@workbox:/opt/owned/fixtures/바늘과실/scripts	P13
+12	context	unrelated-url	https://example.invalid/v1/sort_stage/data?file=index	-
+13	context	more-than-one	새 파일 — needleworks | hat-trick	-
+18	context	unc	\\wsl.localhost\Ubuntu\opt\owned\fixtures\clover-bridge\app\src	P18
+3	context	token-not-alias	목공도구_next.log | build	-
+5	indistinguishable	shell-remote	operator@workbox:/opt/owned/fixtures/무지개/scripts	-
+3	context	token-not-name	timber-kit-release-notes.txt - Editor	-
+13	context	git-branch	git (/opt/owned/fixtures/바늘과실) — review	P13
+3	context	title-alias	운영 기록 [목공도구] — changelog	P3
+13	context	editor-root	/opt/owned/fixtures/바늘과실/src/needleworks.ts — Editor	P13
+5	context	two-roots	/opt/owned/fixtures/무지개/bin | /opt/owned/fixtures/faraway/bin	-
+2	context	project-name	빌드 — 달력-위젯 · 개발	P2
+11	context	editor-root	/opt/owned/fixtures/openGraph/src/그래프뷰.ts — Editor	P11
+9	context	other-machine	\\wsl.localhost\Debian\opt\owned\fixtures\goldenrod\apps	-
+11	context	more-than-one	새 파일 — 그래프뷰 | sort_stage	-
+15	context	more-than-one	새 파일 — 별장일지 | april-notes	-
+8	context	windows-drive	D:\private\code\panorama-win\docs\guide.md - 차이	D8
+17	context	token-not-alias	오솔길_next.log | build	-
+18	context	unc-classic	\\wsl$\Ubuntu\opt\owned\fixtures\clover-bridge\tests	P18
+19	context	unrelated-url	https://example.invalid/v1/feather.pad/data?file=index	-
+7	context	git-branch	git (/opt/owned/fixtures/수집기) — review	P7
+14	context	other-project	/opt/other/build/hat-trick/docs.md	-
+5	context	unc-classic	\\wsl$\Ubuntu\opt\owned\fixtures\무지개\tests	P5
+17	context	editor-root	/opt/owned/fixtures/산책길/src/오솔길.ts — Editor	P17
+3	context	unc	\\wsl.localhost\Ubuntu\opt\owned\fixtures\timber-kit\app\src	P3
+19	context	other-machine	\\wsl.localhost\Debian\opt\owned\fixtures\feather.pad\apps	-
+8	context	wrong-drive	E:\private\code\panorama-win\docs\guide.md	-
+11	context	unrelated-url	https://example.invalid/v1/openGraph/data?file=index	-
+5	context	other-machine	\\wsl.localhost\Debian\opt\owned\fixtures\무지개\apps	-
+5	context	title-alias	운영 기록 [hue_studio] — changelog	P5
+13	context	wrong-drive	E:\private\code\바늘과실-win\docs\guide.md	-
+11	context	git-branch	git (/opt/owned/fixtures/openGraph) — review	P11
+16	context	two-roots	/opt/owned/fixtures/april-notes/bin | /opt/owned/fixtures/산책길/bin	-
+16	context	token-not-name	april-notes-release-notes.txt - Editor	-
+1	indistinguishable	shell-remote	operator@workbox:/opt/owned/fixtures/birch-memo/scripts	-
+15	context	unrelated-url	https://example.invalid/v1/cottage/data?file=index	-
+18	context	git-branch	git (/opt/owned/fixtures/clover-bridge) — review	P18
+10	context	wrong-drive	E:\private\code\ferry.dev-win\docs\guide.md	-
+16	context	unc-classic	\\wsl$\Ubuntu\opt\owned\fixtures\april-notes\tests	P16
+1	context	unc-classic	\\wsl$\Ubuntu\opt\owned\fixtures\birch-memo\tests	P1
+19	context	git-branch	git (/opt/owned/fixtures/feather.pad) — review	P19
+15	context	git-branch	git (/opt/owned/fixtures/cottage) — review	P15
+11	context	token-not-name	openGraph-release-notes.txt - Editor	-

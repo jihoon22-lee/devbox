@@ -418,3 +418,6 @@ fn quality_of_attribution_on_labeled_window_titles() {
         profiles.reverse();
     }
 }
+
+#[path = "set_tests.rs"]
+mod set_tests;
