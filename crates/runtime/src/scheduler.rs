@@ -65,7 +65,7 @@ pub struct Scheduler {
     after: std::sync::Mutex<Option<String>>,
     preparing: Arc<tokio::sync::Semaphore>,
     #[cfg(test)]
-    pub(crate) project_gate: Option<Arc<[tokio::sync::Notify; 2]>>,
+    pub(crate) project_gate: Option<(String, Arc<[tokio::sync::Notify; 2]>)>,
 }
 /// What the owners of one scan share.
 #[derive(Default)]
@@ -188,56 +188,13 @@ impl Scheduler {
             .await;
         batch.result()
     }
-    /// Looks at each owner and keeps when to look at it again.
-    async fn measure(
-        &self,
-        timers: &mut Timers,
-        owners: Vec<RunOwner>,
-        (now, instant): (i64, Instant),
-        startup: Option<i64>,
-        batch: &mut Batch,
-    ) {
-        for owner in owners {
-            if batch.recovery.len() >= recovery::LIMIT {
-                batch.flush(self, timers).await;
-            }
-            let waited = timers.owners.get(&owner).copied();
-            let previous = match waited {
-                Some(Pending::Retry(retry)) if retry.at > instant => continue,
-                Some(Pending::Retry(retry)) => Some(retry),
-                _ => None,
-            };
-            let cutoff = waited.and_then(Pending::startup).or(startup);
-            if !batch.writer_busy {
-                match self.tick_owner(&owner, now, cutoff, previous, batch).await {
-                    Ok(Some(pending)) => {
-                        timers.owners.insert(owner, pending);
-                        continue;
-                    }
-                    Ok(None) => {
-                        timers.owners.remove(&owner);
-                        continue;
-                    }
-                    Err(error) => {
-                        batch.failed(error);
-                    }
-                }
-            }
-            // A locked SQLite writer is shared by the rest of the batch.
-            // Preserve each deadline's startup policy without waiting N times.
-            timers
-                .owners
-                .insert(owner, Pending::Retry(Retry::after(previous, cutoff)));
-        }
-        batch.flush(self, timers).await;
-    }
     async fn tick_owner(
         &self,
         owner: &RunOwner,
         now: i64,
         startup: Option<i64>,
         retry: Option<Retry>,
-        batch: &mut Batch,
+        recovery: &mut Vec<recovery::Due>,
     ) -> Result<Option<Pending>, ScheduleFailure> {
         let mut earliest = None;
         let personal = *owner == RunOwner::Personal;
@@ -250,7 +207,9 @@ impl Scheduler {
         };
         // Personal work has no project file to read or to trust.
         #[cfg(test)]
-        if !personal && let Some(gate) = &self.project_gate {
+        if let Some((id, gate)) = &self.project_gate
+            && owner.project_id() == Some(id.as_str())
+        {
             gate[0].notify_one();
             gate[1].notified().await;
         }
@@ -415,7 +374,7 @@ impl Scheduler {
                     at,
                 };
                 if !personal && let Some(cutoff) = startup {
-                    batch.recovery.push(recovery::Due {
+                    recovery.push(recovery::Due {
                         claim,
                         definition: definition.clone(),
                         encoded,

@@ -430,8 +430,18 @@ async fn scheduler_without_schedules_stays_idle() {
     assert_eq!(calls.load(Ordering::SeqCst), 4, "empty scans do not retry");
 }
 
+// These tests exercise the size bound independently of the flush timer.
+// Keep the paused clock from jumping to the deadline during a database read.
+fn hold_batch_clock() -> std::sync::mpsc::Sender<()> {
+    let (still, held) = std::sync::mpsc::channel();
+    tokio::task::spawn_blocking(move || held.recv());
+    tokio::time::pause();
+    still
+}
+
 #[tokio::test]
 async fn recovery_shares_durable_commits_and_retries_only_the_rejected_claim() {
+    let _still = hold_batch_clock();
     let h = Harness::new(MissedPolicy::RunOnce).await;
     add_scheduled_projects(&h, 39).await;
     h.scheduler.tick(true).await.expect("baseline");
@@ -469,6 +479,7 @@ async fn recovery_shares_durable_commits_and_retries_only_the_rejected_claim() {
 
 #[tokio::test]
 async fn recovery_after_an_interrupted_batch_does_not_repeat_committed_claims() {
+    let _still = hold_batch_clock();
     let h = Harness::new(MissedPolicy::RunOnce).await;
     add_scheduled_projects(&h, 34).await;
     h.scheduler.tick(true).await.expect("baseline");
@@ -500,4 +511,39 @@ async fn recovery_after_an_interrupted_batch_does_not_repeat_committed_claims() 
     resumed.drain().await;
     assert_eq!(restart::claims(&h.f).await.len(), 35);
     assert_eq!(h.count(), 35);
+}
+
+#[tokio::test]
+async fn look_a_partial_recovery_batch_starts_while_the_next_project_is_blocked() {
+    let mut h = Harness::new(MissedPolicy::RunOnce).await;
+    add_scheduled_projects(&h, 1).await;
+    h.scheduler.tick(true).await.expect("baseline");
+    let projects =
+        h.f.projects
+            .list(devbox_projects::ListProjects {})
+            .await
+            .expect("order")
+            .items;
+    let gate = Arc::new([tokio::sync::Notify::new(), tokio::sync::Notify::new()]);
+    h.scheduler.project_gate = Some((projects[1].id.clone(), gate.clone()));
+    h.advance(2);
+    let (result, started) = tokio::join!(h.scheduler.tick(true), async {
+        gate[0].notified().await;
+        let first = tokio::time::timeout(Duration::from_secs(3), async {
+            while h.count() == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            h.count()
+        })
+        .await;
+        gate[1].notify_one();
+        first
+    });
+    result.expect("recovery");
+    h.scheduler.drain().await;
+    assert_eq!(
+        started.expect("first project starts before the second is read"),
+        1
+    );
+    assert_eq!(h.count(), 2);
 }

@@ -117,6 +117,81 @@ impl Batch {
 }
 
 impl Scheduler {
+    /// Keep the next read alive when the first buffered claim reaches its
+    /// deadline. Neither a slow mount nor a trickle of projects can extend it.
+    pub(super) async fn measure(
+        &self,
+        timers: &mut Timers,
+        owners: Vec<RunOwner>,
+        (now, instant): (i64, Instant),
+        startup: Option<i64>,
+        batch: &mut Batch,
+    ) {
+        let mut deadline = None;
+        for owner in owners {
+            let waited = timers.owners.get(&owner).copied();
+            let previous = match waited {
+                Some(Pending::Retry(retry)) if retry.at > instant => continue,
+                Some(Pending::Retry(retry)) => Some(retry),
+                _ => None,
+            };
+            let cutoff = waited.and_then(Pending::startup).or(startup);
+            if !batch.writer_busy {
+                let mut due = Vec::new();
+                let result = {
+                    let read = self.tick_owner(&owner, now, cutoff, previous, &mut due);
+                    tokio::pin!(read);
+                    if let Some(at) = deadline {
+                        tokio::select! {
+                            biased;
+                            _ = tokio::time::sleep_until(at) => {
+                                batch.flush(self,timers).await;
+                                deadline=None;
+                                if batch.writer_busy {
+                                    timers.owners.insert(owner.clone(),Pending::Retry(Retry::after(previous,cutoff)));
+                                    continue;
+                                }
+                                read.await
+                            }
+                            result=&mut read => result,
+                        }
+                    } else {
+                        read.await
+                    }
+                };
+                if !due.is_empty() {
+                    deadline.get_or_insert_with(|| {
+                        Instant::now() + std::time::Duration::from_millis(100)
+                    });
+                    batch.recovery.append(&mut due);
+                }
+                match result {
+                    Ok(Some(pending)) => {
+                        timers.owners.insert(owner, pending);
+                    }
+                    Ok(None) => {
+                        timers.owners.remove(&owner);
+                    }
+                    Err(error) => {
+                        batch.failed(error);
+                        timers
+                            .owners
+                            .insert(owner, Pending::Retry(Retry::after(previous, cutoff)));
+                    }
+                }
+                if batch.recovery.len() >= LIMIT {
+                    batch.flush(self, timers).await;
+                    deadline = None;
+                }
+            } else {
+                timers
+                    .owners
+                    .insert(owner, Pending::Retry(Retry::after(previous, cutoff)));
+            }
+        }
+        batch.flush(self, timers).await;
+    }
+
     pub(super) async fn start_project(
         &self,
         owner: &RunOwner,

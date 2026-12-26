@@ -104,7 +104,7 @@ async fn review_project_read_cannot_suspend_personal_timers() {
     let now = Arc::new(AtomicI64::new(BASE));
     let started = Arc::new(Mutex::new(vec![]));
     let mut scheduler = make_scheduler(&f, now.clone(), started.clone());
-    scheduler.project_gate = Some(gate.clone());
+    scheduler.project_gate = Some((f.project.clone(), gate.clone()));
     let watch = tokio::spawn(scheduler.start());
     gate[0].notified().await;
     now.store(BASE + 1000, Ordering::SeqCst);
