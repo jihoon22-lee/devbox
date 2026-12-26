@@ -515,17 +515,6 @@ async fn each_batch_of_a_scan_is_told_before_the_next_one() -> T {
     Ok(())
 }
 
-/// The `notes` domain as version 4 left it.
-const SCHEMA_4: &str = "
-CREATE TABLE notes_files(path TEXT PRIMARY KEY, title TEXT NOT NULL, hash TEXT NOT NULL);
-CREATE TABLE notes_keys(key TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY(key, path));
-CREATE INDEX notes_keys_path ON notes_keys(path);
-CREATE TABLE notes_links(src TEXT NOT NULL, raw TEXT NOT NULL, key TEXT, heading TEXT,
-  kind TEXT NOT NULL, line INTEGER NOT NULL, from_utf16 INTEGER NOT NULL, to_utf16 INTEGER NOT NULL);
-CREATE INDEX notes_links_key ON notes_links(key);
-CREATE INDEX notes_links_src ON notes_links(src);
-CREATE TABLE notes_tags(path TEXT NOT NULL, tag TEXT NOT NULL, PRIMARY KEY(path, tag));";
-
 #[tokio::test]
 async fn the_old_index_is_rebuilt_without_touching_a_note() -> T {
     let mut n = Nx::empty();
@@ -535,7 +524,7 @@ async fn the_old_index_is_rebuilt_without_touching_a_note() -> T {
         format!("\u{feff}{}", row("ops/a", "status: open\n")),
     );
     let index = IndexDb::open(&n.data.join("index.db"))?;
-    index.ensure_domain("notes", 4, SCHEMA_4)?;
+    index.ensure_domain("notes", 4, LEGACY_NOTES_SCHEMA)?;
     // A kept hash would skip the note.
     let (hash, _) = crate::vault::read_note(&n.vault(), "r.md").ok_or("fixture note")?;
     index

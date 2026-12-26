@@ -368,11 +368,11 @@ async fn exact_markdown_keys_never_match_a_wiki_alias_or_another_case() {
 async fn schema_three_loses_only_the_derived_index_once() -> T {
     let mut n = fixture(&[("C#/Plan.md", "child")]).await;
     let db = devbox_core::IndexDb::open(&n.data.join("index.db"))?;
-    db.ensure_domain("notes", 3, NOTES_SCHEMA)?;
+    db.ensure_domain("notes", 3, LEGACY_NOTES_SCHEMA)?;
     let (hash, _) = vault::read_note(&n.vault(), "C#/Plan.md").ok_or("fixture note")?;
     db.write(move |tx| {
         tx.execute(
-            "INSERT INTO notes_files VALUES ('C#/Plan.md', 'old', ?1)",
+            "INSERT INTO notes_files(path, title, hash) VALUES ('C#/Plan.md', 'old', ?1)",
             [hash],
         )
     })

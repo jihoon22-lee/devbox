@@ -10,6 +10,17 @@ pub type T = Result<(), Box<dyn std::error::Error>>;
 /// Local `(date, time)` shared with the services under test.
 pub type FixedToday = Arc<std::sync::Mutex<(String, String)>>;
 
+/// Before database rows, versions 2–4 had the same tables but different indexing rules.
+pub const LEGACY_NOTES_SCHEMA: &str = "
+CREATE TABLE notes_files(path TEXT PRIMARY KEY, title TEXT NOT NULL, hash TEXT NOT NULL);
+CREATE TABLE notes_keys(key TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY(key, path));
+CREATE INDEX notes_keys_path ON notes_keys(path);
+CREATE TABLE notes_links(src TEXT NOT NULL, raw TEXT NOT NULL, key TEXT, heading TEXT,
+  kind TEXT NOT NULL, line INTEGER NOT NULL, from_utf16 INTEGER NOT NULL, to_utf16 INTEGER NOT NULL);
+CREATE INDEX notes_links_key ON notes_links(key);
+CREATE INDEX notes_links_src ON notes_links(src);
+CREATE TABLE notes_tags(path TEXT NOT NULL, tag TEXT NOT NULL, PRIMARY KEY(path, tag));";
+
 pub struct Nx {
     pub _tmp: tempfile::TempDir,
     pub home: PathBuf,

@@ -127,14 +127,14 @@ async fn bom_notes_indexed_by_schema_2_are_reindexed_and_other_domains_kept() ->
     n.write("a.md", "\u{feff}---\ntitle: Alpha\n---\nbody");
     // The index as schema 2 left it: the BOM note under its file name title.
     let index = devbox_core::IndexDb::open(&n.data.join("index.db"))?;
-    index.ensure_domain("notes", 2, NOTES_SCHEMA)?;
+    index.ensure_domain("notes", 2, LEGACY_NOTES_SCHEMA)?;
     index.ensure_domain("api", 1, "CREATE TABLE api_y(v TEXT);")?;
     index.ensure_domain("search", 1, "CREATE TABLE search_x(v TEXT);")?;
     let (hash, _) = crate::vault::read_note(&n.vault(), "a.md").ok_or("fixture note")?;
     index
         .write(move |tx| {
             tx.execute(
-                "INSERT INTO notes_files(path, title, hash, unread) VALUES ('a.md', 'a', ?1, 0)",
+                "INSERT INTO notes_files(path, title, hash) VALUES ('a.md', 'a', ?1)",
                 [hash],
             )?;
             tx.execute("INSERT INTO api_y VALUES ('kept')", [])?;
