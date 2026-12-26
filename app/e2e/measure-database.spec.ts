@@ -106,6 +106,17 @@ for (const count of [1000, 5000] as const) {
           if ((await tab(page, from).getAttribute("aria-selected")) !== "true")
             await switchTo(page, from, data.token());
           const value = fresh ? data.changeFirst() : data.token();
+          // An outside change is announced in groups of 300 ms and has its own limit of a second. What counts
+          // here is the read of a view that was not loaded since: begin when the shown view has the new value.
+          if (fresh) {
+            const board = from === "상태별";
+            const first = page.locator(
+              board
+                ? '[data-board-card]:has(button[aria-label="r0000"])'
+                : '[role="grid"][aria-label="데이터베이스의 표"] [aria-rowindex="2"]',
+            );
+            await expect(first).toContainText(value, { timeout: WAIT_MS });
+          }
           return switchTo(page, to, value);
         });
         cases.push({ from, to, fresh, ...result });
