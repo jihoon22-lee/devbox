@@ -3,6 +3,9 @@ import { EditorSelection, type Text, Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { NoteFound } from "../../rpc/gen/rpc";
 import { interrupted } from "../../workbench/open";
+import { rowNote } from "./editor/drawn/properties";
+import { front } from "./editor/front";
+import { noteHost } from "./editor/guard";
 import { enterTableAt } from "./editor/table/keys";
 
 /** Never relocate a stale hit, even if the same text occurs elsewhere. */
@@ -37,6 +40,10 @@ export function showFound(view: EditorView, found: NoteFound, focus: boolean): v
     return;
   }
   const { from, to } = range;
+  if (view.state.field(rowNote, false) && from < (view.state.field(front, false) ?? 0)) {
+    view.state.facet(noteHost)?.say("검색한 글은 이 행의 속성에 있습니다.", true);
+    return;
+  }
   view.dispatch({
     selection: { anchor: from, head: to },
     userEvent: "select.search",
