@@ -390,3 +390,18 @@ test("rows of our own words have no button to copy them", async () => {
     0, 0, 0, 1,
   ]);
 });
+
+test.each(["first read", "deferred parts"])(
+  "ctrl+a copies the feed during %s without mounting every part",
+  async (stage) => {
+    const text = stage === "first read" ? "x".repeat(300000) : ("```\n" + "x".repeat(300) + "\n```\n\n").repeat(300);
+    const chat = await mountList(page([row(1, { kind: "answer", text, questions: [] }, { open: true })], 1));
+    const box = rowOf(chat, 1)!;
+    const count = () => box.querySelectorAll("[data-chunk]").length;
+    const before = count();
+    expect(before).toBeLessThan(300);
+    fireEvent.keyDown(box, { key: "a", code: "KeyA", ctrlKey: true });
+    expect(copy() === text).toBe(true);
+    expect(count()).toBe(before);
+  },
+);

@@ -165,7 +165,7 @@ export function sizedList({ width, height, row }: { width: number; height: numbe
   });
   vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) {
     const first = "part" in this.dataset ? (this.firstElementChild as HTMLElement) : this;
-    return Number(first.dataset.chunk ?? 0) * view.row;
+    return Number(first?.dataset.chunk ?? 0) * view.row;
   });
   vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
     const rows = this.querySelector<HTMLElement>(":scope > div");
