@@ -159,16 +159,29 @@ impl History {
         let root = self.root.clone();
         let mut scan = tokio::task::spawn_blocking(move || files::scan(root))
             .await
-            .map_err(|_| devbox_core::CoreError::DbClosed)?;
+            .map_err(|_| devbox_core::CoreError::DbClosed)?
+            .map_err(devbox_core::io_err("list API history"))?;
+        let mut failure = None;
         loop {
             // Wait for the writer before reading the next batch.
-            let (rest, entries) = tokio::task::spawn_blocking(move || {
-                let entries = scan.by_ref().take(256).collect::<Vec<_>>();
-                (scan, entries)
+            let (rest, entries, error) = tokio::task::spawn_blocking(move || {
+                let entries = scan
+                    .by_ref()
+                    .filter_map(|row| match row {
+                        Ok(row) => Some(row),
+                        Err(error) => {
+                            failure = Some(error);
+                            None
+                        }
+                    })
+                    .take(256)
+                    .collect::<Vec<_>>();
+                (scan, entries, failure)
             })
             .await
             .map_err(|_| devbox_core::CoreError::DbClosed)?;
             scan = rest;
+            failure = error;
             if entries.is_empty() {
                 break;
             }
@@ -183,6 +196,9 @@ impl History {
                     Ok(())
                 })
                 .await?;
+        }
+        if let Some(error) = failure {
+            return Err(devbox_core::io_err("read API history")(error));
         }
         self.index
             .write(|tx| tx.execute_batch("DELETE FROM api_replay"))
@@ -250,12 +266,37 @@ async fn interrupted_history_replay_restarts_after_a_committed_chunk()
     );
     history
         .index
-        .write(|tx| tx.execute_batch("DROP TRIGGER stop"))
+        .write(|tx| tx.execute_batch("DROP TRIGGER stop; DELETE FROM api_history"))
         .await?;
     drop(history);
+    // Force a read failure even for privileged test users.
+    let id = format!("{:032x}", 0);
+    let source = files::entry_path(root.path(), &day(0), &id);
+    let saved = root.path().join("saved");
+    std::fs::rename(&source, &saved)?;
+    std::fs::create_dir(&source)?;
+    let (incomplete, pending) = open()?;
+    assert!(pending);
+    assert!(incomplete.rebuild().await.is_err());
+    assert_eq!(incomplete.index.read(count).await?, 256);
+    drop(incomplete);
+    std::fs::remove_dir(&source)?;
+    std::fs::rename(saved, source)?;
+    std::fs::write(
+        files::entry_path(root.path(), &day(0), &"f".repeat(32)),
+        b"{",
+    )?;
     let (retry, pending) = open()?;
     assert!(pending);
     retry.rebuild().await?;
+    assert_eq!(
+        retry
+            .get(HistoryId { id: id.clone() })
+            .await
+            .expect("restored entry")
+            .id,
+        id
+    );
     assert_eq!(retry.index.read(count).await?, 257);
     assert_eq!(
         retry
@@ -276,6 +317,23 @@ async fn interrupted_history_replay_restarts_after_a_committed_chunk()
             (Some(200), i, 6144)
         );
     }
+    assert!(!open()?.1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn history_replay_only_treats_a_missing_root_as_empty()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("api-history");
+    let index = IndexDb::open(&dir.path().join("index.db"))?;
+    let open = || History::open(root.clone(), index.clone(), std::sync::Arc::new(|| 0));
+    std::fs::write(&root, "not a directory")?;
+    let (history, _) = open()?;
+    assert!(history.rebuild().await.is_err());
+    assert!(open()?.1);
+    std::fs::remove_file(&root)?;
+    history.rebuild().await?;
     assert!(!open()?.1);
     Ok(())
 }
