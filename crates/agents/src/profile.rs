@@ -540,7 +540,11 @@ pub(crate) fn compiled(
                     })
                 })
                 .collect::<Result<_, ProfileError>>()?;
-            let patterns = WaitingPatterns { tail, screen };
+            let patterns = WaitingPatterns {
+                tail,
+                screen,
+                composer: crate::watch::composer(p.hooks),
+            };
             Ok((p.id.clone(), patterns))
         })
         .collect()

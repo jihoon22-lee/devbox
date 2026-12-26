@@ -503,3 +503,23 @@ fn legacy_codex_notice_survives_a_send_until_the_new_turn_begins() {
         },
     );
 }
+
+#[test]
+fn a_quoted_approval_row_does_not_refuse_a_followup() {
+    with_fake_tmux(
+        "idle_pane::a_quoted_approval_row_does_not_refuse_a_followup",
+        || async {
+            let f = idle_showing("# fixture\n---\n  1. Yes, proceed (y)\n────────────\n›\n────────────\n  fixture · /owned").await;
+            let sent = f.send().await;
+            assert_eq!(sent.state, AgentState::Running);
+            assert_eq!(sent.follow_ups.len(), 1);
+            assert_eq!(
+                sent.follow_ups[0].delivery,
+                Some(InstructionDelivery::Delivered)
+            );
+            assert_eq!(calls().iter().filter(|s| *s == "paste-buffer").count(), 1);
+            assert_eq!(calls().iter().filter(|s| *s == "send-keys").count(), 1);
+            f.close().await;
+        },
+    );
+}

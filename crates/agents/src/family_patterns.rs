@@ -121,10 +121,10 @@ const CODEX: &[StaticPattern] = &[
         reason: REASON_HOOKS,
     },
     // A command or mention draft can capture the pasted text even when the list has
-    // no Enter hint. The prompt box has a lower rule, unlike an item in the history.
+    // no Enter hint. The composer has a lower rule or a status footer.
     // See codex-0.177.3/{slash,mention,editor,editor-narrow}.txt.
     StaticPattern {
-        pattern: r"(?m)^›[ \t]+[/@][^\n]*\n─{8,}[ \t]*$",
+        pattern: r"(?m)^›[ \t]+[/@][^\n]*\n─{8,}[ \t]*$|^›[ \t]+[/@][^\n]*\n(?:  [^\n]*\n)*  [^\n]*(?:\? for shortcuts| · ~?/|% context left)[^\n]*\z",
         reason: REASON_DRAFT,
     },
     // Ctrl+G can leave the regular prompt on screen while the editor owns input.

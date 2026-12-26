@@ -191,15 +191,7 @@ fn the_fixed_screens_keep_their_answers() {
 
 #[test]
 fn regression_screens_are_judged_as_labelled() {
-    const KNOWN_MISSES: [&str; 7] = [
-        "claude-history-d",
-        "codex-quote-near-a",
-        "codex-quote-near-b",
-        "codex-quote-near-c",
-        "codex-quote-near-d",
-        "codex-quote-near-e",
-        "codex-quote-near-f",
-    ];
+    const KNOWN_MISSES: [&str; 0] = [];
     let rows = read(&fixtures(), "regression.jsonl");
     assert_eq!(rows.len(), 264);
     assert_eq!(count(&rows).misses, KNOWN_MISSES);
@@ -344,3 +336,6 @@ fn the_count_reads_the_agreed_form() {
     );
     assert_eq!(parse("{}", 3, false).err(), Some((3, "id")));
 }
+
+#[path = "watch_composer_tests.rs"]
+mod composer_tests;

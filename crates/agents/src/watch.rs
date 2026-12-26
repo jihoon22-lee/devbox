@@ -18,17 +18,19 @@ const QUIET: Duration = Duration::from_secs(2);
 // Rotate one idle task every two passes. A lone idle menu gets its first sample
 // within about four seconds, leaving a full quiet period before the 7 s attention bound.
 const IDLE_INTERVAL: Duration = Duration::from_secs(4);
-/// A running turn includes up to this many history rows in addition to its visible screen.
+/// Queued Antigravity launches also check for instructions echoed just above the pane.
 pub(crate) const TAIL_ROWS: u32 = 15;
 
-/// A dismissed post-turn dialog can remain in tmux history after an ordinary clear-screen.
-/// Idle prompts and the waits they create are judged solely by what is still on screen.
 pub(crate) fn waiting_history_rows(task: &AgentTask) -> u32 {
-    if task.state == AgentState::Idle || task.waiting_from_idle_output() {
-        0
-    } else {
+    if crate::first_instruction::is_queued(task) {
         TAIL_ROWS
+    } else {
+        0
     }
+}
+
+pub(crate) fn at_rest(task: &AgentTask) -> bool {
+    task.state == AgentState::Idle || task.waiting_from_idle_output()
 }
 
 /// One compiled waiting pattern paired with an optional Korean reason label.
@@ -46,6 +48,7 @@ pub struct WaitingPatterns {
     /// Read over the whole capture: dialogs a tool draws in the middle of the screen, above the
     /// rows `tail` reads.
     pub(crate) screen: Vec<WaitingRule>,
+    pub(crate) composer: Option<fn(&str) -> Region>,
 }
 impl WaitingPatterns {
     pub(crate) fn is_empty(&self) -> bool {
@@ -70,9 +73,36 @@ pub fn match_waiting_reason(
     patterns: &WaitingPatterns,
     capture: &str,
 ) -> Option<Option<&'static str>> {
-    let last = last_rows(capture).join("\n");
-    if let Some(rule) = patterns.tail.iter().find(|rule| rule.regex.is_match(&last)) {
-        return Some(rule.reason);
+    let rows = last_rows(capture);
+    let last = rows.join("\n");
+    let region = patterns
+        .composer
+        .map_or(Region::LastRows, |read| read(capture));
+    let narrowed;
+    let tool = match region {
+        Region::LastRows => Some(last.as_str()),
+        Region::Nothing => None,
+        Region::From(start) => {
+            let count = capture
+                .lines()
+                .skip(start)
+                .filter(|r| !r.trim().is_empty())
+                .take(rows.len())
+                .count();
+            narrowed = rows[rows.len() - count..].join("\n");
+            Some(narrowed.as_str())
+        }
+    };
+    for rule in &patterns.tail {
+        // A profile's own patterns keep the entire visible tail, in the original order.
+        let text = if rule.reason.is_some() {
+            tool
+        } else {
+            Some(last.as_str())
+        };
+        if text.is_some_and(|s| rule.regex.is_match(s)) {
+            return Some(rule.reason);
+        }
     }
     patterns
         .screen
@@ -88,61 +118,10 @@ pub fn matches_waiting(patterns: &WaitingPatterns, capture: &str) -> bool {
 mod codex;
 pub(crate) use codex::shows_prompt;
 
-/// Only a visible, ordinary Codex composer is safe to recheck. The current UI
-/// draws rules around it. Earlier versions instead show a shortcut footer.
-/// Do not mistake a transcript row above a clipped shell, overlay or editor for input.
-fn codex_composer(capture: &str) -> Option<CodexComposer> {
-    let rows: Vec<_> = capture
-        .lines()
-        .rev()
-        .map(str::trim_end)
-        .filter(|row| !row.is_empty())
-        .take(10)
-        .collect();
-    let rule = |row: &str| row.starts_with("────────") && row.chars().all(|c| c == '─');
-    let (draft, ready) = if let Some(bottom) = rows.iter().position(|row| rule(row)) {
-        let upper = rows.get(bottom + 2)?;
-        if !rule(upper) || upper.len() != rows[bottom].len() {
-            return None;
-        }
-        let draft = match rows[bottom + 1] {
-            "›" => "",
-            input => input.strip_prefix("› ")?,
-        };
-        // The ruled composer can omit shortcuts and trim an empty draft to just ›.
-        // Require a status footer below the box. Activity above or below it still
-        // owns this send, and the draft itself cannot supply either signal.
-        let footer = &rows[..bottom];
-        let status = footer.iter().any(|row| {
-            row.contains("? for shortcuts")
-                || row.contains(" · /")
-                || row.contains(" · ~/")
-                || row.trim().split(" · ").any(|item| item == "Ready")
-        });
-        let working = codex::ruled_busy(&rows[bottom + 3..], footer);
-        (draft, status && !working)
-    } else {
-        let footer = rows
-            .iter()
-            .position(|row| row.contains("? for shortcuts"))?;
-        let input = rows[footer + 1..]
-            .iter()
-            .find(|row| row.starts_with("› "))?;
-        (input.strip_prefix("› ")?, shows_prompt(capture))
-    };
-    let leading = draft.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
-    (!leading.starts_with(['!', '/', '@', '?'])).then(|| CodexComposer {
-        draft: draft.to_owned(),
-        ready,
-    })
-}
-
-/// The draft is checked across redraws. A working turn can accept a follow-up through
-/// the same composer, so only positive ready evidence can put that turn before the send.
-pub(crate) struct CodexComposer {
-    pub draft: String,
-    pub ready: bool,
-}
+#[path = "watch_composer.rs"]
+mod input;
+use input::Region;
+pub(crate) use input::{CodexComposer, codex_composer, composer};
 
 impl AgentsService {
     /// Read before reserving. A guarded Codex follow-up must see the same input
