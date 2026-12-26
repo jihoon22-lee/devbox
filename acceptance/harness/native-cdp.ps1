@@ -4,16 +4,9 @@ param(
   [ValidateSet('update_status','update_check','update_download','update_install_summary','update_install_confirm')][string]$Command,
   [long]$Generation=-1, [long]$ConfirmationId=-1, [int]$TimeoutMs=15000
 )
-# 1.0.1 (D5): the one client of the owned accept app's WebView2 debug port. Pure ASCII (D4).
-# - It attaches only to the port this run recorded for a process that still runs the owned executable (exact PID,
-#   path and start time), whose listener is on 127.0.0.1 and descends from that process.
-# - The update path calls only the five update commands the Settings screen calls (app/src/features/settings/nativeUpdate.ts),
-#   through window.__TAURI_INTERNALS__.invoke in the main window, with integers as the only arguments.
-# - Every wait is bounded: 5 s for the target list, the connect and the send, TimeoutMs (1 to 60 s) for the reply.
-# - SC10 is a separate performance-only launch. Its pinned probe uses two owned popouts and creates/closes
-#   only the benchmark's terminal sessions through their ordinary RPC clients. The owned app is ended by
-#   native-lifecycle.ps1 (stop-owned), and assert-stopped proves the port closed.
-# - DRAFT has a separate fresh approval. Only fixed steps in the owned main, hidden capture and test note.
+# Owned accept WebView2 only: exact process, loopback listener and bounded CDP waits. Pure ASCII.
+# Updates use the five Settings commands. SC10 uses two owned popouts and the pinned terminal probe.
+# DRAFT requires its own fresh approval. Owned teardown proves the port closed.
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=New-Object Text.UTF8Encoding
 $m=Get-Content -LiteralPath $Ownership -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -61,7 +54,14 @@ foreach ($listener in $listeners) {
   }
   if (-not $owned) {throw 'The debug port listener does not descend from the owned app'}
 }
+function Limit-Wait([int]$limit) {
+  if (!$noteClock) {return $limit}
+  $left=20000-$noteClock.ElapsedMilliseconds
+  if ($left -le 0) {$failure.reason='timeout'; throw 'Owned note unavailable'}
+  return [Math]::Min($limit,[int]$left)
+}
 function Await($task,[int]$milliseconds,[string]$what) {
+  if ($noteClock) {$milliseconds=Limit-Wait $milliseconds}
   try { $done=$task.Wait($milliseconds) } catch { throw ($what+' failed: '+$_.Exception.GetBaseException().Message) }
   if (-not $done) {throw ($what+' timed out')}
 }
@@ -81,8 +81,8 @@ function Read-Pages {
   if ($Action -eq 'draft') {$failure.reason='pages'}
   $request=[Net.HttpWebRequest]::Create('http://127.0.0.1:'+$Port+'/json/list')
   $request.Method='GET'
-  $request.Timeout=5000
-  $request.ReadWriteTimeout=5000
+  if ($noteClock) {$request.Timeout=$request.ReadWriteTimeout=Limit-Wait 5000}
+  else {$request.Timeout=5000; $request.ReadWriteTimeout=5000}
   $request.Proxy=$null
   if ($Action -eq 'draft') {$request.AllowAutoRedirect=$false}
   $response=$request.GetResponse()
@@ -133,9 +133,7 @@ function Invoke-Page($page,$expression) {
     }
   } finally {
     $cancel.Cancel()
-    $socket.Abort()
-    $socket.Dispose()
-    $cancel.Dispose()
+    $socket.Abort(); $socket.Dispose(); $cancel.Dispose()
   }
   if ($Action -eq 'draft') {
     if ($reply.error) {$failure.reason='protocol'; throw 'Draft protocol failed'}
@@ -176,11 +174,10 @@ if ($Action -eq 'draft') {
   try {
   const t=window.__TAURI_INTERNALS__;
   const capture=["empty","first","replace","preserved","clear"].includes(step);
-  const note=["noteReady","shortcut","noteStayed"].includes(step);
+  const note=["notePages","noteReady","shortcut","noteStayed"].includes(step);
   const noteLabel="popout-note-73372d64726166742e6d64";
   const label=capture?"popout-capture-main":note?noteLabel:"main";
-  const marker=Object.getOwnPropertyDescriptor(window,"__s7DraftInput");
-  const watch=marker?.value;
+  const marker=Object.getOwnPropertyDescriptor(window,"__s7DraftInput"), watch=marker?.value;
   const withNote=note || step==="mainAgents" || step==="mainTools";
   const end=performance.now()+10000;
   function guard(){
@@ -205,6 +202,27 @@ if ($Action -eq 'draft') {
     const ok=await watch.peers(binding,label,withNote);
     guard();
     check(ok===true,"interrupted");
+  }
+  if(step==="notePeers"){await verifyPeers();return "checked"}
+  if(step==="notePages"){
+    const blank=location.href==="about:blank";
+    check(location.origin===(blank?"null":origin),"origin");
+    check(blank || location.href===origin+"/popout/note/s7-draft.md","route");
+    if(blank || (!marker && document.readyState==="loading" && !document.documentElement)){
+      check(!window.closed && window===window.top && !window.opener && !window.length && !marker &&
+        !document.referrer && !document.body?.childNodes.length && !document.head?.childNodes.length,"window");
+      if(t?.metadata)check(t.metadata.currentWindow?.label===label && t.metadata.currentWebview?.label===label,"windowLabel");
+      check(navigator.userActivation?.hasBeenActive===false &&
+        ["keydown","keyup","keypress","pointerdown","pointerup","pointercancel","mousedown","mouseup","click","auxclick","dblclick",
+         "contextmenu","touchstart","touchend","touchcancel","input","beforeinput","compositionstart","dragstart","drop"]
+        .every(name=>performance.eventCounts?.get(name)===0),"activation");
+      if(!blank)check(stored("localStorage","s7.draft.interrupted")===null && stored("localStorage","s7.draft.ready.n")===null,"interrupted");
+      return blank?"blank":"loading";
+    }
+    await verifyPeers();
+    if(document.readyState==="loading")return "loading";
+    check(document.readyState==="interactive"||document.readyState==="complete","state");
+    return "checked";
   }
   guard();
   check(await t.invoke("plugin:app|identifier").catch(()=>fail("identifier"))==="io.github.jihoon22lee.devbox.accept","identifier");
@@ -233,8 +251,7 @@ if ($Action -eq 'draft') {
     const before="s7-draft-first", after="s7-draft-second";
     const selector='main[data-capture-ready] textarea[aria-label="\ucea1\ucc98\ud560 \ub0b4\uc6a9"]';
     if(step==="empty")await waitFor(()=>document.querySelector(selector));
-    const fields=document.querySelectorAll(selector);
-    const field=fields[0];
+    const fields=document.querySelectorAll(selector), field=fields[0];
     check(fields.length===1 && !field.disabled,"field");
     check(!dialogs().length,"dialog");
     if(step==="empty")s.field=field;
@@ -260,10 +277,7 @@ if ($Action -eq 'draft') {
     const ready=()=>!dialogs().length && document.querySelector('article h2[title="s7-draft.md"]') &&
       document.querySelector('article [role="status"][data-state="Clean"]') &&
       editor()?.textContent==="s7-draft-fixture";
-    if(step==="noteReady"){
-      await waitFor(ready);
-      s.editor=editor();
-    }
+    if(step==="noteReady"){await waitFor(ready);s.editor=editor()}
     check(ready() && s.editor===editor() && !s.editor.closest("[inert]"),"editor");
     if(step==="shortcut"){
       check(!s.sent,"shortcut");
@@ -308,22 +322,18 @@ if ($Action -eq 'draft') {
       check(!dialogs().length,"dialog");
       await revision(0);
     } else if(step==="prompt"){
-      await revision(1);
-      await verifyPeers();
+      await revision(1); await verifyPeers();
       check(!dialogs().length,"dialog");
       await t.invoke("plugin:event|emit_to",{target:{kind:"AnyLabel",label:"main"},event:"devbox://quit",payload:null})
         .catch(()=>fail("prompt"));
       s.original=await waitFor(()=>prompt(false));
     } else if(step==="reconfirmed"){
-      await revision(2);
-      await verifyPeers();
+      await revision(2); await verifyPeers();
       check(!s.clicked && prompt(false)?.discard===s.original.discard,"prompt");
-      s.clicked=true;
-      s.original.discard.click();
+      s.clicked=true; s.original.discard.click();
       await waitFor(()=>prompt(true));
     } else if(step==="cancelled"){
-      await revision(2);
-      await verifyPeers();
+      await revision(2); await verifyPeers();
       check(s.clicked && prompt(true)?.cancel===s.original.cancel,"prompt");
       s.original.cancel.click();
       await waitFor(()=>!dialogs().length);
@@ -332,8 +342,7 @@ if ($Action -eq 'draft') {
       await revision(3);
       check(!dialogs().length,"dialog");
     } else if(step==="noteOpened"){
-      await revision(3);
-      await verifyPeers();
+      await revision(3); await verifyPeers();
       check(!dialogs().length,"dialog");
       check(await t.invoke("popout_create",{kind:"note",id:"s7-draft.md"}).catch(()=>fail("note"))===noteLabel,"note");
     } else if(step==="mainAgents"){
@@ -355,20 +364,26 @@ if ($Action -eq 'draft') {
 })
 '@
   $pageReasons=@('window','origin','windowLabel','webviewLabel','activation','interrupted','route','identifier','visibility','state','dialog',
-                 'field','storage','timeout','captureRead','lease','revision','draftFlag','prompt','editor','shortcut',
-                 'note','script')
+                 'field','storage','timeout','captureRead','lease','revision','draftFlag','prompt','editor','shortcut','note','script')
+  function Confirm-DraftTarget($page) {
+    $failure.reason='targetIdentity'
+    if ($page.id -isnot [string] -or $page.id -cnotmatch '\A[A-Za-z0-9-]+\z') {throw 'Invalid draft target'}
+    $failure.reason='socketAddress'
+    $expected='ws://127.0.0.1:'+$Port+'/devtools/page/'+$page.id
+    if (!$expected.Equals($page.webSocketDebuggerUrl)) {throw 'Invalid draft socket'}
+  }
   function Invoke-DraftStep($page,$step) {
-    $failure.step=$step
+    if ($step -cne 'notePeers') {$failure.step=$step}
     $failure.reason='targetIdentity'
     if ($step -cnotin @('start','empty','first','prompt','replace','reconfirmed','preserved','cancelled','clear','cleared',
-                        'noteOpened','noteReady','mainAgents','shortcut','mainTools','noteStayed') -or
-        $draftOrigin -cnotin @('http://tauri.localhost','https://tauri.localhost') -or
-        $page.id -cnotmatch '^[A-Za-z0-9-]+$') {throw 'Invalid draft step'}
-    $failure.reason='socketAddress'
-    if ($page.webSocketDebuggerUrl -cne ('ws://127.0.0.1:'+$Port+'/devtools/page/'+$page.id)) {throw 'Invalid draft socket'}
+                        'noteOpened','notePages','notePeers','noteReady','mainAgents','shortcut','mainTools','noteStayed') -or
+        $draftOrigin -cnotin @('http://tauri.localhost','https://tauri.localhost')) {throw 'Invalid draft step'}
+    Confirm-DraftTarget $page
     $expression=$draftScript+'("'+$step+'","'+$draftOrigin+'","'+$draftBinding+'")'
     $answer=Invoke-Page $page $expression
     if ([string]::Equals($answer,'checked',[StringComparison]::Ordinal)) {return}
+    if ($step -ceq 'notePages' -and $answer -cmatch '\A(blank|loading)\z') {return $answer}
+    $failure.reason='invalidReply'
     foreach ($code in $pageReasons) {
       if ([string]::Equals($answer,$code,[StringComparison]::Ordinal)) {$failure.reason=$code; break}
     }
@@ -391,9 +406,7 @@ if ($Action -eq 'draft') {
     if ($draftMain.Count -ne 1) {
       # Classify rejected targets only. Never select a page by these partial matches.
       if (@($targets | Where-Object {$_.url -cnotmatch '^https?://tauri\.localhost/'}).Count) {$failure.reason='origin'}
-      elseif (!$draftMain.Count -and @($targets | Where-Object {$_.url -cmatch '^https?://tauri\.localhost/agents[?#]'}).Count) {
-        $failure.reason='mainSearch'
-      }
+      elseif (!$draftMain.Count -and ($targets.url -cmatch '^https?://tauri\.localhost/agents[?#]')) {$failure.reason='mainSearch'}
       throw 'Fresh main required'
     }
     $draftOrigin=([Uri]$draftMain[0].url).GetLeftPart([System.UriPartial]::Authority)
@@ -408,55 +421,51 @@ if ($Action -eq 'draft') {
     $failure.reason='targetIdentity'
     if ($capture[0].id -eq $draftMain[0].id) {throw 'Distinct capture required'}
     Invoke-DraftStep $draftMain[0] 'start'
-    Invoke-DraftStep $capture[0] 'empty'
-    $checks.empty=$true
+    Invoke-DraftStep $capture[0] 'empty'; $checks.empty=$true
     Invoke-DraftStep $capture[0] 'first'
-    Invoke-DraftStep $draftMain[0] 'prompt'
-    $checks.prompt=$true
+    Invoke-DraftStep $draftMain[0] 'prompt'; $checks.prompt=$true
     Invoke-DraftStep $capture[0] 'replace'
-    Invoke-DraftStep $draftMain[0] 'reconfirmed'
-    $checks.reconfirmed=$true
-    Invoke-DraftStep $capture[0] 'preserved'
-    $checks.preserved=$true
-    Invoke-DraftStep $draftMain[0] 'cancelled'
-    $checks.cancelled=$true
+    Invoke-DraftStep $draftMain[0] 'reconfirmed'; $checks.reconfirmed=$true
+    Invoke-DraftStep $capture[0] 'preserved'; $checks.preserved=$true
+    Invoke-DraftStep $draftMain[0] 'cancelled'; $checks.cancelled=$true
     Invoke-DraftStep $capture[0] 'clear'
-    Invoke-DraftStep $draftMain[0] 'cleared'
-    $checks.cleared=$true
+    Invoke-DraftStep $draftMain[0] 'cleared'; $checks.cleared=$true
     Invoke-DraftStep $draftMain[0] 'noteOpened'
     $failure.step='notePages'
-    $failure.reason='noteRoute'
-    $end=[DateTime]::UtcNow.AddSeconds(20)
+    $noteClock=[Diagnostics.Stopwatch]::StartNew(); $noteId=$null; $loading=$false
     do {
-      $targets=@(Read-Pages)
-      $failure.reason='pageCount'
-      if ($targets.Count -gt 3) {throw 'Unexpected page'}
-      $failure.reason='noteRoute'
-      $note=@($targets | Where-Object {$_.url -ceq ($draftOrigin+'/popout/note/s7-draft.md')})
-      if ($note.Count -gt 1) {throw 'Unexpected page'}
-      if ($note.Count -eq 1) {break}
-      if ([DateTime]::UtcNow -ge $end) {throw 'Owned note unavailable'}
-      Start-Sleep -Milliseconds 150
+      $null=Limit-Wait 1
+      $targets=@(Read-Pages); $failure.reason='pageCount'
+      if ($targets.Count -gt 3 -or ($noteId -and $targets.Count -ne 3)) {throw 'Draft page count changed'}
+      foreach ($page in $targets) {Confirm-DraftTarget $page}
+      $failure.reason='targetIdentity'
+      foreach ($peer in @($draftMain[0],$capture[0])) {
+        if (@($targets | Where-Object {$peer.id.Equals($_.id) -and $peer.url.Equals($_.url)}).Count -ne 1) {throw 'Draft peer changed'}
+      }
+      if ($targets.Count -eq 3) {
+        $note=@($targets | Where-Object {$_.id -notin @($draftMain[0].id,$capture[0].id)})
+        if ($note.Count -ne 1 -or ($noteId -and $note[0].id -cne $noteId)) {throw 'Note changed'}
+        $noteId=$note[0].id; $failure.reason='noteRoute'
+        if (($draftOrigin+'/popout/note/s7-draft.md').Equals($note[0].url)) {
+          $null=Limit-Wait 1
+          $pending=Invoke-DraftStep $note[0] 'notePages'
+          $null=Limit-Wait 1
+          if (!$pending) {break}
+          if ($pending -ceq 'loading') {$loading=$true}
+          elseif ($loading) {$failure.reason='state'; throw 'Note document changed'}
+        } elseif ($loading -or !'about:blank'.Equals($note[0].url)) {throw 'Unexpected note route'}
+      }
+      # The initial document cannot vouch for input in the other two windows.
+      Invoke-DraftStep $draftMain[0] 'notePeers'
+      Start-Sleep -Milliseconds (Limit-Wait 150)
     } while ($true)
-    $failure.reason='pageCount'
-    if ($targets.Count -ne 3) {throw 'Three draft pages required'}
-    $failure.reason='targetIdentity'
-    if ($note[0].id -in @($draftMain[0].id,$capture[0].id) -or
-        @($targets | Where-Object {$_.id -ceq $draftMain[0].id -and $_.url -ceq $draftMain[0].url}).Count -ne 1 -or
-        @($targets | Where-Object {$_.id -ceq $capture[0].id -and $_.url -ceq $capture[0].url}).Count -ne 1) {
-      throw 'Unexpected draft window change'
-    }
-    Invoke-DraftStep $note[0] 'noteReady'
-    $checks.noteOpened=$true
-    Invoke-DraftStep $draftMain[0] 'mainAgents'
-    $checks.mainAgents=$true
-    Invoke-DraftStep $note[0] 'shortcut'
-    $checks.shortcut=$true
-    Invoke-DraftStep $draftMain[0] 'mainTools'
-    $checks.mainTools=$true
+    $noteClock=$null
+    Invoke-DraftStep $note[0] 'noteReady'; $checks.noteOpened=$true
+    Invoke-DraftStep $draftMain[0] 'mainAgents'; $checks.mainAgents=$true
+    Invoke-DraftStep $note[0] 'shortcut'; $checks.shortcut=$true
+    Invoke-DraftStep $draftMain[0] 'mainTools'; $checks.mainTools=$true
     Invoke-DraftStep $note[0] 'noteStayed'
-    Confirm-Listener
-    $checks.noteStayed=$true
+    Confirm-Listener; $checks.noteStayed=$true
   } catch {
     # No more input on failure. The ordinary owned teardown closes all three pages and proves the port gone.
     $result.failure=$failure

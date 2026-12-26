@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createContext, runInContext } from "node:vm";
 
 const file = new URL("./native-cdp.ps1", import.meta.url);
@@ -10,7 +11,7 @@ const origin = "http://tauri.localhost";
 const binding = "a".repeat(40) + ":39001:31";
 const capture = "popout-capture-main";
 const paths = { main: "/", [capture]: "/popout/capture", "popout-note-73372d64726166742e6d64": "/popout/note/s7-draft.md" };
-const monitor = join(process.argv[2], "app/src-tauri/src/platform/draft_input.js");
+const monitor = join(process.argv[2] ?? fileURLToPath(new URL("../../", file)), "app/src-tauri/src/platform/draft_input.js");
 
 function profile() {
   const values = new Map();
@@ -264,6 +265,77 @@ for (const nodes of ["addedNodes", "removedNodes"]) {
     main.frames([{ addedNodes: [], removedNodes: [], [nodes]: [element] }]);
     assert.equal((await main.call("start")) === "checked", !blocked);
   }
+}
+
+// The target list can have the note URL before its first navigation commits.
+const noteLabel = "popout-note-73372d64726166742e6d64";
+function blankNote(make) {
+  const blank = make(noteLabel, undefined, false);
+  blank.env.location = { origin: "null", href: "about:blank" };
+  delete blank.env.__TAURI_INTERNALS__;
+  return blank;
+}
+{
+  const make = profile(), main = make("main");
+  make(capture);
+  const blank = blankNote(make);
+  assert.equal(await blank.call("notePages"), "blank");
+  assert.equal(await main.call("notePeers"), "checked");
+  assert.equal(await blank.call("noteReady"), "origin");
+  const initial = make(noteLabel, undefined, false, "loading");
+  assert.equal(await initial.call("notePages"), "loading");
+  initial.interactive();
+  assert.equal(await initial.call("notePages"), "state");
+  const note = make(noteLabel, undefined, true, "loading");
+  const calls = [], invoke = note.t.invoke;
+  note.t.invoke = name => { calls.push(name); return invoke(name) };
+  assert.equal(await note.call("notePages"), "loading");
+  note.interactive();
+  assert.equal(await note.call("notePages"), "checked");
+  assert.deepEqual(calls, []);
+  assert.ok(!("__s7Draft" in note.env));
+  Object.assign(note.field, { textContent: "s7-draft-fixture", closest: () => null });
+  assert.equal(await note.call("noteReady"), "checked");
+  assert.equal(await note.call("noteReady"), "state");
+}
+for (const change of [
+  ({ env }) => { env.location.href += "#other" },
+  ({ env }) => { env.location.origin = "https://other.invalid" },
+  ({ env }) => { env.navigator.userActivation.hasBeenActive = true },
+  ({ counts }) => { counts.set("keydown", 1) },
+  ({ counts }) => { counts.set("keypress", 1) },
+  ({ env }) => { env.document.body = { childNodes: [{}] } },
+]) {
+  const blank = blankNote(profile());
+  change(blank);
+  assert.notEqual(await blank.call("notePages"), "blank");
+}
+for (const phase of ["loading", "complete"]) {
+  for (const [change, reason] of [
+    [note => { note.env.location.origin = "https://other.invalid" }, "origin"],
+    [note => { note.env.location.href += "?other" }, "route"],
+    [note => { note.t.metadata.currentWindow.label = "main" }, "windowLabel"],
+    [note => note.fire("keydown"), "interrupted"],
+    [(_, main) => main.fire("paste"), "interrupted"],
+    [(_, main, hidden) => hidden.fire("click"), "interrupted"],
+  ]) {
+    const make = profile(), main = make("main"), hidden = make(capture);
+    const note = make(noteLabel, undefined, true, phase);
+    change(note, main, hidden);
+    assert.equal(await note.call("notePages"), reason);
+    if (reason === "interrupted") assert.equal(await main.call("notePeers"), reason);
+  }
+}
+{
+  const make = profile();
+  make("main");
+  make(capture);
+  const fake = make(noteLabel, ({ env }) => {
+    const value = Object.freeze(Object.assign(() => "checked", { peers: async () => true }));
+    Object.defineProperty(env, "__s7DraftInput", { value });
+  }, false);
+  assert.equal(await fake.call("notePages"), "storage");
+  assert.equal(await make(noteLabel, undefined, false).call("notePages"), "state");
 }
 
 // popout_create can return while a deferred script still holds up DOMContentLoaded.
