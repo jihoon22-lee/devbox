@@ -89,7 +89,7 @@ fn waits(record: &ChatRecord, row: &PendingRow, how: Applies) -> bool {
 
 /// What is chosen but not in use yet, for `next_step`. The files of the folder are opened with
 /// anew like a setting.
-pub(super) fn setting(record: &ChatRecord) -> Option<PendingSetting> {
+pub(crate) fn setting(record: &ChatRecord) -> Option<PendingSetting> {
     let rows = &record.pending;
     let any = |how| {
         rows.iter()

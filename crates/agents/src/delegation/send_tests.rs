@@ -56,28 +56,67 @@ async fn a_failed_turn_cannot_be_instructed_by_the_parent() {
     assert_eq!(instructions(&f).await, 0);
 }
 
+pub(super) async fn confirmed_file(f: &Fixture) -> std::path::PathBuf {
+    let folder = f.svc.paths.home.join("target");
+    std::fs::create_dir_all(folder.join(".claude")).expect("settings folder");
+    let file = folder.join(".claude/settings.json");
+    std::fs::write(&file, "{}").expect("trusted settings");
+    let target = seats_tests::folder(f, &folder, "default").await;
+    let body = serde_json::to_string(&target).expect("confirmed");
+    f.write("p", move |tx, _, _| {
+        tx.execute(
+            "UPDATE agents_children SET body=json_set(body,'$.confirmed',json(?1))",
+            [&body],
+        )?;
+        tx.execute(
+            "UPDATE agents_delegation SET body=json_set(body,'$.pairs[0]',json(?1))",
+            [&body],
+        )?;
+        Ok(())
+    })
+    .await;
+    file
+}
+
+#[tokio::test]
+async fn a_users_pause_does_not_hide_changed_child_settings() {
+    for process in [ChatProcess::Off, ChatProcess::On] {
+        let f = child("default").await;
+        let file = confirmed_file(&f).await;
+        f.write("a", move |_, chat, _| {
+            chat.record.paused = Some(PauseReason::User);
+            chat.record.process = process;
+            Ok(())
+        })
+        .await;
+        std::fs::write(file, r#"{"changed":true}"#).expect("changed");
+        assert!(send(&f, "1").await.contains("settings in the folder"));
+        assert_eq!(f.row("a").await.record.paused, Some(PauseReason::User));
+        let _opening = f.svc.gate.stop(Fault::ReopenStored);
+        let Err(devbox_protocol::Fail::Domain(crate::AgentsError::FolderTrust { digest, .. })) =
+            f.svc.submit(again_tests::send("a")).await
+        else {
+            panic!("a fresh trust question was required");
+        };
+        assert!(f.task("a").await.attention.is_some());
+        assert_eq!(instructions(&f).await, 0);
+        let mut request = again_tests::send("a");
+        request.trust = Some(super::wire::TrustAnswer {
+            digest,
+            answer: super::wire::TrustChoice::Use,
+        });
+        f.svc.submit(request).await.expect("explicit consent");
+        let chat = f.row("a").await;
+        assert_eq!(chat.record.paused, Some(PauseReason::User));
+        assert!(!chat.record.child_trust);
+    }
+}
+
 #[tokio::test]
 async fn the_actor_checks_folder_contents_after_waiting() {
     for process in [ChatProcess::On, ChatProcess::Off] {
         let f = child("default").await;
-        let folder = f.svc.paths.home.join("target");
-        std::fs::create_dir_all(folder.join(".claude")).expect("settings folder");
-        let file = folder.join(".claude/settings.json");
-        std::fs::write(&file, "{}").expect("trusted settings");
-        let target = seats_tests::folder(&f, &folder, "default").await;
-        let body = serde_json::to_string(&target).expect("confirmed");
-        f.write("p", move |tx, _, _| {
-            tx.execute(
-                "UPDATE agents_children SET body=json_set(body,'$.confirmed',json(?1))",
-                [&body],
-            )?;
-            tx.execute(
-                "UPDATE agents_delegation SET body=json_set(body,'$.pairs[0]',json(?1))",
-                [&body],
-            )?;
-            Ok(())
-        })
-        .await;
+        let file = confirmed_file(&f).await;
         f.write("a", move |_, chat, _| {
             chat.record.process = process;
             Ok(())
@@ -414,4 +453,66 @@ async fn the_entire_refusal_fits_in_the_result_budget() {
     let text = answer(&f, "1").await;
     assert!(text.starts_with("Reason: "));
     assert!((RESULT - 2..=RESULT).contains(&text.len()));
+}
+
+#[tokio::test]
+async fn an_outage_through_deferral_recovers_without_repeating_a_start() {
+    let f = setup().await;
+    let _prepare = f.svc.gate.stop(Fault::ChildPrepare);
+    let bound = f.svc.gate.stop(Fault::SeatBound);
+    let retry = f.svc.gate.stop(Fault::DeferRetry);
+    let call = start(&f, "1").await;
+    let mut first = tokio::spawn(f.svc.clone().run_call(call.clone()));
+    bound.reached().await;
+    trigger(&f, "1").await;
+    let next = tokio::spawn(f.svc.clone().run_call(start(&f, "2").await));
+    bound.release();
+    tokio::select! {
+        _ = retry.reached() => {},
+        _ = &mut first => panic!("the claimed row lost its worker"),
+    }
+    f.svc.clone().run_call(call).await;
+    f.write("p", |tx, _, _| tx.execute_batch("DROP TRIGGER reject_step"))
+        .await;
+    retry.release();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        first.await.expect("first");
+        next.await.expect("next");
+    })
+    .await
+    .expect("progress");
+    assert!(answer(&f, "2").await.starts_with("Started child-2"));
+    assert_eq!(
+        f.write("p", |tx, _, _| tx.query_row(
+            "SELECT used FROM agents_lines",
+            [],
+            |r| r.get::<_, u32>(0)
+        ))
+        .await,
+        2
+    );
+}
+
+#[tokio::test]
+async fn shutdown_cancels_a_deferral_retry_and_restore_keeps_the_effect() {
+    let f = setup().await;
+    let _prepare = f.svc.gate.stop(Fault::ChildPrepare);
+    let bound = f.svc.gate.stop(Fault::SeatBound);
+    let retry = f.svc.gate.stop(Fault::DeferRetry);
+    let job = tokio::spawn(f.svc.clone().run_call(start(&f, "1").await));
+    bound.reached().await;
+    trigger(&f, "1").await;
+    bound.release();
+    retry.reached().await;
+    f.svc.stop.cancel();
+    tokio::time::timeout(std::time::Duration::from_secs(10), job)
+        .await
+        .expect("cancelled")
+        .expect("worker");
+    f.write("p", |tx, _, _| {
+        tx.execute_batch("DROP TRIGGER reject_step")?;
+        calls::restore(tx)
+    })
+    .await;
+    assert!(answer(&f, "1").await.starts_with("Started child-1"));
 }

@@ -228,6 +228,7 @@ pub(super) fn defer(tx: &Transaction<'_>, from: &Caller, claimed: bool) -> rusql
     let changed = tx.execute(
         "UPDATE agents_calls SET body=json_set(body,'$.deferred',1)
          WHERE parent=?1 AND generation=?2 AND call=?3 AND state='asked'
+         AND json_extract(body,'$.deferred') IS NULL
          AND (json_extract(body,'$.claimed') IS NOT NULL)=?4",
         params![from.parent, from.generation, from.call, claimed],
     )?;
@@ -413,6 +414,10 @@ pub(crate) fn settle(
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for (from, name, arguments) in rows {
+        if why == Why::Off && !matches!(name.as_str(), "start_child" | "send_child" | "stop_child")
+        {
+            continue;
+        }
         if why == Why::Restarted && matches!(name.as_str(), "list_targets" | "child_status") {
             tx.execute("UPDATE agents_calls SET body=json_remove(body,'$.claimed','$.deferred') WHERE parent=?1 AND generation=?2 AND call=?3",
                 params![parent,generation,from.call])?;

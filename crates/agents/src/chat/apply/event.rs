@@ -224,6 +224,7 @@ impl Applying<'_, '_> {
         self.chat.record.child_answer = None;
         if !quiet {
             self.chat.record.last_child_turn = None;
+            self.chat.record.child_not_sent = None;
         }
         let turn = OpenTurn {
             id: id.clone(),
@@ -388,53 +389,6 @@ impl Applying<'_, '_> {
         Ok(())
     }
 
-    /// A card's stop and a separate interrupt can be in flight together.
-    pub(super) fn stop_answer_failed(
-        &mut self,
-        at_ms: i64,
-        turn: String,
-        request: &str,
-    ) -> rusqlite::Result<()> {
-        if self.open_turn().as_ref() != Some(&turn) {
-            return Ok(());
-        }
-        let record = &mut self.chat.record;
-        record.stop_answers.retain(|id| id != request);
-        record.settle_stop();
-        self.notice(
-            at_ms,
-            Some(turn),
-            NoticeLevel::Warning,
-            NoticeCode::InterruptFailed,
-            "",
-        )
-    }
-
-    /// One that crossed the end of its turn says nothing.
-    pub(super) fn interrupt_failed(
-        &mut self,
-        at_ms: i64,
-        turn: String,
-        unwritten: bool,
-    ) -> rusqlite::Result<()> {
-        if self.open_turn().as_ref() != Some(&turn) {
-            return Ok(());
-        }
-        let record = &mut self.chat.record;
-        let sent = std::mem::take(&mut record.interrupting);
-        if unwritten && sent && record.interrupt_delivery.is_none() {
-            // Keep the original stop. The actor gives this turn one more interrupt.
-            record.interrupt_delivery = Some(InterruptDelivery::Retried);
-            return Ok(());
-        }
-        if sent {
-            record.interrupt_delivery = Some(InterruptDelivery::Failed);
-            record.settle_stop();
-        }
-        let code = NoticeCode::InterruptFailed;
-        self.notice(at_ms, Some(turn), NoticeLevel::Warning, code, "")
-    }
-
     /// The instruction is in the conversation. `finished`: it is done without a turn.
     fn accept(&mut self, at_ms: i64, id: &str, finished: bool) -> rusqlite::Result<()> {
         if finished
@@ -564,19 +518,37 @@ impl Applying<'_, '_> {
 
     fn item(&mut self, at_ms: i64, update: ItemUpdate) -> rusqlite::Result<()> {
         let earlier = chats::item(self.tx, &self.chat.id, &update.key)?;
+        let mut body = update.body;
+        body.bound();
         if self.task.delegated_by.is_some()
-            && matches!(update.body, ChatItemBody::Answer { .. })
-            && self
+            && matches!(body, ChatItemBody::Answer { .. })
+            && let Some(turn) = update.turn.as_deref()
+        {
+            let generation = self.chat.generation;
+            if let Some(open) = self
                 .chat
                 .record
                 .turn
                 .as_ref()
-                .is_some_and(|turn| !turn.quiet && update.turn.as_ref() == Some(&turn.id))
-        {
-            self.chat.record.child_answer = Some(update.key.clone());
+                .filter(|open| open.id == turn)
+            {
+                if !open.quiet {
+                    self.chat.record.child_answer = Some(update.key.clone());
+                }
+            } else if earlier.as_ref().is_none_or(|old| {
+                old.stored.generation != generation
+                    || old.stored.turn != update.turn
+                    || old.stored.item != body
+            }) {
+                crate::delegation::news::recovered(
+                    self.tx,
+                    self.chat,
+                    generation,
+                    turn,
+                    &update.key,
+                )?;
+            }
         }
-        let mut body = update.body;
-        body.bound();
         // A request told again changes what is asked, not what became of it.
         if let (Some(row), ChatItemBody::Request(request)) = (&earlier, &mut body)
             && let ChatItemBody::Request(before) = &row.stored.item

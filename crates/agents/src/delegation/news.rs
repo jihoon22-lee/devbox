@@ -95,6 +95,26 @@ fn remember(
     Ok(())
 }
 
+/// Recovery can supply the final item after the end, even after delivery.
+/// A new AUTOINCREMENT id is the receipt for this revision. The unique
+/// outcome is replaced in this write, so old app and model receipts miss it.
+pub(crate) fn recovered(
+    tx: &Transaction<'_>,
+    chat: &mut ChatRow,
+    generation: u32,
+    turn: &str,
+    key: &str,
+) -> rusqlite::Result<()> {
+    let changed = tx.execute(
+        "INSERT OR REPLACE INTO agents_news(parent,number,task,generation,turn,answer,what,mark,at_ms)
+         SELECT parent,number,task,generation,turn,?4,what,mark,at_ms FROM agents_news
+         WHERE task=?1 AND generation=?2 AND turn=?3",
+        params![chat.id, generation, turn, key],
+    )?;
+    chat.record.new_child_news |= changed > 0;
+    Ok(())
+}
+
 pub(crate) fn ended(
     tx: &Transaction<'_>,
     task: &AgentTask,

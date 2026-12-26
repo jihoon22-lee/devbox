@@ -5,6 +5,7 @@
 //! [`Change`] for it, and stores `applied_seq` and `written` of its `Reached` with the changes.
 
 mod event;
+mod interrupt;
 mod item;
 mod note;
 

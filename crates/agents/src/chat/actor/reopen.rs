@@ -118,6 +118,7 @@ impl Actor {
                     }
                 }
                 chat.record.folder_changed = false;
+                chat.record.child_trust = false;
                 raise_generation(chat, folder, fresh);
                 // Nothing is opened before that question is answered.
                 chat.record.lift_trust();

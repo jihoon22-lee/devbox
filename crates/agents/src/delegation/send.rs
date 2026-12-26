@@ -12,8 +12,8 @@ use crate::{
         conversation::features_of,
         fault::Fault,
         launch,
-        model::{SubmitHow, SubmitInstruction},
-        store::{self as chats, ChatRow, ReadChat},
+        model::{InstructionState, SubmitHow, SubmitInstruction},
+        store::{self as chats, ChatRow, InstructionRow, ReadChat},
     },
     reserve::named_family,
     service::now_ms,
@@ -65,8 +65,61 @@ impl AgentsService {
             .map_err(|_| failed())??;
         target.clone_from(&confirmed.pair.id);
         let (_, current) = current?;
+        let check = self.send_check(&task, &chat, confirmed, current).await?;
+        let request = SubmitInstruction {
+            id: task.id,
+            generation: chat.generation,
+            request_id: calls::request_id(from),
+            content: ChatContent::Text {
+                text: instruction,
+                images: vec![],
+            },
+            how: SubmitHow::Send,
+            trust: None,
+            stop_running: false,
+            confirmed: None,
+        };
+        let (refuse, mut refused) = oneshot::channel();
+        let guard = SendChild {
+            from: from.clone(),
+            number: n,
+            check,
+            refuse,
+        };
+        let (guard, allowed) = self
+            .db
+            .read(move |tx| {
+                let allowed = guard.admit(tx)?;
+                Ok((guard, allowed))
+            })
+            .await
+            .map_err(|_| failed())?;
+        allowed?;
+        self.at(Fault::ChildChecked).await;
+        let sent = self
+            .submit_child(request, features_of(&chat.record), guard)
+            .await;
+        if let Ok(no) = refused.try_recv() {
+            return Err(no);
+        }
+        match sent {
+            Ok(_) => Ok(()),
+            Err(Fail::Domain(AgentsError::SeatsFull { .. })) => Err(No::Busy),
+            Err(Fail::Domain(AgentsError::FolderShared { task })) => Err(No::Shared(task)),
+            Err(Fail::Domain(AgentsError::FolderTrust { .. })) => Err(No::ChildSettings),
+            Err(_) => Err(No::NotResting),
+        }
+    }
+
+    async fn send_check(
+        &self,
+        task: &AgentTask,
+        chat: &ChatRow,
+        confirmed: StoredPair,
+        current: StoredPair,
+    ) -> Result<Arc<Check>, No> {
         let (profile, family) = self
-            .chat_profile(&task, &chat.record.tool)
+            .chat_profile(task, &chat.record.tool)
             .map_err(|_| No::Confirm(Recheck::Profile))?;
         if task.profile != confirmed.pair.profile
             || named_family(&chat.record.tool) != Some(family)
@@ -86,62 +139,62 @@ impl AgentsService {
             .open
             .as_ref()
             .map_or(confirmed.seen.settings, |o| o.trust);
-        let request = SubmitInstruction {
-            id: task.id,
-            generation: chat.generation,
-            request_id: calls::request_id(from),
-            content: ChatContent::Text {
-                text: instruction,
-                images: vec![],
-            },
-            how: SubmitHow::Send,
-            trust: None,
-            stop_running: false,
-            confirmed: None,
-        };
-        let (refuse, mut refused) = oneshot::channel();
-        let check = Arc::new(Check {
-            from: from.clone(),
-            number: n,
+        Ok(Arc::new(Check {
+            parent: task.delegated_by.clone().ok_or(No::UnknownChild)?,
             current,
             confirmed,
-            task: request.id.clone(),
+            task: task.id.clone(),
             generation: chat.generation,
-            folder: task.workdir,
+            folder: task.workdir.clone(),
             folder_id,
             uses,
             command: profile.command,
             family,
-        });
-        let guard = SendChild {
-            check: check.clone(),
-            refuse,
-        };
-        self.db
-            .read(move |tx| check.allowed(tx))
+        }))
+    }
+
+    /// Only a stored parent instruction needs another inspection. The child's
+    /// last turn and the parent's original call may both be over by now.
+    pub(crate) async fn inspect_queued(&self, id: String) -> Inspection {
+        let (task, chat, confirmed, current) = self
+            .db
+            .read(move |tx| {
+                let queued = tx
+                    .prepare_cached(
+                        "SELECT 1 FROM agents_instructions WHERE chat=?1 AND state='queued'
+                 AND json_valid(body) AND json_extract(body,'$.byParent')=1",
+                    )?
+                    .exists([&id])?;
+                if !queued {
+                    return Ok(Err(No::UnknownChild));
+                }
+                let Some(task) = store::get(tx, &id)? else {
+                    return Ok(Err(No::UnknownChild));
+                };
+                let Some(parent) = &task.delegated_by else {
+                    return Ok(Err(No::UnknownChild));
+                };
+                let ReadChat::Found(chat) = chats::read(tx, &id)? else {
+                    return Ok(Err(No::NotResting));
+                };
+                let seat = seats::bound(tx, &id)?;
+                let current = seats::target(tx, parent, &seat.pair)?;
+                Ok(Ok((task, chat, seat.confirmed, current)))
+            })
             .await
             .map_err(|_| failed())??;
-        self.at(Fault::ChildChecked).await;
-        let sent = self
-            .submit_child(request, features_of(&chat.record), guard)
-            .await;
-        if let Ok(no) = refused.try_recv() {
-            return Err(no);
-        }
-        match sent {
-            Ok(_) => Ok(()),
-            Err(Fail::Domain(AgentsError::SeatsFull { .. })) => Err(No::Busy),
-            Err(Fail::Domain(AgentsError::FolderShared { task })) => Err(No::Shared(task)),
-            Err(Fail::Domain(AgentsError::FolderTrust { .. })) => Err(No::ChildSettings),
-            Err(_) => Err(No::NotResting),
-        }
+        let (_, current) = current?;
+        self.send_check(&task, &chat, confirmed, current)
+            .await?
+            .inspect(self)
+            .await
     }
 }
 
-// The same facts are checked before contacting the actor and inside the instruction write.
-struct Check {
-    from: Caller,
-    number: u32,
+pub(crate) type Inspection = Result<Arc<Check>, No>;
+
+pub(crate) struct Check {
+    parent: String,
     task: String,
     current: StoredPair,
     confirmed: StoredPair,
@@ -154,14 +207,16 @@ struct Check {
 }
 
 pub(crate) struct SendChild {
+    from: Caller,
+    number: u32,
     check: Arc<Check>,
     refuse: oneshot::Sender<No>,
 }
 
-impl SendChild {
+impl Check {
     /// Run after the actor has caught up and checked trust, outside the database write.
-    pub(crate) async fn inspect(&self, svc: &AgentsService) -> Result<(), No> {
-        let check = self.check.clone();
+    async fn inspect(self: Arc<Self>, svc: &AgentsService) -> Inspection {
+        let check = self.clone();
         let reason = svc.recheck(&check.current).await;
         let home = svc.paths.home.clone();
         let unchanged = launch::call_tool(
@@ -199,7 +254,13 @@ impl SendChild {
         if !unchanged {
             return Err(No::ChildSettings);
         }
-        reason.map_or(Ok(()), |why| Err(No::Confirm(why)))
+        reason.map_or(Ok(self), |why| Err(No::Confirm(why)))
+    }
+}
+
+impl SendChild {
+    pub(crate) async fn inspect(&self, svc: &AgentsService) -> Inspection {
+        self.check.clone().inspect(svc).await
     }
 
     pub(crate) fn check(
@@ -207,7 +268,7 @@ impl SendChild {
         tx: &Transaction<'_>,
         chat: &mut ChatRow,
         task: &mut AgentTask,
-        inspected: Result<(), No>,
+        inspected: Inspection,
     ) -> Result<(), AgentsError> {
         let check = &self.check;
         if chat.id != check.task || chat.generation != check.generation || task.id != check.task {
@@ -215,9 +276,9 @@ impl SendChild {
                 generation: chat.generation,
             });
         }
-        let denial = match check.allowed(tx) {
+        let denial = match self.admit(tx) {
             Ok(Ok(())) => match inspected {
-                Ok(()) => return Ok(()),
+                Ok(_) => return Ok(()),
                 Err(no) => no,
             },
             Ok(Err(no)) => no,
@@ -247,16 +308,16 @@ fn child_step(record: &ChatRecord) -> Option<Rights> {
     Some(live)
 }
 
-impl Check {
-    fn allowed(&self, tx: &Transaction<'_>) -> rusqlite::Result<Result<(), No>> {
+impl SendChild {
+    fn admit(&self, tx: &Transaction<'_>) -> rusqlite::Result<Result<(), No>> {
         let from = &self.from;
         if let Err(no) = seats::may(tx, from)? {
             return Ok(Err(no));
         }
-        if result::child(tx, &from.parent, self.number)?.as_ref() != Some(&self.task) {
+        if result::child(tx, &from.parent, self.number)?.as_ref() != Some(&self.check.task) {
             return Ok(Err(No::UnknownChild));
         }
-        let Some(task) = store::get(tx, &self.task)? else {
+        let Some(task) = store::get(tx, &self.check.task)? else {
             return Ok(Err(No::UnknownChild));
         };
         if task.delegated_by.as_ref() != Some(&from.parent) {
@@ -271,24 +332,46 @@ impl Check {
         let ReadChat::Found(child) = chats::read(tx, &task.id)? else {
             return Ok(Err(No::NotResting));
         };
-        if child.generation != self.generation
+        if crate::chat::settings::setting(&child.record).is_some() {
+            return Ok(Err(No::NotResting));
+        }
+        self.check.allowed(tx, &child, &task)
+    }
+}
+
+impl Check {
+    /// Read permissions from the row being written, including this batch's reports.
+    pub(crate) fn allowed(
+        &self,
+        tx: &Transaction<'_>,
+        child: &ChatRow,
+        task: &AgentTask,
+    ) -> rusqlite::Result<Result<(), No>> {
+        if task.id != self.task
+            || child.id != self.task
+            || task.delegated_by.as_ref() != Some(&self.parent)
+            || named_family(&child.record.tool) != Some(self.family)
+            || child.generation != self.generation
             || task.workdir != self.folder
             || child.record.folder != self.folder
             || task.profile != self.current.pair.profile
         {
             return Ok(Err(No::NotResting));
         }
-        let (line, current) = match seats::target(tx, &from.parent, &self.current.pair.id)? {
+        let (line, current) = match seats::target(tx, &self.parent, &self.current.pair.id)? {
             Ok(pair) => pair,
             Err(no) => return Ok(Err(no)),
         };
+        let seat = seats::bound(tx, &task.id)?;
         if current != self.current
-            || seats::bound(tx, &task.id)?.confirmed != self.confirmed
+            || current.unknown()
+            || seat.pair != current.pair.id
+            || seat.confirmed != self.confirmed
             || self.confirmed.unknown()
         {
             return Ok(Err(No::Confirm(Recheck::Settings)));
         }
-        let ReadChat::Found(parent) = chats::read(tx, &from.parent)? else {
+        let ReadChat::Found(parent) = chats::read(tx, &self.parent)? else {
             return Ok(Err(No::NoTurn));
         };
         let (Some(parent), Some(child)) = (
@@ -312,7 +395,79 @@ impl Check {
         {
             return Ok(Err(No::Shared(worker.task)));
         }
-        // submit(Send) performs the final room check in this same write.
         Ok(Ok(()))
     }
+}
+
+/// The send was admitted but the authority changed before the handoff.
+/// Only fixed reasons go to the parent, never a tool message or a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum NotSent {
+    Off,
+    Target,
+    Settings,
+    Permission,
+    Shared,
+}
+
+impl NotSent {
+    pub(super) fn reason(self) -> &'static str {
+        match self {
+            Self::Off => "The instruction was not sent because delegation is switched off.",
+            Self::Target => {
+                "The instruction was not sent because the target is no longer available. Call list_targets."
+            }
+            Self::Settings => {
+                "The instruction was not sent because the folder settings changed. Only the user can instruct this child now."
+            }
+            Self::Permission => {
+                "The instruction was not sent because the child's permission exceeds what is allowed."
+            }
+            Self::Shared => {
+                "The instruction was not sent because another task is working in the folder."
+            }
+        }
+    }
+}
+
+pub(crate) fn not_sent(
+    tx: &Transaction<'_>,
+    chat: &mut ChatRow,
+    task: &mut AgentTask,
+    mut row: InstructionRow,
+    no: No,
+) -> rusqlite::Result<()> {
+    let at_ms = now_ms();
+    let (reason, message) = match no {
+        No::Off => (NotSent::Off, "작업 위임이 꺼져 지시를 보내지 않았습니다."),
+        No::ChildSettings => {
+            crate::chat::trust::stop_for_trust(chat, task, at_ms);
+            (
+                NotSent::Settings,
+                "폴더의 설정이 바뀌어 지시를 보내지 않았습니다.",
+            )
+        }
+        No::Permission | No::Confirm(Recheck::Permission) => (
+            NotSent::Permission,
+            "허용한 권한을 확인할 수 없어 지시를 보내지 않았습니다.",
+        ),
+        No::Shared(_) => (
+            NotSent::Shared,
+            "다른 작업이 이 폴더를 사용 중이라 지시를 보내지 않았습니다.",
+        ),
+        _ => (
+            NotSent::Target,
+            "맡길 대상을 확인할 수 없어 지시를 보내지 않았습니다.",
+        ),
+    };
+    row.state = InstructionState::Refused;
+    if let Some(stored) = &mut row.stored {
+        stored.reason = Some(message.into());
+        stored.at_ms = at_ms;
+    }
+    chat.record.direct.take_if(|id| *id == row.id);
+    chat.record.last_child_turn = None;
+    chat.record.child_not_sent = Some(reason);
+    chats::put_instruction(tx, chat, &row)
 }

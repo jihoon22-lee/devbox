@@ -65,7 +65,7 @@ impl Applying<'_, '_> {
         // A turn that ran meanwhile took the question's alert away, or there was none yet, and
         // nobody else brings it back: it is not tried again while it is asked.
         let stopped = record.paused == Some(PauseReason::Trust) && !record.folder_changed;
-        let waits = settings::asks_trust(record) || stopped;
+        let waits = record.child_trust || settings::asks_trust(record) || stopped;
         let ended = self.ended.as_ref();
         let question = ended
             .filter(|over| !over.held_back && waits)

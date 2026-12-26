@@ -17,7 +17,7 @@ use crate::{
 use devbox_harness::delegate::Asked;
 use devbox_protocol::Internal;
 use rusqlite::Transaction;
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 const ATTEMPTS: usize = 3;
 
@@ -92,17 +92,30 @@ impl AgentsService {
     }
 
     async fn defer_call(&self, from: &Caller, claimed: bool) {
-        let caller = from.clone();
-        let result = self
-            .db
-            .write(move |tx| calls::defer(tx, &caller, claimed))
-            .await;
-        if result.is_err() {
-            tracing::error!(call = %from.call, "could not defer a delegation call");
-        } else {
-            tracing::warn!(call = %from.call, "delegation call left for recovery");
+        // Keep the original worker. A duplicate cannot acquire a claimed call,
+        // and retrying the effect itself would risk starting a second child.
+        tracing::warn!(call = %from.call, "delegation call left for recovery");
+        let mut delay = Duration::from_millis(100);
+        while !self.stop.is_cancelled() {
+            let caller = from.clone();
+            if self
+                .db
+                .write(move |tx| calls::defer(tx, &caller, claimed))
+                .await
+                .is_ok()
+            {
+                self.chats.call_signal(&from.parent).notify_waiters();
+                return;
+            }
+            tokio::select! {
+                _ = self.stop.cancelled() => return,
+                _ = async {
+                    self.at(Fault::DeferRetry).await;
+                    tokio::time::sleep(delay).await;
+                } => {}
+            }
+            delay = (delay * 2).min(Duration::from_secs(5));
         }
-        self.chats.call_signal(&from.parent).notify_waiters();
     }
 
     async fn take_call(&self, from: &mut Caller) -> Option<Asked> {

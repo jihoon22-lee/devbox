@@ -253,13 +253,14 @@ mod terminal_files;
 pub(super) use terminal_files::terminal_files;
 
 /// The daemon would open the tool by itself for an instruction and nobody has answered for its
-/// folder: the queue stops, also with nothing in it, until the user goes on. Told once. A stop with
-/// an earlier reason stays as it is and is not told of: what waits there did not go on anyway.
-/// The write must leave the alert in place even for a live child refusing a delegated send.
+/// folder. Preserve earlier pauses and remember a child's separate question
+/// even if the file names still match an older answer.
 pub(crate) fn stop_for_trust(chat: &mut ChatRow, task: &mut AgentTask, at_ms: i64) {
     let before = chat.record.paused;
     stop(&mut chat.record, PauseReason::Trust);
-    if chat.record.paused != before {
+    let ask_child = task.delegated_by.is_some() && !chat.record.child_trust;
+    chat.record.child_trust |= ask_child;
+    if chat.record.paused != before || ask_child {
         tell_question(chat, task, at_ms);
     }
 }

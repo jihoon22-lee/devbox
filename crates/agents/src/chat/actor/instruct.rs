@@ -21,12 +21,24 @@ impl AgentsService {
         link: &mut Link,
         tx: &Transaction<'_>,
         chat: &mut ChatRow,
+        task: &mut crate::AgentTask,
         mut row: InstructionRow,
+        inspected: crate::delegation::send::Inspection,
     ) -> rusqlite::Result<Option<Command>> {
         // Without a readable body there is nothing to send.
         let Some(stored) = &mut row.stored else {
             return Ok(None);
         };
+        if stored.by_parent {
+            let allowed = match inspected {
+                Ok(check) => check.allowed(tx, chat, task)?,
+                Err(no) => Err(no),
+            };
+            if let Err(no) = allowed {
+                crate::delegation::send::not_sent(tx, chat, task, row, no)?;
+                return Ok(None);
+            }
+        }
         let content = stored.content.clone();
         let images = match send_images::load(tx, &self.paths, chat, link.tool, &content)? {
             Ok(images) => images,

@@ -316,9 +316,17 @@ pub struct ChatRecord {
     /// The last answer item of the open delegated turn. Kept across process loss.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) child_answer: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) child_not_sent: Option<crate::delegation::send::NotSent>,
+    /// A delegation content check can invalidate consent even during a user pause.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) child_trust: bool,
     /// Only this turn's final answer can be given to the parent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) last_child_turn: Option<(u32, String)>,
+    /// A newer host can advance the generation while recording an earlier loss.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) child_loss_generation: Option<u32>,
     pub tool: String,
     pub process: ChatProcess,
     pub conversation: Option<Conversation>,

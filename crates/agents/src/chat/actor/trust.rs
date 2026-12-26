@@ -54,6 +54,7 @@ impl Actor {
         ask_again: bool,
     ) -> Result<UsedTrust> {
         let (chat, task) = self.row().await?;
+        let ask_again = ask_again || chat.record.child_trust;
         let work = work_folder(&task).await?;
         let trust = self
             .svc
@@ -96,6 +97,7 @@ impl Actor {
         // A plain resume of this live generation can reuse the one-time
         // answer. An actual opening always asks for its own decision.
         if !opens
+            && !record.child_trust
             && record.paused == Some(PauseReason::User)
             && ask.trust.is_none()
             && record.generation_trust.is_some()
@@ -106,7 +108,8 @@ impl Actor {
         {
             return Ok(ask);
         }
-        let stopped = record.paused == Some(PauseReason::Trust)
+        let stopped = record.child_trust
+            || record.paused == Some(PauseReason::Trust)
             || settings::asks_trust(&record)
             || folder::keeps(&record)
             || Self::looks_first(ask.sends, &record);
@@ -150,6 +153,7 @@ impl Actor {
             let act = ask.act;
             ask.act = Box::new(move |tx, chat, task, linked| {
                 let before = chat.record.clone();
+                chat.record.child_trust = false;
                 settings::trusted(&mut chat.record);
                 chat.record.folder_changed = changed;
                 let result = act(tx, chat, task, linked);
@@ -164,6 +168,7 @@ impl Actor {
             // It has its answer now. A stop for another reason is not lifted by that.
             ask = ask.and(move |_, chat, task| {
                 chat.record.lift_trust();
+                chat.record.child_trust = false;
                 settings::trusted(&mut chat.record);
                 chat.record.folder_changed = changed;
                 end_question(task);

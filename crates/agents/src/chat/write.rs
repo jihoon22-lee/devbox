@@ -127,7 +127,8 @@ fn write<T>(
     }
     let mut reported = std::mem::take(&mut chat.record.new_child_news);
     if task.state != before_task.state || chat.generation != before.generation {
-        reported |= news::failure(tx, &task, chat.generation, now_ms())?;
+        let failed = chat.record.child_loss_generation.unwrap_or(chat.generation);
+        reported |= news::failure(tx, &task, failed, now_ms())?;
     }
     let parent = task.delegated_by.clone().filter(|_| reported);
     let announce = std::mem::take(&mut chat.record.announce);

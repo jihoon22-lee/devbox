@@ -302,7 +302,14 @@ impl Actor {
         }
         // What an earlier connection held would win over the replayed pieces.
         self.svc.live.clear(&self.id);
-        let mut link = Link::new(connected, &chat, generation, tool, open);
+        let mut link = Link::new(
+            connected,
+            &chat,
+            generation,
+            task.delegated_by.is_some(),
+            tool,
+            open,
+        );
         link.wake_at = adapter
             .as_ref()
             .and_then(|adapter| adapter.wake())

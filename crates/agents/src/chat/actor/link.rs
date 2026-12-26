@@ -47,6 +47,7 @@ pub(super) struct Link {
     /// The host's pid with its start time, as read right after its `hello`.
     pub(super) host: Option<(i32, u64)>,
     pub(super) generation: u32,
+    pub(super) child: bool,
     pub(super) tool: &'static dyn Tool,
     /// The tool's name in the record.
     pub(super) named: String,
@@ -120,6 +121,7 @@ impl Link {
         (client, host): Connection,
         chat: &ChatRow,
         generation: u32,
+        child: bool,
         tool: &'static dyn Tool,
         open: Open,
     ) -> Self {
@@ -128,6 +130,7 @@ impl Link {
             client,
             host,
             generation,
+            child,
             tool,
             named: chat.record.tool.clone(),
             open,

@@ -121,6 +121,8 @@ pub(crate) fn state_of(
         Preparing
     } else if seats::busy(tx, &id)? {
         Running
+    } else if r.child_not_sent.is_some() {
+        Stopped
     } else if let Some((generation, turn)) = &r.last_child_turn {
         // A stopped tool turn need not have sent an instruction. Its end,
         // not a send counter or a dismissible alert, says what happened.
@@ -222,10 +224,11 @@ fn current(
     failed: bool,
 ) -> rusqlite::Result<Option<Outcome>> {
     if failed {
+        let generation = chat.record.child_loss_generation.unwrap_or(chat.generation);
         return Outcome::find(
             tx,
             "task=?3 AND mark=?4 AND what='failed'",
-            params![parent, number, chat.id, format!("{}:end", chat.generation)],
+            params![parent, number, chat.id, format!("{generation}:end")],
         );
     }
     let Some((generation, turn)) = &chat.record.last_child_turn else {
@@ -272,6 +275,7 @@ struct Status {
     name: String,
     answer: Answer,
     gave: Option<i64>,
+    not_sent: Option<super::send::NotSent>,
 }
 
 impl Status {
@@ -302,11 +306,13 @@ impl Status {
             name,
             answer: Answer::Empty,
             gave: None,
+            not_sent: None,
         };
         if state.has_result()
             && let Some(id) = &result.task
             && let ReadChat::Found(chat) = chats::read(tx, id)?
         {
+            result.not_sent = chat.record.child_not_sent;
             let failed = chat.record.failure.is_some()
                 || (state == ChildState::Failed
                     && store::get(tx, id)?.is_some_and(|task| task.state == AgentState::Failed));
@@ -338,6 +344,7 @@ impl Status {
             _ => None,
         };
         let mut gave = self.gave;
+        let info = self.not_sent.map(super::send::NotSent::reason).or(info);
         let mut suffix = info.map_or_else(String::new, |s| format!("\n{s}"));
         if matches!(self.answer, Answer::Unreadable) {
             suffix.push_str(

@@ -192,6 +192,7 @@ pub(super) fn raise_generation(chat: &mut ChatRow, folder: String, fresh: String
     record.generation_trust = None;
     let trust = record.trust.take();
     let failure = record.failure.take();
+    record.child_loss_generation = None;
     let unshown = failure.is_some_and(|why| why.unshown());
     record.unfound = trust.filter(|_| unshown || record.not_found);
     record.not_found = false;

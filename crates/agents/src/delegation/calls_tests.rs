@@ -408,7 +408,16 @@ async fn each_waiting_call_is_settled_by_what_exists() {
             assert_eq!(answer(&f, "2").await, "Sent.");
             assert_eq!(answer(&f, "3").await, "Stopping.");
             for id in ["4", "5"] {
-                assert_eq!(answer(&f, id).await == why.text(), why != Why::Restarted);
+                if why == Why::Off {
+                    assert!(
+                        f.write("p", move |tx, _, _| Ok(
+                            calls::pending(tx, "p", 1, id)?.is_none()
+                        ))
+                        .await
+                    );
+                } else {
+                    assert_eq!(answer(&f, id).await == why.text(), why != Why::Restarted);
+                }
             }
             for id in ["6", "7", "8"] {
                 assert_eq!(answer(&f, id).await, why.text());
@@ -550,4 +559,29 @@ async fn a_reused_turn_number_cannot_expose_a_previous_answer() {
         Ok(())
     })
     .await;
+}
+
+#[tokio::test]
+async fn switching_back_on_does_not_resume_queued_starts() {
+    let f = setup().await;
+    let _prepare = f.svc.gate.stop(Fault::ChildPrepare);
+    let held = f.svc.gate.stop(Fault::SeatHeld);
+    let first = tokio::spawn(f.svc.clone().run_call(start(&f, "1").await));
+    held.reached().await;
+    let second = tokio::spawn(f.svc.clone().run_call(start(&f, "2").await));
+    f.write("p", |tx, chat, _| {
+        crate::delegation::settings::disable(tx, chat)
+    })
+    .await;
+    f.write("p", |tx, _, _| {
+        tx.execute_batch("UPDATE agents_delegation SET enabled=1,version=version+1")
+    })
+    .await;
+    held.release();
+    first.await.expect("first");
+    second.await.expect("second");
+    assert_eq!(counts(&f).await, (0, 0, 0));
+    for call in ["1", "2"] {
+        assert!(answer(&f, call).await.contains("switched off"));
+    }
 }

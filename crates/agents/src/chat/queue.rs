@@ -321,6 +321,7 @@ pub(super) fn mark_sending(
     // A steer belongs to the open turn. A quiet compaction sends no instruction.
     if chat.record.turn.is_none() {
         chat.record.last_child_turn = None;
+        chat.record.child_not_sent = None;
     }
     chat.record.sends += 1;
     row.state = InstructionState::Sending;

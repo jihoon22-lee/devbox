@@ -119,6 +119,7 @@ struct Went {
 
 /// What may go out with a write.
 struct Out {
+    inspected: crate::delegation::send::Inspection,
     steer: Option<Command>,
     held: bool,
     baseline: Option<Vec<(i32, u64)>>,
@@ -131,7 +132,7 @@ impl AgentsService {
         link: &mut Link,
         tx: &Transaction<'_>,
         chat: &mut ChatRow,
-        task: &AgentTask,
+        task: &mut AgentTask,
         out: Out,
     ) -> rusqlite::Result<Went> {
         let mut went = Went::default();
@@ -148,10 +149,12 @@ impl AgentsService {
         let command = match out.steer {
             Some(command) => command,
             None => match decide(tx, chat, task, out.held)? {
-                Decided::Send(row) => match self.instruct(link, tx, chat, *row)? {
-                    Some(command) => command,
-                    None => return Ok(went),
-                },
+                Decided::Send(row) => {
+                    match self.instruct(link, tx, chat, task, *row, out.inspected)? {
+                        Some(command) => command,
+                        None => return Ok(went),
+                    }
+                }
                 Decided::Set => {
                     if let Some(command) = settings::ask(&mut chat.record, now_ms()) {
                         self.give(id, link, command);
@@ -347,7 +350,15 @@ impl Actor {
         let runtime = tokio::runtime::Handle::current();
         let inspected = match ask.as_ref().and_then(|ask| ask.delegated.as_ref()) {
             Some(guard) => guard.inspect(&svc).await,
-            None => Ok(()),
+            None if send
+                && !held
+                && link
+                    .as_ref()
+                    .is_some_and(|l| l.child && l.takes_instructions()) =>
+            {
+                svc.inspect_queued(id.clone()).await
+            }
+            None => Err(crate::delegation::seats::No::UnknownChild),
         };
         let stored = self
             .svc
@@ -358,7 +369,7 @@ impl Actor {
                 let mut went = Went::default();
                 if let Some(ask) = ask {
                     if let Some(guard) = ask.delegated
-                        && let Err(error) = guard.check(tx, chat, task, inspected)
+                        && let Err(error) = guard.check(tx, chat, task, inspected.clone())
                     {
                         return Ok((link, Err(Fail::Domain(error)), None));
                     }
@@ -390,6 +401,7 @@ impl Actor {
                             svc.give(&id, link, other);
                         }
                         let out = Out {
+                            inspected,
                             steer: command.take(),
                             held,
                             baseline: baseline.take(),

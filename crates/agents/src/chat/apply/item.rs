@@ -179,6 +179,12 @@ pub(super) fn add_text(
     }
     if part > row.stored.part && row.stored.item.append(&text) {
         row.stored.part = part;
+        if matches!(row.stored.item, ChatItemBody::Answer { .. })
+            && let Some(turn) = row.stored.turn.as_deref()
+            && chat.record.turn.as_ref().is_none_or(|open| open.id != turn)
+        {
+            crate::delegation::news::recovered(tx, chat, row.stored.generation, turn, key)?;
+        }
         chats::put_item(tx, chat, key, row.open, &row.stored)?;
     }
     Ok(())

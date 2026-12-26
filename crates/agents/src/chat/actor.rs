@@ -5,6 +5,8 @@
 mod asker;
 mod attach;
 mod backstop;
+#[cfg(test)]
+mod delegated_tests;
 mod end_host;
 mod folder;
 mod hold;
@@ -437,32 +439,6 @@ impl Actor {
             ReadChat::Found(chat) => Ok((*chat, task)),
             ReadChat::Unreadable { .. } => Err(AgentsError::ChatUnreadable {}.into()),
             ReadChat::Absent => Err(AgentsError::NotChat {}.into()),
-        }
-    }
-
-    async fn start_failed(&mut self, generation: u32, error: LaunchError) {
-        if matches!(error, LaunchError::NoAnswer)
-            && let Err(stuck) = self.svc.withdraw_start(&self.id, generation).await
-        {
-            self.log_failure(&stuck);
-            return self.not_taken_back(generation, error.failure()).await;
-        }
-        self.svc.clean_asker(&self.id, generation).await;
-        let failure = error.failure();
-        let at_ms = now_ms();
-        let changes = vec![
-            Change::Failed { at_ms, failure },
-            Change::Over { at_ms, asked: true },
-        ];
-        let stored = self
-            .svc
-            .chat_write(&self.id, generation, move |tx, chat, task| {
-                apply(tx, chat, task, changes)
-            })
-            .await;
-        if let Err(error) = stored {
-            self.log_failure(&error);
-            self.again();
         }
     }
 

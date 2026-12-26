@@ -278,3 +278,116 @@ async fn awaiting_a_turn_is_not_an_open_turn() {
     .await;
     assert_eq!(news(&f).await.len(), 1);
 }
+
+#[tokio::test]
+async fn recovery_reopens_only_its_turn_and_invalidates_earlier_receipts() {
+    for delivered in [false, true] {
+        for partial in [false, true] {
+            let f = family().await;
+            f.apply("b", vec![started("t")]).await;
+            if partial {
+                f.apply("b", vec![said("a", "t", false, "partial")]).await;
+            }
+            f.apply("b", vec![completed("t")]).await;
+            let previous = news(&f).await[0].id;
+            f.apply("p", vec![started("parent")]).await;
+            assert_eq!(status(&f, "early").await.contains("partial"), partial);
+            if delivered {
+                told(&f, "early").await;
+            }
+            f.apply("b", vec![said("a", "t", false, "recovered")]).await;
+            if !delivered {
+                told(&f, "early").await;
+            }
+            take(&f, vec![previous]).await;
+            f.apply("p", vec![completed("parent")]).await;
+            assert_eq!(result(&f).await.as_deref(), Some("recovered"));
+            let rows = news(&f).await;
+            assert_eq!(rows.len(), 1);
+            assert_eq!(
+                original(&f, 2, rows[0].id)
+                    .await
+                    .expect("original")
+                    .text
+                    .as_deref(),
+                Some("recovered")
+            );
+            assert_eq!(
+                f.write("p", |tx, _, _| tx.query_row(
+                    "SELECT count(*) FROM agents_news",
+                    [],
+                    |r| r.get::<_, u32>(0)
+                ))
+                .await,
+                1
+            );
+            f.apply("p", vec![started("again")]).await;
+            assert!(status(&f, "final").await.contains("recovered"));
+            close(&f, "b").await;
+            assert_eq!(
+                f.svc.delete_one("b", false).await.expect("held"),
+                Err(KeptReason::Result)
+            );
+            told(&f, "final").await;
+            assert_eq!(f.svc.delete_one("b", false).await.expect("released"), Ok(()));
+        }
+    }
+}
+
+#[tokio::test]
+async fn late_items_do_not_replace_another_tasks_generation_or_turn() {
+    let f = family().await;
+    f.apply("a", vec![started("one"), completed("one")]).await;
+    f.apply(
+        "b",
+        vec![
+            started("one"),
+            completed("one"),
+            started("two"),
+            completed("two"),
+        ],
+    )
+    .await;
+    let rows = news(&f).await;
+    take(&f, rows.iter().map(|row| row.id).collect()).await;
+    f.apply("b", vec![said("late", "one", false, "for one")])
+        .await;
+    let pending = news(&f).await;
+    assert_eq!(pending.len(), 1);
+    let id = pending[0].id;
+    assert_eq!(pending[0].task, "b");
+    assert_eq!(
+        original(&f, 2, id)
+            .await
+            .expect("first turn")
+            .text
+            .as_deref(),
+        Some("for one")
+    );
+    assert_eq!(result(&f).await, None);
+    take(&f, vec![id]).await;
+    f.apply("b", vec![said("late", "one", false, "for one")])
+        .await;
+    assert!(news(&f).await.is_empty());
+    f.write("b", |tx, chat, task| {
+        chat.generation = 2;
+        super::apply::apply(
+            tx,
+            chat,
+            task,
+            vec![said("later", "one", false, "different generation")],
+        )
+        .expect("apply");
+        Ok(())
+    })
+    .await;
+    assert!(news(&f).await.is_empty());
+    assert_eq!(
+        original(&f, 2, id)
+            .await
+            .expect("first turn")
+            .text
+            .as_deref(),
+        Some("for one")
+    );
+}
