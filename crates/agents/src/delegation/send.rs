@@ -469,10 +469,12 @@ pub(crate) fn not_sent(
         stored.reason = Some(message.into());
         stored.at_ms = at_ms;
     }
-    chat.record.direct.take_if(|id| *id == row.id);
-    chat.record.last_child_turn = None;
-    chat.record.child_not_sent = Some(reason);
-    chat.record.new_child_news = true;
+    let direct = chat.record.direct.take_if(|id| *id == row.id);
+    if direct.is_some() || chat.record.child_instruction.as_ref() == Some(&row.id) {
+        chat.record.last_child_turn = None;
+        chat.record.child_not_sent = Some(reason);
+        chat.record.new_child_news = true;
+    }
     chats::put_instruction(tx, chat, &row)
 }
 

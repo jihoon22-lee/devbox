@@ -322,6 +322,8 @@ pub struct ChatRecord {
     pub(crate) child_answer: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) child_not_sent: Option<crate::delegation::send::NotSent>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) child_instruction: Option<String>,
     /// A delegation content check can invalidate consent even during a user pause.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) child_trust: bool,
@@ -355,8 +357,7 @@ pub struct ChatRecord {
     /// Identity of the directory at the last trust check for this generation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folder_identity: Option<String>,
-    /// How this generation was opened with the settings files of its folder. `None` before the
-    /// last look at them.
+    /// How this generation was opened. `None` before the last look at its settings.
     pub trust: Option<UsedTrust>,
     /// An answer for uncertain settings, scoped to this generation only.
     pub generation_trust: Option<TrustAnswer>,

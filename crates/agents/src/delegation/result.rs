@@ -121,6 +121,8 @@ pub(crate) fn state_of(
         Preparing
     } else if seats::busy(tx, &id)? {
         Running
+    } else if r.child_instruction.is_some() {
+        Waiting
     } else if r.child_not_sent.is_some() {
         Stopped
     } else if let Some((generation, turn)) = &r.last_child_turn {
@@ -269,6 +271,7 @@ pub(super) fn original(
 }
 
 struct Status {
+    parked: bool,
     task: Option<String>,
     state: ChildState,
     last: Option<String>,
@@ -300,6 +303,7 @@ impl Status {
             _ => format!("child-{n}"),
         };
         let mut result = Status {
+            parked: false,
             task,
             state,
             last,
@@ -308,10 +312,15 @@ impl Status {
             gave: None,
             not_sent: None,
         };
-        if state.has_result()
+        if (state.has_result() || state == ChildState::Waiting)
             && let Some(id) = &result.task
             && let ReadChat::Found(chat) = chats::read(tx, id)?
         {
+            if state == ChildState::Waiting {
+                result.parked =
+                    chat.record.child_instruction.is_some() && chat.record.direct.is_none();
+                return Ok(Some(result));
+            }
             result.not_sent = chat.record.child_not_sent;
             let failed = chat.record.failure.is_some()
                 || (state == ChildState::Failed
@@ -332,6 +341,9 @@ impl Status {
     async fn reply(self, svc: &AgentsService, number: u32) -> Reply {
         let mut text = format!("{}: {}", self.name, self.state.label());
         let info = match self.state {
+            ChildState::Waiting if self.parked => {
+                Some("The instruction is paused. The user can resume it in Devbox.")
+            }
             ChildState::Waiting => {
                 Some("The user must answer in Devbox. You cannot answer for them.")
             }

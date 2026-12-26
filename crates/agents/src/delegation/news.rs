@@ -90,6 +90,7 @@ fn remember(
         answer: chat.record.child_answer.as_deref(),
     };
     chat.record.new_child_news |= outcome.record(tx, parent, what, mark, at_ms)?;
+    chat.record.child_instruction = None;
     chat.record.last_child_turn = Some((chat.generation, turn.into()));
     chat.record.child_answer = None;
     Ok(())

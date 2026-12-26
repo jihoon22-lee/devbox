@@ -172,8 +172,20 @@ pub fn new_chat(
     };
     put_instruction(tx, &mut chat, &row)?;
     // It goes out ahead of anything sent or reserved while the tool opens.
-    chat.record.direct = Some(row.id);
+    chat.record.admit_direct(row);
     update(tx, &chat)
+}
+
+impl ChatRecord {
+    pub(super) fn admit_direct(&mut self, row: InstructionRow) {
+        // Recovery can park it before mark_sending, even on the very first opening.
+        if row.stored.is_some_and(|stored| stored.by_parent) {
+            self.child_instruction = Some(row.id.clone());
+            self.last_child_turn = None;
+            self.child_not_sent = None;
+        }
+        self.direct = Some(row.id);
+    }
 }
 
 /// What one request number stands for.
@@ -361,6 +373,17 @@ pub fn put_instruction(
     };
     if written == 0 {
         return Err(rusqlite::Error::StatementChangedRows(0));
+    }
+    if chat.record.child_instruction.as_ref() == Some(&row.id)
+        && (!row.stored.as_ref().is_some_and(|s| s.by_parent)
+            || matches!(
+                row.state,
+                InstructionState::Accepted
+                    | InstructionState::Withdrawn
+                    | InstructionState::Refused
+            ))
+    {
+        chat.record.child_instruction = None;
     }
     chat.record.head += 1;
     Ok(())

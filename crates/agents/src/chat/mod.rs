@@ -303,6 +303,9 @@ mod next_tests;
 #[path = "../delegation/outcome_tests.rs"]
 mod outcome_tests;
 #[cfg(test)]
+#[path = "../delegation/parked_tests.rs"]
+mod parked_tests;
+#[cfg(test)]
 mod probe_past_tests;
 #[cfg(test)]
 mod probe_tests;

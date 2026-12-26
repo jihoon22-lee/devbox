@@ -320,6 +320,11 @@ pub(super) fn mark_sending(
     // A new instruction can finish or be refused before it ever opens a turn.
     // A steer belongs to the open turn. A quiet compaction sends no instruction.
     if chat.record.turn.is_none() {
+        chat.record.child_instruction = row
+            .stored
+            .as_ref()
+            .filter(|s| s.by_parent)
+            .map(|_| row.id.clone());
         chat.record.last_child_turn = None;
         chat.record.child_not_sent = None;
     }

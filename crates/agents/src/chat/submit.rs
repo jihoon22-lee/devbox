@@ -241,7 +241,7 @@ fn store_send(
         if task.delegated_by.is_some() {
             crate::delegation::stop::clear(tx, &chat.id)?;
         }
-        chat.record.direct = Some(row.id);
+        chat.record.admit_direct(row);
     } else if let Some(reason) = chat.record.blocked_reopen {
         stop(&mut chat.record, reason);
     }
