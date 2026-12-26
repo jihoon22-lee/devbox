@@ -148,6 +148,8 @@ export function scheduleLine(row: OverviewRow, owner?: string, reason?: Unavaila
   const head = [owner, sourceText(row), `작업 ${schedule.task}`];
   // Only a personal schedule says whether it is used.
   if (schedule.consent === "off") return [...head, "사용 안 함"].filter(Boolean).join(" · ");
+  if (schedule.consent === "unavailable")
+    return [...head, "확인한 폴더가 다시 열리면 자동으로 실행", last].filter(Boolean).join(" · ");
   if (schedule.consent === "changed") return [...head, "내용이 바뀌어 실행하지 않음", last].filter(Boolean).join(" · ");
   const next = shownNext(row, reason);
   // The scheduler has no deadline on the folder: a slow one still runs when it answers.

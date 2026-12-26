@@ -277,3 +277,33 @@ async fn look_restored_folder_rearms_the_next_outage() {
     }
     assert_eq!(h.count(), 2);
 }
+
+#[tokio::test]
+async fn look_unavailable_folder_waits_for_the_confirmed_directory() {
+    let h = every_minute(MissedPolicy::Skip).await;
+    let dir = folder(&h.f, "notes");
+    let mut first = step(&h.f, "first", "true", &[]);
+    if let RunDef::Task(d) = &mut first {
+        d.cwd = Some(dir.clone());
+    }
+    save(&h.f, first).await;
+    confirm(&h.f, "daily", BASE).await;
+    std::fs::rename(&dir, format!("{dir}-away")).expect("offline");
+    save(&h.f, step(&h.f, "task", "true", &["first"])).await;
+    let status = || {
+        h.f.runs.schedules(SchedulesQuery {
+            owner: Some(RunOwner::Personal),
+            project_id: None,
+        })
+    };
+    let waiting = status().await.expect("status").items.remove(0);
+    assert_eq!(serde_json::json!(&waiting)["consent"], "unavailable");
+    assert_eq!(waiting.next, None);
+    std::fs::rename(format!("{dir}-away"), &dir).expect("online");
+    assert_eq!(
+        status().await.expect("status").items[0].consent,
+        Some(ScheduleUse::On)
+    );
+    h.look(1).await;
+    assert_eq!(h.count(), 1);
+}

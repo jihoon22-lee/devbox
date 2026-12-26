@@ -41,6 +41,8 @@ pub struct ScheduleStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ScheduleUse {
+    /// The confirmed definition still matches but a folder cannot be checked.
+    Unavailable,
     /// Never confirmed.
     Off,
     On,

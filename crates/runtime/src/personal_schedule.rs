@@ -25,6 +25,13 @@ impl ScheduleUse {
         match state.and_then(|state| state.confirmed.as_deref()) {
             None => Self::Off,
             Some(confirmed) if confirmed == digest => Self::On,
+            Some(confirmed)
+                if digest
+                    .strip_suffix(":unavailable")
+                    .is_some_and(|prefix| confirmed.starts_with(prefix)) =>
+            {
+                Self::Unavailable
+            }
             Some(_) => Self::Changed,
         }
     }
@@ -368,7 +375,11 @@ impl RuntimeService {
             let at = state.notice_at?;
             let digest = found.bound(&folders);
             let same = state.approval_stamp == digest;
-            if ScheduleUse::of(Some(state), &digest) != ScheduleUse::Changed || !same {
+            if !matches!(
+                ScheduleUse::of(Some(state), &digest),
+                ScheduleUse::Changed | ScheduleUse::Unavailable
+            ) || !same
+            {
                 return None;
             }
             let claim = ScheduleClaim {

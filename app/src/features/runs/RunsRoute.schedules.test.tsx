@@ -163,3 +163,12 @@ test("while the schedule check is pending or failed, the affected schedule is na
   expect(screen.getByText(affected)).toHaveTextContent("nightly");
   expect(screen.queryByText(SCHEDULES)).toBeNull();
 });
+
+test("a temporarily unavailable second folder does not require new consent", async () => {
+  const wire = scheduleWire("personal", "changed");
+  await choose(wire, "prepare", "수정");
+  await save(wire, " original", "unavailable");
+  const dialog = within(screen.getByRole("dialog"));
+  expect(await dialog.findByText(/확인한 폴더가 다시 열리면/)).toHaveTextContent("nightly");
+  expect(screen.queryByText(SCHEDULES)).toBeNull();
+});

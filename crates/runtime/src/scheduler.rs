@@ -339,7 +339,8 @@ impl Scheduler {
                 prior.notice_at.is_some()
                     && prior.approval_stamp == approval_stamp
                     && match consent {
-                        Some(consent) => consent == ScheduleUse::Changed,
+                        Some(ScheduleUse::Changed | ScheduleUse::Unavailable) => true,
+                        Some(_) => false,
                         None => {
                             matches!(trust, TrustPreviewStatus::ApprovalRequired)
                                 && merged.matches_schedule_notice(
