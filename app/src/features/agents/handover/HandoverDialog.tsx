@@ -7,7 +7,7 @@ import s from "../Agents.module.css";
 import { INPUT_BYTES } from "../limits";
 import type { AgentTask } from "../model";
 import { useAgentsUi } from "../ui";
-import { maskFailure } from "./ConfirmReceiver";
+import { maskFailure, program } from "./ConfirmReceiver";
 import { collect, type HandoverFacts } from "./collect";
 import { ANSWER_BYTES, bytes, handoverText, limited, visibleText } from "./compose";
 import { maskHandover } from "./maskHandover";
@@ -54,7 +54,8 @@ export function HandoverDialog({ task, onClose }: { task: AgentTask; onClose: ()
     onClose();
   };
   const tools = profiles.data?.items;
-  const profile = tools?.find((tool) => tool.id !== source.profile) ?? tools?.[0];
+  const [picked, pick] = useState<string>();
+  const profile = tools?.find((tool) => tool.id === picked);
   const disabled = !facts || past.isPending || past.isFetching || reading || waiting || !profile || profiles.isError;
   const goalText = goal ?? facts?.goal ?? "";
   const leftText = left ?? facts?.left ?? "";
@@ -185,7 +186,19 @@ export function HandoverDialog({ task, onClose }: { task: AgentTask; onClose: ()
           </>
         )}
         {waiting && <p role="status">비밀이 있는지 확인하는 중…</p>}
-        {profiles.data && !profile && <p role="alert">사용할 도구가 없습니다.</p>}
+        {!!tools?.length && (
+          <fieldset className={s.places} disabled={waiting}>
+            <legend>받는 도구</legend>
+            <p>다음을 누르면 고른 도구를 실행해 지원하는 기능을 확인합니다.</p>
+            {tools.map((tool) => (
+              <label key={tool.id} className={s.check}>
+                <input type="radio" name="receiver" checked={profile === tool} onChange={() => pick(tool.id)} />
+                {visibleText(tool.label)} ({visibleText(tool.id)}) · {program(tool, "chat")}
+              </label>
+            ))}
+          </fieldset>
+        )}
+        {profiles.data && !tools?.length && <p role="alert">사용할 도구가 없습니다.</p>}
         {(profiles.isError || facts?.timelineFailed || facts?.files === null || facts?.checks === null) && (
           <p role="alert">
             {profiles.isError

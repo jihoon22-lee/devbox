@@ -44,7 +44,7 @@ test("a_start_pressed_while_asking_waits", async () => {
   expect(second.wire.requests("agents.start")).toHaveLength(0);
 });
 
-test("a start held for the answer is dropped by a failed question and by a change of the form", async () => {
+test("a start held for the answer is dropped by a failed question and by a change of mode", async () => {
   const { wire } = await openStart(null);
   await userEvent.type(instruction(), "고쳐 줘");
   await userEvent.click(startButton());
@@ -55,8 +55,7 @@ test("a start held for the answer is dropped by a failed question and by a chang
 
   await userEvent.click(screen.getByRole("button", { name: "다시 확인" }));
   await userEvent.click(startButton());
-  await userEvent.type(instruction(), " 더");
-  expect(startButton()).toBeEnabled();
+  expect(instruction()).toHaveAttribute("readonly");
   await act(async () => wire.reply("agents.capabilities", chatReady()));
   await waitFor(() => expect(radio("대화")).toBeChecked());
   expect(wire.requests("agents.start")).toHaveLength(0);
@@ -314,10 +313,12 @@ test("only the number that was refused is left at the next change", async () => 
   await userEvent.type(instruction(), "하나");
   const first = await press(1);
   await refuse();
-  // Pressed again, and changed before the second refusal is here.
+  // The second request still owns the form. A change after its refusal gets the new number.
   expect(await press(2)).toBe(first);
   await userEvent.type(instruction(), " 둘");
+  expect(instruction()).toHaveValue("하나");
   await refuse();
+  await userEvent.type(instruction(), " 둘");
   const second = await press(3);
   expect(second).not.toBe(first);
   await act(async () => wire.fail("agents.start"));

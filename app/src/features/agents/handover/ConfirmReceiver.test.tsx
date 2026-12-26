@@ -40,6 +40,20 @@ async function pick(name: string, option: string) {
   await userEvent.click(screen.getByRole("button", { name: new RegExp("^" + name + " ") }));
   await userEvent.click(await screen.findByRole("menuitemradio", { name: option }));
 }
+test("only the chosen receiver is probed, and Claude file words are shown without editing", async () => {
+  const prompt = "답변 @/tmp/파일";
+  const { wire } = await openStart(support, { ...filled, profile: "claude", prompt });
+  expect(await screen.findByText(/Claude Code가 이 파일을 읽을 수 있습니다/)).toHaveTextContent("@/tmp/파일");
+  expect(input()).toHaveValue(prompt);
+  expect(wire.requests("agents.capabilities").map((row) => row.params)).toEqual([{ profile: "claude" }]);
+  await pickTool("Codex");
+  expect(screen.queryByText(/Claude Code가 이 파일/)).toBeNull();
+  expect(wire.requests("agents.capabilities").map((row) => row.params)).toEqual([
+    { profile: "claude" },
+    { profile: "codex" },
+  ]);
+});
+
 test("a_changed_receiver_needs_a_new_yes", async () => {
   const { wire } = await open();
   const agree = () => {

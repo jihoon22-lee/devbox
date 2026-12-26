@@ -54,6 +54,16 @@ async function open(closed = true, folder: string | null | false = "/fixture/wor
   return wire;
 }
 
+test("no receiver is chosen or probed when cancelled before choosing", async () => {
+  const wire = await open();
+  expect(button("다음")).toHaveAttribute("aria-disabled", "true");
+  expect(screen.getByRole("radio", { name: /Codex/ })).not.toBeChecked();
+  fireEvent.click(button("다음"));
+  fireEvent.click(button("취소"));
+  expect(wire.requests("agents.capabilities")).toHaveLength(0);
+  expect(wire.requests("secrets.mask")).toHaveLength(0);
+});
+
 async function masked(wire: Awaited<ReturnType<typeof open>>, secret = "none") {
   const original = wire.send.bind(wire);
   const texts: string[] = [];
@@ -71,6 +81,7 @@ async function masked(wire: Awaited<ReturnType<typeof open>>, secret = "none") {
       }),
     );
   };
+  fireEvent.click(screen.getByRole("radio", { name: /Codex/ }));
   fireEvent.click(button("다음"));
   await waitFor(() => expect(useAgentsUi.getState().creating).toBe(true));
   return texts;
@@ -102,6 +113,7 @@ test("a failed folder check asks for a choice", async () => {
 });
 test("a_locked_store_stops_it", async () => {
   const wire = await open();
+  fireEvent.click(screen.getByRole("radio", { name: /Codex/ }));
   fireEvent.click(button("다음"));
   await waitFor(() => expect(wire.requests("secrets.mask")).toHaveLength(1));
   expect(wire.request("secrets.mask").params).toMatchObject({ text: expect.not.stringContaining("응답") });
@@ -122,6 +134,7 @@ test("an open conversation stays open and only masked text reaches the other too
   const left = screen.getByLabelText("남은 문제");
   fireEvent.compositionStart(left);
   fireEvent.change(left, { target: { value: "한" } });
+  fireEvent.click(screen.getByRole("radio", { name: /Codex/ }));
   fireEvent.click(button("다음"));
   expect(wire.requests("secrets.mask")).toHaveLength(0);
   fireEvent.compositionEnd(left);
@@ -146,6 +159,7 @@ test("an open conversation stays open and only masked text reaches the other too
 
 test("cancel while masking ignores a late reply", async () => {
   const wire = await open();
+  fireEvent.click(screen.getByRole("radio", { name: /Codex/ }));
   fireEvent.click(button("다음"));
   await waitFor(() => expect(wire.requests("secrets.mask")).toHaveLength(1));
   fireEvent.click(button("취소"));

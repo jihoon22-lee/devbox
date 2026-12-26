@@ -77,6 +77,7 @@ export function useStart(
     };
   }, []);
   const inFlight = useRef(false);
+  const [submitting, setSubmitting] = useState(false);
   // A request that may have arrived is sent again also when its project was removed since.
   const again = removed && !!draft.sent;
   const placed = draft.past
@@ -107,6 +108,7 @@ export function useStart(
     if (((draft.past || draft.handover) && composing()) || !ownsDraft()) return;
     if (draft.past && (draft.past.alone || source.data?.imported) && !alone) return setConfirm(draft.past.task);
     inFlight.current = true;
+    setSubmitting(true);
     // What is sent is what is stored, so the same draft sends the same request again. A link to a
     // project the list no longer has is dropped, but not from a request that may have arrived.
     const sent = {
@@ -187,6 +189,7 @@ export function useStart(
       if (error instanceof RpcError && error.code === "agents.request_reused") record({ reused: true }, sent.requestId);
     } finally {
       inFlight.current = false;
+      setSubmitting(false);
     }
   };
   const start = () => void submit();
@@ -219,9 +222,9 @@ export function useStart(
     project,
     profile,
     way,
-    ready,
+    ready: ready && !submitting,
     /** The request is on its way: nothing in the form changes, and it stays open. */
-    sending: create.isPending || receiver.checking,
+    sending: submitting || waiting.held || !!confirm,
     /** A question before the start is open. */
     asking: trust.pending || ask.asking || !!confirm,
     notice: trust.notice,

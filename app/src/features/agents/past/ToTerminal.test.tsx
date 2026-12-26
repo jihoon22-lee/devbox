@@ -131,6 +131,19 @@ test("an edit and a recovery question arriving during a move stay in the window"
   expect(await screen.findByText(/다른 창에서 고친 글/)).toBeVisible();
   expect(screen.getByText(/돌려받을 글/)).toBeVisible();
 });
+test("a refused picture beside a queued row needs recovery before moving", async () => {
+  const wire = await mountTab({
+    queue: {
+      items: [row("x"), row("r", { state: "refused", content: { type: "text", text: "인용", images: ["picture"] } })],
+      direct: null,
+      paused: null,
+    },
+  });
+  const choice = await item(wire);
+  expect(choice).toHaveAttribute("aria-disabled", "true");
+  expect(choice).toHaveTextContent("초안으로 되돌리기");
+});
+
 test("a_move_to_the_terminal_is_off_while_it_answers", async () => {
   const wire = await mountTab({ turn });
   const choice = await item(wire);

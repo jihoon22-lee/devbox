@@ -387,6 +387,7 @@ describe("a held start goes on only in the way it was pressed for", () => {
     ["a conversation with a permission", { mode: "chat", ...kept }, ONLY_TERMINAL, alone],
     ["a conversation without values", { mode: "chat" }, ONLY_TERMINAL, alone],
     ["values, and the tool has no conversation", kept, ONLY_TERMINAL, alone],
+    ["no values and an unseen rights warning", {}, LIMITED, own],
     ["values, and the command's rights would be lost", kept, LIMITED, own],
   ])("it is dropped where a terminal comes of %s", async (_, last, support, said) => {
     rememberChoice(undefined, "claude", last);
@@ -422,15 +423,16 @@ describe("the answer first says that a conversation leaves out rights of the com
     expect(await send(wire)).toMatchObject({ mode: "chat" });
   });
 
-  test("a conversation that was chosen in this form goes out", async () => {
+  test("a chosen conversation still waits for review of newly reported rights", async () => {
     const stored = { ...draft(), profile: "claude", prompt: "p" };
     useStartDraft.getState().save({ ...stored, ...choose(stored, "claude", { mode: "chat", permission: "ask" }) });
     const { wire } = await openStart(null);
     await userEvent.click(startButton());
     expect(wire.starts()).toEqual([]);
     await act(async () => wire.reply("agents.capabilities", LIMITED));
-    await waitFor(() => expect(wire.starts()).toHaveLength(1));
-    expect(wire.starts()[0]).toMatchObject({ mode: "chat", settings: { permission: "ask" } });
+    await screen.findByText(rights);
+    expect(wire.starts()).toEqual([]);
+    expect(await send(wire)).toMatchObject({ mode: "chat", settings: { permission: "ask" } });
   });
 
   test("a start pressed while the same words were already there goes out", async () => {

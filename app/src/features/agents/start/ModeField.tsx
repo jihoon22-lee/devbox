@@ -41,7 +41,9 @@ export function useStartMode(selected: ToolProfile | undefined, draft: StartDraf
   const last = useMemo(() => (draft.past ? {} : lastChoice(place, tool)), [place, tool, draft.past]);
   const kept = sent ? { ...draft.sentSettings, mode: sent } : choiceOf(draft, tool, support, last);
   const wanted = draft.handover && !sent ? chosenMode(draft, tool) : kept.mode;
-  const first = draft.handover && support?.state === "ready" ? "chat" : firstMode(support, failed);
+  // Keep the terminal fallback visible while rechecking a failed lookup. A different answer needs a new press.
+  const retrying = !support && query.isFetching && query.errorUpdatedAt > 0;
+  const first = draft.handover && support?.state === "ready" ? "chat" : firstMode(support, failed || retrying);
   const mode = draft.past ? "chat" : !sent && support?.state === "terminal" ? "cli" : (wanted ?? first);
   const choice: StartChoice = { ...kept, ...(mode && { mode }) };
   const settings = settingsOf(choice);
@@ -79,8 +81,8 @@ export function useStartMode(selected: ToolProfile | undefined, draft: StartDraf
     asking: !mode || (!sent && !chosen && query.isFetching) || (pi && (query.isFetching || seen !== answer)),
     checking: query.isFetching,
     failed,
-    /** The answer names rights that a conversation leaves out, and nobody chose one in this form. */
-    warns: !sent && support?.state === "ready" && limitsRights(support) && chosenMode(draft, tool) !== "chat",
+    /** A new warning always requires a fresh press, whichever mode was chosen. */
+    warns: !sent && support?.state === "ready" && limitsRights(support),
     /** Asks the tool again; the answer takes the place of the remembered one. */
     recheck: async () => {
       const queryKey = ["agents.capabilities", params];
@@ -136,9 +138,9 @@ export function useHeldStart(
   useEffect(() => {
     if (!held) return;
     const same = held.draft === draft && held.profile === profile && asShown(held, mode, values);
-    if (same && ready && asking) return;
+    const unread = warns && !held.warned;
+    if (same && ready && asking && !unread) return;
     setHeld(undefined);
-    const unread = mode === "chat" && warns && !held.warned;
     if (same && ready && !failed && !unread) start();
   });
   return { held: !!held, hold: () => setHeld({ draft, profile, mode, values, warned: warns }) };
@@ -177,6 +179,9 @@ export function Answer({
     return (
       <>
         <p>{mode === "chat" ? "Devbox에서 지시하고 답을 봅니다." : "도구의 터미널 화면에서 직접 씁니다."}</p>
+        {mode === "cli" && limitsRights(support) && (
+          <p>터미널은 명령에 적힌 권한을 씁니다. 실제 권한은 확인할 수 없습니다.</p>
+        )}
         <Dropped support={support} profile={profile} />
       </>
     );

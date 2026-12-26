@@ -286,7 +286,7 @@ function NewTaskForm(props: Props & { opening: Opening; replacing: boolean }) {
               id={`${uid}-prompt`}
               className={s.control}
               aria-describedby={`${uid}-prompt-help`}
-              readOnly={guarded && sending}
+              readOnly={sending}
               value={prompt}
               onChange={(event) => update({ prompt: event.target.value })}
               maxRows={10}

@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { create } from "zustand";
 import type { ChatConversation } from "../../../rpc/gen/rpc";
-import { partsOf } from "../chat/parts/parts";
+import { partsOf, useParts } from "../chat/parts/parts";
 import { subscribeParts } from "../chat/parts/status";
 import { uploadsOf } from "../chat/parts/upload";
 import { isEdited, useQueueEdits } from "../chat/queueEditing";
@@ -19,6 +19,7 @@ function changed(task: string) {
 /** Picks not yet inserted have no masked text to carry across. */
 export function attachmentProblem(task: string) {
   const picks = uploadsOf(task);
+  if (useParts.getState().conflicts[task]) return "첨부 내용이 바뀌었습니다. 어느 창의 변경을 쓸지 먼저 선택하세요.";
   if (useSending.getState().keys[task] || activeAttempts().some((row) => row.task === task))
     return "지시를 보낸 뒤에 옮길 수 있습니다.";
   if (usePendingQuotes.getState()[task] || picks.some((p) => p.quoting)) return "비밀을 확인한 뒤에 옮길 수 있습니다.";
@@ -34,6 +35,8 @@ export function useAttachmentProblem(task: string, open: boolean) {
 
 /** Always reread at the press. A popout's storage event may be behind it. */
 export function writingProblem(chat: ChatConversation) {
+  if (chat.queue.items.some((i) => i.state === "refused"))
+    return "거절된 지시를 [초안으로 되돌리기]로 옮긴 뒤에 계속하세요.";
   if (chat.queue.items.some((i) => i.state === "unknown")) return "지시가 전달됐는지 확인한 뒤에 옮길 수 있습니다.";
   if (returns(chat.id).some((entry) => !chat.queue.items.some((i) => i.id === entry.instruction)))
     return "예약 목록에서 지시를 초안으로 옮길지 정한 뒤에 옮길 수 있습니다.";

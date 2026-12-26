@@ -59,7 +59,7 @@ export function MoreFields({
         <input
           id={`${uid}-title`}
           placeholder={draft.past ? "비우면 앞의 대화 제목" : "비우면 지시문의 첫 줄"}
-          readOnly={!!(draft.past || draft.handover) && sending}
+          readOnly={sending}
           value={draft.title}
           onChange={(event) => onChange({ title: event.target.value })}
           aria-invalid={titleProblem ? true : undefined}
@@ -77,14 +77,14 @@ export function MoreFields({
           <div className={s.field}>
             <label htmlFor={`${uid}-base`}>기준 브랜치</label>
             <input
-              readOnly={!!draft.handover && sending}
+              readOnly={sending}
               id={`${uid}-base`}
               placeholder="비우면 현재 브랜치"
               value={draft.baseBranch}
               onChange={(event) => onChange({ baseBranch: event.target.value })}
             />
           </div>
-          <BranchNameField branch={branch} readOnly={!!draft.handover && sending} />
+          <BranchNameField branch={branch} readOnly={sending} />
         </>
       )}
     </details>

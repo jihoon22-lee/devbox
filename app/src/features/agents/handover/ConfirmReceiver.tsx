@@ -8,6 +8,7 @@ import s from "../Agents.module.css";
 import { numbered, shown } from "../chat/unseen";
 import { INPUT_BYTES } from "../limits";
 import { QUOTE_REFUSED } from "../quotes/addQuote";
+import { claudeFiles } from "../quotes/quote";
 import { settingsLine } from "../start/chatMode";
 import type { useStartMode } from "../start/ModeField";
 import type { StartDraft } from "../start/startDraft";
@@ -32,7 +33,7 @@ export function terminalTakesPrompt(profile: ToolProfile, kind: StartDraft["kind
 }
 
 // Read only a literal first word. Never interpret shell expressions or display argument values.
-function program(profile: ToolProfile, mode: AgentMode) {
+export function program(profile: ToolProfile, mode: AgentMode) {
   if (mode === "chat" && profile.acp?.[0]) return shown(profile.acp[0]);
   const unknown = "실행 프로그램 확인 안 됨";
   if (/[\n\r$`|;&<>\\]/.test(profile.command)) return unknown;
@@ -180,6 +181,7 @@ export function useReceiver(
     failed,
     tooLong,
     summary,
+    files: draft.handover && profile?.hooks === "claude" ? claudeFiles(draft.prompt) : undefined,
     choose: (value: boolean) => setYes(value && key ? { key } : undefined),
   };
 }
@@ -198,6 +200,7 @@ export function ConfirmReceiver({
   return (
     <div className={s.field}>
       <p className={s.said}>{summary}</p>
+      {receiver.files && <p role="status">{receiver.files}</p>}
       <label className={s.check}>
         <input
           type="checkbox"

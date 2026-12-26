@@ -45,6 +45,28 @@ async function dialog(
   return { wire, created, changed, view };
 }
 
+test("locks the whole draft through trust preview and the start reply, then unlocks a refusal", async () => {
+  const { wire } = await dialog(projects, "claude", true);
+  const prompt = screen.getByLabelText("지시문");
+  await userEvent.type(prompt, "처음");
+  fireEvent.keyDown(prompt, { key: "Enter", ctrlKey: true });
+  const locked = () => {
+    for (const name of ["지시문", "제목", "기준 브랜치", "브랜치 이름"])
+      expect(screen.getByLabelText(name)).toHaveAttribute("readonly");
+    expect(screen.getByRole("radio", { name: "대화" })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "도구" })).toBeDisabled();
+  };
+  await waitFor(() => expect(wire.requests("projects.trust_preview")).toHaveLength(1));
+  locked();
+  await act(async () => wire.reply("projects.trust_preview", trustPreview("a", { requiresApproval: false })));
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+  locked();
+  await userEvent.type(prompt, "추가");
+  await act(async () => wire.fail("agents.start"));
+  await waitFor(() => expect(prompt).not.toHaveAttribute("readonly"));
+  expect(prompt).toHaveValue("처음");
+});
+
 test("snapshots chosen profile, project, template, branch and worktree; guards IME and rapid duplicate submits", async () => {
   const { wire, created, changed } = await dialog();
   await userEvent.type(screen.getByLabelText("제목"), "Fix login");

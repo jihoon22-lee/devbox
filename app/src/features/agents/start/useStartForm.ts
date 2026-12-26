@@ -69,8 +69,11 @@ export function useStartForm(opening: Opening, replacing: boolean) {
     if (ask) setConflict(saved);
     return false;
   };
+  const revision = useRef(0);
+  const openedAt = revision.current;
   const clearSent = (sent: StartDraft) => {
-    if (sent.requestId === latest.current.requestId && ownsDraft(false)) useStartDraft.getState().clear();
+    if (openedAt === revision.current && sent.requestId === latest.current.requestId && ownsDraft(false))
+      useStartDraft.getState().clear();
   };
   const cancelHandover = () => {
     const saved = useStartDraft.getState().draft;
@@ -102,6 +105,7 @@ export function useStartForm(opening: Opening, replacing: boolean) {
   };
   /** A change of the form: what was sent is no longer what it holds, and a used number is left. */
   const update = (patch: Partial<StartDraft>) => {
+    revision.current++;
     if (patch.kind !== undefined || patch.path !== undefined) {
       lookup.current++;
       setAsking(0);
