@@ -63,3 +63,11 @@ pub(super) async fn search(s: Arc<Services>, ctx: Ctx, p: SearchLogs) -> R<Searc
     let (sources, roots) = resolve(&s, &p.sources).await?;
     s.observe.search(ctx, p, sources, roots).await
 }
+
+/// A quote groups a whole run, as do sources understood by older clients.
+/// Keep the attempt on the actual output line for current file navigation.
+pub(crate) fn whole_run(source: &mut LogSource) {
+    if let LogSource::Run { attempt_id, .. } = source {
+        *attempt_id = None;
+    }
+}

@@ -26,7 +26,13 @@ struct Shown {
     text: String,
 }
 
-pub(super) async fn quote(secrets: &SecretsService, p: QuoteLogs) -> R<LogQuote> {
+pub(super) async fn quote(secrets: &SecretsService, mut p: QuoteLogs) -> R<LogQuote> {
+    for title in &mut p.titles {
+        crate::logs::whole_run(&mut title.source);
+    }
+    for line in &mut p.lines {
+        crate::logs::whole_run(&mut line.source);
+    }
     check(&p)?;
     // Read once and after the lines: a value stored before them is among these.
     let known = secrets.known().await.map_err(failed)?;
