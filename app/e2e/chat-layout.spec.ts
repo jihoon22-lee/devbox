@@ -168,6 +168,17 @@ test("a conversation keeps its parts in the smallest window and in half a pane",
   await page.keyboard.press("Tab");
   const allow = card.getByRole("button", { name: "이번만 허용" });
   await expect(allow).toBeFocused();
+  // After the split closes, [맨 아래로] can still take enough room to make even this prompt scroll.
+  const held = card.getByText("끝까지 내려 본 뒤 허용할 수 있습니다.");
+  await expect(held.or(card.getByRole("button", { name: "이번만 허용", disabled: false }))).toBeVisible();
+  if (await held.isVisible()) {
+    await page.keyboard.press("Shift+Tab");
+    await expect(card.getByRole("group", { name: "요청 내용" })).toBeFocused();
+    await page.keyboard.press("End");
+    await expect(held).toBeHidden();
+    await page.keyboard.press("Tab");
+    await expect(allow).toBeFocused();
+  }
   await pressAllow(allow, () => page.keyboard.press("Enter"));
   await expect.poll(() => existsSync(join(folder, "a.txt"))).toBe(true);
 });
