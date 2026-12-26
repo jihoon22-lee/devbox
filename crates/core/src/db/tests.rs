@@ -1,15 +1,15 @@
 use super::*;
-const V1: Migration = Migration {
+pub(super) const V1: Migration = Migration {
     domain: "t",
     version: 1,
     sql: "CREATE TABLE t_items (name TEXT);",
 };
-const V2: Migration = Migration {
+pub(super) const V2: Migration = Migration {
     domain: "t",
     version: 2,
     sql: "ALTER TABLE t_items ADD COLUMN extra TEXT;",
 };
-fn open(
+pub(super) fn open(
     d: &tempfile::TempDir,
     version: &str,
     migrations: &[Migration],
@@ -513,11 +513,8 @@ fn compares_schema_with_each_domains_latest_supported_version() {
     assert!(conn.prepare("SELECT name FROM other_items").is_ok());
 }
 
-#[test]
-fn rejects_newer_schema_in_wal_without_another_live_connection() {
-    let d = tempfile::tempdir().expect("create fixture directory");
-    let path = d.path().join("devbox.db");
-    let conn = Connection::open(&path).expect("open fixture database");
+pub(super) fn committed_wal(path: &Path) {
+    let conn = Connection::open(path).expect("open fixture database");
     conn.execute_batch(
         "PRAGMA journal_mode=WAL;
          CREATE TABLE schema_versions(domain TEXT PRIMARY KEY, version INTEGER NOT NULL);
@@ -528,12 +525,14 @@ fn rejects_newer_schema_in_wal_without_another_live_connection() {
     .expect("commit newer version to fixture WAL");
     // Leave committed WAL behind as after a stopped writer, with no other
     // connection keeping SQLite's last-close checkpoint from running.
-    conn.set_db_config(
-        rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
-        true,
-    )
-    .expect("preserve fixture WAL on close");
-    drop(conn);
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+        .expect("preserve fixture WAL on close");
+}
+#[test]
+fn rejects_newer_schema_in_wal_without_another_live_connection() {
+    let d = tempfile::tempdir().expect("create fixture directory");
+    let path = d.path().join("devbox.db");
+    committed_wal(&path);
     let wal = d.path().join("devbox.db-wal");
     let before_db = std::fs::read(&path).expect("read original database");
     let before_wal = std::fs::read(&wal).expect("read committed WAL");

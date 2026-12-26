@@ -118,7 +118,7 @@ fn backup(
     version: &str,
     migrations: &[Migration],
 ) -> Result<i64, CoreError> {
-    let temporary = publication::staging_path(dir)?;
+    let temporary = publication::staging_path(dir);
     backup_at(conn, dir, version, migrations, &temporary)
 }
 fn backup_at(
@@ -131,7 +131,10 @@ fn backup_at(
     if std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink()) {
         return Err(invalid("backups directory must not be a symlink"));
     }
-    crate::permissions::directory(dir, "backups").map_err(crate::io_err("create backups dir"))?;
+    if !dir.exists() {
+        crate::permissions::directory(dir, "backups")
+            .map_err(crate::io_err("create backups dir"))?;
+    }
     let name = format!("devbox-pre-{version}.db");
     let target = dir.join(&name);
     // The ownership receipt prevents deleting unrelated prefix matches and identifies
@@ -167,19 +170,19 @@ fn backup_at(
             cleanup.finish(dir, old)?;
         }
     }
+    // The ticket belongs to the unfinished upgrade, even across releases.
+    let source = Source::read(conn)?;
+    if let Some(old) = &previous
+        && let Some(prior) = &old.source
+        && source.resumes(conn, prior)?
+        && dir.join(&old.name).is_file()
+    {
+        return Ok(prior.ticket);
+    }
     if previous.as_ref().is_none_or(|r| r.name != name) {
         publication::discard_publication(dir, &name)?;
     }
     let owned_target = previous.as_ref().is_some_and(|r| r.name == name) && target.is_file();
-    let source = Source::read(conn)?;
-    let prior_source = previous.as_ref().and_then(|r| r.source.as_ref());
-    if owned_target
-        && previous.as_ref().is_some_and(|r| r.batch == batch)
-        && let Some(prior) = prior_source
-        && source.resumes(conn, prior)?
-    {
-        return Ok(prior.ticket);
-    }
     if !owned_target && std::fs::symlink_metadata(&target).is_ok() {
         return Err(invalid(
             "backup destination already exists without ownership receipt",
@@ -189,9 +192,7 @@ fn backup_at(
         name: name.clone(),
         batch,
         source: Some(source),
-        cleanup: (!owned_target)
-            .then(|| Cleanup::new(dir, temporary, previous.as_ref(), source))
-            .transpose()?,
+        cleanup: (!owned_target).then(|| Cleanup::new(dir, temporary, previous.as_ref(), source)),
     };
     let reserved =
         crate::permissions::reserve(temporary).map_err(crate::io_err("reserve backup"))?;
@@ -333,6 +334,15 @@ impl Db {
             versions.insert(m.domain, m.version);
         }
         let existed = path.exists();
+        if !path.metadata().is_ok_and(|m| m.len() > 0) {
+            let mut wal = path.as_os_str().to_owned();
+            wal.push("-wal");
+            if std::fs::metadata(wal).is_ok_and(|m| m.len() > 0) {
+                return Err(invalid(
+                    "database missing or empty with a nonempty WAL; restore the database, WAL and SHM together",
+                ));
+            }
+        }
         crate::permissions::prepare_database(path).map_err(crate::io_err("prepare database"))?;
         let mut conn = Connection::open(path)?;
         // A rejected connection may be the last WAL reader after a crash. Its

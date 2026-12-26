@@ -12,31 +12,28 @@ fn stage_name(name: &str, suffix: &str) -> bool {
         })
 }
 
-pub(super) fn staging_path(dir: &Path) -> Result<PathBuf, CoreError> {
-    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    // A process id can recur. A name alone never authorizes cleanup.
+pub(super) fn staging_path(dir: &Path) -> PathBuf {
+    // Only the leased daemon publishes. Skip stages left by earlier attempts.
+    let pid = std::process::id();
+    let mut n = 0;
     loop {
-        let path = dir.join(format!(
-            ".devbox-backup-{}-{}.tmp",
-            std::process::id(),
-            SEQUENCE.fetch_add(1, Ordering::Relaxed)
-        ));
-        let absent = |p: &Path| match p.symlink_metadata() {
-            Ok(_) => Ok(false),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
-            Err(e) => Err(crate::io_err("check backup stage")(e)),
-        };
-        if absent(&path)? && absent(&path.with_extension("receipt"))? {
-            return Ok(path);
+        let path = dir.join(format!(".devbox-backup-{pid}-{n}.tmp"));
+        n += 1;
+        if path.symlink_metadata().is_err()
+            && path.with_extension("receipt").symlink_metadata().is_err()
+        {
+            return path;
         }
     }
 }
 
-fn identity(path: &Path) -> Option<(u64, u64)> {
+type Identity = (u64, u64, i64, i64);
+
+fn identity(path: &Path) -> Option<Identity> {
     path.symlink_metadata()
         .ok()
         .filter(|m| m.is_file())
-        .map(|m| (m.dev(), m.ino()))
+        .map(|m| (m.dev(), m.ino(), m.ctime(), m.ctime_nsec()))
 }
 
 /// A stop right after the link leaves `name` without its receipt. The staged receipt
@@ -49,12 +46,14 @@ pub(super) fn discard_publication(dir: &Path, name: &str) -> Result<(), CoreErro
     };
     for entry in std::fs::read_dir(dir).map_err(crate::io_err("read backups dir"))? {
         let staged = entry.map_err(crate::io_err("read backups dir"))?.path();
-        let ours = staged
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| stage_name(n, ".receipt"));
+        let Some(file) = staged.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
         let temporary = staged.with_extension("tmp");
-        if !ours || identity(&temporary) != Some(target) || identity(&staged).is_none() {
+        if !stage_name(file, ".receipt")
+            || identity(&temporary) != Some(target)
+            || identity(&staged).is_none()
+        {
             continue;
         }
         let names_target = std::fs::read(&staged)
@@ -79,74 +78,35 @@ pub(super) fn discard_publication(dir: &Path, name: &str) -> Result<(), CoreErro
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Cleanup {
     stage: String,
-    previous: Option<Previous>,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-struct Previous {
-    name: String,
-    file: (u64, u64),
-    changed: (i64, i64),
-}
-
-impl Previous {
-    fn read(dir: &Path, name: &str) -> Result<Option<Self>, CoreError> {
-        let meta = match dir.join(name).symlink_metadata() {
-            Ok(meta) if meta.is_file() => meta,
-            Ok(_) => return Ok(None),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(crate::io_err("check previous backup")(e)),
-        };
-        Ok(Some(Self {
-            name: name.to_owned(),
-            file: (meta.dev(), meta.ino()),
-            changed: (meta.ctime(), meta.ctime_nsec()),
-        }))
-    }
+    previous: Option<(String, Identity)>,
 }
 
 impl Cleanup {
-    pub(super) fn new(
-        dir: &Path,
-        temp: &Path,
-        previous: Option<&Receipt>,
-        source: Source,
-    ) -> Result<Self, CoreError> {
+    pub(super) fn new(dir: &Path, temp: &Path, previous: Option<&Receipt>, source: Source) -> Self {
         let stage = temp
             .file_name()
-            .and_then(|s| s.to_str())
-            .ok_or_else(|| invalid("invalid backup stage"))?;
-        let previous = match previous {
-            Some(old) if old.source.is_some_and(|s| s.id == source.id) => {
-                Previous::read(dir, &old.name)?
-            }
-            _ => None,
-        };
-        Ok(Self {
-            stage: stage.to_owned(),
-            previous,
-        })
+            .expect("generated stage name")
+            .to_string_lossy()
+            .into_owned();
+        let previous = previous
+            .filter(|old| old.source.is_some_and(|s| s.id == source.id))
+            .and_then(|old| Some((old.name.clone(), identity(&dir.join(&old.name))?)));
+        Self { stage, previous }
     }
 
     pub(super) fn finish(&self, dir: &Path, name: &str) -> Result<(), CoreError> {
         let temporary = dir.join(&self.stage);
-        if !stage_name(&self.stage, ".tmp") {
-            return Ok(());
-        }
-        let Some(staged) = identity(&temporary) else {
-            return Ok(());
-        };
-        if identity(&dir.join(name)) != Some(staged) {
-            return Ok(());
-        }
-        if let Some(old) = &self.previous
-            && old.name != name
-            && valid_backup(&old.name)
-            && let Some(current) = Previous::read(dir, &old.name)?
-            && current.file == old.file
-            && current.changed == old.changed
+        if !stage_name(&self.stage, ".tmp")
+            || identity(&temporary).is_none_or(|id| identity(&dir.join(name)) != Some(id))
         {
-            fs::remove_file(dir.join(&old.name))
+            return Ok(());
+        }
+        if let Some((old, expected)) = &self.previous
+            && old != name
+            && valid_backup(old)
+            && identity(&dir.join(old)) == Some(*expected)
+        {
+            fs::remove_file(dir.join(old))
                 .map_err(crate::io_err("remove previous owned backup"))?;
             #[cfg(test)]
             backup_stop_tests::at(Stop::Retain);

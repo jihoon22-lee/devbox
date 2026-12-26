@@ -24,17 +24,14 @@ impl IndexDb {
         path: &Path,
         mut initialize: impl FnMut(&Self) -> Result<T, E>,
     ) -> Result<(Self, T), E> {
-        let index = Self::open(path)?;
-        match initialize(&index) {
-            Ok(domains) => Ok((index, domains)),
-            Err(_) if recovery::marked(path) => {
-                drop(index);
-                let fresh = Self::open(path)?;
-                let domains = initialize(&fresh)?;
-                Ok((fresh, domains))
-            }
-            Err(error) => Err(error),
+        let mut index = Self::open(path)?;
+        let mut setup = initialize(&index);
+        if setup.is_err() && recovery::marked(path) {
+            drop(index);
+            index = Self::open(path)?;
+            setup = initialize(&index);
         }
+        Ok((index, setup?))
     }
 
     /// Rebuild this domain when its version changes, returning whether to reindex.
@@ -117,11 +114,9 @@ impl IndexDb {
             }
             let _ = reply.send(result);
         }))?;
-        let result = wait.recv().map_err(|_| CoreError::DbClosed)?;
-        if let Err(error) = &result {
-            recovery::mark(self.connections.path(), error);
-        }
-        result
+        wait.recv()
+            .map_err(|_| CoreError::DbClosed)?
+            .inspect_err(|e| recovery::mark(self.connections.path(), e))
     }
 
     /// Run an atomic index update on the dedicated writer.
@@ -138,7 +133,13 @@ impl IndexDb {
                 tx.commit()?;
                 Ok(value)
             })();
-            let _ = reply.send(result.map_err(CoreError::Db));
+            let result = result.map_err(CoreError::Db);
+            if let Err(error) = &result
+                && let Some(path) = conn.path()
+            {
+                recovery::mark(Path::new(path), error);
+            }
+            let _ = reply.send(result);
         }))?;
         wait.await.map_err(|_| CoreError::DbClosed)?
     }
@@ -149,11 +150,10 @@ impl IndexDb {
         T: Send + 'static,
         F: FnOnce(&Transaction<'_>) -> rusqlite::Result<T> + Send + 'static,
     {
-        let result = self.connections.read(f).await;
-        if let Err(error) = &result {
-            recovery::mark(self.connections.path(), error);
-        }
-        result
+        self.connections
+            .read(f)
+            .await
+            .inspect_err(|e| recovery::mark(self.connections.path(), e))
     }
 }
 
@@ -161,8 +161,8 @@ impl IndexDb {
 thread_local!(static LIMIT_NEW_INDEX: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
 
 #[test]
-fn a_full_disk_during_rebuild_leaves_the_damaged_set_in_place() {
-    let root = tempfile::tempdir().expect("fixture");
+fn a_full_disk_during_rebuild_leaves_the_damaged_set_in_place() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
     let path = root.path().join("index.db");
     let files = [
         "index.db",
@@ -171,7 +171,7 @@ fn a_full_disk_during_rebuild_leaves_the_damaged_set_in_place() {
         "index.db.broken",
     ];
     for name in files {
-        std::fs::write(root.path().join(name), name).expect("fixture");
+        std::fs::write(root.path().join(name), name)?;
     }
     LIMIT_NEW_INDEX.set(true);
     let opened = IndexDb::open(&path);
@@ -180,9 +180,8 @@ fn a_full_disk_during_rebuild_leaves_the_damaged_set_in_place() {
         matches!(opened, Err(CoreError::Db(e)) if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull))
     );
     for name in files {
-        assert_eq!(
-            std::fs::read_to_string(root.path().join(name)).expect("unchanged"),
-            name
-        );
+        assert_eq!(std::fs::read_to_string(root.path().join(name))?, name);
     }
+    assert!(!root.path().join("index.db.new").exists());
+    Ok(())
 }

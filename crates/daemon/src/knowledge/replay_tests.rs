@@ -477,6 +477,16 @@ async fn damaged_index_still_starts_the_daemon_and_refills_note_search() -> anyh
                 let offset = bytes.len() / page / 2 * page;
                 bytes[offset..offset + page].fill(0);
                 fs::write(path, bytes)?;
+                let live = IndexDb::open(path)?;
+                let scan = live
+                    .read(|tx| {
+                        tx.query_row("SELECT sum(length(v)) FROM sample_data", [], |r| {
+                            r.get::<_, i64>(0)
+                        })
+                    })
+                    .await;
+                assert!(scan.is_err());
+                assert!(paths.data_dir.join("index.db.rebuild").exists());
             } else {
                 fs::write(&wal, "unreadable")?;
                 fs::set_permissions(wal, fs::Permissions::from_mode(0o000))?;

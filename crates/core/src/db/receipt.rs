@@ -34,7 +34,7 @@ impl Source {
                 |r| r.get(0),
             )
             .optional()?;
-        Ok(self.id == prior.id && self.rev == prior.rev && pending == Some(prior.ticket))
+        Ok(self.id == prior.id && pending == Some(prior.ticket))
     }
 
     /// Keep the old inode under its own name before replacing the conventional name.
@@ -59,14 +59,7 @@ pub(super) fn mark(tx: &Transaction<'_>, ticket: i64, done: bool) -> rusqlite::R
 }
 
 // An old receipt is the only authority for which backup to tighten.
-pub(crate) fn owned_backup(receipt: &Path) -> Option<String> {
-    use std::os::unix::fs::OpenOptionsExt;
-    const O_NOATIME: i32 = 0o1000000;
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(O_NOATIME)
-        .open(receipt)
-        .ok()?;
+pub(crate) fn owned_backup(file: std::fs::File) -> Option<String> {
     let prior = serde_json::from_reader::<_, Receipt>(std::io::BufReader::new(file)).ok()?;
     valid_backup(&prior.name).then_some(prior.name)
 }

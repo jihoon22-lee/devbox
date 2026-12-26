@@ -21,7 +21,7 @@ fn apply(text: &str, pairs: &[(&str, &str)]) -> (String, BTreeSet<String>) {
     let mut missing = BTreeSet::new();
     (Vars::new(&env).apply(text, &mut missing), missing)
 }
-fn snapshot() -> RequestSnapshot {
+pub(crate) fn snapshot() -> RequestSnapshot {
     RequestSnapshot {
         method: "POST".into(),
         url: "https://example.test".into(),

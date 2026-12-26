@@ -2,7 +2,8 @@
 use crate::{HistoryEntry, HistoryOutcome, HistorySummary, RequestOrigin};
 use rusqlite::{OptionalExtension, Transaction, params};
 
-pub(crate) const SQL: &str = "CREATE TABLE api_history(id TEXT PRIMARY KEY, sent_ms INTEGER NOT NULL, day TEXT NOT NULL, method TEXT NOT NULL, url TEXT NOT NULL, status INTEGER, elapsed_ms INTEGER NOT NULL, size INTEGER NOT NULL, outcome TEXT NOT NULL, run_id TEXT, origin TEXT); CREATE INDEX api_history_sent ON api_history(sent_ms, id);";
+pub(crate) const SQL: &str = "CREATE TABLE api_history(id TEXT PRIMARY KEY, sent_ms INTEGER NOT NULL, day TEXT NOT NULL, method TEXT NOT NULL, url TEXT NOT NULL, status INTEGER, elapsed_ms INTEGER NOT NULL, size INTEGER NOT NULL, outcome TEXT NOT NULL, run_id TEXT, origin TEXT); CREATE INDEX api_history_sent ON api_history(sent_ms, id);
+CREATE TABLE api_replay(pending); INSERT INTO api_replay VALUES(1);";
 
 /// 목록 행의 URL은 2KiB까지만 둔다(전체는 기록 파일).
 const SUMMARY_URL: usize = 2048;

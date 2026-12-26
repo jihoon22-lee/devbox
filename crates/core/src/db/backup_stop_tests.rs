@@ -106,24 +106,11 @@ fn a_replacement_for_the_old_backup_is_never_retired() {
 
 #[test]
 fn reused_staging_names_are_skipped_and_left_intact() {
-    // A fresh process starts the backup sequence at zero.
-    if std::env::var_os("DEVBOX_TEST_STAGING_CHILD").is_none() {
-        let status = std::process::Command::new(std::env::current_exe().expect("test binary"))
-            .args([
-                "--exact",
-                "db::backup_stop_tests::reused_staging_names_are_skipped_and_left_intact",
-            ])
-            .env("DEVBOX_TEST_STAGING_CHILD", "1")
-            .status()
-            .expect("child");
-        assert!(status.success());
-        return;
-    }
     let root = tempfile::tempdir().expect("fixture");
     drop(open(root.path(), "1", 1).expect("first"));
     drop(open(root.path(), "2", 2).expect("second"));
     let dir = root.path().join("backups");
-    let names = ["1.tmp", "2.receipt"]
+    let names = ["0.tmp", "1.receipt"]
         .map(|suffix| dir.join(format!(".devbox-backup-{}-{suffix}", std::process::id())));
     for file in &names {
         fs::write(file, b"not ours").expect("foreign");

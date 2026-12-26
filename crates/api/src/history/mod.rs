@@ -14,7 +14,7 @@ use devbox_core::IndexDb;
 use devbox_protocol::Internal;
 use std::path::PathBuf;
 
-pub const API_INDEX_VERSION: u32 = 1;
+pub const API_INDEX_VERSION: u32 = 2;
 pub(crate) const RETENTION_DAYS: i64 = 30;
 const MAX_PAGE_BYTES: usize = 768 * 1024;
 
@@ -38,13 +38,16 @@ fn cursor(text: &str) -> Result<(i64, String), ApiError> {
 }
 
 impl History {
-    /// 색인 도메인 버전이 바뀌었으면 `true`(파일로 다시 만들어야 함).
+    /// Refill after a schema change or an interrupted scan.
     pub(crate) fn open(
         root: PathBuf,
         index: IndexDb,
         clock: Clock,
     ) -> Result<(Self, bool), devbox_core::CoreError> {
-        let rebuild = index.ensure_domain("api", API_INDEX_VERSION, index::SQL)?;
+        let rebuild =
+            index.ensure_domain_with_replay("api", API_INDEX_VERSION, index::SQL, |tx| {
+                tx.query_row("SELECT EXISTS(SELECT 1 FROM api_replay)", [], |r| r.get(0))
+            })?;
         Ok((Self { root, index, clock }, rebuild))
     }
 
@@ -146,7 +149,7 @@ impl History {
         let root = self.root.clone();
         let entries = tokio::task::spawn_blocking(move || files::scan(&root))
             .await
-            .unwrap_or_default();
+            .map_err(|_| devbox_core::CoreError::DbClosed)?;
         for chunk in entries.chunks(256) {
             let chunk = chunk.to_vec();
             self.index
@@ -158,6 +161,64 @@ impl History {
                 })
                 .await?;
         }
-        Ok(())
+        self.index
+            .write(|tx| tx.execute_batch("DELETE FROM api_replay"))
+            .await
     }
+}
+
+#[tokio::test]
+async fn interrupted_history_replay_restarts_after_a_committed_chunk()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("index.db");
+    let open = || {
+        History::open(
+            root.path().into(),
+            IndexDb::open(&path)?,
+            std::sync::Arc::new(|| 0),
+        )
+    };
+    let (history, _) = open()?;
+    std::fs::create_dir(root.path().join(day(0)))?;
+    for i in 0..257 {
+        let entry = HistoryEntry {
+            id: format!("{i:032x}"),
+            sent_at_ms: 0,
+            method: "GET".into(),
+            url: String::new(),
+            snapshot: crate::template_tests::snapshot(),
+            tls_verify: true,
+            run_id: None,
+            origin: None,
+            outcome: crate::HistoryOutcome::Ok,
+            error: None,
+            response: None,
+            body_base64: String::new(),
+            body_truncated: false,
+        };
+        std::fs::write(
+            files::entry_path(root.path(), &day(0), &entry.id),
+            serde_json::to_vec(&entry)?,
+        )?;
+    }
+    let count = |tx: &rusqlite::Transaction<'_>| {
+        tx.query_row("SELECT count(*) FROM api_history", [], |r| {
+            r.get::<_, usize>(0)
+        })
+    };
+    history.index.write(|tx| tx.execute_batch("CREATE TRIGGER stop BEFORE INSERT ON api_history WHEN (SELECT count(*) FROM api_history)=256 BEGIN SELECT RAISE(ABORT, 'stop'); END;")).await?;
+    assert!(history.rebuild().await.is_err());
+    assert_eq!(history.index.read(count).await?, 256);
+    history
+        .index
+        .write(|tx| tx.execute_batch("DROP TRIGGER stop"))
+        .await?;
+    drop(history);
+    let (retry, pending) = open()?;
+    assert!(pending);
+    retry.rebuild().await?;
+    assert_eq!(retry.index.read(count).await?, 257);
+    assert!(!open()?.1);
+    Ok(())
 }
