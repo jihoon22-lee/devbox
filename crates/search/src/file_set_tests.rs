@@ -20,7 +20,7 @@ struct Query {
     kind: String,
     text: String,
     expected: String,
-    v105: bool,
+    v105: Option<usize>,
     border: bool,
 }
 
@@ -53,13 +53,21 @@ fn parse(line: &str, n: usize, extra: bool) -> Result<Query, (usize, &'static st
     }
     let text = next("query")?;
     let expected = next("expected")?;
-    let mut flag = |key, values: &[&str]| match next(key)? {
-        "-" => Ok(false),
-        v if values.contains(&v) => Ok(true),
-        _ => Err((n, key)),
+    let (v105, border) = if extra {
+        let place = match next("v105")? {
+            "-" => None,
+            v @ ("1" | "2" | "3" | "4" | "5") => v.parse().ok(),
+            _ => return Err((n, "v105")),
+        };
+        let marked = match next("border")? {
+            "1" => true,
+            "-" => false,
+            _ => return Err((n, "border")),
+        };
+        (place, marked)
+    } else {
+        (None, false)
     };
-    let v105 = extra && flag("v105", &["1", "2", "3", "4", "5"])?;
-    let border = extra && flag("border", &["1"])?;
     if fields.next().is_some() {
         return Err((n, if extra { "border" } else { "expected" }));
     }
@@ -134,6 +142,7 @@ struct Scores {
     five: usize,
     misses: Vec<usize>,
     lost: Vec<usize>,
+    lost_first: Vec<usize>,
 }
 
 fn count(set: &Set) -> Scores {
@@ -146,9 +155,12 @@ fn count(set: &Set) -> Scores {
         let five = usize::from(top.contains(&q.expected));
         scores.first += first;
         scores.five += five;
+        if first == 0 && q.v105 == Some(1) {
+            scores.lost_first.push(q.line);
+        }
         if five == 0 {
             scores.misses.push(q.line);
-            if q.v105 {
+            if q.v105.is_some() {
                 scores.lost.push(q.line)
             }
         }
@@ -169,12 +181,32 @@ fn regression(all: bool) {
     const KNOWN_MISSES: &[usize] = &[];
     let mut set = read(&fixtures(), true);
     assert_eq!(set.queries.len(), 2000);
-    assert_eq!(set.queries.iter().filter(|q| q.v105).count(), 1479);
+    assert_eq!(
+        set.queries.iter().filter(|q| q.v105.is_some()).count(),
+        1479
+    );
     assert_eq!(set.queries.iter().filter(|q| q.border).count(), 229);
     if !all {
         set.queries.retain(|q| q.border)
     }
-    assert_eq!(count(&set).lost, KNOWN_MISSES);
+    let scores = count(&set);
+    assert_eq!(scores.lost, KNOWN_MISSES);
+    assert_eq!(scores.lost_first, KNOWN_MISSES);
+    // Frozen fixture line numbers identify hits without printing search inputs.
+    let restored: Vec<_> = set
+        .queries
+        .iter()
+        .filter(|q| q.v105.is_none() && !scores.misses.contains(&q.line))
+        .map(|q| q.line)
+        .collect();
+    for line in [
+        545, 596, 671, 900, 923, 957, 1587, 1688, 1723, 1816, 1864, 1865, 1870,
+    ] {
+        assert!(restored.contains(&line), "line {line}");
+    }
+    if all {
+        assert!(scores.five >= 1492);
+    }
 }
 
 #[test]
@@ -235,4 +267,56 @@ fn the_count_reads_the_agreed_form() {
         Some((3, "expected"))
     );
     assert_eq!(parse("bad", 4, false).err(), Some((4, "catalog")));
+}
+
+#[test]
+fn quick_open_inputs_keep_rank_and_marks() {
+    let mut names = paths();
+    names.extend(
+        [
+            "docs/설정API 안내.md",
+            "app/src/features/agents/새 화면.tsx",
+        ]
+        .map(String::from),
+    );
+    for (i, (query, expected, marks)) in [
+        (
+            "agents/watch",
+            "crates/agents/src/watch.rs",
+            vec!["agents/", "watch"],
+        ),
+        (
+            "crates/search/files",
+            "crates/search/src/files.rs",
+            vec!["crates/search/", "files"],
+        ),
+        ("설정api", "docs/설정API 안내.md", vec!["설정API"]),
+        ("설정 안내", "docs/설정API 안내.md", vec!["설정", "안내"]),
+        (
+            "새화면",
+            "app/src/features/agents/새 화면.tsx",
+            vec!["새", "화면"],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (hits, _) = crate::files::rank(
+            query,
+            None,
+            names.iter().map(|p| ("root", p.as_str())),
+            false,
+            1,
+            &tokio_util::sync::CancellationToken::new(),
+        );
+        let hit = hits.first().expect("first hit");
+        assert!(hit.path == expected, "case {i}");
+        let actual: Vec<_> = hit
+            .ranges_utf16
+            .iter()
+            .map(|&span| crate::fixture::hl(&hit.path, span))
+            .collect();
+        assert!(actual == marks, "case {i}");
+    }
+    assert!(ranked(&names, "watch.rs:12", 1).0.is_empty());
 }
