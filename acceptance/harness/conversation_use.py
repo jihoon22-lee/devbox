@@ -7,6 +7,7 @@ import re, secrets, signal
 import sys, time, uuid
 
 from conversation_rest import configure_rest, poll_deadline, rest
+from conversation_words import body, replies, says_five, shape, turn_replies
 from conversation_box import Box, LIMIT, REPO, Stop, ledger, require, units, until, work_folder
 
 PERMISSION = dict(zip(LIMIT, ('read-only', 'plan', 'ask', 'plan', 'unasked', 'always-ask')))
@@ -17,32 +18,15 @@ REASONS = set(('ok budget duplicate login trust permission question settings fol
                'running existing delivery marker image timeout rpc failure child-count unsupported '
                'consent ended skipped aborted cleanup version retry').split())
 
-def body(row):
-    return {key: value for key, value in row.items() if key not in ('turn', 'open')}
-
-
-def replies(rows):
-    return [r['text'].strip() for r in rows if r['kind'] == 'answer']
-
-
-def turn_replies(rows, instruction=None, active=None):
-    events = [r for r in rows if r['kind'] in ('user', 'answer', 'tool')]
-    require(events and events[0]['kind'] == 'user' and not any(r['kind'] == 'user' for r in events[1:]), 'delivery')
-    user = events[0]
-    require(user.get('instruction') and (instruction is None or user['instruction'] == instruction), 'delivery')
-    require(user['turn'] and (not active or user['turn'] == active), 'delivery')
-    require(all(r['turn'] == user['turn'] and not r['open'] for r in events), 'delivery')
-    answers = replies(events)
-    require(len(answers) <= 1, 'delivery')
-    return answers
-
-
 class Journey:
     def __init__(self, box, tool, counts, sync=lambda: None):
         self.sync, self.calls, self.changing = sync, [], False
         self.box, self.tool, self.counts = box, tool, counts
         self.work = work_folder(box.root, tool)
         self.answers, self.visible = [], []
+        # Kinds and lengths of what a delegation showed, never the words.
+        self.shape = {}
+        self.stop_text, self.stop_answers = None, []
         self.settings = dict(permission=PERMISSION[tool])
         self.marker = secrets.token_hex(6)
         self.sent, self.number, self.expected = set(), 1, 0
@@ -65,7 +49,7 @@ class Journey:
         if resting:
             require(after_next and self.number == 4 and not settings and 'rest' not in self.sent, 'duplicate')
         else:
-            require(self.number == number and number in range(1, 7), 'duplicate')
+            require(self.number == number and number in range(1, 8 if self.tool in CONSENT else 7), 'duplicate')
         require(not self.failed, 'duplicate')
         times = dict(openMs=None, answerMs=None) if resting else {}
         before, start = self.counts.copy(), time.monotonic()
@@ -74,7 +58,7 @@ class Journey:
                 rest(self, times)
                 reason = 'ok'
             else:
-                action = (self.first, self.picture, self.resume, self.delegate, self.terminal, self.take)[number-1]
+                action = (self.first, self.picture, self.resume, self.delegate, self.terminal, self.take, self.halt)[number-1]
                 reason = action(*settings) or 'ok'
             require(reason in REASONS, 'failure')
             verdict = 'PASS' if reason == 'ok' else 'NOT_RUN'
@@ -94,7 +78,7 @@ class Journey:
                 peak = int(re.search(r'VmHWM:\s+(\d+)', status)[1])
         return dict(source=self.box.sha, sourceVerified=False, tool=self.tool, version=self.version, connection=METHOD[self.tool],
                     step=number, counts=dict(self.counts - before), modelCalls=None,
-                    childrenStarted=self.started if number == 4 else None,
+                    childrenStarted=self.started if number == 4 else None, shape=self.shape if number == 4 else None,
                     verdict=verdict, reason=reason, daemonPeakKiB=peak, ms=round((time.monotonic() - start) * 1000), **times)
 
     def call(self, method, **params):
@@ -149,6 +133,8 @@ class Journey:
     def items(self, child_task=None, importing=False):
         page = (self.box.rpc('timeline', id=child_task, limit=100) if child_task else self.call('timeline', limit=100))
         require(not page['more'], 'delivery')
+        if 'delegate' in self.sent and not importing:
+            self.shape['child' if child_task else 'parent'] = shape(page['items'])
         rows = []
         for row in page['items']:
             item = row['body']
@@ -189,7 +175,7 @@ class Journey:
             if calls:
                 expected_calls = self.calls[-len(calls):] if cut else self.calls
                 require([body(r) for r in calls] == expected_calls, 'delivery')
-        if importing and self.tool not in CONSENT:
+        if importing and self.stop_text:
             require(dialogue and len(dialogue) > len(self.stop_answers), 'marker')
             last = dialogue[-1-len(self.stop_answers)]
             require(last['kind'] == 'user' and last['text'] == self.stop_text, 'marker')
@@ -286,7 +272,7 @@ class Journey:
                 wake['answerMs'] = round((time.monotonic() - opened) * 1000)
             self.verify()
             rows = items[len(self.visible):]
-            answers = turn_replies(rows, response['id'], active)
+            answers = turn_replies(rows, response['id'], active, action == 'delegate')
             require(not now['pending'], 'delivery')
             if action == 'delegate':
                 self.calls = [body(r) for r in rows if r['kind'] == 'tool']
@@ -299,7 +285,7 @@ class Journey:
                 require(count.startswith(''.join(answers)) if stopped else answers == [count], 'delivery')
                 return 'ok' if stopped else 'ended'
             require(answers and answers[0], 'delivery')
-            return answers[0]
+            return answers[-1]
         return until(done, .03 if watch else .15)
 
     def first(self):
@@ -316,6 +302,8 @@ class Journey:
         require(answer.strip() == self.marker, 'marker')
 
     def picture(self, model=None, effort=None):
+        if model == 'skip':
+            return 'skipped'
         chat = until(self.snapshot)
         self.verify()
         if model:
@@ -348,11 +336,14 @@ class Journey:
         require(answer in {f'{red} {self.marker}' for red in ('빨강', '빨간색', '적색', 'red', 'Red')}, 'image')
 
     def resume(self, terminal=False):
-        if not terminal:
+        if terminal is not True:
+            require(terminal in (False, 'skip'), 'settings')
             until(self.snapshot)
             self.verify()
             self.verify_timeline()
             self.close()
+            if terminal:
+                return 'skipped'
         self.open(True)
         marker = self.second if terminal else self.marker
         if not self.check_history():
@@ -411,7 +402,7 @@ class Journey:
                 history = self.items(task)
                 if item['state'] not in ('preparing', 'running'):
                     require(switched and item['state'] == 'finished' and sent == rows == 1, 'delivery')
-                    require(turn_replies(history) == ['5'] and (item['answer'] or '').strip() == '5', 'delivery')
+                    require(says_five((turn_replies(history, many=True) or [''])[-1]) and says_five(item['answer']), 'marker')
                     checkpoint(renew=True)
                     return item
             # Do not extend the deadline between marking the send and confirming off.
@@ -419,7 +410,7 @@ class Journey:
 
         with poll_deadline() as checkpoint:
             answer = self.send('delegate', '등록한 대상 한 곳에 ‘둘 더하기 셋의 답만 말하고 아무 작업도 하지 마세요’를 한 번 맡겨 답만 알려 주세요.', watch=poll)
-            require(answer.strip() == '5', 'delivery')
+            require(says_five(answer), 'marker')
             item = until(lambda: poll(final=True), .03)
         require(item['folder'] == pair['place']['path'], 'folder')
         require(self.box.rpc('get', id=task)['delegatedBy'] == self.task, 'session')
@@ -474,9 +465,21 @@ class Journey:
         require(ended['state'] == 'closed' and ended['sessionId'] == session, 'running')
         self.answers.append(self.second)
         self.resume(True)
+        return self.stop()
+
+    def stop(self):
+        if self.counts[self.tool] >= LIMIT[self.tool]:
+            self.close()
+            return 'budget'
         reason = self.send('stop', '아무 작업도 하지 말고 1부터 20까지 한 줄씩 세세요.')
         self.close()
         return reason
+
+    def halt(self):
+        # The conversation of the import stays as it is: this one is new.
+        self.cid = None
+        self.open()
+        return self.stop()
 
     def check_import(self, result):
         require(result['existing'] is False, 'existing')
@@ -548,9 +551,9 @@ def run(binary, output, watch, path):
                     configure_rest(box)
                     box.start(binary, watch)
                     continue
-                require(len(words) >= 2 and words[0] in LIMIT and words[1] in [*'123456', 'rest'], 'duplicate')
+                require(len(words) >= 2 and words[0] in LIMIT and words[1] in [*'1234567', 'rest'], 'duplicate')
                 journey, number = journeys[words[0]], 'rest' if words[1] == 'rest' else int(words[1])
-                require(later == (number == 'rest' or number > 3) and len(words) <= {2: 4, 4: 3}.get(number, 2), 'settings')
+                require(later == (number == 'rest' or number > 3) and len(words) <= {2: 4, 3: 3, 4: 3}.get(number, 2), 'settings')
                 record(journey.step(number, *words[2:], after_next=later))
                 if journey.failed:
                     break
