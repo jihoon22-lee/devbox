@@ -169,6 +169,15 @@ fn a_conversation_is_linked_in_its_own_folder_alone() {
     assert_eq!(linked(FIRST, "/w/.a"), Err(PastRefusal::NotFound));
     assert_eq!(linked(&ID[..8], "/w/.a"), Err(PastRefusal::Failed));
     let projects = config.join("projects");
+    let local = history(&config, "-w--a");
+    let other = history(&config, "-other");
+    fs::remove_file(&local).expect("owned transcript");
+    std::os::unix::fs::symlink(&other, &local).expect("linked transcript");
+    assert!(linked(ID, "/w/.a").is_err());
+    fs::remove_dir_all(local.parent().expect("project")).expect("owned project");
+    std::os::unix::fs::symlink(projects.join("-other"), projects.join("-w--a"))
+        .expect("linked project");
+    assert!(linked(ID, "/w/.a").is_err());
     fs::remove_dir_all(&projects).expect("owned folder");
     std::os::unix::fs::symlink(&projects, &projects).expect("link");
     assert_eq!(

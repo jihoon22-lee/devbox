@@ -185,6 +185,13 @@ async fn clean_filters_do_not_run() {
     // Touched files make Git compare content, which is where a filter would run.
     quiet_view(&lab, &repo).await;
     let folder = open(&repo).await.expect("work tree");
+    assert!(
+        folder
+            .names_since("main")
+            .await
+            .expect("preview")
+            .is_empty()
+    );
     for (_, file, _) in kinds {
         folder.patch(file).await.expect("patch");
     }
@@ -326,6 +333,9 @@ async fn a_partial_clone_fetches_nothing() {
         ]
         .into()
     );
+    let folder = open(&repo).await.expect("work tree");
+    let _preview = folder.names_since("main").await;
+    assert!(lab.markers.fired().is_empty());
     assert_eq!(view.patches["a.txt"], UntrustedPatch::Missing);
     assert_eq!(view.patches["gone.txt"], UntrustedPatch::Missing);
     assert!(view.text("new.txt").contains("+mine"));

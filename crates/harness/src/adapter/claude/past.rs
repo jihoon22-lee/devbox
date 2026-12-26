@@ -2,7 +2,7 @@
 //! daemon could not store.
 
 use super::config_folder;
-use crate::adapter::checkout::{is_file, present};
+use crate::adapter::checkout::present;
 use crate::adapter::{Conversation, Kept, Open, PastRefusal, Place};
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -102,14 +102,18 @@ fn histories(
     let Some(config) = config_folder(place) else {
         return Err(invalid("the config folder of Claude Code cannot be read"));
     };
-    let Some(projects) = present(fs::read_dir(config.join("projects")))? else {
+    let projects = config.join("projects");
+    if present(fs::symlink_metadata(&projects))?.is_some_and(|m| m.is_symlink()) {
+        return Err(invalid("linked history folder"));
+    }
+    let Some(projects) = present(fs::read_dir(projects))? else {
         return Ok(());
     };
     let name = format!("{id}.jsonl");
     let mut folders = 0;
     for project in projects {
         let project = project?.path();
-        if !present(fs::metadata(&project))?.is_some_and(|meta| meta.is_dir()) {
+        if !present(fs::symlink_metadata(&project))?.is_some_and(|meta| meta.is_dir()) {
             continue;
         }
         folders += 1;
@@ -117,7 +121,7 @@ fn histories(
             return Err(io::Error::other("too many history folders"));
         }
         let file = project.join(&name);
-        if is_file(&file)? {
+        if present(fs::symlink_metadata(&file))?.is_some_and(|meta| meta.is_file()) {
             each(&file)?;
         }
     }

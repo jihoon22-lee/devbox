@@ -92,6 +92,27 @@ fn the_limits_are_those_of_one_import() {
     assert_eq!(READ.line, 16 * 1024 * 1024);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_history_reader_waits_for_the_first_opening() {
+    use devbox_harness::adapter::Family;
+    let f = super::test_fixture::Fixture::new();
+    let turn = f
+        .svc
+        .chats
+        .firsts
+        .turn("opencode", f.svc.turn_limit(), false)
+        .expect("first opening");
+    let read = f.svc.reader_turn(Family::OpenCode, "opencode");
+    tokio::pin!(read);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(20), &mut read)
+            .await
+            .is_err()
+    );
+    drop(turn);
+    assert!(read.await.is_some());
+}
+
 #[tokio::test]
 async fn a_tool_is_read_in_the_folder_of_devbox_and_leaves_nothing() {
     let owned = Owned::script(

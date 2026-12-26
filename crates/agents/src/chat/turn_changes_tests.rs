@@ -326,3 +326,14 @@ async fn command_output_and_cut_differences_need_no_decoding() {
     assert_eq!(page.files[1].path, "last");
     assert!(page.files[1].steps[0].diff.is_empty());
 }
+
+#[tokio::test]
+async fn turn_metadata_alone_cannot_exceed_the_page() {
+    let rows = (0..600)
+        .map(|i| ("t", files(&format!("{i}{}", "x".repeat(4000))), false))
+        .collect();
+    let page = read(&seeded(rows).await, None).await;
+    assert!(page.cut);
+    assert_eq!(page.files.len() + page.more as usize, 600);
+    assert!(serde_json::to_vec(&page).expect("page").len() <= PAGE_BYTES);
+}

@@ -204,7 +204,11 @@ pub(super) fn past(raw: &RawValue) -> Option<ChatItemBody> {
             images: vec![],
         });
     }
-    let (body, _) = body(&head.kind, raw, head.kind != "commandExecution")?;
+    let (body, _) = body(
+        &head.kind,
+        raw,
+        !matches!(head.kind.as_str(), "commandExecution" | "fileChange"),
+    )?;
     Some(over(body))
 }
 
@@ -391,5 +395,20 @@ impl Session {
                 text: clean(&lines.join("\n")),
             },
         }));
+    }
+}
+
+#[test]
+fn imported_edits_need_positive_completion() {
+    for status in [None, Some("future"), Some("completed")] {
+        let mut item = serde_json::json!({"type":"fileChange","id":"edit","changes":[]});
+        if let Some(status) = status {
+            item["status"] = status.into();
+        }
+        let item = serde_json::value::to_raw_value(&item).expect("fixture");
+        let Some(ChatItemBody::Files { status: actual, .. }) = past(&item) else {
+            panic!("file change")
+        };
+        assert_eq!(actual == ItemStatus::Done, status == Some("completed"));
     }
 }

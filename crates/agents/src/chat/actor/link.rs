@@ -185,7 +185,9 @@ impl AgentsService {
             }))
             .map_err(|_| Panicked)?
         };
-        link.wake_at = wake.map(|wake| Instant::now() + wake);
+        // Other adapters ask for an idle interval. Codex waits on a held thread
+        // regardless of unrelated input. The actor clears wake_at before Wake.
+        link.wake_at = wake_deadline(link.wake_at.filter(|_| link.named == "codex"), wake);
         for mut event in step.events {
             if let Event::Append { key, text } = event {
                 add_unsent(link, key, text);
@@ -278,4 +280,18 @@ impl AgentsService {
                 .publish::<AgentsTimelineChangedTopic>(self.db.rev(), &changed);
         }
     }
+}
+
+fn wake_deadline(first: Option<Instant>, wake: Option<Duration>) -> Option<Instant> {
+    wake.map(|after| first.unwrap_or_else(|| Instant::now() + after))
+}
+
+#[test]
+fn diagnostics_do_not_restart_a_held_threads_wait() {
+    let first = Instant::now();
+    assert_eq!(
+        wake_deadline(Some(first), Some(Duration::from_secs(1))),
+        Some(first)
+    );
+    assert_eq!(wake_deadline(Some(first), None), None);
 }

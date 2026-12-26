@@ -103,20 +103,50 @@ impl AgentsService {
     /// `None` for a task with nothing to compare against (see `AgentTask::base`), open or ended.
     pub async fn handover_changes(&self, id: &str) -> Result<Option<Vec<HandoverFile>>> {
         let task = self.get(id).await?;
-        if task.base().is_err() || task.state != AgentState::Closed {
+        let Ok(branch) = task.base() else {
             return Ok(None);
-        }
-        let saved = self.closed_review(id).await?.changes;
-        Ok(Some(
-            saved
+        };
+        let files = if task.state == AgentState::Closed {
+            self.closed_review(id)
+                .await?
+                .changes
                 .files
                 .into_iter()
                 .map(|file| HandoverFile {
                     path: file.path,
                     status: file.status,
                 })
-                .collect(),
-        ))
+                .collect()
+        } else {
+            // query_directory verifies ownership with ordinary Git. For this automatic
+            // preview use only the saved, canonical work folder and the restricted view.
+            let path = Path::new(&task.workdir);
+            if !tokio::fs::canonicalize(path)
+                .await
+                .is_ok_and(|real| real == path)
+            {
+                return Ok(None);
+            }
+            use std::os::unix::fs::OpenOptionsExt;
+            let Ok(dir) = std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(nix::libc::O_DIRECTORY | nix::libc::O_NOFOLLOW)
+                .open(path)
+            else {
+                return Ok(None);
+            };
+            let Ok(Some(view)) = devbox_git::untrusted::UntrustedFolder::open(dir).await else {
+                return Ok(None);
+            };
+            let Ok(names) = view.names_since(branch).await else {
+                return Ok(None);
+            };
+            names
+                .into_iter()
+                .map(|(path, status)| HandoverFile { path, status })
+                .collect()
+        };
+        Ok(Some(files))
     }
 
     pub async fn changes(&self, id: &str) -> Result<Option<AgentChanges>> {

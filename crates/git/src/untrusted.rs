@@ -150,6 +150,85 @@ impl UntrustedFolder {
         Ok(Some(Self { view, prefix, base }))
     }
 
+    /// A handover only needs names, including untracked files. Every Git invocation
+    /// inherits this view's filter overrides and ban on lazy fetching.
+    pub async fn names_since(
+        &self,
+        branch: &str,
+    ) -> Result<std::collections::BTreeMap<String, crate::ChangeStatus>, UntrustedError> {
+        use crate::ChangeStatus;
+        if !self.prefix.is_empty() || branch.contains('\0') {
+            return Err(UntrustedError::Outside);
+        }
+        let base = format!("refs/heads/{branch}");
+        let (code, out, err) = self
+            .view
+            .run(&["merge-base", &base, &self.base], None)
+            .await?;
+        if code != 0 {
+            return Err(command::failed("merge-base", &err).into());
+        }
+        let base = line(out)?;
+        let (code, out, err) = self
+            .view
+            .run(
+                &[
+                    "diff",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--no-renames",
+                    "--ignore-submodules=dirty",
+                    "--name-status",
+                    "-z",
+                    &base,
+                    "--",
+                ],
+                None,
+            )
+            .await?;
+        if code != 0 {
+            return Err(command::failed("diff", &err).into());
+        }
+        let text = std::str::from_utf8(&out).map_err(|_| GitError::InvalidEncoding)?;
+        let mut names = std::collections::BTreeMap::new();
+        for (path, change) in crate::diff::parse_names(text)? {
+            if !relative(&path) {
+                return Err(UntrustedError::Outside);
+            }
+            names.insert(path, change.status);
+        }
+        let args = [
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "-z",
+            "--",
+            ".",
+        ];
+        let mut budget = MAX_NAMES_BYTES;
+        self.view
+            .records(&args, |row| {
+                budget = budget
+                    .checked_sub(row.len() + 1)
+                    .ok_or(GitError::LimitExceeded)?;
+                let path = std::str::from_utf8(row).map_err(|_| GitError::InvalidEncoding)?;
+                if !relative(path) {
+                    return Err(GitError::InvalidOutput);
+                }
+                names
+                    .entry(path.into())
+                    .and_modify(|kind| {
+                        if *kind == ChangeStatus::Deleted {
+                            *kind = ChangeStatus::Modified;
+                        }
+                    })
+                    .or_insert(ChangeStatus::Added);
+                Ok(ControlFlow::Continue(()))
+            })
+            .await?;
+        Ok(names)
+    }
+
     pub async fn changes(&self, limit: usize) -> Result<UntrustedChanges, UntrustedError> {
         self.changes_within(limit, MAX_NAMES_BYTES).await
     }

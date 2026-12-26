@@ -110,7 +110,7 @@ impl Differences {
         let mut bytes = serde_json::to_vec(page)
             .map_err(|_| rusqlite::Error::InvalidQuery)?
             .len();
-        page.cut = bytes + self.bytes > PAGE_BYTES;
+        page.cut |= bytes + self.bytes > PAGE_BYTES;
         for (file, step, diff) in self.held {
             bytes += diff.get().len().saturating_sub(2);
             if bytes > PAGE_BYTES {
@@ -132,6 +132,9 @@ fn report(
 ) -> rusqlite::Result<Option<i64>> {
     let mut first = None;
     let mut by_path = HashMap::new();
+    // Reserve the largest possible turn IDs and fixed numeric fields. Count actual
+    // escaped metadata before retaining it, even when thousands of steps share a path.
+    let mut budget = PAGE_BYTES - 3 * 6 * 1024 - 256;
     let mut statement = tx.prepare_cached(REPORTS)?;
     let mut rows = statement.query([id, turn])?;
     while let Some(row) = rows.next()? {
@@ -162,6 +165,30 @@ fn report(
             left_out,
         } in item.files
         {
+            let step = TurnStep {
+                position: position as u64,
+                at_ms,
+                change,
+                diff: String::new(),
+                left_out,
+            };
+            let mut cost = serde_json::to_vec(&step)
+                .map_err(|_| rusqlite::Error::InvalidQuery)?
+                .len()
+                + 1;
+            if !by_path.contains_key(&path) {
+                cost += serde_json::to_vec(&path)
+                    .map_err(|_| rusqlite::Error::InvalidQuery)?
+                    .len()
+                    + 24;
+            }
+            if cost > budget {
+                page.more = page.more.saturating_add(1);
+                page.cut = true;
+                budget = 0;
+                continue;
+            }
+            budget -= cost;
             let at = *by_path.entry(path.clone()).or_insert_with(|| {
                 let at = page.files.len();
                 page.files.push(TurnFile {
@@ -174,13 +201,7 @@ fn report(
             if let Some(diff) = diff {
                 differences.add(at, steps.len(), diff);
             }
-            steps.push(TurnStep {
-                position: position as u64,
-                at_ms,
-                change,
-                diff: String::new(),
-                left_out,
-            });
+            steps.push(step);
         }
     }
     Ok(first)
