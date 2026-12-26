@@ -189,6 +189,8 @@ async fn a_confirmation_covers_the_instruction_it_was_shown() {
     assert!(covers("").await, "nothing runs");
 }
 
+mod jobs;
+
 #[tokio::test]
 async fn a_confirmation_is_bound_to_the_task_and_its_open_requests() {
     let f = conversations().await;

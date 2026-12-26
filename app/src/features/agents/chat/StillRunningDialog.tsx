@@ -36,6 +36,7 @@ export function StillRunningDialog({
         ))}
       </ul>
       {more > 0 && <p>외 {more}개</p>}
+      {detail.total > 0 && <p>이 작업들이 새로 실행하는 프로그램도 함께 끝납니다.</p>}
       {!detail.known && <p>실행 중인 것을 모두 확인하지 못했습니다. 보이지 않는 작업도 함께 끝날 수 있습니다.</p>}
     </AskDialog>
   );

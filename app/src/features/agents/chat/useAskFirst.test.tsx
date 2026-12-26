@@ -219,6 +219,7 @@ test("what still runs is listed, also what could not be told", async () => {
   expect(shown.getByText("답변 중입니다. 계속하면 이 답변이 중단됩니다.")).toBeInTheDocument();
   expect(shown.getAllByText("a")).toHaveLength(2);
   expect(shown.getByText("외 23개")).toBeInTheDocument();
+  expect(shown.getByText("이 작업들이 새로 실행하는 프로그램도 함께 끝납니다.")).toBeInTheDocument();
   expect(
     shown.getByText("실행 중인 것을 모두 확인하지 못했습니다. 보이지 않는 작업도 함께 끝날 수 있습니다."),
   ).toBeInTheDocument();

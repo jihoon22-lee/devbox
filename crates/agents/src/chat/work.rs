@@ -64,19 +64,52 @@ pub(crate) struct StillRunning {
     pub known: bool,
 }
 
+// Keep identities separate so the end of one job never invalidates consent
+// for another. No commands or request bodies leave the daemon in this value.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Consent {
+    scope: String,
+    sending: bool,
+    user_turn: Option<String>,
+    work: std::collections::BTreeSet<String>,
+}
+
+fn digest(value: impl serde::Serialize) -> String {
+    let bytes = serde_json::to_vec(&value).expect("work identity");
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+impl Consent {
+    fn include_jobs(&mut self, work: &[&Proc]) {
+        // Only a parent that is itself work can cover its workers. Siblings
+        // started independently by the tool each need their own confirmation.
+        let starts: std::collections::HashMap<_, _> = work.iter().map(|proc| proc.id()).collect();
+        for proc in work {
+            if starts
+                .get(&proc.ppid)
+                .is_none_or(|start| *start > proc.started)
+            {
+                self.work.insert(digest(("process", proc.id())));
+            }
+        }
+    }
+}
+
 impl StillRunning {
-    /// A sent instruction can acquire its turn or finish. Never let the end
-    /// of the turn erase which instruction, jobs or requests were shown.
     fn known_to(&self, confirmed: Option<&str>) -> bool {
-        let Some(confirmed) = confirmed else {
+        let Some(shown) = confirmed.and_then(|text| serde_json::from_str::<Consent>(text).ok())
+        else {
             return false;
         };
-        !self.state.is_empty()
-            && (confirmed == self.state
-                || self
-                    .state
-                    .strip_prefix("idle:")
-                    .is_some_and(|id| confirmed.strip_prefix("sent:") == Some(id)))
+        let Ok(now) = serde_json::from_str::<Consent>(&self.state) else {
+            return false;
+        };
+        now.scope == shown.scope
+            && now.work.is_subset(&shown.work)
+            && (!now.sending || shown.sending)
+            && (now.user_turn.is_none()
+                || now.user_turn == shown.user_turn
+                || (shown.sending && shown.user_turn.is_none()))
     }
 
     /// Nothing ends that the user would have to be asked about.
@@ -291,46 +324,32 @@ impl AgentsService {
             helpers: tool.map_or(&[], Tool::helpers),
         };
         let work = procs::work(&processes.all, &own);
-        let ids: Vec<_> = work.iter().map(|proc| proc.id()).collect();
         let jobs = record.work.iter().flatten().filter(|_| on);
-        let mut names: Vec<_> = jobs
-            .clone()
-            .map(|job| (&job.id, &job.turn, &job.command, job.process))
-            .collect();
-        names.sort_unstable();
-        let user = sending
-            || record.awaiting_turn.is_some()
-            || record
-                .turn
-                .as_ref()
-                .is_some_and(|turn| turn.by == TurnBy::User);
-        let revision = (
-            &task.id,
-            generation,
-            record.sends,
-            record
-                .turn
-                .as_ref()
-                .filter(|turn| turn.by == TurnBy::Tool)
-                .map(|turn| (&turn.id, turn.started_ms)),
-            &stored.requests,
-            ids,
-            names,
-            known,
-        );
-        // The opaque state never contains a command line or a request body.
         let state = if stored.failed {
             String::new()
         } else {
-            let phase = if user {
-                "sent"
-            } else if record.turn.is_some() {
-                "tool"
-            } else {
-                "idle"
+            let mut consent = Consent {
+                scope: digest((&task.id, generation, record.sends, known)),
+                sending: sending || record.awaiting_turn.is_some(),
+                user_turn: None,
+                work: Default::default(),
             };
-            let bytes = serde_json::to_vec(&revision).expect("work identities");
-            format!("{phase}:{:x}", Sha256::digest(bytes))
+            if let Some(turn) = &record.turn {
+                let id = digest(("turn", turn.by, &turn.id, turn.started_ms));
+                if turn.by == TurnBy::User {
+                    consent.user_turn = Some(id);
+                } else {
+                    consent.work.insert(id);
+                }
+            }
+            for request in &stored.requests {
+                consent.work.insert(digest(("request", request)));
+            }
+            for job in jobs.clone() {
+                consent.work.insert(digest(("job", job)));
+            }
+            consent.include_jobs(&work);
+            serde_json::to_string(&consent).expect("work identities")
         };
         let mut lines: Vec<&str> = work.into_iter().map(|proc| proc.command.as_str()).collect();
         // Work that is a process as well is among them already.
