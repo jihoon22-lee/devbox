@@ -1,5 +1,6 @@
-import { memo, type ReactNode, useCallback, useRef } from "react";
+import { memo, type ReactNode, useCallback, useContext, useRef, useState } from "react";
 import { type ChunkContext, drawChunk, GrowingContext, guessedHeight } from "./Blocks";
+import { deferredParts, ReadingPlace } from "./deferredParts";
 import s from "./Markdown.module.css";
 import type { Block } from "./read";
 import { useReading } from "./useReading";
@@ -38,6 +39,7 @@ const Chunk = memo(function Chunk({
 const TOGETHER = 50;
 
 interface Part {
+  defer?: ReturnType<typeof deferredParts>;
   chunks: readonly (readonly Block[])[];
   /** The first of them that belongs to this part. */
   from: number;
@@ -54,38 +56,51 @@ const samePart = (before: Part, after: Part) => {
   const [was, next] = [before.chunks[end], after.chunks[end]];
   if (!was !== !next || continues(was) !== continues(next)) return false;
   if (before.open !== after.open && after.chunks.slice(after.from, end).some(leavesOut)) return false;
-  return before.growing === after.growing && before.keep === after.keep && before.onPath === after.onPath;
+  return (
+    before.defer === after.defer &&
+    before.growing === after.growing &&
+    before.keep === after.keep &&
+    before.onPath === after.onPath
+  );
 };
 
 /**
  * A long answer has thousands of chunks: each piece of its text would have React and the browser go through all of
  * them. A part that takes no more chunks is one box that the browser leaves out as a whole while it is not on screen.
  */
-const Chunks = memo(({ chunks, from, growing, open, keep, onPath }: Part) => {
+const Chunks = memo(({ chunks, from, growing, open, keep, onPath, defer }: Part) => {
   const own = chunks.slice(from, from + TOGETHER);
   const full = chunks.length > from + TOGETHER;
+  const [ready, setReady] = useState(!defer);
+  const queue = useCallback(
+    (part: HTMLDivElement | null) => {
+      if (part) return defer?.(part, () => setReady(true));
+    },
+    [defer],
+  );
+  const height = full ? own.reduce((sum, chunk) => sum + guessedHeight(chunk), 0) : 0;
+  const pending = full && !ready && !!defer;
   return (
     <div
       className={s.part}
       data-part
       data-full={full || undefined}
-      style={
-        full
-          ? { containIntrinsicSize: `auto ${own.reduce((sum, chunk) => sum + guessedHeight(chunk), 0)}px` }
-          : undefined
-      }
+      ref={pending ? queue : undefined}
+      data-pending-part={pending || undefined}
+      style={full ? { containIntrinsicSize: `auto ${height}px`, height: pending ? height : undefined } : undefined}
     >
-      {own.map((chunk, at) => (
-        <GrowingContext.Provider key={from + at} value={open && (from + at === growing || leavesOut(chunk))}>
-          <Chunk
-            chunk={chunk}
-            index={from + at}
-            goesOn={continues(chunks[from + at + 1])}
-            keep={keep}
-            onPath={onPath}
-          />
-        </GrowingContext.Provider>
-      ))}
+      {!pending &&
+        own.map((chunk, at) => (
+          <GrowingContext.Provider key={from + at} value={open && (from + at === growing || leavesOut(chunk))}>
+            <Chunk
+              chunk={chunk}
+              index={from + at}
+              goesOn={continues(chunks[from + at + 1])}
+              keep={keep}
+              onPath={onPath}
+            />
+          </GrowingContext.Provider>
+        ))}
     </div>
   );
 }, samePart);
@@ -111,6 +126,13 @@ export function Markdown({
   height?: number;
 }): ReactNode {
   const reading = useReading(text, open);
+  const place = useContext(ReadingPlace);
+  const [initial] = useState(() => {
+    if (!open) return;
+    const anchor =
+      place && keep.startsWith(`${place.position}:`) ? Math.floor((place.chunk ?? 0) / TOGETHER) : undefined;
+    return { anchor, queue: deferredParts() };
+  });
   const latest = useRef(onPath);
   latest.current = onPath;
   const press = useCallback((path: string, line?: number) => latest.current?.(path, line), []);
@@ -130,6 +152,14 @@ export function Markdown({
         return (
           <Chunks
             key={from}
+            defer={
+              initial &&
+              text.length >= 64 * 1024 &&
+              from + 2 * TOGETHER <= chunks.length &&
+              (initial.anchor === undefined || Math.abs(initial.anchor - part) > 1)
+                ? initial.queue
+                : undefined
+            }
             chunks={chunks}
             from={from}
             growing={growing}

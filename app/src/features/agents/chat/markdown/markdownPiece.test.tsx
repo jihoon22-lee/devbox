@@ -1,5 +1,6 @@
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { drawSelection, ReadingPlace } from "./deferredParts";
 import { Markdown } from "./Markdown";
 
 /** How many elements were given to React, drawn or not. */
@@ -76,4 +77,32 @@ it("the_end_of_an_answer_draws_only_what_reads_differently", () => {
   made.count = 0;
   view.rerender(<Markdown text={text} open={false} keep="1:text" />);
   expect(made.count).toBeLessThan(400);
+});
+
+const growing = Array.from(
+  { length: 300 },
+  (_, i) => `## ${i}\n\n${"word ".repeat(44)}\n\n\`\`\`\nx = ${i};\n\`\`\`\n\n`,
+).join("");
+
+it("draws the tail of a large open answer before distant blocks", async () => {
+  const view = render(<Markdown text={growing} open keep="4:answer" />);
+  expect(view.container.textContent).not.toContain("x = 0;");
+  expect(view.container.textContent).toContain("x = 299;");
+  expect(view.container.querySelectorAll("[data-chunk]").length).toBeLessThanOrEqual(100);
+  await waitFor(() => expect(view.container.querySelectorAll("pre")).toHaveLength(300), { timeout: 20000 });
+  expect([...view.container.querySelectorAll("pre")].map((node) => node.textContent)).toEqual(
+    Array.from({ length: 300 }, (_, i) => `x = ${i};`),
+  );
+});
+
+it("draws the saved chunk immediately and fills a selection before copying", () => {
+  const view = render(
+    <ReadingPlace.Provider value={{ position: 4, chunk: 259, offset: 2, last: 4, atMs: 42 }}>
+      <Markdown text={growing} open keep="4:answer" />
+    </ReadingPlace.Provider>,
+  );
+  expect(view.container.querySelector('[data-chunk="259"]')).toHaveTextContent("x = 129;");
+  expect(view.container.querySelector("[data-pending-part]")).not.toBeNull();
+  act(() => drawSelection(view.container));
+  expect(view.container.querySelectorAll("pre")).toHaveLength(300);
 });

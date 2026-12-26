@@ -3,6 +3,7 @@ import { type KeyboardEvent, type RefObject, useEffect, useLayoutEffect, useRef,
 import { useToasts } from "../../../ui";
 import { rowOf, selectedText, shownText } from "./copy";
 import type { Feed } from "./feed";
+import { drawSelection } from "./markdown/deferredParts";
 import { positionOf, rowAt } from "./rowPlace";
 
 export interface SelectedRows {
@@ -99,6 +100,7 @@ function textInside(list: HTMLElement, range: Range): string {
 
 /** Make side-by-side text one line until the browser has finished reading it. */
 function prepareCopy(box: HTMLElement) {
+  drawSelection(box, getSelection()?.getRangeAt(0));
   box.dataset.copying = "";
   requestAnimationFrame(() => delete box.dataset.copying);
 }
@@ -184,7 +186,10 @@ export function selectsRow(event: KeyboardEvent, list: HTMLElement, first: () =>
   event.preventDefault();
   const position = positionOf(target) ?? rowOf(list, getSelection()?.focusNode ?? null) ?? first();
   const text = position === undefined ? null : rowAt(list, position)?.querySelector("[data-row-text]");
-  if (text) getSelection()?.selectAllChildren(text);
+  if (text) {
+    drawSelection(text);
+    getSelection()?.selectAllChildren(text);
+  }
   return true;
 }
 
