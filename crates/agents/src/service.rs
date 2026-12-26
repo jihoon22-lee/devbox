@@ -96,9 +96,8 @@ pub(crate) enum CodexTurnEnd {
         from_launch: bool,
         instruction: (usize, Option<String>),
     },
-    /// A launch that resumed Codex's session, before any turn, sat at Codex's prompt (see
-    /// `watch::shows_prompt`) while the task and binding were as the output watcher saw them.
-    /// Codex waits for the next instruction and has no message of its own.
+    /// The watcher saw a stable prompt after a resume or an unconfirmed turn end.
+    /// The writer rechecks the task and binding before accepting this snapshot.
     Ready(Box<crate::watch::Snapshot>),
 }
 impl AgentsService {
