@@ -28,7 +28,7 @@ use devbox_protocol::{Fail, Internal};
 use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 use ts_rs::TS;
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -137,35 +137,8 @@ pub enum TerminalFolderSettings {
     Confirm,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct TerminalPlan {
-    /// Confirm requires separate consent before submitting this plan.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub folder_settings: Option<TerminalFolderSettings>,
-    pub generation: u32,
-    pub settings_version: u32,
-    pub used: bool,
-    pub plan: String,
-    pub rights: Vec<String>,
-    pub rights_known: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub chosen_permission: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub current_permission: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub current_detail: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub carried_permission: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub uncarried_permission: Option<String>,
-}
+pub use super::terminal_policy::TerminalPlan;
+use super::terminal_policy::checked_plan;
 
 /// A tool may keep options the conversation does not ignore. Report only the option
 /// names, including recognizable ones in a command the shell could rewrite.
@@ -229,7 +202,7 @@ fn profile_rights(family: Family, command: &str) -> (Vec<String>, bool) {
     (names, ignored.is_some())
 }
 
-pub(crate) fn preview(
+pub(super) fn preview(
     chat: &ChatRow,
     profile: &ToolProfile,
     family: Family,
@@ -286,6 +259,11 @@ pub(crate) fn preview(
     .internal("describe the terminal command")?;
     let plan = format!("{:x}", Sha256::digest(data));
     Ok(TerminalPlan {
+        base: plan.clone(),
+        needs_confirmation: false,
+        session: None,
+        folder_files: Vec::new(),
+        more_folder_files: None,
         folder_settings: Some(folder_settings),
         generation,
         settings_version,
@@ -305,7 +283,13 @@ impl AgentsService {
     /// Reading the plan never starts the tool. Even an unused conversation has an answer.
     pub async fn terminal_plan(&self, p: GetAgent) -> Result<TerminalPlan> {
         let task = self.get(&p.id).await?;
-        takes_input(&task)?;
+        let binding =
+            if task.mode == AgentMode::Cli && task.was_chat && task.state != AgentState::Closed {
+                Some(self.launch_binding(&p.id).await?)
+            } else {
+                takes_input(&task)?;
+                None
+            };
         let chat = self
             .db
             .read(move |tx| chats::read(tx, &p.id))
@@ -314,7 +298,7 @@ impl AgentsService {
         match chat {
             ReadChat::Found(chat) => {
                 let (profile, family) = self.chat_profile(&task, &chat.record.tool)?;
-                preview(&chat, &profile, family)
+                checked_plan(&chat, &profile, family, &task, &self.paths.home, binding.as_ref())
             }
             ReadChat::Unreadable { .. } => Err(AgentsError::ChatUnreadable {}.into()),
             ReadChat::Absent => Err(AgentsError::NotChat {}.into()),
@@ -417,6 +401,7 @@ pub(super) fn put_moved(
     launch: String,
     profile: &ToolProfile,
     family: Family,
+    home: &Path,
 ) -> Checked<Moved> {
     let Movable {
         mut task,
@@ -431,7 +416,7 @@ pub(super) fn put_moved(
     };
     // The host may have reported a change during shutdown. Nothing is withdrawn
     // until the final stored state agrees with the confirmation.
-    let checked = match preview(&chat, profile, family) {
+    let checked = match checked_plan(&chat, profile, family, &task, home, None) {
         Ok(plan) if plan.plan == p.plan && task.profile == profile.id => plan,
         _ => return Ok(Err(terminal_policy::changed())),
     };
@@ -458,6 +443,7 @@ pub(super) fn put_moved(
         thread_id: codex.then(|| session.clone()),
         from_chat: true,
         terminal_plan: Some(p.plan.clone()),
+        terminal_base: Some(checked.base.clone()),
         ..Binding::new(now)
     };
     store::put_binding(tx, &p.id, &binding)?;
@@ -537,7 +523,7 @@ impl AgentsService {
         // What the tool said until then is stored now, and no instruction goes out any more.
         let Movable { task, chat, .. } = self.at_rest(p).await?;
         let (profile, family) = self.chat_profile(&task, &chat.record.tool)?;
-        let checked = preview(&chat, &profile, family)?;
+        let checked = checked_plan(&chat, &profile, family, &task, &self.paths.home, None)?;
         if p.plan != checked.plan {
             return Err(AgentsError::StateChanged {
                 head: checked.plan,
@@ -562,10 +548,11 @@ impl AgentsService {
         private_file(&self.phase_path(&task, &launch), "exit:0\n", false)
             .internal("phase of a moved conversation")?;
         let (p, hub) = (p.clone(), self.hub.clone());
+        let home = self.paths.home.clone();
         let (moved, _) = self
             .db
             .write_checked_with_commit(
-                move |tx| put_moved(tx, &p, launch, &profile, family),
+                move |tx| put_moved(tx, &p, launch, &profile, family, &home),
                 move |moved: &Moved, rev| {
                     changed(&hub, &moved.answer.task, rev, false);
                     hub.publish::<AgentsTimelineChangedTopic>(rev, &moved.timeline);

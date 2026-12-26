@@ -338,7 +338,7 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
             |s, _, p| async move { s.agents.send(p).await },
         )
         .register::<devbox_agents::AgentsResume, _, _>(|s, _, p| async move {
-            s.agents.resume(&p.id).await
+            s.agents.resume_confirmed(&p.id, p.plan).await
         })
         .register::<devbox_agents::AgentsRecoverConversation, _, _>(|s, _, p| async move {
             s.agents.recover_conversation(p).await

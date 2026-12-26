@@ -79,10 +79,13 @@ async function open(chat: Partial<ChatConversation> = {}, over: Partial<AgentTas
 }
 
 test("an unknown resume default names the earlier value for comparison", async () => {
-  await open({ reported: { model: "before" } });
+  await open({ reported: { model: "before", effort: "high" } });
   await userEvent.click(screen.getByRole("button", { name: /모델 before/ }));
   await userEvent.click(await screen.findByRole("menuitemradio", { name: /도구 설정대로/ }));
   expect(await screen.findByText(/앞의 모델.*before/)).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: /추론 수준 높음/ }));
+  await userEvent.click(await screen.findByRole("menuitemradio", { name: /도구 설정대로/ }));
+  expect(await screen.findByText(/앞의 추론 수준.*high/)).toBeVisible();
 });
 
 test.each(permissions)("a_permission_is_said_and_not_inherited", async ({ value, label }) => {

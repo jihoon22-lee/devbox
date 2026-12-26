@@ -76,6 +76,8 @@ export function useStart(
   );
   const receiver = useReceiver({ ...draft, projectId }, profile, project, way, update, refreshing, warning);
   const [lookupFailed, setLookupFailed] = useState(false);
+  const [found, setFound] = useState<{ requestId: string; id: string }>();
+  const previousStart = found?.requestId === draft.requestId ? found.id : undefined;
   const mounted = useRef(true);
   const current = useRef(target);
   current.current = target;
@@ -95,6 +97,7 @@ export function useStart(
       ? (!!project && !projects.isError) || again
       : kind !== "directory" || draft.path !== "";
   const ready =
+    !previousStart &&
     (!draft.handover ||
       (receiver.agreed &&
         (!receiver.warning || receiver.confirmed) &&
@@ -127,18 +130,37 @@ export function useStart(
       projectId,
     };
     try {
+      const targetOfStart = startTarget(sent);
+      if (targetOfStart.kind === "past" && alone) targetOfStart.alone = true;
+      const request = {
+        requestId: sent.requestId,
+        target: targetOfStart,
+        title: sent.title.trim() || null,
+        profile: sent.profile,
+        prompt: sent.prompt,
+        mode,
+        ...(sent.handover && { handover: true }),
+        ...(warning && { confirmFolderSettings: true }),
+        ...(settings && { settings }),
+      };
       if (sent.sent) {
-        let existing: string | null;
+        let existing;
         try {
-          existing = await session.client.call("agents.started", { requestId: sent.requestId });
+          existing = await session.client.call("agents.started", request);
         } catch {
           setLookupFailed(true);
           return;
         }
         if (!mounted.current || !ownsDraft()) return;
         if (existing) {
+          if (!existing.same) {
+            create.reset();
+            record({ reused: true }, sent.requestId);
+            setFound({ requestId: sent.requestId, id: existing.id });
+            return;
+          }
           clearSent(sent);
-          onStarted(existing);
+          onStarted(existing.id);
           return;
         }
         if (sent.handover && !receiver.matches()) return;
@@ -167,19 +189,6 @@ export function useStart(
           return;
         if (!mounted.current || current.current !== target || !isRegisteredProject(qc, id)) return;
       }
-      const targetOfStart = startTarget(sent);
-      if (targetOfStart.kind === "past" && alone) targetOfStart.alone = true;
-      const request = {
-        requestId: sent.requestId,
-        target: targetOfStart,
-        title: sent.title.trim() || null,
-        profile: sent.profile,
-        prompt: sent.prompt,
-        mode,
-        ...(sent.handover && { handover: true }),
-        ...(warning && { confirmFolderSettings: true }),
-        ...(settings && { settings }),
-      };
       const task = await ask.run(
         "시작",
         async (answers) => {
@@ -247,6 +256,7 @@ export function useStart(
   const dialogs: ReactNode = createElement(Fragment, null, trust.dialog, ask.dialogs, question);
   return {
     start,
+    previousStart,
     earlier,
     source,
     receiver,

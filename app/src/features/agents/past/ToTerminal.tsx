@@ -22,6 +22,7 @@ import { useAgentsUi } from "../ui";
 import { pastText, toolName } from "./carryText";
 import { receiveMove } from "./MoveNotices";
 import { attachmentProblem, useAttachmentProblem, visitQueue, writingProblem } from "./moveWriting";
+import { TerminalSettings } from "./ResumeTerminal";
 import { terminalRights } from "./terminalRights";
 
 function blocked(chat: ChatConversation, plan?: TerminalPlan) {
@@ -266,16 +267,8 @@ export function ToTerminal({
           {plan && (
             <>
               <p>{terminalRights(chat, plan)}</p>
-              {plan.folderSettings === "exclude" && <p>터미널에서도 이 폴더의 도구 설정을 불러오지 않습니다.</p>}
-              {plan.folderSettings === "allow" && <p>터미널에서도 이 폴더의 도구 설정을 사용할 수 있습니다.</p>}
+              <TerminalSettings plan={plan} />
               {needsConsent && <FolderConsent checked={consent} disabled={busy} choose={setConsent} />}
-              {plan.rights.map((name) => (
-                <p key={name}>
-                  프로필의 명령에 든 <code>{shown(name)}</code>도 터미널에서 적용됩니다.
-                </p>
-              ))}
-              {!!plan.rights.length && <p>프로필의 선택지가 위 권한보다 우선할 수 있습니다.</p>}
-              {!plan.rightsKnown && <p>프로필의 명령이 어떤 권한을 주는지 모두 확인하지 못했습니다.</p>}
             </>
           )}
           {planError && <Button onClick={() => void load()}>다시 시도</Button>}

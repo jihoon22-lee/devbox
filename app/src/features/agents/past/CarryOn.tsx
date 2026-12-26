@@ -120,9 +120,11 @@ export function FixedPlace({ draft, start }: { draft: StartDraft; start: ReturnT
       {chat?.reported.model && !way.choice.model && (
         <p>기본 모델을 확인할 수 없어 앞의 모델 {shown(chat.reported.model)}로 이어질 수 있습니다.</p>
       )}
-      {chat?.reported.effort && way.choice.effort === undefined && way.choice.model === chat.reported.model && (
-        <p>기본 추론 수준을 확인할 수 없어 앞의 추론 수준 {shown(chat.reported.effort)}로 이어질 수 있습니다.</p>
-      )}
+      {chat?.reported.effort &&
+        way.choice.effort === undefined &&
+        (!way.choice.model || way.choice.model === chat.reported.model) && (
+          <p>기본 추론 수준을 확인할 수 없어 앞의 추론 수준 {shown(chat.reported.effort)}로 이어질 수 있습니다.</p>
+        )}
       {profiles.data && !profile && <p role="alert">도구를 찾을 수 없습니다.</p>}
       {start.changedTool && <p role="alert">앞의 대화와 도구가 달라 이어서 할 수 없습니다.</p>}
       {start.offline && <p role="status">연결된 뒤에 이어서 할 수 있습니다.</p>}

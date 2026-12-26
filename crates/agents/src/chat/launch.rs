@@ -232,6 +232,7 @@ pub(super) fn raise_generation(chat: &mut ChatRow, folder: String, fresh: String
     chat.adapter = None;
     let record = &mut chat.record;
     record.folder = folder;
+    record.folder_identity = None;
     record.fresh = fresh;
     record.opening = record.chosen.clone();
     record.picked.clear();

@@ -47,7 +47,7 @@ pub use model::*;
 pub use past::{CarryOn, PastLeaves, PastReason, PastTask, TaskRef};
 pub use presets::{AgentPreset, AgentPresets, DeletePreset, NoParams, SavePreset};
 pub use service::{AgentRuntime, AgentsService};
-pub use start_task::{GetStart, StartAgentTask, StartTarget};
+pub use start_task::{StartAgentTask, StartTarget, StartedTask};
 pub use title::{SetAgentTitle, TitleExpect};
 pub const MIGRATIONS: &[Migration] = &[
     Migration {
@@ -90,7 +90,7 @@ method!(pub AgentsDeleted = "agents.deleted", query, GetDeleted => DeletedIds, A
 method!(pub AgentsHistoryKeep = "agents.history_keep", query, GetKeep => HistoryKeep, AgentsError);
 method!(pub AgentsHistoryKeepSet = "agents.history_keep_set", mutation(always), SetKeep => HistoryKeep, AgentsError);
 method!(pub AgentsCreate = "agents.create", mutation, CreateAgentTask => AgentTask, AgentsError);
-method!(pub AgentsStarted = "agents.started", query, GetStart => Option<String>, AgentsError);
+method!(pub AgentsStarted = "agents.started", query, StartAgentTask => Option<StartedTask>, AgentsError);
 method!(pub AgentsHandoverChanges = "agents.handover_changes", query, GetAgent => Option<Vec<HandoverFile>>, AgentsError);
 method!(pub AgentsStart = "agents.start", mutation, StartAgentTask => AgentTask, AgentsError);
 method!(pub AgentsPast = "agents.past", query, GetAgent => PastTask, AgentsError);
@@ -101,7 +101,7 @@ method!(pub AgentsGet = "agents.get", query, GetAgent => AgentTask, AgentsError)
 method!(pub AgentsProfiles = "agents.profiles", query, devbox_protocol::system::PingParams => AgentProfiles, AgentsError);
 method!(pub AgentsEvent = "agents.event", mutation, AgentEventParams => devbox_protocol::Done, AgentsError);
 method!(pub AgentsSend = "agents.send", mutation, SendToAgent => AgentTask, AgentsError);
-method!(pub AgentsResume = "agents.resume", mutation, GetAgent => AgentTask, AgentsError);
+method!(pub AgentsResume = "agents.resume", mutation, ResumeAgent => AgentTask, AgentsError);
 method!(pub AgentsRecoverConversation = "agents.recover_conversation", mutation, RecoverConversation => AgentTask, AgentsError);
 method!(pub AgentsReview = "agents.review", mutation, GetAgent => AgentTask, AgentsError);
 method!(pub AgentsRebase = "agents.rebase", mutation, RebaseAgent => AgentRebase, AgentsError);
@@ -235,6 +235,7 @@ mod cleanup;
 mod cleanup_safety;
 mod queries;
 mod resume;
+pub use resume::ResumeAgent;
 
 mod usage;
 mod usage_antigravity;

@@ -110,15 +110,50 @@ pub(crate) fn named_tool(name: &str) -> Option<&'static dyn Tool> {
     Some(adapter::tool(family))
 }
 
-fn allocate_port(tasks: &[AgentTask]) -> std::result::Result<u16, AgentsError> {
-    allocate_port_from(tasks, 20000)
+/// Reserve readable names even if an old closed task no longer decodes.
+/// The indexed state owns the port lifetime. Keyed reads and deletion stay strict.
+fn reservations(
+    tx: &rusqlite::Transaction<'_>,
+    project: Option<&Project>,
+) -> rusqlite::Result<(HashSet<u16>, HashSet<String>)> {
+    let mut stmt = tx.prepare_cached(
+        "SELECT state,project_id,
+        CASE WHEN json_valid(body) THEN json_extract(body,'$.port') END,
+        CASE WHEN json_valid(body) THEN json_extract(body,'$.branch') END,
+        CASE WHEN json_valid(body) THEN json_extract(body,'$.projectId') END,
+        CASE WHEN json_valid(body) THEN json_extract(body,'$.worktreePath') END
+        FROM agents_tasks",
+    )?;
+    let mut rows = stmt.query([])?;
+    let mut ports = HashSet::new();
+    let mut names = HashSet::new();
+    while let Some(row) = rows.next()? {
+        if row.get::<_, String>(0)? != "closed" {
+            ports.insert(row.get::<_, u16>(2)?);
+        }
+        let Some(project) = project else { continue };
+        let text = |col: usize| row.get_ref(col).ok().and_then(|value| value.as_str().ok());
+        if [text(1), text(4)].contains(&Some(project.id.as_str()))
+            && let Some(slug) = text(3).and_then(|name| name.strip_prefix("agent/"))
+        {
+            names.insert(slug.to_owned());
+        }
+        if let Some(path) = text(5) {
+            reserve_path(&mut names, Path::new(&project.path), Path::new(path));
+        }
+    }
+    Ok((ports, names))
 }
-fn allocate_port_from(tasks: &[AgentTask], start: u16) -> std::result::Result<u16, AgentsError> {
-    let used: HashSet<_> = tasks
-        .iter()
-        .filter(|t| t.state != AgentState::Closed)
-        .map(|t| t.port)
-        .collect();
+
+fn reserve_path(taken: &mut HashSet<String>, repo: &Path, path: &Path) {
+    if let Some(slug) = path.file_name().and_then(|s| s.to_str())
+        && crate::plan::worktree_dir(repo, slug).is_ok_and(|dir| dir == path)
+    {
+        taken.insert(slug.to_owned());
+    }
+}
+
+fn allocate_port_from(used: &HashSet<u16>, start: u16) -> std::result::Result<u16, AgentsError> {
     for base in (u32::from(start)..=65520).step_by(10) {
         let base = base as u16;
         if used.contains(&base) {
@@ -223,7 +258,7 @@ impl AgentsService {
                             return Ok(Err(AgentsError::ProjectNotFound { id: id.clone() }));
                         }
                     }
-                    let existing = store::list(tx, i64::MIN)?;
+                    let (ports, names) = reservations(tx, branched.as_ref())?;
                     let (branch, worktree) = match branch.as_mut().zip(branched.as_ref()) {
                         Some((NewBranch { given, taken }, project)) => {
                             // A name of a deleted task stays taken: its work folder had a path
@@ -233,20 +268,10 @@ impl AgentsService {
                             let repo = Path::new(&project.path);
                             let mut paths = tx.prepare_cached("SELECT worktree_path FROM agents_deleted WHERE worktree_path IS NOT NULL")?;
                             for path in paths.query_map([], |row| row.get::<_,String>(0))? {
-                                let path = PathBuf::from(path?);
-                                if let Some(slug) = path.file_name().and_then(|s| s.to_str())
-                                    && crate::plan::worktree_dir(repo, slug).is_ok_and(|dir| dir == path)
-                                {
-                                    taken.insert(slug.to_owned());
-                                }
+                                reserve_path(taken, repo, Path::new(&path?));
                             }
-                            let stored = existing
-                                .iter()
-                                .filter(|task| {
-                                    task.owner_project().ok() == Some(project.id.as_str())
-                                })
-                                .filter_map(|task| task.branch.as_ref());
-                            for branch in stored.chain(&deleted) {
+                            taken.extend(names);
+                            for branch in &deleted {
                                 if let Some(slug) = branch.strip_prefix("agent/") {
                                     taken.insert(slug.into());
                                 }
@@ -277,7 +302,7 @@ impl AgentsService {
                     {
                         return Ok(Err(e));
                     }
-                    let port = match allocate_port(&existing) {
+                    let port = match allocate_port_from(&ports, 20000) {
                         Ok(v) => v,
                         Err(e) => return Ok(Err(e)),
                     };
@@ -462,7 +487,7 @@ mod tests {
                 Some((base, block.swap_remove(3)))
             })
             .expect("available owned block");
-        assert!(allocate_port_from(&[], base).expect("owned fixture") >= base + 10);
+        assert!(allocate_port_from(&HashSet::new(), base).expect("owned fixture") >= base + 10);
         drop(listener);
     }
 }

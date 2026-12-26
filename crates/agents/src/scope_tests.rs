@@ -155,6 +155,7 @@ fn a_move_waits_for_the_end_of_every_scope() {
         let task = AgentTask {
             mode: AgentMode::Chat,
             state: AgentState::Idle,
+            workdir: s.f.repo.to_string_lossy().into_owned(),
             ..s.task()
         };
         svc.db

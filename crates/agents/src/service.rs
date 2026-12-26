@@ -240,8 +240,12 @@ impl AgentsService {
                     let was_recovering =
                         task.reason.as_deref() == Some(crate::claude_recovery::REASON);
                     let previous_state = task.state;
+                    let previous_session = task.session_id.clone();
                     if !f(&mut task, binding.as_mut()) {
                         return Ok(Err(None));
+                    }
+                    if let Some(b) = binding.as_mut() {
+                        b.record_switch(&task, previous_session);
                     }
                     if let Some(binding) = binding.filter(|b| Some(b) != stored.as_ref()) {
                         store::put_binding(tx, &id, &binding)?;

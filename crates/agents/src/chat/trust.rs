@@ -254,6 +254,10 @@ impl Found {
     }
 }
 
+#[path = "terminal_files.rs"]
+mod terminal_files;
+pub(super) use terminal_files::terminal_files;
+
 /// `file` as seen from the folder it is in, so that a work folder's file has the name of the
 /// project's. A folder within the owner keeps its own name in front: what one task was allowed
 /// does not count for the next one.
@@ -574,6 +578,9 @@ impl AgentsService {
         once: Option<TrustAnswer>,
     ) -> std::result::Result<ChatRow, LaunchError> {
         let work = Path::new(&chat.record.folder);
+        let identity = FolderId::of(work)
+            .map_err(|_| LaunchError::refused())?
+            .to_string();
         let permission = chat.record.opening.permission.as_deref();
         let failed = |error: Fail<AgentsError>| {
             // The text of either can name a folder.
@@ -604,6 +611,7 @@ impl AgentsService {
                 let stored = self
                     .chat_write(&task.id, chat.generation, move |_, chat, _| {
                         chat.record.generation_trust = once;
+                        chat.record.folder_identity = Some(identity);
                         chat.record.trust = Some(UsedTrust { settings, shown });
                         Ok(chat.clone())
                     })

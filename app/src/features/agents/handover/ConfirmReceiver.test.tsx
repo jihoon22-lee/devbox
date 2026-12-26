@@ -296,7 +296,9 @@ test.each(["found", "missing", "changed", "locked", "lookup failed"])(
       .save({ ...filled, requestId: "unsure", baseBranch: "", branch: null, title: "", projectId: null, sent: "chat" });
     const { wire, created } = await openStart(support);
     wire.answers["agents.started"] = () =>
-      result === "lookup failed" ? { error: { code: "internal" } } : { result: result === "found" ? "existing" : null };
+      result === "lookup failed"
+        ? { error: { code: "internal" } }
+        : { result: result === "found" ? { id: "existing", same: true } : null };
     wire.answers["secrets.mask"] = ({ text }) =>
       result === "locked"
         ? { error: { code: "secrets_locked" } }
@@ -305,7 +307,11 @@ test.each(["found", "missing", "changed", "locked", "lookup failed"])(
     fireEvent.click(yes());
     fireEvent.click(send());
     await waitFor(() => expect(wire.requests("agents.started")).toHaveLength(1));
-    expect(wire.request("agents.started").params).toEqual({ requestId: "unsure" });
+    expect(wire.request("agents.started").params).toMatchObject({
+      requestId: "unsure",
+      prompt: filled.prompt,
+      handover: true,
+    });
     if (result === "found") expect(created).toHaveBeenCalledWith("existing");
     if (result === "missing") expect(wire.starts()[0]).toMatchObject({ requestId: "unsure", handover: true });
     if (result === "changed") {

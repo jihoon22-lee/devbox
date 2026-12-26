@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { messageFor, messageText } from "../../rpc/messages";
-import { useRpcMutation, useRpcQuery } from "../../rpc/query";
+import { useRpcQuery } from "../../rpc/query";
 import { useFirstDataPaint } from "../../shell/paintTrace";
 import { Button, EmptyState, ErrorState } from "../../ui";
 import { useProjectData } from "../projects/ProjectData";
@@ -12,6 +12,7 @@ import { AgentRow, FocusLeftContext } from "./AgentRow";
 import s from "./Agents.module.css";
 import type { useAgentsData } from "./hooks";
 import { type AgentTask, filterTasks, groupByUrgency, isAgentFilterActive, taskPlace, toolLabel } from "./model";
+import { useTerminalResume } from "./past/ResumeTerminal";
 import { useAgentsUi } from "./ui";
 
 export function AgentList({
@@ -29,7 +30,7 @@ export function AgentList({
   const scope = scopeOf(useCurrentProject());
   const filter = useAgentsUi((state) => state.filter);
   const resetFilter = useAgentsUi((state) => state.resetFilter);
-  const resume = useRpcMutation("agents.resume");
+  const resume = useTerminalResume();
   const qc = useQueryClient();
   const resumingRef = useRef(false);
   const mountedRef = useRef(true);
@@ -64,7 +65,8 @@ export function AgentList({
       for (const task of lost) {
         if (!mountedRef.current) break;
         try {
-          const updated = await resume.mutateAsync({ id: task.id });
+          const updated = await resume.run(task);
+          if (!updated) break;
           qc.setQueryData(["agents.get", { id: task.id }], updated);
           for (const queryKey of agentTaskKeys(task.id)) void qc.invalidateQueries({ queryKey }).catch(() => {});
         } catch {
@@ -83,6 +85,7 @@ export function AgentList({
     <div className={s.list}>
       <div className={s.header}>{header}</div>
       {showFilters && <AgentFilterBar tasks={data.tasks} profiles={data.profiles.data?.items} />}
+      {resume.dialog}
       {banner}
       {error && (
         <ErrorState

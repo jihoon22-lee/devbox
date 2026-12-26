@@ -298,6 +298,9 @@ pub struct ChatRecord {
     pub prepare: Vec<String>,
     /// The real path this generation opened.
     pub folder: String,
+    /// Identity of the directory at the last trust check for this generation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder_identity: Option<String>,
     /// How this generation was opened with the settings files of its folder. `None` before the
     /// last look at them.
     pub trust: Option<UsedTrust>,

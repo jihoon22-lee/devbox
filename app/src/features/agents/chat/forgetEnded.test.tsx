@@ -47,8 +47,14 @@ test.each([
 
 test("a reservation that was edited in another window stays", () => {
   edit("예약한 글");
-  // The other window goes on writing. This one is not told.
-  storeEdit("ended", { instruction: "i", original: "예약한 글", text: "저기서 고친 글" });
+  const seen = storedEdits().ended!;
+  const changed = { ...seen, text: "저기서 고친 글" };
+  // A first write that saw no edit cannot overwrite this one.
+  storeEdit("ended", changed);
+  expect(storedEdits().ended).toEqual(seen);
+  // The other window read the shared revision and goes on writing. This one is not told.
+  storeEdit("ended", changed, seen);
+  expect(storedEdits().ended).toEqual(changed);
   forgetEnded("ended");
   expect(storedEdits().ended?.text).toBe("저기서 고친 글");
 });

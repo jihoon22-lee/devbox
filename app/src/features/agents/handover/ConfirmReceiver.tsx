@@ -36,7 +36,8 @@ export function FolderConsent({
   return (
     <div>
       <p>
-        이 도구의 터미널에서는 폴더 설정을 제외할 수 없습니다. 폴더에 지정한 프로그램이나 명령이 실행될 수 있습니다.
+        터미널에서 이 폴더의 도구 설정을 사용하려면 따로 허용해야 합니다. 폴더에 지정한 프로그램이나 명령이 실행될 수
+        있습니다.
       </p>
       <label className={s.check}>
         <input

@@ -332,6 +332,7 @@ function NewTaskForm(props: Props & { opening: Opening; replacing: boolean }) {
           {(!profiles.data || (rules && !projects.data)) && !queryError && (
             <p role="status">프로젝트와 도구를 불러오는 중…</p>
           )}
+          {start.previousStart && <EarlierStart id={start.previousStart} open={started} />}
           {start.notice && <p role="alert">{start.notice}</p>}
           {!folderRefused && failure && <p role="alert">{failure}</p>}
           {guarded && (said || start.receiver.failed) && (
@@ -355,6 +356,17 @@ function NewTaskForm(props: Props & { opening: Opening; replacing: boolean }) {
         />
       )}
     </>
+  );
+}
+
+function EarlierStart({ id, open }: { id: string; open(id: string): void }) {
+  return (
+    <div role="alert">
+      먼저 보낸 내용으로 시작된 작업이 있습니다. 이 초안은 그대로 둡니다.{" "}
+      <Button size="sm" onClick={() => open(id)}>
+        열기
+      </Button>
+    </div>
   );
 }
 

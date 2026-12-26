@@ -1,6 +1,7 @@
 //! Claude Code: JSON lines over pipes, one conversation per process.
 
 mod command;
+pub use command::can_exclude;
 mod compact;
 mod config;
 mod git;

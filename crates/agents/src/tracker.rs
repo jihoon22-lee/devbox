@@ -89,11 +89,24 @@ pub(crate) struct Binding {
     /// Exact approved terminal plan when a chat moved. Rechecked on launch and retry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal_plan: Option<String>,
+    /// The original rights and command remain fixed until the tool records a switch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_base: Option<String>,
+    /// A turn reported another conversation on the current, verified launch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switched_session: Option<String>,
     /// A terminal handover retains the profile the user confirmed, also on restart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handover_profile: Option<String>,
 }
 impl Binding {
+    /// Only a report bound to this launch can attest to a terminal switch.
+    pub(crate) fn record_switch(&mut self, task: &crate::AgentTask, before: Option<String>) {
+        if task.was_chat && !task.tool_exited && task.session_id != before {
+            self.switched_session = task.session_id.clone();
+        }
+    }
+
     pub fn new(launch_ms: i64) -> Self {
         Self {
             launch_ms,
@@ -116,6 +129,8 @@ impl Binding {
             unconfirmed_session: false,
             from_chat: false,
             terminal_plan: None,
+            terminal_base: None,
+            switched_session: None,
             handover_profile: None,
         }
     }

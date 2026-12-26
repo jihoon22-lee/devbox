@@ -188,13 +188,31 @@ test.each([
   );
   expect(screen.getByText(note)).toBeInTheDocument();
   await waitFor(() => expect(wire.client.state).toBe("ready"));
-  await userEvent.click(screen.getByRole("button", { name: "재개" }));
-  await waitFor(() => expect(wire.requests("agents.resume")).toHaveLength(1));
-  expect(wire.request("agents.resume").params).toEqual({ id: "f" });
+  const resume = async (attempt: number) => {
+    await userEvent.click(screen.getByRole("button", { name: "재개" }));
+    if (reason === "session_lost") {
+      await waitFor(() => expect(wire.requests("agents.terminal_plan")).toHaveLength(attempt));
+      await act(async () =>
+        wire.reply("agents.terminal_plan", {
+          plan: "same",
+          generation: 1,
+          used: true,
+          settingsVersion: 1,
+          rights: [],
+          rightsKnown: true,
+        }),
+      );
+    }
+    await waitFor(() => expect(wire.requests("agents.resume")).toHaveLength(attempt));
+    expect(wire.request("agents.resume", -1).params).toEqual({
+      id: "f",
+      ...(reason === "session_lost" && { plan: "same" }),
+    });
+  };
+  await resume(1);
   await act(async () => wire.deliver({ type: "response", id: wire.request("agents.resume").id, error: { code } }));
   expect(await screen.findByRole("alert")).toHaveTextContent("재개");
-  await userEvent.click(screen.getByRole("button", { name: "재개" }));
-  await waitFor(() => expect(wire.requests("agents.resume")).toHaveLength(2));
+  await resume(2);
   await act(async () => wire.reply("agents.resume", task("f")));
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 });

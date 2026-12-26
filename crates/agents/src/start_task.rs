@@ -86,8 +86,9 @@ pub struct StartAgentTask {
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct GetStart {
-    pub request_id: String,
+pub struct StartedTask {
+    pub id: String,
+    pub same: bool,
 }
 
 /// What makes two requests the same one: everything but the ID and the answers to a question about
@@ -111,16 +112,22 @@ pub(crate) fn content_hash(p: &StartAgentTask) -> Result<String> {
 }
 
 impl AgentsService {
-    /// Reconcile an uncertain start without re-sending its prompt or opening a tool.
-    pub async fn started(&self, p: GetStart) -> Result<Option<String>> {
+    /// Check the exact attempted start without opening a tool or returning the request hash.
+    pub async fn started(&self, p: StartAgentTask) -> Result<Option<StartedTask>> {
         use rusqlite::OptionalExtension;
         crate::limits::identity(&p.request_id)?;
+        let hash = content_hash(&p)?;
         self.db
             .read(move |tx| {
                 tx.query_row(
-                    "SELECT id FROM agents_tasks WHERE request_id=?1",
-                    [p.request_id],
-                    |row| row.get(0),
+                    "SELECT id,request_hash IS ?2 FROM agents_tasks WHERE request_id=?1",
+                    [p.request_id, hash],
+                    |row| {
+                        Ok(StartedTask {
+                            id: row.get(0)?,
+                            same: row.get(1)?,
+                        })
+                    },
                 )
                 .optional()
             })

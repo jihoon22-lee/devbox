@@ -3,7 +3,7 @@ import { Ellipsis } from "lucide-react";
 import { createContext, type RefObject, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Methods, Run } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
-import { useRpcMutation, useRpcQuery } from "../../rpc/query";
+import { useRpcQuery } from "../../rpc/query";
 import { usePageVisible } from "../../shell/visibility";
 import { Button, Menu, useToasts } from "../../ui";
 import { openItems, rowOpener } from "../../workbench/menus";
@@ -15,6 +15,7 @@ import { AgentStateMark } from "./AgentStateMark";
 import s from "./Agents.module.css";
 import { ConversationRecovery } from "./ConversationRecovery";
 import { type AgentTask, attentionNote, failureLabel, isChat, ownerProject } from "./model";
+import { useTerminalResume } from "./past/ResumeTerminal";
 import { TokenMetrics } from "./TokenMetrics";
 
 /** The row's own menu: where to open the task, and its folder while it is open. */
@@ -112,7 +113,7 @@ export function AgentRow({
   stats?: Methods["agents.git_stats"]["result"]["items"][number];
   resources?: Methods["agents.resources"]["result"]["items"][number];
 }) {
-  const resume = useRpcMutation("agents.resume"),
+  const resume = useTerminalResume(),
     qc = useQueryClient(),
     pending = useRef(false);
   const row = useRef<HTMLDivElement>(null);
@@ -147,7 +148,8 @@ export function AgentRow({
     if (pending.current) return;
     pending.current = true;
     try {
-      const updated = await resume.mutateAsync({ id: task.id });
+      const updated = await resume.run(task);
+      if (!updated) return;
       qc.setQueryData(["agents.get", { id: task.id }], updated);
       for (const queryKey of agentTaskKeys(task.id)) void qc.invalidateQueries({ queryKey }).catch(() => {});
     } catch {
@@ -165,6 +167,7 @@ export function AgentRow({
       : attentionNote(task);
   return (
     <div ref={row} className={s.row} data-selected={selected || undefined} data-state={task.state}>
+      {resume.dialog}
       <div className={s.top}>
         <button
           ref={opener}

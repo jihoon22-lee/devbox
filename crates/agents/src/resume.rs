@@ -1,7 +1,7 @@
 use crate::{
     chat::{
         terminal_policy,
-        to_terminal::{original_chat, preview, terminal_command},
+        to_terminal::{original_chat, terminal_command},
     },
     model::*,
     past::free,
@@ -12,22 +12,50 @@ use crate::{
     tool_lifecycle::Phase,
 };
 use devbox_protocol::Internal;
+use serde::{Deserialize, Serialize};
 use std::{path::Path, sync::Arc};
+use ts_rs::TS;
+
+/// The approved terminal plan when resuming a moved task.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct ResumeAgent {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub plan: Option<String>,
+}
+
 impl AgentsService {
     /// Track the launch independently of the RPC waiter so cancellation cannot orphan tmux.
     pub async fn resume(self: &Arc<Self>, id: &str) -> Result<AgentTask> {
-        self.launch_after_exit(id, None).await
+        self.resume_confirmed(id, None).await
+    }
+    pub async fn resume_confirmed(
+        self: &Arc<Self>,
+        id: &str,
+        plan: Option<String>,
+    ) -> Result<AgentTask> {
+        self.launch_checked(id, None, plan).await
     }
     pub(crate) async fn launch_after_exit(
         self: &Arc<Self>,
         id: &str,
         recovery: Option<RecoverConversation>,
     ) -> Result<AgentTask> {
+        self.launch_checked(id, recovery, None).await
+    }
+    async fn launch_checked(
+        self: &Arc<Self>,
+        id: &str,
+        recovery: Option<RecoverConversation>,
+        confirmed: Option<String>,
+    ) -> Result<AgentTask> {
         let service = self.clone();
         let id = id.to_owned();
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.background.spawn(async move {
-            let result = service.resume_owned(&id, recovery).await;
+            let result = service.resume_owned(&id, recovery, confirmed).await;
             let _ = tx.send(result);
         });
         rx.await.internal("resume task completion")?
@@ -36,6 +64,7 @@ impl AgentsService {
         &self,
         id: &str,
         recovery: Option<RecoverConversation>,
+        confirmed: Option<String>,
     ) -> Result<AgentTask> {
         // A task's profile is fixed when it is created, so its CLI is looked up before the shared
         // action lock: a slow shell must not hold up other tasks. The result is checked below,
@@ -161,8 +190,6 @@ impl AgentsService {
         if let Some((tool, session)) = talk.clone() {
             let own = task.id.clone();
             let moved = task.was_chat;
-            let current = profile.clone();
-            let expected = binding.terminal_plan.clone();
             let checked = self.db.read(move |tx| {
                 if let Err(held) = free(tx, &tool, &session, Some(&own))? {
                     return Ok(Err(held));
@@ -170,20 +197,26 @@ impl AgentsService {
                 if !moved {
                     return Ok(Ok(None));
                 }
-                let Some(chat) = original_chat(tx, &own, &tool, &session)? else {
-                    return Ok(Err(terminal_policy::changed()));
-                };
-                let plan = family.and_then(|family| preview(&chat, &current, family).ok());
-                if plan.is_none_or(|plan| Some(plan.plan) != expected) {
-                    return Ok(Err(terminal_policy::changed()));
-                }
-                Ok(Ok(Some(chat)))
+                Ok(Ok(original_chat(tx, &own, &tool, &session)?))
             });
             original = checked.await.internal("read who has the conversation")??;
             if let Some(chat) = &original {
                 tool_command = terminal_command(&profile.command, &chat.record).0;
             }
         }
+        let approved = if task.was_chat {
+            let plan = self.terminal_plan(GetAgent { id: id.to_owned() }).await?;
+            let expected = confirmed.as_ref().or(binding.terminal_plan.as_ref());
+            if expected != Some(&plan.plan) || plan.session != session_id {
+                return Err(terminal_policy::changed().into());
+            }
+            Some(plan.plan)
+        } else {
+            if confirmed.is_some() {
+                return Err(terminal_policy::changed().into());
+            }
+            None
+        };
         let variables = if task.was_chat || binding.handover_profile.is_some() {
             terminal_policy::configure(
                 &profile,
@@ -292,6 +325,7 @@ impl AgentsService {
         let initial_session = session_id.clone();
         let hub = self.hub.clone();
         let approvals = self.approvals.clone();
+        let home = self.paths.home.clone();
         let previous_binding = self
             .db
             .write_checked_with_commit(
@@ -308,6 +342,29 @@ impl AgentsService {
                         crate::store::get(tx, &key)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
                     let previous = current.state;
                     let previous_binding = binding.clone();
+                    if let Some(approved) = approved {
+                        use crate::chat::store::{self as chats, ReadChat};
+                        let (Some(family), ReadChat::Found(chat)) =
+                            (family, chats::read(tx, &key)?)
+                        else {
+                            return Ok(Err(terminal_policy::changed()));
+                        };
+                        let current_plan = terminal_policy::checked_plan(
+                            &chat,
+                            &profile,
+                            family,
+                            &current,
+                            &home,
+                            Some(&binding),
+                        );
+                        if current.session_id != initial_session
+                            || current.profile != profile.id
+                            || !current_plan.is_ok_and(|plan| plan.plan == approved)
+                        {
+                            return Ok(Err(terminal_policy::changed()));
+                        }
+                        binding.terminal_plan = Some(approved);
+                    }
                     binding.launch_ms = launch;
                     binding.launch_id = Some(generation);
                     binding.generation = scope_generation;

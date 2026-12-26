@@ -2,16 +2,146 @@
 use super::{
     launch::{ends_elsewhere, place},
     model::ChatRecord,
-    to_terminal::TerminalFolderSettings,
+    store::ChatRow,
+    to_terminal::{TerminalFolderSettings, preview},
 };
 use crate::{
     AgentsError,
+    limits::identity,
+    model::AgentTask,
+    past::cli_id,
     profile::{Hooks, ToolProfile, chat_family},
     service::Result,
+    tracker::Binding,
 };
 use devbox_harness::adapter::{self, Family, FolderSettings, Open};
+use devbox_protocol::Internal;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::Path;
+use ts_rs::TS;
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalPlan {
+    #[serde(skip)]
+    #[ts(skip)]
+    pub(crate) base: String,
+    /// Confirm requires separate consent before submitting this plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub folder_settings: Option<TerminalFolderSettings>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub needs_confirmation: bool,
+    // The current CLI conversation when the terminal is being resumed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub session: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub folder_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub more_folder_files: Option<u32>,
+    pub generation: u32,
+    pub settings_version: u32,
+    pub used: bool,
+    pub plan: String,
+    pub rights: Vec<String>,
+    pub rights_known: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub chosen_permission: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub current_permission: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub current_detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub carried_permission: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub uncarried_permission: Option<String>,
+}
+
+/// The same calculation at preview, at the final move and immediately before a launch.
+/// A switch attested by the new launch starts with the profile's rights, never the old chat's.
+pub(crate) fn checked_plan(
+    chat: &ChatRow,
+    profile: &ToolProfile,
+    family: Family,
+    task: &AgentTask,
+    home: &Path,
+    binding: Option<&Binding>,
+) -> Result<TerminalPlan> {
+    let mut switched = None;
+    if let Some(binding) = binding {
+        let session = task.session_id.as_deref().ok_or_else(changed)?;
+        let talk = chat
+            .record
+            .conversation
+            .as_ref()
+            .filter(|talk| talk.used)
+            .ok_or_else(changed)?;
+        if cli_id(&chat.record.tool, &talk.id).as_deref() != Some(session) {
+            if binding.switched_session.as_deref() != Some(session) {
+                return Err(changed().into());
+            }
+            identity(session)?;
+            let mut conversation = talk.clone();
+            conversation.id = session.to_owned();
+            let mut row = chat.clone();
+            row.record = ChatRecord {
+                tool: chat.record.tool.clone(),
+                conversation: Some(conversation),
+                ..Default::default()
+            };
+            switched = Some(row);
+        }
+    }
+    let current = switched.as_ref().unwrap_or(chat);
+    let mut plan = preview(current, profile, family)?;
+    if switched.is_none()
+        && binding
+            .and_then(|b| b.terminal_base.as_ref())
+            .is_some_and(|base| *base != plan.base)
+    {
+        return Err(changed().into());
+    }
+    let (files, allowed) = super::trust::terminal_files(
+        Path::new(&task.workdir),
+        home,
+        family,
+        &profile.command,
+        &current.record,
+    )?;
+    use TerminalFolderSettings::*;
+    if matches!(plan.folder_settings, Some(Allow)) && !allowed
+        || matches!(plan.folder_settings, Some(Exclude)) && !files.without
+    {
+        plan.folder_settings = Some(Confirm);
+    }
+    if binding.is_some() {
+        plan.session = task.session_id.clone();
+    }
+    let data = serde_json::to_vec(&(
+        &plan.base,
+        &files.digest,
+        plan.folder_settings,
+        profile_hash(profile),
+    ))
+    .internal("describe the terminal folder")?;
+    plan.plan = format!("{:x}", Sha256::digest(data));
+    plan.needs_confirmation = binding.is_some_and(|b| b.terminal_plan.as_ref() != Some(&plan.plan));
+    if plan.folder_settings == Some(Confirm) {
+        plan.folder_files = files.files;
+        plan.more_folder_files = (files.more > 0).then_some(files.more);
+    }
+    Ok(plan)
+}
 
 impl crate::AgentProfiles {
     pub(crate) fn for_start(items: Vec<ToolProfile>) -> Self {
@@ -106,6 +236,9 @@ pub(super) fn asks(record: &ChatRecord) -> bool {
 
 pub(crate) fn policy(profile: &ToolProfile, record: Option<&ChatRecord>) -> TerminalFolderSettings {
     use TerminalFolderSettings::*;
+    if profile.hooks == Hooks::Claude && !adapter::claude::can_exclude(&profile.command) {
+        return Confirm;
+    }
     if profile.hooks != Hooks::Omp
         && record.is_some_and(|r| {
             !asks(r)
@@ -117,7 +250,7 @@ pub(crate) fn policy(profile: &ToolProfile, record: Option<&ChatRecord>) -> Term
         return Allow;
     }
     match profile.hooks {
-        Hooks::Claude if !profile.command.contains("--setting-sources") => Exclude,
+        Hooks::Claude => Exclude,
         Hooks::Opencode
             if !profile.command.contains("--server")
                 && adapter::opencode::can_exclude(&profile.command) =>
@@ -140,6 +273,13 @@ pub(crate) fn configure(
         return Ok(vec![]);
     }
     if profile.hooks == Hooks::Claude {
+        let here = place(folder, home, &profile.command);
+        if !adapter::tool(Family::Claude)
+            .trust_files(&here)
+            .is_ok_and(|files| files.without)
+        {
+            return Err(changed().into());
+        }
         command.push_str(" --setting-sources=user");
         return Ok(vec![]);
     }

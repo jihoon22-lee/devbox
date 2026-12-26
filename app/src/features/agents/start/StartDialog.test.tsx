@@ -287,6 +287,28 @@ test.each(["", "첫 글"])("a failed draft write reopens the local text over %j"
   expect(stored().prompt).toBe("여기서 더 쓴 지시");
 });
 
+test("a lost reuse refusal keeps the second draft when the first start is found", async () => {
+  const { wire, created } = await open();
+  fireEvent.change(prompt(), { target: { value: "먼저 보낸 글" } });
+  const first = await start(wire);
+  await reconnect(wire);
+  fireEvent.change(prompt(), { target: { value: "다시 쓴 글" } });
+  expect(await start(wire, 2)).toMatchObject({ requestId: first.requestId, prompt: "다시 쓴 글" });
+  await reconnect(wire);
+  wire.answers["agents.started"] = () => ({ result: { id: "first", same: false } });
+  await userEvent.click(startButton());
+  await waitFor(() => expect(wire.requests("agents.started")).toHaveLength(1));
+  expect(wire.request("agents.started").params).toEqual(wire.starts()[1]);
+  expect(created).not.toHaveBeenCalled();
+  expect(prompt()).toHaveValue("다시 쓴 글");
+  expect(stored().prompt).toBe("다시 쓴 글");
+  expect(screen.getByText(/먼저 보낸 내용으로 시작된 작업이 있습니다/)).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "열기" }));
+  expect(created).toHaveBeenCalledWith("first");
+  expect(stored().prompt).toBe("다시 쓴 글");
+  expect(wire.starts()).toHaveLength(2);
+});
+
 test("the request survives a reload of the window", async () => {
   const before = await open();
   await userEvent.type(prompt(), "fix it");
