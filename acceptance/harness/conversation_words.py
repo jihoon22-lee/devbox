@@ -29,6 +29,12 @@ def says_five(text):
     return re.findall(r'\d+|다섯', text or '')[-1:] in (['5'], ['다섯'])
 
 
+def delegation_call(name, own):
+    # Antigravity reads the descriptions of the tools it was offered from files before it calls one.
+    return bool(own and name in ('list_targets', 'start_child', 'child_status')
+                or re.match(r'(read|view|list|search|find|get)(_|$|[A-Z])', name))
+
+
 def shape(items):
     """Kinds, lengths and names of tools: enough to see why a check failed, and none of the words."""
     return [f"{i['name'][:40]}/{row.get('own')}" if i['kind'] == 'tool' else f"{i['kind']}:{len(i.get('text') or '')}"

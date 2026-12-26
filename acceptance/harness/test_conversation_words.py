@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import conversation_use as use
 from conversation_box import LIMIT, Stop
-from conversation_words import says_five, shape, turn_replies
+from conversation_words import delegation_call, says_five, shape, turn_replies
 
 
 def row(kind, text='', **more):
@@ -25,6 +25,12 @@ class Words(unittest.TestCase):
             self.assertTrue(says_five(text), text)
         for text in ('', None, '넷', '55', '5, 6'):
             self.assertFalse(says_five(text), text)
+
+    def test_a_look_is_fine_and_a_change_is_not(self):
+        for name, own in [('start_child', True), ('read_file', None), ('read', False), ('list_dir', False)]:
+            self.assertTrue(delegation_call(name, own), name)
+        for name, own in [('start_child', False), ('send_child', True), ('bash', False), ('ready_to_write', False), ('write_file', None)]:
+            self.assertFalse(delegation_call(name, own), name)
 
     def test_the_shape_has_no_words(self):
         seen = shape([dict(body=dict(kind='answer', text='비밀')), dict(own=True, body=dict(kind='tool', name='start_child'))])

@@ -7,7 +7,7 @@ import re, secrets, signal
 import sys, time, uuid
 
 from conversation_rest import configure_rest, poll_deadline, rest
-from conversation_words import body, replies, says_five, shape, turn_replies
+from conversation_words import body, delegation_call, replies, says_five, shape, turn_replies
 from conversation_box import Box, LIMIT, REPO, Stop, ledger, require, units, until, work_folder
 
 PERMISSION = dict(zip(LIMIT, ('read-only', 'plan', 'ask', 'plan', 'unasked', 'always-ask')))
@@ -148,8 +148,8 @@ class Journey:
             require(not item.get('questions') and kind != 'request', 'question')
             if kind == 'tool':
                 require(item['name'] not in ('send_child', 'devbox_send_child'), 'child-count')
-                require(not child_task and 'delegate' in self.sent and (importing or row.get('own')) and
-                        item['name'] in ('list_targets', 'start_child', 'child_status'), 'delivery')
+                require(not child_task and 'delegate' in self.sent and
+                        delegation_call(item['name'], importing or row.get('own')), 'delivery')
             else:
                 require(kind in ('answer', 'user', 'thinking', 'notice'), 'delivery')
             require(item.get('level') != 'error' and code not in (
