@@ -2,12 +2,13 @@
  * The tools that the journeys of `chat.spec.ts` run with. A further tool is a further entry here and a profile in
  * `support.ts`: the journeys stay as they are.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { queue } from "./chatQueue";
-import { log } from "./chatScreen";
-import type { Stack } from "./support";
+import { answered, log, openChat } from "./chatScreen";
+import { expect, type Stack } from "./support";
 
 const SETTINGS = ["model", "effort", "permission"] as const;
 type SettingKey = (typeof SETTINGS)[number];
@@ -477,3 +478,69 @@ export const CHAT_TOOLS: ChatTool[] = [
 /** The instructions among what was received, in their order. */
 export const instructions = (received: Received[]) =>
   received.flatMap((each) => (each.what === "instruct" ? [each.text] : []));
+
+/** The same two read-only targets, confirmed at start or after the first turn. */
+export async function beginDelegation(page: Page, stack: Stack, enable: "at start" | "in chat") {
+  const targets = [
+    { profile: "codex-fake", label: "Codex Fake", name: "검토", permission: "read-only" },
+    { profile: "chat", label: "Chat Fake", name: "시험", permission: "narrow" },
+  ];
+  const parent = CHAT_TOOLS.find((tool) => tool.name === "claude")!;
+  const folder = join(stack.home, "delegate");
+  mkdirSync(folder);
+  parent.prepare(stack);
+  writeFileSync(join(stack.codexHome, "fake.json"), JSON.stringify({ models: CODEX_MODELS, child: true }));
+  writeFileSync(stack.chatScript, JSON.stringify([{ on: "words", child: true, models: SYNTHETIC_MODELS }]));
+  const { id } = await stack.rpc("agents.start", {
+    requestId: randomUUID(),
+    target: { kind: "directory", path: folder, projectId: null },
+    profile: "claude-fake",
+    mode: "chat",
+    title: "맡기는 대화",
+    prompt: "시작 전",
+    settings: { permission: "default" },
+    delegation:
+      enable === "at start"
+        ? targets.map(({ name, profile, permission }) => ({
+            name,
+            profile,
+            settings: { permission },
+            place: { kind: "folder" as const, path: folder },
+            shared: false,
+            confirm: true,
+            step: "reads" as const,
+          }))
+        : undefined,
+  });
+  await openChat(page, stack, id);
+  await answered(page, "시작 전");
+  if (enable === "in chat") {
+    await page.getByRole("button", { name: "작업 위임: 꺼짐", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "작업 위임" });
+    for (const { label, name } of targets) {
+      await press(dialog, "대상 추가");
+      const form = page.getByRole("dialog", { name: "대상 추가" });
+      await form.getByRole("combobox", { name: "도구" }).click();
+      await page.getByRole("option", { name: label, exact: true }).click();
+      await form.getByRole("button", { name: /^권한 / }).click();
+      await page.getByRole("menuitemradio", { name: "읽기만", exact: true }).click();
+      await form.getByLabel("이름", { exact: true }).fill(name);
+      await press(form, "확인");
+    }
+    await dialog.getByRole("checkbox", { name: "작업 위임 켜기" }).check();
+    await press(dialog, "저장");
+    await expect(dialog).toBeHidden({ timeout: 15_000 });
+  }
+  await expect(page.getByRole("button", { name: "작업 위임: 켜짐", exact: true })).toBeVisible();
+  await expect.poll(async () => (await stack.rpc("agents.delegation", { id })).link).toBe("on");
+  expect(parent.received(stack, folder).filter((event) => event.what === "open")).toHaveLength(
+    enable === "in chat" ? 2 : 1,
+  );
+  await answered(page, "시작 전");
+  return {
+    id,
+    received: () => instructions(parent.received(stack, folder)),
+    folder,
+    idle: () => expect.poll(async () => (await stack.rpc("agents.get", { id })).state).toBe("idle"),
+  };
+}

@@ -207,7 +207,13 @@ export class Stack {
       writeFileSync(tool, FAKE_AGENT);
       const command = `bash ${quoted(tool)}`;
       writeFileSync(this.chatScript, "[]");
-      const chat = `python3 ${quoted(resolve("../crates/harness/fixtures/synthetic/tool.py"))} ${quoted(this.chatScript)}`;
+      // Delegation must be able to confirm the same absolute launcher at every start.
+      const synthetic = join(fakeBin, "synthetic");
+      const toolScript = quoted(resolve("../crates/harness/fixtures/synthetic/tool.py"));
+      writeFileSync(synthetic, `#!/bin/sh\nexec python3 -B ${toolScript} ${quoted(this.chatScript)} "$@"\n`, {
+        mode: 0o700,
+      });
+      const chat = quoted(synthetic);
       const fake = (name: string) => {
         const path = join(fakeBin, name);
         const script = resolve(`../crates/harness/fixtures/${name}/fake-${name}.py`);

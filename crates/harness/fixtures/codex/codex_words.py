@@ -78,6 +78,8 @@ class Words:
 
     def act(self, turn, params):
         text = self.said(turn, params)
+        if self.setup.get("child"):
+            text = text.removeprefix("Another coding agent of the same user gives you this task through Devbox. Its instruction:\n\n")
         verb, separator, rest = text.partition(": ")
         verb = verb if separator or text in ("ask", "compact", "images", "tools") else None
         status = "completed"
