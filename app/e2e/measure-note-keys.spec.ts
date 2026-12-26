@@ -87,6 +87,8 @@ async function settle(page: Page, find?: string, edge: "ArrowLeft" | "ArrowRight
     await page.keyboard.press("Control+f");
     const search = page.locator(".cm-search input").first();
     await search.fill(find);
+    // CodeMirror reads the search string on keyup, before Enter uses it.
+    await search.press("Shift");
     await search.press("Enter");
     await search.press("Escape");
     await expect(editor).toContainText(find);
@@ -186,6 +188,7 @@ async function scroll(page: Page) {
 
 test("time from a key to the screen that shows it, in a note", async ({ page, stack }, info) => {
   test.setTimeout(40 * 60_000);
+  page.setDefaultTimeout(WAIT_MS);
   const vault = join(stack.home, "notes");
   mkdirSync(join(vault, dirname(PICTURE)), { recursive: true });
   writeFileSync(

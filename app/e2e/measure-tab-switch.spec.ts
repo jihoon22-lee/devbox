@@ -138,6 +138,7 @@ const timesAfterClick = (page: Page, shown: Shown, withFocus: boolean) =>
 
 test("time from the last press to an open target being shown again", async ({ page, stack }, info) => {
   test.setTimeout(40 * 60_000);
+  page.setDefaultTimeout(WAIT_MS);
   const projectId = await tabProjects(stack);
 
   // 200 KiB in 5,000 lines of 41 bytes.
@@ -259,7 +260,12 @@ test("time from the last press to an open target being shown again", async ({ pa
 
   shown.note = { root: '[aria-label="노트 편집기"]', text: "tab-note-first", editable: true };
   await present("note");
-  await page.locator('button[title="big.md"]').click();
+  // Folders sort first. The virtual list mounts the notes only after
+  // the thousand row files ahead of them have been folded away.
+  const tree = page.getByRole("log", { name: "노트 목록" });
+  await tree.locator('button[title="rows"][aria-expanded="true"]').click();
+  const note = (path: string) => tree.locator(`button[title="${path}"]:not([aria-label])`);
+  await note("big.md").click();
   await ready("note");
 
   shown.log = { root: '[aria-label="로그 줄"]', text: "tab-log-50000" };
@@ -281,10 +287,10 @@ test("time from the last press to an open target being shown again", async ({ pa
   if (workbench) {
     shown.blocks = { root: '[aria-label="노트 편집기"]', text: "큰 노트", editable: true };
     await present("blocks");
-    await page.locator('button[title="blocks.md"]').click();
+    await note("blocks.md").click();
     await ready("blocks");
     shown.database = { root: '[data-database-host] [role="grid"]', text: data.token() };
-    await page.locator(`button[title="${data.name}"]`).click();
+    await note(data.name).click();
     await expect(page.locator(shown.database.root)).toHaveAttribute("aria-rowcount", "1001", { timeout: 60_000 });
     await ready("database");
   }
