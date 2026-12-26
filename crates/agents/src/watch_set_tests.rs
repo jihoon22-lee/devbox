@@ -198,6 +198,28 @@ fn regression_screens_are_judged_as_labelled() {
 }
 
 #[test]
+fn regression_v110_screens_keep_their_verdicts() {
+    const KNOWN_MISSES: &[&str] = &[
+        "claude-claude-history-03",
+        "claude-claude-history-06",
+        "claude-half-drawn-01",
+        "claude-half-drawn-02",
+        "claude-half-drawn-03",
+        "claude-row-above-box-05",
+        "claude-row-above-box-06",
+        "codex-codex-modal-05",
+        "opencode-half-drawn-01",
+        "opencode-half-drawn-02",
+        "pi-half-drawn-01",
+        "pi-half-drawn-02",
+        "pi-half-drawn-03",
+    ];
+    let rows = read(&fixtures().join("v110"), "screens.jsonl");
+    assert_eq!(rows.len(), 360);
+    assert_eq!(count(&rows).misses, KNOWN_MISSES);
+}
+
+#[test]
 #[ignore]
 fn count_unseen_screens() {
     count(&read(&unseen(), "screens.jsonl"));

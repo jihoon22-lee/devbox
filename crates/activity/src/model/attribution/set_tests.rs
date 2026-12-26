@@ -255,6 +255,15 @@ fn regression_titles_are_attributed_as_labelled() {
 }
 
 #[test]
+fn regression_v110_titles_are_attributed_as_labelled() {
+    const KNOWN_MISSES: &[usize] = &[];
+    let rows = read(&fixtures().join("v110"), false);
+    assert_eq!(rows.len(), 480);
+    assert_eq!(rows.iter().filter(|r| r.ambiguous).count(), 40);
+    assert_eq!(count(&rows).misses, KNOWN_MISSES);
+}
+
+#[test]
 #[ignore]
 fn count_unseen_titles() {
     count(&read(&unseen(), false));

@@ -201,6 +201,15 @@ fn ordinary_flows_announce_every_finished_turn_once() {
 }
 
 #[test]
+fn regression_v110_flows_announce_every_finished_turn_once() {
+    let rows = include_str!("../tests/fixtures/waiting/v110/flows.tsv");
+    assert_eq!(rows.lines().count(), 60);
+    let count = count_rows(rows);
+    assert_eq!((count.turns, count.finished), (181, 166));
+    assert!(count.failures.is_empty(), "{count:?}");
+}
+
+#[test]
 #[ignore]
 fn count_unseen_flows() {
     let dir = PathBuf::from(std::env::var_os("DEVBOX_UNSEEN").expect("DEVBOX_UNSEEN"));
