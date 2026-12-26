@@ -391,17 +391,35 @@ test("rows of our own words have no button to copy them", async () => {
   ]);
 });
 
-test.each(["first read", "deferred parts"])(
+test.each(["first read", "large append", "deferred parts"])(
   "ctrl+a copies the feed during %s without mounting every part",
   async (stage) => {
-    const text = stage === "first read" ? "x".repeat(300000) : ("```\n" + "x".repeat(300) + "\n```\n\n").repeat(300);
-    const chat = await mountList(page([row(1, { kind: "answer", text, questions: [] }, { open: true })], 1));
-    const box = rowOf(chat, 1)!;
-    const count = () => box.querySelectorAll("pre").length;
-    const before = count();
-    expect(before).toBeLessThan(300);
-    fireEvent.keyDown(box, { key: "a", code: "KeyA", ctrlKey: true });
-    expect(copy() === text).toBe(true);
-    expect(count()).toBe(before);
+    const head = "selected paragraph\n\n";
+    const answer = (text: string) => row(1, { kind: "answer", text, questions: [] }, { open: true });
+    const append = stage === "large append";
+    const chat = await mountList(append ? page([answer(head)], 1) : undefined);
+    if (append) {
+      await act(async () => chat.notice(2));
+      await chat.asked(2);
+    }
+    // Hold the parser's first timer until after the keypress, even when act yields to the event loop.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"] });
+    try {
+      const text =
+        head +
+        (stage === "deferred parts" ? ("```\n" + "x".repeat(300) + "\n```\n\n").repeat(300) : "x".repeat(300000));
+      await chat.reply(page([answer(text)], append ? 2 : 1));
+      const box = rowOf(chat, 1)!;
+      expect(box.querySelector(stage === "deferred parts" ? "[data-pending-part]" : "[data-reading]")).not.toBeNull();
+      if (append) expect(box).toHaveTextContent("selected paragraph");
+      const count = () => box.querySelectorAll("pre").length;
+      const before = count();
+      fireEvent.keyDown(box, { key: "a", code: "KeyA", ctrlKey: true });
+      expect(copy() === text).toBe(true);
+      expect(count()).toBe(before);
+    } finally {
+      chat.view.unmount();
+      vi.useRealTimers();
+    }
   },
 );
