@@ -10,6 +10,7 @@ use crate::{
         ChatWrite,
         fault::Fault,
         store::{self as chats, ChatRow, ReadChat},
+        trust::{Answers, Reply},
     },
     profile,
     reserve::named_family,
@@ -359,6 +360,7 @@ fn reopens(chat: &ChatRow) -> bool {
 pub(crate) struct Save {
     request: SetDelegation,
     inspected: Option<Inspected>,
+    answers: Option<Answers>,
 }
 
 struct Inspected {
@@ -383,16 +385,16 @@ impl Save {
                 path: task.workdir.clone(),
             }
         })?;
+        let mut answers = self.answers.clone();
         svc.task_answer(
             (task, &chat.record.tool),
             &folder,
             chat.record.chosen.permission.as_deref(),
-            self.request.trust.clone(),
-            None,
+            Reply::Multiple(answers.as_mut()),
         )
         .await?
         .used()?;
-        Ok(())
+        answers.as_ref().map_or(Ok(()), Answers::finish)
     }
 }
 
@@ -441,6 +443,7 @@ impl AgentsService {
                 Save {
                     request: p,
                     inspected: None,
+                    answers: None,
                 },
                 false,
             )
@@ -472,13 +475,14 @@ impl AgentsService {
             .internal("read delegation owner")??;
         self.at(Fault::DelegationRead).await;
         let step = before.step.ok_or(AgentsError::DelegationStep {})?;
+        let mut answers = p.trust.clone().map(Answers::new);
         let stored = self
             .prepare_targets(
                 &p.pairs,
                 before.row.as_ref(),
                 step,
                 Some(Path::new(&task.workdir)),
-                p.trust.as_ref(),
+                answers.as_mut(),
             )
             .await?;
         let inspected = Inspected {
@@ -489,6 +493,7 @@ impl AgentsService {
         let save = Save {
             request: p,
             inspected: Some(inspected),
+            answers,
         };
         if before.reopen && !before.busy {
             // Check the live parent's own question and work before attachment
@@ -512,11 +517,18 @@ impl AgentsService {
                 return self.delegation(GetAgent { id }).await;
             }
         }
+        if let Some(answers) = &save.answers {
+            answers.finish()?;
+        }
         self.store_delegation(save, false).await?;
         self.delegation(GetAgent { id }).await
     }
 
-    pub(crate) async fn store_delegation(self: &Arc<Self>, save: Save, held: bool) -> Result<bool> {
+    pub(crate) async fn store_delegation(
+        self: &Arc<Self>,
+        save: Save,
+        held: bool,
+    ) -> Result<Option<u32>> {
         let p = save.request;
         let id = p.id.clone();
         let svc = self.clone();
@@ -551,7 +563,9 @@ impl AgentsService {
                 } else {
                     disable(tx, chat).internal("disable delegation")?;
                 }
-                Ok(now.reopen)
+                Ok(now
+                    .reopen
+                    .then_some(p.version.checked_add(1).ok_or(AgentsError::InvalidInput)?))
             })
             .await?;
         match written {

@@ -123,6 +123,31 @@ async fn a_refused_or_cut_off_hold_lets_go() {
 }
 
 #[tokio::test]
+async fn round_two_independent_tool_turns_need_their_own_confirmation() {
+    let f = conversations().await;
+    f.write("a", |_, chat, _| {
+        chat.record.turn = turn(TurnBy::Tool);
+        Ok(())
+    })
+    .await;
+    let first = shown(&f, "a").await;
+    f.write("a", |_, chat, _| {
+        chat.record.turn.as_mut().expect("turn").id = "second".into();
+        Ok(())
+    })
+    .await;
+    let Err(Fail::Domain(AgentsError::WorkRunning { state, .. })) =
+        hold(&f, "a", Some(&first)).await
+    else {
+        panic!("an earlier tool turn cannot cover a new one");
+    };
+    assert_ne!(state, first);
+    hold(&f, "a", Some(&state))
+        .await
+        .expect("fresh confirmation");
+}
+
+#[tokio::test]
 async fn a_confirmation_covers_the_instruction_it_was_shown() {
     let f = conversations().await;
     let set = async |sends: u64, open: Option<OpenTurn>, awaiting: Option<&'static str>| {
@@ -141,10 +166,10 @@ async fn a_confirmation_covers_the_instruction_it_was_shown() {
     set(1, turn(TurnBy::Tool), None).await;
     let without = shown(&f, "a").await;
     let covers = async |state: &str| hold(&f, "a", Some(state)).await.is_ok();
-    // Instruction 1 has had its turn, and only the tool's own is open.
-    for state in [&on_its_way, &open, &without] {
-        assert!(covers(state).await, "{state}");
-    }
+    // Instruction 1 cannot authorize the tool's independent turn.
+    assert!(!covers(&on_its_way).await);
+    assert!(!covers(&open).await);
+    assert!(covers(&without).await);
     set(1, turn(TurnBy::User), None).await;
     assert!(covers(&on_its_way).await, "its turn has begun");
     assert!(!covers(&without).await, "it was not shown");

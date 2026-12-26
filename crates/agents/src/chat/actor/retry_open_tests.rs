@@ -165,6 +165,8 @@ async fn a_direct_send_that_never_opens_keeps_no_seat() {
     }
 }
 
+#[path = "end_check_tests.rs"]
+mod end_check_tests;
 #[path = "continue_tests.rs"]
 mod revision_tests;
 

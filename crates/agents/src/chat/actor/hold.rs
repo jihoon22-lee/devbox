@@ -201,13 +201,28 @@ impl Actor {
         let _ = reply.send(self.flush_host().await);
     }
 
+    /// Normal event processing disconnects on a failed write. Before an end,
+    /// that is a refusal unless the host's end was itself stored.
+    async fn receive_for_check(
+        &mut self,
+        entry: Option<devbox_harness::client::Received>,
+    ) -> Result<()> {
+        self.records(entry).await;
+        if self.link.is_none() && self.row().await?.0.record.process != crate::ChatProcess::Off {
+            return Err(AgentsError::ChatOff {}.into());
+        }
+        Ok(())
+    }
+
     /// Include buffered host events before deciding what the user is about to end.
     async fn flush_host(&mut self) -> Result<()> {
-        while let Some(link) = &mut self.link {
-            let Some(entry) = link.client.next().now_or_never() else {
-                break;
-            };
-            self.records(entry).await;
+        // records consumes at most one batch (both an entry and byte limit).
+        if let Some(entry) = self
+            .link
+            .as_mut()
+            .and_then(|link| link.client.next().now_or_never())
+        {
+            self.receive_for_check(entry).await?;
         }
         if self.link.is_some() {
             self.transact::<()>(true, None).await?;
@@ -223,18 +238,35 @@ impl Actor {
     }
 
     pub(super) async fn check_ending(&mut self, confirmed: Option<&str>) -> Result<()> {
-        loop {
+        let stop = self.svc.stop.clone();
+        let check = async {
             self.flush_host().await?;
-            let task = self.svc.get(&self.id).await?;
-            self.svc.check_work(&task, confirmed).await?;
-            let Some(entry) = self
-                .link
-                .as_mut()
-                .and_then(|link| link.client.next().now_or_never())
-            else {
-                return Ok(());
-            };
-            self.records(entry).await;
+            loop {
+                let task = self.svc.get(&self.id).await?;
+                let before = self.svc.consent_facts(&task).await?;
+                self.svc.check_work(&task, confirmed).await?;
+                self.svc.at(crate::chat::fault::Fault::WorkScanned).await;
+                let Some(entry) = self
+                    .link
+                    .as_mut()
+                    .and_then(|link| link.client.next().now_or_never())
+                else {
+                    return Ok(());
+                };
+                self.receive_for_check(entry).await?;
+                if self.link.is_some() {
+                    self.transact::<()>(true, None).await?;
+                }
+                if self.svc.consent_facts(&task).await? == before {
+                    return Ok(());
+                }
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = stop.cancelled() => Err(AgentsError::ChatOff {}.into()),
+            _ = tokio::time::sleep(super::END) => Err(Fail::Internal("work check timed out".into())),
+            result = check => result,
         }
     }
 
@@ -252,16 +284,17 @@ impl Actor {
                 save.trust(&self.svc, &task, &chat).await?;
                 self.check_held().await?;
             }
-            if !self.svc.store_delegation(save, true).await? {
+            let Some(version) = self.svc.store_delegation(save, true).await? else {
                 return Ok(None);
-            }
+            };
             self.svc.at(Fault::DelegationSaved).await;
+            self.svc.require_grant(&self.id, version).await?;
             self.check_held().await?;
             let (chat, _) = self.row().await?;
             if chat.record.process == crate::ChatProcess::Off {
                 return Ok(None);
             }
-            self.reopen_as(ReopenFor::Setting, stop_running)
+            self.reopen_as(ReopenFor::Delegation(version), stop_running)
                 .await
                 .map(Some)
         }

@@ -5,25 +5,55 @@ use devbox_harness::settings_hash::FolderId;
 use rusqlite::{Transaction, params};
 use std::{fs, path::Path};
 
-/// Real paths cover symlinks. Comparing the identities of their ancestors
-/// also covers aliases through a mount. Unreadable folders are not disjoint.
-pub(super) fn overlap(left: &Path, right: &Path) -> bool {
-    fn contains(parent: &Path, child: &Path) -> std::io::Result<bool> {
-        let identity = FolderId::of(parent)?;
-        for ancestor in child.ancestors() {
-            if FolderId::of(ancestor)? == identity {
-                return Ok(true);
-            }
+fn contains(parent: &Path, child: &Path) -> std::io::Result<bool> {
+    let identity = FolderId::of(parent)?;
+    for ancestor in child.ancestors() {
+        if FolderId::of(ancestor)? == identity {
+            return Ok(true);
         }
-        Ok(false)
     }
-    let (Ok(a), Ok(b)) = (fs::canonicalize(left), fs::canonicalize(right)) else {
+    Ok(false)
+}
+
+/// Only a new managed directory or worktree may have a missing suffix.
+/// A dangling link, an unreadable component or a non-directory is uncertain.
+fn destination(
+    path: &Path,
+    planned: bool,
+) -> std::io::Result<(std::path::PathBuf, std::path::PathBuf)> {
+    let mut ancestor = path;
+    if planned {
+        while let Err(error) = fs::symlink_metadata(ancestor) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                return Err(error);
+            }
+            ancestor = ancestor.parent().ok_or(error)?;
+        }
+    }
+    let suffix = path
+        .strip_prefix(ancestor)
+        .map_err(|_| std::io::ErrorKind::InvalidInput)?;
+    let existing = fs::canonicalize(ancestor)?;
+    if !existing.is_dir()
+        || suffix
+            .components()
+            .any(|part| !matches!(part, std::path::Component::Normal(_)))
+    {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    Ok((existing.join(suffix), existing))
+}
+
+/// Compare the real paths and their ancestor identities, including bind
+/// mounts. A planned, missing suffix cannot be an ancestor of a real target.
+pub(super) fn overlap(left: &Path, right: &Path, planned: bool) -> bool {
+    let (Ok(a), Ok((b, existing))) = (fs::canonicalize(left), destination(right, planned)) else {
         return true;
     };
     a.starts_with(&b)
         || b.starts_with(&a)
-        || contains(&a, &b).unwrap_or(true)
-        || contains(&b, &a).unwrap_or(true)
+        || contains(&a, &existing).unwrap_or(true)
+        || (existing == b && contains(&b, &a).unwrap_or(true))
 }
 
 pub(crate) struct Worker {
@@ -43,15 +73,16 @@ pub(crate) fn workers(
         if task.state == AgentState::Closed || Some(task.id.as_str()) == but {
             continue;
         }
-        if !overlap(folder, path) {
+        if !overlap(folder, path, false) {
             use crate::chat::store::{self as chats, ReadChat};
             if task.mode != AgentMode::Chat {
                 continue;
             }
             if let ReadChat::Found(chat) = chats::read(tx, &task.id)?
                 && (chat.record.process == crate::ChatProcess::Off
-                    || chat.record.folder.is_empty()
-                    || !overlap(folder, Path::new(&chat.record.folder)))
+                    || (!chat.record.started && chat.record.folder.is_empty())
+                    || (!overlap(folder, Path::new(&chat.record.folder), false)
+                        && (!chat.record.started || crate::chat::procs::host_in_folder(&chat))))
             {
                 continue;
             }

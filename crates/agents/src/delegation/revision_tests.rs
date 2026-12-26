@@ -9,6 +9,9 @@ use crate::chat::{
 use devbox_harness::adapter::{ChatContent, ChatWork};
 use std::os::unix::fs::symlink;
 
+#[path = "consent_tests.rs"]
+mod consent_tests;
+
 fn job(id: &str) -> ChatWork {
     ChatWork {
         id: id.into(),

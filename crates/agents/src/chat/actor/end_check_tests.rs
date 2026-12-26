@@ -1,0 +1,124 @@
+//! Refusals at the last consent check must never signal the host or its work.
+use super::*;
+use tokio::time::{Duration, timeout};
+
+#[tokio::test]
+async fn round_two_progress_does_not_restart_the_process_scan() {
+    let f = family().await;
+    let mut actor = child(&f, ChatProcess::On).await;
+    let host = hosted(&f, &mut actor, true, true).await;
+    let scanned = f.svc.gate.stop(Fault::WorkScanned);
+    let checking = tokio::spawn(async move { actor.check_ending(None).await });
+    scanned.reached().await;
+    let second = f.svc.gate.stop(Fault::WorkScanned);
+    host.say(10, "reported", "{}");
+    let stream = tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_millis(2));
+        for seq in 11..5000 {
+            tick.tick().await;
+            host.say(seq, "reported", "{}");
+        }
+    });
+    for _ in 0..30 {
+        tokio::task::yield_now().await;
+    }
+    scanned.release();
+    tokio::select! {
+        result = checking => result.expect("check").expect("stable work"),
+        () = second.reached() => panic!("progress restarted the whole scan"),
+    }
+    stream.abort();
+}
+
+#[derive(Clone, Copy)]
+enum Interruption {
+    Shutdown,
+    Deadline,
+    Flush,
+}
+
+async fn interrupted(why: Interruption) {
+    let f = family().await;
+    let mut actor = child(&f, ChatProcess::On).await;
+    let mut host = hosted(&f, &mut actor, true, true).await;
+    waiting(&f, false).await;
+    f.apply("c", vec![started("busy")]).await;
+    actor.commit(true).await;
+    rest(&f, "c").await;
+    let mut process = tokio::process::Command::new("sleep")
+        .arg("180")
+        .env("DEVBOX_AGENT_ID", "a")
+        .env("DEVBOX_INSTANCE", f.svc.paths.instance.as_str())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("owned process");
+    let current = f.svc.still_running(&f.task("a").await).await;
+    assert!(current.total > 0);
+    let mut request = resume();
+    request.stop_running = true;
+    request.confirmed = Some(current.state);
+    let gate = f.svc.gate.stop(if matches!(why, Interruption::Deadline) {
+        Fault::WorkScanned
+    } else {
+        Fault::EndCheck
+    });
+    let (reply, answer) = oneshot::channel();
+    let job = tokio::spawn(async move {
+        actor.handle(ActorMessage::Queue { request, reply }).await;
+        actor
+    });
+    gate.reached().await;
+    assert_eq!(counts(&f).await, (3, 2));
+    if matches!(why, Interruption::Shutdown) {
+        f.svc.stop.cancel();
+    } else if matches!(why, Interruption::Flush) {
+        f.svc
+            .db
+            .write(|tx| {
+                tx.execute_batch(
+                    "CREATE TEMP TABLE attempts(first INTEGER);
+             INSERT INTO attempts VALUES(total_changes()+2);
+             CREATE TEMP TRIGGER fail_flush BEFORE UPDATE ON core_meta
+             WHEN total_changes()=(SELECT first FROM attempts)
+             BEGIN INSERT INTO attempts VALUES(0); SELECT RAISE(FAIL,'flush'); END;",
+                )
+            })
+            .await
+            .expect("interrupt one flush");
+    }
+    if !matches!(why, Interruption::Deadline) {
+        gate.release();
+    }
+    let reply = timeout(Duration::from_secs(25), answer)
+        .await
+        .expect("bounded")
+        .expect("reply");
+    let alive = process.try_wait().expect("status").is_none();
+    if alive {
+        process.kill().await.expect("owned process");
+    }
+    assert!(alive, "the confirmed process survived a failed check");
+    assert!(reply.is_err(), "no reopening");
+    let _actor = job.await.expect("actor");
+    assert!(host.lines.try_recv().is_err(), "no close command");
+    assert_eq!(counts(&f).await, (3, 1));
+    let row = f.row("a").await;
+    assert_eq!(row.generation, 1);
+    assert_eq!(row.record.process, ChatProcess::On);
+    assert_eq!(row.record.blocked_reopen, Some(PauseReason::Seats));
+}
+
+#[tokio::test]
+async fn round_two_shutdown_refuses_the_retry_and_releases_capacity() {
+    interrupted(Interruption::Shutdown).await;
+}
+
+#[tokio::test]
+async fn round_two_a_failed_final_flush_is_not_a_resisting_host() {
+    interrupted(Interruption::Flush).await;
+}
+
+#[tokio::test]
+async fn round_two_a_hung_scan_gives_the_seat_back() {
+    interrupted(Interruption::Deadline).await;
+}

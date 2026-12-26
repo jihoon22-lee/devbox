@@ -19,6 +19,30 @@ pub(super) fn supported(family: Family, version: Option<&str>, available: bool) 
 }
 
 impl AgentsService {
+    pub(crate) async fn require_grant(&self, id: &str, version: u32) -> crate::service::Result<()> {
+        use devbox_protocol::Internal;
+        let id = id.to_owned();
+        let (current, enabled) = self
+            .db
+            .read(move |tx| {
+                use rusqlite::OptionalExtension;
+                Ok(tx
+                    .query_row(
+                        "SELECT version,enabled FROM agents_delegation WHERE parent=?1",
+                        [id],
+                        |r| Ok((r.get::<_, u32>(0)?, r.get::<_, bool>(1)?)),
+                    )
+                    .optional()?
+                    .unwrap_or_default())
+            })
+            .await
+            .internal("read current delegation grant")?;
+        if !enabled || current != version {
+            return Err(crate::AgentsError::DelegationChanged { version: current }.into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn delegation_support(
         &self,
         profile: &ToolProfile,
@@ -68,8 +92,23 @@ impl AgentsService {
                 || way == DelegateWay::No
                 || task.imported
                 || task.was_chat
-                || !delegation(tx, &task.id)?.is_some_and(|row| row.enabled)
                 || super::is_child(tx, task)?
+            {
+                return Ok(None);
+            }
+            let Some(grant) = delegation(tx, &task.id)?.filter(|row| row.enabled) else {
+                return Ok(None);
+            };
+            // A managed folder or worktree was only a planned path at admission.
+            if generation == 1
+                && matches!(
+                    task.location,
+                    crate::TaskLocation::Worktree | crate::TaskLocation::Managed
+                )
+                && grant
+                    .stored
+                    .check_shared(std::path::Path::new(&task.workdir))
+                    .is_err()
             {
                 return Ok(None);
             }

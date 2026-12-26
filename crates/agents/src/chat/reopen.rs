@@ -24,6 +24,8 @@ pub enum ReopenFor {
     Instruction,
     /// A chosen setting needs the tool to be opened again.
     Setting,
+    /// The save authorizes a host change only while this version is enabled.
+    Delegation(u32),
 }
 
 impl ReopenFor {

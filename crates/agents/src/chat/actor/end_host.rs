@@ -20,18 +20,26 @@ use tokio::{
 impl Actor {
     /// Ends the tool: a failed start, a reopening, an ending and one that nobody uses.
     pub(super) async fn end_tool(&mut self) -> Result<()> {
-        self.end_checked(None).await
+        self.end_checked(None, None).await
     }
 
-    pub(super) async fn end_checked(&mut self, retry: Option<&super::wake::Resume>) -> Result<()> {
+    pub(super) async fn end_checked(
+        &mut self,
+        retry: Option<&super::wake::Resume>,
+        grant: Option<u32>,
+    ) -> Result<()> {
         if !self.inbox.held() && retry.is_none() && self.link.is_none() {
             return Ok(());
         }
         let before = self.process().await;
+        self.svc.at(crate::chat::fault::Fault::EndCheck).await;
         if self.inbox.held() {
             self.check_held().await?;
         } else if let Some(retry) = retry {
             self.check_ending(retry.confirmed.as_deref()).await?;
+        }
+        if let Some(version) = grant {
+            self.svc.require_grant(&self.id, version).await?;
         }
         let Some(link) = &mut self.link else {
             return Ok(());

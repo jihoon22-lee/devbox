@@ -76,7 +76,6 @@ impl StillRunning {
                 || self
                     .state
                     .strip_prefix("idle:")
-                    .or_else(|| self.state.strip_prefix("tool:"))
                     .is_some_and(|id| confirmed.strip_prefix("sent:") == Some(id)))
     }
 
@@ -243,6 +242,29 @@ impl AgentsService {
         }
     }
 
+    /// Only facts that can change consent while the host is reporting output.
+    /// Do not restart a process scan for text, usage or other timeline changes.
+    pub(super) async fn consent_facts(&self, task: &AgentTask) -> Result<Vec<u8>> {
+        let stored = self.stored(task).await;
+        if stored.failed {
+            return Err(Fail::Internal("read work for confirmation".into()));
+        }
+        let facts = stored.record.as_ref().map(|r| {
+            (
+                r.process,
+                r.sends,
+                &r.turn,
+                &r.awaiting_turn,
+                &r.work,
+                r.tool_process,
+                &r.baseline,
+                features_of(r).work,
+            )
+        });
+        serde_json::to_vec(&(stored.generation, stored.sending, stored.requests, facts))
+            .internal("compare work for confirmation")
+    }
+
     pub(crate) async fn still_running(&self, task: &AgentTask) -> StillRunning {
         let stored = self.stored(task).await;
         let (generation, sending) = (stored.generation, stored.sending);
@@ -286,6 +308,11 @@ impl AgentsService {
             &task.id,
             generation,
             record.sends,
+            record
+                .turn
+                .as_ref()
+                .filter(|turn| turn.by == TurnBy::Tool)
+                .map(|turn| (&turn.id, turn.started_ms)),
             &stored.requests,
             ids,
             names,

@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     AgentMode, AgentsError, AgentsService, ChatSupport, GetCapabilities, StartAgentTask,
-    StartTarget, TrustAnswer, profile, service::Result,
+    StartTarget, chat::trust::Answers, profile, service::Result,
 };
 use devbox_harness::{
     adapter,
@@ -49,9 +49,12 @@ impl Stored {
     ) -> std::result::Result<(), AgentsError> {
         for (target, choice) in self.pairs.iter().zip(choices) {
             if choice.confirm {
-                shared(target, Path::new(&task.workdir))?;
-                if chat.record.process != crate::ChatProcess::Off {
-                    shared(target, Path::new(&chat.record.folder))?;
+                shared(target, Path::new(&task.workdir), false)?;
+                if chat.record.process != crate::ChatProcess::Off && needs_check(target) {
+                    shared(target, Path::new(&chat.record.folder), false)?;
+                    if !crate::chat::procs::host_in_folder(chat) {
+                        return Err(invalid(&target.pair.name, PairProblem::Shared));
+                    }
                 }
             }
         }
@@ -61,18 +64,25 @@ impl Stored {
     pub(crate) fn check_shared(&self, parent: &Path) -> std::result::Result<(), AgentsError> {
         self.pairs
             .iter()
-            .try_for_each(|target| shared(target, parent))
+            .try_for_each(|target| shared(target, parent, true))
     }
 }
 
-fn shared(target: &StoredPair, parent: &Path) -> std::result::Result<(), AgentsError> {
+fn needs_check(target: &StoredPair) -> bool {
+    let pair = &target.pair;
+    matches!(pair.place, PairPlace::Folder { .. }) && pair.step > Rights::Reads && !pair.shared
+}
+
+fn shared(
+    target: &StoredPair,
+    parent: &Path,
+    planned: bool,
+) -> std::result::Result<(), AgentsError> {
     let pair = &target.pair;
     let path = Path::new(&target.seen.folder);
-    if matches!(pair.place, PairPlace::Folder { .. })
-        && pair.step > Rights::Reads
-        && !pair.shared
+    if needs_check(target)
         && (!devbox_harness::settings_hash::same_folder(path, &target.seen.folder_id)
-            || super::workers::overlap(path, parent))
+            || super::workers::overlap(path, parent, planned))
     {
         return Err(invalid(&pair.name, PairProblem::Shared));
     }
@@ -86,7 +96,7 @@ impl AgentsService {
         old: Option<&DelegationRow>,
         cap: Rights,
         parent: Option<&Path>,
-        trust: Option<&TrustAnswer>,
+        mut trust: Option<&mut Answers>,
     ) -> Result<Stored> {
         if choices.len() > PAIRS {
             return Err(AgentsError::InvalidInput.into());
@@ -134,7 +144,7 @@ impl AgentsService {
                 return Err(AgentsError::InvalidInput.into());
             }
             let (step, seen) = self
-                .look(choice, trust)
+                .look_for(choice, trust.as_deref_mut())
                 .await
                 .map_err(|error| problem(name, error))?;
             if step > cap {
@@ -171,7 +181,7 @@ impl AgentsService {
             };
             let target = StoredPair::new(pair, seen);
             if let Some(parent) = parent {
-                shared(&target, parent)?;
+                shared(&target, parent, false)?;
             }
             pairs.push(target);
         }
@@ -187,6 +197,7 @@ impl AgentsService {
     pub(crate) async fn initial_delegation(
         self: &Arc<Self>,
         p: &StartAgentTask,
+        trust: Option<&mut Answers>,
     ) -> Result<Option<Stored>> {
         let Some(choices) = p.delegation.as_deref() else {
             return Ok(None);
@@ -242,7 +253,7 @@ impl AgentsService {
             .filter(|_| permissions.iter().any(|choice| choice.value == permission))
             .ok_or(AgentsError::DelegationStep {})?
             .parent;
-        self.prepare_targets(choices, None, step, None, p.trust.as_ref())
+        self.prepare_targets(choices, None, step, None, trust)
             .await
             .map(Some)
     }

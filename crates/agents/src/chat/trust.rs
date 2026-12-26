@@ -51,7 +51,7 @@ pub(crate) enum Trust {
 }
 
 /// The question, as the user reads it.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct AskTrust {
     pub folder: String,
     pub files: Vec<String>,
@@ -88,6 +88,13 @@ impl Trust {
     }
 }
 
+#[path = "trust_answers.rs"]
+mod answers;
+pub(crate) use answers::Answers;
+pub(crate) enum Reply<'a> {
+    Single(Option<TrustAnswer>, bool, bool),
+    Multiple(Option<&'a mut Answers>),
+}
 pub(crate) use devbox_harness::settings_hash::{FolderId, name};
 
 /// `work` is where the tool is opened and `owner` the folder the answer is stored for; `command`
@@ -210,7 +217,7 @@ impl Found {
         (fits && answer.inode == self.id).then_some(answer.answer)
     }
 
-    fn question(self, digest: String) -> AskTrust {
+    fn question(&self, digest: String) -> AskTrust {
         let count = self.files.unresolved.len() + self.names.len();
         let listed = self.files.unresolved.iter().chain(&self.names);
         AskTrust {
@@ -219,7 +226,7 @@ impl Found {
             files: listed.take(NAMED).map(|n| visible(n)).collect(),
             digest,
             without: self.files.without,
-            note: self.files.note,
+            note: self.files.note.clone(),
             acp: None,
         }
     }
@@ -283,139 +290,6 @@ pub(super) struct ChildCheck {
 }
 
 impl AgentsService {
-    /// An answer to one of several questions applies only to its own digest.
-    pub(crate) async fn trust_or_ask(
-        &self,
-        open: ToOpen<'_>,
-        answer: Option<&TrustAnswer>,
-    ) -> Result<Trust> {
-        let found = self.settings_files(adapter::tool(open.family), &open).await?;
-        self.decide_trust(open, found, answer.cloned(), false, true).await
-    }
-
-    /// Whether the tool can be opened as `open` says. An `answer` counts when its digest is that
-    /// of what is found now, and is stored only when the tool can be opened with it. `ask_again`
-    /// passes over the stored one, and takes it back where the tool is only used or not.
-    pub(crate) async fn folder_trust(
-        &self,
-        open: ToOpen<'_>,
-        answer: Option<TrustAnswer>,
-        ask_again: bool,
-    ) -> Result<Trust> {
-        let found = self
-            .settings_files(adapter::tool(open.family), &open)
-            .await?;
-        self.decide_trust(open, found, answer, ask_again, false).await
-    }
-
-    async fn decide_trust(
-        &self,
-        open: ToOpen<'_>,
-        found: Found,
-        answer: Option<TrustAnswer>,
-        ask_again: bool,
-        multiple: bool,
-    ) -> Result<Trust> {
-        let tool = adapter::tool(open.family);
-        let name = open.answered_for()?;
-        let mut given = None;
-        let mut once = None;
-        let settings = if found.names.is_empty()
-            && !found.files.asks
-            && found.files.unresolved.is_empty()
-        {
-            FolderSettings::NotAsked
-        } else {
-            let digest = found.digest(&name)?;
-            let answer = answer.filter(|a| !multiple || a.digest == digest);
-            let choice = match answer {
-                Some(answer) if answer.digest != digest => None,
-                Some(answer) => {
-                    if answer.answer == TrustChoice::Without && !found.files.without {
-                        return Err(AgentsError::InvalidInput.into());
-                    }
-                    let choice = answer.answer;
-                    if found.files.ask_each_time {
-                        once = Some(answer);
-                    } else {
-                        given = Some(choice);
-                    }
-                    Some(choice)
-                }
-                None if found.files.ask_each_time => None,
-                None if ask_again => {
-                    // A still-open conversation may have used an earlier command of this profile.
-                    if open.family == Family::Registered {
-                        let profile = tool_name(open.family, open.profile);
-                        let owner = found.owner.clone();
-                        self.db
-                            .write(move |tx| chats::drop_registered_answers(tx, &profile, &owner))
-                            .await
-                            .internal("take a folder's answer back")?;
-                    }
-                    None
-                }
-                None => self
-                    .stored_answer(&name, &found)
-                    .await?
-                    .and_then(|answer| found.stored(answer)),
-            };
-            match choice {
-                Some(TrustChoice::Use) => FolderSettings::Use,
-                Some(TrustChoice::Without) => FolderSettings::Without,
-                None => {
-                    let mut question = found.question(digest);
-                    question.acp = open.acp.map(Box::from);
-                    if let Some([program, ..]) = open.acp
-                        && Path::new(program)
-                            .file_name()
-                            .is_some_and(|name| name == "npx")
-                    {
-                        question.note.get_or_insert_default().push_str(
-                            " npx로 시작합니다. 작업 폴더에 같은 이름의 프로그램이 있으면 그것이 실행됩니다.",
-                        );
-                    }
-                    return Ok(Trust::Ask(question));
-                }
-            }
-        };
-        let shown = &found.files.files;
-        // The folder's settings or the command can override a permission. Looked at here alone:
-        // of its many callers one would forget it.
-        if let Some(chosen) = open.permission {
-            let offered = tool.permissions(settings, shown, open.command);
-            if open.family == Family::OpenCode
-                && found.files.note.as_deref() == Some(adapter::opencode::MOVED)
-                || !offered.iter().any(|choice| choice.value == chosen)
-            {
-                return Ok(Trust::NotKept);
-            }
-        }
-        if let Some(given) = given {
-            let answer = FolderAnswer {
-                inode: found.id.clone(),
-                answer: given,
-                files: found.names.clone(),
-            };
-            let owner = found.owner.clone();
-            let tool = name.clone();
-            let (saved, _) = self
-                .db
-                .write(move |tx| chats::answer_folder(tx, &tool, &owner, answer, multiple))
-                .await
-                .internal("store a folder's answer")?;
-            if !saved {
-                let digest = found.digest(&name)?;
-                return Ok(Trust::Ask(found.question(digest)));
-            }
-        }
-        Ok(Trust::Ready {
-            settings,
-            shown: found.files.files,
-            once,
-        })
-    }
-
     async fn stored_answer(&self, name: &str, found: &Found) -> Result<Option<FolderAnswer>> {
         let (name, owner) = (name.to_owned(), found.owner.clone());
         self.db
@@ -457,7 +331,7 @@ impl AgentsService {
         ask_again: bool,
         last: bool,
     ) -> Result<Trust> {
-        self.task_answer((task, original), work, permission, answer, Some((ask_again, last)))
+        self.task_answer((task, original), work, permission, Reply::Single(answer, ask_again, last))
             .await
     }
 
@@ -467,8 +341,7 @@ impl AgentsService {
         (task, original): (&AgentTask, &str),
         work: &Path,
         permission: Option<&str>,
-        answer: Option<TrustAnswer>,
-        ask_again: Option<(bool, bool)>,
+        reply: Reply<'_>,
     ) -> Result<Trust> {
         let (profile, family) = self.chat_profile(task, original)?;
         // A changed profile must not cost the user a running conversation.
@@ -501,11 +374,10 @@ impl AgentsService {
             command: &profile.command,
             permission,
         };
-        let found = self.settings_files(adapter::tool(family), &open).await?;
-        let (again, last) = ask_again.unwrap_or_default();
-        // A durable answer may have changed since admission. Only replay a one-time answer.
-        let answer = answer.filter(|_| !last || found.files.ask_each_time);
-        self.decide_trust(open, found, answer, again, ask_again.is_none()).await
+        match reply {
+            Reply::Single(answer, again, last) => self.resolve_trust(open, answer, again, None, last).await,
+            Reply::Multiple(route) => self.trust_or_ask(open, route).await,
+        }
     }
 
     /// The seat owns the original confirmation. Switching delegation off or

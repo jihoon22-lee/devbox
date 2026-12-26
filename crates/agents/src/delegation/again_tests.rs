@@ -389,6 +389,9 @@ pub(super) async fn editing(f: &Fixture) {
         f.write(id, move |_, chat, task| {
             task.workdir = dir.display().to_string();
             chat.record.folder = task.workdir.clone();
+            if id != "a" {
+                chat.record.process = ChatProcess::Off;
+            }
             Ok(())
         })
         .await;

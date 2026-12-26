@@ -5,8 +5,8 @@ use super::{
     store::{Seen, SeenFile, StoredPair},
 };
 use crate::{
-    AgentsError, AgentsService, TrustAnswer,
-    chat::trust::{FolderId, ToOpen, Trust, name},
+    AgentsError, AgentsService,
+    chat::trust::{Answers, FolderId, ToOpen, Trust, name},
     command_path::{plain_launch, program_of, tool_path},
     error::project_trust_failure,
     profile,
@@ -155,10 +155,20 @@ async fn contents(
 }
 
 impl AgentsService {
+    #[cfg(test)]
     pub(crate) async fn look(
         &self,
         choice: &PairChoice,
-        trust: Option<&TrustAnswer>,
+        trust: Option<&crate::TrustAnswer>,
+    ) -> Inspection {
+        let mut route = trust.cloned().map(Answers::new);
+        self.look_for(choice, route.as_mut()).await
+    }
+
+    pub(super) async fn look_for(
+        &self,
+        choice: &PairChoice,
+        trust: Option<&mut Answers>,
     ) -> Inspection {
         self.inspect_pair(
             &choice.profile,
@@ -189,7 +199,7 @@ impl AgentsService {
         id: &str,
         place: &PairPlace,
         permission: Option<&str>,
-        answer: Option<&TrustAnswer>,
+        answer: Option<&mut Answers>,
         stored: Option<&StoredPair>,
     ) -> Inspection {
         use Recheck::*;

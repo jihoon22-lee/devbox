@@ -41,7 +41,7 @@ async fn soon<T>(what: impl Future<Output = T>) -> T {
 /// The host of a conversation, played by the test.
 pub(crate) struct Host {
     /// What it was given for the tool.
-    pub(super) lines: mpsc::UnboundedReceiver<String>,
+    pub(crate) lines: mpsc::UnboundedReceiver<String>,
     says: mpsc::UnboundedSender<(FromHost, Vec<u8>)>,
 }
 

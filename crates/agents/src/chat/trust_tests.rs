@@ -602,13 +602,19 @@ async fn three_questions_are_each_asked_once() {
     here.write("w/.claude/settings.json", "{}");
     here.write("w/.pi/settings.json", "{}");
     let next = async |given: Option<&TrustAnswer>| {
+        let mut route = given.cloned().map(super::trust::Answers::new);
         for (family, command) in [
             (Family::Codex, "codex"),
             (Family::Claude, "claude"),
             (Family::Pi, "pi"),
         ] {
             let open = to_open(family, &folder, &folder, command);
-            let trust = here.f.svc.trust_or_ask(open, given).await.expect("look");
+            let trust = here
+                .f
+                .svc
+                .trust_or_ask(open, route.as_mut())
+                .await
+                .expect("look");
             if let Trust::Ask(question) = trust {
                 return Some(question);
             }
@@ -619,6 +625,9 @@ async fn three_questions_are_each_asked_once() {
                     ..
                 }
             ));
+        }
+        if let Some(route) = route {
+            route.finish().expect("answered a current question");
         }
         None
     };

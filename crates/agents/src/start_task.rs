@@ -2,7 +2,10 @@
 //! so pressing start again after a lost answer, a reload or a daemon restart answers the task the
 //! request already made.
 use crate::{
-    chat::{trust::ToOpen, wire::TrustAnswer},
+    chat::{
+        trust::{Answers, ToOpen},
+        wire::TrustAnswer,
+    },
     create::{base_branch, new_id},
     delegation::{seats::Seat, store::Seen},
     model::*,
@@ -174,7 +177,8 @@ impl AgentsService {
             Some(title) => Some(crate::plan::checked_title(title)?.to_owned()),
             None => None,
         };
-        let delegation = self.initial_delegation(&p).await?;
+        let mut trust = p.trust.clone().map(Answers::new);
+        let delegation = self.initial_delegation(&p, trust.as_mut()).await?;
         let chat = match p.mode {
             AgentMode::Chat => Some(p.settings.unwrap_or_default()),
             AgentMode::Cli if p.settings.is_some() => return Err(AgentsError::InvalidInput.into()),
@@ -184,7 +188,7 @@ impl AgentsService {
             handover: p.handover,
             delegation,
             chat,
-            trust: p.trust,
+            trust,
             title: given_title,
             prompt: p.prompt,
             profile_id: p.profile,
@@ -475,14 +479,17 @@ impl AgentsService {
         };
         // A second window may already have answered the same question.
         // An explicit choice still has to match the digest and take effect.
-        let trust = match &start.trust {
-            answer if start.delegation.is_some() => {
-                self.trust_or_ask(open, answer.as_ref()).await?
+        let mut answers = start.trust.clone();
+        if start.delegation.is_some() {
+            let (_, once) = self.trust_or_ask(open, answers.as_mut()).await?.used()?;
+            if let Some(answers) = answers {
+                answers.finish()?;
             }
-            Some(answer) => self.folder_trust(open, Some(answer.clone()), false).await?,
-            None => self.trust_or_ask(open, None).await?,
-        };
-        Ok(trust.used()?.1)
+            Ok(once)
+        } else {
+            let trust = self.folder_trust(open, answers.and_then(|a| a.pending), false).await?;
+            Ok(trust.used()?.1)
+        }
     }
 
     /// The task `request_id` already made, as it is now.
@@ -511,7 +518,7 @@ pub(crate) struct Start {
     pub profile_id: String,
     /// The chosen values of a conversation. `None` for a command-line task.
     pub chat: Option<ChosenSettings>,
-    pub trust: Option<TrustAnswer>,
+    pub trust: Option<Answers>,
     /// The request ID and the hash of what it asked for.
     pub request: (String, String),
     /// The conversation of an earlier task, to go on with.

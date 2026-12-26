@@ -335,7 +335,7 @@ impl AgentsService {
             let _ = std::fs::remove_file(&path);
             return Err(LaunchError::refused());
         }
-        match self.start_host(task, chat.generation).await {
+        match self.start_host(task, chat).await {
             Ok(()) => Ok(target),
             Err(error) => {
                 // The profile's command in it can hold a token.
@@ -499,9 +499,9 @@ impl AgentsService {
     async fn start_host(
         &self,
         task: &AgentTask,
-        generation: u32,
+        chat: &ChatRow,
     ) -> std::result::Result<(), LaunchError> {
-        let instance = self.paths.instance.as_str();
+        let (generation, instance) = (chat.generation, self.paths.instance.as_str());
         let mut command = if self.use_scope {
             let mut command = Command::new("systemd-run");
             command
@@ -519,6 +519,7 @@ impl AgentsService {
             Command::new(&self.devbox_bin)
         };
         command
+            .current_dir(&chat.record.folder)
             .args(["--instance", instance, "agent-host", "--task", &task.id])
             .args(["--generation", &generation.to_string()])
             .env("DEVBOX_BIN", &self.devbox_bin)

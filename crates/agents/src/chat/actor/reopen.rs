@@ -128,7 +128,7 @@ impl Actor {
                 }
                 // The answer before a changed setting is news still.
                 let news = |told: &Attention| told.kind != "input";
-                let kept = why == Some(ReopenFor::Setting);
+                let kept = matches!(why, Some(ReopenFor::Setting | ReopenFor::Delegation(_)));
                 let told = task.attention.clone().filter(|told| kept && news(told));
                 // The task is preparing again.
                 if why.is_some() {
@@ -328,13 +328,12 @@ impl Actor {
                 self.attach(&Scopes::NotAsked).await;
             }
         }
-        if let Err(error) = self.end_checked(retry).await {
-            if matches!(error, Fail::Domain(AgentsError::WorkRunning { .. })) {
-                return Err(error);
-            }
-            self.log_failure(&error);
-            return Err(AgentsError::OldProcess {}.into());
-        }
+        // A failed check is not evidence that a verified host resisted a stop.
+        let grant = match why {
+            ReopenFor::Delegation(version) => Some(version),
+            _ => None,
+        };
+        self.end_checked(retry, grant).await?;
         // The user looks at the conversation that is opened again: its notice says enough.
         let alert = !why.by_user();
         // The watch stays until what it waits for is settled.
