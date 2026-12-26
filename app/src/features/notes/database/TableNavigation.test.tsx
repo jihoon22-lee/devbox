@@ -107,7 +107,6 @@ test("only web addresses have a button, and a row's text is inert", () => {
   expect(screen.getByText("<img>\\u202E")).toBeVisible();
   expect(screen.queryByRole("img")).toBeNull();
 });
-
 test("a new placement restores both scroll offsets and composition keys leave the cell alone", () => {
   const host = document.createElement("div");
   host.dataset.databaseHost = "";
