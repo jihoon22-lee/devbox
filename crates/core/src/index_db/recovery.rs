@@ -4,8 +4,8 @@ use crate::{CoreError, io_err, permissions};
 use rusqlite::{Connection, ErrorCode, config::DbConfig};
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read};
-use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
 
 const SCHEMA: &str =
     "CREATE TABLE IF NOT EXISTS index_schema (domain TEXT PRIMARY KEY, version INTEGER NOT NULL);";
@@ -25,12 +25,24 @@ pub(super) fn marked(path: &Path) -> bool {
 }
 
 fn invalid_wal(path: &Path) -> io::Result<bool> {
-    let mut wal = match File::open(path.with_file_name("index.db-wal")) {
-        Ok(file) => file,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
-        Err(e) if e.kind() == ErrorKind::PermissionDenied => return Ok(true),
-        Err(e) => return Err(e),
-    };
+    match inspect_wal(&path.with_file_name("index.db-wal")) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => Ok(true),
+        result => result,
+    }
+}
+
+fn inspect_wal(path: &Path) -> io::Result<bool> {
+    if !path.symlink_metadata()?.is_file() {
+        return Ok(true);
+    }
+    let mut wal = File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    if !wal.metadata()?.is_file() {
+        return Ok(true);
+    }
     let mut header = [0; 32];
     Ok(match wal.read(&mut header)? {
         0 => false,
@@ -56,7 +68,7 @@ pub(super) fn open(path: &Path) -> Result<Connection, CoreError> {
     let dir = path.parent().expect("index.db has a parent");
     match path.symlink_metadata() {
         Err(e) if e.kind() == ErrorKind::NotFound => {
-            for name in ["index.db-wal", "index.db-shm", "index.db.new"] {
+            for name in ["index.db-wal", "index.db-shm"] {
                 remove(&dir.join(name)).map_err(io_err("discard stale index sidecar"))?;
             }
         }
@@ -88,23 +100,54 @@ fn remove(file: &Path) -> io::Result<()> {
     }
 }
 
+struct Stage {
+    path: PathBuf,
+    file: File,
+}
+
+impl Stage {
+    fn reserve(dir: &Path) -> io::Result<Self> {
+        let pid = std::process::id();
+        let mut sequence = 0_u64;
+        loop {
+            let path = dir.join(format!(".devbox-index-{pid}-{sequence}.tmp"));
+            match permissions::reserve(&path) {
+                Ok(file) => return Ok(Self { path, file }),
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => sequence += 1,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    fn owned(&self) -> bool {
+        let Ok(original) = self.file.metadata() else {
+            return false;
+        };
+        self.path
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.dev() == original.dev() && m.ino() == original.ino())
+    }
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        if self.owned() {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
 fn replace(dir: &Path) -> Result<(), CoreError> {
     // Materialize the schema before moving anything, so SQLITE_FULL leaves
     // the whole old set in place. The first rename is the recovery boundary.
-    let temp = dir.join("index.db.new");
-    remove(&temp).map_err(io_err("discard unfinished index"))?;
-    permissions::reserve(&temp).map_err(io_err("reserve replacement index"))?;
-    Connection::open(&temp)
-        .and_then(|fresh| {
-            #[cfg(test)]
-            if super::LIMIT_NEW_INDEX.get() {
-                fresh.execute_batch("PRAGMA max_page_count=1;")?;
-            }
-            fresh.execute_batch(SCHEMA)
-        })
-        .inspect_err(|_| {
-            let _ = fs::remove_file(&temp);
-        })?;
+    let temp = Stage::reserve(dir).map_err(io_err("reserve replacement index"))?;
+    Connection::open(&temp.path).and_then(|fresh| {
+        #[cfg(test)]
+        if super::LIMIT_NEW_INDEX.get() {
+            fresh.execute_batch("PRAGMA max_page_count=1;")?;
+        }
+        fresh.execute_batch(SCHEMA)
+    })?;
     let folder = File::open(dir).map_err(io_err("open index folder"))?;
     for suffix in ["", "-wal", "-shm"] {
         let source = dir.join(format!("index.db{suffix}"));
@@ -116,7 +159,26 @@ fn replace(dir: &Path) -> Result<(), CoreError> {
         .map_err(io_err("set aside damaged index"))?;
         folder.sync_all().map_err(io_err("sync index folder"))?;
     }
-    fs::rename(temp, dir.join("index.db"))
+    if !temp.owned() {
+        return Err(CoreError::DbInput("replacement index changed".into()));
+    }
+    fs::rename(&temp.path, dir.join("index.db"))
         .and_then(|_| folder.sync_all())
         .map_err(io_err("install replacement index"))
+}
+
+#[test]
+fn cleanup_only_removes_the_reserved_stage() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let stage = Stage::reserve(dir.path())?;
+    let path = stage.path.clone();
+    fs::remove_file(&path)?;
+    fs::write(&path, "replacement")?;
+    drop(stage);
+    assert_eq!(fs::read(&path)?, b"replacement");
+    let owned = Stage::reserve(dir.path())?;
+    let other = owned.path.clone();
+    drop(owned);
+    assert!(!other.exists());
+    Ok(())
 }

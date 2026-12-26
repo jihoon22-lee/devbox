@@ -61,6 +61,62 @@ async fn actual_damage_in_a_middle_page_is_rebuilt() -> Test {
 }
 
 #[test]
+fn index_recovery_preserves_an_unowned_staging_name() -> Test {
+    for damaged in [false, true] {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("index.db");
+        let other = root.path().join("index.db.new");
+        let occupied = root
+            .path()
+            .join(format!(".devbox-index-{}-0.tmp", std::process::id()));
+        fs::write(&occupied, "occupied")?;
+        fs::write(&other, "unrelated")?;
+        if damaged {
+            fs::write(&path, "damaged")?;
+        }
+        IndexDb::open(&path)?;
+        assert_eq!(fs::read(&other)?, b"unrelated");
+        assert_eq!(fs::read(&occupied)?, b"occupied");
+    }
+    Ok(())
+}
+
+#[test]
+fn index_recovery_never_waits_for_a_wal_writer() -> Test {
+    use std::os::unix::fs::FileTypeExt;
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("index.db");
+    fs::write(&path, [])?;
+    let wal = root.path().join("index.db-wal");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&wal)
+            .status()?
+            .success()
+    );
+    let (send, receive) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let _ = send.send(IndexDb::open(&path));
+    });
+    let opened = receive.recv_timeout(std::time::Duration::from_secs(5));
+    if opened.is_err() {
+        // Release a blocked reader before failing the regression.
+        let mut pipe = fs::OpenOptions::new().read(true).write(true).open(&wal)?;
+        std::io::Write::write_all(&mut pipe, b"x")?;
+    }
+    worker.join().expect("index worker");
+    opened??;
+    assert!(
+        root.path()
+            .join("index.db.broken-wal")
+            .metadata()?
+            .file_type()
+            .is_fifo()
+    );
+    Ok(())
+}
+
+#[test]
 fn unreadable_wal_is_set_aside() -> Test {
     let root = tempfile::tempdir()?;
     let path = root.path().join("index.db");
