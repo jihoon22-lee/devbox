@@ -232,7 +232,7 @@ pub(crate) fn decode(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentTask> {
     let body: String = row.get(0)?;
     let id: String = row.get("id")?;
     let task: AgentTask = serde_json::from_str(&body).map_err(|_| {
-        let error = std::io::Error::other("unreadable agent task");
+        let error = std::io::Error::other(format!("unreadable body of agent task {id}"));
         rusqlite::Error::FromSqlConversionFailure(0, Type::Text, Box::new(error))
     })?;
     if task.id != id {
