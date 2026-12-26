@@ -115,8 +115,9 @@ impl Pictures {
         };
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
         let uri = held.get_mut(number)?.take()?;
-        let safe = filter_url_attribute(element, attribute, &uri).is_some();
-        safe.then_some(Cow::Owned(uri))
+        // The loader only supplies raster data URIs. Check their exact syntax here.
+        // Ammonia parses the returned URL again, which is costly for megabytes of base64.
+        is_safe_inline_raster(&uri).then_some(Cow::Owned(uri))
     }
 }
 
