@@ -1,15 +1,14 @@
 //! Commit the intention to stop before contacting a child's actor. A missed
 //! message can be repeated because the actor checks the marker and the turn.
 use super::{ends::in_terminal, seats};
-use crate::{
-    AgentTask, AgentsService,
-    chat::{actor::ActorMessage, store::ChatRow},
-    service::{Result, now_ms},
-    store,
-};
+use crate::{AgentTask, chat::store::ChatRow, service::now_ms, store};
+#[cfg(test)]
+use crate::{AgentsService, chat::actor::ActorMessage, service::Result};
+#[cfg(test)]
 use devbox_protocol::Internal;
 use rusqlite::{OptionalExtension, Transaction, params};
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Halted {
     Stopping,
@@ -100,6 +99,9 @@ pub(crate) fn waiting(tx: &Transaction<'_>) -> rusqlite::Result<Vec<String>> {
     .collect()
 }
 
+// Only the fixture stops a child by ID. Real calls check the parent's grant and
+// store the reply with the marker in halt_from.
+#[cfg(test)]
 impl AgentsService {
     /// Stop one bound child. A terminal continuation belongs to the user.
     pub(crate) async fn halt(&self, child: &str) -> Result<Halted> {

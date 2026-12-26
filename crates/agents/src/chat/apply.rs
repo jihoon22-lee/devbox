@@ -126,11 +126,20 @@ pub enum Change {
         failure: ChatFailure,
     },
     /// A `Set` of this setting certainly did not reach the tool.
-    NotSet { at_ms: i64, key: SettingKey },
+    NotSet {
+        at_ms: i64,
+        key: SettingKey,
+    },
     /// A refusal can still be owed even though the host never got it.
-    UnwrittenAnswer { at_ms: i64, request: String },
+    UnwrittenAnswer {
+        at_ms: i64,
+        request: String,
+    },
     /// Recovery confirmed that the host never got this interrupt.
-    UnwrittenInterrupt { at_ms: i64, turn: String },
+    UnwrittenInterrupt {
+        at_ms: i64,
+        turn: String,
+    },
     /// The process has ended. `asked`: we told it to.
     Over {
         at_ms: i64,
