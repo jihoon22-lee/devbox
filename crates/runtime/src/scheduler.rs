@@ -72,6 +72,7 @@ pub struct Scheduler {
 struct Batch {
     failure: Option<Fail<RuntimeError>>,
     writer_busy: bool,
+    recovery: Vec<recovery::Due>,
 }
 impl Batch {
     fn result(self) -> R<()> {
@@ -202,6 +203,9 @@ impl Scheduler {
         batch: &mut Batch,
     ) {
         for owner in owners {
+            if batch.recovery.len() >= recovery::LIMIT {
+                batch.flush(self, timers).await;
+            }
             let waited = timers.owners.get(&owner).copied();
             let previous = match waited {
                 Some(Pending::Retry(retry)) if retry.at > instant => continue,
@@ -210,7 +214,7 @@ impl Scheduler {
             };
             let cutoff = waited.and_then(Pending::startup).or(startup);
             if !batch.writer_busy {
-                match self.tick_owner(&owner, now, cutoff).await {
+                match self.tick_owner(&owner, now, cutoff, previous, batch).await {
                     Ok(Some(pending)) => {
                         timers.owners.insert(owner, pending);
                         continue;
@@ -220,8 +224,7 @@ impl Scheduler {
                         continue;
                     }
                     Err(error) => {
-                        batch.writer_busy = error.writer_busy();
-                        batch.failure.get_or_insert(error.into());
+                        batch.failed(error);
                     }
                 }
             }
@@ -231,12 +234,15 @@ impl Scheduler {
                 .owners
                 .insert(owner, Pending::Retry(Retry::after(previous, cutoff)));
         }
+        batch.flush(self, timers).await;
     }
     async fn tick_owner(
         &self,
         owner: &RunOwner,
         now: i64,
         startup: Option<i64>,
+        retry: Option<Retry>,
+        batch: &mut Batch,
     ) -> Result<Option<Pending>, ScheduleFailure> {
         let mut earliest = None;
         let personal = *owner == RunOwner::Personal;
@@ -412,77 +418,81 @@ impl Scheduler {
                     task: def.task.clone(),
                     at,
                 };
-                let permit = if personal && outcome == ScheduleOutcome::Claimed {
-                    let Ok(permit) = self.preparing.clone().try_acquire_owned() else {
-                        // Leave it unclaimed until a worker can take the snapshot.
-                        return Ok(Some(Pending::Retry(Retry::after(None, startup))));
-                    };
-                    Some(permit)
+                if !personal && let Some(cutoff) = startup {
+                    batch.recovery.push(recovery::Due {
+                        claim,
+                        definition: definition.clone(),
+                        encoded,
+                        cursor,
+                        through,
+                        outcome,
+                        cutoff,
+                        previous: retry,
+                    });
                 } else {
-                    None
-                };
-                let stored = claim.clone();
-                let (claimed, rev) = self
-                    .service
-                    .db
-                    .write_durable(move |tx| {
-                        schedule_store::claim(tx, &stored, &encoded, cursor, through, outcome)
-                    })
-                    .await
-                    .map_err(|e| ScheduleFailure::Write("claim schedule occurrence", e))?;
-                if claimed {
-                    self.service.changed(owner, rev);
-                    if outcome == ScheduleOutcome::Claimed {
-                        // Authorization is repeated for both normal and missed occurrences, and
-                        // its immutable graph is the only input handed to the runner.
-                        let service = self.service.clone();
-                        let runner = self.runner.clone();
-                        if let Some(held) = held.take() {
-                            *self.after.lock().expect("schedule position") = Some(def.id.clone());
-                            let definition = definition.clone();
-                            // authorize_confirmed drops held immediately after its database snapshot.
-                            #[cfg(test)]
-                            let gate = personal_schedule::COMPARED.try_with(Arc::clone).ok();
-                            self.workers.lock().await.spawn(async move {
-                                let prepare = service.authorize_confirmed(&definition, held);
+                    let permit = if personal && outcome == ScheduleOutcome::Claimed {
+                        let Ok(permit) = self.preparing.clone().try_acquire_owned() else {
+                            // Leave it unclaimed until a worker can take the snapshot.
+                            return Ok(Some(Pending::Retry(Retry::after(None, startup))));
+                        };
+                        Some(permit)
+                    } else {
+                        None
+                    };
+                    let stored = claim.clone();
+                    let (claimed, rev) = self
+                        .service
+                        .db
+                        .write_durable(move |tx| {
+                            schedule_store::claim(tx, &stored, &encoded, cursor, through, outcome)
+                        })
+                        .await
+                        .map_err(|e| ScheduleFailure::Write("claim schedule occurrence", e))?;
+                    if claimed {
+                        self.service.changed(owner, rev);
+                        if outcome == ScheduleOutcome::Claimed {
+                            // Authorization is repeated for both normal and missed occurrences, and
+                            // its immutable graph is the only input handed to the runner.
+                            if let Some(held) = held.take() {
+                                let service = self.service.clone();
+                                let runner = self.runner.clone();
+                                *self.after.lock().expect("schedule position") =
+                                    Some(def.id.clone());
+                                let definition = definition.clone();
+                                // authorize_confirmed drops held immediately after its database snapshot.
                                 #[cfg(test)]
-                                let prepare = async {
-                                    match gate {
-                                        Some(gate) => {
-                                            personal_schedule::COMPARED.scope(gate, prepare).await
+                                let gate = personal_schedule::COMPARED.try_with(Arc::clone).ok();
+                                self.workers.lock().await.spawn(async move {
+                                    let prepare = service.authorize_confirmed(&definition, held);
+                                    #[cfg(test)]
+                                    let prepare = async {
+                                        match gate {
+                                            Some(gate) => {
+                                                personal_schedule::COMPARED
+                                                    .scope(gate, prepare)
+                                                    .await
+                                            }
+                                            None => prepare.await,
                                         }
-                                        None => prepare.await,
+                                    };
+                                    let result = prepare.await;
+                                    drop(permit);
+                                    if worker::finish(&service, runner, claim, result)
+                                        .await
+                                        .is_err()
+                                    {
+                                        tracing::warn!(
+                                            "personal schedule completion record failed"
+                                        );
                                     }
-                                };
-                                let result = prepare.await;
-                                drop(permit);
-                                if worker::finish(&service, runner, claim, result)
-                                    .await
-                                    .is_err()
-                                {
-                                    tracing::warn!("personal schedule completion record failed");
-                                }
-                            });
-                        } else {
-                            match service.authorize_schedule(owner, definition).await {
-                                Ok(graph) => {
-                                    self.workers.lock().await.spawn(async move {
-                                        if worker::finish(&service, runner, claim, Ok(graph))
-                                            .await
-                                            .is_err()
-                                        {
-                                            tracing::warn!("schedule completion record failed");
-                                        }
-                                    });
-                                }
-                                Err(error) => {
-                                    worker::finish(&service, runner, claim, Err(error)).await?
-                                }
+                                });
+                            } else {
+                                self.start_project(owner, definition, claim).await?;
                             }
-                        }
-                        // The lock was free meanwhile, so the rest is read again.
-                        if personal {
-                            return Ok(Some(Pending::Retry(Retry::at_once(startup))));
+                            // The lock was free meanwhile, so the rest is read again.
+                            if personal {
+                                return Ok(Some(Pending::Retry(Retry::at_once(startup))));
+                            }
                         }
                     }
                 }
@@ -584,4 +594,5 @@ pub(crate) fn test_scheduler(
     Scheduler::with_boundaries(service, clock, runner)
 }
 
+mod recovery;
 mod worker;

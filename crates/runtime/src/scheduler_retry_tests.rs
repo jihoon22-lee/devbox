@@ -429,3 +429,75 @@ async fn scheduler_without_schedules_stays_idle() {
     handle.stop().await;
     assert_eq!(calls.load(Ordering::SeqCst), 4, "empty scans do not retry");
 }
+
+#[tokio::test]
+async fn recovery_shares_durable_commits_and_retries_only_the_rejected_claim() {
+    let h = Harness::new(MissedPolicy::RunOnce).await;
+    add_scheduled_projects(&h, 39).await;
+    h.scheduler.tick(true).await.expect("baseline");
+    h.f.db.write(|tx| tx.execute_batch(
+        "CREATE TABLE claim_writes(rev INTEGER, level INTEGER);
+         CREATE TRIGGER observe_claim AFTER INSERT ON runtime_schedule_claims BEGIN
+            INSERT INTO claim_writes SELECT value,synchronous FROM core_meta, pragma_synchronous WHERE key='rev';
+         END;
+         CREATE TRIGGER reject_one BEFORE INSERT ON runtime_schedule_claims
+         WHEN NEW.project_id='fixture-8' BEGIN SELECT RAISE(ABORT,'reject one'); END;"
+    )).await.expect("observe claim commits");
+    h.advance(2);
+    assert!(h.scheduler.tick(true).await.is_err());
+    h.scheduler.drain().await;
+    assert_eq!(h.count(), 39);
+    let (writes, level): (usize, i64) =
+        h.f.db
+            .write(|tx| {
+                tx.execute_batch("DROP TRIGGER reject_one")?;
+                tx.query_row(
+                    "SELECT count(DISTINCT rev),min(level) FROM claim_writes",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+            })
+            .await
+            .expect("release rejection")
+            .0;
+    assert_eq!(level, 2, "every claim uses FULL");
+    h.scheduler.tick(true).await.expect("retry after restart");
+    h.scheduler.drain().await;
+    assert_eq!(h.count(), 40, "the rejected cursor alone must still be due");
+    assert!(writes <= 2, "40 occurrences took {writes} durable commits");
+}
+
+#[tokio::test]
+async fn recovery_after_an_interrupted_batch_does_not_repeat_committed_claims() {
+    let h = Harness::new(MissedPolicy::RunOnce).await;
+    add_scheduled_projects(&h, 34).await;
+    h.scheduler.tick(true).await.expect("baseline");
+    h.f.db
+        .write(|tx| {
+            tx.execute_batch(
+                "CREATE TRIGGER interrupt_second_batch BEFORE INSERT ON runtime_schedule_claims
+         WHEN (SELECT count(*) FROM runtime_schedule_claims)=33
+         BEGIN SELECT RAISE(ROLLBACK,'interrupted transaction'); END;",
+            )
+        })
+        .await
+        .expect("interrupt a batch in progress");
+    h.advance(2);
+    assert!(h.scheduler.tick(true).await.is_err());
+    h.scheduler.drain().await;
+    assert_eq!(h.count(), 32, "no launch from an uncommitted batch");
+    assert_eq!(restart::claims(&h.f).await.len(), 32);
+
+    h.f.db
+        .write(|tx| tx.execute_batch("DROP TRIGGER interrupt_second_batch"))
+        .await
+        .expect("resume writes");
+    let resumed = make_scheduler(&h.f, h.now.clone(), h.started.clone());
+    resumed
+        .tick(true)
+        .await
+        .expect("recover the unfinished batch");
+    resumed.drain().await;
+    assert_eq!(restart::claims(&h.f).await.len(), 35);
+    assert_eq!(h.count(), 35);
+}
