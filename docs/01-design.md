@@ -1085,7 +1085,7 @@ CV·AR이 확정한 v0.9.0 결함을 새 구조에서 어떻게 막는지 적는
 |---|---|---|---|
 | L1 | Rust 단위: 도메인 순수 로직, `mux` 라우팅, 이식한 기존 테스트 | Linux | 매 PR |
 | L2 | 데몬 통합: `DEVBOX_INSTANCE=test-<난수>`로 실제 git·tmux·systemd user에서 데몬을 띄워 RPC 시나리오 실행 | Linux(WSL·CI) | 매 PR |
-| L3 | 화면 E2E 117개. Playwright(Chromium) + dev-gateway + 실제 데몬으로 여정을 검증한다. 별도로 측정할 때만 켜는 시험 12개가 있다 | Linux | 매 PR 전부(측정 제외) |
+| L3 | 화면 E2E 126개. Playwright(Chromium) + dev-gateway + 실제 데몬으로 여정을 검증한다. 별도로 측정할 때만 켜는 시험 12개가 있다 | Linux | 매 PR 전부(측정 제외) |
 | 브라우저 부품 시험 | 실제 Chromium에서 데몬 없이 노트 편집기만 띄워 키·조합·초점·선택·배치를 검증한다(146개) | Linux | 매 PR 전부 |
 | L4 | Windows: `crates/win` 단위 테스트, 앱 빌드, self-check | Windows CI | 태그, 수동 실행, `app/src-tauri/**`·`crates/win/**`를 바꾼 PR |
 | L5 | 에이전트 Windows CI 설치본 스모크 | Windows(WSL에서 절대 경로 PowerShell 호출) | S1부터 하위 프로젝트마다 PR 전 1회. 사용자 실사용은 기능 완성 뒤 기본, S2 뒤 선택적 조기 사용 |

@@ -192,6 +192,17 @@ async fn a_shell_cannot_ask_for_a_quote() {
     );
 }
 
+async fn assert_hidden(d: &TestDaemon, kind: ClientKind, method: &str, params: &Value) {
+    let client = bounded(Client::connect(&d.socket, kind, &d.instance))
+        .await
+        .expect("fixture client");
+    let result = bounded(client.raw_call(method, params, None)).await;
+    assert!(
+        matches!(&result, Err(ClientError::Rpc { code, .. }) if code == "method_not_found"),
+        "{kind:?} {method}: {result:?}"
+    );
+}
+
 #[tokio::test]
 async fn a_shell_client_cannot_preview_a_note_insert() {
     let d = fixture();
@@ -201,14 +212,7 @@ async fn a_shell_client_cannot_preview_a_note_insert() {
         "sources":[{"kind":"log","label":"web"}],
     });
     for kind in [ClientKind::Cli, ClientKind::Mcp] {
-        let other = bounded(Client::connect(&d.socket, kind, &d.instance))
-            .await
-            .expect("fixture client");
-        let result = bounded(other.raw_call("notes.insert_preview", params.clone(), None)).await;
-        assert!(
-            matches!(&result, Err(ClientError::Rpc { code, .. }) if code == "method_not_found"),
-            "{kind:?}: {result:?}"
-        );
+        assert_hidden(&d, kind, "notes.insert_preview", &params).await;
     }
     let reply = renderer(&d, "notes.insert_preview", params).await;
     let ServerMessage::Response {
@@ -258,14 +262,7 @@ async fn a_shell_client_cannot_insert_into_a_note() {
         "operationId":"10000000000000000000000000000001",
     });
     for kind in [ClientKind::Cli, ClientKind::Mcp] {
-        let other = bounded(Client::connect(&d.socket, kind, &d.instance))
-            .await
-            .expect("fixture client");
-        let result = bounded(other.raw_call("notes.insert", params.clone(), None)).await;
-        assert!(
-            matches!(&result, Err(ClientError::Rpc { code, .. }) if code == "method_not_found"),
-            "{kind:?}: {result:?}"
-        );
+        assert_hidden(&d, kind, "notes.insert", &params).await;
         let saved = std::fs::read(vault.join("chosen.md")).expect("note");
         assert_eq!(saved, b"original note\n", "{kind:?}");
     }
@@ -411,14 +408,7 @@ async fn a_shell_client_cannot_change_a_row() {
         "view":null,
     });
     for kind in [ClientKind::Cli, ClientKind::Mcp] {
-        let other = bounded(Client::connect(&d.socket, kind, &d.instance))
-            .await
-            .expect("fixture client");
-        let result = bounded(other.raw_call("notes.row_update", params.clone(), None)).await;
-        assert!(
-            matches!(&result, Err(ClientError::Rpc { code, .. }) if code == "method_not_found"),
-            "{kind:?}: {result:?}"
-        );
+        assert_hidden(&d, kind, "notes.row_update", &params).await;
         let saved = std::fs::read_to_string(vault.join("r.md")).expect("note");
         assert_eq!(saved, row, "{kind:?}");
     }
@@ -489,14 +479,7 @@ async fn a_shell_client_cannot_change_a_definition() {
         "change":{"kind":"rename_field","key":"memo","name":"Notes"},
     });
     for kind in [ClientKind::Cli, ClientKind::Mcp] {
-        let other = bounded(Client::connect(&d.socket, kind, &d.instance))
-            .await
-            .expect("fixture client");
-        let result = bounded(other.raw_call("notes.database_update", params.clone(), None)).await;
-        assert!(
-            matches!(&result, Err(ClientError::Rpc { code, .. }) if code == "method_not_found"),
-            "{kind:?}: {result:?}"
-        );
+        assert_hidden(&d, kind, "notes.database_update", &params).await;
         let saved = std::fs::read_to_string(vault.join("db.md")).expect("page");
         assert_eq!(saved, page("Memo"), "{kind:?}");
     }
@@ -569,14 +552,7 @@ async fn a_shell_client_cannot_make_a_database_or_a_row() {
             params["database"] = database.clone();
         }
         for kind in [ClientKind::Cli, ClientKind::Mcp] {
-            let other = bounded(Client::connect(&d.socket, kind, &d.instance))
-                .await
-                .expect("fixture client");
-            let result = bounded(other.raw_call(method, params.clone(), None)).await;
-            assert!(
-                matches!(&result, Err(ClientError::Rpc { code, .. }) if code == "method_not_found"),
-                "{kind:?} {method}: {result:?}"
-            );
+            assert_hidden(&d, kind, method, &params).await;
             assert_eq!(files(), there, "{kind:?} {method}");
             let old = std::fs::read_to_string(vault.join("old.md")).expect("note");
             assert_eq!(old, "old note\n", "{kind:?} {method}");
