@@ -289,11 +289,17 @@ mod antigravity {
 
     #[test]
     fn delegation_is_told_as_it_is() {
-        assert_eq!(Antigravity.delegates(), DelegateWay::No);
+        assert_eq!(
+            Antigravity.delegates(),
+            DelegateWay::Server {
+                parent: crate::delegate::ServerParent::ToolsChild,
+                again: true,
+            }
+        );
         assert!(
             Antigravity
                 .support()
-                .contains(&(SupportItem::Delegation, Support::Unknown))
+                .contains(&(SupportItem::Delegation, Support::Yes))
         );
     }
 }

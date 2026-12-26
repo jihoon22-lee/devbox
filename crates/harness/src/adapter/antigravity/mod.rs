@@ -167,7 +167,7 @@ fn weakest_first(efforts: &mut [String]) {
 
 pub struct Antigravity;
 
-const DELEGATION_VERIFIED: bool = false;
+const DELEGATION_VERIFIED: bool = true;
 // With --process-per-session the front holds our pipe and its worker starts the server.
 pub(crate) const DELEGATION: DelegateWay = DelegateWay::Server {
     parent: ServerParent::ToolsChild,
