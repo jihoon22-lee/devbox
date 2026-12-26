@@ -292,7 +292,7 @@ async fn a_service_whose_folder_is_gone_is_not_restarted_over_and_over() {
     let server = folder(&f, "server");
     let home = f.daemon.home.path().canonicalize().expect("fixture home");
     let script = format!(
-        "while [ ! -f {crash} ]; do sleep 0.05; done; exit 1",
+        "echo ready > started; while [ ! -f {crash} ]; do sleep 0.05; done; exit 1",
         crash = home.join("crash").display()
     );
     let mut def = service("server", &script, &server, &[]);
@@ -304,6 +304,9 @@ async fn a_service_whose_folder_is_gone_is_not_restarted_over_and_over() {
     let mut alerts = notices(&c).await;
     let run = start(&f, &c, "server").await;
     wait(&c, &run.id, RunState::Running).await;
+    // The unit can be running before the wrapper checks its folder. Remove
+    // it only once the first command has started, so the restart sees CHDIR.
+    written(&server.join("started"), "ready\n").await;
 
     std::fs::rename(&server, home.join("server-old")).expect("owned folder");
     std::fs::write(home.join("crash"), "").expect("let the command fail");
