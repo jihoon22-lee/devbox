@@ -6,7 +6,7 @@ import s from "./Detail.module.css";
 /** Whether this pane shows what is known of a conversation's task, which a low pane folds away. */
 export function useTaskFold() {
   const [open, setOpen] = useKept("detail.top", false);
-  return { id: useId(), open, setOpen, box: useRef<HTMLDivElement>(null), button: useRef<HTMLButtonElement>(null) };
+  return { id: useId(), open, setOpen, box: useRef<HTMLElement>(null), button: useRef<HTMLButtonElement>(null) };
 }
 type Fold = ReturnType<typeof useTaskFold>;
 
@@ -23,7 +23,8 @@ function passOn(event: FocusEvent, next: RefObject<HTMLElement | null>) {
 /** What is known of the task. `Detail.module.css` says when it is folded away. */
 export function TaskFold({ fold, children }: { fold: Fold; children: ReactNode }): ReactNode {
   return (
-    <div
+    <section
+      aria-label="작업 정보와 알림"
       ref={fold.box}
       id={fold.id}
       className={s.about}
@@ -31,7 +32,7 @@ export function TaskFold({ fold, children }: { fold: Fold; children: ReactNode }
       onBlur={(event) => passOn(event, fold.button)}
     >
       {children}
-    </div>
+    </section>
   );
 }
 

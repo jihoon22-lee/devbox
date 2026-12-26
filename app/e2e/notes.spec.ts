@@ -137,8 +137,14 @@ test("a long note comes back from another tab at the same top line", async ({ pa
   await page.locator(".cm-scroller").evaluate((scroller) => {
     scroller.scrollTop = 2000;
   });
-  await expect.poll(topLine).not.toBe("line 0");
-  const before = await topLine();
+  // CodeMirror may have unmounted the old lines without drawing the new viewport yet.
+  let before: string | null | undefined;
+  await expect
+    .poll(async () => {
+      before = await topLine();
+      return before;
+    })
+    .toMatch(/^line [1-9]\d*$/);
   await list.getByRole("button", { name: "other", exact: true }).dblclick();
   await expect(editor).toContainText("other body");
   await page.getByRole("tab", { name: "long" }).click();

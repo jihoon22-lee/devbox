@@ -1,6 +1,5 @@
 //! Discard: end a task and remove the work folder and branch devbox made for it.
 use crate::{
-    actions::can_end,
     chat::model::ChatProcess,
     closed_review::Closure,
     model::*,
@@ -28,7 +27,10 @@ impl AgentsService {
             .hold_chat(&task, p.stop_running, p.confirmed.as_deref())
             .await?;
         let base_branch = task.base()?;
-        can_end(&task)?;
+        // An unlaunched worktree can only be closed without deleting its files.
+        if task.worktree_path.is_some() || !self.can_cancel_start_held(&task).await? {
+            crate::actions::can_end(&task)?;
+        }
         if task.worktree_path.is_none() && task.branch.is_none() {
             let project_id = task.owner_project()?;
             let project = self

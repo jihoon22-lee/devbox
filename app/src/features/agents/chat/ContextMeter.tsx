@@ -1,4 +1,5 @@
 import { replaceEqualDeep } from "@tanstack/react-query";
+import { ChevronDown } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { useRpcMutation } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
@@ -18,7 +19,7 @@ function useContextPart(feed: Feed) {
     used: chat.context?.used ?? null,
     size: chat.context?.size ?? null,
     hidden: chat.process === "unknown",
-    compact: chat.features.compact,
+    compact: chat.features.compact && chat.process === "on",
     blocked: compactBlocked(chat),
     generation: chat.generation,
     turn: chat.turn?.id,
@@ -63,6 +64,9 @@ export function ContextMeter({ feed, task }: { feed: Feed; task: AgentTask }): R
   const said = useHeadSaid(view?.blocked, view?.turn);
   /** The generation drawn when the question was opened. */
   const [asked, setAsked] = useState<number>();
+  const [expanded, setExpanded] = useState(false);
+  const folded = state === "ready" && view?.compact && !!view.blocked && !waiting;
+  if (expanded && !folded) setExpanded(false);
   if (!view || view.hidden || task.state === "closed") return null;
   const off = !!view.blocked || waiting || state !== "ready";
   const press = () => {
@@ -80,11 +84,25 @@ export function ContextMeter({ feed, task }: { feed: Feed; task: AgentTask }): R
     });
     void sent.finally(() => setWaiting(false));
   };
+  const meter = <Meter used={view.used} size={view.size} />;
   return (
     <div className={s.headPart}>
       <div className={s.headLine}>
-        <Meter used={view.used} size={view.size} />
-        {view.compact && (
+        {folded ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-expanded={expanded}
+            onKeyDown={ignoreHeld}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {meter}
+            <ChevronDown size={14} aria-hidden="true" />
+          </Button>
+        ) : (
+          meter
+        )}
+        {view.compact && (waiting || (state === "ready" && (!folded || expanded))) && (
           <Button size="sm" variant="ghost" aria-disabled={off || undefined} onKeyDown={ignoreHeld} onClick={press}>
             {waiting ? "문맥 압축하는 중…" : "문맥 압축"}
           </Button>

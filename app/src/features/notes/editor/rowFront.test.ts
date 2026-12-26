@@ -1,13 +1,16 @@
 import { history, redo, undo } from "@codemirror/commands";
-import { Compartment, EditorState } from "@codemirror/state";
+import { Compartment, EditorState, StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import spellings from "../../../../../crates/notes/tests/fixtures/row-keys.json";
 import { updateSafely } from "../../documents/editorLayer";
 import { bringIn, outsideText } from "../../documents/outsideText";
+import { createSlot } from "../database/slot";
+import { showFound } from "../foundPlace";
 import { noteLanguage } from "../markdown/language";
 import { drawnAt } from "./blocks";
 import { maybeRow, otherProperties, rowNote, setRowNote } from "./drawn/properties";
+import { noteHost } from "./guard";
 import { editLayer } from "./index";
 
 const language = await noteLanguage();
@@ -164,5 +167,37 @@ test("a row attached at zero leaves undo, redo and the next character in the bod
 test("the editor and daemon agree on row key spellings", () => {
   for (const [line, expected] of spellings as [string, boolean][]) {
     expect.soft(maybeRow("---\n" + line + "\n---"), line).toBe(expected);
+  }
+});
+
+test("a hit in protected row properties offers source and leaves the edit guard in place", () => {
+  const say = vi.fn();
+  const host = noteHost.of({
+    database: createSlot(),
+    newDatabase() {},
+    source() {},
+    docId: () => "row",
+    render: async () => document.createDocumentFragment(),
+    copy() {},
+    leave() {},
+    follow() {},
+    say,
+    menu() {},
+  });
+  const view = mounted(make().update({ effects: StateEffect.appendConfig.of(host) }).state);
+  const found = { atUtf16: prefix.indexOf("운영"), text: "운영" };
+  try {
+    showFound(view, found, false);
+    expect(say).toHaveBeenCalledWith(expect.stringContaining("속성"), true);
+    view.dispatch({ changes: { from: found.atUtf16, insert: "x" } });
+    expect(view.state.doc.toString()).toBe(prefix + body);
+    showFound(view, { atUtf16: at, text: body }, false);
+    expect(view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to)).toBe(body);
+    view.dispatch({ effects: layer.reconfigure([]) });
+    showFound(view, found, false);
+    expect(view.state.selection.main.from).toBe(found.atUtf16);
+    expect(say).toHaveBeenCalledTimes(1);
+  } finally {
+    view.destroy();
   }
 });

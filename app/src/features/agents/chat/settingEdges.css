@@ -1,0 +1,18 @@
+/* Fade only the edge that still has settings beyond it. Leave a focused control clear of the fade. */
+[data-chat] [data-more-left],
+[data-chat] [data-more-right] {
+  scroll-padding-inline: 24px;
+  mask-image: linear-gradient(
+    to right,
+    var(--left-edge, black) 0,
+    black 24px,
+    black calc(100% - 24px),
+    var(--right-edge, black)
+  );
+}
+[data-chat] [data-more-left] {
+  --left-edge: transparent;
+}
+[data-chat] [data-more-right] {
+  --right-edge: transparent;
+}

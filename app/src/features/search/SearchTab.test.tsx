@@ -9,6 +9,7 @@ import { RpcProvider } from "../../rpc/RpcProvider";
 import { PaneContext } from "../../workbench/pane";
 import { NotesWire } from "../notes/test-wire";
 import { useCurrentProject } from "../projects/store";
+import * as source from "../source/openFile";
 import { SearchPage } from "./SearchPage";
 
 afterEach(() => {
@@ -128,6 +129,22 @@ const savedQuery = {
   caseSensitive: false,
   limit: 100,
 };
+
+test("a code result opens at its one-based UTF-16 column", async () => {
+  const { wire, opened } = await scoped("p1");
+  const open = vi.spyOn(source, "openFile").mockReturnValue(true);
+  const answer = codeChunk("p1");
+  const hit = answer.items[0]!;
+  hit.columnUtf16 = 4;
+  wire.docs.write(hit, "a\nb\n    owned code");
+  await userEvent.click(screen.getByRole("button", { name: "검색" }));
+  await waitFor(() => expect(opened).toHaveLength(1));
+  act(() => opened[0]!.handlers.onData(new TextEncoder().encode(`${JSON.stringify(answer)}\n`), () => {}));
+  await userEvent.click(await screen.findByRole("button", { name: /src\/a\.ts/ }));
+  await userEvent.click(await screen.findByRole("button", { name: "편집기로 열기" }));
+  expect(open).toHaveBeenCalledWith(hit, { place: "preview", location: { line: 3, column: 5 } });
+  open.mockRestore();
+});
 
 test("current project scope sends projectIds [current], keeps notes, and labels code hits with the project", async () => {
   const { opened } = await scoped("p1");

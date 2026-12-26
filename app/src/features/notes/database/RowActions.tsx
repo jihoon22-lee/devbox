@@ -48,7 +48,8 @@ export function RowActions({ onOpen, loaded, blocked, loading, reload, more, sel
   }, []);
   const answer = loaded?.answer;
   const definition = answer?.definition;
-  const locked = blocked || state !== "ready" || !definition || !!answer?.problem;
+  // A refresh keeps the previous fields visible. Row dialogs pin their opening revision.
+  const locked = loading || blocked || state !== "ready" || !definition || !!answer?.problem;
   const start = (attached: boolean) => {
     if (locked || !answer || !definition) return;
     open({

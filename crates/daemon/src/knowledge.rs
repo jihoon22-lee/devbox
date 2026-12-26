@@ -157,10 +157,9 @@ fn pc_name(configured: Option<String>) -> PcName {
 
 /// Registered paths and folder names as activity attribution candidates.
 fn project_names(projects: Arc<ProjectsService>) -> devbox_activity::ProjectNames {
-    let distro = std::env::var("WSL_DISTRO_NAME").ok();
-    Arc::new(move || {
+    Arc::new(move |machine| {
         let projects = projects.clone();
-        let distro = distro.clone();
+        let distro = machine.distro.clone();
         Box::pin(async move {
             match projects
                 .activity_profiles(devbox_projects::ListProjects {})
@@ -199,16 +198,26 @@ pub(super) fn activity(
     if !settings.readable {
         tracing::warn!("[activity] settings are unreadable; activity is not recorded");
     }
-    Arc::new(devbox_activity::ActivityService::new(
-        devbox_activity::ActivityConfig::new(
-            db.clone(),
-            hub.clone(),
-            settings,
-            paths.config_dir.clone(),
-            paths.data_dir.join("exports"),
-            project_names(projects.clone()),
-        ),
-    ))
+    let mut config = devbox_activity::ActivityConfig::new(
+        db.clone(),
+        hub.clone(),
+        settings,
+        paths.config_dir.clone(),
+        paths.data_dir.join("exports"),
+        project_names(projects.clone()),
+    );
+    let home = paths.home.to_str().map(str::to_owned);
+    config.machine = Arc::new(move || {
+        let home = home.clone();
+        Box::pin(async move {
+            devbox_activity::model::place::Machine {
+                host: super::hostname::local_hostname().await,
+                home,
+                distro: super::distro::local_distro().await,
+            }
+        })
+    });
+    Arc::new(devbox_activity::ActivityService::new(config))
 }
 
 /// `pc` is `config.pc.name`. Without `settings` (`[notes]` did not load) documents get

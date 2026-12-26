@@ -56,6 +56,7 @@ mod schedule_digest;
 #[cfg(test)]
 mod schedule_digest_tests;
 mod schedule_model;
+mod schedule_results;
 mod schedule_service;
 mod schedule_store;
 mod schedule_timers;

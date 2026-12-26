@@ -1,3 +1,14 @@
+import type { SyntaxNode } from "../../markdown/language";
+
+export function attached(node: SyntaxNode, start: number): boolean {
+  const before = node.prevSibling;
+  return !!before && /^(BulletList|OrderedList|Blockquote)$/.test(before.name) && before.to + 1 === start;
+}
+
+export function readGrid(node: SyntaxNode, start: number, text: string) {
+  return attached(node, start) ? "attached" : readTable(text);
+}
+
 /** Positions here are UTF-16 offsets from the beginning of the table. */
 export interface Cell {
   from: number;

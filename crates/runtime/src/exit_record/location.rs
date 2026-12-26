@@ -7,11 +7,45 @@ use crate::log_observation::RunLocationContext;
 impl ExitStore {
     pub(crate) fn prepare_location(&self, location: &RunLocationContext) -> Result<(), ExitError> {
         let _guard = self.lock()?;
-        if self.path("location").exists() || self.path("attempt").exists() {
-            atomic_write(&self.path("replaced"), b"")?;
+        let previous = self.current_attempt()?;
+        if previous.is_some() || self.path("location").try_exists()? {
+            // Pre-upgrade attempts have no per-invocation location to compare.
+            atomic_write(
+                &self.path("replaced"),
+                previous.as_deref().unwrap_or_default().as_bytes(),
+            )?;
         }
         atomic_write(&self.path("location"), &serde_json::to_vec(location)?)
     }
+    /// A replacement reuses the run ID. Until its wrapper starts, the old
+    /// attempt and exit may still be on disk, bound to the old location file.
+    pub(crate) fn current_exit(
+        &self,
+        current: Option<&str>,
+    ) -> Result<Option<ExitRecord>, ExitError> {
+        use std::os::unix::fs::MetadataExt;
+        let Some(record) = self
+            .read()?
+            .filter(|r| Some(r.attempt_id.as_str()) == current)
+        else {
+            return Ok(None);
+        };
+        if self.path("replaced").try_exists()? {
+            if fs::read(self.path("replaced"))? == record.attempt_id.as_bytes() {
+                return Ok(None);
+            }
+            let bound = self.path(&format!("{}.location", record.attempt_id));
+            if bound.try_exists()? {
+                let old = fs::metadata(bound)?;
+                let new = fs::metadata(self.path("location"))?;
+                if (old.dev(), old.ino()) != (new.dev(), new.ino()) {
+                    return Ok(None);
+                }
+            }
+        }
+        Ok(Some(record))
+    }
+
     pub(super) fn bind_location(&self, attempt: &str) -> Result<(), ExitError> {
         let location = self.path("location");
         // Direct invocations and pre-upgrade units lack a published location.

@@ -2,7 +2,7 @@
 use super::*;
 
 impl Fixture {
-    async fn notify_from(&self, launch: &str, thread: &str, turn: &str) -> Result<Done> {
+    pub(super) async fn notify_from(&self, launch: &str, thread: &str, turn: &str) -> Result<Done> {
         self.svc
             .event(AgentEventParams {
                 agent_id: "a".into(),
@@ -235,7 +235,7 @@ async fn a_deleted_neighbour_does_not_give_away_its_conversation() {
 
 /// What the app server of Codex 0.180.0 writes of a thread, also after its terminal program went on
 /// with it: `source` is `vscode` and nobody says who began it.
-fn chat_rollout(f: &Fixture, id: &str, cwd: &str) -> PathBuf {
+pub(super) fn chat_rollout(f: &Fixture, id: &str, cwd: &str) -> PathBuf {
     let path = f.sessions.join(format!("rollout-{id}.jsonl"));
     let lines = [
         serde_json::json!({"type":"session_meta","payload":{
@@ -342,4 +342,65 @@ async fn a_codex_thread_of_the_chat_is_followed() {
     assert_eq!(task.session_id.as_deref(), Some("talk"));
     assert_eq!(f.svc.resume_thread(&task).await.expect("found"), "talk");
     assert_eq!(usage().await, Some(tokens));
+}
+
+#[tokio::test]
+async fn a_clock_rollback_past_launch_requires_a_start_appended_after_the_send() {
+    let f = Fixture::new().await;
+    let launch = at("2026-10-13T00:00:00Z");
+    let path = f.rollout(
+        "primary",
+        "user",
+        "2026-10-12T22:00:00Z",
+        "old",
+        "2026-10-12T23:00:00Z",
+    );
+    let mut binding = Binding::new(launch);
+    binding.launch_id = Some("live".into());
+    binding.thread_id = Some("primary".into());
+    binding.rollout = Some(path.clone());
+    f.seed(binding.clone()).await;
+    let mut task = f.svc.get("a").await.expect("task");
+    let before = f
+        .svc
+        .codex_before_send(&task, &binding, Default::default())
+        .await;
+    binding.codex_send = Some(before.reserve("sent".into()));
+    task.follow_ups.push(FollowUp {
+        at_ms: now_ms(),
+        text: "owned".into(),
+        instruction_id: Some("sent".into()),
+        delivery: Some(InstructionDelivery::Delivered),
+    });
+    binding.settle_codex_send(
+        &mut task,
+        "sent",
+        Some(InstructionDelivery::Delivered),
+        true,
+        now_ms(),
+    );
+    f.svc
+        .db
+        .write(move |tx| {
+            store::put_binding(tx, "a", &binding)?;
+            store::put(tx, &task)
+        })
+        .await
+        .expect("sent");
+    f.notify_from("live", "primary", "old")
+        .await
+        .expect_err("pre-launch");
+    assert_eq!(f.state().await, AgentState::Running);
+    f.next_turn(&path, "new", "2026-10-12T23:00:01Z");
+    f.notify_from("live", "primary", "new")
+        .await
+        .expect("verified append");
+    assert_eq!(f.state().await, AgentState::Idle);
+    assert!(
+        f.svc
+            .launch_binding("a")
+            .await
+            .expect("bound")
+            .matches("primary", "new")
+    );
 }

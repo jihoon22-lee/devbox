@@ -15,7 +15,7 @@ import { type AgentTask, chatRuns, isChat, ownerProject } from "../model";
 import { useTerminalResume } from "../past/ResumeTerminal";
 import s from "./Detail.module.css";
 import { useAgentRefresh, useAgentResult } from "./data";
-import { EndSession, endsInPlace } from "./EndSession";
+import { EndSession, endsInPlace, MissingWorktree } from "./EndSession";
 import { ConflictBanner, GitButtons } from "./GitActions";
 import { QueryError } from "./QueryError";
 import { type EditIntent, ReviewDialogs } from "./ReviewDialogs";
@@ -53,9 +53,6 @@ export function AgentActions({
   const ask = useAskFirst();
   const chat = isChat(task);
   const owner = ownerProject(task);
-  // Git actions, discards and tests here all compare with a base branch.
-  const based = task.baseBranch !== null;
-  const discardable = !!owner && based;
   const registration = useRegisterFolder();
   const registrable =
     (task.location === "managed" || task.location === "directory") && registration.offered(task.workdir);
@@ -72,6 +69,11 @@ export function AgentActions({
       refetchOnWindowFocus: "always",
     },
   );
+  const gone = !!task.worktreePath && rebaseStatus.error?.code === "agents.worktree_gone";
+  // Git actions, discards and tests here all compare with a base branch.
+  const endOnly = gone || endsInPlace(task);
+  const based = task.baseBranch !== null && !endOnly;
+  const discardable = !!owner && based;
   const apply = useAgentResult(),
     refresh = useAgentRefresh();
   const { state } = useRpcSession();
@@ -155,14 +157,14 @@ export function AgentActions({
     });
   const hasTest = !!config.data?.config.agent.test && !config.data.error;
   // The live tool waits for a choice or an answer in its terminal; the answer goes there, never through a send.
-  const respond = !chat && sessionAlive && !task.toolExited && task.state === "waiting";
+  const respond = !gone && !chat && sessionAlive && !task.toolExited && task.state === "waiting";
   if (task.state === "closed") return null;
   return (
     <>
       {respond && <Banner tone="warn">터미널에서 선택하거나 응답해 주세요.</Banner>}
       <div className={s.actions}>
         {/* A conversation is instructed in its tab, and has no terminal to go to. */}
-        {chat ? null : task.reason === "claude_conversation_missing" ? (
+        {chat || gone ? null : task.reason === "claude_conversation_missing" ? (
           <ConversationRecovery task={task} disabled={blocked} onPress={onResumePress} onStart={onResume} />
         ) : respond ? (
           <Button variant="primary" disabled={blocked} onClick={onShowTerminal}>
@@ -205,15 +207,19 @@ export function AgentActions({
           }
           items={[
             ...(owner && based ? [{ label: "테스트 실행", disabled: !hasTest, onSelect: () => void runTest() }] : []),
-            {
-              label: "검토 시작",
-              disabled: !["running", "waiting", "idle"].includes(task.state),
-              onSelect: () =>
-                void run(async () => {
-                  apply(await review.mutateAsync({ id: task.id }));
-                }),
-            },
-            ...workspace,
+            ...(gone
+              ? []
+              : [
+                  {
+                    label: "검토 시작",
+                    disabled: !["running", "waiting", "idle"].includes(task.state),
+                    onSelect: () =>
+                      void run(async () => {
+                        apply(await review.mutateAsync({ id: task.id }));
+                      }),
+                  },
+                  ...workspace,
+                ]),
             ...(registrable
               ? [
                   {
@@ -223,7 +229,7 @@ export function AgentActions({
                   },
                 ]
               : []),
-            ...(endsInPlace(task)
+            ...(endOnly
               ? [{ label: "세션 끝내기", danger: true, afterClose: true, onSelect: () => setEnding(task.id) }]
               : []),
             ...(discardable
@@ -245,12 +251,16 @@ export function AgentActions({
         )}
       </div>
       {/* Known and not owned: during the task's own rebase the conflict banner says what to do. */}
-      {rebaseStatus.data?.owned === false && <UncommittedNotice task={task} onCompose={onInstruct} />}
+      {!gone && rebaseStatus.data?.owned === false && <UncommittedNotice task={task} onCompose={onInstruct} />}
       {trust.dialog}
       {trust.notice && <Banner tone="danger">{trust.notice}</Banner>}
       {error && <Banner tone="danger">{error}</Banner>}
-      <QueryError query={rebaseStatus} />
-      {conflict && (
+      {gone ? (
+        <MissingWorktree blocked={blocked} onEnd={() => setEnding(task.id)} />
+      ) : (
+        <QueryError query={rebaseStatus} />
+      )}
+      {!gone && conflict && (
         <ConflictBanner
           task={task}
           conflict={conflict}

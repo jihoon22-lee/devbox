@@ -1,7 +1,6 @@
 import { isolateHistory } from "@codemirror/commands";
 import { Decoration, type EditorView } from "@codemirror/view";
 import { composing } from "../../../documents/composition";
-import type { SyntaxNode } from "../../markdown/language";
 import type { Drawer } from "../blocks";
 import { noteHost, on, SafeWidget, soon } from "../guard";
 import { bindFocus, held, heldElement, hold, remember, unbindFocus } from "../held";
@@ -10,7 +9,7 @@ import { cellChange, type TableEdit, tableChange } from "./edit";
 import { cellStep, point } from "./history";
 import { backTo, caretOf, enterTable, type Grid, grids, indexOf, listenKeys, offsetOf, putCaret, target } from "./keys";
 import { menuButton } from "./menu";
-import { cellAt, content, readTable, shown, type TableText, withoutLeading, written } from "./read";
+import { cellAt, content, readGrid, readTable, shown, type TableText, withoutLeading, written } from "./read";
 
 const reasons = {
   big: "표가 커서 원문으로 보입니다(200행, 2,000칸까지).",
@@ -295,16 +294,11 @@ class Cells extends SafeWidget {
   }
 }
 
-export function attached(node: SyntaxNode, start: number): boolean {
-  const before = node.prevSibling;
-  return !!before && /^(BulletList|OrderedList|Blockquote)$/.test(before.name) && before.to + 1 === start;
-}
-
 export const table: Drawer = {
   draw(state, seen) {
     if (seen.name !== "Table") return null;
     const { node, from, to, text } = seen;
-    const parsed = attached(node, seen.shift) ? "attached" : readTable(text);
+    const parsed = readGrid(node, seen.shift, text);
     if (typeof parsed === "string")
       return [Decoration.widget({ block: true, side: -1, widget: new Reason(parsed) }).range(from)];
     if (entered(state, from, to)) return null;

@@ -4,9 +4,8 @@ import { messageText } from "../../rpc/messages";
 import { useRpcQuery } from "../../rpc/query";
 import { Button } from "../../ui";
 import { useKept, useKeptRef } from "../../workbench/kept";
-import { openTarget } from "../../workbench/open";
 import { usePane } from "../../workbench/pane";
-import { noteTarget } from "../notes/notePaths";
+import { openNoteResult } from "../notes/notePlace";
 import { useCurrentProject } from "../projects/store";
 import { openFile } from "../source/openFile";
 import { CodePreview } from "./CodePreview";
@@ -25,7 +24,8 @@ const initial: SearchQuery = {
   caseSensitive: false,
   limit: 100,
 };
-const openCode = (hit: SearchHit) => openFile(hit, { place: "preview", location: { line: hit.line ?? 1, column: 1 } });
+const openCode = (hit: SearchHit) =>
+  openFile(hit, { place: "preview", location: { line: hit.line ?? 1, column: (hit.columnUtf16 ?? 0) + 1 } });
 
 export function SearchPage({ onOpenCode = openCode }: { onOpenCode?: (hit: SearchHit) => void }) {
   const input = useRef<HTMLInputElement>(null);
@@ -159,7 +159,7 @@ export function SearchPage({ onOpenCode = openCode }: { onOpenCode?: (hit: Searc
         />
         <div className={s.preview}>
           {selected?.root === "vault" ? (
-            <Button onClick={() => void openTarget(noteTarget(selected.path), { place: "preview" })}>노트 열기</Button>
+            <Button onClick={() => openNoteResult(selected)}>노트 열기</Button>
           ) : (
             selected && (
               <CodePreview

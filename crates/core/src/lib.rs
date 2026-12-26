@@ -6,6 +6,7 @@ pub mod input;
 pub mod log;
 pub mod notify;
 pub mod paths;
+mod permissions;
 pub mod project_root;
 #[cfg(unix)]
 pub mod systemd;
@@ -27,7 +28,7 @@ pub enum CoreError {
     InvalidInstance(String),
     #[error("HOME is not set to an absolute path")]
     NoHome,
-    #[error("{what}: {source}")]
+    #[error("{}: {source}", .what.split(" /").next().unwrap_or_default())]
     Io {
         what: String,
         #[source]

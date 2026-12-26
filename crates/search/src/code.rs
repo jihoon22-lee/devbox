@@ -135,6 +135,11 @@ pub fn search(
                     path: rel.clone(),
                     title: None,
                     line: u32::try_from(line).ok(),
+                    column_utf16: found
+                        .first()
+                        .map(|m| crate::matcher::utf16_at(text, m.start)),
+                    title_ranges_utf16: Vec::new(),
+                    found: None,
                     snippet,
                     ranges_utf16,
                 });

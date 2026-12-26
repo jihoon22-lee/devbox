@@ -30,8 +30,9 @@ import { front } from "./front";
 import { atoms, drawn, field, keys } from "./guard";
 import { held } from "./held";
 import { asks } from "./marks";
-import { attached, table } from "./table/grid";
+import { table } from "./table/grid";
 import { enterTable } from "./table/keys";
+import { attached } from "./table/read";
 import { entered, placed } from "./touch";
 
 /**

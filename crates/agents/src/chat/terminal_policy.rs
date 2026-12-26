@@ -372,6 +372,9 @@ pub(crate) fn changed() -> AgentsError {
     }
 }
 
+#[path = "codex_switch.rs"]
+mod codex_switch;
+
 #[cfg(test)]
 mod tests {
     use super::*;

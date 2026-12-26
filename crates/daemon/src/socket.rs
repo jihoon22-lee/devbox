@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, Write};
 use std::os::fd::FromRawFd;
-use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use tokio::net::UnixListener;
 
@@ -197,34 +197,49 @@ pub fn notify_ready() -> io::Result<()> {
 
 /// Serializes the DB instance even when callers choose different runtime dirs.
 pub(super) fn database_lease(data_dir: &Path) -> anyhow::Result<File> {
-    std::fs::create_dir_all(data_dir)?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(data_dir)?;
     let path = data_dir.join(".daemon.lock");
-    let mut opts = OpenOptions::new();
-    opts.read(true)
+    let mut file = OpenOptions::new()
+        .read(true)
         .write(true)
+        .create(true)
+        .truncate(false)
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW);
-    let (mut file, new) = match opts.create_new(true).open(&path) {
-        Ok(file) => (file, true),
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-            (opts.create_new(false).open(&path)?, false)
-        }
-        Err(e) => return Err(e.into()),
-    };
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)?;
     if !file.metadata()?.is_file() {
         return Err(invalid("database lease is not a file").into());
     }
     file.try_lock()
         .map_err(|e| anyhow::anyhow!("database instance already running: {e}"))?;
-    if new {
+    let mut text = String::new();
+    // A concurrent starter can lock the file before its creator does.
+    if file.read_to_string(&mut text)? == 0 {
         file.write_all(b"devbox-daemon-v1")?;
         file.sync_all()?;
-    } else {
-        let mut text = String::new();
-        file.read_to_string(&mut text)?;
-        if text != "devbox-daemon-v1" {
-            return Err(invalid("foreign database lease").into());
-        }
+    } else if text != "devbox-daemon-v1" {
+        return Err(invalid("foreign database lease").into());
     }
     Ok(file)
+}
+
+#[test]
+fn empty_database_lease_has_one_winner() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let path = root.path().join(".daemon.lock");
+    let creator = File::create(&path)?;
+    let winner = database_lease(root.path())?;
+    assert!(creator.try_lock().is_err());
+    assert!(
+        database_lease(root.path())
+            .expect_err("second daemon")
+            .to_string()
+            .contains("already running")
+    );
+    drop(winner);
+    assert_eq!(std::fs::read(path)?, b"devbox-daemon-v1");
+    Ok(())
 }

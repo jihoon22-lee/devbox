@@ -448,6 +448,10 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     title: "다른 Git 작업이 진행 중입니다.",
     action: "진행 중인 작업을 마친 뒤 다시 시도해 주세요.",
   },
+  "agents.worktree_gone": {
+    title: "지금 이 위치에 작업 폴더가 없습니다.",
+    action: "다른 디스크에 있는 폴더라면 디스크 연결이 끊겼을 수 있습니다. 그 디스크를 먼저 연결하세요.",
+  },
   "agents.unsafe_worktree": {
     title: "작업 폴더의 소유 상태를 확인할 수 없습니다.",
     action: "등록된 작업 폴더와 경로를 확인해 주세요.",

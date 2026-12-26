@@ -130,15 +130,22 @@ impl Paths {
     }
 
     pub fn ensure_dirs(&self) -> Result<(), CoreError> {
-        for d in [
-            &self.data_dir,
-            &self.state_dir,
-            &self.log_dir,
-            &self.backups_dir,
-            &self.instance_config_dir,
+        std::fs::create_dir_all(&self.instance_config_dir)
+            .map_err(crate::io_err("create instance config"))?;
+        let config = self.instance_config_dir.canonicalize().ok();
+        for (d, kind) in [
+            (&self.data_dir, "data"),
+            (&self.state_dir, "state"),
+            (&self.log_dir, "logs"),
+            (&self.backups_dir, "backups"),
         ] {
-            std::fs::create_dir_all(d).map_err(crate::io_err(format!("create {}", d.display())))?;
+            if config.is_some() && d.canonicalize().ok() == config {
+                continue;
+            }
+            crate::permissions::directory(d, kind)
+                .map_err(crate::io_err(format!("create {}", d.display())))?;
         }
+        crate::permissions::existing(self);
         Ok(())
     }
 
@@ -485,7 +492,9 @@ mod tests {
         std::fs::create_dir_all(p.data_dir.parent().expect("fixture path has parent"))
             .expect("fixture path has parent");
         std::fs::write(&p.data_dir, "blocked").expect("write fixture file");
-        match p.ensure_dirs().expect_err("fixture operation must fail") {
+        let error = p.ensure_dirs().expect_err("fixture operation must fail");
+        assert!(!error.to_string().contains(home));
+        match error {
             CoreError::Io { what, source } => {
                 assert_eq!(what, format!("create {}", p.data_dir.display()));
                 assert_eq!(source.kind(), std::io::ErrorKind::AlreadyExists);

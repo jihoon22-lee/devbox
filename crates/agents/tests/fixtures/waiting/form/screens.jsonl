@@ -1,0 +1,5 @@
+{"id":"confirm","tool":"codex","version":"0.164","shape":"codex-clipped","width":60,"box":"none","task":"running","history":"","screen":"› 1. Yes, proceed (y)\n2. No, and tell Codex what to do differently (esc)","waiting":true,"why":"A visible choice takes the next key."}
+{"id":"launch","tool":"antigravity","version":"1.5.17","shape":"agy-processing","width":80,"box":"none","task":"first","history":"Starting up","screen":"Loading workspace","waiting":false,"why":"The tool is still loading."}
+{"id":"report","tool":"claude","version":"synthetic","shape":"claude-history","width":80,"box":"none","task":"idle","history":"","screen":"All checks passed","waiting":false,"why":"Only ordinary output is visible."}
+{"id":"build","tool":"opencode","version":"synthetic","shape":"oc-build","width":80,"box":"none","task":"running","history":"","screen":"Compiling sources","waiting":false,"why":"The build continues."}
+{"id":"done","tool":"pi","version":"synthetic","shape":"pi-after","width":80,"box":"none","task":"idle","history":"","screen":"File saved","waiting":false,"why":"The prompt has closed."}

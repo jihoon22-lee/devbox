@@ -1,6 +1,5 @@
 mod resources;
 use crate::{
-    chat::actor::ActorMessage,
     command_path::ResolvedCommand,
     model::{AgentMode, AgentTask, AgentsError},
     profile::{Hooks, ToolProfile},
@@ -289,15 +288,11 @@ impl AgentsService {
         std::fs::create_dir(&data).map_err(|e| internal("reserve agent data", e))?;
         private_dir(&data).map_err(|e| internal("agent data permissions", e))?;
         if task.mode == AgentMode::Chat {
-            // The actor takes over: it starts the host, which runs the preparation commands.
-            self.chats
-                .ask(&task.id, |reply| ActorMessage::Launch {
-                    reply,
-                    once,
-                    tool: tool.cloned(),
-                })
-                .await?;
-            return Ok(());
+            // The actor starts the host, which runs the preparation commands.
+            return self
+                .launch_prepared(&task.id, once, tool.cloned())
+                .await
+                .map_err(Into::into);
         }
         let prompt = data.join("prompt.md");
         let script = data.join("start.sh");
@@ -340,7 +335,7 @@ impl AgentsService {
             session_id: task.session_id.clone(),
             use_scope: self.use_scope,
         };
-        private_file(&script, &crate::start::render_start_script(&plan), true)
+        let policy = crate::start::write_start_script(&script, &plan)
             .map_err(|e| internal("agent start script", e))?;
         let env = vec![
             ("DEVBOX_BIN".into(), self.devbox_bin.clone()),
@@ -374,6 +369,7 @@ impl AgentsService {
         let error = match launched {
             Err(error) => internal("agent terminal", format!("{error:?}")),
             Ok(session) => {
+                policy.launched();
                 let key = task.id.clone();
                 let generation = launch_id.to_owned();
                 let hub = self.hub.clone();

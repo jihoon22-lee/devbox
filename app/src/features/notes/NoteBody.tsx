@@ -29,7 +29,7 @@ import { insertDatabase } from "./editor/slash";
 import { NoteEditor } from "./NoteEditor";
 import { NoteSelection } from "./NoteSelection";
 import { noteKey, stem } from "./notePaths";
-import { requestPlace } from "./notePlace";
+import { requestPlace, useForgetFound, usePlaces } from "./notePlace";
 import s from "./notes.module.css";
 import { type NoteMode, useNoteViews } from "./noteViews";
 import { Preview } from "./Preview";
@@ -83,9 +83,17 @@ export function NoteBody({
   const wide = useNoteViews((views) => views.wide);
   const docId = useDocuments((docs) => docs.find(noteKey(path))?.id);
   const front = useDocuments((store) => noteFront(store.find(noteKey(path))?.text ?? ""));
-  const { row, reload } = useRow(path, maybeRow(front));
+  const candidate = maybeRow(front);
+  const { row, error, reload } = useRow(path, candidate);
+  const hit = usePlaces((state) => state.places[path]);
+  const waitForRow =
+    candidate && !row && !error && hit && "found" in hit && hit.found.atUtf16 < front.replaceAll("\r\n", "\n").length;
   const screen = useNoteScreen(path, docId, wanted, failed);
   const { reading, rendering, reader } = screen;
+  useForgetFound(path, reading && rendering.error !== undefined);
+  const drawn = useDocuments(
+    (docs) => !!rendering.drawing && rendering.drawing.text === docs.find(noteKey(path))?.text,
+  );
   if (placing && (placing.id !== docId || screen.mode !== "edit")) place(undefined);
   const { slot, show, editor } = useDatabaseSlot(path, screen.docId);
   const text = () => useDocuments.getState().find(noteKey(path))?.text ?? "";
@@ -182,7 +190,8 @@ export function NoteBody({
                   onFollow={follow}
                   onMenu={(at, items, label) => blockMenu.current?.open(at, items, label)}
                   goTo={reading ? goTo : undefined}
-                  arrived={!reading || !!rendering.drawing}
+                  goToFound={reading ? (at) => reader.current?.showFound(at) : undefined}
+                  arrived={screen.mode === "edit" ? !waitForRow : !reading || drawn}
                 />
               </NoteSelection>
             </div>

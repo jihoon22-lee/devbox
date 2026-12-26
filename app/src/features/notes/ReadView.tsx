@@ -1,5 +1,5 @@
 import { type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef } from "react";
-import { Button } from "../../ui";
+import { Button, useToasts } from "../../ui";
 import { usePane } from "../../workbench/pane";
 import type { Target } from "../../workbench/target";
 import type { DatabaseSlot } from "./database/slot";
@@ -14,6 +14,7 @@ import { type KeptPlace, linesOf, movedPos, placeNow, readPlace, type SeenPlace,
 export interface Reader {
   /** Puts the line at `at` of `text` near the top. False when it is not known where that is. */
   show(at: number, text: string): boolean;
+  showFound(at: number | undefined): void;
   /** Writes down where the reader is. */
   keep(): void;
   focus(): void;
@@ -70,6 +71,15 @@ export function ReadView({
     latest.current = { go, keep };
   });
   useImperativeHandle(ref, () => ({
+    showFound(at) {
+      if (!drawing || !scroller.current) return;
+      if (at !== undefined) go({ pos: at, y: scroller.current.getBoundingClientRect().height / 3 });
+      else {
+        held.current = undefined;
+        scroller.current.scrollTop = 0;
+        useToasts.getState().push({ tone: "warn", title: "검색한 뒤 노트가 바뀌어 처음부터 보입니다." });
+      }
+    },
     show(at, text) {
       if (!drawing || !blocks.current.length) return false;
       go({ pos: movedPos(at, text, drawing.text), y: 8 });

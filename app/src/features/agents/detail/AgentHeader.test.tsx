@@ -407,6 +407,17 @@ test.each(["managed", "directory"] as const)(
   },
 );
 
+test("ending a worktree task records the folder and branch left alone", async () => {
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <AgentHeader task={{ ...task("a", "closed"), closedHow: "ended" }} place="fixture" toolName="Codex" />
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.client.state).toBe("ready"));
+  expect(screen.getByText(/세션만 끝냈습니다/)).toHaveTextContent(/\/fixture\/worktree.*agent\/a 브랜치.*Git 등록/);
+});
+
 test.each([
   ["worktree", "폐기"],
   ["project", "끝냄"],

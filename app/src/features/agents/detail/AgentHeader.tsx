@@ -116,6 +116,11 @@ export function AgentHeader({
           {!isChat(task) && <DeleteMenu task={task} />}
         </p>
       )}
+      {task.closedHow === "ended" && task.worktreePath && (
+        <p>
+          세션만 끝냈습니다. 작업 폴더({task.worktreePath})와 {task.branch} 브랜치, Git 등록은 그대로 두었습니다.
+        </p>
+      )}
       {task.cleanupError && <CleanupNotice error={task.cleanupError} projectId={ownerProject(task)} popout={popout} />}
     </header>
   );

@@ -44,6 +44,31 @@ pub struct CodexCompletionCandidate {
     pub cwd: String,
     #[serde(rename = "last-assistant-message")]
     pub message: Option<String>,
+    #[serde(rename = "input-messages", default, deserialize_with = "last_text")]
+    pub last_input: Option<String>,
+}
+
+fn last_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    // A malformed optional history must not invalidate the verified turn IDs.
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Item {
+        Text(String),
+        Other(serde::de::IgnoredAny),
+    }
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Messages {
+        List(Vec<Item>),
+        Other(serde::de::IgnoredAny),
+    }
+    Ok(match Messages::deserialize(d)? {
+        Messages::List(mut texts) => match texts.pop() {
+            Some(Item::Text(text)) if !text.trim().is_empty() => Some(text),
+            _ => None,
+        },
+        Messages::Other(_) => None,
+    })
 }
 
 pub fn parse_codex_candidate(payload: &str) -> Option<CodexCompletionCandidate> {
@@ -339,6 +364,30 @@ mod tests {
             source(r#"{"hook_event_name":"UserPromptSubmit","session_id":"s1","source":"resume"}"#),
             None
         );
+    }
+    #[test]
+    fn the_last_input_never_breaks_a_report() {
+        let mut data = serde_json::json!({"type":"agent-turn-complete","thread-id":"thread","turn-id":"turn","cwd":"/owned"});
+        let read = |data: &serde_json::Value| {
+            parse_codex_candidate(&data.to_string())
+                .expect("valid report")
+                .last_input
+        };
+        assert_eq!(read(&data), None);
+        for field in [
+            serde_json::json!([]),
+            serde_json::json!(null),
+            serde_json::json!(42),
+            serde_json::json!(["first", {}]),
+            serde_json::json!(["first", " \t\n"]),
+        ] {
+            data["input-messages"] = field;
+            assert_eq!(read(&data), None);
+        }
+        data["input-messages"] = serde_json::json!([null, "last"]);
+        assert_eq!(read(&data).as_deref(), Some("last"));
+        data["input-messages"] = serde_json::json!(["first", "second"]);
+        assert_eq!(read(&data).as_deref(), Some("second"));
     }
     #[test]
     fn codex_requires_identity_and_never_directly_emits_completion() {

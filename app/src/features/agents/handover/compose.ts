@@ -1,4 +1,5 @@
 import { codeOf, HIDDEN, numbered } from "../chat/unseen";
+import { showControls } from "../detail/quote";
 import { INPUT_BYTES } from "../limits";
 import type { StartChoice } from "../start/choices";
 import type { StartDraft } from "../start/startDraft";
@@ -13,7 +14,7 @@ export const NOTE_BYTES = 8 * K;
 export const ANSWER_BYTES = 4 * K;
 export const CHECK_NAME_BYTES = 512;
 
-export const visibleText = (text: string) => text.replace(HIDDEN, (c) => codeOf(c.codePointAt(0)!));
+export const visibleText = (text: string) => showControls(text).text.replace(HIDDEN, (c) => codeOf(c.codePointAt(0)!));
 
 // Leave terminal formatting intact for secrets.mask. Escaping first can split a stored value.
 export function limited(text: string, max: number) {

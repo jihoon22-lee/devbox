@@ -146,3 +146,39 @@ test("a task with a work folder is not offered for registration", async () => {
   await show({ ...task("a1", "idle"), workdir: "/home/u/notes" });
   expect(within(await menu()).queryByRole("menuitem", { name: "프로젝트로 등록" })).toBeNull();
 });
+
+test("a missing worktree leaves the branch and record and offers only session end", async () => {
+  const item = { ...task("a1", "idle"), title: "노트 정리" };
+  const wire = await show(item);
+  await wire.refuse("agents.rebase_status", "agents.worktree_gone");
+  expect(screen.queryByRole("button", { name: "병합" })).toBeNull();
+  const actions = within(await menu());
+  expect(actions.queryByRole("menuitem", { name: "검토 시작" })).toBeNull();
+  expect(actions.getByRole("menuitem", { name: "세션 끝내기" })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  const notice = await screen.findByText(/지금 이 위치에 작업 폴더가 없습니다/);
+  expect(notice).toHaveTextContent(/다른 디스크.*연결이 끊겼을 수 있습니다.*먼저 연결/);
+  await userEvent.click(screen.getByRole("button", { name: "세션 끝내기" }));
+  const dialog = await screen.findByRole("dialog", { name: "세션 끝내기 · 노트 정리" });
+  expect(dialog).toHaveAccessibleDescription(
+    /지금 이 위치에 작업 폴더가 없습니다.*다른 디스크.*먼저 연결.*agent\/a1.*Git 등록.*기록.*남습니다/,
+  );
+  await confirm(dialog);
+  await wire.sends("agents.close");
+  expect(mutations(wire)).toEqual(["agents.close"]);
+});
+
+test("a worktree lost after opening the menu switches discard to session end", async () => {
+  const item = { ...task("a1", "idle"), title: "노트 정리" };
+  const wire = await show(item);
+  await wire.answer("agents.rebase_status", { owned: false, files: [] });
+  await userEvent.click(within(await menu()).getByRole("menuitem", { name: "폐기" }));
+  await wire.answer("projects.trust_preview", { requiresApproval: false, approved: false });
+  await wire.sends("agents.discard_check");
+  await wire.refuse("agents.discard_check", "agents.worktree_gone");
+  const dialog = await screen.findByRole("dialog", { name: "세션 끝내기 · 노트 정리" });
+  expect(dialog).toHaveAccessibleDescription(/작업 폴더가 없습니다.*agent\/a1/);
+  await confirm(dialog);
+  await wire.sends("agents.close");
+  expect(wire.requests("agents.discard")).toHaveLength(0);
+});

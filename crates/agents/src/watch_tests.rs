@@ -213,7 +213,7 @@ fn codex_trust_screen_is_waiting() {
             regex: Regex::new(r"(?m)^\s*Trust this folder\?").expect("owned fixture"),
             reason: None,
         }],
-        screen: Vec::new(),
+        ..Default::default()
     };
     assert!(
         !matches_waiting(&question, narrow),
@@ -538,3 +538,9 @@ mod fixture;
 mod forms;
 #[path = "watch_prompt_tests.rs"]
 mod prompts;
+
+#[path = "watch_set_tests.rs"]
+mod watch_set_tests;
+
+#[path = "watch_quiet_end_tests.rs"]
+mod quiet_end;

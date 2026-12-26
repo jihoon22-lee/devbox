@@ -1,20 +1,10 @@
 import type { SearchHit } from "../../rpc/gen/rpc";
+import { Marked } from "../../ui/Marked";
 import s from "./search.module.css";
 import { hitKey, projectOf } from "./searchChunk";
 import type { SearchGroups } from "./useSearchStream";
 
 const names = { notes: "노트", files: "파일 이름", code: "코드" } as const;
-function Snippet({ hit }: { hit: SearchHit }) {
-  let at = 0;
-  const parts = [];
-  for (const [from, to] of hit.rangesUtf16) {
-    if (from < at) continue;
-    parts.push(hit.snippet.slice(at, from), <mark key={`${from}-${to}`}>{hit.snippet.slice(from, to)}</mark>);
-    at = to;
-  }
-  parts.push(hit.snippet.slice(at));
-  return <span>{parts}</span>;
-}
 export function SearchResults({
   groups,
   selected,
@@ -43,13 +33,17 @@ export function SearchResults({
                   aria-pressed={selected === hitKey(hit)}
                   onClick={() => onSelect(hit)}
                 >
-                  <strong>{hit.title || hit.path}</strong>
+                  <strong>
+                    <Marked text={hit.title || hit.path} ranges={hit.titleRangesUtf16} />
+                  </strong>
                   <small>
                     {projectOf(hit, projectName) && `${projectOf(hit, projectName)} · `}
                     {hit.path}
                     {hit.line ? `:${hit.line}` : ""}
                   </small>
-                  <Snippet hit={hit} />
+                  <span>
+                    <Marked text={hit.snippet} ranges={hit.rangesUtf16} />
+                  </span>
                 </button>
               ))}
             </section>

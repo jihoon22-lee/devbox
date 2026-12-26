@@ -3,7 +3,7 @@ use tokio_util::sync::CancellationToken;
 
 // Frozen before tuning from c06291eb. One directory followed by up to eight
 // names per TSV row. No dependency on local git, project data or network.
-fn paths() -> Vec<String> {
+pub(super) fn paths() -> Vec<String> {
     let mut names = Vec::new();
     for row in include_str!("../tests/fixtures/file-catalog.tsv").lines() {
         let mut fields = row.split('\t');
@@ -19,7 +19,7 @@ fn paths() -> Vec<String> {
     names
 }
 
-fn ranked(paths: &[String], text: &str, limit: usize) -> (Vec<String>, bool) {
+pub(super) fn ranked(paths: &[String], text: &str, limit: usize) -> (Vec<String>, bool) {
     let candidates = paths.iter().map(|p| ("root", p.as_str()));
     let (hits, cut) = files::rank(
         text,
@@ -49,8 +49,16 @@ fn file_top_five_on_200_fixed_queries() {
         assert!(names.iter().any(|p| p == expected));
         let (top, _) = ranked(&names, text, 5);
         total += 1;
+        let hit = top.iter().any(|p| p == expected);
+        // Permit improvements only on the eight original misses.
+        if !hit {
+            assert!(
+                [87, 143, 145, 159, 163, 176, 178, 187].contains(&total),
+                "line {total}"
+            );
+        }
         top_one += usize::from(top.first().is_some_and(|p| p == expected));
-        hits += usize::from(top.iter().any(|p| p == expected));
+        hits += usize::from(hit);
     }
     assert_eq!(total, 200);
     eprintln!("devbox-metric {}", serde_json::json!({"fileTop5": hits}));
@@ -59,7 +67,7 @@ fn file_top_five_on_200_fixed_queries() {
         "only {top_one} of {total} labels ranked first"
     );
     assert!(
-        hits >= 191,
+        hits >= 192,
         "only {hits} of {total} labels in the first five"
     );
 }
@@ -184,6 +192,18 @@ fn measure_filename_search() {
             .count();
         assert_eq!(matches, 86_383);
     });
+    let mut scattered = measure(&|| {
+        let matches = candidates
+            .iter()
+            .filter(|p| files::score(black_box("seacos"), p, false).is_some())
+            .count();
+        assert!(black_box(matches) > 0);
+    });
+    scattered.sort_by(f64::total_cmp);
+    eprintln!(
+        "scattered basename median {:.3} ms",
+        (scattered[14] + scattered[15]) / 2.0
+    );
     let token = CancellationToken::new();
     let ranking = measure(&|| {
         let entries = candidates.iter().map(|p| ("project:fixture", p.as_str()));
@@ -228,4 +248,22 @@ fn explicit_filename_query_keeps_both_direct_hits() {
     let (first, cut) = ranked(&names, "web.ts", 2);
     assert!(cut);
     assert_eq!(first, ["a/web.ts", "b/web.ts"]);
+}
+
+#[test]
+fn a_word_start_beats_an_adjacent_letter_when_the_whole_match_is_better() {
+    let names = ["teardown.py", "treeRows.ts"].map(String::from);
+    assert!(ranked(&names, "trow", 2).0.first() == Some(&names[1]));
+    assert_eq!(
+        files::score("trow", &names[1], false).expect("match").1,
+        [(0, 1), (4, 7)]
+    );
+}
+
+#[test]
+fn a_match_across_folders_is_scored_as_before() {
+    assert_eq!(
+        files::score("sd", "src/docs.rs", false),
+        Some((23, vec![(0, 1), (4, 5)]))
+    );
 }

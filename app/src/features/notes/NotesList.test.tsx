@@ -322,6 +322,29 @@ test("Down goes to the first result and Escape clears, neither while composing",
   expect(screen.getByRole("log", { name: "노트 목록" })).toBeInTheDocument();
 });
 
+test("note search marks the title and snippet and selects the body hit", async () => {
+  wire.docs.write({ root: "vault", path: "a/plan.md" }, "alpha Plan");
+  wire.handlers["search.notes"] = () => ({
+    rev: "1",
+    truncated: false,
+    items: [
+      {
+        ...hit("a/plan.md", "Plan"),
+        snippet: "alpha Plan",
+        titleRangesUtf16: [[0, 2]],
+        rangesUtf16: [[6, 8]],
+        found: { atUtf16: 6, text: "Pl" },
+      },
+    ],
+  });
+  showNotes(wire);
+  type(await finding(), "pl");
+  const row = await screen.findByRole("button", { name: "Plan a" });
+  expect([...row.querySelectorAll("mark")].map((mark) => mark.textContent)).toEqual(["Pl", "Pl"]);
+  await userEvent.click(row);
+  await waitFor(() => expect(document.getSelection()?.toString()).toBe("Pl"));
+});
+
 test("a result row opens a preview tab as the other lists do", async () => {
   wire.handlers["search.notes"] = () => hits([hit("a/plan.md", "Plan")]);
   const opened = vi.spyOn(open, "openTarget");

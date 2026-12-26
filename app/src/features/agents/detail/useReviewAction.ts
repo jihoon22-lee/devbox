@@ -37,8 +37,8 @@ const mergeMethod: Record<MergeKind, string> = {
 export function useReviewAction(
   task: AgentTask,
   onConflict: (files: string[]) => void,
-  /** The base of a task without a work folder is gone: it is ended, not discarded. */
-  onBaseGone: () => void,
+  /** A missing base or work folder leaves only the session to end. */
+  onEndSession: () => void,
 ) {
   const trust = useProjectTrust(`${task.id}:${task.projectId}:${task.state}`);
   const ask = useAskFirst();
@@ -133,9 +133,14 @@ export function useReviewAction(
     }
     if (stamp !== version.current) return;
     setLoading(false);
-    if (intent.kind === "discard" && !task.worktreePath && response.error?.code === "agents.no_base_branch") {
+    if (
+      intent.kind === "discard" &&
+      (task.worktreePath
+        ? response.error?.code === "agents.worktree_gone"
+        : response.error?.code === "agents.no_base_branch")
+    ) {
       setSnapshot(undefined);
-      onBaseGone();
+      onEndSession();
       return false;
     }
     const failed = reviewed.find((result) => result.status === "rejected");

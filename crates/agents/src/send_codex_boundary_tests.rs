@@ -163,7 +163,7 @@ fn report(f: &Ended, thread: &str, turn: &str) -> AgentEventParams {
         source: HookSource::Codex,
         launch_id: Some("first".into()),
         payload: serde_json::json!({"type":"agent-turn-complete","thread-id":thread,
-            "turn-id":turn,"cwd":f.root.path().join("project"),"last-assistant-message":turn})
+            "turn-id":turn,"cwd":f.root.path().join("project"),"last-assistant-message":turn,"input-messages":["owned prompt",typed(turn)]})
         .to_string(),
         code: None,
     }

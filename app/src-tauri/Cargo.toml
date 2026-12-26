@@ -38,6 +38,7 @@ devbox-activity = { path = "../../crates/activity", default-features = false }
 devbox-win = { path = "../../crates/win" }
 
 [dev-dependencies]
+tokio = { version = "1.53", features = ["test-util"] }
 devbox-test-support = { path = "../../crates/test-support" }
 
 [target.'cfg(windows)'.dependencies]

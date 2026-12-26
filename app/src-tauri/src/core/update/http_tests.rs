@@ -245,84 +245,78 @@ async fn real_302_follow_and_redirect_count_are_bounded_with_owned_loopback_tran
     ));
     server.await.unwrap();
 }
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn stalled_chunk_timeout_drops_a_live_writer_while_steady_slow_stream_succeeds() {
-    // A stalled body chunk hits per-read timeout and cleans up the pending download directory.
-    for client_read_timeout in [false, true] {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/stall", listener.local_addr().unwrap());
-        let server = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut b = [0; 2048];
-            let _ = socket.read(&mut b).await;
-            socket
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\na")
-                .await
-                .unwrap();
-            tokio::time::sleep(Duration::from_secs(5)).await;
-        });
+    use tokio::time::{Instant, advance};
+
+    let asset = Candidate {
+        size: 4,
+        digest: Sha256::digest(b"abcd").into(),
+        ..candidate()
+    };
+    // Isolate each timeout on a stall, then exercise both on a steady stream.
+    for (stall, chunk_ms, client_ms) in [(true, 30, 2000), (true, 2000, 30), (false, 250, 250)] {
         let mut http = local();
-        if client_read_timeout {
-            http.client = Client::builder()
-                .read_timeout(Duration::from_millis(30))
-                .build()
-                .unwrap();
-        } else {
-            http.read_timeout = Duration::from_millis(30);
-        }
+        http.read_timeout = Duration::from_millis(chunk_ms);
+        http.client = Client::builder()
+            .read_timeout(Duration::from_millis(client_ms))
+            .build()
+            .unwrap();
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("updates");
         let root = Root::open(&path, AppChannel::Prod).unwrap();
-        assert!(matches!(
-            http.download_at(
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/asset", listener.local_addr().unwrap());
+        let (progress, mut written) = tokio::sync::mpsc::unbounded_channel();
+        // A paused runtime can jump to the next timer while real TCP is still pending.
+        // A blocking task inhibits that jump until the writer acknowledges the last byte sent.
+        let (release, held) = tokio::sync::oneshot::channel();
+        let clock = tokio::task::spawn_blocking(move || held.blocking_recv());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut b = [0; 2048];
+            assert!(socket.read(&mut b).await.unwrap() > 0);
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\na")
+                .await
+                .unwrap();
+            assert_eq!(written.recv().await, Some(1));
+            for (byte, total) in [(b"b", 2), (b"c", 3), (b"d", 4)] {
+                advance(Duration::from_millis(if stall { 10 } else { 100 })).await;
+                socket.write_all(byte).await.unwrap();
+                assert_eq!(written.recv().await, Some(total));
+                if stall {
+                    break;
+                }
+            }
+            release.send(()).unwrap();
+            if stall {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        });
+        let start = Instant::now();
+        let result = http
+            .download_at(
                 &url,
-                &candidate(),
+                &asset,
                 root.pending().unwrap(),
                 &CancellationToken::new(),
-                |_| {}
+                |bytes| progress.send(bytes).unwrap(),
             )
-            .await,
-            Err(UpdateError::Timeout)
-        ));
-        server.abort();
-        let _ = server.await;
-        assert_eq!(std::fs::read_dir(path).unwrap().count(), 1);
-    }
-    // A steady slow download whose total duration exceeds read_timeout succeeds as long as each
-    // chunk arrives within read_timeout.
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/steady", listener.local_addr().unwrap());
-    let server = tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.unwrap();
-        let mut b = [0; 2048];
-        let _ = socket.read(&mut b).await;
-        socket
-            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\n")
-            .await
-            .unwrap();
-        for byte in [b"a", b"b", b"c"] {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            socket.write_all(byte).await.unwrap();
+            .await;
+        if stall {
+            assert!(matches!(result, Err(UpdateError::Timeout)));
+            // The second byte at 10 ms must start a fresh 30 ms read deadline.
+            assert_eq!(start.elapsed(), Duration::from_millis(10 + 30));
+            server.abort();
+            assert!(server.await.unwrap_err().is_cancelled());
+            assert_eq!(std::fs::read_dir(path).unwrap().count(), 1);
+        } else {
+            // The three gaps together exceed the read limit, but each is shorter.
+            result.unwrap().revalidate().unwrap();
+            assert_eq!(start.elapsed(), Duration::from_millis(300));
+            server.await.unwrap();
         }
-    });
-    let mut http = local();
-    http.read_timeout = Duration::from_millis(250);
-    http.client = Client::builder()
-        .read_timeout(Duration::from_millis(250))
-        .build()
-        .unwrap();
-    let temp = tempfile::tempdir().unwrap();
-    let root = Root::open(&temp.path().join("updates"), AppChannel::Prod).unwrap();
-    let proof = http
-        .download_at(
-            &url,
-            &candidate(),
-            root.pending().unwrap(),
-            &CancellationToken::new(),
-            |_| {},
-        )
-        .await
-        .unwrap();
-    proof.revalidate().unwrap();
-    server.await.unwrap();
+        clock.await.unwrap().unwrap();
+    }
 }

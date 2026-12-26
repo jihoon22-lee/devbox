@@ -425,3 +425,83 @@ async fn handoff_to_an_empty_vault_invalidates_mounted_searches() -> anyhow::Res
     assert_eq!(hits(&k.search, Scope::Notes, "삭제API").await, 0);
     Ok(())
 }
+
+#[tokio::test]
+async fn damaged_index_still_starts_the_daemon_and_refills_note_search() -> anyhow::Result<()> {
+    struct Home(PathBuf);
+    impl devbox_core::Env for Home {
+        fn var(&self, key: &str) -> Option<String> {
+            (key == "HOME").then(|| self.0.display().to_string())
+        }
+
+        fn uid(&self) -> u32 {
+            self.0.metadata().expect("home").uid()
+        }
+    }
+
+    for damage in ["text", "middle", "wal"] {
+        let home = tempfile::tempdir()?;
+        let instance = format!("test-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+        let paths = Paths::resolve(
+            devbox_core::Instance::parse(&instance)?,
+            &Home(home.path().to_owned()),
+        )?;
+        paths.ensure_dirs()?;
+        fs::create_dir_all(paths.home.join("notes"))?;
+        fs::write(paths.home.join("notes/memo.md"), "복원API")?;
+        let path = &paths.index_db_path;
+        fs::write(paths.data_dir.join("index.db.broken"), "previous")?;
+        if damage == "text" {
+            fs::write(path, "damaged")?;
+        } else {
+            let index = IndexDb::open(path)?;
+            index.ensure_domain(
+                "sample",
+                1,
+                "CREATE TABLE sample_data(v);
+                WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<100)
+                INSERT INTO sample_data SELECT randomblob(3000) FROM n;",
+            )?;
+            drop(index);
+            let wal = paths.data_dir.join("index.db-wal");
+            // The writer thread checkpoints when its final sender goes away.
+            tokio::time::timeout(Duration::from_secs(30), async {
+                while wal.exists() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await?;
+            if damage == "middle" {
+                let mut bytes = fs::read(path)?;
+                let page = u16::from_be_bytes([bytes[16], bytes[17]]) as usize;
+                let offset = bytes.len() / page / 2 * page;
+                bytes[offset..offset + page].fill(0);
+                fs::write(path, bytes)?;
+                let live = IndexDb::open(path)?;
+                let scan = live
+                    .read(|tx| {
+                        tx.query_row("SELECT sum(length(v)) FROM sample_data", [], |r| {
+                            r.get::<_, i64>(0)
+                        })
+                    })
+                    .await;
+                assert!(scan.is_err());
+                assert!(paths.data_dir.join("index.db.rebuild").exists());
+            } else {
+                fs::write(&wal, "unreadable")?;
+                fs::set_permissions(wal, fs::Permissions::from_mode(0o000))?;
+            }
+        }
+        let original = fs::read(path)?;
+        let services = crate::build_services(paths.clone())?;
+        assert_eq!(fs::read(paths.data_dir.join("index.db.broken"))?, original);
+        assert!(services.search.rebuilt());
+        services.notes.start().await?;
+        assert_eq!(
+            hits(&services.search, Scope::Notes, "복원API").await,
+            1,
+            "{damage}"
+        );
+    }
+    Ok(())
+}

@@ -1,0 +1,4 @@
+repeat	reported	own	sampled	send:A new send:A
+cancel	lost	shared	missed	send:B! hand
+resume	reported	shared	sampled	send:A new hand back
+reopen	lost	own	missed	send:A restart hand! send:B

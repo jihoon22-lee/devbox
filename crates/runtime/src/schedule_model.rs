@@ -113,7 +113,7 @@ impl ScheduleOutcome {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(crate) struct ScheduleClaim {
     pub project_id: Option<String>,
     pub schedule_id: String,

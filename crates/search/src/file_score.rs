@@ -43,6 +43,12 @@ fn utf16(path: &str, spans: &mut [(u32, u32)]) {
     }
 }
 
+struct Walk {
+    score: i64,
+    ranges: Vec<(u32, u32)>,
+    has_adjacent: bool,
+}
+
 struct Pattern {
     chars: Vec<char>,
     prefix: Vec<usize>,
@@ -182,6 +188,30 @@ impl FileScorer {
             *slot = before;
         }
         let in_name = self.latest[0] >= name;
+        let mut best = self.walk(path, name, in_name, false)?;
+        if in_name
+            && self.literal.is_none()
+            && best.has_adjacent
+            && let Some(other) = self.walk(path, name, true, true)
+            && other.score > best.score
+        {
+            best = other;
+        }
+        Some((best.score - penalty, best.ranges))
+    }
+
+    /// Both walks use the same viable suffixes. The caller deducts path length.
+    fn walk<T: Copy + Into<char>>(
+        &self,
+        path: &[T],
+        name: usize,
+        in_name: bool,
+        jump: bool,
+    ) -> Option<Walk> {
+        let q = &self.compact.chars;
+        let folded = |i: usize| fold(path[i].into(), self.sensitive);
+        let mut jumps = 0;
+        let mut has_adjacent = false;
         let mut at = if in_name { name } else { 0 };
         let mut ranges: Vec<(u32, u32)> = Vec::new();
         let mut score = 200 * i64::from(in_name);
@@ -189,15 +219,16 @@ impl FileScorer {
         let mut start = 0;
         for (index, (&c, &last)) in q.iter().zip(&self.latest).enumerate() {
             let first = (at..=last).find(|&i| folded(i) == c)?;
-            // Keep contiguous fragments. Prefer a nearby word start over an
-            // interior letter, but never scan the same long suffix per letter.
-            let next = if index > 0 && first == at {
+            let adjacent = index > 0 && first == at;
+            let next = if adjacent && !jump {
                 first
             } else {
                 (first..=last.min(first + WORD_LOOKAHEAD))
                     .find(|&i| folded(i) == c && word_start(path, i))
                     .unwrap_or(first)
             };
+            // Give back the bonus for a word start bought by breaking a run.
+            jumps += usize::from(adjacent && next != first);
             let boundary = word_start(path, next);
             if index == 0 {
                 start = next;
@@ -209,6 +240,7 @@ impl FileScorer {
             }
             score += WORD_START_BONUS * i64::from(boundary) + 10 * i64::from(next >= name);
             if index > 0 && at == next {
+                has_adjacent = true;
                 if let Some((_, end)) = ranges.last_mut()
                     && *end == next as u32
                 {
@@ -223,9 +255,14 @@ impl FileScorer {
             at = next + 1;
         }
         let gaps = at - start - q.len();
-        // Cap the extra penalty at the basename prefix bonus.
-        let gap_penalty = 2 * gaps as i64 + WORD_START_BONUS * interior_skips.min(4) as i64;
-        Some((score.min(900) - penalty - gap_penalty, ranges))
+        let cap = if self.literal.is_some() { 4 } else { 7 };
+        let gap_penalty =
+            2 * gaps as i64 + WORD_START_BONUS * (jumps + interior_skips.min(cap)) as i64;
+        Some(Walk {
+            score: score.min(900) - gap_penalty,
+            ranges,
+            has_adjacent,
+        })
     }
 }
 
@@ -237,7 +274,19 @@ pub fn score(query: &str, path: &str, case_sensitive: bool) -> Option<(i64, Vec<
 
 #[cfg(test)]
 mod tests {
-    use super::{fold, score};
+    use super::{FileScorer, fold, score};
+
+    #[test]
+    fn keeping_the_adjacent_letter_wins_a_tie() {
+        let name = "CodeEditor.tsx";
+        let mut scorer = FileScorer::new("ded", false);
+        let (_, marks) = scorer.score(name).expect("match");
+        let first = scorer.walk(name.as_bytes(), 0, true, false).expect("first");
+        let second = scorer.walk(name.as_bytes(), 0, true, true).expect("second");
+        assert_eq!(first.score, second.score);
+        assert_eq!(second.ranges, [(2, 3), (4, 6)]);
+        assert_eq!(marks, [(2, 4), (5, 6)]);
+    }
 
     #[test]
     fn folding_matches_unicode_for_every_scalar_including_hangul() {

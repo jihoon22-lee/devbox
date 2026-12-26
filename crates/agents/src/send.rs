@@ -225,7 +225,7 @@ impl AgentsService {
         let text = p.text.clone();
         let terminal = checked.terminal_id.clone();
         let codex_epoch = before_send.as_ref().map(|_| checked.activity_seq);
-        let visible_only = first.is_none() && crate::watch::waiting_history_rows(checked) == 0;
+        let was_at_rest = first.is_none() && crate::watch::at_rest(checked);
         let instruction = uuid::Uuid::new_v4().simple().to_string();
         let hub = self.hub.clone();
         let (reservation, _) = self
@@ -250,9 +250,9 @@ impl AgentsService {
                         return Ok(Err(AgentsError::AwaitingInput));
                     }
                     // A hook can begin a new turn while the idle screen is being read. Its pane
-                    // needs the running checks; the narrower preflight cannot authorize a paste.
+                    // must be checked again before the paste.
                     if codex_epoch.is_some_and(|epoch| epoch != task.activity_seq)
-                        || visible_only && crate::watch::waiting_history_rows(&task) != 0
+                        || was_at_rest && !crate::watch::at_rest(&task)
                     {
                         return Ok(Err(AgentsError::BadState {
                             state: "changed".into(),
@@ -377,6 +377,7 @@ impl AgentsService {
                             &reservation.instruction,
                             delivery,
                             untouched,
+                            now_ms(),
                         )
                     });
                     if codex.is_some()

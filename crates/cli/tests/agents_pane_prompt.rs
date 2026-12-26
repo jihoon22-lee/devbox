@@ -460,3 +460,51 @@ while IFS= read -r line; do printf '%s\n' "$line" >> "$HOME/received"; done
         .expect("send past a dismissed dialog");
     assert_eq!(d.paste_count(), 1);
 }
+
+#[tokio::test]
+async fn an_answered_approval_left_in_scrollback_does_not_keep_a_running_task_waiting() {
+    const APPROVE: &str = "Yes, proceed";
+    let tool = r#"#!/usr/bin/env bash
+touch "$HOME/fake-codex-started"
+cat "$HOME/screen.txt"
+while [ ! -e "$HOME/decided" ]; do sleep 0.05; done
+printf '\033[2J\033[H'
+cat "$HOME/after.txt"
+while IFS= read -r line; do printf '%s\n' "$line" >> "$HOME/received"; done
+"#;
+    let (d, client, id) = showing_as(
+        "codex",
+        tool,
+        "# fixture\n---\n  1. Yes, proceed (y)\n",
+        APPROVE,
+        "load-buffer",
+        None,
+    )
+    .await;
+    let waiting = d
+        .wait_for(&client, &id, "waiting", Duration::from_secs(12))
+        .await;
+    assert_eq!(waiting["attention"]["kind"], "output");
+    let target = format!("={}:", waiting["terminalId"].as_str().expect("terminal"));
+    std::fs::write(d.home.path().join("after.txt"), screen(WORKING)).expect("working");
+    std::fs::write(d.home.path().join("decided"), "").expect("answered");
+    support::bounded(async {
+        loop {
+            let visible = d.tmux(&["capture-pane", "-p", "-J", "-t", &target]);
+            if visible.contains("context left") {
+                assert!(!visible.contains(APPROVE));
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await;
+    assert!(
+        d.tmux(&["capture-pane", "-p", "-J", "-S", "-15", "-t", &target])
+            .contains(APPROVE)
+    );
+    d.wait_for(&client, &id, "running", Duration::from_secs(12))
+        .await;
+    send(&client, &id).await.expect("send after approval");
+    assert_eq!(d.paste_count(), 1);
+}

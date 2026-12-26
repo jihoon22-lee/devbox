@@ -42,6 +42,7 @@ pub(super) async fn idle_showing(shown: &str) -> Ended {
         turn_id: "owned-turn".into(),
         cwd: f.task().await.workdir,
         message: Some("Paused.".into()),
+        last_input: None,
     };
     f.svc
         .complete_codex(
@@ -483,6 +484,7 @@ fn legacy_codex_notice_survives_a_send_until_the_new_turn_begins() {
                 turn_id: "owned-turn".into(),
                 cwd: sent.workdir.clone(),
                 message: Some("late".into()),
+                last_input: None,
             };
             f.svc
                 .complete_codex(
@@ -500,4 +502,37 @@ fn legacy_codex_notice_survives_a_send_until_the_new_turn_begins() {
             f.close().await;
         },
     );
+}
+
+#[test]
+fn a_quoted_approval_row_does_not_refuse_a_followup() {
+    with_fake_tmux(
+        "idle_pane::a_quoted_approval_row_does_not_refuse_a_followup",
+        || async {
+            let f = idle_showing("# fixture\n---\n  1. Yes, proceed (y)\n────────────\n›\n────────────\n  fixture · /owned").await;
+            let sent = f.send().await;
+            assert_eq!(sent.state, AgentState::Running);
+            assert_eq!(sent.follow_ups.len(), 1);
+            assert_eq!(
+                sent.follow_ups[0].delivery,
+                Some(InstructionDelivery::Delivered)
+            );
+            assert_eq!(calls().iter().filter(|s| *s == "paste-buffer").count(), 1);
+            assert_eq!(calls().iter().filter(|s| *s == "send-keys").count(), 1);
+            f.close().await;
+        },
+    );
+}
+
+#[test]
+fn bare_plain_prompt_accepts_a_send() {
+    with_fake_tmux("idle_pane::bare_plain_prompt_accepts_a_send", || async {
+        let f = idle_showing("fixture\n---\n›\n  ? for shortcuts").await;
+        let sent = f.send().await;
+        assert_eq!(
+            sent.follow_ups[0].delivery,
+            Some(InstructionDelivery::Delivered)
+        );
+        f.close().await;
+    });
 }

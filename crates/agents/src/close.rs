@@ -1,11 +1,10 @@
-//! The plain end of a task that has no work folder of its own to remove: the tool stops, the task
-//! closes, and its files stay. A folder task's folder is never looked at, so one that vanished does
-//! not block it.
+//! End a task without Git cleanup. A cancelled start keeps whatever preparation created.
 use crate::{
     actions::can_end,
+    chat::{model::ChatProcess, store as chats},
     model::*,
     service::{AgentsService, Result},
-    state::CloseHow,
+    state::{AgentState, CloseHow},
     tool_lifecycle::Phase,
 };
 use devbox_protocol::Internal;
@@ -53,25 +52,60 @@ async fn base_gone(repo: &Path, base: &str) -> bool {
 }
 
 impl AgentsService {
+    /// The actor is held. A launch queued behind the hold will see the closed task.
+    /// If the launch won the race, check the actual instruction rows before stopping it.
+    pub(crate) async fn can_cancel_start_held(&self, task: &AgentTask) -> Result<bool> {
+        if task.mode != AgentMode::Chat
+            || task.state != AgentState::Preparing
+            || !task.chat.is_some_and(|chat| {
+                chat.generation == 0 && chat.process == ChatProcess::Starting && !chat.unknown
+            })
+        {
+            return Ok(false);
+        }
+        let id = task.id.clone();
+        self.db
+            .read(move |tx| chats::before_first_send(tx, &id))
+            .await
+            .internal("check first instruction")
+    }
+
     pub async fn close(&self, p: CloseAgent) -> Result<AgentTask> {
         let _guard = self.actions.lock().await;
         let task = self.get(&p.id).await?;
-        let _held = self
+        let held = self
             .hold_chat(&task, p.stop_running, p.confirmed.as_deref())
             .await?;
-        can_end(&task)?;
-        if !ends_here(&task).await {
+        let cancelling = self.can_cancel_start_held(&task).await?;
+        if !cancelling {
+            can_end(&task)?;
+        }
+        // Checkout or copying may still be in progress. The held actor will see Closed
+        // before it can launch. Only a normal worktree end needs proof of absence.
+        let worktree = task.location == TaskLocation::Worktree;
+        let available = if worktree {
+            cancelling || self.worktree_gone(&task).await
+        } else {
+            ends_here(&task).await
+        };
+        if !available {
             return Err(AgentsError::CloseUnavailable.into());
         }
         // A conversation has no terminal, and was asked about.
         if !p.stop_running && self.tool_alive(&task).await? {
             return Err(AgentsError::ToolRunning.into());
         }
+        if worktree {
+            self.look_again(&held, &task).await?;
+        }
         self.quiesce(&task).await?;
         let usage = self.closure_usage(&task.id).await;
+        if worktree && !cancelling && !self.worktree_gone(&task).await {
+            return Err(AgentsError::CloseUnavailable.into());
+        }
         self.close_task(&task.id, CloseHow::Ended, usage, |_, task| {
             task.terminal_id = None;
-            // Only a deleted base is left here: no review was stored to compare with it.
+            // No review was stored. Keep the worktree and branch names for the record.
             task.base_branch = None;
             Ok(())
         })

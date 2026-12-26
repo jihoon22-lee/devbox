@@ -62,7 +62,7 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
-      matrix: { part: [agents, rest] }
+      matrix: { part: [agents, cli, rest] }
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -74,8 +74,12 @@ jobs:
       - run: command -v systemd-analyze
       - if: matrix.part == 'agents'
         run: python3 scripts/verify-resources.py -- cargo test -p devbox-agents -p devbox-harness --locked --no-fail-fast
+      - if: matrix.part == 'cli'
+        run: python3 scripts/verify-resources.py -- cargo build -p devbox-lsp --locked --example fake_lsp
+      - if: matrix.part == 'cli'
+        run: python3 scripts/verify-resources.py -- cargo test -p devbox-cli --locked --no-fail-fast
       - if: matrix.part == 'rest'
-        run: python3 scripts/verify-resources.py -- cargo test --workspace --locked --no-fail-fast --exclude devbox-agents --exclude devbox-harness
+        run: python3 scripts/verify-resources.py -- cargo test --workspace --locked --no-fail-fast --exclude devbox-agents --exclude devbox-harness --exclude devbox-cli
       - if: matrix.part == 'agents'
         run: python3 scripts/verify-resources.py -- python3 -B scripts/performance.py --suite search --ci --output "$RUNNER_TEMP/search.json"
       - uses: actions/upload-artifact@v4
@@ -126,8 +130,7 @@ jobs:
             *) exit 1 ;;
           esac
           [[ "$CHECKS" == "$expected" && "$WORKSPACE" == "$expected" && "$SYSTEMD" == "$expected" ]]
-  frontend:
-    name: Frontend (pnpm)
+  frontend-checks:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
@@ -141,7 +144,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec biome ci .
       - run: python3 scripts/verify-resources.py -- pnpm --filter app typecheck
-      - run: python3 scripts/verify-resources.py -- pnpm --filter app test
       - run: python3 scripts/verify-resources.py -- python3 -B scripts/performance.py --suite ui --ci --output "$RUNNER_TEMP/ui.json"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -150,13 +152,49 @@ jobs:
           path: ${{ runner.temp }}/ui.json
           retention-days: 7
       - run: python3 scripts/verify-resources.py -- pnpm --filter app build
+  app-tests:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    strategy:
+      fail-fast: false
+      matrix: { shard: [1, 2] }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y tmux
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: python3 scripts/verify-resources.py -- pnpm --filter app run test --shard=${{ matrix.shard }}/2
+  frontend:
+    name: Frontend (pnpm)
+    needs: [changes, frontend-checks, app-tests]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - env:
+          SCOPE: ${{ needs.changes.result }}
+          CODE: ${{ needs.changes.outputs.code }}
+          CHECKS: ${{ needs.frontend-checks.result }}
+          TESTS: ${{ needs.app-tests.result }}
+        run: |
+          [[ "$SCOPE" == success ]] || exit 1
+          case "$CODE" in
+            true) expected=success ;;
+            false) expected=skipped ;;
+            *) exit 1 ;;
+          esac
+          [[ "$CHECKS" == "$expected" && "$TESTS" == "$expected" ]]
   e2e:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    # Files stay together, so equal test counts can still leave one shard over 20 minutes.
+    # The long chat journeys and the many short editor tests each fill one runner.
     strategy:
       fail-fast: false
-      matrix: { shard: [1, 2, 3] }
+      matrix: { shard: [1, 2, 3, 4] }
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -169,7 +207,15 @@ jobs:
         with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter app exec playwright install --with-deps chromium
-      - run: pnpm --filter app e2e --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      - run: |
+          chat='chat[.-]'
+          editor='note-editor-'
+          case ${{ matrix.shard }} in
+            3) set -- "/e2e/$editor" ;;
+            4) set -- "/e2e/$chat" ;;
+            *) set -- "/e2e/(?!$chat|$editor)" --shard=${{ matrix.shard }}/2 ;;
+          esac
+          pnpm --filter app e2e --reporter=list "$@"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

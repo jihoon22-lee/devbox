@@ -21,7 +21,7 @@ def shell_after(job, step):
 
 
 class CiGates(unittest.TestCase):
-    def check_gate(self, body, variables):
+    def check_gate(self, body, variables, *, require_skips=True):
         def passes(**values):
             env = dict(PATH=os.environ["PATH"], SCOPE="success", CODE="true",
                        **{key: "success" for key in variables})
@@ -31,7 +31,13 @@ class CiGates(unittest.TestCase):
         self.assertTrue(passes())
         self.assertTrue(passes(CODE="false", **{key: "skipped" for key in variables}))
         self.assertFalse(passes(CODE=""))
-        self.assertFalse(passes(SCOPE="failure", CODE="false"))
+        skipped = {key: "skipped" for key in variables}
+        for result in ("failure", "cancelled", "skipped", ""):
+            self.assertFalse(passes(SCOPE=result))
+            self.assertFalse(passes(SCOPE=result, CODE="false", **skipped))
+        for key in variables if require_skips else ():
+            for result in ("success", "failure", "cancelled", ""):
+                self.assertFalse(passes(CODE="false", **{**skipped, key: result}))
         for job in variables:
             for result in ("failure", "cancelled", "skipped", ""):
                 with self.subTest(job=job, result=result):
@@ -60,17 +66,52 @@ class CiGates(unittest.TestCase):
     def test_workspace_parts_cover_the_packages_once_and_publish_one_search_report(self):
         job = jobs("ci.yml")["workspace-tests"]
         self.assertIn("fail-fast: false", job)
-        self.assertIn("matrix: { part: [agents, rest] }", job)
+        self.assertIn("matrix: { part: [agents, cli, rest] }", job)
         self.assertIn("timeout-minutes: 20", job)
         steps = job.split("\n      - ")
         def only(part, command):
             found = [step for step in steps if command in step]
             self.assertEqual(len(found), 1, command)
-            self.assertIn(f"matrix.part == '{part}'", found[0])
+            self.assertRegex(found[0], rf"(?m)^ *(?:if: (?:always\(\) && )?)matrix.part == '{part}'$")
+            if command.startswith("cargo test"):
+                self.assertTrue(found[0].rstrip().endswith(command))
         only("agents", "cargo test -p devbox-agents -p devbox-harness --locked --no-fail-fast")
-        only("rest", "cargo test --workspace --locked --no-fail-fast --exclude devbox-agents --exclude devbox-harness")
+        self.assertEqual(job.count("cargo test "), 3)
+        fixture = "cargo build -p devbox-lsp --locked --example fake_lsp"
+        only("cli", fixture)
+        self.assertLess(job.index(fixture), job.index("cargo test -p devbox-cli"))
+        only("cli", "cargo test -p devbox-cli --locked --no-fail-fast")
+        only("rest", "cargo test --workspace --locked --no-fail-fast --exclude devbox-agents --exclude devbox-harness --exclude devbox-cli")
         only("agents", "scripts/performance.py --suite search")
         only("agents", "name: performance-search")
+
+    def test_frontend_requires_checks_and_both_shards(self):
+        ci = jobs("ci.yml")
+        inputs = {"CHECKS": "frontend-checks", "TESTS": "app-tests"}
+        gate = ci["frontend"]
+        self.assertIn("name: Frontend (pnpm)\n", gate)
+        self.assertIn("needs: [changes, frontend-checks, app-tests]", gate)
+        self.assertIn("    if: always()\n", gate)
+        self.assertIn("SCOPE: ${{ needs.changes.result }}", gate)
+        self.assertIn("CODE: ${{ needs.changes.outputs.code }}", gate)
+        self.assertNotIn("continue-on-error", gate)
+        for key, job in inputs.items():
+            self.assertIn(key + ": ${{ needs." + job + ".result }}", gate)
+            self.assertIn("needs: changes\n", ci[job])
+            self.assertIn("if: needs.changes.outputs.code == 'true'", ci[job])
+            self.assertNotIn("continue-on-error", ci[job])
+        self.check_gate(shell_after(gate, "steps:"), inputs)
+        tests = ci["app-tests"]
+        self.assertIn("fail-fast: false", tests)
+        self.assertIn("matrix: { shard: [1, 2] }", tests)
+        self.assertIn("pnpm --filter app run test --shard=${{ matrix.shard }}/2", tests)
+        workflow = "".join(ci.values())
+        self.assertEqual(len(re.findall(r"pnpm --filter app (?:run )?test\b", workflow)), 1)
+        for command in ("pnpm exec biome ci .", "pnpm --filter app typecheck",
+                        "scripts/performance.py --suite ui", "name: performance-ui",
+                        "pnpm --filter app build"):
+            self.assertEqual(workflow.count(command), 1)
+            self.assertIn(command, ci["frontend-checks"])
 
     def test_windows_and_release_require_musl_tests_and_build(self):
         win = jobs("windows.yml")
@@ -86,5 +127,5 @@ class CiGates(unittest.TestCase):
         self.assertIn("needs: [changes, linux-tests, linux-bin, windows-verify]", gate)
         self.assertEqual(gate.count("MUSL: ${{ needs.linux-tests.result }}"), 2)
         self.assertIn("needs.linux-tests.result == 'success'", win["release"])
-        self.check_gate(shell_after(gate, "Fail closed on PR"), ["LINUX", "MUSL", "VERIFY"])
-        self.check_gate(shell_after(gate, "Fail closed on scope"), ["LINUX", "MUSL"])
+        self.check_gate(shell_after(gate, "Fail closed on PR"), ["LINUX", "MUSL", "VERIFY"], require_skips=False)
+        self.check_gate(shell_after(gate, "Fail closed on scope"), ["LINUX", "MUSL"], require_skips=False)

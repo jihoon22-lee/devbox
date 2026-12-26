@@ -1,5 +1,8 @@
 //! The `index.db` `search` domain: note full text. Rebuildable from the vault;
 //! holds no user data of its own (saved searches live in `devbox.db`).
+#[path = "note_marks.rs"]
+mod note_marks;
+
 use crate::model::NoteHit;
 use crate::snippet::{MAX_RANGES, excerpt, find_all};
 use devbox_core::{CoreError, IndexDb};
@@ -192,7 +195,7 @@ pub fn fts_query(text: &str) -> Option<FtsQuery> {
 
 pub(crate) enum Mode {
     /// MATCH expression and the matcher that highlights its terms.
-    Fts(String, RegexMatcher),
+    Fts(String, RegexMatcher, String),
     /// Stored titles and bodies run through the matcher (regex or case-sensitive).
     Scan(RegexMatcher),
 }
@@ -252,14 +255,38 @@ fn upsert_one(tx: &Transaction<'_>, n: &IndexedNote) -> rusqlite::Result<bool> {
     Ok(true)
 }
 
-fn hit(path: String, title: String, body: &str, found: &[Range<usize>]) -> NoteHit {
+fn hit(
+    path: String,
+    title: &str,
+    body: &str,
+    found: &[Range<usize>],
+    title_marks: &[Range<usize>],
+) -> NoteHit {
     let (snippet, ranges_utf16) = excerpt(body, found, NOTE_SNIPPET, NOTE_LEAD);
+    let title_ranges_utf16 = title_marks
+        .iter()
+        .map(|m| {
+            (
+                crate::matcher::utf16_at(title, m.start),
+                crate::matcher::utf16_at(title, m.end),
+            )
+        })
+        .collect();
     NoteHit {
         path,
-        title: title.chars().take(MAX_TITLE_CHARS).collect(),
+        title: title.to_owned(),
         snippet,
         ranges_utf16,
+        title_ranges_utf16,
+        found: crate::snippet::note_found(body, found),
     }
+}
+
+fn display_title(title: &str) -> &str {
+    title
+        .char_indices()
+        .nth(MAX_TITLE_CHARS)
+        .map_or(title, |(end, _)| &title[..end])
 }
 
 #[derive(Clone)]
@@ -414,7 +441,8 @@ impl NoteIndex {
             .read(move |tx| {
                 let mut out = Vec::new();
                 match mode {
-                    Mode::Fts(expr, marks) => {
+                    Mode::Fts(expr, marks, input) => {
+                        let mut tokens = note_marks::Tokens::new(&input);
                         let mut st = tx.prepare(
                             "SELECT d.path, d.title, d.body FROM (SELECT rowid AS id, bm25(search_notes, 4.0, 1.0, 1.0) AS score
                                FROM search_notes WHERE search_notes MATCH ?1 ORDER BY score LIMIT ?2) m
@@ -427,8 +455,11 @@ impl NoteIndex {
                                 break;
                             }
                             let body: String = r.get(2)?;
-                            let found = fts_matches(&marks, &body);
-                            out.push(hit(r.get(0)?, r.get(1)?, &body, &found));
+                            let found = tokens.marks(&marks, &body)?;
+                            let title: String = r.get(1)?;
+                            let shown = display_title(&title);
+                            let title_marks = tokens.marks(&marks, shown)?;
+                            out.push(hit(r.get(0)?, shown, &body, &found, &title_marks));
                         }
                     }
                     Mode::Scan(m) => {
@@ -442,10 +473,14 @@ impl NoteIndex {
                             }
                             let (title, body): (String, String) = (r.get(1)?, r.get(2)?);
                             let found = find_all(&m, &body, MAX_RANGES);
-                            if found.is_empty() && find_all(&m, &title, 1).is_empty() {
+                            let shown = display_title(&title);
+                            // Clipping before matching would create a false regex end anchor.
+                            let mut title_marks = find_all(&m, &title, MAX_RANGES);
+                            if found.is_empty() && title_marks.is_empty() {
                                 continue;
                             }
-                            out.push(hit(r.get(0)?, title, &body, &found));
+                            title_marks.retain(|m| m.end <= shown.len());
+                            out.push(hit(r.get(0)?, shown, &body, &found, &title_marks));
                         }
                     }
                 }

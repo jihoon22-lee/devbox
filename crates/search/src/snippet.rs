@@ -18,6 +18,32 @@ pub(crate) fn find_all(matcher: &RegexMatcher, text: &str, max: usize) -> Vec<Ra
     out
 }
 
+/// The indexed body has no BOM. Editor offsets include front matter and fold CRLF.
+pub(crate) fn note_found(body: &str, matches: &[Range<usize>]) -> Option<crate::NoteFound> {
+    let (first, rest) = matches.split_first()?;
+    let mut end = first.end;
+    for m in rest {
+        if m.start != end {
+            break;
+        }
+        end = m.end;
+    }
+    let before = &body[..first.start];
+    // Count a CR only when it stands alone, even at either match boundary.
+    let split_pair = before.ends_with("\r") && body[first.start..].starts_with("\n");
+    let at_utf16 = (before.encode_utf16().count()
+        - before.matches("\r\n").count()
+        - usize::from(split_pair)) as u32;
+    let matched = &body[first.start..end];
+    let text: String = matched
+        .char_indices()
+        .filter(|&(i, _)| !body[first.start + i..].starts_with("\r\n"))
+        .map(|(_, c)| c)
+        .take(256)
+        .collect();
+    (!text.is_empty()).then_some(crate::NoteFound { at_utf16, text })
+}
+
 /// An excerpt of at most `max_chars` characters starting at the first match's
 /// line, at most `lead` characters before the match (the text start when there
 /// is none). Line breaks and tabs become spaces (one UTF-16 unit each, so the

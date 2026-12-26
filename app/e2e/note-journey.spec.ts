@@ -128,7 +128,11 @@ test("a page grows from a failure to its answer", async ({ page, stack }) => {
   const callout = line("진단 기록").locator(".cm-note-fold");
   await expect(editor).toHaveAttribute("aria-readonly", "false");
   await expect(view("편집")).toHaveAttribute("aria-pressed", "true");
-  await expect(line("장애 기록")).not.toContainText("#");
+  // The first match is in the title property. Leaving it for the heading folds the properties again.
+  await expect(line("title: 장애 기록")).toBeVisible();
+  const heading = editor.locator(".cm-note-h1");
+  await expect(heading).toHaveText("장애 기록");
+  await heading.click();
   await expect(editor.locator(".cm-note-properties")).toHaveText("속성title 장애 기록 · tags [운영]");
   await expect(callout).toHaveAttribute("aria-expanded", "false");
 
@@ -137,7 +141,6 @@ test("a page grows from a failure to its answer", async ({ page, stack }) => {
     await ime.type(word, { finish: false });
     await ime.enter("after");
   };
-  await line("장애 기록").click();
   await press("End");
   await press("Enter");
   await enter("/할");

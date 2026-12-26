@@ -217,3 +217,49 @@ fn only_the_task_session_file_in_its_folder_is_read() {
     let late = pi_read(SESSION.as_bytes(), ID, CWD, Instant::now());
     assert_eq!((late.tokens, late.truncated), (None, true));
 }
+
+#[test]
+fn the_session_folder_setting_is_followed_in_the_order_of_pi() {
+    let root = tempfile::tempdir().expect("owned pi fixture");
+    let home = root.path();
+    let repo = home.join("repo");
+    let cwd = repo.to_str().expect("owned pi fixture");
+    let agent = home.join(".pi/agent");
+    fs::create_dir_all(&agent).expect("owned pi fixture");
+    fs::create_dir_all(repo.join(".pi")).expect("owned pi fixture");
+    let folder = || pi_session_dir(home, None, None, cwd);
+    assert_eq!(
+        folder(),
+        agent.join(format!("sessions/--{}--", cwd[1..].replace('/', "-")))
+    );
+    fs::write(agent.join("settings.json"), r#"{"sessionDir":"~/shared"}"#)
+        .expect("owned pi fixture");
+    let local = repo.join(".pi/settings.json");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(home.join("linked"), &local).expect("owned pi fixture");
+    for invalid in [
+        "{",
+        r#"["here"]"#,
+        r#"{"sessionDir":""}"#,
+        r#"{"sessionDir":1}"#,
+    ] {
+        fs::write(&local, invalid).expect("owned pi fixture");
+        assert_eq!(folder(), home.join("shared"));
+    }
+    let setting = r#"{"sessionDir":"here"}"#;
+    fs::write(&local, format!("{setting}{}", " ".repeat(1 << 20))).expect("owned pi fixture");
+    assert_eq!(folder(), home.join("shared"));
+    fs::write(&local, setting).expect("owned pi fixture");
+    assert_eq!(folder(), repo.join("here"));
+    assert_eq!(
+        pi_session_dir(home, None, Some(OsStr::new("env")), cwd),
+        repo.join("env")
+    );
+    fs::create_dir(folder()).expect("owned pi fixture");
+    fs::write(
+        folder().join(format!("2026-10-28T05-08-56-172Z_{ID}.jsonl")),
+        SESSION,
+    )
+    .expect("owned pi fixture");
+    assert!(usage_in(&folder(), ID, cwd, later()).tokens.is_none());
+}
