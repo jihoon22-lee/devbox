@@ -13,7 +13,7 @@ devbox의 진행 상태를 적는 **유일한 원장**이다. 계획 문서의 �
 ## 1. 현재 위치
 ### v1.1.0 개발 · 2026-12-23
 - 사용자가 2026-12-23에 계획 문서(PR01, DOC-01)의 병합과 PR02부터의 개발 시작을 지시했다. 순서와 범위는 [로드맵](superpowers/plans/2026-12-23-devbox-v1.1.0/00-roadmap.md)이 정한다. 2026-12-24에 계획을 끝까지 진행하고 v1.1.0의 태그 전송, 정식 공개와 이 PC의 운영 배포까지 마치라고 지시했다(승인은 v1.1.0에만, 계획한 수용과 검사가 통과한 뒤에 적용한다). 계획과 달라 확인이 필요한 점은 신중히 검토해 프로젝트의 본질에 맞게 정하고 끝에 보고한다.
-- PR01–PR06의 검사, 검토와 Windows 수용의 자세한 기록은 [줄이기 전 전문](https://github.com/jihoon22-lee/devbox/blob/a236bd7f7/docs/PROGRESS.md)에 있다. 여기에는 수치와 한계, 남은 확인만 둔다. PR07·PR08·PR12의 것은 [그 뒤의 전문](https://github.com/jihoon22-lee/devbox/blob/809453ce5/docs/PROGRESS.md)에 있다. 셋 모두 SC10만 FAIL이었고(이 PC의 부하) PR13의 빌드가 통과했다. PR09·PR13·PR14·PR15의 것은 [`fe650ad0`의 전문](https://github.com/jihoon22-lee/devbox/blob/fe650ad05/docs/PROGRESS.md)에 있다. PR10의 것은 [`0622eeeb`의 전문](https://github.com/jihoon22-lee/devbox/blob/0622eeeb0/docs/PROGRESS.md)에 있다.
+- PR01–PR06의 검사, 검토와 Windows 수용의 자세한 기록은 [줄이기 전 전문](https://github.com/jihoon22-lee/devbox/blob/a236bd7f7/docs/PROGRESS.md)에 있다. 여기에는 수치와 한계, 남은 확인만 둔다. PR07·PR08·PR12의 것은 [그 뒤의 전문](https://github.com/jihoon22-lee/devbox/blob/809453ce5/docs/PROGRESS.md)에 있다. 셋 모두 SC10만 FAIL이었고(이 PC의 부하) PR13의 빌드가 통과했다. PR09·PR13·PR14·PR15의 것은 [`fe650ad0`의 전문](https://github.com/jihoon22-lee/devbox/blob/fe650ad05/docs/PROGRESS.md)에 있다. PR10의 것은 [`0622eeeb`의 전문](https://github.com/jihoon22-lee/devbox/blob/0622eeeb0/docs/PROGRESS.md)에 있다. PR16의 것은 [`128d07a1`의 전문](https://github.com/jihoon22-lee/devbox/blob/128d07a1/docs/PROGRESS.md)에 있다.
 - PR01(DOC-01)은 2026-12-23에 [#752](https://github.com/jihoon22-lee/devbox/pull/752)로 병합했다(`4e186d53`).
 - PR02(TM-01, 프로젝트 독립 터미널)는 2026-12-24에 [#758](https://github.com/jihoon22-lee/devbox/pull/758)로 병합했다(`004aa4aa`). 이슈 [#753](https://github.com/jihoon22-lee/devbox/issues/753), 과제는 [상세화](superpowers/plans/2026-12-23-devbox-v1.1.0/03-workspace-terminal.md)의 Task 2.0–2.15다. 검토, 측정과 고친 오류의 전문은 [PR #758](https://github.com/jihoon22-lee/devbox/pull/758)과 `8b56f541`의 이 파일에 있다.
   - 새 셸이 첫 입력을 받을 때까지 p50 257 ms·p95 351 ms(바꾸기 전 211–216·247–367 ms), PC가 바쁠 때 p95 942 ms. 목표는 p95 1초다. 터미널 시험은 tmux 3.2a·3.4·3.5a·3.6a에서 모두 통과했다.
@@ -42,11 +42,6 @@ devbox의 진행 상태를 적는 **유일한 원장**이다. 계획 문서의 �
   - Claude Code 2.1.357 이상을 Codex와 같은 화면에서 대화로 쓴다. 폴더의 설정 파일을 열기 전에 묻고, 대화 도중에 생긴 설정은 다시 열 때까지 쓰지 않는다. 시험은 모두 고정 자료와 가짜 도구로 했다. 실제 `claude`와 모델은 부르지 않았다.
   - 여는 시간과 메모리: 가짜 도구로만 쟀다(이 PC, 개발 빌드, 다른 빌드가 도는 중, 20번). 시작 요청부터 도구가 열릴 때까지 p50 183 ms·p95 294 ms, 첫 답이 끝날 때까지 p50 204 ms·p95 318 ms다. 대화 하나에 Devbox가 더 쓰는 메모리는 약 12 MiB다(호스트 프로세스). 같은 방법으로 가짜 Codex는 140 ms·210 ms, 약 12 MiB다. 실제 Claude Code가 여는 시간과 쓰는 메모리는 NOT_RUN이다.
   - **실제 도구와 로그인으로만 확인할 것**은 모두 NOT_RUN이고 PR17에서 한다. 자세한 목록은 상세화의 같은 이름의 절에 있다.
-    - 로그인: 구독 로그인, 만료된 로그인, 다른 계정, 사용량 한도. 아무도 정하지 않았는데 자동 안전 검사로 열리는지. 그 검사를 쓸 수 있는 계정에서 계획 모드의 명령을 묻는지.
-    - 이어 열기: 새 대화 → 후속 지시 → 도구를 끈 뒤 같은 대화 다시 열기. 그때까지 쉬는 Claude Code를 끄지 않는다.
-    - 실제 모델: 스스로 하는 질문·계획·하위 작업·예약·스킬. 문맥의 크기, 압축, 캐시의 수. 대신 쓴 모델이 다음 답에도 남는지. 모르는 모델의 오류 글.
-    - 오래 걸리는 것: 몇 시간 열어 둔 승인과 질문. MCP 서버의 로그인과 입력 폼. 가끔 5초 걸리는 시작. 설정과 플러그인이 많을 때의 여는 시간.
-    - 본 적 없는 것: 안내에만 있는 줄의 종류. 압축이나 명령이 도는 동안 도구가 말하는 상태와 글 조각. 2.1.357보다 새 버전, 특히 대화 도중에 생긴 설정을 막는지.
 - PR08(AG-03, Antigravity와 OpenCode의 대화)은 2026-12-26에 [#776](https://github.com/jihoon22-lee/devbox/pull/776)으로 병합했다(`a236bd7f`). Windows 수용은 SC10만 FAIL이고 나머지는 PASS다. 이슈 [#774](https://github.com/jihoon22-lee/devbox/issues/774), 과제는 [상세화](superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr08-ag-03.md)다.
   - 두 도구가 ACP로 같은 대화 화면에 붙는다. 상태 기계 하나를 함께 쓰고 여는 법, 권한, 모델, 배경 작업, 답변의 끝만 도구마다 따로 있다. 내 설정에 권한이 없으면 OpenCode도 명령과 수정을 먼저 묻고, 폴더의 도구 설정은 띄우기 전과 지시를 보내기 바로 전에 살핀다.
   - 알려진 한계: 믿지 않는 폴더에서 Antigravity를 설정 없이 여는 방법이 없다. 답변이 도는 사이에 생긴 폴더 설정은 묻기 전에 실행될 수 있다. 지시가 닿았는지는 두 도구의 기록으로 확인할 수 없어 모름으로 보이고 저절로 다시 보내지 않는다. OpenCode는 한 번에 하나씩 연다.
@@ -77,15 +72,20 @@ devbox의 진행 상태를 적는 **유일한 원장**이다. 계획 문서의 �
   - 사용자 결정대로 표의 정의는 페이지 본문의 `devbox-db` 블록에, 속성은 보통의 Markdown 행 노트 앞부분에 `이름: 값`으로 둔다. 보관함을 복사하면 복원된다. `index.db`의 노트 색인은 6판으로 바뀌어 첫 실행에 다시 만든다.
   - 측정 · 모두 이 PC의 개발 빌드다. 1,000행 표와 보드를 바꾸는 시간은 새로 읽을 때 p95 165 ms(표→보드)·270 ms(보드→표), 이미 읽은 값에서 표→보드 p95 152 ms로 기준 300 ms 안이다. 이미 읽은 값의 보드→표는 부하 6을 넘어 무효다(참고 p95 99–110 ms). 새로 읽는 전환은 바깥 변경이 보이는 화면에 나타난 뒤부터 잰다. 바깥 변경에는 감시가 묶는 300 ms와 따로 정한 기준 1초가 있다(3건 모두 PASS). 변경 직후부터 재면 p95 536·604 ms였다. 1,000행 표 아래에서 입력은 p95 영문 27.8 ms·한글 32 ms로 기준 50 ms 안이다. 5,000행은 표→보드 하나만 재어 p95 731 ms이고 기준이 없는 기록이다. 탭 전환은 부하 때문에 끝내지 못해 NOT_RUN이고 PR17에서 잰다.
   - NOT_RUN · 설치본의 칸·필터·새 행 한글 입력과 조합 중 표 갱신·이동, 카드 끌기와 배율, 메뉴 키·Shift+F10, 표와 본문 사이와 메뉴·창을 닫은 뒤의 초점, 두 창의 같은 카드와 분리 창의 행 노트, 날짜 칸의 달력은 PR17에서 확인한다.
-- PR16(QA-01)은 기존 기능의 정확도와 안정성을 높였다. Windows 수용은 SC10까지 모두 PASS다(브랜치 `fix/accuracy-and-safety`, [#783](https://github.com/jihoon22-lee/devbox/pull/783)). 과제는 [상세화](superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr16-qa-01.md)의 Task 16.0–16.15다.
+- PR16(QA-01)은 기존 기능의 정확도와 안정성을 높였다. 2026-12-27에 [#783](https://github.com/jihoon22-lee/devbox/pull/783)으로 병합했다(`128d07a1`). Windows 수용은 SC10까지 모두 PASS다. 과제는 [상세화](superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr16-qa-01.md)의 Task 16.0–16.15다.
   - Codex의 늦은 완료 보고와 새 지시를 구별하고, 터미널에 인용한 승인 문구를 입력 대기로 잘못 알리던 경우를 고쳤다. 활동 기록은 창 제목의 컴퓨터 이름과 WSL 배포판을 살핀다. 노트 본문 검색 결과를 열면 찾은 자리로 간다.
   - 예약 결과를 저장하지 못하면 명령을 다시 보내지 않고 저장을 다시 시도한다. 다음 시작 때 끊긴 백업을 다시 시도하고 손상된 검색 색인을 새로 만든다. 작업 폴더가 사라졌을 때 [세션 끝내기]는 브랜치와 Git 등록을 남긴다.
   - 파일 빠른 열기 · 고정 검색어 200개 중 원하는 파일이 상위 5개에 든 것은 전과 같은 192개로 목표 195개에 못 미쳤다. 추가 2,000개는 1,479→1,492개다. 부하 중 검색 시간 검사는 FAIL이다. 처음 보는 자료를 한 번씩만 셌다(`2a931a912`→`3fccda05e`). 창 제목 440개는 놓침과 다른 컴퓨터 오귀속이 0건이고, 끝난 회차 166번은 모두 한 번씩 알렸다. 입력 대기 화면 360개는 정밀도 91.9→97.7%·재현율 94.4→95.0%로 목표 98%에 못 미쳤다.
   - 이슈 #657·#658·#659·#663·#667·#683은 댓글로 답하고 열어 둔다. 끝난 실행과 로그는 오래됐다는 이유로 지우지 않는다.
-  - 독립 검토 한 번을 둘로 나눴다(각각 차단 0건·중요 4건·사소 5건, 중요 1건 중복). 수정 뒤 재확인은 차단 0건·중요 3건·사소 3건이다. 전용 백업 폴더에 같은 이름으로 바꿔 넣은 파일까지 보호하자는 1건은 반영하지 않았다. 나머지 중요 3건과 사소 2건은 고쳤다. 자동 리뷰는 꺼져 있다(NOT_RUN).
-  - 검사 · CI 시간 제한을 지키려고 앱 시험은 둘로, Rust 작업 공간 시험은 셋으로, 브라우저 시험은 넷으로 나눴다. CI [51976420866](https://github.com/jihoon22-lee/devbox/actions/runs/51976420866) 성공, Windows 빌드 [51976424543](https://github.com/jihoon22-lee/devbox/actions/runs/51976424543) 성공(`3fccda05`). 전체 검사는 CI의 것이다. 이 PC에서는 바뀐 곳의 시험을 돌렸다.
-  - Windows 수용(`accept`, 소스 `3fccda05`) 네 실행 모두 첫 번에 PASS다. 1.0.5에서 올리기(UP1·UP2·A7·M4) `e3cec3ec`, 새 설치(A1·A2·W1-AB·W1-G·N1-ACCEPT·C1·A6·A7·M4) `fd63a930`, 저장 전 글 보호(DRAFT) `0e974c67`, 입력 지연(SC10) `86a4f36a`는 키 p50 2.9 ms·p95 19.7 ms(기준 25 ms)다. 정리는 끝났고 운영 설치는 바뀌지 않았다.
   - NOT_RUN · 다른 일이 없는 PC의 검색 시간, 큰 노트 검색 시간, 실제 도구의 입력·알림·다시 열기·원본 보존, 대화 화면 조정 뒤 재촬영, Windows 설치본의 한글 입력·재연결·활동 기록·편집기·분리 창과 빠른 캡처 초안이 있는 업데이트, WSL 연결 장애·내레이터, 실제 정전·디스크 가득 참·ARM64·1.0.5 실행 파일을 쓴 복구.
+- PR11(DE-01, 대화의 작업 위임)는 브랜치 전체를 검토했다. Windows 수용은 SC10까지 모두 PASS다(브랜치 `feat/agent-delegation`, [#785](https://github.com/jihoon22-lee/devbox/pull/785)). 이슈 [#770](https://github.com/jihoon22-lee/devbox/issues/770), 과제는 [상세화](superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr11-de-01.md)의 Task 11.0–11.15다.
+  - 사용자 결정대로 작업 위임은 대화마다 꺼진 채 시작한다. 허용한 도구·설정·위치에 모두 세 번, 함께 두 개까지 맡긴다. 맡은 작업은 다시 맡길 수 없다. 질문과 승인은 사용자가 맡은 작업에서 직접 처리한다.
+  - 맡긴 대화의 [중단]은 실행 중인 맡긴 작업도 멈춘다. 위임을 끄거나 세션을 끝내면 이미 시작한 작업은 계속 돈다. omp의 [실행 전에 묻기]·[명령만 묻기]에서는 인자가 붙은 위임 요청이 승인 카드로 나온다. Antigravity는 서버 복구 중 첫 호출이 실패할 수 있다.
+  - 설치한 Codex 0.180.0·Claude Code 2.1.358·OpenCode 2.6.7·Antigravity 1.6.4·Pi 1.11.0·omp 19.8.11을 각각 격리한 환경에서 시험용 모델로 확인했다. 실제 로그인·모델 호출은 없었다. 모의 도구 36조합 중 34개에서 답을 받았다. OpenCode와 Antigravity에서 Pi로 맡기는 두 조합은 Pi의 권한이 더 넓어 거절됐다.
+  - 독립 검토 한 번을 셋으로 나눴다(차단 0건·중요 16건·사소 13건, 중복 포함). A·B 수정 재확인에서 중요 5건·사소 1건을 짚었다. 사용자가 직접 기록을 지워야 횟수가 초기화되는 예외 한 건은 유지했다. 나머지는 모두 고쳤고 C의 11건도 고쳤다. 자동 리뷰는 꺼져 있다(NOT_RUN).
+  - 검사 · CI [51991698739](https://github.com/jihoon22-lee/devbox/actions/runs/51991698739) 성공, Windows 빌드 [51991702218](https://github.com/jihoon22-lee/devbox/actions/runs/51991702218) 성공(`7f71fc9b`). 전체 검사는 CI의 것이다. 이 PC에서는 바뀐 곳의 시험을 돌렸다. 위임 브라우저 시험은 처음에 시간 초과와 순서 문제로 실패했다. 둘로 나누고 회차가 열린 뒤에 부르게 고친 다음 로컬에서 세 번 이어 통과했다.
+  - Windows 수용(`accept`, 소스 `7f71fc9b`) update(UP1·UP2·A7·M4) `7f71fc9b-f10dc090`, fresh 9건 `7f71fc9b-5630e026`, DRAFT `7f71fc9b-c64d888c`, SC10 `7f71fc9b-2b4bc70e`(p50 3.5 ms, p95 21.8 ms) 모두 PASS. 운영 지문 불변.
+  - NOT_RUN · 답변 표시·1만 행 열기 성능 비교, 합친 판에서 설치한 여섯 도구 재확인. PR17에는 실제 로그인·모델로 위임 도구 찾기와 결과 대기·중단·연결, Windows 설치본의 상태·요청·알림·창 닫기·중단·다시 연결과 다른 작업·MCP 설정 보존 확인을 남겼다.
 - 설치된 Windows 앱에서 끌어 놓기(노트 이동, 코드 탭 나누기)가 되지 않던 원인은 Tauri의 기본 끌어 놓기 처리가 WebView2의 처리를 대신하는 것으로 보고 PR04에서 껐다(소스로 확인, 실기 NOT_RUN, 이슈 [#757](https://github.com/jihoon22-lee/devbox/issues/757)).
 - [변경 설계](superpowers/plans/2026-12-23-devbox-v1.1.0/02-architecture.md)에 프로젝트 선택 해제, 활성 탭 폴더 우선, 공통 분할, 하네스 6종 통합 대화, 선택적 이전 대화 가져오기와 대화별 위임, 이 PC·WSL 운영, Markdown 페이지 표·보드의 기준을 정리했다.
 - PR01은 문서 전용이라 제품 시험, Windows 수용과 모델 호출은 NOT_RUN(문서 전용)이다.
@@ -184,7 +184,6 @@ devbox의 진행 상태를 적는 **유일한 원장**이다. 계획 문서의 �
 
 | 날짜 | 하네스 | 한 일 | 남긴 상태(브랜치·커밋·다음 단계) |
 |---|---|---|---|
-| 2026-12-25 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR06(UX-01) 대화 화면 | `feat/chat-screen` · `08e06f37` Windows 수용 PASS(`6112d335`·`e1403c66`·`2ddd8492`·`b1422a94`), 운영 불변. PR #771로 병합(`f35505d3`). |
 | 2026-12-26 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR07(AG-02) Claude Code의 대화 | `feat/claude-chats` · `24aa3da9` Windows 수용 PASS(`2e4bb83a`·`0499341b`·`0e430abd`), SC10만 FAIL(`b41f56cc`, 이 PC의 부하), 운영 불변. PR #773으로 병합(`3e444353`). 이때부터 하위 에이전트는 GPT-6.3-Astra다(사용자 지시). |
 | 2026-12-26 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR12(OP-01) 모든 프로젝트의 실행 목록 | `feat/operations-list` · `f69df291` Windows 수용 PASS(`59c2d209`·`b9b43052`·`6b54a081`), SC10만 FAIL(`405f6f17`, 이 PC의 부하), 운영 불변. PR #777로 병합(`4979888b`). |
 | 2026-12-26 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR08(AG-03) Antigravity와 OpenCode의 대화 | `feat/acp-chats` · `ca1dd0f2` Windows 수용 PASS(`ac6fe041`·`b3288660`·`3264b6b3`), SC10만 FAIL(`6e5c7633`, 이 PC의 부하), 운영 불변. PR #776으로 병합(`a236bd7f`). |
@@ -193,4 +192,5 @@ devbox의 진행 상태를 적는 **유일한 원장**이다. 계획 문서의 �
 | 2026-12-26 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR09(AG-04) Pi·omp·직접 등록한 도구의 대화 | `feat/pi-omp-chats` · `4575fccc` Windows 수용 PASS(`4bbb0729`·`75ffb70f`·`956e071a`), SC10만 FAIL(`64d841d6`, 이 PC의 부하), 운영 불변. PR #780으로 병합(`809453ce`). |
 | 2026-12-26 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR15(DB-01) 페이지 데이터베이스 | `feat/page-databases` · `bfd58246` Windows 수용 PASS(`15776178`·`57e602fa`·`ba916e94`·`b6b2637e`), 운영 불변. PR #781로 병합(`fe650ad0`). |
 | 2026-12-26 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR10(UX-02) 지난 대화와 인계 | `feat/past-conversations` · `1fdfa9cd` Windows 수용 PASS(`94090d0a`·`19c13dd6`·`28fdee10`·`b6568523`), 운영 불변. PR #782로 병합(`0622eeeb`). |
-| 2026-12-27 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR16(QA-01) 정확도와 안정성 | `fix/accuracy-and-safety` · `3fccda05` Windows 수용 PASS(`e3cec3ec`·`fd63a930`·`0e974c67`·`86a4f36a`), 운영 불변. PR #783. 필수 검사 뒤 병합하고 PR11(DE-01)을 main 위로 옮긴다. |
+| 2026-12-27 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR16(QA-01) 정확도와 안정성 | `fix/accuracy-and-safety` · `3fccda05` Windows 수용 PASS(`e3cec3ec`·`fd63a930`·`0e974c67`·`86a4f36a`), 운영 불변. PR #783으로 병합(`128d07a1`). |
+| 2026-12-27 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR11(DE-01) 대화의 작업 위임 | `feat/agent-delegation` · `7f71fc9b` Windows 수용 PASS(`7f71fc9b-f10dc090`·`-5630e026`·`-c64d888c`·`-2b4bc70e`), 운영 불변. PR #785. 필수 검사 뒤 병합하고 PR17(PF-01)을 main 위로 옮긴다. |
