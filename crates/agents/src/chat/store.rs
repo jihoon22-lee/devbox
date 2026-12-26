@@ -1,5 +1,8 @@
 //! The rows of conversations. Writing goes through `AgentsService::chat_write`.
 
+mod first_send;
+pub(crate) use first_send::before_first_send;
+
 use super::apply::process_over;
 use super::model::*;
 use super::wire::TrustChoice;
@@ -157,6 +160,11 @@ pub fn new_chat(
         version: 1,
         hash: content_hash(&content, &SubmitHow::Send)?,
         stored: Some(StoredInstruction {
+            by_parent: tx
+                .prepare(
+                    "SELECT 1 FROM agents_children WHERE task=?1 AND request=?2 AND state='bound'",
+                )?
+                .exists([id, instruction])?,
             content,
             reason: None,
             at_ms: now_ms(),
@@ -167,8 +175,20 @@ pub fn new_chat(
     };
     put_instruction(tx, &mut chat, &row)?;
     // It goes out ahead of anything sent or reserved while the tool opens.
-    chat.record.direct = Some(row.id);
+    chat.record.admit_direct(row);
     update(tx, &chat)
+}
+
+impl ChatRecord {
+    pub(super) fn admit_direct(&mut self, row: InstructionRow) {
+        // Recovery can park it before mark_sending, even on the very first opening.
+        if row.stored.is_some_and(|stored| stored.by_parent) {
+            self.child_instruction = Some(row.id.clone());
+            self.last_child_turn = None;
+            self.child_not_sent = None;
+        }
+        self.direct = Some(row.id);
+    }
 }
 
 /// What one request number stands for.
@@ -214,6 +234,8 @@ pub(crate) fn item_row(row: &Row<'_>) -> rusqlite::Result<(ItemRow, u64, usize)>
     let stored = match body.and_then(|body| serde_json::from_str::<StoredItem>(&body).ok()) {
         Some(stored) => stored,
         None => StoredItem {
+            own: false,
+            by_parent: false,
             at_ms: 0,
             generation: 0,
             turn: None,
@@ -264,6 +286,15 @@ pub fn open_requests(c: &Connection, chat: &str) -> rusqlite::Result<Vec<ItemRow
 
 /// The text of the last answer of `turn`. Items of no turn, as a subagent's, are passed over.
 pub fn last_answer(c: &Connection, chat: &str, turn: &str) -> rusqlite::Result<Option<String>> {
+    last_answer_in(c, chat, turn, None)
+}
+
+pub(crate) fn last_answer_in(
+    c: &Connection,
+    chat: &str,
+    turn: &str,
+    generation: Option<u32>,
+) -> rusqlite::Result<Option<String>> {
     let mut statement = c.prepare_cached(
         "SELECT position,key,change,kind,open,body FROM agents_items WHERE chat=?1 AND kind='answer' ORDER BY position DESC",
     )?;
@@ -272,7 +303,11 @@ pub fn last_answer(c: &Connection, chat: &str, turn: &str) -> rusqlite::Result<O
         let stored = item_row(row)?.0.stored;
         if let Some(of) = stored.turn {
             return Ok(match stored.item {
-                ChatItemBody::Answer { text, .. } if of == turn => Some(text),
+                ChatItemBody::Answer { text, .. }
+                    if of == turn && generation.is_none_or(|g| g == stored.generation) =>
+                {
+                    Some(text)
+                }
                 _ => None,
             });
         }
@@ -342,6 +377,17 @@ pub fn put_instruction(
     if written == 0 {
         return Err(rusqlite::Error::StatementChangedRows(0));
     }
+    if chat.record.child_instruction.as_ref() == Some(&row.id)
+        && (!row.stored.as_ref().is_some_and(|s| s.by_parent)
+            || matches!(
+                row.state,
+                InstructionState::Accepted
+                    | InstructionState::Withdrawn
+                    | InstructionState::Refused
+            ))
+    {
+        chat.record.child_instruction = None;
+    }
     chat.record.head += 1;
     Ok(())
 }
@@ -394,40 +440,8 @@ pub(super) fn waiting(c: &Connection, chat: &str) -> rusqlite::Result<(u32, bool
     )
 }
 
-/// Positive evidence that the initial launch can be cancelled. An unreadable
-/// instruction, even one still marked queued, cannot attest to delivery.
-pub(crate) fn before_first_send(c: &Connection, id: &str) -> rusqlite::Result<bool> {
-    let ReadChat::Found(chat) = read(c, id)? else {
-        return Ok(false);
-    };
-    let record = chat.record;
-    if chat.generation > 1
-        || !matches!(record.process, ChatProcess::Starting | ChatProcess::On)
-        || record.sends != 0
-        || record.turn.is_some()
-        || record.awaiting_turn.is_some()
-    {
-        return Ok(false);
-    }
-    let mut statement = c.prepare(&format!("{INSTRUCTION} WHERE chat=?1"))?;
-    let mut rows = statement.query([id])?;
-    while let Some(row) = rows.next()? {
-        let row = instruction_row(row)?;
-        if !matches!(
-            row.state,
-            InstructionState::Queued | InstructionState::Withdrawn
-        ) || !row
-            .stored
-            .is_some_and(|s| !s.in_tool && s.sent_ms.is_none() && s.sent_with.is_none())
-        {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
 /// Whether an instruction is on its way to the tool.
-pub(super) fn sending(c: &Connection, chat: &str) -> rusqlite::Result<bool> {
+pub(crate) fn sending(c: &Connection, chat: &str) -> rusqlite::Result<bool> {
     c.query_row(
         "SELECT EXISTS(SELECT 1 FROM agents_instructions WHERE chat=?1 AND state='sending')",
         [chat],
@@ -440,7 +454,8 @@ pub(super) fn sending(c: &Connection, chat: &str) -> rusqlite::Result<bool> {
 /// end was not stored yet, nothing may stay open for good: no later write would close it. One that
 /// cannot be read closes too: of what waits only the rows' state changes. A command-line task has
 /// nothing of it.
-pub(crate) fn withdraw(tx: &Transaction<'_>, task: &mut AgentTask) -> rusqlite::Result<()> {
+pub(crate) fn withdraw(tx: &Transaction<'_>, task: &mut AgentTask) -> rusqlite::Result<bool> {
+    let mut reported = false;
     if let Some(chat) = &mut task.chat {
         tx.execute(
             "UPDATE agents_instructions SET state='withdrawn' WHERE chat=?1 AND state='queued'",
@@ -451,14 +466,15 @@ pub(crate) fn withdraw(tx: &Transaction<'_>, task: &mut AgentTask) -> rusqlite::
             && row.record.process != ChatProcess::Off
         {
             // An end that was asked for. The caller has settled the task's state and its alert.
-            process_over(tx, &mut row, now_ms())?;
+            process_over(tx, &mut row, task.delegated_by.as_deref(), true, now_ms())?;
+            reported = row.record.new_child_news;
             row.record.untold = None;
             row.record.head += 1;
             update(tx, &row)?;
         }
         (chat.waiting, chat.unknown) = waiting(tx, &task.id)?;
     }
-    Ok(())
+    Ok(reported)
 }
 
 /// What the user answered about the settings files of a folder.
@@ -502,6 +518,31 @@ pub(super) fn folder_answer(
             files,
         })
     }))
+}
+
+/// Two windows answered the same question differently. Invalidate that
+/// answer and ask afresh, so the next explicit choice can resolve the conflict.
+pub(super) fn answer_folder(
+    tx: &Transaction<'_>,
+    tool: &str,
+    path: &str,
+    now: FolderAnswer,
+    multiple: bool,
+) -> rusqlite::Result<bool> {
+    if multiple
+        && let Some(saved) = folder_answer(tx, tool, path)?
+        && saved.inode == now.inode
+        && saved.files == now.files
+        && saved.answer != now.answer
+    {
+        tx.execute(
+            "DELETE FROM agents_folder_trust WHERE tool=?1 AND path=?2",
+            [tool, path],
+        )?;
+        return Ok(false);
+    }
+    put_folder_answer(tx, tool, path, now)?;
+    Ok(true)
 }
 
 /// Not a write of a conversation: at a start there is none yet, and the answer is for every task

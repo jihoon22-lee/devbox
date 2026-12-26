@@ -5,6 +5,7 @@
 //! [`Change`] for it, and stores `applied_seq` and `written` of its `Reached` with the changes.
 
 mod event;
+mod interrupt;
 mod item;
 mod note;
 
@@ -85,6 +86,10 @@ impl Reached {
                 inputs.push(Input::Ended { code, signal });
                 inputs
             }
+            Entry::Asker { .. }
+            | Entry::Asked { .. }
+            | Entry::AskOver { .. }
+            | Entry::Told { .. } => vec![],
             Entry::Prep | Entry::PrepEnd { .. } => vec![],
         }
     }
@@ -94,15 +99,21 @@ impl Reached {
 // Nearly all of them are events; a box would cost more than it saves.
 #[allow(clippy::large_enum_variant)]
 pub enum Change {
+    ConnectExpired,
     /// A record `apply` writes down itself: `Prep`, `PrepEnd`, `Lost`, `TooLong`, and an `Err`
     /// that came before `Started`. The first `Prep` line opens the item `g<generation>:prepare`;
     /// the later ones come as `Text`, each a line feed and then the line, which the caller has put
     /// through `clean`: text is stored as given.
     Entry(Received),
     /// The host's `Started`. The actor reads the start time from `/proc`.
-    Tool { process: Option<(i32, u64)> },
+    Tool {
+        process: Option<(i32, u64)>,
+    },
     /// Everything but `Append`.
-    Event { at_ms: i64, event: Event },
+    Event {
+        at_ms: i64,
+        event: Event,
+    },
     /// Added text. The actor numbers the pieces.
     Text {
         key: String,
@@ -111,14 +122,35 @@ pub enum Change {
     },
     /// The conversation cannot go on as it is, for a reason the records do not carry. The first
     /// reason stays.
-    Failed { at_ms: i64, failure: ChatFailure },
+    Failed {
+        at_ms: i64,
+        failure: ChatFailure,
+    },
     /// A `Set` of this setting certainly did not reach the tool.
-    NotSet { at_ms: i64, key: SettingKey },
+    NotSet {
+        at_ms: i64,
+        key: SettingKey,
+    },
+    /// A refusal can still be owed even though the host never got it.
+    UnwrittenAnswer {
+        at_ms: i64,
+        request: String,
+    },
+    /// Recovery confirmed that the host never got this interrupt.
+    UnwrittenInterrupt {
+        at_ms: i64,
+        turn: String,
+    },
     /// The process has ended. `asked`: we told it to.
-    Over { at_ms: i64, asked: bool },
+    Over {
+        at_ms: i64,
+        asked: bool,
+    },
     /// The files of the folder are not those the open tool was opened with, so an instruction was
     /// held back.
-    FolderChanged { at_ms: i64 },
+    FolderChanged {
+        at_ms: i64,
+    },
 }
 
 /// What was being done when the process ended.
@@ -159,6 +191,22 @@ pub(crate) fn apply_then(
         .internal("apply conversation")
 }
 
+/// A lost ticket cannot leave a direct instruction or forecast running.
+pub(super) fn abandoned(
+    tx: &Transaction<'_>,
+    chat: &mut ChatRow,
+    task: &mut AgentTask,
+    reason: PauseReason,
+) -> Result<()> {
+    if chat.record.process == ChatProcess::Off
+        || chat.record.direct.is_some()
+        || reason == PauseReason::Restarted
+    {
+        queue::pause(tx, chat, reason).internal("pause instructions")?;
+    }
+    apply(tx, chat, task, Vec::new())
+}
+
 /// Stops the reservations because the daemon starts. What was not told for one of them is told.
 pub(super) fn restarted(
     tx: &Transaction<'_>,
@@ -176,8 +224,11 @@ pub(super) fn restarted(
 pub fn process_over(
     tx: &Transaction<'_>,
     chat: &mut ChatRow,
+    parent: Option<&str>,
+    asked: bool,
     at_ms: i64,
 ) -> rusqlite::Result<Left> {
+    crate::delegation::news::leaving(tx, parent, chat, asked, at_ms)?;
     let mut left = Left {
         turn: chat.record.turn.is_some(),
         sending: chat.record.awaiting_turn.is_some(),
@@ -196,6 +247,8 @@ pub fn process_over(
         let (level, code) = (NoticeLevel::Error, NoticeCode::CompactFailed);
         item::notice(tx, chat, at_ms, turn, level, code, "")?;
     }
+    crate::delegation::calls::end_turn(tx, chat, crate::delegation::calls::Why::NoTurn)?;
+    super::asker::ended(tx, chat)?;
     chat.record.turn = None;
     chat.record.awaiting_turn = None;
     chat.record.tool_process = None;
@@ -293,6 +346,7 @@ impl<'a, 't> Applying<'a, 't> {
             }
             self.write_texts()?;
             match change {
+                Change::ConnectExpired => super::asker::expired(&mut self.chat.record),
                 Change::Entry(entry) => self.entry(entry)?,
                 Change::Tool { process } => {
                     self.chat.record.started = true;
@@ -305,6 +359,12 @@ impl<'a, 't> Applying<'a, 't> {
                     }
                 }
                 Change::Over { at_ms, asked } => self.over(at_ms, asked)?,
+                Change::UnwrittenAnswer { at_ms, request } => {
+                    self.answer_failed(at_ms, &request, true)?;
+                }
+                Change::UnwrittenInterrupt { at_ms, turn } => {
+                    self.interrupt_failed(at_ms, turn, true)?;
+                }
                 Change::NotSet { at_ms, key } => {
                     settings::not_set(&mut self.chat.record, key, at_ms);
                 }
@@ -321,6 +381,17 @@ impl<'a, 't> Applying<'a, 't> {
             }
         }
         self.write_texts()?;
+        // Settle a turnless finish before choosing another instruction, including when
+        // the finish itself was the adapter's immediate reply to a command.
+        let record = &mut self.chat.record;
+        if record.stopping.is_some()
+            && record.turn.is_none()
+            && record.awaiting_turn.is_none()
+            && !chats::sending(self.tx, &self.chat.id)?
+        {
+            record.clear_stop();
+            queue::pause(self.tx, self.chat, PauseReason::Interrupted)?;
+        }
         let failed = !self.failed_before && self.chat.record.failure.is_some();
         if self.broke_off && self.chat.record.direct.is_some() {
             self.not_sent = Some((None, self.over_ms));
@@ -378,6 +449,14 @@ impl<'a, 't> Applying<'a, 't> {
                 }
             }
             Entry::Lost { .. } => {
+                if self.chat.record.awaiting_turn.is_some() && self.chat.record.turn.is_none() {
+                    self.chat.record.lost_turn = true;
+                    crate::delegation::calls::end_turn(
+                        self.tx,
+                        self.chat,
+                        crate::delegation::calls::Why::NoTurn,
+                    )?;
+                }
                 let turn = self.open_turn();
                 let code = NoticeCode::OutputLost;
                 self.notice(at_ms, turn, NoticeLevel::Warning, code, "")?;
@@ -387,6 +466,10 @@ impl<'a, 't> Applying<'a, 't> {
                 let code = NoticeCode::LineTooLong;
                 self.notice(at_ms, turn, NoticeLevel::Warning, code, "")?;
             }
+            Entry::Asker { .. }
+            | Entry::Asked { .. }
+            | Entry::AskOver { .. }
+            | Entry::Told { .. } => super::asker::entry(self.tx, self.chat, received)?,
             Entry::Out
             | Entry::Err
             | Entry::Started { .. }
@@ -402,7 +485,24 @@ impl<'a, 't> Applying<'a, 't> {
             return Ok(());
         }
         let turn = self.open_turn();
-        let left = process_over(self.tx, self.chat, at_ms)?;
+        if asked
+            && self.task.delegated_by.is_some()
+            && crate::delegation::stop::pending(self.tx, &self.chat.id)?
+            && let Some(id) = turn.clone()
+        {
+            // No answer is confirmed by ending the process.
+            for row in chats::open_requests(self.tx, &self.chat.id)? {
+                item::close(self.tx, self.chat, row, ItemStatus::Stopped, false)?;
+            }
+            self.turn_ended(at_ms, id, TurnEnd::Interrupted)?;
+        }
+        let left = process_over(
+            self.tx,
+            self.chat,
+            self.task.delegated_by.as_deref(),
+            asked,
+            at_ms,
+        )?;
         self.broke_off |= !asked;
         self.over_ms = at_ms;
         if asked || self.chat.record.failure.is_some() {

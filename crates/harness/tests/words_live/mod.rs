@@ -1,6 +1,7 @@
 //! One fake tool as a real process behind its own adapter.
 
 mod acp;
+mod asked;
 mod programs;
 mod rpc;
 mod talks;
@@ -133,6 +134,73 @@ fn lines_of(stdout: ChildStdout) -> Receiver<String> {
     lines
 }
 
+/// What the test answers in the host's place: the lines to write back.
+type Heard = Box<dyn FnMut(&Value) -> Option<Vec<Value>>>;
+
+type Rewrite = Box<dyn Fn(&mut Value) -> bool>;
+
+/// What a test puts between the adapter and the tool: more arguments, a change of each line that
+/// is written, and the lines it answers itself in place of the adapter.
+pub struct Hook {
+    pub profile: Vec<String>,
+    pub delegate: Option<devbox_harness::delegate::Delegate>,
+    pub extra: Vec<String>,
+    pub sent: Option<Rewrite>,
+    pub heard: Heard,
+}
+
+impl Default for Hook {
+    fn default() -> Self {
+        Self {
+            profile: Vec::new(),
+            delegate: None,
+            extra: Vec::new(),
+            sent: None,
+            heard: Box::new(|_| None),
+        }
+    }
+}
+
+impl Hook {
+    fn send(&self, stdin: &mut impl std::io::Write, bytes: &[u8]) {
+        let Some(rewrite) = &self.sent else {
+            return stdin.write_all(bytes).expect("write");
+        };
+        for line in bytes.split_inclusive(|b| *b == b'\n') {
+            if let Ok(mut value) = serde_json::from_slice::<Value>(line)
+                && rewrite(&mut value)
+            {
+                let end = line.trim_ascii_end().len();
+                serde_json::to_writer(&mut *stdin, &value).expect("write");
+                stdin.write_all(&line[end..]).expect("framing");
+            } else {
+                stdin.write_all(line).expect("write");
+            }
+        }
+    }
+}
+
+#[test]
+fn adapter_writes_keep_their_framing() {
+    let bytes = b"{  }\r\n{\"x\": 1}";
+    let mut sent = Vec::new();
+    Hook::default().send(&mut sent, bytes);
+    assert_eq!(sent, bytes);
+    let hook = Hook {
+        sent: Some(Box::new(|line| {
+            if line["x"] != 1 {
+                return false;
+            }
+            line["x"] = 2.into();
+            true
+        })),
+        ..Hook::default()
+    };
+    sent.clear();
+    hook.send(&mut sent, bytes);
+    assert_eq!(sent, b"{  }\r\n{\"x\":2}");
+}
+
 pub struct Live {
     pub adapter: Box<dyn Adapter>,
     pub child: Child,
@@ -145,6 +213,7 @@ pub struct Live {
     pub saved: String,
     /// Whether it ends what it started at the end of its input, and leaves it on a signal.
     by_input: bool,
+    hook: Hook,
 }
 
 impl Drop for Live {
@@ -171,6 +240,15 @@ impl Drop for Live {
 
 impl Live {
     pub fn open(place: &Place, fresh: &str, conversation: Option<Conversation>) -> Self {
+        Self::hooked(place, fresh, conversation, Hook::default())
+    }
+
+    pub fn hooked(
+        place: &Place,
+        fresh: &str,
+        conversation: Option<Conversation>,
+        hook: Hook,
+    ) -> Self {
         let adapter_of = tool(place.family);
         let mut open = Open {
             generation: 1,
@@ -188,9 +266,11 @@ impl Live {
             unsure: false,
             pi_home: None,
             from_terminal: false,
+            delegate: hook.delegate.clone(),
             client: "0.0.0".into(),
         };
         let mut process = program(place);
+        process.args(&hook.profile);
         if matches!(place.family, Family::OpenCode | Family::Antigravity) {
             acp::prepare(&mut process, place, adapter_of, &mut open);
         }
@@ -200,6 +280,7 @@ impl Live {
             process.args(adapter_of.arguments(&open));
         }
         let mut child = process
+            .args(&hook.extra)
             .current_dir(place.folder())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -215,6 +296,7 @@ impl Live {
             sent: 0,
             saved: String::new(),
             by_input: matches!(place.family, Family::Pi | Family::Omp),
+            hook,
         };
         live.step(Input::Started);
         live
@@ -226,10 +308,41 @@ impl Live {
         while let Some(step) = queue.pop_front() {
             self.events.extend(step.events);
             for write in step.writes {
-                let stdin = self.stdin.as_mut().expect("stdin");
-                stdin.write_all(&write.bytes).expect("write");
+                self.hook
+                    .send(self.stdin.as_mut().expect("stdin"), &write.bytes);
                 queue.push_back(self.adapter.step(Input::Wrote(write.id)));
             }
+        }
+    }
+
+    fn raw(&mut self, line: &str) {
+        let stdin = self.stdin.as_mut().expect("stdin");
+        writeln!(stdin, "{line}").expect("write");
+    }
+
+    pub fn write(&mut self, line: &Value) {
+        self.raw(&line.to_string());
+    }
+
+    /// A line of the tool, to the adapter or to the hook.
+    fn take(&mut self, line: &str) {
+        let value = serde_json::from_str::<Value>(line).ok();
+        if let Some(replies) = value.and_then(|value| (self.hook.heard)(&value)) {
+            for reply in replies {
+                self.write(&reply);
+            }
+            return;
+        }
+        self.step(Input::Line {
+            stream: Stream::Out,
+            bytes: line.as_bytes(),
+        });
+    }
+
+    /// Takes a line if one comes in this time.
+    pub fn pump(&mut self, patience: Duration) {
+        if let Ok(line) = self.lines.recv_timeout(patience) {
+            self.take(&line);
         }
     }
 
@@ -250,10 +363,7 @@ impl Live {
             let line = self.lines.recv_timeout(PATIENCE.min(left));
             let line = line.unwrap_or_else(|_| panic!("no {what}: {seen:?}"));
             assert!(!left.is_zero(), "no {what} in time");
-            self.step(Input::Line {
-                stream: Stream::Out,
-                bytes: line.as_bytes(),
-            });
+            self.take(&line);
         }
     }
 

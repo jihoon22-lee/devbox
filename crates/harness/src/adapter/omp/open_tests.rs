@@ -261,7 +261,7 @@ fn a_choice_that_cannot_be_kept_is_not_offered() {
 
 #[test]
 fn omp_tells_what_it_can_do() {
-    use Support::{No, Unknown, Yes};
+    use Support::{No, Yes};
     use SupportItem::*;
     assert_eq!(
         Omp.support(),
@@ -276,7 +276,7 @@ fn omp_tells_what_it_can_do() {
             (Context, Yes),
             (Compact, Yes),
             (Work, Yes),
-            (Delegation, Unknown),
+            (Delegation, Yes),
         ]
     );
     let features = Omp.features();

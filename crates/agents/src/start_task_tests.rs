@@ -15,6 +15,7 @@ fn start(request_id: &str, target: StartTarget) -> StartAgentTask {
         trust: None,
         handover: false,
         confirm_folder_settings: false,
+        delegation: None,
     }
 }
 
@@ -42,6 +43,7 @@ fn restarted(f: &Fixture, profiles: Vec<ToolProfile>) -> Arc<AgentsService> {
         f.svc.terminal.clone(),
         profiles,
         crate::AgentRuntime {
+            mask: std::sync::Arc::new(|text| Box::pin(async move { Some(text) })),
             devbox_bin: "/owned/devbox".into(),
             use_scope: false,
             cleanup_after_close: false,
@@ -405,6 +407,7 @@ async fn a_task_too_large_to_store_takes_its_folder_away() {
     let large = crate::start_task::Start {
         handover: false,
         trust: None,
+        delegation: None,
         chat: None,
         title: Some("large".into()),
         prompt: "x".repeat(crate::limits::TASK_BYTES),
@@ -573,4 +576,24 @@ async fn a_start_lookup_compares_the_exact_attempt_before_releasing_a_draft() {
         );
     }
     f.drain().await;
+}
+
+#[test]
+fn a_chat_without_delegation_keeps_its_hash() {
+    use sha2::{Digest, Sha256};
+    let mut chat = start("same", StartTarget::Managed { project_id: None });
+    chat.mode = AgentMode::Chat;
+    let before = (&chat.target, &chat.title, &chat.profile, &chat.prompt);
+    let hash = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&(before, chat.mode, &chat.settings)).expect("json"))
+    );
+    assert_eq!(crate::start_task::content_hash(&chat).expect("chat"), hash);
+    let mut given = serde_json::to_value(&chat).expect("request");
+    given["delegation"] = serde_json::json!([]);
+    let with = serde_json::from_value(given).expect("start accepts the delegation field");
+    assert_ne!(
+        crate::start_task::content_hash(&with).expect("delegation"),
+        hash
+    );
 }

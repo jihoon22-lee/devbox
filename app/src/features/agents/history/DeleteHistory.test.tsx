@@ -272,6 +272,24 @@ test("a newly available cleanup needs a warning before retry", async () => {
   expect(sent()[1]!.params).toEqual({ ids: ["a"], confirmedCleanup: ["a"] });
 });
 
+test("a_kept_record_says_why", async () => {
+  const { wire, sent } = await ask([entry("parent"), entry("child")]);
+  fireEvent.click(button("기록 2개 지우기"));
+  await waitFor(() => expect(sent()).toHaveLength(1));
+  await act(async () =>
+    wire.reply("agents.history_delete", {
+      deleted: [],
+      kept: [
+        { id: "parent", reason: "children" },
+        { id: "child", reason: "result" },
+      ],
+    }),
+  );
+  const said = within(dialog());
+  expect(await said.findByText("1개: 실행 중인 맡긴 작업이 있습니다.")).toBeInTheDocument();
+  expect(said.getByText("1개: 맡긴 대화가 아직 결과를 받지 않았습니다.")).toBeInTheDocument();
+});
+
 test("why some stayed is said with their number, and only what is deleted loses its draft", async () => {
   const ids = ["gone", "o1", "o2", "e", "c", "m"];
   for (const id of ids) useDrafts.getState().set(id, `${id} 글`);

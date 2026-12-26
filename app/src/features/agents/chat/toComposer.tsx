@@ -1,5 +1,6 @@
 import { createContext, useContext, useLayoutEffect, useRef } from "react";
 import { Button, type ButtonProps } from "../../../ui/Button";
+import { composing } from "../../../workbench/input";
 
 /** Goes to where the next instruction is written. */
 export const ToComposerContext = createContext<() => void>(() => {});
@@ -20,7 +21,7 @@ export function PassingButton({
     const el = button.current;
     // Runs while the button is still in the document.
     return () => {
-      if (el && document.activeElement === el) toComposer();
+      if (el && document.activeElement === el && !composing()) toComposer();
     };
   }, [toComposer]);
   return <Button {...props} ref={button} aria-disabled={off || undefined} onClick={() => !off && onClick()} />;

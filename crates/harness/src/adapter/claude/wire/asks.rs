@@ -42,7 +42,7 @@ pub(in super::super) struct CanUseTool {
     pub agent_id: Option<String>,
     #[serde(default, deserialize_with = "loose")]
     pub description: Option<String>,
-    #[serde(default, deserialize_with = "loose")]
+    #[serde(default, deserialize_with = "server")]
     pub mcp_server: Option<McpServer>,
     /// Of a `hook_callback`: which of our hooks.
     #[serde(default, deserialize_with = "loose")]
@@ -68,10 +68,21 @@ pub(in super::super) struct SuggestedRule {
     pub rule_content: Option<String>,
 }
 
-#[derive(Deserialize)]
+// A malformed server field must not look like an omitted one.
+fn server<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<McpServer>, D::Error> {
+    Ok(Some(loose(from)?.unwrap_or_default()))
+}
+
+fn other_source<'de, D: serde::Deserializer<'de>>(from: D) -> Result<bool, D::Error> {
+    Ok(loose::<_, String>(from)?.as_deref() != Some("dynamic"))
+}
+
+#[derive(Default, Deserialize)]
 pub(in super::super) struct McpServer {
     #[serde(default, deserialize_with = "loose")]
     pub name: Option<String>,
+    #[serde(default, rename = "source", deserialize_with = "other_source")]
+    pub other_source: bool,
 }
 
 /// A `can_use_tool` under the id the tool gave it.

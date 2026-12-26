@@ -9,6 +9,7 @@ import { AskDialog } from "./AskDialog";
 import s from "./Chat.module.css";
 import { compactBlocked, tokensText } from "./contextView";
 import type { Feed } from "./feed";
+import { useAskFirst } from "./useAskFirst";
 import { useConversation } from "./useFeed";
 import { ignoreHeld, useHeadSaid } from "./useHeadSaid";
 
@@ -59,6 +60,7 @@ export function ContextMeter({ feed, task }: { feed: Feed; task: AgentTask }): R
   const view = useContextPart(feed);
   const { state } = useRpcSession();
   const { mutateAsync } = useRpcMutation("agents.compact");
+  const ask = useAskFirst();
   /** From the press until the state after the answer is read. */
   const [waiting, setWaiting] = useState(false);
   const said = useHeadSaid(view?.blocked, view?.turn);
@@ -78,7 +80,8 @@ export function ContextMeter({ feed, task }: { feed: Feed; task: AgentTask }): R
     setAsked(undefined);
     setWaiting(true);
     const sent = said.attempt(async () => {
-      await mutateAsync({ id: task.id, generation });
+      const done = await ask.run("문맥 압축", () => mutateAsync({ id: task.id, generation }));
+      if (!done) return;
       // Done only says that it was asked: the state tells that it runs.
       await feed.restate();
     });
@@ -113,6 +116,7 @@ export function ContextMeter({ feed, task }: { feed: Feed; task: AgentTask }): R
           {said.text}
         </p>
       )}
+      {ask.dialogs}
       {asked !== undefined && (
         <AskDialog
           title="문맥을 압축할까요?"

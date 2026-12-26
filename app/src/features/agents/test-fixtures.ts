@@ -62,6 +62,7 @@ export function chatReady(
     state: "ready",
     version: "0.180.0",
     worked: "0.180.0",
+    steps: [],
     models: [],
     permissions: [],
     features: { steer: true, compact: true, slashText: false, work: true, images: false },
@@ -106,6 +107,8 @@ export function conversation(
     work: null,
     folderSettings: null,
     permissionLockedBy: null,
+    delegates: false,
+    delegatedBy: null,
     ...over,
   };
 }

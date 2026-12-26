@@ -3,6 +3,66 @@ use super::{AgentTask, AgentsService, Result, internal, now_ms};
 use std::path::Path;
 
 impl AgentsService {
+    pub(super) async fn record_checkout(&self, task: &AgentTask, path: &str) -> Result<()> {
+        use devbox_harness::settings_hash::{FolderId, same_folder};
+        let Some(parent) = task.delegated_by.clone() else {
+            return self
+                .record_resources(&task.id, crate::tracker::Resources::Owned)
+                .await;
+        };
+        let folder = Path::new(path);
+        let identity = FolderId::of(folder).ok().map(|id| id.to_string());
+        self.record_resources(&task.id, crate::tracker::Resources::Owned)
+            .await?;
+        let invalid = || crate::AgentsError::FolderInvalid { path: path.into() };
+        let id = identity
+            .filter(|id| task.workdir == path && same_folder(folder, id))
+            .ok_or_else(invalid)?;
+        let child = task.id.clone();
+        let work = task.workdir.clone();
+        let (stored, _) = self.db.write(move |tx| tx.execute(
+            "UPDATE agents_children SET body=json_set(body,'$.checkout',json_array(?3,?4))
+             WHERE parent=?1 AND task=?2 AND state='bound' AND json_type(body,'$.checkout') IS NULL",
+            rusqlite::params![parent, child, work, id],
+        )).await.map_err(|error| internal("bind delegated worktree", error))?;
+        if stored != 1 {
+            return Err(invalid().into());
+        }
+        Ok(())
+    }
+
+    /// Preparation can run much later than the project snapshot. Check the
+    /// original owner immediately before both worktree creation and copying.
+    pub(super) async fn check_bound_project(&self, task: &AgentTask, repo: &Path) -> Result<()> {
+        if task.delegated_by.is_none() {
+            return Ok(());
+        }
+        let id = task.id.clone();
+        let verified = self
+            .db
+            .read(move |tx| crate::delegation::seats::bound(tx, &id))
+            .await;
+        if let Ok(body) = verified {
+            let seen = body.confirmed.seen;
+            let until = tokio::time::Instant::now() + self.opening_limit();
+            let expected = Path::new(&seen.folder) == repo;
+            let same = move || {
+                use devbox_harness::settings_hash::same_folder;
+                same_folder(Path::new(&seen.folder), &seen.folder_id)
+                    && body
+                        .checkout
+                        .is_none_or(|(path, id)| same_folder(Path::new(&path), &id))
+            };
+            if expected && matches!(crate::chat::launch::call_tool(until, same).await, Ok(true)) {
+                return Ok(());
+            }
+        }
+        Err(crate::AgentsError::FolderInvalid {
+            path: repo.display().to_string(),
+        }
+        .into())
+    }
+
     pub(crate) async fn record_resources(
         &self,
         id: &str,

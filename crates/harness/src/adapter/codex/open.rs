@@ -32,7 +32,7 @@ pub(super) const CHOICES: [Choice; 3] = [
     Choice {
         value: "workspace",
         label: "폴더 안에서 쓰기",
-        note: "작업 폴더 안만 고치고 그 밖은 먼저 묻습니다",
+        note: "작업 폴더 안에서는 파일 수정과 명령 실행을 묻지 않습니다. 그 밖은 먼저 묻습니다",
         approval: "on-request",
         mode: "workspace-write",
     },
@@ -245,6 +245,14 @@ impl Session {
         }
         if let Some(effort) = effort {
             config["model_reasoning_effort"] = json!(effort);
+        }
+        // A resumed thread does not retain the previous opening's server.
+        if let Some(delegate) = &open.delegate {
+            config["mcp_servers"][&delegate.server] = json!({
+                "command": delegate.program,
+                "args": delegate.arguments,
+                "default_tools_approval_mode": "approve",
+            });
         }
         params["config"] = config;
         self.0.rights = Some(rights);

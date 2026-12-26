@@ -4,14 +4,14 @@ use super::{
     Actor, BATCH, BATCH_BYTES, OPEN, Panicked, SAVE,
     end_host::tell,
     link::{Link, add_unsent, process_of},
+    wake::Wake,
 };
 use crate::{
     chat::{
         apply::{Change, apply_then},
-        conversation::features_of,
         fault::Fault,
         idle::unrested,
-        model::{ChatProcess, InstructionState},
+        model::ChatProcess,
         procs::since_tool,
         queue::{Decided, decide},
         settings,
@@ -25,7 +25,7 @@ use crate::{
 };
 use devbox_core::log::place_only;
 use devbox_harness::{
-    adapter::{ChatFeatures, Command, Event, Input, ProcessStep},
+    adapter::{Command, ProcessStep},
     client::Received,
     model::text::clean,
     wire::{Entry, ToHost},
@@ -52,7 +52,8 @@ pub(super) type Answered<T> =
 
 /// Something the app asks of a conversation.
 pub(crate) struct Ask<T> {
-    pub act: Box<Act>,
+    pub(in crate::chat) delegated: Option<crate::delegation::send::SendChild>,
+    pub(in crate::chat) act: Box<Act>,
     /// Read again where something else is stored before it is sent.
     pub answer: Arc<Answered<T>>,
     pub sends: Sends,
@@ -100,6 +101,8 @@ pub(crate) enum Sends {
 /// What a write decided besides what it stored.
 #[derive(Default)]
 struct Went {
+    halts: Option<Vec<String>>,
+    dispatch: Vec<crate::chat::asker::Action>,
     /// An instruction, the answer to a request, a setting or a compaction is on its way.
     sent: bool,
     answered: bool,
@@ -107,6 +110,7 @@ struct Went {
     compact: bool,
     /// The tool is off, and an instruction needs it.
     open: bool,
+    wake: Option<Wake>,
     /// A setting needs the tool opened again.
     reopen: bool,
     /// The tool could not go on after a rest.
@@ -115,6 +119,7 @@ struct Went {
 
 /// What may go out with a write.
 struct Out {
+    inspected: crate::delegation::send::Inspection,
     steer: Option<Command>,
     held: bool,
     baseline: Option<Vec<(i32, u64)>>,
@@ -127,20 +132,29 @@ impl AgentsService {
         link: &mut Link,
         tx: &Transaction<'_>,
         chat: &mut ChatRow,
-        task: &AgentTask,
+        task: &mut AgentTask,
         out: Out,
     ) -> rusqlite::Result<Went> {
         let mut went = Went::default();
+        let stops = link.stops(tx, chat, task)?;
+        if !stops.is_empty() {
+            for command in stops {
+                self.give_stop(id, link, command);
+            }
+            return Ok(went);
+        }
         if self.chat_profile(task, &chat.record.tool).is_err() {
             return Ok(went);
         }
         let command = match out.steer {
             Some(command) => command,
             None => match decide(tx, chat, task, out.held)? {
-                Decided::Send(row) => match self.instruct(link, tx, chat, *row)? {
-                    Some(command) => command,
-                    None => return Ok(went),
-                },
+                Decided::Send(row) => {
+                    match self.instruct(link, tx, chat, task, *row, out.inspected)? {
+                        Some(command) => command,
+                        None => return Ok(went),
+                    }
+                }
                 Decided::Set => {
                     if let Some(command) = settings::ask(&mut chat.record, now_ms()) {
                         self.give(id, link, command);
@@ -168,57 +182,46 @@ impl AgentsService {
         went.sent = true;
         Ok(went)
     }
-
-    /// Gives the adapter a command within the write that stores what it answers.
-    fn give(&self, id: &str, link: &mut Link, command: Command) {
-        if self.step(id, link, Input::Do(command), now_ms()).is_err() {
-            // The write of the conversation catches it, and nothing of it is stored.
-            std::panic::resume_unwind(Box::new("an adapter step panicked"));
-        }
-    }
 }
 
 impl Actor {
-    pub(super) async fn features(&mut self) -> Result<ChatFeatures> {
-        let (chat, task) = self.row().await?;
-        self.svc.chat_profile(&task, &chat.record.tool)?;
-        Ok(features_of(&chat.record))
-    }
-
     /// Takes in what has arrived and stores it, at once unless it is added text alone.
     pub(super) async fn records(&mut self, first: Option<Received>) {
-        if self.link.is_none() {
-            return;
-        }
-        let Some(first) = first else {
+        if let Some(first) = first {
+            self.batch(first, BATCH).await;
+        } else if self.link.is_some() {
             // The host and the tool stay.
             self.release().await;
-            return self.again();
-        };
+            self.again();
+        }
+    }
+
+    pub(super) async fn batch(&mut self, first: Received, limit: usize) -> usize {
         self.rest.used = Instant::now();
         let (mut bytes, mut count, mut next) = (0, 0, Some(first));
         while let Some(entry) = next {
             bytes += entry.body.len();
             count += 1;
             if self.take(entry).is_err() {
-                return self.panicked().await;
+                self.panicked().await;
+                return count;
             }
             next = match &mut self.link {
-                Some(link) if count < BATCH && bytes < BATCH_BYTES => {
+                Some(link) if count < limit.min(BATCH) && bytes < BATCH_BYTES => {
                     link.client.next().now_or_never().flatten()
                 }
                 _ => None,
             };
         }
-        let Some(link) = &mut self.link else {
-            return;
-        };
-        if link.urgent {
-            self.commit(true).await;
-        } else if link.save_at.is_none() {
-            link.save_at = Some(Instant::now() + SAVE);
+        if let Some(link) = &mut self.link {
+            if link.urgent {
+                self.commit(true).await;
+            } else if link.save_at.is_none() {
+                link.save_at = Some(Instant::now() + SAVE);
+            }
+            self.caught_up().await;
         }
-        self.caught_up().await;
+        count
     }
 
     /// One record of the host, into the adapter and into the next write.
@@ -255,22 +258,19 @@ impl Actor {
             Entry::PrepEnd {
                 signal: Some(_), ..
             } if link.ending => {}
-            Entry::Prep | Entry::PrepEnd { .. } | Entry::Lost { .. } | Entry::TooLong { .. } => {
-                link.preparing |= matches!(entry.entry, Entry::Prep);
-                self.svc.seal(&self.id, link, false);
-                link.changes.push(Change::Entry(entry.clone()));
-                link.urgent = true;
-            }
-            Entry::Err if !was_started => {
-                link.changes.push(Change::Entry(entry.clone()));
-                link.urgent = true;
-            }
+            Entry::Out => {}
+            Entry::Err if was_started => {}
             Entry::Wrote { id } => {
                 link.instruction_written |= link.instructions.remove(&id);
                 link.urgent = true;
             }
             Entry::WriteFailed { .. } | Entry::End { .. } => link.urgent = true,
-            Entry::Out | Entry::Err => {}
+            _ => {
+                link.preparing |= matches!(entry.entry, Entry::Prep);
+                self.svc.seal(&self.id, link, false);
+                link.changes.push(Change::Entry(entry.clone()));
+                link.urgent = true;
+            }
         }
         for input in inputs {
             self.svc.step(&self.id, link, input, at_ms)?;
@@ -313,8 +313,7 @@ impl Actor {
         Ok(self.read_again(read, generation, answer).await)
     }
 
-    /// One write: the changes of the records, what an app asked, the instruction that goes out
-    /// next, and the state that all of it leaves. Then what that write said to send.
+    /// Store host records, the app request and the next instruction together, then send.
     pub(super) async fn transact<T: Send + 'static>(
         &mut self,
         send: bool,
@@ -328,6 +327,7 @@ impl Actor {
         // The connection goes into the write to give the adapter the instruction there. An ask
         // may be turned down, so then it goes only when it can take one.
         let asking = ask.is_some();
+        let sends = ask.as_ref().map_or(Sends::Nothing, |ask| ask.sends);
         let ends = ask.as_ref().is_some_and(Ask::ends_what_runs);
         let mut link = self
             .link
@@ -336,29 +336,43 @@ impl Actor {
         let held = self.inbox.held();
         let mut baseline = None;
         if let Some(link) = &mut link {
-            let sends = ask.as_ref().is_some_and(|ask| ask.sends != Sends::Nothing);
-            if send && !held && self.may_instruct(link, sends).await {
+            if send && !held && self.may_instruct(link, sends != Sends::Nothing).await {
                 let read = self.svc.processes(&self.id, generation).await;
                 baseline = read.ok().map(|processes| processes.now);
             }
             self.svc.seal(&self.id, link, false);
-            link.urgent = false;
-            link.save_at = None;
             if std::mem::take(&mut link.instruction_written) {
                 self.svc.reached(Fault::SendWritten);
             }
         }
         let svc = self.svc.clone();
         let id = self.id.clone();
+        let runtime = tokio::runtime::Handle::current();
+        let inspected = match ask.as_ref().and_then(|ask| ask.delegated.as_ref()) {
+            Some(guard) => guard.inspect(&svc).await,
+            None if send
+                && !held
+                && link
+                    .as_ref()
+                    .is_some_and(|l| l.child && l.takes_instructions()) =>
+            {
+                svc.inspect_queued(id.clone()).await
+            }
+            None => Err(crate::delegation::seats::No::UnknownChild),
+        };
         let stored = self
             .svc
             .chat_write(&self.id, generation, move |tx, chat, task| {
                 svc.reached(Fault::StorePanic);
                 let mut command = None;
-                let mut sends = false;
                 let mut answer = None;
                 let mut went = Went::default();
                 if let Some(ask) = ask {
+                    if let Some(guard) = ask.delegated
+                        && let Err(error) = guard.check(tx, chat, task, inspected.clone())
+                    {
+                        return Ok((link, Err(Fail::Domain(error)), None));
+                    }
                     match (ask.act)(tx, chat, task, linked) {
                         Ok(steer) => command = steer,
                         Err(Refusal::Domain(error)) => {
@@ -367,7 +381,6 @@ impl Actor {
                         }
                         Err(Refusal::Sql(error)) => return Err(error).internal("store an ask"),
                     }
-                    sends = ask.sends != Sends::Nothing;
                     answer = Some(ask.answer);
                 }
                 let changes = link
@@ -379,6 +392,7 @@ impl Actor {
                         return Ok(Vec::new());
                     };
                     if send && link.takes_instructions() {
+                        svc.refuse_on_pipe(&id, link, chat);
                         // An answer, a stop or a compaction is no instruction: nothing follows
                         // its write.
                         let other = command.take_if(|c| !matches!(c, Command::Steer { .. }));
@@ -388,6 +402,7 @@ impl Actor {
                             svc.give(&id, link, other);
                         }
                         let out = Out {
+                            inspected,
                             steer: command.take(),
                             held,
                             baseline: baseline.take(),
@@ -406,10 +421,12 @@ impl Actor {
                 })?;
                 if let Some(link) = &mut link {
                     link.urgent = false;
+                    link.save_at = None;
                     if let Some(last) = link.writes.iter().map(|write| write.id).max() {
                         link.reached.sent = link.reached.sent.max(last);
                     }
                     chat.applied_seq = link.reached.seq;
+                    chat.record.setup_host = link.host.filter(|_| !chat.record.started);
                     chat.record.written = link.reached.written;
                     chat.record.sent_write = link.reached.sent;
                     // With the write that says it is off: a daemon that ends here knows why.
@@ -418,7 +435,7 @@ impl Actor {
                     if let Some(adapter) = &link.adapter {
                         chat.adapter = Some(adapter.save());
                     }
-                } else if sends {
+                } else if sends != Sends::Nothing {
                     // Nothing could write it: what would have to go out now is not taken,
                     // unless the tool is off and opened again for it.
                     match decide(tx, chat, task, held).internal("read instructions")? {
@@ -428,6 +445,16 @@ impl Actor {
                         Decided::Nothing | Decided::Set | Decided::Reopen => {}
                     }
                 }
+                if !held && let Some(wake) = Wake::retry(tx, &svc, chat, task, sends, &runtime)? {
+                    went.open = chat.record.process == ChatProcess::Off;
+                    went.reopen = !went.open;
+                    went.wake = Some(wake);
+                } else if (went.open || went.reopen) && task.delegated_by.is_some() {
+                    went.wake =
+                        Some(Wake::mark(tx, &svc, chat, runtime).internal("claim reopening")?);
+                }
+                went.dispatch = std::mem::take(&mut chat.record.dispatch);
+                went.halts = chat.record.halts.take();
                 let answer = answer
                     .map(|answer| answer(tx, chat))
                     .transpose()
@@ -473,6 +500,14 @@ impl Actor {
         if let Some(link) = self.link.as_ref().filter(|_| went.unrested) {
             self.svc.chats.never_rest(&link.named);
         }
+        if let Some(children) = went.halts {
+            self.svc.at(Fault::StopStored).await;
+            self.svc.chats.send_halts(&self.svc, children);
+        }
+        if self.dispatch(went.dispatch) {
+            self.svc.at(Fault::CallsStored).await;
+        }
+        self.wake = went.wake;
         self.open_wanted |= went.open;
         self.reopen_wanted = went.reopen.then_some(ends);
         self.stored().await;
@@ -490,35 +525,6 @@ impl Actor {
         }
         self.tell_host(send).await;
         Ok(answer)
-    }
-
-    /// Whether the next write can give an open tool its first instruction. `sends`: it stores one.
-    async fn may_instruct(&mut self, link: &mut Link, sends: bool) -> bool {
-        if link.instructed || !link.takes_instructions() {
-            return false;
-        }
-        let id = self.id.clone();
-        let read = self
-            .svc
-            .db
-            .read(move |tx| {
-                let on = matches!(chats::read(tx, &id)?, ReadChat::Found(chat)
-                    if chat.record.process == ChatProcess::On);
-                let queued = |row: &chats::InstructionRow| row.state == InstructionState::Queued;
-                Ok((on, chats::unfinished(tx, &id)?.iter().any(queued)))
-            })
-            .await;
-        let opens = |change: &Change| {
-            matches!(
-                change,
-                Change::Event {
-                    event: Event::Opened { .. },
-                    ..
-                }
-            )
-        };
-        // Without an answer the write will hardly be stored either.
-        read.is_ok_and(|(on, waits)| (on || link.changes.iter().any(opens)) && (sends || waits))
     }
 
     /// What the stored write said to send, confirm and end.
@@ -559,6 +565,7 @@ impl Actor {
             // The host leaves once it has the confirmation, which must be written first.
             let closed = async { while link.client.next().await.is_some() {} };
             let _ = timeout(Duration::from_secs(2), closed).await;
+            self.svc.remove_asker(&self.id, link.generation);
             self.link = None;
         }
     }
@@ -581,6 +588,7 @@ impl Actor {
             return;
         };
         if let ReadChat::Found(chat) = chat {
+            link.delegate_until = self.svc.connect_until(&chat.record);
             (link.change, link.head) = (chat.change, chat.record.head);
         }
         for item in items {

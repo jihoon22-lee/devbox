@@ -125,6 +125,9 @@ fn unit_values_are_one_word() {
         (N::InterruptFailed, "interruptFailed"),
         (N::TurnStopped, "turnStopped"),
         (N::CompactFailed, "compactFailed"),
+        (N::DelegationOff, "delegationOff"),
+        (N::DelegationVersion, "delegationVersion"),
+        (N::AskerRefused, "askerRefused"),
         (N::IdleStopOff, "idleStopOff"),
     ]);
     use PermissionAction as A;

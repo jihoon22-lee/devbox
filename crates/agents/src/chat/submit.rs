@@ -3,11 +3,12 @@
 use super::{
     actor::{ActorMessage, Ask, Sends},
     model::*,
-    queue::{mark_sending, view},
+    queue::{mark_sending, stop, view},
     send_images,
     store::{self as chats, ChatRow, InstructionRow, content_hash},
 };
 use crate::{
+    delegation::again,
     limits::{self, INPUT_BYTES},
     model::{AgentTask, AgentsError},
     service::{AgentsService, Result, now_ms},
@@ -126,6 +127,31 @@ pub(super) fn submit(
     paths: &Paths,
     linked: bool,
 ) -> std::result::Result<Option<Command>, Refusal> {
+    store_send(
+        tx,
+        chat,
+        task,
+        p,
+        features,
+        paths,
+        Origin::Window { linked },
+    )
+}
+
+enum Origin {
+    Window { linked: bool },
+    Parent,
+}
+
+fn store_send(
+    tx: &Transaction<'_>,
+    chat: &mut ChatRow,
+    task: &AgentTask,
+    p: &SubmitInstruction,
+    features: ChatFeatures,
+    paths: &Paths,
+    origin: Origin,
+) -> std::result::Result<Option<Command>, Refusal> {
     // Again: the same request may have arrived while this one was on its way.
     if same(tx, p)?.is_some() {
         return Ok(None);
@@ -161,9 +187,13 @@ pub(super) fn submit(
             if busy {
                 return Err(AgentsError::TurnRunning {}.into());
             }
+            again::room(tx, &chat.id)?.map_err(AgentsError::from)?;
         }
         SubmitHow::Queue => check_room(tx, &chat.id, &p.content, None)?,
         SubmitHow::Steer { turn } => {
+            if task.delegated_by.is_some() && crate::delegation::stop::pending(tx, &chat.id)? {
+                return Err(AgentsError::TurnOver {}.into());
+            }
             if matches!(p.content, ChatContent::Command { .. }) {
                 return Err(AgentsError::InvalidInput.into());
             }
@@ -175,7 +205,7 @@ pub(super) fn submit(
             if !features.steer || open.quiet {
                 return Err(AgentsError::SteerUnavailable {}.into());
             }
-            if !linked {
+            if !matches!(origin, Origin::Window { linked: true }) {
                 return Err(AgentsError::ChatOff {}.into());
             }
         }
@@ -188,6 +218,7 @@ pub(super) fn submit(
         version: 1,
         hash: content_hash(&p.content, &p.how)?,
         stored: Some(StoredInstruction {
+            by_parent: matches!(origin, Origin::Parent),
             content: p.content.clone(),
             reason: None,
             at_ms: now_ms(),
@@ -207,7 +238,12 @@ pub(super) fn submit(
     chats::put_instruction(tx, chat, &row)?;
     send_images::keep(tx, &p.content)?;
     if p.how == SubmitHow::Send {
-        chat.record.direct = Some(row.id);
+        if task.delegated_by.is_some() {
+            crate::delegation::stop::clear(tx, &chat.id)?;
+        }
+        chat.record.admit_direct(row);
+    } else if let Some(reason) = chat.record.blocked_reopen {
+        stop(&mut chat.record, reason);
     }
     Ok(None)
 }
@@ -244,15 +280,27 @@ impl Ask<QueuedInstruction> {
     }
 
     pub(super) fn submit_to(
-        mut p: SubmitInstruction,
+        p: SubmitInstruction,
         features: ChatFeatures,
         paths: Paths,
         adapter: Option<&dyn devbox_harness::adapter::Adapter>,
     ) -> Self {
         let ended =
             matches!(&p.how, SubmitHow::Steer{turn} if adapter.is_some_and(|a|!a.can_steer(turn)));
+        Self::from_request(p, features, paths, ended, None)
+    }
+
+    fn from_request(
+        mut p: SubmitInstruction,
+        features: ChatFeatures,
+        paths: Paths,
+        ended: bool,
+        guard: Option<crate::delegation::send::SendChild>,
+    ) -> Self {
         let request = p.request_id.clone();
+        let by_parent = guard.is_some();
         Ask {
+            delegated: guard,
             sends: match p.how {
                 SubmitHow::Send => Sends::Now,
                 SubmitHow::Queue => Sends::Reserved,
@@ -266,7 +314,11 @@ impl Ask<QueuedInstruction> {
                 if ended && p.generation == chat.generation && same(tx, &p)?.is_none() {
                     return Err(AgentsError::TurnOver {}.into());
                 }
-                submit(tx, chat, task, &p, features, &paths, linked)
+                if by_parent {
+                    store_send(tx, chat, task, &p, features, &paths, Origin::Parent)
+                } else {
+                    submit(tx, chat, task, &p, features, &paths, linked)
+                }
             }),
             answer: Arc::new(move |tx, _| {
                 let row = chats::instruction(tx, &request)?;
@@ -274,5 +326,24 @@ impl Ask<QueuedInstruction> {
                     .ok_or(rusqlite::Error::QueryReturnedNoRows)
             }),
         }
+    }
+}
+
+impl AgentsService {
+    pub(crate) async fn submit_child(
+        &self,
+        request: SubmitInstruction,
+        features: ChatFeatures,
+        guard: crate::delegation::send::SendChild,
+    ) -> Result<QueuedInstruction> {
+        limits::identity(&request.request_id)?;
+        let id = request.id.clone();
+        let ask = Ask::from_request(request, features, self.paths.clone(), false, Some(guard));
+        self.chats
+            .ask(&id, |reply| ActorMessage::Delegate {
+                ask: Box::new(ask),
+                reply,
+            })
+            .await
     }
 }

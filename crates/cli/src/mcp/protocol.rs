@@ -33,6 +33,22 @@ pub struct Request {
     pub params: Option<Box<RawValue>>,
 }
 
+impl Request {
+    pub fn parse(line: &[u8]) -> Result<Self, ErrorKind> {
+        // Distinguish malformed JSON from an invalid envelope.
+        let raw = serde_json::from_slice::<&RawValue>(line).map_err(|_| ErrorKind::Parse)?;
+        if !raw.get().starts_with('{') {
+            return Err(ErrorKind::InvalidRequest);
+        }
+        let request: Self =
+            serde_json::from_str(raw.get()).map_err(|_| ErrorKind::InvalidRequest)?;
+        if request.jsonrpc != "2.0" {
+            return Err(ErrorKind::InvalidRequest);
+        }
+        Ok(request)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub enum ErrorKind {
     Parse,
@@ -73,6 +89,15 @@ pub enum Reply {
     },
 }
 impl Reply {
+    pub async fn write(&self) -> std::io::Result<()> {
+        use tokio::io::AsyncWriteExt;
+        let mut stdout = tokio::io::stdout();
+        let mut bytes = serde_json::to_vec(self)?;
+        bytes.push(b'\n');
+        stdout.write_all(&bytes).await?;
+        stdout.flush().await
+    }
+
     pub fn result(id: Box<RawValue>, result: Result<Box<RawValue>, RpcError>) -> Self {
         match result {
             Ok(result) => Self::Success {
@@ -118,6 +143,8 @@ pub struct Initialized {
     pub protocol_version: String,
     pub capabilities: Capabilities,
     pub server_info: ServerInfo,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<&'static str>,
 }
 #[derive(Serialize)]
 pub struct Capabilities {
@@ -197,7 +224,7 @@ impl ToolResult {
             false,
         ))
     }
-    fn text(text: String, is_error: bool) -> Self {
+    pub fn text(text: String, is_error: bool) -> Self {
         Self {
             content: [TextContent { kind: "text", text }],
             is_error,
@@ -215,4 +242,28 @@ pub fn params<T: serde::de::DeserializeOwned>(raw: Option<&RawValue>) -> Result<
 }
 pub fn encode(result: impl Serialize) -> Result<Box<RawValue>, RpcError> {
     serde_json::value::to_raw_value(&result).map_err(|_| ErrorKind::Internal.into())
+}
+
+pub fn initialize(
+    raw: Option<&RawValue>,
+    instructions: Option<&'static str>,
+) -> Result<Box<RawValue>, RpcError> {
+    let Initialize {
+        protocol_version,
+        capabilities: _capabilities,
+        client_info,
+    } = params(raw)?;
+    let ClientInfo {
+        name: _name,
+        version: _version,
+    } = client_info;
+    encode(Initialized {
+        protocol_version,
+        instructions,
+        capabilities: Capabilities { tools: Empty {} },
+        server_info: ServerInfo {
+            name: "devbox",
+            version: crate::VERSION,
+        },
+    })
 }

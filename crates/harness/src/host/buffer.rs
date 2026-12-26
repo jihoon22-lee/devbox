@@ -34,6 +34,7 @@ pub struct Buffer {
     /// The older part, which eviction has gone over: `Lost` and what is never dropped.
     kept: VecDeque<Item>,
     rest: VecDeque<Item>,
+    limit: usize,
     used: usize,
     next_seq: u64,
     acked: u64,
@@ -41,7 +42,14 @@ pub struct Buffer {
 
 impl Default for Buffer {
     fn default() -> Self {
+        Self::with_limit(MAX_BODIES)
+    }
+}
+
+impl Buffer {
+    pub(super) fn with_limit(limit: usize) -> Self {
         Self {
+            limit,
             kept: VecDeque::new(),
             rest: VecDeque::new(),
             used: 0,
@@ -49,9 +57,7 @@ impl Default for Buffer {
             acked: 0,
         }
     }
-}
 
-impl Buffer {
     pub fn push(&mut self, at_ms: i64, entry: Entry, body: Vec<u8>) -> u64 {
         let seq = self.next_seq;
         self.next_seq += 1;
@@ -68,7 +74,7 @@ impl Buffer {
 
     /// Whether the tool's output has to wait while somebody is there to confirm.
     pub fn full(&self) -> bool {
-        self.used >= MAX_BODIES
+        self.used >= self.limit
     }
 
     /// Drops the oldest lines numbered up to `up_to` until the buffer has room again. Each entry is

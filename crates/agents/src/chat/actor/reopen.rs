@@ -6,6 +6,7 @@ use super::{
     attach::runs,
     end_host::{Ended, gone},
     records::Answered,
+    wake::{Resume, Wake},
 };
 use crate::{
     chat::{
@@ -17,9 +18,12 @@ use crate::{
         queue::{pause, view},
         reopen::{ReopenFor, Standing, may_open},
         restore::Scopes,
+        settings,
         store::{self as chats, ChatRow, ReadChat},
+        wire::SettingChange,
         write::ChatWrite,
     },
+    delegation::{settings::DelegateLink, store::delegation},
     model::{AgentTask, AgentsError, Attention},
     past::free,
     service::{Result, now_ms},
@@ -59,15 +63,30 @@ fn unheld(tx: &Transaction<'_>, chat: &ChatRow) -> Result<()> {
 impl Actor {
     /// (1): a new generation with its folder and its new id, stored before anything starts. A
     /// reopening first closes what the generation before left open.
-    async fn raise(&mut self, why: Option<ReopenFor>) -> Result<(ChatRow, AgentTask)> {
+    pub(super) async fn raise(
+        &mut self,
+        why: Option<ReopenFor>,
+        wake: Option<&Wake>,
+    ) -> Result<(ChatRow, AgentTask)> {
         let (chat, task) = self.row().await?;
         let folder = work_folder(&task).await?;
+        let ticket = wake.and_then(|wake| wake.ticket.clone());
+        let resume = wake.is_some_and(|wake| wake.resume.is_some());
         let fresh = uuid::Uuid::new_v4().hyphenated().to_string();
+        let staged = self
+            .staged
+            .take()
+            .filter(|_| why == Some(ReopenFor::Setting) && self.inbox.held());
         let raised = self
             .svc
             .chat_write(&self.id, chat.generation, move |tx, chat, task| {
                 // Another task may have come to it since the way was cleared.
                 unheld(tx, chat)?;
+                if let Some(ticket) = ticket {
+                    Wake::finish(tx, &chat.id, &ticket).internal("finish reopening")?;
+                } else if why.is_some() && task.delegated_by.is_some() {
+                    return Err(AgentsError::ChatOff {}.into());
+                }
                 if why.is_some() {
                     let over = Change::Over {
                         at_ms: now_ms(),
@@ -75,9 +94,35 @@ impl Actor {
                     };
                     apply(tx, chat, task, vec![over])?;
                 }
+                if let Some(request) = staged {
+                    if request.version != chat.record.settings_version {
+                        return Err(AgentsError::SettingsChanged {
+                            version: chat.record.settings_version,
+                        }
+                        .into());
+                    }
+                    // Cancelling an idle tool's pending change keeps its existing value.
+                    let SettingChange::Set { key, value } = request.change else {
+                        return Err(AgentsError::InvalidInput.into());
+                    };
+                    settings::change(&mut chat.record, key, value, now_ms());
+                }
+                if chat.record.blocked_reopen.take().is_some() {
+                    // The previous end kept these changes for this generation.
+                    settings::over(&mut chat.record);
+                    if resume {
+                        chat.record.capacity_pause = None;
+                        // Earlier records used the ordinary pause for both.
+                        chat.record
+                            .paused
+                            .take_if(|why| matches!(why, PauseReason::Seats | PauseReason::Folder));
+                    }
+                }
+                chat.record.folder_changed = false;
+                chat.record.child_trust = false;
                 raise_generation(chat, folder, fresh);
                 // Nothing is opened before that question is answered.
-                chat.record.paused.take_if(|why| *why == PauseReason::Trust);
+                chat.record.lift_trust();
                 // What the user opens again sends nothing by itself, and tells of nothing before.
                 if why.is_some_and(ReopenFor::by_user) {
                     pause(tx, chat, PauseReason::Ended).internal("pause instructions")?;
@@ -85,7 +130,7 @@ impl Actor {
                 }
                 // The answer before a changed setting is news still.
                 let news = |told: &Attention| told.kind != "input";
-                let kept = why == Some(ReopenFor::Setting);
+                let kept = matches!(why, Some(ReopenFor::Setting | ReopenFor::Delegation(_)));
                 let told = task.attention.clone().filter(|told| kept && news(told));
                 // The task is preparing again.
                 if why.is_some() {
@@ -136,7 +181,7 @@ impl Actor {
             let _ = reply.send(Ok(()));
             return;
         }
-        let (chat, task) = match self.raise(None).await {
+        let (chat, task) = match self.raise(None, None).await {
             Ok(raised) => raised,
             Err(error) => {
                 let _ = reply.send(Err(error));
@@ -175,69 +220,22 @@ impl Actor {
         match raised {
             Ok((chat, task)) => {
                 let _ = reply.send(self.svc.get(&self.id).await.map(Some));
-                self.svc.reached(Fault::ReopenStored);
+                self.svc.at(Fault::ReopenStored).await;
                 self.host(chat, task).await;
             }
             Err(error) => {
                 let _ = reply.send(Err(error));
             }
         }
-    }
-
-    /// The same for whoever holds the conversation: what is there is ended. A setting is stored
-    /// before this, so one that cannot be opened for now waits for the user like the daemon's own.
-    pub(super) async fn reopen_held(
-        &mut self,
-        why: ReopenFor,
-        stop_running: bool,
-        reply: oneshot::Sender<Result<()>>,
-    ) {
-        let raised = match self.may_reopen(None, why).await {
-            Ok(_) => self.reopen_as(why, stop_running).await,
-            Err(error) => Err(error),
-        };
-        match raised {
-            Ok((chat, task)) => {
-                let _ = reply.send(Ok(()));
-                self.svc.reached(Fault::ReopenStored);
-                self.host(chat, task).await;
-            }
-            Err(error) if why == ReopenFor::Setting => {
-                self.log_failure(&error);
-                self.put_off().await;
-                let _ = reply.send(Ok(()));
-            }
-            Err(error) => {
-                let _ = reply.send(Err(error));
-            }
-        }
-    }
-
-    /// `stop_running`: the user was shown what the task still runs and confirmed that it ends.
-    /// Nobody was asked otherwise, and what earlier generations left goes on.
-    pub(super) async fn reopen_as(
-        &mut self,
-        why: ReopenFor,
-        stop_running: bool,
-    ) -> Result<(ChatRow, AgentTask)> {
-        let cleared = self.clear_way(why).await;
-        let stays = matches!(cleared, Err(Fail::Domain(AgentsError::OldProcess {})));
-        if !(stays && stop_running) {
-            cleared?;
-        }
-        if stop_running {
-            self.svc.end_processes(&self.id).await?;
-        }
-        // A host that took neither the request nor the signal was among them.
-        if stays {
-            self.clear_way(why).await?;
-        }
-        self.raise(Some(why)).await
     }
 
     /// Every refusal but of what still runs, and whether a tool has to be ended first.
     /// `generation` is the one the user saw.
-    async fn may_reopen(&mut self, generation: Option<u32>, why: ReopenFor) -> Result<bool> {
+    pub(super) async fn may_reopen(
+        &mut self,
+        generation: Option<u32>,
+        why: ReopenFor,
+    ) -> Result<bool> {
         // The table reads what the tool told so far.
         if self.link.is_some() {
             self.commit(true).await;
@@ -269,25 +267,26 @@ impl Actor {
 
     async fn standing(&mut self, chat: &ChatRow, task: &AgentTask) -> Result<Standing> {
         let id = self.id.clone();
-        let awaiting = chat.record.awaiting_turn.clone();
-        let (rows, requests, awaited) = self
-            .svc
-            .db
+        let record = &chat.record;
+        let awaiting = record.awaiting_turn.clone();
+        let missing = record.delegate == DelegateLink::Missing
+            && record.direct.is_none()
+            && record.stopping.is_none();
+        let db = &self.svc.db;
+        let (rows, requests, awaited, missing_link) = db
             .read(move |tx| {
-                let awaited = match &awaiting {
-                    Some(instruction) => Some(chats::instruction(tx, instruction)?),
-                    None => None,
-                };
+                let awaited = awaiting.map(|id| chats::instruction(tx, &id)).transpose()?;
                 Ok((
                     chats::unfinished(tx, &id)?,
                     chats::open_requests(tx, &id)?,
                     awaited,
+                    missing && delegation(tx, &id)?.is_some_and(|row| row.enabled),
                 ))
             })
             .await
             .internal("read instructions")?;
-        let record = &chat.record;
         Ok(Standing {
+            missing_link,
             generation: chat.generation,
             process: record.process,
             failed: task.state == AgentState::Failed,
@@ -295,28 +294,29 @@ impl Actor {
             requests: !requests.is_empty(),
             // One whose time is not known has waited long.
             awaiting_since: awaited.map(|found| {
-                found.map_or(0, |(_, row)| {
-                    row.stored.map_or(0, |stored| stored.sent_at())
-                })
+                found
+                    .and_then(|(_, row)| row.stored)
+                    .map_or(0, |stored| stored.sent_at())
             }),
             sending_since: rows
                 .iter()
                 .filter(|row| row.state == InstructionState::Sending)
                 .map(|row| row.stored.as_ref().map_or(0, StoredInstruction::sent_at))
                 .min(),
-            unknown: rows
-                .iter()
-                .any(|row| row.state == InstructionState::Unknown),
+            unknown: rows.iter().any(|r| r.state == InstructionState::Unknown),
             stopping: record.stopping,
             asked_since: record.asked.as_ref().map(|asked| asked.at_ms),
             compacting_since: record.compacting,
         })
     }
 
-    /// The work folder is there, no other task has the conversation, and the tool and the host of
-    /// before are gone. What else an earlier generation left running is the user's and is not
-    /// looked at.
+    /// Check the folder and exclusive use of the conversation. Wait for the previous host
+    /// and tool to end, leaving any other processes the user started alone.
     pub(super) async fn clear_way(&mut self, why: ReopenFor) -> Result<()> {
+        self.clear_for(why, None).await
+    }
+
+    pub(super) async fn clear_for(&mut self, why: ReopenFor, retry: Option<&Resume>) -> Result<()> {
         let (chat, task) = self.row().await?;
         work_folder(&task).await?;
         self.nobody_else(&chat).await?;
@@ -328,10 +328,12 @@ impl Actor {
                 self.attach(&Scopes::NotAsked).await;
             }
         }
-        if let Err(error) = self.end_tool().await {
-            self.log_failure(&error);
-            return Err(AgentsError::OldProcess {}.into());
-        }
+        // A failed check is not evidence that a verified host resisted a stop.
+        let grant = match why {
+            ReopenFor::Delegation(version) => Some(version),
+            _ => None,
+        };
+        self.end_checked(retry, grant).await?;
         // The user looks at the conversation that is opened again: its notice says enough.
         let alert = !why.by_user();
         // The watch stays until what it waits for is settled.
@@ -425,14 +427,22 @@ impl Actor {
         let readable = rows.into_iter().filter(|row| row.stored.is_some());
         let mut queue: Vec<_> = readable.map(view).collect();
         let record = &chat.record;
+        if sends == Sends::Waiting && record.blocked_reopen.is_some() {
+            return true;
+        }
         let mut direct = record
             .direct
             .as_deref()
             .filter(|id| queue.iter().any(|row| row.id == *id))
             .map(str::to_owned);
         // A request that is let through answers the folder's question, so that stop is over.
-        let lifted = |why: &PauseReason| *why == PauseReason::Trust && sends != Sends::Settled;
-        let mut paused = record.paused.filter(|why| !lifted(why));
+        let lifted = |why: &PauseReason| {
+            *why == PauseReason::Trust && sends != Sends::Settled && !record.interrupted_under_trust
+        };
+        let mut paused = record
+            .paused
+            .filter(|why| !lifted(why))
+            .or(record.capacity_pause);
         match sends {
             Sends::Nothing => return false,
             Sends::Now => direct = Some(String::new()),
@@ -486,6 +496,10 @@ impl Actor {
         mut ask: Ask<T>,
         reply: oneshot::Sender<Result<T>>,
     ) {
+        let answers = (ask.sends == Sends::Waiting).then(|| Resume {
+            trust: ask.trust.clone(),
+            confirmed: ask.ends.clone(),
+        });
         if ask.sends != Sends::Nothing {
             ask = match self.way_for(ask).await {
                 Ok(ask) => ask,
@@ -497,20 +511,50 @@ impl Actor {
         }
         let read = ask.answer.clone();
         let answer = self.asked(ask).await;
-        if !std::mem::take(&mut self.open_wanted) {
+        let retry = if let Some(wake) = self.wake.as_mut().filter(|wake| wake.resume.is_some()) {
+            wake.resume = answers;
+            true
+        } else {
+            false
+        };
+        let opening = if std::mem::take(&mut self.open_wanted) {
+            self.reopen_as(ReopenFor::Instruction, false).await
+        } else if retry && let Some(ends) = self.reopen_wanted.take() {
+            self.reopen_as(ReopenFor::Setting, ends).await
+        } else {
             let _ = reply.send(answer);
             return;
-        }
-        match self.raise(Some(ReopenFor::Instruction)).await {
+        };
+        match opening {
             Ok((chat, task)) => {
+                let answer = if retry {
+                    self.svc
+                        .db
+                        .read({
+                            let chat = chat.clone();
+                            move |tx| read(tx, &chat)
+                        })
+                        .await
+                        .internal("read resumed queue")
+                } else {
+                    answer
+                };
                 let _ = reply.send(answer);
-                self.svc.reached(Fault::ReopenStored);
+                self.svc.at(Fault::ReopenStored).await;
                 self.host(chat, task).await;
+            }
+            Err(error) if retry => {
+                let _ = reply.send(Err(error));
             }
             // It is stored: refused, the window would forget its number and send it once more.
             Err(error) => {
                 self.log_failure(&error);
-                let held = self.hold_back(read).await;
+                let reason = match error {
+                    Fail::Domain(AgentsError::SeatsFull { .. }) => PauseReason::Seats,
+                    Fail::Domain(AgentsError::FolderShared { .. }) => PauseReason::Folder,
+                    _ => PauseReason::Ended,
+                };
+                let held = self.hold_back_for(read, reason).await;
                 let _ = reply.send(held.map_or(answer, Ok));
             }
         }
@@ -522,6 +566,14 @@ impl Actor {
         &mut self,
         read: Arc<Answered<T>>,
     ) -> Option<T> {
+        self.hold_back_for(read, PauseReason::Ended).await
+    }
+
+    async fn hold_back_for<T: Send + 'static>(
+        &mut self,
+        read: Arc<Answered<T>>,
+        reason: PauseReason,
+    ) -> Option<T> {
         let (chat, _) = match self.row().await {
             Ok(row) => row,
             Err(error) => {
@@ -532,7 +584,7 @@ impl Actor {
         let stored = self
             .svc
             .chat_write(&self.id, chat.generation, move |tx, chat, _| {
-                pause(tx, chat, PauseReason::Ended).internal("pause instructions")?;
+                pause(tx, chat, reason).internal("pause instructions")?;
                 read(tx, chat).internal("read the answer")
             })
             .await;

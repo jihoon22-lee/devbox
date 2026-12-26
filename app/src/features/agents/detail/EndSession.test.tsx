@@ -6,8 +6,9 @@ import { TooltipProvider, useToasts } from "../../../ui";
 import { FolderWire } from "../../folders/test-wire";
 import { projects } from "../../projects/test-wire";
 import { AgentDataProvider } from "../AgentData";
+import { child, group } from "../delegation/test-children";
 import type { AgentTask } from "../model";
-import { task } from "../test-fixtures";
+import { chatTask, conversation, task } from "../test-fixtures";
 import { AgentActions } from "./AgentActions";
 
 const LEFT =
@@ -145,6 +146,33 @@ test("a folder that is already a project's is not offered for registration", asy
 test("a task with a work folder is not offered for registration", async () => {
   await show({ ...task("a1", "idle"), workdir: "/home/u/notes" });
   expect(within(await menu()).queryByRole("menuitem", { name: "프로젝트로 등록" })).toBeNull();
+});
+
+test("closing_a_parent_says_that_children_go_on", async () => {
+  const wire = await show({
+    ...chatTask("a1"),
+    title: folderTask.title,
+    location: "managed",
+    projectId: null,
+    branch: null,
+    baseBranch: null,
+    worktreePath: null,
+  });
+  const dialog = await openEnd();
+  expect(dialog).not.toHaveTextContent("계속 실행됩니다");
+  expect(within(dialog).getByRole("button", { name: "세션 끝내기" })).toBeDisabled();
+  expect(within(dialog).getByRole("button", { name: "취소" })).toBeEnabled();
+  await confirm(dialog);
+  expect(sent(wire)).toHaveLength(0);
+  await wire.answer("agents.conversation", conversation("a1", { delegates: true }));
+  await confirm(dialog);
+  expect(sent(wire)).toHaveLength(0);
+  await wire.refuse("agents.children", "internal");
+  await userEvent.click(await within(dialog).findByRole("button", { name: "다시 확인" }));
+  await wire.answer("agents.children", group(child(), child("waiting", 2), child("inTerminal", 3)), 2);
+  await waitFor(() =>
+    expect(dialog).toHaveTextContent("맡긴 작업 2개는 계속 실행됩니다. 멈추려면 먼저 [모두 중단]을 누르세요."),
+  );
 });
 
 test("a missing worktree leaves the branch and record and offers only session end", async () => {

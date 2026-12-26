@@ -20,16 +20,33 @@ use tokio::{
 impl Actor {
     /// Ends the tool: a failed start, a reopening, an ending and one that nobody uses.
     pub(super) async fn end_tool(&mut self) -> Result<()> {
-        let Some(link) = &self.link else {
+        self.end_checked(None, None).await
+    }
+
+    pub(super) async fn end_checked(
+        &mut self,
+        retry: Option<&super::wake::Resume>,
+        grant: Option<u32>,
+    ) -> Result<()> {
+        if !self.inbox.held() && retry.is_none() && self.link.is_none() {
+            return Ok(());
+        }
+        let before = self.process().await;
+        self.svc.at(crate::chat::fault::Fault::EndCheck).await;
+        if self.inbox.held() {
+            self.check_held().await?;
+        } else if let Some(retry) = retry {
+            self.check_ending(retry.confirmed.as_deref()).await?;
+        }
+        if let Some(version) = grant {
+            self.svc.require_grant(&self.id, version).await?;
+        }
+        let Some(link) = &mut self.link else {
             return Ok(());
         };
         if link.ending || link.over {
             return Ok(());
         }
-        let before = self.process().await;
-        let Some(link) = &mut self.link else {
-            return Ok(());
-        };
         link.open_failed = false;
         link.open_until = None;
         link.ending = true;
@@ -75,7 +92,7 @@ impl Actor {
                         Some(at) => sleep_until(at).await,
                         None => std::future::pending().await,
                     }
-                } => self.due().await,
+                } => self.link_due().await,
                 entry = link.client.next() => match entry {
                     Some(entry) => self.records(Some(entry)).await,
                     None => break,
@@ -266,7 +283,7 @@ fn host_of(cmdline: &[u8], instance: &str, task: &str, generation: u32) -> bool 
 }
 
 /// Whether nobody listens on `socket`, at once or within `within`. Nothing is written to it.
-pub(super) async fn gone(socket: &Path, within: Duration) -> bool {
+pub(in crate::chat) async fn gone(socket: &Path, within: Duration) -> bool {
     let deadline = Instant::now() + within;
     loop {
         let found = UnixStream::connect(socket).await;

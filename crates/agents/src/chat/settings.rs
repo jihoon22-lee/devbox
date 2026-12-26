@@ -89,7 +89,7 @@ fn waits(record: &ChatRecord, row: &PendingRow, how: Applies) -> bool {
 
 /// What is chosen but not in use yet, for `next_step`. The files of the folder are opened with
 /// anew like a setting.
-pub(super) fn setting(record: &ChatRecord) -> Option<PendingSetting> {
+pub(crate) fn setting(record: &ChatRecord) -> Option<PendingSetting> {
     let rows = &record.pending;
     let any = |how| {
         rows.iter()
@@ -311,10 +311,13 @@ pub(super) fn opened(record: &mut ChatRecord, at_ms: i64) {
 /// folder has then.
 pub(super) fn over(record: &mut ChatRecord) {
     record.asked = None;
-    record.folder_changed = false;
     record.folder_held = false;
-    let refused = |row: &PendingRow| row.shown.state == PendingState::Refused;
-    record.pending.retain(refused);
+    if record.blocked_reopen.is_none() {
+        record.folder_changed = false;
+        record
+            .pending
+            .retain(|row| row.shown.state == PendingState::Refused);
+    }
 }
 
 fn each_reopening(record: &mut ChatRecord, wait: impl Fn(&mut PendingRow)) {
@@ -476,8 +479,23 @@ pub(super) fn configure(
     if back {
         unpick(&mut chat.record, key);
     }
-    if !held && reopens(tx, chat, key)? {
-        chat.record = before;
+    // Setting a key back to its original value also cancels the change.
+    if chat.record.blocked_reopen.is_some()
+        && !chat.record.folder_changed
+        && !chat
+            .record
+            .pending
+            .iter()
+            .any(|row| waits(&chat.record, row, Applies::Reopen))
+    {
+        chat.record.blocked_reopen = None;
+    }
+    if reopens(tx, chat, key)? {
+        let room = crate::delegation::again::room(tx, &chat.id)?;
+        if !held || room.is_err() {
+            chat.record = before;
+        }
+        room.map_err(AgentsError::from)?;
     }
     Ok(())
 }
@@ -489,6 +507,7 @@ impl Ask<bool> {
         let version = p.version;
         let (SettingChange::Set { key, .. } | SettingChange::Cancel { key }) = p.change;
         Ask {
+            delegated: None,
             sends: Sends::Nothing,
             generation: p.generation,
             trust: None,

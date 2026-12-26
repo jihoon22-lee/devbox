@@ -7,6 +7,8 @@ pub mod trust;
 mod turn;
 
 #[cfg(test)]
+mod delegate_tests;
+#[cfg(test)]
 mod item_tests;
 #[cfg(test)]
 mod left_tests;
@@ -48,6 +50,7 @@ use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 
+const DELEGATION_VERIFIED: bool = true;
 const VERSION: u32 = 1;
 pub const PI_MIN_VERSION: &str = "1.10.0";
 /// The only value of the permission: Pi asks before nothing.
@@ -67,7 +70,7 @@ const SUPPORT: [(SupportItem, Support); 11] = {
         (Context, Yes),
         (Compact, Yes),
         (Work, No),
-        (Delegation, Unknown),
+        (Delegation, if DELEGATION_VERIFIED { Yes } else { Unknown }),
     ]
 };
 
@@ -100,6 +103,28 @@ pub fn refused_resume(open: &Open) -> Option<&'static str> {
 }
 
 impl Tool for Pi {
+    fn delegates(&self) -> crate::delegate::DelegateWay {
+        use crate::delegate::{DelegateWay, ServerParent};
+        if DELEGATION_VERIFIED {
+            DelegateWay::Server {
+                parent: ServerParent::Tool,
+                again: true,
+            }
+        } else {
+            DelegateWay::No
+        }
+    }
+
+    fn delegate_file(&self, delegate: &crate::delegate::Delegate) -> Option<String> {
+        use serde_json::json;
+        Some(format!(
+            "export default function (pi) {{ pi.registerMcpServer({}, {{command: {}, args: {}, exposure: \"direct\", timeout: 120}}); }}",
+            json!(delegate.server),
+            json!(delegate.program),
+            json!(delegate.arguments),
+        ))
+    }
+
     fn support(&self) -> &'static [(SupportItem, Support)] {
         &SUPPORT
     }
@@ -377,7 +402,7 @@ impl Adapter for Session {
                 }
             }
             // Pi tells of no background work.
-            Input::Do(Command::EndWork { .. }) => {}
+            Input::Do(Command::EndWork { .. } | Command::Tell { .. }) => {}
             Input::Close => {
                 self.0.closed = true;
                 step.process = Some(ProcessStep::CloseInput);
@@ -399,6 +424,9 @@ impl Adapter for Session {
         }
         if turns != self.0.talk.turns {
             self.0.pipe.checks.follow(&mut step);
+        }
+        if self.0.open.delegate.is_some() {
+            items::delegation(&mut step, &self.0.open);
         }
         step
     }

@@ -36,6 +36,7 @@ import time
 # Nothing is to appear beside the fixtures.
 sys.dont_write_bytecode = True
 from words import Words, now_ms  # noqa: E402
+import asker  # noqa: E402  (`words` has put its folder on the path)
 
 FLOOD_CHUNK = 16 * 1024
 # The items an `append` can add to.
@@ -92,6 +93,7 @@ class Tool(Words):
         self.stream = None  # the answer that a steer adds to
         self.stays = {}  # commands that outlive their turn, by process
         self.held = {}  # the lock of each conversation it has open
+        self.asker = asker.Injected("socket")
         self.typed = None  # whether a user types to it, once a line has come
 
     def load(self, path, conversation=None):
@@ -274,6 +276,7 @@ class Tool(Words):
             self.folder = asked.get("folder") or self.folder
             wanted = conversation["id"] if conversation else asked["fresh"]
             self.load(self.state_of(wanted), wanted)
+        self.take_delegate(asked.get("delegate"))
         reported = asked.get("reported", {}).get("model")
         known = conversation is None or conversation["id"] == self.state["conversation"]
         replaced = conversation is not None and not known
@@ -298,7 +301,12 @@ class Tool(Words):
         if not replaced and conversation and not chosen.get("model") and reported and reported != kept:
             self.emit("openFailed", {"type": "otherSettings"})
             return
-        self.emit("opened", {"conversation": identifier, "version": "1.0.0", "replaced": replaced})
+        opened = {"conversation": identifier, "version": "1.0.0", "replaced": replaced}
+        # A child can receive its first instruction as soon as Opened is committed.
+        # Unlike an adapter step, two lines may be committed separately.
+        child = self.words is not None and self.words.get("child")
+        if not child:
+            self.emit("opened", opened)
         usual = "synthetic" if self.words is None else self.usual_model()
         settings = {"model": chosen.get("model") or kept or usual}
         if chosen.get("effort"):
@@ -307,6 +315,8 @@ class Tool(Words):
         if permission:
             settings["permission"] = {"value": permission, "detail": permission}
         self.emit("reported", settings)
+        if child:
+            self.emit("opened", opened)
         if self.words is not None:
             self.now = {"model": settings["model"], "effort": settings.get("effort"), "permission": permission}
             if "commands" in self.words:

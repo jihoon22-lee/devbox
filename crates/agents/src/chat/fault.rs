@@ -16,6 +16,26 @@ const ALONE: Duration = Duration::from_secs(100);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
+    EndCheck,
+    WorkScanned,
+    DelegationRead,
+    DelegationHeld,
+    DelegationSaved,
+    #[cfg(test)]
+    CallWaiting,
+    CallRetry,
+    DeferRetry,
+    StatusHolding,
+    ChildChecked,
+    CallsStored,
+    TellReady,
+    TellSent,
+    SeatHeld,
+    SeatBound,
+    HostReattach,
+    ChildWrite,
+    ChildPrepare,
+    StopStored,
     BeforeLaunch,
     StartStored,
     HostStarted,
@@ -25,6 +45,7 @@ pub enum Fault {
     AnswerStored,
     SetStored,
     CompactStored,
+    ReopenCleared,
     ReopenStored,
     CloseStopped,
     IdleStopping,
@@ -37,8 +58,28 @@ pub enum Fault {
 }
 
 impl Fault {
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
+            Self::EndCheck => "end.check",
+            Self::WorkScanned => "work.scanned",
+            Self::DelegationRead => "delegation.read",
+            Self::DelegationHeld => "delegation.held",
+            Self::DelegationSaved => "delegation.saved",
+            #[cfg(test)]
+            Self::CallWaiting => "call.waiting",
+            Self::CallRetry => "call.retry",
+            Self::DeferRetry => "defer.retry",
+            Self::StatusHolding => "status.holding",
+            Self::ChildChecked => "child.checked",
+            Self::TellReady => "tell.ready",
+            Self::TellSent => "tell.sent",
+            Self::CallsStored => "calls.stored",
+            Self::SeatHeld => "seat.held",
+            Self::SeatBound => "seat.bound",
+            Self::HostReattach => "host.reattach",
+            Self::ChildWrite => "child.write",
+            Self::ChildPrepare => "child.prepare",
+            Self::StopStored => "stop.stored",
             Self::BeforeLaunch => "before.launch",
             Self::StartStored => "start.stored",
             Self::HostStarted => "host.started",
@@ -48,6 +89,7 @@ impl Fault {
             Self::AnswerStored => "answer.stored",
             Self::SetStored => "set.stored",
             Self::CompactStored => "compact.stored",
+            Self::ReopenCleared => "reopen.cleared",
             Self::ReopenStored => "reopen.stored",
             Self::CloseStopped => "close.stopped",
             Self::IdleStopping => "idle.stopping",
@@ -98,9 +140,22 @@ impl AgentsService {
     }
 
     /// The milliseconds a test has set as `name`.
-    fn test_limit(&self, name: &str) -> Option<Duration> {
+    pub(super) fn test_limit(&self, name: &str) -> Option<Duration> {
         let set = self.test_only().then(|| std::env::var(name).ok());
         set.flatten()?.parse().ok().map(Duration::from_millis)
+    }
+
+    pub(super) fn delegate_way(
+        &self,
+        mut way: devbox_harness::delegate::DelegateWay,
+    ) -> devbox_harness::delegate::DelegateWay {
+        if self.test_only()
+            && std::env::var_os("DEVBOX_TEST_NO_AGAIN").is_some()
+            && let devbox_harness::delegate::DelegateWay::Server { again, .. } = &mut way
+        {
+            *again = false;
+        }
+        way
     }
 
     /// Whether the daemon ends right after the commit of the deletion that is about to be written.
@@ -127,7 +182,7 @@ impl AgentsService {
     }
 
     /// The limit on the opening values; a test may shorten it.
-    pub(super) fn opening_limit(&self) -> Duration {
+    pub(crate) fn opening_limit(&self) -> Duration {
         self.test_limit("DEVBOX_TEST_OPENING_MS").unwrap_or(OPENING)
     }
 

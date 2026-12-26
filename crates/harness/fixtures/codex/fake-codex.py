@@ -31,11 +31,13 @@ import signal
 import sys
 import threading
 import time
+from subprocess import TimeoutExpired
 
 # Also under `-I`, and nothing is to appear beside the fixtures.
 sys.dont_write_bytecode = True
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from codex_words import Threads, Words  # noqa: E402
+import asker  # noqa: E402  (its folder is on the path by now)
 
 VERSION = "0.180.0"
 MODELS = [{
@@ -79,6 +81,24 @@ def settings():
         return {}
 
 
+class Mcp(asker.Injected):
+    """A restricted thread with approval 'never' still lists the server's tools."""
+
+    def open_thread(self, params, servers):
+        self.take(servers, base=asker.CODEX_ENV)
+        offered = next((s for name, s in servers.items() if name.startswith(asker.OURS)), {})
+        self.denied = (params.get("approvalPolicy") == "never"
+                       and params.get("sandbox") != "danger-full-access"
+                       and offered.get("default_tools_approval_mode") != "approve")
+
+    def begin(self, name, arguments, into):
+        if self.denied:
+            # The refusal happens before the server gets a request number.
+            into.put((None, {"error": {"message": "MCP tool call requires approval, but approval policy is never"}}))
+            return None
+        return super().begin(name, arguments, into)
+
+
 class Server(Words, Threads):
     def __init__(self):
         self.home = os.environ["CODEX_HOME"]
@@ -92,6 +112,8 @@ class Server(Words, Threads):
         self.asked = 0
         self.commands = {}
         self.queued_compaction = False
+        # What it says to a server on a stop is not recorded.
+        self.asker = Mcp("pipe", codex=True)
 
     # Lines out.
     def send(self, message):
@@ -111,6 +133,7 @@ class Server(Words, Threads):
             file.write(json.dumps(entry) + "\n")
 
     def leave(self, *_):
+        asker.stop_shells()
         for command in list(self.commands.values()):
             command.kill()
         os._exit(0)
@@ -174,6 +197,7 @@ class Server(Words, Threads):
     def open_thread(self, params, thread):
         config = params.get("config", {})
         profile = params.get("permissions")
+        self.asker.open_thread(params, config.get("mcp_servers", {}))
         thread.update({
             "approvalPolicy": params.get("approvalPolicy", "on-request"),
             "approvalsReviewer": params.get("approvalsReviewer", "user"),
@@ -481,6 +505,14 @@ class Server(Words, Threads):
             self.send({"id": message["id"], "result": result})
             if then:
                 then()
+        if self.asker.server:
+            process = self.asker.server.process
+            self.asker.close()
+            try:
+                process.wait(timeout=2)
+            except TimeoutExpired:
+                process.kill()
+                process.wait()
         self.leave()
 
 

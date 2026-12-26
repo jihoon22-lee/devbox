@@ -2,12 +2,16 @@
 //! so pressing start again after a lost answer, a reload or a daemon restart answers the task the
 //! request already made.
 use crate::{
-    chat::{trust::ToOpen, wire::TrustAnswer},
+    chat::{
+        trust::{Answers, ToOpen},
+        wire::TrustAnswer,
+    },
     create::{base_branch, new_id},
+    delegation::{seats::Seat, store::Seen},
     model::*,
     past::Carried,
     profile::ToolProfile,
-    reserve::{NewBranch, NewTask},
+    reserve::{NewBranch, NewTask, Reservation, ordinary},
     service::{AgentsService, Result},
     store::{self, Requested},
 };
@@ -78,6 +82,9 @@ pub struct StartAgentTask {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub settings: Option<ChosenSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub delegation: Option<Vec<crate::delegation::PairChoice>>,
     /// The answer to `agents.folder_trust`, when this request may open the tool.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -100,7 +107,13 @@ pub(crate) fn content_hash(p: &StartAgentTask) -> Result<String> {
     }
     let before = (&target, &p.title, &p.profile, &p.prompt);
     // A request without a mode and settings hashes as it did before they existed.
-    let content = if p.handover {
+    let content = if let Some(pairs) = &p.delegation {
+        if p.handover {
+            serde_json::to_vec(&(before, p.mode, &p.settings, pairs, "handover"))
+        } else {
+            serde_json::to_vec(&(before, p.mode, &p.settings, pairs))
+        }
+    } else if p.handover {
         serde_json::to_vec(&(before, p.mode, &p.settings, "handover"))
     } else if p.mode == AgentMode::Cli && p.settings.is_none() {
         serde_json::to_vec(&before)
@@ -164,6 +177,8 @@ impl AgentsService {
             Some(title) => Some(crate::plan::checked_title(title)?.to_owned()),
             None => None,
         };
+        let mut trust = p.trust.clone().map(Answers::new);
+        let delegation = self.initial_delegation(&p, trust.as_mut()).await?;
         let chat = match p.mode {
             AgentMode::Chat => Some(p.settings.unwrap_or_default()),
             AgentMode::Cli if p.settings.is_some() => return Err(AgentsError::InvalidInput.into()),
@@ -171,8 +186,9 @@ impl AgentsService {
         };
         let start = Start {
             handover: p.handover,
+            delegation,
             chat,
-            trust: p.trust,
+            trust,
             title: given_title,
             prompt: p.prompt,
             profile_id: p.profile,
@@ -219,6 +235,19 @@ impl AgentsService {
         project_id: String,
         worktree: Option<(Option<String>, Option<String>)>,
     ) -> Result<AgentTask> {
+        ordinary(
+            self.project_start(start, project_id, worktree, None)
+                .await?,
+        )
+    }
+
+    pub(crate) async fn project_start(
+        self: &Arc<Self>,
+        start: Start,
+        project_id: String,
+        worktree: Option<(Option<String>, Option<String>)>,
+        seat: Option<(Seat, Seen)>,
+    ) -> Result<Reservation> {
         let is_worktree = worktree.is_some();
         let (base, branch) = worktree.unwrap_or_default();
         let given = match branch.as_deref() {
@@ -240,7 +269,7 @@ impl AgentsService {
         // Again: the same request may have made its task while this one was on its way here.
         let (request_id, hash) = &start.request;
         if let Some(task) = self.requested(request_id, hash).await? {
-            return Ok(task);
+            return Ok(Ok(task));
         }
         let (project, profile, tool) = self
             .admit(
@@ -272,16 +301,20 @@ impl AgentsService {
         } else {
             (checked_out(repo).await?, None)
         };
-        let once = self.start_trust(&start, &profile, repo, repo).await?;
+        let location = if is_worktree {
+            TaskLocation::Worktree
+        } else {
+            TaskLocation::Project
+        };
+        let once = self
+            .start_trust(&start, &profile, repo, repo, location)
+            .await?;
         let title = start.title(&profile);
-        self.reserve(NewTask {
+        self.reserve_task(NewTask {
             handover: start.handover,
+            seat,
             id: new_id(),
-            location: if is_worktree {
-                TaskLocation::Worktree
-            } else {
-                TaskLocation::Project
-            },
+            location,
             link: Some(project_id),
             project: Some((project, snapshot)),
             folder: None,
@@ -295,6 +328,7 @@ impl AgentsService {
             chat: start.chat,
             once,
             carried: start.carried,
+            delegation: start.delegation,
         })
         .await
     }
@@ -307,6 +341,16 @@ impl AgentsService {
         path: Option<String>,
         link: Option<String>,
     ) -> Result<AgentTask> {
+        ordinary(self.folder_start(start, path, link, None).await?)
+    }
+
+    pub(crate) async fn folder_start(
+        self: &Arc<Self>,
+        start: Start,
+        path: Option<String>,
+        link: Option<String>,
+        seat: Option<(Seat, Seen)>,
+    ) -> Result<Reservation> {
         let profile = crate::profile::resolve(&self.profiles, &start.profile_id);
         let tool = match &profile {
             Some(profile) if start.chat.is_some() => self.resolve_chat_tool(profile).await,
@@ -316,7 +360,7 @@ impl AgentsService {
         let _reservation = self.reservations.lock().await;
         let (request_id, hash) = &start.request;
         if let Some(task) = self.requested(request_id, hash).await? {
-            return Ok(task);
+            return Ok(Ok(task));
         }
         if let Some(id) = &link {
             self.linked_project(id).await?;
@@ -347,13 +391,22 @@ impl AgentsService {
         let once = match &chosen {
             Some(folder) if managed => {
                 let root = self.work_root().await?;
-                self.start_trust(&start, &profile, folder, &root).await?
+                self.start_trust(&start, &profile, folder, &root, TaskLocation::Managed)
+                    .await?
             }
-            Some(folder) => self.start_trust(&start, &profile, folder, folder).await?,
+            Some(folder) => {
+                let owner = match &start.carried {
+                    Some(from) => self.return_owner(from, folder).await?,
+                    None => folder.clone(),
+                };
+                self.start_trust(&start, &profile, folder, &owner, TaskLocation::Directory)
+                    .await?
+            }
             // The one folder that may exist before a refusal, empty: its answer is stored for it.
             None if start.chat.is_some() => {
                 let root = self.work_root().await?;
-                self.start_trust(&start, &profile, &root, &root).await?
+                self.start_trust(&start, &profile, &root, &root, TaskLocation::Managed)
+                    .await?
             }
             None => None,
         };
@@ -368,13 +421,16 @@ impl AgentsService {
         let (folder, made) = match chosen {
             Some(folder) => (folder, None),
             None => {
-                let folder = self.task_folder(&title, &id).await?;
+                let folder = self
+                    .task_folder(&title, &id, start.delegation.as_ref())
+                    .await?;
                 (folder.clone(), Some(folder))
             }
         };
         let stored = self
-            .reserve(NewTask {
+            .reserve_task(NewTask {
                 handover: start.handover,
+                seat,
                 id: id.clone(),
                 location,
                 link,
@@ -390,12 +446,13 @@ impl AgentsService {
                 chat: start.chat,
                 once,
                 carried: start.carried,
+                delegation: start.delegation,
             })
             .await;
         // Not stored, or the request had a task already: nothing uses the folder. `remove_dir`
         // leaves one that is not empty.
         if let Some(made) = made
-            && !stored.as_ref().is_ok_and(|task| task.id == id)
+            && !matches!(&stored, Ok(Ok(task)) if task.id == id)
             && tokio::fs::remove_dir(&made).await.is_err()
         {
             tracing::warn!(agent = %id, "unused task folder was not removed");
@@ -412,12 +469,14 @@ impl AgentsService {
         profile: &ToolProfile,
         folder: &Path,
         owner: &Path,
+        location: TaskLocation,
     ) -> Result<Option<TrustAnswer>> {
         let (Some(chosen), Some(family)) = (&start.chat, crate::profile::chat_family(profile))
         else {
             return Ok(None);
         };
         let open = ToOpen {
+            location,
             family,
             profile: &profile.id,
             acp: profile.acp.as_deref(),
@@ -426,8 +485,21 @@ impl AgentsService {
             command: &profile.command,
             permission: chosen.permission.as_deref(),
         };
-        let trust = self.folder_trust(open, start.trust.clone(), false).await?;
-        Ok(trust.used()?.1)
+        // A second window may already have answered the same question.
+        // An explicit choice still has to match the digest and take effect.
+        let mut answers = start.trust.clone();
+        if start.delegation.is_some() {
+            let (_, once) = self.trust_or_ask(open, answers.as_mut()).await?.used()?;
+            if let Some(answers) = answers {
+                answers.finish()?;
+            }
+            Ok(once)
+        } else {
+            let trust = self
+                .folder_trust(open, answers.and_then(|a| a.pending), false)
+                .await?;
+            Ok(trust.used()?.1)
+        }
     }
 
     /// The task `request_id` already made, as it is now.
@@ -449,13 +521,14 @@ impl AgentsService {
 /// What every target starts with.
 pub(crate) struct Start {
     pub handover: bool,
+    pub delegation: Option<crate::delegation::store::Stored>,
     /// The title the request gave.
     pub title: Option<String>,
     pub prompt: String,
     pub profile_id: String,
     /// The chosen values of a conversation. `None` for a command-line task.
     pub chat: Option<ChosenSettings>,
-    pub trust: Option<TrustAnswer>,
+    pub trust: Option<Answers>,
     /// The request ID and the hash of what it asked for.
     pub request: (String, String),
     /// The conversation of an earlier task, to go on with.

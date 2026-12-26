@@ -1,6 +1,7 @@
 //! What the daemon tells a host to run. It goes through a file because it can hold secrets, and
 //! the host removes that file as soon as it has read it.
 
+use crate::delegate::ServerParent;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -20,6 +21,29 @@ pub struct StartFile {
     pub path: Option<String>,
     /// Variables for the tool only.
     pub environment: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<crate::settings_hash::FolderCheck>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<AskStart>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AskStart {
+    pub socket: PathBuf,
+    pub program: PathBuf,
+    pub parent: ServerParent,
+    /// Whether another server may take the place of one that left this generation.
+    #[serde(default)]
+    pub again: bool,
+    pub file: Option<AskFile>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AskFile {
+    pub path: PathBuf,
+    pub text: String,
 }
 
 /// How the tool is started.
@@ -76,6 +100,8 @@ mod tests {
             (program, r#"["/bin/goose",["$HOME"]]"#),
         ] {
             let start = StartFile {
+                ask: None,
+                check: None,
                 protocol: 1,
                 socket: "/s".into(),
                 folder: "/w".into(),
@@ -86,6 +112,7 @@ mod tests {
             };
             write(&path, &start).expect("write");
             let text = fs::read_to_string(&path).expect("read");
+            assert!(!text.contains("\"check\""));
             assert!(text.contains(&format!(r#""tool":{written},"#)), "{text}");
             assert_eq!(take(&path).expect("take"), start);
         }

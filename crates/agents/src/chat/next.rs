@@ -47,6 +47,9 @@ pub(crate) fn next_step<'a>(s: &Snapshot<'a>) -> Next<'a> {
     if starting || s.held || s.turn || s.requests > 0 || s.sending {
         return Next::Wait;
     }
+    if s.process == ChatProcess::Off && s.setting == Some(PendingSetting::Reopen) {
+        return Next::Open;
+    }
     if s.process == ChatProcess::On {
         match s.setting {
             Some(PendingSetting::Held | PendingSetting::Asked) => return Next::Wait,

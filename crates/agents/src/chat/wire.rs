@@ -33,6 +33,8 @@ pub enum TrustChoice {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatConversation {
+    pub delegated_by: Option<crate::TaskRef>,
+    pub delegates: bool,
     pub id: String,
     pub generation: u32,
     pub head: u64,
@@ -238,6 +240,7 @@ pub enum ChatSupport {
         /// `None` when the tool did not answer.
         models: Option<Vec<ChatModel>>,
         permissions: Vec<PermissionChoice>,
+        steps: Vec<crate::PermissionSteps>,
         features: ChatFeatures,
         support: Vec<(SupportItem, Support)>,
         /// The options of the profile's command that a conversation drops. `None` when the

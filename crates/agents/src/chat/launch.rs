@@ -1,5 +1,4 @@
-//! Opening a generation: the stored values, the values the tool is opened with, the start file
-//! and the host.
+//! Open a generation with its stored settings, launch file and host.
 
 mod guard;
 
@@ -20,7 +19,7 @@ use crate::{
 };
 use devbox_core::{agent_scope::AgentScope, log::place_only};
 use devbox_harness::{
-    adapter::{self, Family, Open, OpenFailure, Place, Tool},
+    adapter::{self, Family, Open, Place, Tool},
     client::HostTarget,
     host::start::{self, StartFile, ToolCommand},
     model::text::clean,
@@ -49,14 +48,6 @@ const SOCKET_PATH: usize = 107;
 /// How much of what a host that did not start said is kept.
 const SAID: usize = 4 * 1024;
 
-/// The options the start window says a conversation drops. Not an instruction in the command:
-/// these are stored.
-fn ignored(family: Family, command: &str) -> Vec<String> {
-    let ignored = capabilities::ignored(family, command).unwrap_or_default();
-    let names = ignored.into_iter().map(|option| option.name);
-    names.filter(|name| name.starts_with('-')).collect()
-}
-
 /// The values the tool is opened with, from the stored ones and the command alone. The chosen
 /// settings are those this generation opened with.
 pub(super) fn open_of(chat: &ChatRow, unsettled: Vec<String>, ignored: Vec<String>) -> Open {
@@ -81,6 +72,7 @@ pub(super) fn open_of(chat: &ChatRow, unsettled: Vec<String>, ignored: Vec<Strin
         unsure: false,
         pi_home: None,
         from_terminal: record.from_terminal,
+        delegate: None,
     }
 }
 
@@ -180,54 +172,10 @@ pub(super) async fn recalled(
     }
 }
 
-#[derive(Debug)]
-pub(super) enum LaunchError {
-    SocketTooLong,
-    /// Nothing was started. `text` is the sentence for the screen.
-    Refused {
-        text: String,
-    },
-    Failed {
-        output: String,
-    },
-    NoAnswer,
-    /// The tool was not started: opened, it would not do what the user agreed to.
-    Open {
-        why: OpenFailure,
-    },
-}
+mod error;
+pub(super) use error::LaunchError;
 
-impl LaunchError {
-    pub(super) fn refused() -> Self {
-        Self::Refused {
-            text: String::new(),
-        }
-    }
-
-    /// Without a variable that narrows its rights the tool would run unlike chosen.
-    pub(super) fn no_variables(kind: io::ErrorKind) -> Self {
-        let text = match kind {
-            io::ErrorKind::InvalidData => {
-                "도구의 설정 파일을 읽지 못해 시작하지 않았습니다. 설정 파일의 형식과 읽기 권한을 확인해 보세요."
-            }
-            _ => "도구에 줄 환경 변수를 만들지 못했습니다.",
-        };
-        Self::Refused { text: text.into() }
-    }
-
-    pub(super) fn failure(self) -> ChatFailure {
-        let text = match self {
-            Self::Refused { text } => text,
-            Self::Failed { output } => output,
-            Self::SocketTooLong | Self::NoAnswer => String::new(),
-            Self::Open { why } => return ChatFailure::Open { why },
-        };
-        ChatFailure::Start { text }
-    }
-}
-
-/// Raises the generation. Every value that means something for one generation only is emptied
-/// here: left over, a permission the new tool never said would be shown as its own.
+/// Clear everything specific to the last generation, including reported permissions.
 pub(super) fn raise_generation(chat: &mut ChatRow, folder: String, fresh: String) {
     chat.generation += 1;
     chat.applied_seq = 0;
@@ -244,11 +192,14 @@ pub(super) fn raise_generation(chat: &mut ChatRow, folder: String, fresh: String
     record.generation_trust = None;
     let trust = record.trust.take();
     let failure = record.failure.take();
+    record.child_loss_generation = None;
     let unshown = failure.is_some_and(|why| why.unshown());
     record.unfound = trust.filter(|_| unshown || record.not_found);
     record.not_found = false;
     record.open = None;
+    super::asker::reset(record);
     record.awaiting_turn = None;
+    record.setup_host = None;
     record.tool_process = None;
     record.started = false;
     record.reported.permission = None;
@@ -261,8 +212,7 @@ pub(super) fn raise_generation(chat: &mut ChatRow, folder: String, fresh: String
     record.clear_stop();
 }
 
-/// What the tool is started with counts from here on. That its record may hold an instruction
-/// stays known after the user has decided about that one: it is never replaced by a new one.
+/// Keep whether a recalled conversation may already hold an instruction.
 pub(super) fn opened_with(record: &mut ChatRecord, open: Open) {
     if let (Some(stored), Some(recalled)) = (&mut record.conversation, &open.conversation)
         && stored.id == recalled.id
@@ -274,11 +224,18 @@ pub(super) fn opened_with(record: &mut ChatRecord, open: Open) {
 
 /// Generation 0 ended before a tool was started: nothing can be opened again, so what was to be
 /// sent is taken back. The text stays in the task's prompt.
-pub(crate) fn never_started(tx: &Transaction<'_>, task: &mut AgentTask) -> rusqlite::Result<()> {
+pub(crate) fn never_started(
+    tx: &Transaction<'_>,
+    task: &mut AgentTask,
+    failure: Option<ChatFailure>,
+) -> rusqlite::Result<()> {
     let ReadChat::Found(mut chat) = chats::read(tx, &task.id)? else {
         return Ok(());
     };
     take_back(tx, &mut chat)?;
+    if failure.is_some() {
+        chat.record.failure = failure;
+    }
     chats::update(tx, &chat)?;
     let (waiting, unknown) = chats::waiting(tx, &task.id)?;
     task.chat = Some(ChatSummary {
@@ -335,7 +292,7 @@ impl AgentsService {
             let _ = std::fs::remove_file(&path);
             return Err(LaunchError::refused());
         }
-        match self.start_host(task, chat.generation).await {
+        match self.start_host(task, chat).await {
             Ok(()) => Ok(target),
             Err(error) => {
                 // The profile's command in it can hold a token.
@@ -380,9 +337,10 @@ impl AgentsService {
             return Err(LaunchError::Refused { text });
         }
         let tool = adapter::tool(family);
-        // Nothing looks again after the preparation commands of a new work folder: they run with
-        // all the rights of the user, so a settings file they write can do nothing more.
-        let chat = &self.last_look(chat, task, once).await?;
+        let mut check = self
+            .child_check(chat, task, family, &profile.command)
+            .await?;
+        let chat = &self.last_look(chat, task, once, check.as_mut()).await?;
         let folder = PathBuf::from(&chat.record.folder);
         let home = self.paths.home.clone();
         let command = profile.command.clone();
@@ -394,10 +352,14 @@ impl AgentsService {
             .unconfirmed(id)
             .await
             .map_err(|_| LaunchError::refused())?;
-        let (open, problem) = recalled(
+        let (mut open, problem) = recalled(
             until,
             tool,
-            open_of(chat, unsettled, ignored(family, &command)),
+            open_of(
+                chat,
+                unsettled,
+                capabilities::ignored_names(family, &command),
+            ),
             folder.clone(),
             home.clone(),
             command.clone(),
@@ -414,7 +376,8 @@ impl AgentsService {
                 text: reason.into(),
             });
         }
-        let kept = open.clone();
+        let mut kept = open.clone();
+        let delegate = self.for_opening(family, id, generation, &profile);
         // Looked up once: a login shell that gives no answer is not asked twice.
         let found = match admitted {
             Some(tool) => Ok(Some(tool)),
@@ -427,18 +390,22 @@ impl AgentsService {
                 .await?;
             self.chats.probes.guarded(id, &version);
         }
+        let way = self.delegate_way(tool.delegates());
         let stored = self
-            .chat_write(id, generation, move |_, chat, _| {
+            .chat_write(id, generation, move |tx, chat, task| {
+                let attached = delegate(tx, task).internal("read delegation for opening")?;
+                super::asker::opening(&mut chat.record, attached.is_some(), way);
+                kept.delegate = attached.clone();
                 opened_with(&mut chat.record, kept);
                 chat.record.features = features;
-                // Until the tool says its own.
                 chat.record.version = version;
-                Ok(())
+                Ok(attached)
             })
             .await;
-        if !matches!(stored, Ok(ChatWrite::Done(()))) {
+        let Ok(ChatWrite::Done(attached)) = stored else {
             return Err(LaunchError::refused());
-        }
+        };
+        open.delegate = attached;
         let asked = {
             let (open, folder, command) = (open.clone(), folder.clone(), command.clone());
             call_tool(until, move || {
@@ -456,7 +423,10 @@ impl AgentsService {
             tracing::warn!(agent = %id, generation, kind = ?error.kind(), "no variables for the tool");
             LaunchError::no_variables(error.kind())
         })?;
-        let found = found.map_err(|_| LaunchError::refused())?;
+        let found = found.map_err(|_| super::trust::missing_tool(check.is_some()))?;
+        let direct = check
+            .as_ref()
+            .and_then(|_| found.as_ref().map(|f| f.program.clone()));
         let mut line = tool_line(&profile, found, &arguments);
         // Right before the start file is written.
         if let (true, ToolCommand::Line(tool)) = (apart, &line.tool) {
@@ -464,7 +434,13 @@ impl AgentsService {
                 apart::ready(&self.paths.data_dir).map_err(|text| LaunchError::Refused { text })?;
             line.tool = apart::line(&empty, tool).into();
         }
+        let check = match check {
+            Some(guard) => guard.finish(until, profile, direct, chat).await?,
+            None => None,
+        };
         Ok(StartFile {
+            ask: self.ask_start(id, &open, way, tool),
+            check,
             protocol: PROTOCOL,
             socket: target.socket.clone(),
             folder,
@@ -482,9 +458,9 @@ impl AgentsService {
     async fn start_host(
         &self,
         task: &AgentTask,
-        generation: u32,
+        chat: &ChatRow,
     ) -> std::result::Result<(), LaunchError> {
-        let instance = self.paths.instance.as_str();
+        let (generation, instance) = (chat.generation, self.paths.instance.as_str());
         let mut command = if self.use_scope {
             let mut command = Command::new("systemd-run");
             command
@@ -502,6 +478,7 @@ impl AgentsService {
             Command::new(&self.devbox_bin)
         };
         command
+            .current_dir(&chat.record.folder)
             .args(["--instance", instance, "agent-host", "--task", &task.id])
             .args(["--generation", &generation.to_string()])
             .env("DEVBOX_BIN", &self.devbox_bin)

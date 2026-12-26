@@ -17,6 +17,7 @@ use crate::adapter::{
     Importing, Open, PastAsk, PastReader, Place, Probe, Saved, Support, SupportItem, Tool,
     TrustFiles, same_id, same_talk,
 };
+use crate::delegate::{DelegateWay, ServerParent};
 use crate::model::{Applies, ChatModel, PermissionChoice, ReportedPermission, SettingKey};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
@@ -117,7 +118,7 @@ const SUPPORT: [(SupportItem, Support); 11] = {
         (Context, Yes),
         (Compact, Yes),
         (Work, Yes),
-        (Delegation, Unknown),
+        (Delegation, if DELEGATION_VERIFIED { Yes } else { Unknown }),
     ]
 };
 
@@ -166,7 +167,22 @@ fn weakest_first(efforts: &mut [String]) {
 
 pub struct Antigravity;
 
+const DELEGATION_VERIFIED: bool = true;
+// With --process-per-session the front holds our pipe and its worker starts the server.
+pub(crate) const DELEGATION: DelegateWay = DelegateWay::Server {
+    parent: ServerParent::ToolsChild,
+    again: true,
+};
+
 impl Tool for Antigravity {
+    fn delegates(&self) -> DelegateWay {
+        if DELEGATION_VERIFIED {
+            DELEGATION
+        } else {
+            DelegateWay::No
+        }
+    }
+
     fn features(&self) -> ChatFeatures {
         ChatFeatures {
             steer: true,
@@ -289,6 +305,10 @@ impl Tool for Antigravity {
 }
 
 impl Part for Antigravity {
+    fn delegation_option(&self) -> Option<&'static str> {
+        Some("allow")
+    }
+
     fn needs(&self) -> Option<&'static str> {
         Some(ANTIGRAVITY_MIN_VERSION)
     }

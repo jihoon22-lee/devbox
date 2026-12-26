@@ -512,7 +512,7 @@ fn a_dialog_with_a_time_does_not_stop_the_opening() {
 
 #[test]
 fn pi_tells_what_it_can_do() {
-    use Support::{No, Unknown, Yes};
+    use Support::{No, Yes};
     use SupportItem::*;
     assert_eq!(
         Pi.support(),
@@ -527,7 +527,7 @@ fn pi_tells_what_it_can_do() {
             (Context, Yes),
             (Compact, Yes),
             (Work, No),
-            (Delegation, Unknown),
+            (Delegation, Yes),
         ]
     );
     let features = Pi.features();

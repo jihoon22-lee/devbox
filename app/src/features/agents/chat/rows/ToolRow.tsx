@@ -1,11 +1,16 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useContext } from "react";
 import type { ChatItemBody, TimelineItem } from "../../../../rpc/gen/rpc";
 import { mainWindow } from "../../../../shell/mainWindow";
 import { Button } from "../../../../ui";
 import { openTarget } from "../../../../workbench/open";
+import { ownCall } from "../../delegation/childText";
+import { useChildTitle } from "../../delegation/useChildren";
 import s from "../Chat.module.css";
+import type { Feed } from "../feed";
 import { Markdown } from "../markdown/Markdown";
+import { AnsweringContext } from "../RequestCard";
 import { usePressPath } from "../taskFiles";
+import { useConversation } from "../useFeed";
 import { Fold, ShortPath, Status } from "./Fold";
 import { LeftOut, Output, TextHead } from "./Output";
 import { firstLine, indented, runOf, startsOpen, subjectOf, toolName } from "./summary";
@@ -32,16 +37,30 @@ function Said({ item: { position, open }, output }: { item: TimelineItem; output
   );
 }
 
+function OwnTitle({ feed, item }: { feed: Feed; item: TimelineItem }) {
+  const delegates = !!useConversation(feed, (chat) => chat.delegates);
+  const title = useChildTitle(item, feed.id, delegates);
+  return <span className={s.main}>{title ?? (item.body.kind === "tool" && toolName(item.body))}</span>;
+}
 export function ToolRow({ item, body }: { item: TimelineItem; body: Tool }): ReactNode {
   const { name, input, output, status } = body;
   const run = runOf(body);
+  const chat = useContext(AnsweringContext);
+  const own = chat ? undefined : ownCall(item);
   return (
     <Fold
       keep={`${item.position}:tool`}
       first={startsOpen(body)}
       head={
         <>
-          <span className={s.main}>{toolName(body)}</span> <Subject input={input} /> <Status status={status} />
+          {item.own && chat ? (
+            <OwnTitle item={item} feed={chat.feed} />
+          ) : (
+            <>
+              <span className={s.main}>{own ?? toolName(body)}</span> {!own && <Subject input={input} />}
+            </>
+          )}{" "}
+          <Status status={status} />
         </>
       }
       beside={

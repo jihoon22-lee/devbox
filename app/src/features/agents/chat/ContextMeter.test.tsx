@@ -258,3 +258,21 @@ test("text that arrives, and another part of the conversation, draw the meter ag
   expect(chat.feed.conversation()?.chosen).toEqual({ model: "m" });
   expect(drawn).not.toHaveBeenCalled();
 });
+
+test("a full seat during compaction never repeats the request", async () => {
+  const { wire } = await mount({ features });
+  await press("문맥 압축");
+  await later();
+  await confirm();
+  await waitFor(() => expect(wire.requests("agents.compact")).toHaveLength(1));
+  await act(async () =>
+    wire.deliver({
+      type: "response",
+      id: wire.request("agents.compact").id,
+      error: { code: "agents.seats_full", detail: { limit: 1, running: [{ id: "t1", title: "검토", closed: false }] } },
+    }),
+  );
+  expect(await screen.findByRole("dialog")).toHaveTextContent("지금 실행 중: 검토");
+  await press("취소");
+  expect(wire.requests("agents.compact")).toHaveLength(1);
+});

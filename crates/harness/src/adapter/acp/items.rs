@@ -295,6 +295,16 @@ impl Session {
         }
         let empty = Map::new();
         let input = call.input.as_ref().unwrap_or(&empty);
+        let open = &self.state.open;
+        if let (Some(delegate), Some(name)) = (&open.delegate, name)
+            && let Some(tool) = self.part.split_delegate(open, name, title)
+        {
+            return Call::Tool {
+                server: Some(delegate.server.clone()),
+                name: tool.into(),
+                input: Value::Object(input.clone()),
+            };
+        }
         if name.is_none()
             && let Some(line) = input.get("command").and_then(Value::as_str)
         {

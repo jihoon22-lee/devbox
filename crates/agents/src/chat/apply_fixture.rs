@@ -153,6 +153,7 @@ impl Fixture {
             version: 1,
             hash: "hash".into(),
             stored: Some(StoredInstruction {
+                by_parent: false,
                 content: ChatContent::Text {
                     text: "go on".into(),
                     images: vec![],

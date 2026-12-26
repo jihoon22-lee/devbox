@@ -28,6 +28,7 @@ pub(super) fn open(folder: &Path) -> Open {
         unsure: false,
         pi_home: None,
         from_terminal: false,
+        delegate: None,
     }
 }
 

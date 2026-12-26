@@ -62,8 +62,27 @@ fn every_tool_tells_each_item_once() {
         other.copied().collect::<Vec<_>>()
     };
     let delegation = [(SupportItem::Delegation, Support::Unknown)];
-    assert_eq!(unknown(Family::Codex), delegation);
-    assert_eq!(unknown(Family::Claude), delegation);
+    assert!(unknown(Family::Codex).is_empty());
+    assert!(unknown(Family::Claude).is_empty());
+    assert!(
+        tool(Family::OpenCode)
+            .support()
+            .contains(&(SupportItem::Delegation, Support::Yes))
+    );
+    assert!(
+        tool(Family::Antigravity)
+            .support()
+            .contains(&(SupportItem::Delegation, Support::Yes))
+    );
+    assert_eq!(
+        unknown(Family::Pi),
+        [
+            (SupportItem::Approval, Support::No),
+            (SupportItem::History, Support::No),
+            (SupportItem::Work, Support::No)
+        ]
+    );
+    assert_eq!(unknown(Family::Omp), [(SupportItem::History, Support::No)]);
     assert_eq!(unknown(Family::Synthetic), delegation);
     assert_eq!(tool(Family::Codex).resume_proven(), None);
     assert_eq!(tool(Family::Claude).resume_proven(), None);

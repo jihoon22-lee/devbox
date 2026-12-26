@@ -59,13 +59,21 @@ impl AgentsService {
     }
 
     /// Makes the folder of the `managed` task `id` under `work_dir`.
-    pub(crate) async fn task_folder(&self, title: &str, id: &str) -> Result<PathBuf> {
+    pub(crate) async fn task_folder(
+        &self,
+        title: &str,
+        id: &str,
+        delegation: Option<&crate::delegation::store::Stored>,
+    ) -> Result<PathBuf> {
         let root = self.work_root().await?;
         let slug = crate::plan::ascii_slug(title);
         let slug = if slug.is_empty() { "task" } else { &slug };
         // `new_id` puts one `a` before the hex digits, which may start with `a` too.
         let short: String = id.chars().skip(1).take(8).collect();
         let folder = root.join(format!("{slug}-{short}"));
+        if let Some(stored) = delegation {
+            stored.check_shared(&folder)?;
+        }
         // Exclusive: a folder that is there is someone's, never taken over.
         create_private(&folder).map_err(|error| not_made(&folder.to_string_lossy(), &error))?;
         Ok(folder)

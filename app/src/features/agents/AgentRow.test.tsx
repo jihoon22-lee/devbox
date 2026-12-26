@@ -372,3 +372,11 @@ test("the header of a failed conversation says why once", async () => {
   expect(screen.getByRole("alert")).toHaveTextContent("대화를 시작하지 못했습니다");
   expect(screen.queryByText("대화를 열지 못함")).not.toBeInTheDocument();
 });
+
+test("the_list_marks_a_delegated_task", async () => {
+  const row = await rows(chatTask("a"), { ...chatTask("b"), delegatedBy: "a" }, chatTask("c"));
+  expect(row("b")).toHaveTextContent("맡긴 작업");
+  expect(row("a")).not.toHaveTextContent("맡긴 작업");
+  expect(row("a").nextElementSibling).toBe(row("b"));
+  expect(row("b").nextElementSibling).toBe(row("c"));
+});

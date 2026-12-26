@@ -1,4 +1,5 @@
 pub mod agent_event;
+pub mod agent_tools;
 pub mod bridge;
 pub mod client;
 pub use devbox_daemon as daemon;

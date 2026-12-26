@@ -7,18 +7,18 @@ use crate::{
         conversation::permissions,
         fault::Fault,
         model::{ChatProcess, PauseReason},
-        queue::{pause, stop},
+        queue::{block_reopening, pause, stop},
         reopen::ReopenFor,
         settings,
         store::ChatRow,
         trust::{hold_for_trust, tell_question},
         wire::{ConfigureChat, SettingChange},
     },
-    model::AgentTask,
+    model::{AgentTask, AgentsError},
     service::{Result, now_ms},
 };
 use devbox_harness::model::SettingKey;
-use devbox_protocol::Internal;
+use devbox_protocol::{Fail, Internal};
 use rusqlite::Transaction;
 
 impl Actor {
@@ -43,6 +43,15 @@ impl Actor {
             // Taking the permission back opens nothing.
             _ => chat.record.chosen.permission,
         };
+        // The user may lose the seat while the old host is ending. Validate as
+        // usual, but keep the change with the holder until raise can commit it.
+        if held && task.delegated_by.is_some() {
+            let reopens = self
+                .asked(Ask::configure(request.clone(), offered, false))
+                .await?;
+            self.staged = reopens.then_some(request);
+            return Ok(reopens);
+        }
         let reopens = self.asked(Ask::configure(request, offered, held)).await?;
         if reopens && !held {
             // The question about the folder comes first, as in every other request that opens.
@@ -75,8 +84,22 @@ impl Actor {
         };
         match raised {
             Ok((chat, task)) => {
-                self.svc.reached(Fault::ReopenStored);
+                self.svc.at(Fault::ReopenStored).await;
                 self.host(chat, task).await;
+            }
+            Err(Fail::Domain(
+                error @ (AgentsError::SeatsFull { .. } | AgentsError::FolderShared { .. }),
+            )) => {
+                self.wait_for_the_user(move |tx, chat, task| {
+                    let reason = if matches!(error, AgentsError::SeatsFull { .. }) {
+                        PauseReason::Seats
+                    } else {
+                        PauseReason::Folder
+                    };
+                    block_reopening(tx, chat, reason).internal("pause reservations")?;
+                    apply(tx, chat, task, Vec::new())
+                })
+                .await;
             }
             Err(error) => {
                 self.log_failure(&error);
@@ -89,6 +112,9 @@ impl Actor {
     /// gone meanwhile the reservations stop as after any end of it.
     pub(super) async fn put_off(&mut self) {
         self.wait_for_the_user(|tx, chat, task| {
+            if chat.record.blocked_reopen.is_some() {
+                return Ok(());
+            }
             let at_ms = now_ms();
             settings::put_off(&mut chat.record, at_ms);
             if chat.record.process == ChatProcess::Off {
@@ -118,6 +144,11 @@ impl Actor {
         + Send
         + 'static,
     ) {
+        if let Some(wake) = self.wake.take()
+            && let Err(error) = wake.cancel().await
+        {
+            self.log_failure(&error);
+        }
         // The next daemon goes on with it.
         if self.svc.stop.is_cancelled() {
             return;

@@ -2,38 +2,50 @@
 //! connection to the host. Each step that sends something is stored with its number first, so that
 //! after a crash the numbers tell what happened.
 
+mod asker;
 mod attach;
+mod backstop;
+#[cfg(test)]
+mod delegated_tests;
 mod end_host;
 mod folder;
 mod hold;
 mod idle;
 #[cfg(test)]
-mod idle_tests;
+pub(crate) mod idle_tests;
 mod instruct;
 mod link;
 mod records;
 mod reopen;
 #[cfg(test)]
+mod retry_open_tests;
+#[cfg(test)]
 mod retry_tests;
 mod setting;
+#[cfg(test)]
+mod stop_tests;
 mod trust;
 #[cfg(test)]
 mod waits_tests;
+mod wake;
+#[cfg(test)]
+mod wake_tests;
 mod watch;
 
 pub(super) use attach::runs;
+pub(super) use end_host::gone;
 pub(super) use hold::Inbox;
 pub(super) use records::{Ask, Sends};
 
 use super::{
     alone::Turn,
     apply::{Change, apply},
+    conversation::features_of,
     launch::{LaunchError, TAKE_OVER},
     model::*,
     reopen::ReopenFor,
     restore::Found,
     store::{self as chats, ChatRow, ReadChat},
-    takes_input,
     wire::{CompactChat, ConfigureChat},
 };
 use crate::{
@@ -41,10 +53,11 @@ use crate::{
     service::{AgentsService, Result, now_ms},
 };
 use devbox_harness::{
-    adapter::{self, Input},
+    adapter::{self, ChatFeatures, Input},
     client::{HostClient, HostTarget},
 };
 use devbox_protocol::{Fail, Internal};
+use hold::refuse;
 use idle::Rest;
 use link::{Link, process_of};
 use std::{convert::Infallible, path::PathBuf, sync::Arc};
@@ -70,6 +83,14 @@ const OPEN_WAITING: Duration = Duration::from_secs(180);
 const END: Duration = Duration::from_secs(10);
 
 pub(crate) enum ActorMessage {
+    Grant(u32),
+    Tell {
+        call: String,
+    },
+    Delegate {
+        ask: Box<Ask<QueuedInstruction>>,
+        reply: oneshot::Sender<Result<QueuedInstruction>>,
+    },
     Launch {
         tool: Option<crate::command_path::ResolvedCommand>,
         once: Option<super::wire::TrustAnswer>,
@@ -80,9 +101,18 @@ pub(crate) enum ActorMessage {
         request: ReopenChat,
         reply: oneshot::Sender<Result<Option<AgentTask>>>,
     },
-    /// Everything but the next two waits from now on, until the sender of `until` is gone.
+    /// Only messages of the holder go through until the sender is gone.
     Hold {
         until: oneshot::Receiver<Infallible>,
+        confirmed: Option<String>,
+        reply: oneshot::Sender<Result<()>>,
+    },
+    SaveDelegation {
+        save: Box<crate::delegation::settings::Save>,
+        stop_running: bool,
+        reply: oneshot::Sender<Result<()>>,
+    },
+    Halt {
         reply: oneshot::Sender<Result<()>>,
     },
     Stop {
@@ -122,35 +152,6 @@ pub(crate) enum ActorMessage {
         request: CompactChat,
         reply: oneshot::Sender<Result<()>>,
     },
-}
-
-/// Answers a message that nothing is done for.
-fn refuse(message: ActorMessage, error: Fail<AgentsError>) {
-    match message {
-        ActorMessage::Launch { reply, .. }
-        | ActorMessage::Hold { reply, .. }
-        | ActorMessage::Stop { reply }
-        | ActorMessage::ReopenHeld { reply, .. }
-        | ActorMessage::Respond { reply, .. }
-        | ActorMessage::Interrupt { reply, .. } => {
-            let _ = reply.send(Err(error));
-        }
-        ActorMessage::Reopen { reply, .. } => {
-            let _ = reply.send(Err(error));
-        }
-        ActorMessage::Submit { reply, .. } => {
-            let _ = reply.send(Err(error));
-        }
-        ActorMessage::Queue { reply, .. } => {
-            let _ = reply.send(Err(error));
-        }
-        ActorMessage::Configure { reply, .. } => {
-            let _ = reply.send(Err(error));
-        }
-        ActorMessage::Compact { reply, .. } => {
-            let _ = reply.send(Err(error));
-        }
-    }
 }
 
 async fn until(at: Option<Instant>) {
@@ -212,9 +213,12 @@ pub(super) struct Actor {
     admitted: Option<crate::command_path::ResolvedCommand>,
     /// An answer for the last look of this opening only. Never read back from storage.
     once: Option<super::wire::TrustAnswer>,
+    wake: Option<wake::Wake>,
     /// The last write found a setting that needs the tool opened again, and whether that write
     /// came with a yes to the end of what runs.
     reopen_wanted: Option<bool>,
+    /// A held child's choice is committed with its generation, once there is room.
+    staged: Option<ConfigureChat>,
     /// What waits is not stopped yet after a restart: nothing is done before it is.
     unstopped: bool,
     rest: Rest,
@@ -236,7 +240,9 @@ impl Actor {
             open_wanted: false,
             admitted: None,
             once: None,
+            wake: None,
             reopen_wanted: None,
+            staged: None,
             unstopped: false,
             rest: Rest::new(),
         }
@@ -305,42 +311,10 @@ impl Actor {
         }
     }
 
-    /// A task that closed or moved to a terminal while its conversation was held takes nothing any
-    /// more. While a process of before is out of reach nothing is opened, sent or set.
-    async fn refuse_old(&mut self, message: ActorMessage) -> Option<ActorMessage> {
-        let task = self.svc.get(&self.id).await;
-        if let Ok(Err(over)) = task.as_ref().map(takes_input) {
-            refuse(message, over.into());
-            return None;
-        }
-        let unknown = task.is_ok_and(|task| {
-            task.chat
-                .is_some_and(|chat| chat.process == ChatProcess::Unknown)
-        });
-        // A conversation that cannot be read says so itself; its summary says unknown too.
-        let unreadable = |error| matches!(error, Fail::Domain(AgentsError::ChatUnreadable {}));
-        if !unknown || self.row().await.is_err_and(unreadable) {
-            return Some(message);
-        }
-        match message {
-            // They are what ends a process of before.
-            message @ (ActorMessage::Reopen { .. }
-            | ActorMessage::Hold { .. }
-            | ActorMessage::Stop { .. }
-            | ActorMessage::ReopenHeld { .. }
-            // It looks at the generation first.
-            | ActorMessage::Configure { .. }) => Some(message),
-            // What only changes the store.
-            ActorMessage::Queue { ref request, .. }
-                if !matches!(request.change, QueueChange::Resume) =>
-            {
-                Some(message)
-            }
-            message => {
-                refuse(message, AgentsError::OldProcess {}.into());
-                None
-            }
-        }
+    async fn features(&mut self) -> Result<ChatFeatures> {
+        let (chat, task) = self.row().await?;
+        self.svc.chat_profile(&task, &chat.record.tool)?;
+        Ok(features_of(&chat.record))
     }
 
     async fn handle(&mut self, message: ActorMessage) {
@@ -358,64 +332,101 @@ impl Actor {
         let Some(message) = self.refuse_old(message).await else {
             return;
         };
+        self.for_message(message).await;
+    }
+
+    // A reopen may run a complete host shutdown and startup. Only construct the selected
+    // operation, and keep its future out of the actor loop's stack frame.
+    fn for_message(&mut self, message: ActorMessage) -> futures::future::BoxFuture<'_, ()> {
         match message {
-            ActorMessage::Launch { reply, once, tool } => {
+            ActorMessage::Grant(version) => Box::pin(self.refresh_grant(version)),
+            ActorMessage::Tell { call } => Box::pin(self.tell_calls(Some(call))),
+            ActorMessage::Delegate { ask, reply } => Box::pin(self.ask_to_send(*ask, reply)),
+            ActorMessage::Launch { reply, once, tool } => Box::pin(async move {
                 self.admitted = tool;
                 self.once = once;
                 self.start(reply).await;
-            }
-            ActorMessage::Reopen { request, reply } => self.reopen(request, reply).await,
-            ActorMessage::Hold { until, reply } => self.hold(until, reply).await,
-            ActorMessage::Stop { reply } => {
+            }),
+            ActorMessage::Reopen { request, reply } => Box::pin(self.reopen(request, reply)),
+            ActorMessage::Halt { reply } => Box::pin(async move {
+                let _ = reply.send(self.asked(Ask::halt()).await);
+            }),
+            ActorMessage::Hold {
+                until,
+                confirmed,
+                reply,
+            } => Box::pin(self.hold(until, confirmed, reply)),
+            ActorMessage::SaveDelegation {
+                save,
+                stop_running,
+                reply,
+            } => Box::pin(self.save_delegation(*save, stop_running, reply)),
+            ActorMessage::Stop { reply } => Box::pin(async move {
                 let _ = reply.send(self.stop().await);
-            }
+            }),
             ActorMessage::ReopenHeld {
                 trust,
                 why,
                 stop_running,
                 reply,
-            } => {
+            } => Box::pin(async move {
                 self.once = trust;
                 self.reopen_held(why, stop_running, reply).await;
-            }
-            ActorMessage::Submit { request, reply } => match self.features().await {
-                Ok(features) => {
-                    let adapter = self.link.as_ref().and_then(|link| link.adapter.as_deref());
-                    let ask = Ask::submit_to(request, features, self.svc.paths.clone(), adapter);
-                    self.ask_to_send(ask, reply).await
+            }),
+            ActorMessage::Submit { request, reply } => Box::pin(async move {
+                match self.features().await {
+                    Ok(features) => {
+                        let adapter = self.link.as_ref().and_then(|link| link.adapter.as_deref());
+                        let ask =
+                            Ask::submit_to(request, features, self.svc.paths.clone(), adapter);
+                        self.ask_to_send(ask, reply).await
+                    }
+                    Err(error) => {
+                        let _ = reply.send(Err(error));
+                    }
                 }
-                Err(error) => {
-                    let _ = reply.send(Err(error));
+            }),
+            ActorMessage::Queue { request, reply } => Box::pin(async move {
+                match self.features().await {
+                    Ok(features) => {
+                        self.ask_to_send(
+                            Ask::change(request, features, self.svc.paths.clone()),
+                            reply,
+                        )
+                        .await
+                    }
+                    Err(error) => {
+                        let _ = reply.send(Err(error));
+                    }
                 }
-            },
-            ActorMessage::Queue { request, reply } => match self.features().await {
-                Ok(features) => {
-                    self.ask_to_send(
-                        Ask::change(request, features, self.svc.paths.clone()),
-                        reply,
-                    )
-                    .await
-                }
-                Err(error) => {
-                    let _ = reply.send(Err(error));
-                }
-            },
-            ActorMessage::Respond { request, reply } => {
+            }),
+            ActorMessage::Respond { request, reply } => Box::pin(async move {
                 let _ = reply.send(self.asked(Ask::respond(request)).await);
-            }
-            ActorMessage::Interrupt { request, reply } => {
-                let _ = reply.send(self.asked(Ask::interrupt(request)).await);
-            }
+            }),
+            ActorMessage::Interrupt { request, reply } => Box::pin(async move {
+                // Do not send a waiting instruction in a preliminary commit.
+                let result = if matches!(
+                    request.what,
+                    InterruptWhat::Everything {} | InterruptWhat::Instruction { .. }
+                ) {
+                    self.transact(true, Some(Ask::interrupt(request)))
+                        .await
+                        .map(|_| ())
+                } else {
+                    self.asked(Ask::interrupt(request)).await
+                };
+                let _ = reply.send(result);
+            }),
             ActorMessage::Configure {
                 request,
                 held,
                 reply,
-            } => {
+            } => Box::pin(async move {
                 let _ = reply.send(self.configure(request, held).await);
-            }
-            ActorMessage::Compact { request, reply } => {
+            }),
+            ActorMessage::Compact { request, reply } => Box::pin(async move {
                 let _ = reply.send(self.compact(request).await);
-            }
+            }),
         }
     }
 
@@ -444,31 +455,6 @@ impl Actor {
             ReadChat::Found(chat) => Ok((*chat, task)),
             ReadChat::Unreadable { .. } => Err(AgentsError::ChatUnreadable {}.into()),
             ReadChat::Absent => Err(AgentsError::NotChat {}.into()),
-        }
-    }
-
-    async fn start_failed(&mut self, generation: u32, error: LaunchError) {
-        if matches!(error, LaunchError::NoAnswer)
-            && let Err(stuck) = self.svc.withdraw_start(&self.id, generation).await
-        {
-            self.log_failure(&stuck);
-            return self.not_taken_back(generation, error.failure()).await;
-        }
-        let failure = error.failure();
-        let at_ms = now_ms();
-        let changes = vec![
-            Change::Failed { at_ms, failure },
-            Change::Over { at_ms, asked: true },
-        ];
-        let stored = self
-            .svc
-            .chat_write(&self.id, generation, move |tx, chat, task| {
-                apply(tx, chat, task, changes)
-            })
-            .await;
-        if let Err(error) = stored {
-            self.log_failure(&error);
-            self.again();
         }
     }
 
@@ -531,7 +517,7 @@ impl Actor {
     }
 
     /// What a timer is due for.
-    async fn due(&mut self) {
+    async fn link_due(&mut self) {
         let Some(link) = &mut self.link else {
             return;
         };
@@ -548,6 +534,11 @@ impl Actor {
             {
                 return self.panicked().await;
             }
+        }
+        if link.replay.is_none() && link.delegate_until.is_some_and(|at| now >= at) {
+            link.delegate_until = None;
+            link.changes.push(Change::ConnectExpired);
+            link.urgent = true;
         }
         if link.open_until.is_some_and(|at| now >= at) {
             link.open_until = None;

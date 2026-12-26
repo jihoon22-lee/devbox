@@ -174,8 +174,7 @@ test("a text that may have arrived in place of the answer is on the list, not in
   const wire = await mount({ turn });
   act(() => typeText("대신 할 일"));
   fireEvent.click(screen.getByRole("button", { name: "중단하고 보내기" }));
-  const dialog = screen.getByRole("dialog", { name: "중단하고 보낼까요?" });
-  await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "중단하고 보내기" })));
+  expect(screen.queryByRole("dialog")).toBeNull();
   act(() => useDrafts.getState().set("c", "그 다음 일"));
   await act(async () => wire.reply("agents.interrupt", {}));
   await wire.become({});

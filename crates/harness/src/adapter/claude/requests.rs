@@ -188,15 +188,28 @@ impl Session {
         }
     }
 
-    /// Opens the card.
+    /// Only an exact delegation call can skip the card.
     fn asked(&mut self, step: &mut Step, request: &wire::ToolRequest<'_>) {
         let ask = request.request;
         let input: Option<Value> =
             (ask.input.as_deref()).and_then(|raw| serde_json::from_str(raw.get()).ok());
-        let call = ask.tool_use_id.as_deref().and_then(|id| {
+        let at = ask
+            .tool_use_id
+            .as_deref()
+            .and_then(|id| self.call_of(&short_id(id), ask.agent_id.as_deref()));
+        if self.delegation_call(step, ask, at) {
+            let reply = match input {
+                Some(input) if input.is_object() && !self.stopping() && !self.0.closing => {
+                    json!({"behavior": "allow", "updatedInput": input})
+                }
+                _ => deny(),
+            };
+            self.write_protocol(step, response(request.request_id, reply));
+            return;
+        }
+        let call = at.and_then(|at| {
             let tool = ask.tool_name.as_deref().unwrap_or_default();
             let ran = input.as_ref().filter(|input| input.is_object());
-            let at = self.call_of(&short_id(id), ask.agent_id.as_deref())?;
             self.asked_about(step, at, tool, ran)
         });
         let shown = input.as_ref().is_some_and(Value::is_object);

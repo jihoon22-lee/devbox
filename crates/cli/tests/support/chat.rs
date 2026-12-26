@@ -103,9 +103,30 @@ impl Chat {
         }
         log
     }
-}
 
-impl Chat {
+    /// Bind ordinary agents.start conversations while their hosts wait for the next daemon.
+    pub async fn delegated(&mut self, parent: &str, children: &[&str]) -> Client {
+        self.terminate(PATIENCE).await;
+        let parent = parent.to_owned();
+        let children: Vec<_> = children.iter().map(|id| id.to_string()).collect();
+        self.database().write(move |tx| {
+            tx.execute("INSERT INTO agents_lines VALUES ('line',?1)", [children.len()])?;
+            tx.execute(
+                r#"INSERT INTO agents_delegation VALUES (?1,'line',1,1,'{"next":1,"pairs":[],"refused":null}')"#,
+                [&parent],
+            )?;
+            for (i, id) in children.iter().enumerate() {
+                tx.execute("INSERT INTO agents_children(parent,number,line,state,task,request,body)
+                    VALUES (?1,?2,'line','bound',?3,?3,'{}')", (&parent, i+1, id))?;
+                tx.execute("UPDATE agents_tasks SET body=json_set(body,'$.delegatedBy',?1)
+                    WHERE id=?2", (&parent, id))?;
+            }
+            Ok(())
+        }).await.expect("bind conversations");
+        self.relaunch();
+        self.daemon.client().await
+    }
+
     /// Changes this daemon's database.
     pub async fn execute(&self, sql: &str) {
         let sql = sql.to_owned();
@@ -191,8 +212,7 @@ impl Chat {
 
     /// The scripted tools of `synth`, without the shells around them.
     pub fn tools(&self) -> Vec<i32> {
-        let script = self.script.to_str().expect("path").to_owned();
-        self.processes(&script)
+        self.processes(self.script.to_str().expect("path"))
     }
 
     /// Ends the daemon as systemd would and waits for it.

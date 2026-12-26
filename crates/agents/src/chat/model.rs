@@ -81,6 +81,12 @@ pub struct TimelineItem {
     pub part: u32,
     /// Of an open request only: names what is shown here. An answer gives it back as it is.
     pub shown: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional = nullable, type = "true")]
+    pub own: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub by_parent: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -124,11 +130,16 @@ pub struct InterruptChat {
     pub id: String,
     pub generation: u32,
     pub what: InterruptWhat,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub children: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum InterruptWhat {
+    Everything {},
+    Instruction { instruction: String },
     Turn { turn: String },
     Work { work: String },
 }
@@ -249,6 +260,10 @@ pub enum QueueChange {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatQueue {
+    /// Continue retries a blocked opening even when no instruction waits.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub reopening: bool,
     pub paused: Option<PauseReason>,
     /// The instruction that goes out before the reservations, also while they are stopped.
     pub direct: Option<String>,
@@ -271,12 +286,53 @@ pub enum PauseReason {
     Unknown,
     Trust,
     Setting,
+    Seats,
+    Folder,
+}
+
+/// The exceptional outcomes of this turn's interrupt. An ordinary write waits for the end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum InterruptDelivery {
+    Retried,
+    Failed,
 }
 
 /// The stored body of a conversation.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ChatRecord {
+    #[serde(skip)]
+    pub announce: bool,
+    /// Child actors to notify after this write commits, before telling this host.
+    #[serde(skip)]
+    pub(crate) halts: Option<Vec<String>>,
+    #[serde(skip)]
+    pub(crate) tells: Vec<String>,
+    #[serde(skip)]
+    pub(crate) dispatch: Vec<super::asker::Action>,
+    pub delegate: crate::delegation::settings::DelegateLink,
+    pub opened_ms: Option<i64>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) delegate_again: bool,
+    #[serde(skip)]
+    pub(crate) new_child_news: bool,
+    /// The last answer item of the open delegated turn. Kept across process loss.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) child_answer: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) child_not_sent: Option<crate::delegation::send::NotSent>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) child_instruction: Option<String>,
+    /// A delegation content check can invalidate consent even during a user pause.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) child_trust: bool,
+    /// Only this turn's final answer can be given to the parent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) last_child_turn: Option<(u32, String)>,
+    /// A newer host can advance the generation while recording an earlier loss.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) child_loss_generation: Option<u32>,
     pub tool: String,
     pub process: ChatProcess,
     pub conversation: Option<Conversation>,
@@ -301,8 +357,7 @@ pub struct ChatRecord {
     /// Identity of the directory at the last trust check for this generation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folder_identity: Option<String>,
-    /// How this generation was opened with the settings files of its folder. `None` before the
-    /// last look at them.
+    /// How this generation was opened. `None` before the last look at its settings.
     pub trust: Option<UsedTrust>,
     /// An answer for uncertain settings, scoped to this generation only.
     pub generation_trust: Option<TrustAnswer>,
@@ -318,6 +373,9 @@ pub struct ChatRecord {
     pub not_found: bool,
     /// This generation's new UUID (`Open.fresh`).
     pub fresh: String,
+    /// The host's pid and start time during setup, before the tool exists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub setup_host: Option<(i32, u64)>,
     /// The tool's pid and the start time of `/proc/<pid>/stat`.
     pub tool_process: Option<(i32, u64)>,
     /// The host has said this generation's tool is running. Kept apart from `tool_process`,
@@ -325,10 +383,22 @@ pub struct ChatRecord {
     pub started: bool,
     /// An accepted instruction whose turn is not open yet. It counts as being sent.
     pub awaiting_turn: Option<String>,
+    pub(crate) lost_turn: bool,
+    pub(crate) grant: Option<crate::delegation::calls::Grant>,
     /// What this generation is opened with, corrected by `Tool::recall`. The tool's arguments,
     /// variables and `Tool::open` all use this one.
     pub open: Option<Open>,
+    /// A setting cannot reopen yet. The user's reservation pause is independent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked_reopen: Option<PauseReason>,
+    /// Reservations that lost capacity wait for Continue, even after a
+    /// separate folder question or pending setting has been resolved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capacity_pause: Option<PauseReason>,
     pub paused: Option<PauseReason>,
+    /// The user stopped the reservations while the folder question was already showing.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) interrupted_under_trust: bool,
     /// An instruction that goes out ahead of the reservations.
     pub direct: Option<String>,
     /// The commands the tool told of.
@@ -345,6 +415,9 @@ pub struct ChatRecord {
     pub stopped: u64,
     /// An interrupt for that turn went to the tool and has not failed.
     pub interrupting: bool,
+    /// Scoped to the stored generation and open turn, like `interrupting`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) interrupt_delivery: Option<InterruptDelivery>,
     /// The requests whose answer asked for that stop too and has not failed.
     pub stop_answers: Vec<String>,
     /// What ran in this generation, `(pid, start time)`, right before its first instruction went
@@ -373,8 +446,7 @@ pub struct ChatRecord {
     pub idle_stopped: bool,
     /// The user was told that it could not be opened again after that. Cleared with it.
     pub idle_stop_told: bool,
-    /// The tool's own terminal program had this conversation before the task did, and the tool has
-    /// not opened it here yet ([`Open::from_terminal`]).
+    /// The tool has yet to open this terminal conversation here ([`Open::from_terminal`]).
     pub from_terminal: bool,
     /// The tool that is opening waits until another program lets go of the conversation.
     pub waits_tool: bool,
@@ -385,6 +457,7 @@ impl ChatRecord {
     pub(crate) fn clear_stop(&mut self) {
         self.stopping = None;
         self.interrupting = false;
+        self.interrupt_delivery = None;
         self.stop_answers.clear();
     }
 
@@ -412,9 +485,7 @@ pub struct UsedTrust {
 }
 
 impl UsedTrust {
-    /// Whether the tool that was opened with `open` finds nothing else. Where the files are left
-    /// out, so is what came since: with one that cannot be, `Without` is no answer. Nor does it
-    /// matter there that they are gone.
+    /// Without ignores later files only if the tool can still omit folder settings.
     pub(super) fn is_of(&self, open: &Open) -> bool {
         if open.trust == FolderSettings::Without {
             return self.settings != FolderSettings::Use;
@@ -484,6 +555,10 @@ fn by_user() -> TurnBy {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredItem {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_parent: bool,
     #[serde(default)]
     pub at_ms: i64,
     #[serde(default)]
@@ -499,6 +574,8 @@ pub struct StoredItem {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredInstruction {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_parent: bool,
     pub content: ChatContent,
     #[serde(default)]
     pub reason: Option<String>,

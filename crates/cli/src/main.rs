@@ -110,6 +110,8 @@ enum Cmd {
     },
     /// 버전만 출력한다.
     Version,
+    #[command(hide = true)]
+    AgentTools { socket: std::path::PathBuf },
     /// Runs one agent tool for the daemon.
     #[command(hide = true)]
     AgentHost {
@@ -173,6 +175,9 @@ enum AgentCmd {
 
 fn main() -> anyhow::Result<ExitCode> {
     let cli = Cli::parse();
+    if let Cmd::AgentTools { socket } = cli.cmd {
+        return Ok(devbox_cli::agent_tools::run(&socket));
+    }
     if let Some(instance) = cli.instance {
         devbox_cli::set_instance(&instance)?;
     }
@@ -292,7 +297,9 @@ fn main() -> anyhow::Result<ExitCode> {
             Cmd::Agent {
                 cmd: AgentCmd::OpencodeConfig { .. },
             } => unreachable!("handled before runtime"),
-            Cmd::AgentHost { .. } => unreachable!("a host runs before the runtime"),
+            Cmd::AgentHost { .. } | Cmd::AgentTools { .. } => {
+                unreachable!("handled before the runtime")
+            }
             Cmd::RunExited { run, attempt } => devbox_cli::run_exited::run(run, attempt).await,
             Cmd::Note {
                 cmd: NoteCmd::Add { daily, text },

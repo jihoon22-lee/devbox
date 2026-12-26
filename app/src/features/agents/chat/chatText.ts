@@ -214,6 +214,9 @@ const NOTICE: Record<Exclude<NoticeCode, "tool">, string> = {
   requestLost: "도구가 기다리는 요청을 확인하지 못했습니다. 중단한 뒤 다시 지시하세요",
   interruptFailed: "중단하지 못했습니다",
   compactFailed: "문맥을 압축하지 못했습니다",
+  delegationOff: "새 대화로 열려 작업 위임을 껐습니다",
+  askerRefused: "다른 프로그램이 위임 도구를 부르려 해서 막았습니다",
+  delegationVersion: "이 도구 버전에서는 작업 위임을 확인하지 못해 껐습니다",
   idleStopOff: "이 도구의 대화를 다시 열지 못해, 쉬는 대화의 도구를 자동으로 끝내지 않습니다",
   importUnreadable: "대화 항목 일부를 읽지 못했습니다",
   importCut: "대화가 길어 앞부분은 가져오지 않았습니다",
@@ -243,6 +246,8 @@ const PAUSED: Record<Exclude<PauseReason, "trust">, string> = {
   returned: "보내지 못한 지시가 있어 보낼 지시를 멈췄습니다",
   unknown: "전달을 확인하지 못한 지시가 있어 보낼 지시를 멈췄습니다",
   setting: "바꾼 설정이 적용되지 않아 보낼 지시를 멈췄습니다",
+  seats: "함께 실행할 수 있는 맡긴 작업이 차서 예약을 멈췄습니다",
+  folder: "같은 폴더에서 다른 작업이 실행 중이라 예약을 멈췄습니다",
 };
 
 export function pausedText(reason: PauseReason, tool: string): string {
@@ -329,7 +334,8 @@ const ROW: Record<Exclude<ChatItemBody["kind"], "answer" | "request">, string> =
 };
 
 /** What a row is called. `tool`: the label of the tool that answers. */
-export function rowName(body: ChatItemBody, tool: string): string {
+export function rowName(body: ChatItemBody, tool: string, byParent = false): string {
+  if (body.kind === "user" && byParent) return "맡긴 대화의 지시";
   if (body.kind === "answer") return tool;
   if (body.kind === "request") return body.ask.type === "permission" ? "승인 요청" : "질문";
   return ROW[body.kind];

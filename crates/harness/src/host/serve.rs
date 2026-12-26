@@ -1,6 +1,8 @@
 //! One task owns everything a host knows: what was said, the writes and the one connection.
 
+use crate::host::asks::{self, Asks};
 use crate::host::buffer::{Buffer, MAX_BODIES};
+use crate::host::check::Pending;
 use crate::host::conn::{Conn, Greeting, refuse};
 use crate::host::start::StartFile;
 use crate::host::tool::{self, Job, Piece, Proc};
@@ -121,10 +123,13 @@ struct Host<'a> {
     generation: u32,
     buffer: Buffer,
     conn: Option<Conn>,
+    asks: Option<Asks>,
     writes: Writes,
     last_write: u64,
     phase: Phase,
     proc: Option<Proc>,
+    checking: Option<Pending>,
+    prepared: bool,
     /// Asked to close or terminate while preparing: the tool is not started.
     cancelled: bool,
     end: Option<u64>,
@@ -133,12 +138,14 @@ struct Host<'a> {
 enum Event {
     Stop(Stop),
     Greeting(Greeting),
+    Ask(asks::Event),
     Written(Option<(u64, bool)>),
     Message(Option<(ToHost, Vec<u8>)>),
     Room(Option<mpsc::OwnedPermit<(FromHost, Vec<u8>)>>),
     Exited(Option<ExitStatus>),
     Output(Option<(Stream, Vec<Piece>)>),
     Cut,
+    Checked(Result<(), String>),
 }
 
 fn now_ms() -> i64 {
@@ -151,23 +158,42 @@ pub async fn serve(
     start: &StartFile,
     task: &str,
     generation: u32,
+    greetings: mpsc::Receiver<Greeting>,
+    stop: mpsc::Receiver<Stop>,
+) {
+    serve_with_buffer(start, task, generation, greetings, stop, Buffer::default()).await;
+}
+
+pub(super) async fn serve_with_buffer(
+    start: &StartFile,
+    task: &str,
+    generation: u32,
     mut greetings: mpsc::Receiver<Greeting>,
     mut stop: mpsc::Receiver<Stop>,
+    buffer: Buffer,
 ) {
     let mut host = Host {
         start,
         task,
         generation,
-        buffer: Buffer::default(),
+        buffer,
         conn: None,
+        asks: None,
         writes: Writes::default(),
         last_write: 0,
         phase: Phase::Preparing,
         proc: None,
+        checking: start
+            .check
+            .as_ref()
+            .map(|check| Pending::begin(check.clone(), start.folder.clone())),
+        prepared: false,
         cancelled: false,
         end: None,
     };
-    host.begin();
+    if host.checking.is_none() {
+        host.begin();
+    }
     loop {
         if host.end.is_some_and(|end| host.buffer.acked() >= end) {
             if let Some(conn) = host.conn.take() {
@@ -244,12 +270,20 @@ impl Host<'_> {
                     _ => pending().await,
                 }
             } => Event::Message(message),
+            result = async {
+                match &mut self.checking {
+                    Some(check) => check.finished().await,
+                    None => pending().await,
+                }
+            } => Event::Checked(result),
             permit = async {
                 match room {
                     Some(room) => room.reserve_owned().await.ok(),
                     None => pending().await,
                 }
             } => Event::Room(permit),
+            // Asked records cannot be evicted, even if the call has since been cancelled.
+            event = asks::next(&mut self.asks), if !self.buffer.full() => Event::Ask(event),
             status = async {
                 match child {
                     Some(child) => child.wait().await.ok(),
@@ -275,6 +309,11 @@ impl Host<'_> {
         match event {
             Event::Stop(_) => {}
             Event::Greeting(greeting) => self.greet(greeting),
+            Event::Ask(event) => {
+                if let Some(asks) = &mut self.asks {
+                    asks.take(event, &mut self.buffer, now_ms());
+                }
+            }
             Event::Written(result) => {
                 if let Some(entry) = self.writes.done(result) {
                     self.push(entry, Vec::new());
@@ -309,6 +348,17 @@ impl Host<'_> {
                 }
                 self.finish_process();
             }
+            Event::Checked(result) => {
+                self.checking = None;
+                match result {
+                    Ok(()) if !self.cancelled => self.begin(),
+                    Ok(()) => self.finish(None, None),
+                    Err(text) => {
+                        self.push(Entry::Err, text.into_bytes());
+                        self.finish(None, None);
+                    }
+                }
+            }
             Event::Cut => {
                 if let Some(proc) = &mut self.proc {
                     proc.cut();
@@ -340,7 +390,7 @@ impl Host<'_> {
     }
 
     fn begin(&mut self) {
-        if self.start.prepare.is_empty() {
+        if self.prepared || self.start.prepare.is_empty() {
             return self.begin_tool();
         }
         match tool::prepare(self.start) {
@@ -358,13 +408,14 @@ impl Host<'_> {
     }
 
     fn begin_tool(&mut self) {
-        let (proc, stdin) = match tool::tool(self.start) {
+        let (proc, stdin, asks) = match asks::start_tool(self.start) {
             Ok(started) => started,
             Err(error) => {
                 self.push(Entry::Err, tool::start_failure(self.start, &error));
                 return self.finish(None, None);
             }
         };
+        self.asks = asks;
         self.phase = Phase::Running;
         self.push(
             Entry::Started {
@@ -399,7 +450,12 @@ impl Host<'_> {
         }
         self.push(Entry::PrepEnd { code, signal }, Vec::new());
         if code == Some(0) && !self.cancelled {
-            self.begin_tool();
+            self.prepared = true;
+            if let Some(check) = &self.start.check {
+                self.checking = Some(Pending::begin(check.clone(), self.start.folder.clone()));
+            } else {
+                self.begin_tool();
+            }
         } else {
             self.finish(None, None);
         }
@@ -407,6 +463,9 @@ impl Host<'_> {
 
     fn finish(&mut self, code: Option<i32>, signal: Option<i32>) {
         self.phase = Phase::Ended;
+        if let Some(asks) = self.asks.take() {
+            asks.finish(&mut self.buffer, now_ms());
+        }
         for entry in self.writes.settle() {
             self.push(entry, Vec::new());
         }
@@ -469,6 +528,11 @@ impl Host<'_> {
                     self.writes.accept(id, body);
                 }
             }
+            ToHost::Answer { call, error } => {
+                if let Some(asks) = &mut self.asks {
+                    asks.answer(&call, error, body);
+                }
+            }
             ToHost::Ack { seq } => self.buffer.ack(seq),
             ToHost::CloseInput => match self.phase {
                 Phase::Preparing => self.cancel(),
@@ -489,6 +553,9 @@ impl Host<'_> {
 
     fn cancel(&mut self) {
         self.cancelled = true;
+        if self.checking.take().is_some() {
+            return self.finish(None, None);
+        }
         if let Some(proc) = &self.proc {
             proc.signal(Signal::TERM);
         }

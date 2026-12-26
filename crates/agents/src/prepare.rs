@@ -250,8 +250,16 @@ impl AgentsService {
         {
             let repo = Path::new(&project.path);
             let base_branch = task.base().map_err(Fail::Domain)?;
+            self.check_bound_project(task, repo).await?;
+            // A tag with the same short name wins Git's revision lookup. Only
+            // ordinary starts may also name a revision outside refs/heads.
+            let base = match devbox_git::checked_out::branch_commit(repo, base_branch).await {
+                Ok(commit) => commit,
+                Err(_) if task.delegated_by.is_none() => base_branch.to_owned(),
+                Err(error) => return Err(crate::model::git_failure(error).into()),
+            };
             if let Err(error) =
-                devbox_git::mutate::worktree_add(repo, Path::new(path), branch, base_branch).await
+                devbox_git::mutate::worktree_add(repo, Path::new(path), branch, &base).await
             {
                 if let devbox_git::GitError::WorktreeAddPartial {
                     branch: observed_branch,
@@ -276,8 +284,8 @@ impl AgentsService {
                 }
                 return Err(crate::model::git_failure(error).into());
             }
-            self.record_resources(&task.id, crate::tracker::Resources::Owned)
-                .await?;
+            self.record_checkout(task, path).await?;
+            self.check_bound_project(task, repo).await?;
             devbox_projects::config::copy_files(repo, Path::new(path), config.copy())
                 .map_err(|error| crate::copy_error::copy_failure(repo, Path::new(path), error))?;
         }
@@ -461,6 +469,10 @@ impl AgentsService {
             _ => return Ok(()),
         };
         let _guard = self.actions.lock().await;
+        let changed_folder = matches!(
+            error.as_ref(),
+            Fail::Domain(AgentsError::FolderInvalid { .. })
+        );
         let (reason, attention_message) = match error.as_ref() {
             Fail::Domain(AgentsError::WorktreeAddPartial { .. }) => {
                 ("worktree_add_partial".to_owned(), None)
@@ -539,12 +551,27 @@ impl AgentsService {
                         return Ok(Err(()));
                     }
                     if task.mode == AgentMode::Chat {
-                        crate::chat::launch::never_started(tx, &mut task)?;
+                        let failure = (changed_folder && task.delegated_by.is_some()).then(|| {
+                            task.reason = Some("start_failed".into());
+                            crate::ChatFailure::Start {
+                                text: devbox_harness::settings_hash::CHANGED_FOLDER.into(),
+                            }
+                        });
+                        crate::chat::launch::never_started(tx, &mut task, failure)?;
                     }
                     crate::store::put(tx, &task)?;
-                    Ok(Ok((task, previous, queued)))
+                    crate::delegation::stop::settled(tx, &task)?;
+                    let news = if let Some(chat) = &task.chat {
+                        crate::delegation::news::failure(tx, &task, chat.generation, now_ms())?
+                    } else {
+                        false
+                    };
+                    Ok(Ok((task, previous, queued, news)))
                 },
-                move |(task, previous, queued), rev| {
+                move |(task, previous, queued, news), rev| {
+                    if *news && let Some(id) = &task.delegated_by {
+                        crate::events::changed_id(&hub, id, rev);
+                    }
                     crate::first_instruction::log_ended(*queued, task);
                     changed(&hub, task, rev, task.state != *previous)
                 },
@@ -556,35 +583,4 @@ impl AgentsService {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn prompt_starting_with_at_sign_is_prefixed_for_pi_only() {
-        let prompts = [
-            "@notes.md fix it",
-            "@",
-            "-x",
-            "--",
-            "--model=unrequested",
-            "quotes '\" $HOME $(touch injected) `touch ticked` \\ end",
-            "한국어 --option\n두 번째 줄",
-            "",
-            " @spaced",
-            "see @notes.md",
-        ];
-        // Claude, Codex and opencode get the prompt byte for byte.
-        for hooks in [Hooks::Claude, Hooks::Codex, Hooks::Opencode, Hooks::None] {
-            for prompt in prompts {
-                assert_eq!(prompt_text(hooks, prompt), prompt, "{hooks:?} {prompt:?}");
-            }
-        }
-        // pi would attach `@…` as a file: one leading space keeps it the message.
-        for prompt in prompts {
-            let expected = match prompt.strip_prefix('@') {
-                Some(_) => format!(" {prompt}"),
-                None => prompt.to_owned(),
-            };
-            assert_eq!(prompt_text(Hooks::Pi, prompt), expected, "{prompt:?}");
-        }
-    }
-}
+mod tests;

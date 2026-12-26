@@ -124,6 +124,10 @@ impl Paths {
             .join(format!("{short}-{generation}.sock"))
     }
 
+    pub fn agent_ask_socket(&self, id: &str, generation: u32) -> PathBuf {
+        self.agent_socket(id, generation).with_extension("ask")
+    }
+
     pub fn host_start_file(&self, id: &str, generation: u32) -> PathBuf {
         let folder = self.data_dir.join("agents").join(id);
         folder.join(format!("host-{generation}.json"))

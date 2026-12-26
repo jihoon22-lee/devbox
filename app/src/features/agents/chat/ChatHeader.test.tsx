@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ChatConversation, SettingKey } from "../../../rpc/gen/rpc";
 import { RpcProvider } from "../../../rpc/RpcProvider";
+import * as tabs from "../../../workbench/open";
 import { ProjectWire } from "../../projects/test-wire";
 import type { AgentTask } from "../model";
 import { chatTask, conversation } from "../test-fixtures";
@@ -372,6 +373,19 @@ test("without a connection nothing can be chosen, and one that was lost is said"
   await waitFor(() => expect(button("모델")).not.toHaveAttribute("aria-disabled"));
   // Not sent again by itself.
   expect(chat.sent()).toHaveLength(1);
+});
+
+test("a_child_names_the_conversation_that_gave_it", async () => {
+  const parent = { id: "p", title: "설계", closed: false };
+  const open = vi.spyOn(tabs, "openTarget");
+  const chat = await mount({ delegatedBy: parent });
+  expect(screen.getByText("맡긴 대화: 설계")).toBeInTheDocument();
+  await press("열기");
+  expect(open).toHaveBeenCalledWith({ kind: "agent", id: "p" }, { place: "preview" });
+  chat.become({ delegatedBy: { ...parent, closed: true } });
+  expect(screen.getByText("맡긴 대화: 설계 (끝냄)")).toBeInTheDocument();
+  chat.become({ delegatedBy: null });
+  expect(screen.queryByText(/맡긴 대화:/)).toBeNull();
 });
 
 test("the settings line marks only the edges with more to read", async () => {

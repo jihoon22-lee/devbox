@@ -32,6 +32,7 @@ fn all_yes(running: &StillRunning) -> IdleFacts<'_> {
         requests: 0,
         waiting: 0,
         pending: false,
+        partner: false,
         running,
         version: Some("1.0.0"),
         proven: Some("1.0.0"),

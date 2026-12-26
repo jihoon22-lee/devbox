@@ -96,6 +96,7 @@ fn a_conversation_reads_and_writes() {
         "carried":null,
         "permissions":[{"value":"read-only","label":"l","note":"n"}],
         "permissionLockedBy":null,"models":null,
+        "delegatedBy":null,"delegates":false,
         "applies":{"model":"withInstruction","effort":"byItself","permission":["reopen"],
             "permissionDefault":"reopen"},
         "features":{"steer":true,"compact":false,"slashText":false,"work":true,"images":true},
@@ -129,7 +130,7 @@ fn every_support_answer_reads_and_writes() {
         same::<ChatSupport>(wire);
     }
     let ready: ChatSupport = same(json!({"state":"ready","version":null,"worked":null,
-        "models":null,"permissions":[],
+        "models":null,"permissions":[],"steps":[],
         "features":{"steer":false,"compact":false,"slashText":false,"work":false,"images":false},
         "support":[["steer","unknown"]],
         "ignored":[{"name":"--sandbox","rights":true}]}));
@@ -165,15 +166,18 @@ fn the_new_errors_carry_their_fields() {
     );
     assert_eq!(
         written(AgentsError::FolderTrust {
+            tool: "Codex".into(),
+            location: crate::TaskLocation::Directory,
+            worktree: true,
             folder: "/f".into(),
-            files: vec![".codex/config.toml".into()],
+            files: Box::new([".codex/config.toml".into()]),
             more: 0,
             digest: "d".into(),
             without: true,
             note: None,
             acp: None,
         }),
-        json!({"code":"agents.folder_trust","detail":{"folder":"/f",
+        json!({"code":"agents.folder_trust","detail":{"tool":"Codex","location":"directory","worktree":true,"folder":"/f",
             "files":[".codex/config.toml"],"more":0,"digest":"d","without":true,"note":null,"acp":null}})
     );
     assert_eq!(

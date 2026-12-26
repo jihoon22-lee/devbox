@@ -35,7 +35,7 @@ impl Place {
     async fn look(&self, id: &str) -> Carried {
         let svc = &self.f.svc;
         let task = svc.get(id).await.expect("a past task");
-        let carried = svc.look(&task).await.expect("a look").carried;
+        let carried = svc.look_back(&task).await.expect("a look").carried;
         carried.unwrap_or_else(|reason| panic!("{id}: {reason:?}"))
     }
 
@@ -110,7 +110,7 @@ async fn a_missing_current_record_never_selects_an_older_one() {
     put(&place.f, task.clone(), had("claude", before)).await;
     let records = place.f.svc.paths.home.join(".claude/projects/work");
     std::fs::create_dir_all(&records).expect("owned folder");
-    let look = async || place.f.svc.look(&task).await.expect("a look").carried;
+    let look = async || place.f.svc.look_back(&task).await.expect("a look").carried;
     assert_eq!(look().await.err(), Some(PastReason::RecordGone));
 
     let record = |id: &str| records.join(format!("{id}.jsonl"));

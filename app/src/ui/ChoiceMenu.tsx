@@ -11,6 +11,7 @@ export interface Choice {
   note?: string;
   /** Small, beside the name. */
   mark?: string;
+  disabled?: boolean;
 }
 
 /** The key that opened the list is still down when the first item has the focus. */
@@ -40,7 +41,7 @@ export function ChoiceMenu({
   const chosen = choices.findIndex((choice) => choice.value === value);
   const choose = (at: string) => {
     const choice = choices[Number(at)];
-    if (choice && Number(at) !== chosen) onChoose(choice.value);
+    if (choice && !choice.disabled && Number(at) !== chosen) onChoose(choice.value);
   };
   return (
     <M.Root>
@@ -72,6 +73,7 @@ export function ChoiceMenu({
                 key={at}
                 value={String(at)}
                 textValue={choice.label}
+                disabled={choice.disabled}
                 className={s.item}
                 aria-labelledby={`${id}:${at}`}
                 aria-describedby={choice.note ? `${id}:${at}:note` : undefined}

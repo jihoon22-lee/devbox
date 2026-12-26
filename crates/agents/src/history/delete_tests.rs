@@ -1,3 +1,5 @@
+mod delegated;
+
 use super::test_fixture::*;
 use super::*;
 use crate::{
@@ -191,6 +193,7 @@ fn request(id: &str, prompt: &str) -> StartAgentTask {
         trust: None,
         handover: false,
         confirm_folder_settings: false,
+        delegation: None,
     }
 }
 
@@ -230,12 +233,15 @@ async fn a_late_start_does_not_bring_it_back() {
         profile_id: "claude".into(),
         chat: None,
         trust: None,
+        delegation: None,
         request: ("req-1".into(), hash.clone()),
         carried: None,
     };
     refused(f.svc.start_in_folder(start(), None, None).await);
     let new = NewTask {
         handover: false,
+        seat: None,
+        delegation: None,
         id: new_id(),
         location: TaskLocation::Directory,
         project: None,
@@ -461,12 +467,17 @@ async fn nothing_shows_it_any_more() {
         "숲에 숨은참새둥지가 있습니다",
     )
     .await;
+    let other = delegated::seed_child(&f, &id).await;
     let every = [
+        "agents_calls",
         "agents_chats",
+        "agents_children",
         "agents_closed_reviews",
+        "agents_delegation",
         "agents_images",
         "agents_instructions",
         "agents_items",
+        "agents_news",
         "agents_runtime",
         "agents_tasks",
         "history_rows",
@@ -485,6 +496,7 @@ async fn nothing_shows_it_any_more() {
     assert!(!left[0].1.contains('숲'), "{left:?}");
     assert_eq!(everywhere(&f, "숨은참새둥지").await, []);
     assert_eq!(nests(&f).await, 0);
+    assert_eq!(delete(&f, &[&other]).await, all_deleted(&[&other]));
     assert!(!folder(&f, &id).exists());
     for text in ["", "참새"] {
         let page = f.svc.history(words(text)).await.expect("history");
@@ -565,33 +577,4 @@ async fn each_task_counts_once_and_every_window_is_told() {
     assert!(more.is_err(), "nothing was deleted, so nobody is told");
 }
 
-#[tokio::test]
-async fn a_broken_task_does_not_stop_the_others() {
-    let f = service().await;
-    let work = Path::new("/owned/work");
-    let mut ids = vec![];
-    for title in ["하나", "둘", "셋"] {
-        ids.push(seed(&f, title, work, "답").await);
-    }
-    let broken = ids[1].clone();
-    let write = f
-        .svc
-        .db
-        .write(move |tx| tx.execute("UPDATE agents_tasks SET body='{' WHERE id=?1", [broken]));
-    write.await.expect("break");
-    let mut told = f.svc.hub.subscribe(AgentsHistoryDeletedTopic::NAME);
-    let asked = DeleteHistory {
-        ids: ids.clone(),
-        confirmed_cleanup: vec![],
-    };
-    let answer = f.svc.delete_history(asked).await;
-    assert!(matches!(answer, Err(Fail::Internal(_))), "{answer:?}");
-    let asked = GetDeleted { ids: ids.clone() };
-    let gone = f.svc.deleted(asked).await.expect("deleted");
-    assert_eq!(gone.ids, [ids[0].clone(), ids[2].clone()]);
-    let Some(HubMessage::Event { payload, .. }) = soon(told.recv()).await else {
-        panic!("no event");
-    };
-    assert_eq!(&*payload, serde_json::to_string(&gone).expect("json"));
-    assert!(folder(&f, &ids[1]).join("run.sh").is_file());
-}
+mod broken;

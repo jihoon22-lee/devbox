@@ -61,7 +61,7 @@ export const ChatRow = memo(
         data-row={position}
         data-user={item.body.kind === "user" || undefined}
         data-card={item.body.kind === "request" ? (item.open ? "waiting" : "over") : undefined}
-        aria-label={rowName(item.body, tool)}
+        aria-label={rowName(item.body, tool, item.byParent)}
         aria-describedby={item.body.kind === "request" ? askedBy(id) : undefined}
         tabIndex={-1}
       >

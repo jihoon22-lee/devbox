@@ -2,6 +2,7 @@
 
 use super::{Applying, TurnOver, chats, item};
 use crate::chat::{conversation::features_of, model::*, queue, settings};
+use crate::delegation::calls;
 use crate::{model::Tokens, state::AgentState};
 use devbox_harness::{
     adapter::{ChatCommand, Conversation, Event, ItemUpdate, TurnBy, TurnEnd},
@@ -84,10 +85,10 @@ impl Applying<'_, '_> {
             Event::RequestClosed { request } => {
                 self.close(&request, ItemStatus::Stopped, true)?;
             }
-            Event::AnswerFailed { request } => self.answer_failed(at_ms, &request)?,
-            Event::InterruptFailed { turn } => self.interrupt_failed(at_ms, turn, None)?,
+            Event::AnswerFailed { request } => self.answer_failed(at_ms, &request, false)?,
+            Event::InterruptFailed { turn } => self.interrupt_failed(at_ms, turn, false)?,
             Event::CardStopFailed { turn, request } => {
-                self.interrupt_failed(at_ms, turn, Some(request))?
+                self.stop_answer_failed(at_ms, turn, &request)?
             }
             Event::Work(work) => {
                 self.chat.record.work = work.map(|mut work| {
@@ -127,8 +128,10 @@ impl Applying<'_, '_> {
                     self.notice(at_ms, turn, NoticeLevel::Error, code, &message)?;
                 }
             }
-            // It comes as `Change::Text`.
-            Event::Append { .. } => {}
+            Event::Delegates(on) => crate::chat::asker::registered(&mut self.chat.record, on),
+            // These arrive as numbered entries or text.
+            Event::Append { .. } | Event::Asked(_) | Event::AskOver { .. } | Event::Told { .. } => {
+            }
         }
         Ok(())
     }
@@ -145,6 +148,14 @@ impl Applying<'_, '_> {
         if record.process == ChatProcess::Off {
             return Ok(());
         }
+        let warning =
+            crate::delegation::opening::opened(self.tx, self.chat, &id, version.as_deref())?;
+        let record = &mut self.chat.record;
+        let unused = record
+            .open
+            .as_ref()
+            .is_some_and(|open| open.delegate.is_some())
+            && record.conversation.as_ref().is_some_and(|old| !old.used);
         // What `Tool::recall` found for this opening counts too.
         let recalled = record
             .open
@@ -156,6 +167,7 @@ impl Applying<'_, '_> {
             .any(|earlier| earlier.id == id && earlier.used);
         record.conversation = Some(Conversation { id, used });
         record.version = version;
+        record.opened_ms.get_or_insert(at_ms);
         record.process = ChatProcess::On;
         record.from_terminal = false;
         record.waits_tool = false;
@@ -165,8 +177,13 @@ impl Applying<'_, '_> {
         self.lists_work();
         if replaced {
             queue::pause(self.tx, self.chat, PauseReason::Replaced)?;
-            let code = NoticeCode::NewConversation;
-            self.notice(at_ms, None, NoticeLevel::Info, code, "")?;
+            if !unused && warning.is_none() {
+                let code = NoticeCode::NewConversation;
+                self.notice(at_ms, None, NoticeLevel::Info, code, "")?;
+            }
+        }
+        if let Some((code, text)) = warning {
+            self.notice(at_ms, None, NoticeLevel::Warning, code, text)?;
         }
         Ok(())
     }
@@ -197,8 +214,26 @@ impl Applying<'_, '_> {
         if self.open_turn().as_ref() == Some(&id) {
             return Ok(());
         }
-        // A stop asked for an earlier turn: that one is over without a sign.
-        self.stop_over()?;
+        // A stop while sending belongs to the first turn that opens.
+        if self.chat.record.turn.is_some() {
+            calls::end_turn(self.tx, self.chat, calls::Why::NoTurn)?;
+            self.stop_over()?;
+        }
+        if by == TurnBy::User {
+            calls::opened_turn(self.tx, self.chat, &id)?;
+            self.chat.record.lost_turn = false;
+        } else if self.chat.record.awaiting_turn.is_some() {
+            calls::end_turn(self.tx, self.chat, calls::Why::NoTurn)?;
+        }
+        self.chat.record.child_answer = None;
+        if !quiet {
+            // An unsolicited tool turn cannot supersede a parked instruction.
+            if by == TurnBy::User {
+                self.chat.record.child_instruction = None;
+            }
+            self.chat.record.last_child_turn = None;
+            self.chat.record.child_not_sent = None;
+        }
         let turn = OpenTurn {
             id: id.clone(),
             by,
@@ -236,10 +271,19 @@ impl Applying<'_, '_> {
         Ok(())
     }
 
-    fn turn_ended(&mut self, at_ms: i64, id: String, end: TurnEnd) -> rusqlite::Result<()> {
+    pub(super) fn turn_ended(
+        &mut self,
+        at_ms: i64,
+        id: String,
+        end: TurnEnd,
+    ) -> rusqlite::Result<()> {
         let Some(open) = self.chat.record.turn.take_if(|open| open.id == id) else {
             return Ok(());
         };
+        calls::end_turn(self.tx, self.chat, calls::Why::NoTurn)?;
+        if !open.quiet && self.task.delegated_by.is_some() {
+            crate::delegation::news::ended(self.tx, self.task, self.chat, &id, &end, at_ms)?;
+        }
         self.compacted(&open);
         for row in chats::open_requests(self.tx, &self.chat.id)? {
             if row.stored.turn.as_ref() == Some(&id) {
@@ -306,22 +350,39 @@ impl Applying<'_, '_> {
     fn stop_over(&mut self) -> rusqlite::Result<()> {
         if self.chat.record.stopping.is_some() {
             self.chat.record.stopped = self.chat.record.sends;
-            self.chat.record.clear_stop();
             queue::pause(self.tx, self.chat, PauseReason::Interrupted)?;
         }
+        self.chat.record.clear_stop();
         Ok(())
     }
 
     /// The answer did not arrive: the request is open again and told again.
-    fn answer_failed(&mut self, at_ms: i64, key: &str) -> rusqlite::Result<()> {
+    pub(super) fn answer_failed(
+        &mut self,
+        at_ms: i64,
+        key: &str,
+        unwritten: bool,
+    ) -> rusqlite::Result<()> {
         let Some(mut row) = chats::item(self.tx, &self.chat.id, key)?.filter(|row| row.open) else {
             return Ok(());
         };
         let ChatItemBody::Request(request) = &mut row.stored.item else {
             return Ok(());
         };
-        if !matches!(request.state, RequestState::Answering { .. }) {
+        let RequestState::Answering { answer } = &request.state else {
             return Ok(());
+        };
+        // An unavailable refusal cannot count as an answer or loop on the same card.
+        if row.stored.turn.is_none()
+            && request.refused_by(answer)
+            && crate::delegation::stop::pending(self.tx, &self.chat.id)?
+        {
+            // A crash before the refusal went out leaves a live question. Keep it
+            // non-actionable until the tool closes it or its stop deadline expires.
+            if unwritten {
+                return Ok(());
+            }
+            return item::close(self.tx, self.chat, row, ItemStatus::Stopped, false);
         }
         // Only the stop that went with this answer is taken back.
         self.chat.record.stop_answers.retain(|of| of != key);
@@ -332,34 +393,18 @@ impl Applying<'_, '_> {
         Ok(())
     }
 
-    /// One that crossed the end of its turn says nothing.
-    fn interrupt_failed(
-        &mut self,
-        at_ms: i64,
-        turn: String,
-        card: Option<String>,
-    ) -> rusqlite::Result<()> {
-        if self.open_turn().as_ref() != Some(&turn) {
-            return Ok(());
-        }
-        if let Some(key) = card {
-            // Its row may already have closed, independently of this interrupt.
-            self.chat.record.stop_answers.retain(|of| *of != key);
-        } else {
-            self.chat.record.interrupting = false;
-        }
-        self.chat.record.settle_stop();
-        let code = NoticeCode::InterruptFailed;
-        self.notice(at_ms, Some(turn), NoticeLevel::Warning, code, "")
-    }
-
     /// The instruction is in the conversation. `finished`: it is done without a turn.
     fn accept(&mut self, at_ms: i64, id: &str, finished: bool) -> rusqlite::Result<()> {
-        if finished {
-            self.chat
+        if finished
+            && self
+                .chat
                 .record
                 .awaiting_turn
-                .take_if(|waiting| waiting == id);
+                .take_if(|waiting| waiting == id)
+                .is_some()
+            && self.chat.record.turn.is_none()
+        {
+            calls::end_turn(self.tx, self.chat, calls::Why::NoTurn)?;
         }
         let Some((before, stored)) = item::move_instruction(
             self.tx,
@@ -390,6 +435,7 @@ impl Applying<'_, '_> {
             _ => false,
         };
         if !finished && comes && turn.is_none() {
+            self.chat.record.lost_turn = false;
             self.chat.record.awaiting_turn = Some(id.to_owned());
         }
         if let Some(stored) = stored {
@@ -475,6 +521,47 @@ impl Applying<'_, '_> {
         let earlier = chats::item(self.tx, &self.chat.id, &update.key)?;
         let mut body = update.body;
         body.bound();
+        if self.task.delegated_by.is_some()
+            && matches!(body, ChatItemBody::Answer { .. })
+            && let Some(turn) = update.turn.as_deref()
+        {
+            let generation = self.chat.generation;
+            if let Some(open) = self
+                .chat
+                .record
+                .turn
+                .as_ref()
+                .filter(|open| open.id == turn)
+            {
+                if !open.quiet {
+                    let selected = &mut self.chat.record.child_answer;
+                    let later = match selected.as_ref() {
+                        Some(key) if key != &update.key => crate::delegation::news::later_answer(
+                            self.tx,
+                            &self.chat.id,
+                            key,
+                            &update.key,
+                        )?,
+                        _ => false,
+                    };
+                    if !later {
+                        *selected = Some(update.key.clone());
+                    }
+                }
+            } else if earlier.as_ref().is_none_or(|old| {
+                old.stored.generation != generation
+                    || old.stored.turn != update.turn
+                    || old.stored.item != body
+            }) {
+                crate::delegation::news::recovered(
+                    self.tx,
+                    self.chat,
+                    generation,
+                    turn,
+                    &update.key,
+                )?;
+            }
+        }
         // A request told again changes what is asked, not what became of it.
         if let (Some(row), ChatItemBody::Request(request)) = (&earlier, &mut body)
             && let ChatItemBody::Request(before) = &row.stored.item

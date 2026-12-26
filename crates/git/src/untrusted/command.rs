@@ -43,16 +43,25 @@ impl View {
                 command.env_remove(key);
             }
         }
+        let disabled = [
+            ("clean", ""),
+            ("smudge", ""),
+            ("process", ""),
+            ("required", "false"),
+        ];
         command
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_OPTIONAL_LOCKS", "0")
             .env("GIT_NO_LAZY_FETCH", "1")
             .env("LC_ALL", "C")
-            .env("GIT_CONFIG_COUNT", (self.filters.len() * 3).to_string());
+            .env(
+                "GIT_CONFIG_COUNT",
+                (self.filters.len() * disabled.len()).to_string(),
+            );
         // Through the environment, because `-c` cannot name a filter that holds `=`. A filter
         // left `required` would fail the listing once emptied.
         let settings = self.filters.iter().flat_map(|name| {
-            [("clean", ""), ("process", ""), ("required", "false")].map(|(variable, value)| {
+            disabled.map(|(variable, value)| {
                 let mut key = OsString::from("filter.");
                 key.push(name);
                 key.push(".");
@@ -75,6 +84,16 @@ impl View {
         input: Option<&[u8]>,
     ) -> Result<(i32, Vec<u8>, Vec<u8>), GitError> {
         execute_bytes(self.command(args), TIMEOUT, input, MAX_OUTPUT).await
+    }
+
+    /// A bounded read that requires a successful exit. Filtered contents and
+    /// diagnostics from the repository stay out of the error.
+    pub(super) async fn bytes(&self, args: &[&str], cap: usize) -> Result<Vec<u8>, GitError> {
+        let (code, out, _) = execute_bytes(self.command(args), TIMEOUT, None, cap).await?;
+        if code != 0 {
+            return Err(GitError::InvalidOutput);
+        }
+        Ok(out)
     }
 
     pub(super) async fn records(

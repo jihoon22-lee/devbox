@@ -121,6 +121,7 @@ async fn a_write_the_connection_does_not_take_comes_back() {
         version: 1,
         hash: "hash".into(),
         stored: Some(StoredInstruction {
+            by_parent: false,
             content: ChatContent::Text {
                 text: "x".repeat(MAX_BODY),
                 images: vec![],

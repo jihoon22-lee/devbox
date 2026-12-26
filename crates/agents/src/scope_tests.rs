@@ -17,6 +17,8 @@ if a[1]=='list-units':
     with (root/'lists').open('a') as lists: lists.write(' '.join(a)+'\n')
     print(json.dumps([{'unit':u,'active':s[0]} for u,s in units.items() if s[0]]))
     sys.exit(0)
+# A scope without a readable control group needs confirmation. Reads change nothing.
+if a[1]=='show': sys.exit(1)
 with (root/'calls').open('a') as calls: calls.write(' '.join(a[1:])+'\n')
 if a[1]!='stop': sys.exit(1)
 for u in a[2:]: units[u][0]=units[u][1]
@@ -167,19 +169,25 @@ fn a_move_waits_for_the_end_of_every_scope() {
             .await
             .expect("chat");
         s.load(&[(1, "active", Some("deactivating"))]);
-        let result = svc
-            .to_terminal(crate::chat::to_terminal::ToTerminal {
-                id: TASK.into(),
-                plan: svc
-                    .terminal_plan(crate::GetAgent { id: TASK.into() })
-                    .await
-                    .expect("terminal plan")
-                    .plan,
-                generation: 1,
-                stop_running: true,
-                confirmed: Some("1:".into()),
-            })
-            .await;
+        let mut request = crate::chat::to_terminal::ToTerminal {
+            id: TASK.into(),
+            plan: svc
+                .terminal_plan(crate::GetAgent { id: TASK.into() })
+                .await
+                .expect("terminal plan")
+                .plan,
+            generation: 1,
+            stop_running: false,
+            confirmed: None,
+        };
+        let state = match svc.to_terminal(request.clone()).await {
+            Err(devbox_protocol::Fail::Domain(AgentsError::WorkRunning { state, .. })) => state,
+            other => panic!("expected a request to confirm running work, got {other:?}"),
+        };
+        assert!(s.calls().is_empty());
+        request.stop_running = true;
+        request.confirmed = Some(state);
+        let result = svc.to_terminal(request).await;
         assert!(
             matches!(
                 result,

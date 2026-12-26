@@ -17,6 +17,7 @@ pub mod claude;
 pub mod codex;
 mod diff;
 mod event;
+mod events;
 mod family;
 mod features;
 mod found;
@@ -35,6 +36,7 @@ mod writes;
 
 pub use crate::wire::Stream;
 pub use event::*;
+pub use events::*;
 pub use family::*;
 pub use features::{ChatFeatures, ChatWork};
 pub use importing::*;
@@ -65,6 +67,15 @@ pub fn older(version: &str, needed: &str) -> Option<bool> {
 
 /// What is known about a tool before it runs.
 pub trait Tool: Sync {
+    fn delegates(&self) -> crate::delegate::DelegateWay {
+        crate::delegate::DelegateWay::No
+    }
+
+    /// A private extension created and removed by the host with its socket.
+    fn delegate_file(&self, _delegate: &crate::delegate::Delegate) -> Option<String> {
+        None
+    }
+
     /// What is known before the tool is asked. What only an open tool can tell is false here and
     /// `Unknown` in [`Tool::support`], and comes with `Event::Features`.
     fn features(&self) -> ChatFeatures;
@@ -362,52 +373,6 @@ pub enum ProcessStep {
     /// Ends the host's own process, and with it the tool's process group. What the tool started
     /// apart is the user's and keeps running.
     Kill,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum Command {
-    /// A new turn. `settings` is everything that has to hold for this instruction. A value that
-    /// applies `ByItself` has already been set and is not sent again.
-    Instruct {
-        id: String,
-        content: ChatContent,
-        #[serde(default)]
-        settings: ChosenSettings,
-        /// Those that `content` names, in their order.
-        #[serde(skip)]
-        images: Vec<InstructImage>,
-    },
-    Steer {
-        id: String,
-        turn: String,
-        content: ChatContent,
-    },
-    /// Ends with `RequestClosed` or `AnswerFailed`. One for a closed request, or a second one
-    /// while the first is on its way, is dropped: nothing is written or said.
-    Answer {
-        request: String,
-        answer: ChatAnswer,
-    },
-    Interrupt {
-        turn: String,
-    },
-    /// Only for a value that applies `ByItself`. One at a time: the next is not given before a
-    /// `Reported` settles this one or it is refused. `None` asks for the tool's own setting, so
-    /// any told value settles it, for a permission also one without `value`.
-    Set {
-        key: SettingKey,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        value: Option<String>,
-    },
-    Compact,
-    EndWork {
-        work: String,
-    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

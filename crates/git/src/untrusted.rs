@@ -3,6 +3,8 @@
 //! environment and the options here were each shown to matter against such repositories. Add no
 //! other Git command here without the same proof.
 
+#[path = "checked_out.rs"]
+pub mod checked_out;
 mod command;
 mod status;
 

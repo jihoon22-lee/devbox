@@ -2,7 +2,7 @@ import { type ReactNode, useContext } from "react";
 import type { ChatField, ItemStatus, TimelineItem } from "../../../rpc/gen/rpc";
 import { toDraft } from "./answer";
 import s from "./Chat.module.css";
-import { noticeText, openTail } from "./chatText";
+import { noticeText, openTail, rowName } from "./chatText";
 import { Markdown } from "./markdown/Markdown";
 import { QuestionForm } from "./QuestionForm";
 import { AnsweringContext } from "./RequestCard";
@@ -78,7 +78,7 @@ export function ItemView({
     case "user":
       return (
         <>
-          <strong className={s.who}>나</strong>
+          <strong className={s.who}>{rowName(body, "", item.byParent)}</strong>
           <Text text={body.text} open={open} />
         </>
       );

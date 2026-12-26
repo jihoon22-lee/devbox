@@ -8,6 +8,7 @@ import { useNotifications } from "../../notifications/store";
 import { ProjectDataProvider } from "../../projects/ProjectData";
 import { ProjectWire } from "../../projects/test-wire";
 import { AgentDataProvider } from "../AgentData";
+import { call, child, group } from "../delegation/test-children";
 import { AgentDetail } from "../detail/AgentDetail";
 import detailStyles from "../detail/Detail.module.css";
 import { useDrafts, useSending } from "../detail/drafts";
@@ -549,4 +550,25 @@ test("a terminal task has nothing to fold", async () => {
   await detail(cliTask("c"), "터미널");
   expect(screen.queryByRole("button", { name: "작업 정보" })).not.toBeInTheDocument();
   expect(document.querySelector(`.${detailStyles.header}`)!.parentElement!.tagName).toBe("ARTICLE");
+});
+
+test("an_instruction_of_the_parent_is_not_mine", async () => {
+  await mount({}, chatTask("c"), { ...history, items: [{ ...history.items[0]!, byParent: true }] });
+  expect(screen.getByText("맡긴 대화의 지시")).toBeInTheDocument();
+  expect(screen.queryByText("나")).toBeNull();
+});
+
+test("a child request updates the strip and its marked tool without a request card in the parent", async () => {
+  const tool = call("child_status");
+  if (tool.body.kind === "tool") tool.body.status = "running";
+  const wire = await mount({ turn: answers, delegates: true }, chatTask("c"), {
+    ...history,
+    items: [...history.items, { ...tool, position: 2, open: true, turn: answers.id }],
+  });
+  await waitFor(() => expect(wire.requests("agents.children")).toHaveLength(1));
+  await act(async () => wire.reply("agents.children", group(child("waiting", 1, { request: 3 }))));
+  expect(await screen.findByText("맡긴 작업 확인 · 검토")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "요청 보기" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /허용/ })).toBeNull();
+  expect(screen.getByRole("log")).toHaveTextContent("처음");
 });

@@ -12,6 +12,11 @@ const STOP_MS: i64 = 10_000;
 /// The same for an instruction that is neither confirmed nor answered with a turn.
 const SENDING_MS: i64 = 30_000;
 
+/// Once a turn has opened, elapsed time alone cannot tell us the work stopped.
+pub(super) fn timed_out_without_turn(since: i64, turn: bool, now_ms: i64) -> bool {
+    !turn && now_ms.saturating_sub(since) > SENDING_MS
+}
+
 /// Why a conversation is opened again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReopenFor {
@@ -24,6 +29,8 @@ pub enum ReopenFor {
     Instruction,
     /// A chosen setting needs the tool to be opened again.
     Setting,
+    /// The save authorizes a host change only while this version is enabled.
+    Delegation(u32),
 }
 
 impl ReopenFor {
@@ -48,6 +55,7 @@ pub(crate) struct Standing {
     pub sending_since: Option<i64>,
     /// The delivery of an instruction is not confirmed.
     pub unknown: bool,
+    pub missing_link: bool,
     /// When the stop of the open turn was sent.
     pub stopping: Option<i64>,
     /// When the `Set` that is waited for went out.
@@ -70,10 +78,12 @@ pub(crate) fn may_open(
     let longer = |since: Option<i64>, limit| since.is_some_and(|at| now_ms - at > limit);
     let gone = matches!(s.process, ChatProcess::Off | ChatProcess::Unknown) || s.failed;
     let sent = [s.sending_since, s.awaiting_since, s.compacting_since];
-    let unanswered = sent.into_iter().any(|since| longer(since, SENDING_MS));
+    let unanswered = sent
+        .into_iter()
+        .flatten()
+        .any(|since| timed_out_without_turn(since, s.turn, now_ms));
     // A turn shows that an instruction or the compaction arrived, and nothing of a setting.
-    let stuck =
-        longer(s.stopping, STOP_MS) || longer(s.asked_since, SENDING_MS) || (!s.turn && unanswered);
+    let stuck = longer(s.stopping, STOP_MS) || longer(s.asked_since, SENDING_MS) || unanswered;
     // Only the tool's own record can tell whether an unconfirmed instruction arrived.
     let idle = s.process == ChatProcess::On
         && !s.turn
@@ -81,7 +91,7 @@ pub(crate) fn may_open(
         && s.awaiting_since.is_none()
         && s.sending_since.is_none();
     let settled = s.asked_since.is_none() && s.compacting_since.is_none();
-    let idle_too = idle && settled && (s.unknown || why == ReopenFor::Trust);
+    let idle_too = idle && settled && (s.unknown || s.missing_link || why == ReopenFor::Trust);
     if !why.by_user() || gone || stuck || idle_too {
         Ok(())
     } else if s.process == ChatProcess::On && !idle {

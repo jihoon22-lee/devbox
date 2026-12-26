@@ -80,6 +80,13 @@ fn fixed(command: &str) -> bool {
 pub struct Synthetic;
 
 impl Tool for Synthetic {
+    fn delegates(&self) -> crate::delegate::DelegateWay {
+        crate::delegate::DelegateWay::Server {
+            parent: crate::delegate::ServerParent::Tool,
+            again: true,
+        }
+    }
+
     fn support(&self) -> &'static [(SupportItem, Support)] {
         &SUPPORT
     }
@@ -279,6 +286,7 @@ struct State {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 enum ToTool<'a> {
+    TurnSeen(&'a str),
     Open(&'a Open),
     Command(&'a Command),
     Close(bool),
@@ -287,6 +295,7 @@ enum ToTool<'a> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum FromTool {
+    WaitForTurn(String),
     Event(Box<Event>),
     Process(ProcessStep),
     WakeMs(u64),
@@ -323,6 +332,7 @@ impl SyntheticAdapter {
             Command::Set { key, .. } => WriteKind::Setting(*key),
             Command::Compact => WriteKind::Compact,
             Command::EndWork { .. } => WriteKind::Other,
+            Command::Tell { .. } => return,
         };
         self.send(step, Some(kind), ToTool::Command(&command));
     }
@@ -359,6 +369,7 @@ impl SyntheticAdapter {
                 }
                 step.events.push(*event);
             }
+            Ok(FromTool::WaitForTurn(turn)) => self.send(step, None, ToTool::TurnSeen(&turn)),
             Ok(FromTool::Process(process)) => step.process = Some(process),
             Ok(FromTool::WakeMs(ms)) => self.0.wake_ms = ms,
             Err(_) => {}

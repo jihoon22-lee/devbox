@@ -121,10 +121,16 @@ impl Actor {
             return Ok(false);
         }
         let id = self.id.clone();
-        let (rows, requests) = self
+        let (rows, requests, partner) = self
             .svc
             .db
-            .read(move |tx| Ok((chats::unfinished(tx, &id)?, chats::open_requests(tx, &id)?)))
+            .read(move |tx| {
+                Ok((
+                    chats::unfinished(tx, &id)?,
+                    chats::open_requests(tx, &id)?,
+                    crate::delegation::again::partner(tx, &id)?,
+                ))
+            })
             .await
             .internal("read instructions")?;
         let proven = self
@@ -132,7 +138,8 @@ impl Actor {
             .as_ref()
             .and_then(|link| link.tool.resume_proven());
         let quiet = self.rest.used.elapsed();
-        let facts = IdleFacts::of(&chat.record, &rows, requests.len(), running, quiet, proven);
+        let mut facts = IdleFacts::of(&chat.record, &rows, requests.len(), running, quiet, proven);
+        facts.partner = partner;
         Ok(may_stop(&facts, limit))
     }
 
@@ -188,6 +195,7 @@ impl Actor {
     async fn open_for_stored(&mut self) -> Result<()> {
         let (chat, _) = self.row().await?;
         let ask = Ask {
+            delegated: None,
             act: Box::new(|_, _, _, _| Ok(None)),
             answer: Arc::new(|_, _| Ok(())),
             // It was answered: nobody is there to ask.

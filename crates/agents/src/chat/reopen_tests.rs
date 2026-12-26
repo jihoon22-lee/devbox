@@ -16,6 +16,7 @@ fn standing(process: ChatProcess) -> Standing {
         awaiting_since: None,
         sending_since: None,
         unknown: false,
+        missing_link: false,
         stopping: None,
         asked_since: None,
         compacting_since: None,
@@ -83,7 +84,44 @@ fn the_reasons_of_the_daemon_were_decided_by_its_next_step() {
 }
 
 #[test]
-fn an_open_conversation_opens_only_to_look_for_a_delivery() {
+fn restoring_a_missing_link_requires_an_idle_settled_parent() {
+    let missing = Standing {
+        missing_link: true,
+        ..standing(ChatProcess::On)
+    };
+    assert_eq!(user(missing), "ok");
+    for busy in [
+        Standing {
+            turn: true,
+            ..missing
+        },
+        Standing {
+            requests: true,
+            ..missing
+        },
+        Standing {
+            awaiting_since: Some(NOW),
+            ..missing
+        },
+        Standing {
+            sending_since: Some(NOW),
+            ..missing
+        },
+        Standing {
+            asked_since: Some(NOW),
+            ..missing
+        },
+        Standing {
+            compacting_since: Some(NOW),
+            ..missing
+        },
+    ] {
+        assert_ne!(user(busy), "ok", "{busy:?}");
+    }
+}
+
+#[test]
+fn an_open_conversation_can_reopen_to_look_for_a_delivery() {
     let open = name(AgentsError::ChatOpen {});
     let running = name(AgentsError::TurnRunning {});
     for turn in [false, true] {

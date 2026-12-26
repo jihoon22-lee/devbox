@@ -20,6 +20,12 @@ const unsaved = new Map<string, { base: DraftParts; asked?: DraftParts }>();
 
 export { wasDeleted };
 
+export function sameChildAnswer(a: Quote, b: Quote) {
+  return (
+    a.source.kind === "child" && b.source.kind === "child" && a.source.number === b.source.number && a.text === b.text
+  );
+}
+
 function recovered(shared: DraftParts, base: DraftParts, held = NONE, conflict?: () => void): DraftParts {
   function merge<T extends { id: string }>(current: T[], before: T[], local: T[]) {
     const prior = new Map(before.map((item) => [item.id, item]));
@@ -40,7 +46,10 @@ function recovered(shared: DraftParts, base: DraftParts, held = NONE, conflict?:
   return {
     images: merge(shared.images, base.images, held.images),
     pending: merge(shared.pending, base.pending, held.pending),
-    quotes: merge(shared.quotes, base.quotes, held.quotes),
+    // A different window can have saved the same child result under a different quote ID.
+    quotes: merge(shared.quotes, base.quotes, held.quotes).filter(
+      (q, i, all) => !all.some((earlier, j) => j < i && sameChildAnswer(earlier, q)),
+    ),
   };
 }
 
@@ -78,6 +87,8 @@ function isSource(value: unknown): value is QuoteSource {
       );
     case "note":
       return texts(value, "root", "path") && numbers(value, "from", "to", ...given(value, "startColumn", "endColumn"));
+    case "child":
+      return texts(value, "title") && numbers(value, "number");
     case "terminal":
     case "log":
       return texts(value, "title");
@@ -212,6 +223,11 @@ export const useParts = create<{
 }));
 
 export const partsOf = (task: string): DraftParts => useParts.getState().parts[task] ?? NONE;
+
+/** A local fallback must never consume a receipt shared by all windows. */
+export function savedChildAnswer(task: string, quote: Quote) {
+  return !!stored()?.[task]?.quotes.some((q) => sameChildAnswer(q, quote));
+}
 
 /** A local recovery alone would leave the daemon's row exposed to cleanup in another window. */
 export function reserveImage(task: string, id: string, name: string): boolean {

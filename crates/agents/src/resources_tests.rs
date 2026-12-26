@@ -302,6 +302,7 @@ async fn live_task() -> LiveTask {
         terminal.clone(),
         vec![],
         crate::AgentRuntime {
+            mask: std::sync::Arc::new(|text| Box::pin(async move { Some(text) })),
             devbox_bin: "/owned/devbox".into(),
             use_scope: true,
             cleanup_after_close: false,

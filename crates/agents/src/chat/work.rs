@@ -5,14 +5,14 @@ use super::{
     conversation::features_of,
     model::{ChatProcess, ChatRecord},
     procs::{self, Named, Own, Proc, host_generation, line, of_scopes, of_task},
-    reopen::ReopenFor,
+    reopen::{ReopenFor, timed_out_without_turn},
     store::{self as chats, ReadChat},
     wire::ConfigureChat,
 };
 use crate::{
     model::{AgentMode, AgentTask, AgentsError},
     resources::control_group,
-    service::{AgentsService, Result},
+    service::{AgentsService, Result, now_ms},
 };
 use devbox_harness::{
     adapter::{Tool, TurnBy},
@@ -23,6 +23,7 @@ use nix::{
     sys::signal::{Signal, kill},
     unistd::Pid,
 };
+use sha2::{Digest, Sha256};
 use std::{convert::Infallible, path::Path, sync::Arc};
 use tokio::{
     sync::oneshot,
@@ -38,59 +39,22 @@ const END: Duration = Duration::from_secs(2);
 const PROC: &str = "/proc";
 const CGROUPS: &str = "/sys/fs/cgroup";
 
-/// What a confirmation is bound to. A list of what runs would be another one with every second of
-/// a build.
-struct Shown {
-    generation: u32,
-    /// The instruction that is open or on its way, as the number of those that went out by then.
-    instruction: Option<u64>,
-}
-
-impl Shown {
-    fn text(&self) -> String {
-        let instruction = self.instruction.map(|number| number.to_string());
-        format!("{}:{}", self.generation, instruction.unwrap_or_default())
-    }
-
-    /// Whether who confirmed `state` knew of all that is open or on its way now. What was open
-    /// then may have ended.
-    fn known_to(&self, state: &str) -> bool {
-        let of = state.split_once(':').map(|(generation, _)| generation);
-        match self.instruction {
-            Some(_) => state == self.text(),
-            None => of == Some(self.generation.to_string().as_str()),
-        }
-    }
-}
-
 /// What is stored of a conversation, as far as it can be read.
 struct Stored {
     generation: u32,
     record: Option<ChatRecord>,
     /// An instruction is being sent.
     sending: bool,
+    requests: Vec<(u64, String)>,
     /// The database did not answer, so nothing is known. `record` alone can also be missing
     /// because this version cannot read it.
     failed: bool,
 }
 
-impl Stored {
-    fn shown(&self) -> Shown {
-        let record = self.record.as_ref();
-        let open = record.is_some_and(|record| {
-            let turn = record.turn.as_ref();
-            record.awaiting_turn.is_some() || turn.is_some_and(|turn| turn.by == TurnBy::User)
-        });
-        Shown {
-            generation: self.generation,
-            // Nothing more goes out of a conversation that cannot be read.
-            instruction: (open || self.sending).then(|| record.map_or(0, |record| record.sends)),
-        }
-    }
-
-    fn known_to(&self, state: &str) -> bool {
-        !self.failed && self.shown().known_to(state)
-    }
+fn live_compaction(record: &ChatRecord) -> Option<i64> {
+    record
+        .compacting
+        .filter(|&since| !timed_out_without_turn(since, record.turn.is_some(), now_ms()))
 }
 
 /// What an end of the conversation's tool would end too.
@@ -106,7 +70,56 @@ pub(crate) struct StillRunning {
     pub known: bool,
 }
 
+// Keep identities separate so the end of one job never invalidates consent
+// for another. No commands or request bodies leave the daemon in this value.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Consent {
+    scope: String,
+    sending: bool,
+    user_turn: Option<String>,
+    work: std::collections::BTreeSet<String>,
+}
+
+fn digest(value: impl serde::Serialize) -> String {
+    let bytes = serde_json::to_vec(&value).expect("work identity");
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+impl Consent {
+    fn include_jobs(&mut self, work: &[&Proc]) {
+        // Only a parent that is itself work can cover its workers. Siblings
+        // started independently by the tool each need their own confirmation.
+        let starts: std::collections::HashMap<_, _> = work.iter().map(|proc| proc.id()).collect();
+        for proc in work {
+            // A multiplexer can launch a new session under an already confirmed job.
+            if proc.pid == proc.session
+                || starts
+                    .get(&proc.ppid)
+                    .is_none_or(|start| *start > proc.started)
+            {
+                self.work.insert(digest(("process", proc.id())));
+            }
+        }
+    }
+}
+
 impl StillRunning {
+    fn known_to(&self, confirmed: Option<&str>) -> bool {
+        let Some(shown) = confirmed.and_then(|text| serde_json::from_str::<Consent>(text).ok())
+        else {
+            return false;
+        };
+        let Ok(now) = serde_json::from_str::<Consent>(&self.state) else {
+            return false;
+        };
+        now.scope == shown.scope
+            && now.work.is_subset(&shown.work)
+            && (!now.sending || shown.sending)
+            && (now.user_turn.is_none()
+                || now.user_turn == shown.user_turn
+                || (shown.sending && shown.user_turn.is_none()))
+    }
+
     /// Nothing ends that the user would have to be asked about.
     pub(super) fn none(&self) -> bool {
         !self.turn && self.total == 0 && self.known
@@ -244,10 +257,17 @@ impl AgentsService {
         let id = task.id.clone();
         let read = self
             .db
-            .read(move |tx| Ok((chats::read(tx, &id)?, chats::sending(tx, &id)?)))
+            .read(move |tx| {
+                let requests = chats::open_requests(tx, &id)?
+                    .into_iter()
+                    .map(|row| (row.position, row.key))
+                    .collect();
+                Ok((chats::read(tx, &id)?, chats::sending(tx, &id)?, requests))
+            })
             .await;
         match read {
-            Ok((ReadChat::Found(chat), sending)) => Stored {
+            Ok((ReadChat::Found(chat), sending, requests)) => Stored {
+                requests,
                 generation: chat.generation,
                 record: Some(chat.record),
                 sending,
@@ -257,14 +277,38 @@ impl AgentsService {
                 generation: task.chat.map_or(0, |chat| chat.generation),
                 record: None,
                 failed: read.is_err(),
-                sending: read.is_ok_and(|(_, sending)| sending),
+                sending: read.is_ok_and(|(_, sending, _)| sending),
+                requests: Vec::new(),
             },
         }
     }
 
+    /// Only facts that can change consent while the host is reporting output.
+    /// Do not restart a process scan for text, usage or other timeline changes.
+    pub(super) async fn consent_facts(&self, task: &AgentTask) -> Result<Vec<u8>> {
+        let stored = self.stored(task).await;
+        if stored.failed {
+            return Err(Fail::Internal("read work for confirmation".into()));
+        }
+        let facts = stored.record.as_ref().map(|r| {
+            (
+                r.process,
+                r.sends,
+                &r.turn,
+                &r.awaiting_turn,
+                live_compaction(r),
+                &r.work,
+                r.tool_process,
+                &r.baseline,
+                features_of(r).work,
+            )
+        });
+        serde_json::to_vec(&(stored.generation, stored.sending, stored.requests, facts))
+            .internal("compare work for confirmation")
+    }
+
     pub(crate) async fn still_running(&self, task: &AgentTask) -> StillRunning {
         let stored = self.stored(task).await;
-        let state = stored.shown().text();
         let (generation, sending) = (stored.generation, stored.sending);
         let readable = stored.record.is_some();
         let record = stored.record.unwrap_or_default();
@@ -288,20 +332,52 @@ impl AgentsService {
             baseline: procs::baseline(&record, &processes.now),
             helpers: tool.map_or(&[], Tool::helpers),
         };
-        let mut lines: Vec<&str> = procs::work(&processes.all, &own)
-            .into_iter()
-            .map(|proc| proc.command.as_str())
-            .collect();
+        let work = procs::work(&processes.all, &own);
+        let jobs = record.work.iter().flatten().filter(|_| on);
+        let compacting = live_compaction(&record);
+        let state = if stored.failed {
+            String::new()
+        } else {
+            let mut consent = Consent {
+                scope: digest((&task.id, generation, record.sends, known)),
+                sending: sending || record.awaiting_turn.is_some(),
+                user_turn: None,
+                work: Default::default(),
+            };
+            if let Some(turn) = &record.turn {
+                let id = digest(("turn", turn.by, &turn.id, turn.started_ms));
+                if turn.by == TurnBy::User && !turn.quiet {
+                    consent.user_turn = Some(id);
+                } else {
+                    consent.work.insert(id);
+                }
+            }
+            if let Some(since) = compacting {
+                consent.work.insert(digest(("compact", since)));
+            }
+            for request in &stored.requests {
+                consent.work.insert(digest(("request", request)));
+            }
+            for job in jobs.clone() {
+                consent.work.insert(digest(("job", job)));
+            }
+            consent.include_jobs(&work);
+            serde_json::to_string(&consent).expect("work identities")
+        };
+        let mut lines: Vec<&str> = work.into_iter().map(|proc| proc.command.as_str()).collect();
         // Work that is a process as well is among them already.
         let alone = lines.is_empty();
-        let told = record.work.iter().flatten().filter(|_| on);
         lines.extend(
-            told.filter(|work| alone || !work.process)
+            jobs.filter(|work| alone || !work.process)
                 .map(|work| work.command.as_str()),
         );
         StillRunning {
             state,
-            turn: record.turn.is_some() || record.awaiting_turn.is_some() || sending,
+            turn: record.turn.is_some()
+                || compacting.is_some()
+                || record.awaiting_turn.is_some()
+                || sending
+                || !stored.requests.is_empty(),
             items: lines.iter().take(NAMED).copied().map(line).collect(),
             total: u32::try_from(lines.len()).unwrap_or(u32::MAX),
             known,
@@ -321,22 +397,23 @@ impl AgentsService {
         if task.mode != AgentMode::Chat {
             return Ok(HeldChat {
                 stop_running,
-                asked: true,
+                confirmed: None,
                 held: None,
             });
         }
         let service = self.chats.service()?;
         let (lets_go, until) = oneshot::channel();
+        let confirmed = confirmed.filter(|_| stop_running).map(str::to_owned);
         self.chats
-            .ask(&task.id, |reply| ActorMessage::Hold { until, reply })
+            .ask(&task.id, |reply| ActorMessage::Hold {
+                until,
+                confirmed: confirmed.clone(),
+                reply,
+            })
             .await?;
-        let asked = match confirmed {
-            Some(state) if stop_running => self.stored(task).await.known_to(state),
-            _ => false,
-        };
         let held = HeldChat {
             stop_running,
-            asked,
+            confirmed,
             held: Some(Held {
                 service,
                 id: task.id.clone(),
@@ -351,11 +428,15 @@ impl AgentsService {
     /// a while after it has taken hold, it looks once more right before it ends anything: the tool
     /// can begin a turn by itself.
     pub(crate) async fn look_again(&self, held: &HeldChat, task: &AgentTask) -> Result<()> {
-        if held.asked {
+        if held.held.is_none() {
             return Ok(());
         }
+        self.check_work(task, held.confirmed.as_deref()).await
+    }
+
+    pub(super) async fn check_work(&self, task: &AgentTask, confirmed: Option<&str>) -> Result<()> {
         let left = self.still_running(task).await;
-        if left.none() {
+        if left.none() || left.known_to(confirmed) {
             return Ok(());
         }
         Err(left.refusal(&task.id))
@@ -364,14 +445,12 @@ impl AgentsService {
     /// Whether the user has `confirmed` that what still runs ends with the tool. Without that it
     /// is refused with what runs. During a turn nobody is asked: nothing ends before it is over,
     /// and what runs then is looked at then.
-    pub(super) async fn may_end(&self, task: &AgentTask, confirmed: Option<&str>) -> Result<bool> {
+    pub(crate) async fn may_end(&self, task: &AgentTask, confirmed: Option<&str>) -> Result<bool> {
         let left = self.still_running(task).await;
         if left.turn || left.none() {
             return Ok(false);
         }
-        if let Some(state) = confirmed
-            && self.stored(task).await.known_to(state)
-        {
+        if left.known_to(confirmed) {
             return Ok(true);
         }
         Err(left.refusal(&task.id))
@@ -418,8 +497,7 @@ pub(super) async fn end_all<L: Future<Output = Result<Vec<Proc>>>>(
 /// A conversation that waits for whoever ends or reopens it. Dropping it lets go.
 pub(crate) struct HeldChat {
     stop_running: bool,
-    /// The user has confirmed the end of what runs, or it is a command-line task.
-    asked: bool,
+    confirmed: Option<String>,
     /// `None` for a command-line task.
     held: Option<Held>,
 }
@@ -443,6 +521,23 @@ impl HeldChat {
             .ask(&held.id, |reply| ActorMessage::Configure {
                 request,
                 held: true,
+                reply,
+            })
+            .await
+    }
+
+    pub(crate) async fn save_delegation(
+        self,
+        save: crate::delegation::settings::Save,
+    ) -> Result<()> {
+        let Some(held) = self.held else {
+            return Err(AgentsError::NotChat {}.into());
+        };
+        held.service
+            .chats
+            .ask(&held.id, |reply| ActorMessage::SaveDelegation {
+                save: Box::new(save),
+                stop_running: self.stop_running,
                 reply,
             })
             .await

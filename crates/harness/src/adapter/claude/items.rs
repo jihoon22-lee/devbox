@@ -1,7 +1,7 @@
 //! What the model says and calls, as items: answers, thinking and tool calls, and which of them
 //! are still open.
 
-use super::{Session, wire};
+use super::{Session, delegate, wire};
 use crate::adapter::diff::{marked, sides, whole};
 use crate::adapter::{Event, ItemUpdate, Step};
 use crate::model::text::{Cleaner, clean, sha256_hex, short_id, visible};
@@ -155,8 +155,7 @@ pub(super) fn body(tool: &str, input: &Value) -> Option<ChatItemBody> {
             edited(&text(&input.notebook_path), ChatFileChange::Edit, diff)
         }
         _ => {
-            let mcp = name.strip_prefix("mcp__");
-            let (server, name) = match mcp.and_then(|rest| rest.split_once("__")) {
+            let (server, name) = match delegate::mcp(name) {
                 Some((server, tool)) => (Some(visible(server)), tool),
                 None => (None, name),
             };
@@ -532,8 +531,10 @@ impl Session {
         if let Some(asked) = asked {
             *shown = true;
             if *input != hash(asked)
-                && let Some(body) = body(tool, asked)
+                && let Some(mut body) = body(tool, asked)
             {
+                // A hook's changed input must not restore a rejected server.
+                delegate::unclaim(&self.0.open, &mut body);
                 **stored = kept(&body, again);
                 *input = hash(asked);
                 step.events.push(Event::Item(ItemUpdate {

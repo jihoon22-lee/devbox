@@ -1,11 +1,13 @@
 import { type ReactNode, useId } from "react";
-import type { ChatSupport, SettingKey } from "../../../rpc/gen/rpc";
+import type { ChatSupport, Rights, SettingKey } from "../../../rpc/gen/rpc";
 import type { Choice } from "../../../ui";
 import s from "../Agents.module.css";
 import { SettingMenu } from "../chat/SettingPicker";
 import { AS_SET, choicesOf, modelChoices, noChoice, ownNote, topic } from "../chat/settingView";
 import { type ToolText, toolText } from "../chat/toolText";
 import { shown } from "../chat/unseen";
+import { wider } from "../delegation/delegationText";
+import { fits, stepsFor } from "../delegation/pairs";
 import { FIELD, valueName } from "./chatMode";
 import { gone, SETTINGS, type StartChoice } from "./choices";
 
@@ -36,11 +38,14 @@ export function StartSettings({
   choice,
   disabled,
   onChoose,
+  parent,
 }: {
   tool: string;
   support: ChatSupport | undefined;
   choice: StartChoice;
   disabled: boolean;
+  /** A delegated target must choose an explicit permission within this limit. */
+  parent?: Rights;
   onChoose(patch: Partial<StartChoice>): void;
 }): ReactNode {
   const uid = useId();
@@ -56,18 +61,32 @@ export function StartSettings({
     <div className={s.settings}>
       {SETTINGS.map((key) => {
         const value = choice[key];
-        const name = valueName(key, value, support);
+        const target = parent && key === "permission";
+        const name = target && value === undefined ? "선택하세요" : valueName(key, value, support);
         const list = listOf(key, support, choice, text);
-        const choices: Choice[] = list.choices.map((each) => ({ ...each, label: shown(each.label) }));
+        const choices: Choice[] = list.choices
+          .filter((each) => !target || each.value !== null)
+          .map((each) => {
+            const label = shown(each.label);
+            if (!target) return { ...each, label };
+            const child = stepsFor(support, each.value ?? undefined)?.child;
+            if (fits(child, parent)) return { ...each, label };
+            const why = child ? wider : "이 권한을 지금은 쓸 수 없습니다";
+            return { ...each, label, disabled: true, note: [each.note, why].filter(Boolean).join(" ") };
+          });
         // There is always a way back.
-        if (!choices.length && value !== undefined) choices.push({ value: null, label: AS_SET });
+        if (!target && !choices.length && value !== undefined) choices.push({ value: null, label: AS_SET });
         const id = `${uid}-${key}`;
         return (
           <div key={key} className={s.field}>
             <span id={id}>{FIELD[key]}</span>
             <SettingMenu
               name={FIELD[key]}
-              view={{ choices, chosen: value ?? null, message: list.message }}
+              view={{
+                choices,
+                chosen: value ?? null,
+                message: parent ? list.message?.replaceAll("고를", "선택할") : list.message,
+              }}
               off={disabled}
               onChoose={(next) => pick(key, next)}
               className={`${s.control} ${s.setting}`}
@@ -79,7 +98,8 @@ export function StartSettings({
             </SettingMenu>
             {missing === key && (
               <p id={`${id}-gone`} className={s.problem}>
-                {topic(name)} 지금 고를 수 없습니다. 다시 고르세요.
+                {topic(name)}{" "}
+                {parent ? "지금 선택할 수 없습니다. 다시 선택하세요." : "지금 고를 수 없습니다. 다시 고르세요."}
               </p>
             )}
           </div>

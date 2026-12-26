@@ -83,6 +83,7 @@ impl Fixture {
             terminal,
             vec![synth()],
             crate::AgentRuntime {
+                mask: std::sync::Arc::new(|text| Box::pin(async move { Some(text) })),
                 devbox_bin: "/owned/devbox".into(),
                 use_scope: false,
                 cleanup_after_close: false,
@@ -105,6 +106,7 @@ impl Fixture {
             svc.terminal.clone(),
             vec![synth()],
             crate::AgentRuntime {
+                mask: std::sync::Arc::new(|text| Box::pin(async move { Some(text) })),
                 devbox_bin: "/owned/devbox".into(),
                 use_scope: false,
                 cleanup_after_close: false,
@@ -226,6 +228,8 @@ pub(crate) fn task(id: &str, mode: &str, state: AgentState) -> AgentTask {
 
 pub(crate) fn item(body: ChatItemBody) -> StoredItem {
     StoredItem {
+        own: false,
+        by_parent: false,
         at_ms: 1,
         generation: 1,
         turn: None,

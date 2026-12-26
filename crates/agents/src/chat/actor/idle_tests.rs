@@ -39,15 +39,15 @@ async fn soon<T>(what: impl Future<Output = T>) -> T {
 }
 
 /// The host of a conversation, played by the test.
-pub(super) struct Host {
+pub(crate) struct Host {
     /// What it was given for the tool.
-    pub(super) lines: mpsc::UnboundedReceiver<String>,
+    pub(crate) lines: mpsc::UnboundedReceiver<String>,
     says: mpsc::UnboundedSender<(FromHost, Vec<u8>)>,
 }
 
 impl Host {
     /// Its tool says one event, as record `seq`.
-    pub(super) fn say(&self, seq: u64, kind: &str, value: &str) {
+    pub(crate) fn say(&self, seq: u64, kind: &str, value: &str) {
         let line = (entry(seq, Entry::Out), said(kind, value));
         assert!(self.says.send(line).is_ok());
     }
@@ -58,6 +58,11 @@ const LAST: u64 = 9;
 
 /// With `ends` its tool ends when it is told to. Otherwise nothing ends it, and it stays.
 pub(super) fn host(target: &HostTarget, ends: bool) -> Host {
+    // No process has it, so none can be signalled.
+    host_with_pid(target, ends, u32::MAX)
+}
+
+pub(crate) fn host_with_pid(target: &HostTarget, ends: bool, host_pid: u32) -> Host {
     let folder = target.socket.parent().expect("folder");
     std::fs::create_dir_all(folder).expect("owned folder");
     let listener = UnixListener::bind(&target.socket).expect("owned socket");
@@ -65,8 +70,7 @@ pub(super) fn host(target: &HostTarget, ends: bool) -> Host {
         protocol: PROTOCOL,
         task: target.task.clone(),
         generation: target.generation,
-        // No process has it, so none can be signalled.
-        host_pid: u32::MAX,
+        host_pid,
         first_seq: 1,
         next_seq: 1,
         last_write: 0,
@@ -146,13 +150,24 @@ pub(super) async fn conversation(
 
 /// Connects it to a host whose tool is open, or still opens.
 pub(super) async fn hosted(f: &Fixture, actor: &mut Actor, opened: bool, ends: bool) -> Host {
+    let host = scripted(f, "a", opened, ends).await;
+    actor.attach(&Scopes::NotAsked).await;
+    assert!(actor.link.is_some(), "connected");
+    host
+}
+
+/// A host for a service test that lets the real actor attach on the first request.
+pub(crate) async fn scripted(f: &Fixture, id: &str, opened: bool, ends: bool) -> Host {
     let open = Open {
         generation: 1,
         ..Default::default()
     };
     let mut adapter = adapter::tool(Family::Synthetic).open(open.clone());
     if opened {
-        let bytes = said("opened", r#"{"conversation":"c","version":"1.0.0"}"#);
+        let bytes = said(
+            "opened",
+            r#"{"conversation":"c","version":"1.0.0","replaced":false}"#,
+        );
         let stream = Stream::Out;
         adapter.step(Input::Line {
             stream,
@@ -160,16 +175,20 @@ pub(super) async fn hosted(f: &Fixture, actor: &mut Actor, opened: bool, ends: b
         });
     }
     let saved = adapter.save();
-    f.write("a", move |tx, chat, _| {
+    f.write(id, move |tx, chat, _| {
         chat.adapter = Some(saved);
         chat.record.open = Some(open);
         chats::update(tx, chat)
     })
     .await;
-    let host = host(&actor.target(1), ends);
-    actor.attach(&Scopes::NotAsked).await;
-    assert!(actor.link.is_some(), "connected");
-    host
+    host(
+        &HostTarget {
+            task: id.into(),
+            generation: 1,
+            socket: f.svc.paths.agent_socket(id, 1),
+        },
+        ends,
+    )
 }
 
 /// A line of the scripted tool.

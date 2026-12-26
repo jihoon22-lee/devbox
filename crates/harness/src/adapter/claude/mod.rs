@@ -4,6 +4,7 @@ mod command;
 pub use command::can_exclude;
 mod compact;
 mod config;
+mod delegate;
 mod git;
 mod guard;
 mod items;
@@ -458,6 +459,7 @@ impl Session {
             Command::Answer { request, answer } => self.answer(step, &request, &answer),
             Command::Interrupt { turn } => self.stop(step, turn),
             Command::Compact => self.compact(step),
+            Command::Tell { .. } => {}
             Command::EndWork { work } => self.end_work(step, &work),
         }
     }

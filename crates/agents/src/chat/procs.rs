@@ -23,6 +23,7 @@ pub(crate) struct Proc {
     /// The start time of `/proc/<pid>/stat`, which tells the process from a later one.
     pub started: u64,
     pub ppid: i32,
+    pub session: i32,
     /// As the kernel calls it (`comm`).
     pub name: String,
     pub command: String,
@@ -68,11 +69,12 @@ fn process(proc_root: &Path, pid: i32) -> io::Result<Option<Proc>> {
         let fields: Vec<&str> = rest.split_whitespace().collect();
         let ended = matches!(*fields.first()?, "Z" | "X");
         let ppid = fields.get(1)?.parse().ok()?;
+        let session = fields.get(3)?.parse().ok()?;
         let flags: u32 = fields.get(6)?.parse().ok()?;
         let started = fields.get(19)?.parse().ok()?;
-        Some((name.to_owned(), ended, ppid, flags, started))
+        Some((name.to_owned(), ended, ppid, session, flags, started))
     });
-    let Some((name, ended, ppid, flags, started)) = read else {
+    let Some((name, ended, ppid, session, flags, started)) = read else {
         return Err(io::ErrorKind::InvalidData.into());
     };
     if ended {
@@ -84,6 +86,7 @@ fn process(proc_root: &Path, pid: i32) -> io::Result<Option<Proc>> {
         pid,
         started,
         ppid,
+        session,
         command: if command.is_empty() {
             name.clone()
         } else {
@@ -203,6 +206,50 @@ pub(crate) struct Own<'a> {
 pub(crate) fn host_generation(proc: &Proc, instance: &str, task: &str) -> Option<u32> {
     let words = format!(" --instance {instance} agent-host --task {task} --generation ");
     proc.command.rsplit_once(&words)?.1.parse().ok()
+}
+
+/// During setup the host identifies itself in Hello. Once the tool starts
+/// its direct parent is the host. Check identities around the cwd lookup.
+pub(crate) fn host_in_folder(chat: &super::store::ChatRow) -> bool {
+    let root = Path::new("/proc");
+    let inspect = || -> io::Result<bool> {
+        let tool = chat.record.tool_process;
+        let host = if let Some((pid, started)) = tool {
+            let Some(child) = process(root, pid)?.filter(|p| p.started == started) else {
+                return Ok(false);
+            };
+            process(root, child.ppid)?.filter(|p| p.started <= started)
+        } else if !chat.record.started
+            && let Some(id) = chat.record.setup_host
+        {
+            process(root, id.0)?.filter(|p| p.id() == id)
+        } else {
+            None
+        };
+        let Some(host) = host else {
+            return Ok(false);
+        };
+        let Some((_, tail)) = host.command.rsplit_once(" --instance ") else {
+            return Ok(false);
+        };
+        let Some((instance, _)) = tail.split_once(' ') else {
+            return Ok(false);
+        };
+        if host_generation(&host, instance, &chat.id) != Some(chat.generation) {
+            return Ok(false);
+        }
+        let cwd = std::fs::metadata(root.join(host.pid.to_string()).join("cwd"))?;
+        let folder = std::fs::metadata(&chat.record.folder)?;
+        if let Some((pid, started)) = tool
+            && !process(root, pid)?
+                .is_some_and(|now| now.started == started && now.ppid == host.pid)
+        {
+            return Ok(false);
+        }
+        Ok((cwd.dev(), cwd.ino()) == (folder.dev(), folder.ino())
+            && process(root, host.pid)?.is_some_and(|now| now.id() == host.id()))
+    };
+    inspect().unwrap_or(false)
 }
 
 /// What the processes below one are.

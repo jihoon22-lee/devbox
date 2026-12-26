@@ -20,26 +20,19 @@ use std::{
 use tokio::sync::Mutex;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 pub(crate) type Result<T> = std::result::Result<T, Fail<AgentsError>>;
-pub struct AgentRuntime {
-    pub devbox_bin: String,
-    pub use_scope: bool,
-    pub cleanup_after_close: bool,
-    /// Finds agent CLIs the way the user's terminal does.
-    pub shell: Arc<dyn crate::command_path::ShellProbe>,
-    /// Where those lookups are kept. The daemon passes the shared cache, which its environment
-    /// check refreshes.
-    pub lookups: Arc<crate::command_path::LookupCache>,
-    pub conversations: crate::ConversationSettings,
-}
+mod runtime;
+pub use runtime::{AgentRuntime, Mask};
 type ImportLocks = Mutex<HashMap<(String, String), std::sync::Weak<Mutex<()>>>>;
 
 pub struct AgentsService {
+    pub(crate) mask: Mask,
     pub(crate) db: Db,
     pub(crate) hub: Arc<Hub>,
     pub(crate) paths: Paths,
     pub(crate) projects: Arc<ProjectsService>,
     pub(crate) terminal: Arc<TerminalService>,
     pub(crate) profiles: Vec<ToolProfile>,
+    pub(crate) delegation_available: bool,
     pub(crate) devbox_bin: String,
     pub(crate) use_scope: bool,
     pub(crate) reservations: Mutex<()>,
@@ -68,6 +61,8 @@ pub struct AgentsService {
     pub(crate) token_refreshes: crate::metrics::TokenRefreshes,
     /// Text of conversations that is not stored yet.
     pub(crate) live: crate::chat::live::LiveTexts,
+    #[cfg(test)]
+    pub(crate) gate: crate::chat::gate::Gate,
     /// The actors of the conversations.
     pub(crate) chats: crate::chat::Chats,
     pub(crate) conversations: crate::ConversationSettings,
@@ -139,6 +134,8 @@ impl AgentsService {
             projects,
             terminal,
             profiles,
+            delegation_available: crate::delegation::AVAILABLE,
+            mask: runtime.mask,
             devbox_bin: runtime.devbox_bin,
             use_scope: runtime.use_scope,
             reservations: Mutex::new(()),
@@ -159,6 +156,8 @@ impl AgentsService {
             started_ms: now_ms(),
             token_refreshes: Default::default(),
             live: Default::default(),
+            #[cfg(test)]
+            gate: Default::default(),
             chats: Default::default(),
             conversations: runtime.conversations,
             unobserved: Default::default(),

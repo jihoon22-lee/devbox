@@ -133,6 +133,20 @@ pub(in crate::adapter) enum News {
 }
 
 pub(in crate::adapter) trait Part: Tool {
+    /// Only the built-in tools take a delegation server and answer its permission requests.
+    fn delegation_option(&self) -> Option<&'static str> {
+        None
+    }
+    /// A server and tool written as one name.
+    fn split_delegate(
+        &self,
+        _open: &Open,
+        _name: &str,
+        _title: Option<&str>,
+    ) -> Option<&'static str> {
+        None
+    }
+
     /// The lowest version that is opened.
     fn needs(&self) -> Option<&'static str> {
         None

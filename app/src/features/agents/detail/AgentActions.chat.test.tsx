@@ -8,7 +8,7 @@ import { useQueueEdits } from "../chat/queueEditing";
 import { returning } from "../chat/submission";
 import { fakeClock } from "../chat/test-layout";
 import type { AgentTask } from "../model";
-import { chatTask, task } from "../test-fixtures";
+import { chatTask, conversation, task } from "../test-fixtures";
 import { AgentActions } from "./AgentActions";
 import { useDrafts } from "./drafts";
 
@@ -107,6 +107,15 @@ test("cancelling what still runs keeps the confirmation", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+async function confirmEnd(wire: ProjectWire, dialog: HTMLElement) {
+  const button = within(dialog).getByRole("button", { name: "세션 끝내기" });
+  await sent(wire, "agents.conversation", 1);
+  expect(button).toBeDisabled();
+  await act(async () => wire.reply("agents.conversation", conversation("a1")));
+  await waitFor(() => expect(button).toBeEnabled());
+  await userEvent.click(button);
+}
+
 test("ending a conversation sends no confirmation first", async () => {
   const { wire } = await show(inPlace);
   await fromMenu("세션 끝내기");
@@ -114,7 +123,7 @@ test("ending a conversation sends no confirmation first", async () => {
   expect(confirm).toHaveAccessibleDescription(
     "이 대화를 끝냅니다. 답변 중이거나 도구가 실행해 둔 프로그램이 남아 있으면 먼저 보여 주고 다시 묻습니다. 끝낸 뒤에는 이 대화에 지시할 수 없습니다. 폴더와 파일은 그대로 남습니다: /fixture/worktree",
   );
-  await userEvent.click(within(confirm).getByRole("button", { name: "세션 끝내기" }));
+  await confirmEnd(wire, confirm);
   expect(await sent(wire, "agents.close", 1)).toEqual({ id: "a1", stopRunning: false });
   await refuse(wire, "agents.close", "agents.work_running", busy);
   const asking = await screen.findByRole("dialog", { name: "아직 실행 중인 작업이 있습니다" });
@@ -282,7 +291,7 @@ test("a preparing worktree conversation offers a non-destructive end instead of 
   const dialog = await screen.findByRole("dialog", { name: "세션 끝내기 · 작업 a1" });
   expect(dialog).toHaveAccessibleDescription(/시작을 취소합니다.*작업 폴더.*agent\/a1 브랜치.*남습니다/);
   expect(dialog).not.toHaveAccessibleDescription(/폴더가 없습니다|디스크/);
-  await userEvent.click(within(dialog).getByRole("button", { name: "세션 끝내기" }));
+  await confirmEnd(wire, dialog);
   expect(await sent(wire, "agents.close", 1)).toEqual({ id: "a1", stopRunning: false });
   await act(async () => wire.reply("agents.close", { ...item, state: "closed", closedHow: "ended" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -299,6 +308,6 @@ test("ending a conversation before launch explains cancellation", async () => {
   await fromMenu("세션 끝내기");
   const dialog = await screen.findByRole("dialog", { name: "세션 끝내기 · 작업 a1" });
   expect(dialog).toHaveAccessibleDescription(/아직 지시를 보내지 않았다면 시작을 취소합니다/);
-  await userEvent.click(within(dialog).getByRole("button", { name: "세션 끝내기" }));
+  await confirmEnd(wire, dialog);
   expect(await sent(wire, "agents.close", 1)).toEqual({ id: "a1", stopRunning: false });
 });

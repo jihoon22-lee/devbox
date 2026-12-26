@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::net::UnixStream;
-use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf, UCred};
 use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::timeout;
@@ -83,7 +83,11 @@ pub fn own_uid() -> u32 {
 
 /// Both ends ask this before they say anything.
 pub(crate) fn peer_is(stream: &UnixStream, uid: u32) -> bool {
-    stream.peer_cred().is_ok_and(|peer| peer.uid() == uid)
+    stream.peer_cred().is_ok_and(|peer| same_user(&peer, uid))
+}
+
+pub(crate) fn same_user(peer: &UCred, uid: u32) -> bool {
+    peer.uid() == uid
 }
 
 impl HostClient {
@@ -94,6 +98,22 @@ impl HostClient {
     /// `None` once the connection is gone. Safe to cancel.
     pub async fn next(&mut self) -> Option<Received> {
         self.entries.recv().await
+    }
+
+    /// Snapshot of records already queued for this client. None once
+    /// disconnected and drained, like next().
+    pub fn queued(&self) -> Option<usize> {
+        let closed = self.entries.is_closed();
+        let count = self.entries.len();
+        (!closed || count != 0).then_some(count)
+    }
+
+    /// A worker may outlive this connection. Neither retaining this check
+    /// nor calling it keeps the client or its writer open.
+    pub fn connected(&self) -> impl Fn() -> bool + Clone + Send + use<> {
+        let shared = self.shared.clone();
+        let client = self.queue.downgrade();
+        move || client.strong_count() != 0 && !shared.closed.load(Ordering::SeqCst)
     }
 
     /// Queues the message. `Ok` does not say that the host got it: the next Hello does.

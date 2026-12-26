@@ -11,6 +11,9 @@ import sys
 import tempfile
 import time
 
+sys.path.append(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+import asker  # noqa: E402
+
 # A piece of what `say:` sends at once.
 SAY_CHUNK = 64 * 1024
 
@@ -49,12 +52,69 @@ class Words:
     def answer(self, key, turn, text, open_=False):
         self.item(key, turn, {"kind": "answer", "text": text, "questions": []}, open_)
 
+    def take_delegate(self, given):
+        """`Open.delegate`: {"server", "program", "arguments"}."""
+        servers = {given["server"]: {"command": given["program"], "args": given["arguments"]}} if given else {}
+        self.servers = servers
+        if not (self.words or {}).get("late"):
+            self.start_server(servers)
+
+    def start_server(self, servers):
+        def observe(number, text):
+            self.record(json.dumps({"reply": number, "text": text}))
+
+        try:
+            self.asker.take(servers, cwd=self.folder, observe=observe if (self.words or {}).get("replies") else None)
+        except OSError:
+            self.servers = {}
+            self.record(json.dumps({"serverMissing": True}))
+
+    def asked_word(self, turn, verb, rest):
+        """A word of `asker.py`: its answer is the answer of the turn."""
+        # The MCP socket can overtake stdout. Make the synthetic caller
+        # wait until the adapter saw this turn before asking it for work.
+        if verb in ("call", "calls") and self.servers and self.words.get("sync"):
+            self.seen_turn = None
+            self.write(json.dumps({"waitForTurn": turn}))
+            if not self.listen(turn, done=lambda: self.seen_turn == turn):
+                return
+        gate = self.words.get("callsGate")
+        if verb == "calls" and gate:
+            with open(gate + ".ready", "w"):
+                pass
+            if not self.listen(turn, done=lambda: os.path.exists(gate)):
+                return
+        # A second test conversation can be given the same entry as the first.
+        other = self.words.get("otherServer")
+        if other and verb == "call" and not self.servers:
+            with open(other, encoding="utf-8") as entry:
+                self.start_server(json.load(entry))
+        server = self.asker.server
+        if verb != "shell" and self.servers and (not server or server.process.poll() is not None):
+            self.start_server(self.servers)
+        work = asker.Work(self.asker, verb, rest, self.folder)
+        if self.listen(turn, done=work.done.is_set):
+            if verb == "call" and self.servers and self.words.get("items"):
+                name, _, arguments = rest.partition(" ")
+                self.tool_item(turn, next(iter(self.servers)), name, arguments, work.text)
+            self.answer(f"{turn}-answer", turn, work.text)
+        else:
+            work.cancel()
+
+    def tool_item(self, turn, server, name, arguments, result):
+        self.item(f"{turn}-tool", turn, {"kind": "tool", "server": server, "name": name, "input": arguments,
+                                        "output": {"text": result, "leftOut": 0}, "status": "done"})
+
     def word(self, turn, text):
+        if self.words.get("child"):
+            text = text.removeprefix("Another coding agent of the same user gives you this task through Devbox. Its instruction:\n\n")
         self.emit("turnStarted", {"turn": turn, "by": "user", "quiet": False})
         verb, separator, rest = text.partition(": ")
-        verb = verb if separator or text in ("ask", "compact", "images") else None
+        verb = verb if separator or text in ("ask", "compact", "images", "tools") else None
         end = {"type": "completed"}
-        if verb == "run":
+        if verb == "foreign":
+            self.tool_item(turn, "devbox", rest, "{}", "")
+        elif verb == "run":
             self.run_word(turn, rest)
         elif verb == "patch":
             self.patch_word(turn, rest)
@@ -79,10 +139,12 @@ class Words:
             self.stay_word(turn, rest)
         elif verb == "say":
             self.say_word(turn, rest)
+        elif verb in asker.WORDS:
+            self.asked_word(turn, verb, rest)
         self.stream = None
         if self.turn != turn:
             return
-        if end["type"] == "completed":
+        if end["type"] == "completed" and verb not in asker.WORDS:
             self.answer(f"{turn}-answer", turn, f"echo: {text}")
         self.emit("turnEnded", {"turn": turn, "end": end})
         if verb == "stay":
@@ -242,6 +304,9 @@ class Words:
 
     def reap(self):
         """Tells of the commands that ended by themselves."""
+        gate = self.words.get("late")
+        if gate and self.servers and not self.asker.server and os.path.exists(gate):
+            self.start_server(self.servers)
         ended = [process for process, stay in self.stays.items() if stay["child"].poll() is not None]
         for process in ended:
             stay = self.stays.pop(process)
@@ -337,6 +402,9 @@ class Words:
             message = json.loads(line)
         except ValueError:
             return
+        if "turnSeen" in message:
+            self.seen_turn = message["turnSeen"]
+            return
         command = message.get("command", {}).get("type")
         # One thing is made at a time.
         if during and ("open" in message or command in ("instruct", "compact")):
@@ -359,6 +427,15 @@ class Words:
                     return
                 self.reap()
         finally:
+            asker.stop_shells()
+            if self.asker.server:
+                process = self.asker.server.process
+                self.asker.close()
+                try:
+                    process.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
             # Also what stayed after its turn.
             for stay in self.stays.values():
                 self.kill(stay["child"])

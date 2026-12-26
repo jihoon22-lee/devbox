@@ -367,6 +367,7 @@ async fn a_delivery_the_user_confirms_becomes_an_item() {
         version: 1,
         hash: "h".into(),
         stored: Some(StoredInstruction {
+            by_parent: false,
             content: said_text("go on"),
             reason: None,
             at_ms: 1,

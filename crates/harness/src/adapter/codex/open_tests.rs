@@ -50,6 +50,7 @@ pub(super) fn open_of(folder: &str) -> Open {
         unsure: false,
         pi_home: None,
         from_terminal: false,
+        delegate: None,
     }
 }
 

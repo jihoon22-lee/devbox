@@ -100,6 +100,12 @@ pub(super) fn arguments(open: &Open) -> Vec<String> {
     for (name, value) in named {
         words.extend(value.map(|value| format!("{name}={value}")));
     }
+    if let Some(delegate) = &open.delegate {
+        let config = json!({"mcpServers": {(&delegate.server): {
+            "command": delegate.program, "args": delegate.arguments
+        }}});
+        words.push(format!("--mcp-config={config}"));
+    }
     words
 }
 

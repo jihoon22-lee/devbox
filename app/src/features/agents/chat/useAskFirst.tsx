@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { RpcError } from "../../../rpc/client";
 import type { AgentsError, TrustAnswer } from "../../../rpc/gen/rpc";
+import { type Seats, SeatsDialog } from "../delegation/SeatsDialog";
 import { StillRunningDialog } from "./StillRunningDialog";
 import { TrustDialog } from "./TrustDialog";
 import { WidenDialog } from "./WidenDialog";
@@ -32,6 +33,7 @@ export interface Widening {
 
 type Refusal<Code> = Extract<AgentsError, { code: Code }>;
 type Question =
+  | { kind: "seats"; detail: Seats }
   | { kind: "trust"; detail: Refusal<"agents.folder_trust">["detail"] }
   | { kind: "running"; detail: Refusal<"agents.work_running">["detail"] }
   | { kind: "widen"; detail: Widening };
@@ -47,6 +49,7 @@ type Asked = {
 
 function questionOf(error: unknown, widen?: Widening): Question | undefined {
   if (!(error instanceof RpcError)) return;
+  if (error.code === "agents.seats_full" && error.detail) return { kind: "seats", detail: error.detail as Seats };
   if (error.code === "agents.setting_widens" && widen) return { kind: "widen", detail: widen };
   if (error.code === "agents.folder_trust")
     return { kind: "trust", detail: error.detail as Refusal<"agents.folder_trust">["detail"] };
@@ -124,7 +127,9 @@ export function useAskFirst(): {
 
   const question = asked?.question;
   const dialogs =
-    asked && question?.kind === "trust" ? (
+    question?.kind === "seats" ? (
+      <SeatsDialog detail={question.detail} onClose={() => answer()} />
+    ) : asked && question?.kind === "trust" ? (
       <TrustDialog
         detail={question.detail}
         verb={asked.verb}

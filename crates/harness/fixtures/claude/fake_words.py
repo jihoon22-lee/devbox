@@ -23,7 +23,10 @@ import subprocess
 import sys
 import time
 
-from fake_model import BY_RULE, BY_USER, Failed, new_id
+from fake_model import BY_RULE, BY_USER, Failed, Stopped, new_id
+
+sys.path.append(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+import asker  # noqa: E402
 
 SAY_CHUNK = 64 * 1024  # what `say:` sends at once
 REFUSED = "이 모델을 쓸 수 없습니다"
@@ -131,11 +134,39 @@ class Words:
         if not self.words:
             return super().play(turn, text)
         verb, colon, rest = text.partition(": ")
+        if verb in asker.WORDS and (colon or text == "tools"):
+            return self.asked_word(turn, verb, rest)
         if colon or text in ("ask", "compact", "images"):
             word = getattr(self, f"word_{verb}", None)
             if word:
                 word(turn, rest)
         self.answer(turn, f"echo: {text}")
+
+    def asked_word(self, turn, verb, rest):
+        """A word of `asker.py`: its answer is the answer of the turn."""
+        call = None
+        # The separate ping fixture has no permission protocol. A real
+        # delegation call asks by default, including in plan mode.
+        names = ("list_targets", "start_child", "child_status", "send_child", "stop_child")
+        if verb == "call" and self.delegate and rest.partition(" ")[0] in names:
+            name, _, arguments = rest.partition(" ")
+            tool, given = f"mcp__{self.delegate}__{name}", json.loads(arguments or "{}")
+            call = self.call(turn, tool, given)
+            allowed = self.given.get("--allowedTools") in (tool, f"mcp__{self.delegate}")
+            if self.mode != "bypassPermissions" and (not allowed or self.mode == "plan"):
+                info = {"name": self.delegate, "source": "dynamic"}
+                answer = self.ask(turn, call, tool, given, mcp_server=info)
+                if not answer or answer.get("updatedInput") != given:
+                    return self.answer(turn, "결과: 없음")
+        work = asker.Work(self.asker, verb, rest, ready=self.script.get("turnReady"))
+        while not work.done.is_set():
+            with self.changed:
+                if self.changed.wait_for(lambda: turn.stopped, 0.02):
+                    work.cancel()
+                    raise Stopped("aborted_tools")
+        if call:
+            self.done(call, work.text, {"content": work.text})
+        self.answer(turn, work.text)
 
     def answer(self, turn, text):
         self.message(turn, {"type": "text"}, [text])

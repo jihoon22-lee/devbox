@@ -48,7 +48,7 @@ pub fn list(write: bool) -> Vec<Tool> {
     }
     tools
 }
-pub(super) fn tool(name: &'static str, description: &'static str, fields: &[&'static str]) -> Tool {
+pub(crate) fn tool(name: &'static str, description: &'static str, fields: &[&'static str]) -> Tool {
     Tool {
         name,
         description,

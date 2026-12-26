@@ -1,8 +1,10 @@
 import { hashKey } from "@tanstack/react-query";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { pairProblems } from "../../../rpc/agentMessages";
 import type { AgentMode, ChosenSettings } from "../../../rpc/gen/rpc";
 import type { NoteTaskInfo } from "../../notes/noteTask";
+import type { PairDraft } from "../delegation/pairs";
 import { safeStorage } from "../detail/storage";
 import { choose, type KeptChoice, parseChoices, parseSettings } from "./choices";
 
@@ -25,6 +27,7 @@ export interface StartDraft {
   branch: string | null;
   /** What was chosen by hand, by the profile of its tool. */
   chosen?: Record<string, KeptChoice>;
+  delegation?: { tool: string; pairs: PairDraft[] };
   /** The way of the task that filled the form. It holds for the first tool and waits for its answer. */
   mode?: AgentMode;
   /** With `mode`. A draft of an earlier version also has a chosen one there. */
@@ -46,6 +49,57 @@ function isNote(value: unknown): value is NoteTaskInfo {
   if (cut === undefined) return true;
   const { line, lines } = (cut ?? {}) as Record<string, unknown>;
   return typeof line === "number" && typeof lines === "number";
+}
+
+/** An unfinished draft may come from an older app or another window. */
+function readDelegation(saved: StartDraft["delegation"]): StartDraft["delegation"] {
+  if (!saved || typeof saved.tool !== "string" || !Array.isArray(saved.pairs) || !saved.pairs.length) return;
+  const pairs: PairDraft[] = [];
+  for (const pair of saved.pairs) {
+    if (
+      !pair ||
+      typeof pair.name !== "string" ||
+      typeof pair.profile !== "string" ||
+      pair.confirm !== true ||
+      typeof pair.shared !== "boolean" ||
+      !pair.step ||
+      !["reads", "edits", "all"].includes(pair.step) ||
+      typeof pair.label !== "string" ||
+      typeof pair.note !== "string"
+    )
+      return;
+    const settings = parseSettings(pair.settings);
+    if (!settings.permission || settings.model !== pair.settings.model || settings.effort !== pair.settings.effort)
+      return;
+    const { place, name, profile, step, label, note, shared } = pair;
+    if (place?.kind === "project") {
+      if (typeof place.projectId !== "string" || typeof place.baseBranch !== "string") return;
+    } else if (place?.kind !== "folder" || typeof place.path !== "string") return;
+    // The saved rejection belongs to this draft. Dropping it would also make this window
+    // mistake its own write for another window's edit when the target is reviewed.
+    const { problem, resolved, recheck } = pair;
+    if (
+      (problem !== undefined && (typeof problem !== "string" || !Object.hasOwn(pairProblems, problem))) ||
+      (resolved !== undefined && typeof resolved !== "string") ||
+      (recheck !== undefined && !["profile", "folder", "settings", "project", "permission"].includes(recheck))
+    )
+      return;
+    pairs.push({
+      name,
+      profile,
+      settings,
+      step,
+      label,
+      note,
+      place,
+      shared,
+      confirm: true,
+      problem,
+      resolved,
+      recheck,
+    });
+  }
+  return { tool: saved.tool, pairs };
 }
 
 const KINDS: string[] = ["managed", "directory", "project", "worktree"];
@@ -87,6 +141,7 @@ function parseStartDraft(value: unknown): StartDraft | undefined {
     read.past = { task: past.task, alone: past.alone };
     read.path = "";
   }
+  if (draft.delegation !== undefined) read.delegation = readDelegation(read.delegation);
   if (draft.chosen !== undefined) read.chosen = parseChoices(draft.chosen);
   if (draft.sentSettings !== undefined) read.sentSettings = parseSettings(draft.sentSettings);
   const { mode, modeFilled, profile } = read;

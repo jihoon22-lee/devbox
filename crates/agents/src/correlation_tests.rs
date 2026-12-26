@@ -79,6 +79,7 @@ impl Fixture {
             terminal,
             vec![],
             crate::AgentRuntime {
+                mask: std::sync::Arc::new(|text| Box::pin(async move { Some(text) })),
                 devbox_bin: "/owned/devbox".into(),
                 use_scope: false,
                 cleanup_after_close: false,
@@ -124,6 +125,7 @@ impl Fixture {
             mode: crate::model::AgentMode::Cli,
             chat: None,
             continues: None,
+            delegated_by: None,
             was_chat: false,
             imported: false,
             location: TaskLocation::Project,

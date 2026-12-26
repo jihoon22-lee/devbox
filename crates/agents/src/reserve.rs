@@ -6,6 +6,10 @@ use crate::{
         store as chats,
     },
     command_path::ResolvedCommand,
+    delegation::{
+        seats::{self, No, Seat},
+        store::Seen,
+    },
     model::*,
     past::Carried,
     profile::ToolProfile,
@@ -29,6 +33,8 @@ use std::{
 /// A task that passed its start's checks.
 pub(crate) struct NewTask {
     pub handover: bool,
+    pub delegation: Option<crate::delegation::store::Stored>,
+    pub seat: Option<(Seat, Seen)>,
     /// `new_id`, chosen by the caller.
     pub id: String,
     pub location: TaskLocation,
@@ -93,8 +99,12 @@ pub(crate) fn is_registered(name: &str) -> bool {
 
 /// The tool that a stored [`tool_name`] stands for.
 pub(crate) fn named_tool(name: &str) -> Option<&'static dyn Tool> {
+    named_family(name).map(adapter::tool)
+}
+
+pub(crate) fn named_family(name: &str) -> Option<Family> {
     if is_registered(name) {
-        return Some(adapter::tool(Family::Registered));
+        return Some(Family::Registered);
     }
     // Every other family there is.
     let families = [
@@ -106,8 +116,7 @@ pub(crate) fn named_tool(name: &str) -> Option<&'static dyn Tool> {
         Family::Pi,
         Family::Omp,
     ];
-    let family = families.into_iter().find(|of| tool_name(*of, "") == name)?;
-    Some(adapter::tool(family))
+    families.into_iter().find(|of| tool_name(*of, "") == name)
 }
 
 /// Reserve readable names even if an old closed task no longer decodes.
@@ -168,6 +177,19 @@ fn allocate_port_from(used: &HashSet<u16>, start: u16) -> std::result::Result<u1
     }
     Err(AgentsError::InvalidInput)
 }
+
+/// Either kind of refusal rolls back the entire reservation.
+enum Refused {
+    Task(AgentsError),
+    Seat(No),
+}
+
+pub(crate) type Reservation = std::result::Result<AgentTask, No>;
+
+pub(crate) fn ordinary(reserved: Reservation) -> Result<AgentTask> {
+    reserved.map_err(|_| Fail::Internal("a start without a seat was refused by delegation".into()))
+}
+
 /// What the write found: the task it stored, or the one the request had already made.
 enum Reserved {
     New(Box<(AgentTask, ToolProfile)>),
@@ -177,8 +199,14 @@ enum Reserved {
 impl AgentsService {
     /// The caller holds `reservations`.
     pub(crate) async fn reserve(self: &Arc<Self>, new: NewTask) -> Result<AgentTask> {
+        ordinary(self.reserve_task(new).await?)
+    }
+
+    pub(crate) async fn reserve_task(self: &Arc<Self>, new: NewTask) -> Result<Reservation> {
         let NewTask {
             handover,
+            delegation,
+            seat,
             id,
             location,
             project,
@@ -203,7 +231,9 @@ impl AgentsService {
         .ok_or_else(|| Fail::Internal("a new task has no folder".into()))?;
         let now = now_ms();
         // Before the task is written: a start of the watcher tried again meanwhile must know it.
-        self.note_created(&id);
+        if chat.is_none() {
+            self.note_created(&id);
+        }
         // pi starts the session devbox names, so the task has it before anything is launched.
         let cli = chat.is_none();
         // What a conversation is stored with: its preparation commands are fixed now.
@@ -239,13 +269,13 @@ impl AgentsService {
                         match crate::start_task::same_request(found, hash) {
                             Ok(None) => {}
                             Ok(Some(task)) => return Ok(Ok(Reserved::Earlier(Box::new(task)))),
-                            Err(e) => return Ok(Err(e)),
+                            Err(e) => return Ok(Err(Refused::Task(e))),
                         }
                     }
                     if let (Some(from), Some(record)) = (&carried, &mut record) {
                         match from.take_over(tx)? {
                             Ok(from_terminal) => record.from_terminal = from_terminal,
-                            Err(e) => return Ok(Err(e)),
+                            Err(e) => return Ok(Err(Refused::Task(e))),
                         }
                     }
                     if let Some(id) = &link {
@@ -255,7 +285,9 @@ impl AgentsService {
                             |row| row.get(0),
                         )?;
                         if !project_exists {
-                            return Ok(Err(AgentsError::ProjectNotFound { id: id.clone() }));
+                            return Ok(Err(Refused::Task(AgentsError::ProjectNotFound {
+                                id: id.clone(),
+                            })));
                         }
                     }
                     let (ports, names) = reservations(tx, branched.as_ref())?;
@@ -284,7 +316,7 @@ impl AgentsService {
                                 taken,
                             ) {
                                 Ok(chosen) => chosen,
-                                Err(e) => return Ok(Err(e)),
+                                Err(e) => return Ok(Err(Refused::Task(e))),
                             };
                             (
                                 Some(
@@ -300,11 +332,11 @@ impl AgentsService {
                     let beside = worktree.as_deref().filter(|_| cli);
                     if let Err(e) = crate::antigravity_service::hooks_folder_free(&profile, beside)
                     {
-                        return Ok(Err(e));
+                        return Ok(Err(Refused::Task(e)));
                     }
                     let port = match allocate_port_from(&ports, 20000) {
                         Ok(v) => v,
-                        Err(e) => return Ok(Err(e)),
+                        Err(e) => return Ok(Err(Refused::Task(e))),
                     };
                     // The mark that a command-line screen got its first instruction; a
                     // conversation keeps it as a queued instruction instead.
@@ -317,7 +349,8 @@ impl AgentsService {
                         first.delivery = InstructionDelivery::NotSent;
                     }
                     let waiting = u32::from(!prompt.is_empty());
-                    let task = AgentTask {
+                    let mut task = AgentTask {
+                        delegated_by: None,
                         id,
                         project_id: link,
                         title,
@@ -365,12 +398,23 @@ impl AgentsService {
                     };
                     if let Err(error) = crate::limits::serialized(&task, crate::limits::TASK_BYTES)
                     {
-                        return Ok(Err(match error {
+                        return Ok(Err(Refused::Task(match error {
                             Fail::Domain(error) => error,
                             Fail::Internal(_) => AgentsError::InvalidInput,
-                        }));
+                        })));
+                    }
+                    if let Some(stored) = &delegation
+                        && let Err(error) = stored.check_shared(Path::new(&task.workdir))
+                    {
+                        return Ok(Err(Refused::Task(error)));
                     }
                     store::put(tx, &task)?;
+                    // The child foreign key is immediate. A refusal rolls back this put too.
+                    if let Some((seat, seen)) = &seat
+                        && let Err(no) = seats::bind(tx, seat, seen, &mut task)?
+                    {
+                        return Ok(Err(Refused::Seat(no)));
+                    }
                     if let Some((request_id, hash)) = &request {
                         store::set_request(tx, &task.id, request_id, hash)?;
                     }
@@ -393,10 +437,15 @@ impl AgentsService {
                         match chats::new_chat(tx, &task.id, record, first) {
                             // Another conversation holds an instruction of this id.
                             Err(rusqlite::Error::StatementChangedRows(0)) => {
-                                return Ok(Err(AgentsError::InvalidInput));
+                                return Ok(Err(Refused::Task(AgentsError::InvalidInput)));
                             }
                             stored => stored?,
                         }
+                    }
+                    if let Err(error) =
+                        crate::delegation::ends::start(tx, &mut task, delegation.as_ref())?
+                    {
+                        return Ok(Err(Refused::Task(error)));
                     }
                     Ok(Ok(Reserved::New(Box::new((task, profile)))))
                 },
@@ -410,12 +459,18 @@ impl AgentsService {
                         tracing::info!(agent = %task.id, outcome = "queued", "first instruction");
                     }
                     changed(&hub, task, rev, false);
+                    if let Some(parent) = &task.delegated_by {
+                        crate::events::changed_id(&hub, parent, rev);
+                    }
                     let task = task.clone();
                     let profile = profile.clone();
                     let background = svc.background.clone();
                     let svc = svc.clone();
                     let _entered = handle.enter();
                     background.spawn(async move {
+                        if task.delegated_by.is_some() {
+                            svc.at(crate::chat::fault::Fault::ChildPrepare).await;
+                        }
                         let project = project.as_ref().map(|(project, config)| (project, config));
                         if let Err(error) = svc
                             .prepare(&task, &profile, tool.as_ref(), project, once)
@@ -434,12 +489,13 @@ impl AgentsService {
                 },
             )
             .await
-            .internal("reserve agent")?
-            .map_err(Fail::Domain)?;
-        Ok(match committed.0 {
-            Reserved::New(new) => new.0,
-            Reserved::Earlier(task) => *task,
-        })
+            .internal("reserve agent")?;
+        match committed {
+            Ok((Reserved::New(new), _)) => Ok(Ok(new.0)),
+            Ok((Reserved::Earlier(task), _)) => Ok(Ok(*task)),
+            Err(Refused::Task(e)) => Err(Fail::Domain(e)),
+            Err(Refused::Seat(no)) => Ok(Err(no)),
+        }
     }
 }
 

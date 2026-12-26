@@ -25,6 +25,8 @@ mod compact_tests;
 #[cfg(test)]
 mod control_tests;
 #[cfg(test)]
+mod delegation_tests;
+#[cfg(test)]
 mod fake_tests;
 #[cfg(test)]
 mod form_tests;
@@ -418,6 +420,7 @@ impl Adapter for Session {
             Input::Do(Command::Interrupt { turn }) => self.interrupt(&mut step, turn),
             Input::Do(Command::Set { key, value }) => self.set(&mut step, key, value),
             Input::Do(Command::Compact) => self.compact(&mut step),
+            Input::Do(Command::Tell { .. }) => {}
             Input::Do(Command::EndWork { work }) => self.end_work(&mut step, work),
             Input::Close => {
                 self.state.turns.closing = true;

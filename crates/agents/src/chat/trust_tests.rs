@@ -103,6 +103,7 @@ pub(super) fn to_open<'a>(
     command: &'a str,
 ) -> ToOpen<'a> {
     ToOpen {
+        location: crate::TaskLocation::Directory,
         family,
         profile: "mine",
         acp: None,
@@ -484,7 +485,7 @@ async fn the_sentence_of_the_tool_goes_with_the_question() {
         panic!("not refused");
     };
     assert_eq!(note.as_deref(), Some("한 문장"));
-    assert_eq!(files, [".synthetic/config.json"]);
+    assert_eq!(&*files, [".synthetic/config.json"]);
 }
 
 #[tokio::test]
@@ -593,3 +594,5 @@ async fn an_unresolved_folder_is_asked_about_each_time() {
     assert!(next.note.expect("why").contains("확인할 수 없"));
     assert!(!next.without);
 }
+
+mod routing;

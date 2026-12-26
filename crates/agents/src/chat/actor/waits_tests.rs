@@ -29,7 +29,7 @@ fn limit(actor: &Actor) -> Option<Instant> {
 }
 
 /// The tool says one thing, and that is stored.
-async fn says(host: &Host, actor: &mut Actor, seq: u64, kind: &str, value: &str) {
+pub(super) async fn says(host: &Host, actor: &mut Actor, seq: u64, kind: &str, value: &str) {
     host.say(seq, kind, value);
     let link = actor.link.as_mut().expect("connected");
     let entry = timeout(Duration::from_secs(20), link.client.next()).await;

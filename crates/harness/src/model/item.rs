@@ -210,6 +210,9 @@ pub enum NoticeCode {
     ImportCut,
     /// The text holds the number of unreadable entries in the imported history.
     ImportUnreadable,
+    DelegationOff,
+    DelegationVersion,
+    AskerRefused,
 }
 
 impl ChatItemBody {

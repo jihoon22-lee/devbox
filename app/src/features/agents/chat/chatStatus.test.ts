@@ -240,6 +240,12 @@ test("a queue goes on only when nothing else has to be settled first", () => {
   expect(resumable(conversation("c", first), false)).toBe(false);
 });
 
+test.each(["on", "off"] as const)("a blocked opening has Continue with an empty queue while %s", (process) => {
+  const queue = { paused: "seats" as const, items: [], direct: null, reopening: true };
+  const input = at({ process, queue, pending: [pending("waiting")] });
+  expect(chatStatus(input).primary).toBe("queue");
+});
+
 const BOTH = [false, true];
 const settings: { list: ChatPending[]; blocks: boolean; waits?: boolean }[] = [
   { list: [], blocks: false },

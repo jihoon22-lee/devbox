@@ -5,6 +5,7 @@ use crate::{
     chat::{
         alone::LOOK,
         apply::{Change, apply},
+        launch::LaunchError,
         model::*,
         restore::Scopes,
         store::{ChatRow, ReadChat},
@@ -15,7 +16,7 @@ use crate::{
     service::{Result, now_ms},
 };
 use devbox_harness::{client::Received, wire::Entry};
-use devbox_protocol::Fail;
+use devbox_protocol::{Fail, Internal};
 use rusqlite::Transaction;
 use tokio::time::{Duration, Instant};
 
@@ -120,8 +121,52 @@ impl Actor {
         }
     }
 
+    pub(super) async fn start_failed(&mut self, generation: u32, error: LaunchError) {
+        if matches!(error, LaunchError::NoAnswer)
+            && let Err(stuck) = self.svc.withdraw_start(&self.id, generation).await
+        {
+            self.log_failure(&stuck);
+            return self.not_taken_back(generation, error.failure()).await;
+        }
+        self.svc.clean_asker(&self.id, generation).await;
+        // A changed file can stop an automatic opening before the adapter
+        // ever asks for the queued instruction.
+        let refused = if matches!(error, LaunchError::Refused { .. }) {
+            self.svc.inspect_queued(self.id.clone()).await.err()
+        } else {
+            None
+        };
+        let failure = error.failure();
+        let at_ms = now_ms();
+        let changes = vec![
+            Change::Failed { at_ms, failure },
+            Change::Over { at_ms, asked: true },
+        ];
+        let stored = self
+            .svc
+            .chat_write(&self.id, generation, move |tx, chat, task| {
+                if let Some(no) = refused
+                    && let Some(id) = &chat.record.direct
+                    && let Some((owner, row)) = crate::chat::store::instruction(tx, id)
+                        .internal("read refused instruction")?
+                    && owner == chat.id
+                    && row.stored.as_ref().is_some_and(|s| s.by_parent)
+                {
+                    crate::delegation::send::not_sent(tx, chat, task, row, no)
+                        .internal("refuse delegated opening")?;
+                }
+                apply(tx, chat, task, changes)
+            })
+            .await;
+        if let Err(error) = stored {
+            self.log_failure(&error);
+            self.again();
+        }
+    }
+
     /// `alert`: what was lost is told as an alert too, not only in the conversation.
     pub(super) async fn over(&mut self, generation: u32, asked: bool, alert: bool) {
+        self.svc.clean_asker(&self.id, generation).await;
         let over = Change::Over {
             at_ms: now_ms(),
             asked,
@@ -142,6 +187,7 @@ impl Actor {
     /// out. The conversation does not go on, and says that something is missing. The numbers of
     /// `generation` and the later ones up to `used` are not used again.
     pub(super) async fn stale(&mut self, generation: u32, used: u32, alert: bool) -> Result<()> {
+        self.svc.clean_asker(&self.id, used).await;
         tracing::warn!(agent = %self.id, generation, used, "a host knows more than the database");
         let at_ms = now_ms();
         let lost = Received {
@@ -161,6 +207,9 @@ impl Actor {
             .svc
             .chat_write(&self.id, generation, move |tx, chat, task| {
                 apply_loss(tx, chat, task, changes, alert)?;
+                if task.delegated_by.is_some() && chat.record.failure.is_some() {
+                    chat.record.child_loss_generation.get_or_insert(generation);
+                }
                 chat.generation = used;
                 Ok(())
             })
@@ -240,6 +289,7 @@ impl Actor {
                         lost
                     }
                     ReadChat::Found(chat) if chat.generation > generation => {
+                        self.svc.remove_asker(&self.id, generation);
                         self.attach(&Scopes::NotAsked).await;
                         Ok(())
                     }

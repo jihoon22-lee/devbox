@@ -304,6 +304,8 @@ async fn old_host(chat: &Chat, id: &str, generation: u32, deaf: bool) -> (ChildG
     );
     let file = chat.daemon.paths.host_start_file(id, generation);
     let spec = StartFile {
+        ask: None,
+        check: None,
         protocol: PROTOCOL,
         socket: chat.daemon.paths.agent_socket(id, generation),
         folder: chat.folder.clone(),

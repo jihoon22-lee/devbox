@@ -112,6 +112,7 @@ impl Actor {
             return answer;
         }
         let ask = Ask {
+            delegated: None,
             act: Box::new(|_, _, _, _| Ok(None)),
             answer: read,
             sends: Sends::Nothing,
@@ -166,6 +167,7 @@ impl Actor {
     /// Stores `mark` in the record of this generation.
     async fn mark(&mut self, generation: u32, mark: fn(&mut ChatRecord)) -> Result<()> {
         self.asked(Ask {
+            delegated: None,
             act: Box::new(move |_, chat, _, _| {
                 mark(&mut chat.record);
                 Ok(None)

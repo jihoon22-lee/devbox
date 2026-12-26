@@ -166,6 +166,9 @@ pub(super) fn arguments(open: &Open) -> Vec<String> {
     };
     arguments.extend([flag.to_owned(), value]);
     arguments.extend(flags(open));
+    if let Some(file) = open.delegate.as_ref().and_then(|d| d.file.as_ref()) {
+        arguments.extend(["-e".into(), file.to_string_lossy().into_owned()]);
+    }
     arguments
 }
 
@@ -269,6 +272,15 @@ impl Session {
             }
             return;
         };
+        if line.kind == "extension_error" && self.0.open.delegate.is_some() {
+            #[derive(Default, Deserialize)]
+            struct Extension {
+                event: String,
+            }
+            if line.read::<Extension>().event == "register_mcp_server" {
+                step.events.push(Event::Delegates(false));
+            }
+        }
         let opening = self.0.phase == Phase::Opening;
         match line.kind.as_str() {
             "response" => self.response(step, &line),

@@ -10,6 +10,7 @@ import { useProjectTrust } from "../../projects/useProjectTrust";
 import { agentTaskKeys } from "../AgentData";
 import { wasDeleted } from "../chat/parts/parts";
 import { useAskFirst } from "../chat/useAskFirst";
+import { choiceFor } from "../delegation/pairs";
 import { latestDraft, putLast } from "../detail/drafts";
 import { terminalTakesPrompt, useReceiver } from "../handover/ConfirmReceiver";
 import { rememberProfile } from "../lastProfile";
@@ -20,6 +21,7 @@ import { useHeldStart, useStartMode } from "./ModeField";
 import type { StartDraft } from "./startDraft";
 import { inProject, startTarget } from "./startPlace";
 import { sendAs, toolOf } from "./startSend";
+import { refusedTargets, useDraftTargets } from "./useDraftTargets";
 import type { useStartForm } from "./useStartForm";
 
 interface Form {
@@ -79,8 +81,7 @@ export function useStart(
   const [found, setFound] = useState<{ requestId: string; id: string }>();
   const previousStart = found?.requestId === draft.requestId ? found.id : undefined;
   const mounted = useRef(true);
-  const current = useRef(target);
-  current.current = target;
+
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -91,6 +92,9 @@ export function useStart(
   const [submitting, setSubmitting] = useState(false);
   // A lost reply can still be looked up after a project was removed.
   const again = removed && !!draft.sent;
+  const canDelegate = !draft.past || (!!source.data && !source.data.imported && !source.data.delegatedBy);
+  const delegation = useDraftTargets(draft, profile, way.choice, canDelegate ? way.support : undefined, !!project);
+  const reviewed = !delegation.checking && !delegation.wrong;
   const placed = draft.past
     ? !!source.data && !source.error && source.data.profile === profile?.id
     : rules
@@ -108,12 +112,33 @@ export function useStart(
         !receiver.checking)) &&
     !changedTool &&
     (!draft.past || !!earlier.chat) &&
+    (reviewed || (!!draft.sent && draft.profile === profile?.id)) &&
     session.state === "ready" &&
     placed &&
     !!profile &&
     valid &&
     !way.blocked &&
     !profiles.isError;
+  // Metadata recorded by sendAs does not change the request. The effective values and targets do.
+  const intent = JSON.stringify([
+    session.generation,
+    draft.requestId,
+    draft.past,
+    draft.handover,
+    kind,
+    draft.projectId,
+    draft.path,
+    draft.baseBranch,
+    draft.branch,
+    draft.title,
+    draft.prompt,
+    profile?.id,
+    way.mode,
+    way.settings,
+    delegation.pairs,
+  ]);
+  const current = useRef(intent);
+  current.current = ready && reviewed ? intent : "";
   const submit = async (alone = false) => {
     if (inFlight.current || !ready || !profile) return;
     const { mode, settings } = way;
@@ -142,6 +167,9 @@ export function useStart(
         ...(sent.handover && { handover: true }),
         ...(warning && { confirmFolderSettings: true }),
         ...(settings && { settings }),
+        ...(delegation.pairs && {
+          delegation: delegation.pairs.map((pair) => ({ ...choiceFor(pair), confirm: true })),
+        }),
       };
       if (sent.sent) {
         let existing;
@@ -161,6 +189,11 @@ export function useStart(
           }
           clearSent(sent);
           onStarted(existing.id);
+          return;
+        }
+        // A lookup needs no new consent. A miss is a new start, subject to current checks.
+        if (delegation.pairs && (!reviewed || current.current !== intent)) {
+          record({ sent: undefined, sentSettings: undefined }, sent.requestId);
           return;
         }
         if (sent.handover && !receiver.matches()) return;
@@ -187,11 +220,13 @@ export function useStart(
           ))
         )
           return;
-        if (!mounted.current || current.current !== target || !isRegisteredProject(qc, id)) return;
+        if (!isRegisteredProject(qc, id)) return;
       }
+      if (!mounted.current || current.current !== intent) return;
       const task = await ask.run(
         "시작",
         async (answers) => {
+          if (!mounted.current || current.current !== intent) return;
           if (sent.handover) {
             if (!ownsDraft() || !(await receiver.check()) || !receiver.matches() || !ownsDraft()) return;
             record(chosen, sent.requestId);
@@ -233,6 +268,8 @@ export function useStart(
           onStarted(task);
         }
       }
+      if (error instanceof RpcError && error.code === "agents.pair_invalid" && delegation.pairs)
+        record({ delegation: { tool: sent.profile, pairs: refusedTargets(delegation.pairs, error) } }, sent.requestId);
       // The number already made a task with other content. It is kept, so a press without a change
       // cannot start a second one.
       if (error instanceof RpcError && error.code === "agents.request_reused") record({ reused: true }, sent.requestId);
@@ -274,6 +311,8 @@ export function useStart(
     project,
     profile,
     way,
+    delegation,
+    canDelegate,
     ready: ready && !submitting,
     /** The request is on its way: nothing in the form changes, and it stays open. */
     sending: submitting || waiting.held || !!confirm,
@@ -283,6 +322,7 @@ export function useStart(
     /** The refusal says nothing about what the form holds now. */
     forget: create.reset,
     /** Drops a trust check. */
+    canCancelPreview: !!delegation.pairs && trust.pending && !draft.handover && !draft.past,
     cancel: trust.cancel,
   };
 }

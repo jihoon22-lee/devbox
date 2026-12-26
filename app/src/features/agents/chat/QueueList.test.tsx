@@ -138,6 +138,8 @@ test.each<[PauseReason, string, boolean]>([
   ["unknown", "전달을 확인하지 못한 지시가 있어 보낼 지시를 멈췄습니다", false],
   ["trust", "폴더의 도구 설정을 확인해야 이어 갑니다", true],
   ["setting", "바꾼 설정이 적용되지 않아 보낼 지시를 멈췄습니다", false],
+  ["seats", "함께 실행할 수 있는 맡긴 작업이 차서 예약을 멈췄습니다", true],
+  ["folder", "같은 폴더에서 다른 작업이 실행 중이라 예약을 멈췄습니다", true],
 ])("stopped by %s, while something waits for it", async (reason, text, resumes) => {
   const chat = await list(queue([row("q")], reason));
   expect(screen.getByText(text)).toBeInTheDocument();
@@ -155,6 +157,17 @@ test.each<[PauseReason, string, boolean]>([
   chat.show({ ...queue([row("q")], reason), direct: "q" });
   expect(screen.queryByText(text) !== null).toBe(reason === "trust");
 });
+
+test.each(["seats", "folder"] as const)(
+  "Continue retries an opening blocked by %s without a reservation",
+  async (why) => {
+    const blocked = { ...queue([], why), reopening: true };
+    const chat = await list(blocked);
+    expect(screen.getByText(why === "seats" ? /맡긴 작업이 차서/ : /같은 폴더에서/)).toBeInTheDocument();
+    press("계속");
+    await chat.asked({ type: "resume" });
+  },
+);
 
 test("a failed task has nothing to resume, and a queue at rest shows nothing", async () => {
   await list(queue([row("q")], "ended"), chatTask("c", "failed"));

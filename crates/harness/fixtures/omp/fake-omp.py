@@ -37,6 +37,7 @@ import uuid
 sys.dont_write_bytecode = True
 from fake_omp_tools import LIMIT, Aborted, Tools, block, stamp  # noqa: E402
 from fake_words import Kept, Words, placed  # noqa: E402
+import asker  # noqa: E402  (its folder is on the path by now)
 
 VERSION = "omp/19.8.0"
 EFFORTS = ["minimal", "low", "medium", "high", "xhigh"]
@@ -107,6 +108,30 @@ class Fake(Kept, Tools):
         # A steer is kept as the command that carried it; `put_in` still owe their result.
         self.steers, self.put_in, self.stops, self.answers, self.jobs = [], [], [], {}, {}
         self.approved, self.current, self.numbered = set(), None, 0
+        self.host = asker.Host(self.host_message)
+        self.host_calls = {}
+
+    def host_message(self, line):
+        if line["type"] == "host_tool_call":
+            fields = {"toolCallId": line["toolCallId"], "toolName": line["toolName"]}
+            self.host_calls[line["id"]] = fields
+            name, args = fields["toolName"], line["arguments"]
+            self.started(fields["toolCallId"], name, args)
+            title = f"Allow tool: {name}"
+            if args:
+                title += "\nArguments:\n" + json.dumps(args, ensure_ascii=False, indent=2)
+            if not self.allowed(name, fields["toolCallId"], title):
+                return self.host_answer({"id": line["id"], "isError": True,
+                                         "result": {"content": block("Tool call denied by user: " + name)}})
+        elif line["type"] == "host_tool_cancel":
+            self.host_calls.pop(line["targetId"], None)
+        self.send(line)
+
+    def host_answer(self, line):
+        fields = self.host_calls.pop(line["id"], None)
+        if fields:
+            self.event("tool_execution_end", result=line["result"], isError=line.get("isError", False), **fields)
+        self.host.result(line)
 
     # The conversation and its file.
 
@@ -413,6 +438,24 @@ class Fake(Kept, Tools):
                     return {"text": text}
         return {}
 
+    def set_host_tools(self, asked):
+        # Check Devbox's essential definition, not what other definitions omp might accept.
+        tools = asked.get("tools")
+        if not isinstance(tools, list) or not all(
+                isinstance(tool, dict) and tool.get("loadMode") == "essential"
+                and all(isinstance(tool.get(key), str) and tool[key] for key in ("name", "label", "description"))
+                and isinstance(tool.get("parameters"), dict) and tool["parameters"].get("type") == "object"
+                for tool in tools):
+            return self.response(asked, error="Invalid host tool definition")
+        names = [tool["name"] for tool in tools]
+        own = "read bash edit ask eval glob grep task wait todo web_search write".split()
+        own.extend(self.script.get("taken", []))
+        taken = next((name for name in names if name in own), None)
+        if taken:  # one of its own tools (`omp-basic-1:83`)
+            return self.response(asked, error=f'RPC host tool "{taken}" conflicts with an existing tool')
+        self.host.tools = names
+        self.response(asked, {"toolNames": names})
+
     def take(self, asked):
         kind = asked.get("type")
         time.sleep(self.script.get("delays", {}).get(kind, 0))
@@ -428,7 +471,7 @@ class Fake(Kept, Tools):
             "get_last_assistant_text": self.last_text}
         does = {"set_model": self.set_model, "set_thinking_level": self.set_level,
                 "prompt": self.prompt, "abort_and_restore_queue": self.stop,
-                "compact": self.compact}
+                "compact": self.compact, "set_host_tools": self.set_host_tools}
         if kind in reads:
             with self.lock:
                 self.response(asked, reads[kind]())
@@ -467,7 +510,11 @@ class Scripted(Words, Fake):
 
 def serve():
     args = sys.argv[1:]
-    signal.signal(signal.SIGTERM, lambda *_: os._exit(143))
+    def terminate(*_):
+        asker.stop_shells()
+        os._exit(143)
+
+    signal.signal(signal.SIGTERM, terminate)
     home = os.path.abspath(os.environ["PI_CODING_AGENT_DIR"])
     script = {}
     try:
@@ -539,10 +586,13 @@ def serve():
                     lines.join()
                     stopping = False
                 fake.answered(line)
+            elif line.get("type") == "host_tool_result":
+                fake.host_answer(line)
             else:
                 stopping = stopping or line.get("type") == "abort_and_restore_queue"
                 lines.put(line)
     finally:
+        asker.stop_shells()
         fake.close()
 
 

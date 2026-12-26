@@ -13,12 +13,14 @@ use crate::{
 };
 use devbox_core::log::place_only;
 use devbox_harness::{
-    adapter::{Adapter, Event, Input, Open, OpenFailure, ProcessStep, Step, Tool, Write},
-    client::HostClient,
+    adapter::{Adapter, Command, Event, Input, Open, OpenFailure, ProcessStep, Step, Tool, Write},
+    client::{HostClient, Received},
+    wire::Entry,
 };
 use std::{
     collections::{HashMap, HashSet},
     panic::{AssertUnwindSafe, catch_unwind},
+    sync::Arc,
 };
 use tokio::time::{Duration, Instant};
 
@@ -47,6 +49,7 @@ pub(super) struct Link {
     /// The host's pid with its start time, as read right after its `hello`.
     pub(super) host: Option<(i32, u64)>,
     pub(super) generation: u32,
+    pub(super) child: bool,
     pub(super) tool: &'static dyn Tool,
     /// The tool's name in the record.
     pub(super) named: String,
@@ -63,6 +66,9 @@ pub(super) struct Link {
     pub(super) save_at: Option<Instant>,
     pub(super) wake_at: Option<Instant>,
     pub(super) open_until: Option<Instant>,
+    /// The durable marker and its corresponding deadline on this connection.
+    pub(super) halt: Option<(i64, Instant)>,
+    pub(super) delegate_until: Option<Instant>,
     /// The tool could not open.
     pub(super) open_failed: bool,
     /// We told the tool to end.
@@ -77,6 +83,8 @@ pub(super) struct Link {
     pub(super) instructed: bool,
     /// The writes that carry an instruction, and whether one was just confirmed.
     pub(super) instructions: HashSet<u64>,
+    pub(super) parent_instruction: Option<(String, Arc<crate::delegation::send::Check>)>,
+    pub(super) telling: bool,
     pub(super) instruction_written: bool,
     /// One of them was not sent for the files of the folder, which is among the changes.
     pub(super) held_back: bool,
@@ -92,6 +100,16 @@ pub(super) struct Link {
 }
 
 impl Link {
+    // Keep the stdout record's sequence number for the grant boundary.
+    fn delegation_entry(&self, at_ms: i64, entry: Entry, body: Vec<u8>) -> Change {
+        Change::Entry(Received {
+            seq: self.reached.seq,
+            at_ms,
+            entry,
+            body,
+        })
+    }
+
     /// An instruction written now reaches a tool that takes it.
     pub(super) fn takes_instructions(&self) -> bool {
         self.adapter.is_some() && !self.ending && !self.over && !self.open_failed
@@ -99,16 +117,25 @@ impl Link {
 
     pub(super) fn deadline(&self) -> Option<Instant> {
         let publish = (!self.unsent.is_empty()).then(|| self.published + PUBLISH);
-        [self.save_at, self.wake_at, self.open_until, publish]
-            .into_iter()
-            .flatten()
-            .min()
+        let connect = self.delegate_until.filter(|_| self.replay.is_none());
+        [
+            self.save_at,
+            self.wake_at,
+            self.open_until,
+            publish,
+            self.halt_at(),
+            connect,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
     /// A connection that has taken nothing yet; `chat` is as stored.
     pub(super) fn new(
         (client, host): Connection,
         chat: &ChatRow,
         generation: u32,
+        child: bool,
         tool: &'static dyn Tool,
         open: Open,
     ) -> Self {
@@ -117,6 +144,7 @@ impl Link {
             client,
             host,
             generation,
+            child,
             tool,
             named: chat.record.tool.clone(),
             open,
@@ -130,6 +158,8 @@ impl Link {
             save_at: None,
             wake_at: None,
             open_until: None,
+            halt: None,
+            delegate_until: None,
             open_failed: false,
             ending: false,
             rests: false,
@@ -137,6 +167,8 @@ impl Link {
             preparing: false,
             instructed: chat.record.baseline.is_some(),
             instructions: HashSet::new(),
+            parent_instruction: None,
+            telling: false,
             instruction_written: false,
             held_back: false,
             unsent: Vec::new(),
@@ -188,7 +220,15 @@ impl AgentsService {
         // Other adapters ask for an idle interval. Codex waits on a held thread
         // regardless of unrelated input. The actor clears wake_at before Wake.
         link.wake_at = wake_deadline(link.wake_at.filter(|_| link.named == "codex"), wake);
+        let recovering = unwritten && link.replay.is_some();
         for mut event in step.events {
+            if matches!(
+                event,
+                Event::Asked(_) | Event::AskOver { .. } | Event::Told { .. }
+            ) && link.tool.delegates() != devbox_harness::delegate::DelegateWay::OwnLine
+            {
+                continue;
+            }
             if let Event::Append { key, text } = event {
                 add_unsent(link, key, text);
                 continue;
@@ -222,6 +262,24 @@ impl AgentsService {
             link.changes.push(match event {
                 // The adapter says the same for one the tool turned down.
                 Event::SettingRefused { key, .. } if unwritten => Change::NotSet { at_ms, key },
+                Event::InterruptFailed { turn } if recovering => {
+                    Change::UnwrittenInterrupt { at_ms, turn }
+                }
+                Event::AnswerFailed { request } if recovering => {
+                    Change::UnwrittenAnswer { at_ms, request }
+                }
+                Event::Asked(ask) => link.delegation_entry(
+                    at_ms,
+                    Entry::Asked {
+                        call: ask.call,
+                        name: ask.name,
+                    },
+                    ask.arguments.into_bytes(),
+                ),
+                Event::AskOver { call } => {
+                    link.delegation_entry(at_ms, Entry::AskOver { call }, vec![])
+                }
+                Event::Told { call } => link.delegation_entry(at_ms, Entry::Told { call }, vec![]),
                 event => Change::Event { at_ms, event },
             });
             link.urgent = true;
@@ -278,6 +336,36 @@ impl AgentsService {
             };
             self.hub
                 .publish::<AgentsTimelineChangedTopic>(self.db.rev(), &changed);
+        }
+    }
+}
+
+impl AgentsService {
+    /// An adapter drops an answer to a card it has already closed. Do not wait for
+    /// a confirmation that cannot follow that refusal.
+    pub(super) fn give_stop(&self, id: &str, link: &mut Link, command: Command) {
+        let Command::Answer { request, .. } = &command else {
+            return self.give(id, link, command);
+        };
+        let request = request.clone();
+        let before = (link.writes.len(), link.changes.len());
+        self.give(id, link, command);
+        if before == (link.writes.len(), link.changes.len()) {
+            link.changes.push(Change::Event {
+                at_ms: crate::service::now_ms(),
+                event: Event::AnswerFailed { request },
+            });
+        }
+    }
+
+    /// Gives the adapter a command within the write that stores what it answers.
+    pub(super) fn give(&self, id: &str, link: &mut Link, command: Command) {
+        if self
+            .step(id, link, Input::Do(command), crate::service::now_ms())
+            .is_err()
+        {
+            // The write of the conversation catches it, and nothing of it is stored.
+            std::panic::resume_unwind(Box::new("an adapter step panicked"));
         }
     }
 }

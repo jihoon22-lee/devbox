@@ -289,7 +289,7 @@ pub(super) fn is_lost(tx: &Transaction<'_>, tool: &str, id: &str) -> rusqlite::R
 }
 
 /// The task `id`, unless its record was deleted.
-pub(super) fn named_task(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<Option<TaskRef>> {
+pub(crate) fn named_task(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<Option<TaskRef>> {
     let sql = format!("SELECT {} FROM agents_tasks t WHERE t.id=?1", named());
     tx.query_row(&sql, [id], task_ref).optional()
 }

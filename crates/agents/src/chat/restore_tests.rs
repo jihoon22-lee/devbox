@@ -86,6 +86,7 @@ fn queued(id: &str, place: i64) -> InstructionRow {
         version: 1,
         hash: String::new(),
         stored: Some(StoredInstruction {
+            by_parent: false,
             content: ChatContent::Text {
                 text: id.into(),
                 images: vec![],
@@ -97,6 +98,14 @@ fn queued(id: &str, place: i64) -> InstructionRow {
             sent_ms: None,
         }),
     }
+}
+
+#[tokio::test]
+async fn a_start_without_delegation_work_keeps_the_database_revision() {
+    let f = Fixture::new();
+    let before = f.svc.db.rev();
+    f.svc.restore_chats().await.expect("restore");
+    assert_eq!(f.svc.db.rev(), before);
 }
 
 #[tokio::test]

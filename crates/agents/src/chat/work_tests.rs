@@ -123,6 +123,31 @@ async fn a_refused_or_cut_off_hold_lets_go() {
 }
 
 #[tokio::test]
+async fn round_two_independent_tool_turns_need_their_own_confirmation() {
+    let f = conversations().await;
+    f.write("a", |_, chat, _| {
+        chat.record.turn = turn(TurnBy::Tool);
+        Ok(())
+    })
+    .await;
+    let first = shown(&f, "a").await;
+    f.write("a", |_, chat, _| {
+        chat.record.turn.as_mut().expect("turn").id = "second".into();
+        Ok(())
+    })
+    .await;
+    let Err(Fail::Domain(AgentsError::WorkRunning { state, .. })) =
+        hold(&f, "a", Some(&first)).await
+    else {
+        panic!("an earlier tool turn cannot cover a new one");
+    };
+    assert_ne!(state, first);
+    hold(&f, "a", Some(&state))
+        .await
+        .expect("fresh confirmation");
+}
+
+#[tokio::test]
 async fn a_confirmation_covers_the_instruction_it_was_shown() {
     let f = conversations().await;
     let set = async |sends: u64, open: Option<OpenTurn>, awaiting: Option<&'static str>| {
@@ -141,10 +166,10 @@ async fn a_confirmation_covers_the_instruction_it_was_shown() {
     set(1, turn(TurnBy::Tool), None).await;
     let without = shown(&f, "a").await;
     let covers = async |state: &str| hold(&f, "a", Some(state)).await.is_ok();
-    // Instruction 1 has had its turn, and only the tool's own is open.
-    for state in [&on_its_way, &open, &without] {
-        assert!(covers(state).await, "{state}");
-    }
+    // Instruction 1 cannot authorize the tool's independent turn.
+    assert!(!covers(&on_its_way).await);
+    assert!(!covers(&open).await);
+    assert!(covers(&without).await);
     set(1, turn(TurnBy::User), None).await;
     assert!(covers(&on_its_way).await, "its turn has begun");
     assert!(!covers(&without).await, "it was not shown");
@@ -162,6 +187,31 @@ async fn a_confirmation_covers_the_instruction_it_was_shown() {
     assert!(bare.is_err(), "a yes to nothing in particular");
     set(2, None, None).await;
     assert!(covers("").await, "nothing runs");
+}
+
+mod jobs;
+
+#[tokio::test]
+async fn a_confirmation_is_bound_to_the_task_and_its_open_requests() {
+    let f = conversations().await;
+    for id in ["a", "b"] {
+        f.apply(id, vec![started("turn")]).await;
+    }
+    let state = shown(&f, "a").await;
+    assert!(hold(&f, "b", Some(&state)).await.is_err());
+    let held = hold(&f, "a", Some(&state)).await.expect("held");
+    f.apply("a", vec![approval("new", Some("turn"), "test")])
+        .await;
+    let task = f.task("a").await;
+    assert!(matches!(
+        f.svc.look_again(&held, &task).await,
+        Err(Fail::Domain(AgentsError::WorkRunning { .. }))
+    ));
+    assert!(matches!(
+        f.svc.chats.stop("a").await,
+        Err(Fail::Domain(AgentsError::WorkRunning { .. }))
+    ));
+    assert!(f.row("a").await.record.turn.is_some());
 }
 
 #[tokio::test]
@@ -187,7 +237,9 @@ async fn a_confirmation_does_not_pass_when_nothing_was_read() {
     );
     // One that was read and makes no sense never will: it must still be possible to end it.
     sql("ALTER TABLE away RENAME TO agents_instructions; UPDATE agents_chats SET body='{'").await;
-    hold(&f, "a", Some("1:")).await.expect("confirmed");
+    let task = f.svc.get("a").await.expect("task");
+    let state = f.svc.still_running(&task).await.state;
+    hold(&f, "a", Some(&state)).await.expect("confirmed");
 }
 
 #[tokio::test]
@@ -233,6 +285,7 @@ async fn closing_takes_back_what_waits() {
                     version: 1,
                     hash: "hash".into(),
                     stored: Some(StoredInstruction {
+                        by_parent: false,
                         content: ChatContent::Text {
                             text: "go".into(),
                             images: vec![],

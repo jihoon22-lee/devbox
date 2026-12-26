@@ -2,12 +2,13 @@
  * The tools that the journeys of `chat.spec.ts` run with. A further tool is a further entry here and a profile in
  * `support.ts`: the journeys stay as they are.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { queue } from "./chatQueue";
-import { log } from "./chatScreen";
-import type { Stack } from "./support";
+import { answered, log, openChat, send } from "./chatScreen";
+import { expect, type Stack } from "./support";
 
 const SETTINGS = ["model", "effort", "permission"] as const;
 type SettingKey = (typeof SETTINGS)[number];
@@ -50,7 +51,7 @@ export interface ChatTool {
   /** What its cards say: the button that lets a command run, what is said after it, and the fields of `ask`. */
   card: typeof APPROVAL;
   /** Writes the script of the tool, before it is started. */
-  prepare(stack: Stack): void;
+  prepare(stack: Stack, turnReady?: string): void;
   /** Refuses the open approval. What is reserved goes on after it. */
   refuse(page: Page): Promise<void>;
   /** What the tool was given, in the order it came. `folder`: only by the conversations in that work folder. */
@@ -401,10 +402,10 @@ export const CHAT_TOOLS: ChatTool[] = [
       narrow: "실행 전에 묻기",
       wide: "파일 수정 허용",
     },
-    prepare: (stack) =>
+    prepare: (stack, turnReady) =>
       writeFileSync(
         join(stack.claudeHome, "fake.json"),
-        JSON.stringify({ words: true, commands: COMMANDS, models: CLAUDE_MODELS }),
+        JSON.stringify({ words: true, commands: COMMANDS, models: CLAUDE_MODELS, turnReady }),
       ),
     refuse,
     received: (stack, folder) => claude(linesOf<ClaudeLine>(join(stack.claudeHome, "fake-received.jsonl"), folder)),
@@ -477,3 +478,79 @@ export const CHAT_TOOLS: ChatTool[] = [
 /** The instructions among what was received, in their order. */
 export const instructions = (received: Received[]) =>
   received.flatMap((each) => (each.what === "instruct" ? [each.text] : []));
+
+/** The same two read-only targets, confirmed at start or after the first turn. */
+export async function beginDelegation(page: Page, stack: Stack, enable: "at start" | "in chat") {
+  const targets = [
+    { profile: "codex-fake", label: "Codex Fake", name: "검토", permission: "read-only" },
+    { profile: "chat", label: "Chat Fake", name: "시험", permission: "narrow" },
+  ];
+  const parent = CHAT_TOOLS.find((tool) => tool.name === "claude")!;
+  const folder = join(stack.home, "delegate");
+  mkdirSync(folder);
+  const turnReady = join(stack.claudeHome, "turn-ready");
+  parent.prepare(stack, turnReady);
+  writeFileSync(join(stack.codexHome, "fake.json"), JSON.stringify({ models: CODEX_MODELS, child: true }));
+  writeFileSync(stack.chatScript, JSON.stringify([{ on: "words", child: true, models: SYNTHETIC_MODELS }]));
+  const { id } = await stack.rpc("agents.start", {
+    requestId: randomUUID(),
+    target: { kind: "directory", path: folder, projectId: null },
+    profile: "claude-fake",
+    mode: "chat",
+    title: "맡기는 대화",
+    prompt: "시작 전",
+    settings: { permission: "default" },
+    delegation:
+      enable === "at start"
+        ? targets.map(({ name, profile, permission }) => ({
+            name,
+            profile,
+            settings: { permission },
+            place: { kind: "folder" as const, path: folder },
+            shared: false,
+            confirm: true,
+            step: "reads" as const,
+          }))
+        : undefined,
+  });
+  await openChat(page, stack, id);
+  await answered(page, "시작 전");
+  if (enable === "in chat") {
+    await page.getByRole("button", { name: "작업 위임: 꺼짐", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "작업 위임" });
+    for (const { label, name } of targets) {
+      await press(dialog, "대상 추가");
+      const form = page.getByRole("dialog", { name: "대상 추가" });
+      await form.getByRole("combobox", { name: "도구" }).click();
+      await page.getByRole("option", { name: label, exact: true }).click();
+      await form.getByRole("button", { name: /^권한 / }).click();
+      await page.getByRole("menuitemradio", { name: "읽기만", exact: true }).click();
+      await form.getByLabel("이름", { exact: true }).fill(name);
+      await press(form, "확인");
+    }
+    await dialog.getByRole("checkbox", { name: "작업 위임 켜기" }).check();
+    await press(dialog, "저장");
+    await expect(dialog).toBeHidden({ timeout: 15_000 });
+  }
+  await expect(page.getByRole("button", { name: "작업 위임: 켜짐", exact: true })).toBeVisible();
+  await expect.poll(async () => (await stack.rpc("agents.delegation", { id })).link).toBe("on");
+  expect(parent.received(stack, folder).filter((event) => event.what === "open")).toHaveLength(
+    enable === "in chat" ? 2 : 1,
+  );
+  await answered(page, "시작 전");
+  const idle = () => expect.poll(async () => (await stack.rpc("agents.get", { id })).state).toBe("idle");
+  return {
+    id,
+    // The MCP socket can overtake the turn notification on stdout.
+    async delegate(window: Page, text: string) {
+      await idle();
+      rmSync(turnReady, { force: true });
+      await send(window, text);
+      await expect.poll(async () => (await stack.rpc("agents.conversation", { id })).turn?.id).toBeTruthy();
+      writeFileSync(turnReady, "");
+    },
+    received: () => instructions(parent.received(stack, folder)),
+    folder,
+    idle,
+  };
+}

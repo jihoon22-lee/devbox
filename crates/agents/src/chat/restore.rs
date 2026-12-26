@@ -188,12 +188,32 @@ impl AgentsService {
     /// Before the daemon serves requests: stops what waits to be sent and gives each
     /// conversation that may have a host its actor, without waiting for it.
     pub async fn restore_chats(self: &Arc<Self>) -> Result<()> {
+        // An empty recovery must leave the shared revision for the first real write.
+        let available = self.delegation_available;
+        let _ = self
+            .db
+            .write_checked(move |tx| {
+                let before = tx.total_changes();
+                if !available {
+                    crate::delegation::switch_off_all(tx)?;
+                }
+                crate::delegation::calls::restore(tx)?;
+                crate::delegation::seats::restore(tx)?;
+                if tx.total_changes() == before {
+                    return Ok(Err(()));
+                }
+                Ok(Ok(()))
+            })
+            .await
+            .internal("settle delegation calls")?;
         self.chats.connect(self);
+        // Open reads resume only after their host's replay.
         let tasks = self
             .db
             .read(|tx| store::list(tx, 0))
             .await
             .internal("list conversations")?;
+        self.remove_stale_askers().await;
         let mut sockets = self.sockets();
         let scopes = self.all_scopes().await;
         let unknown_scopes = scopes
@@ -220,6 +240,12 @@ impl AgentsService {
                 tracing::warn!(agent = %task.id, code, "a conversation was not restored");
             }
         }
+        let waiting = self
+            .db
+            .read(crate::delegation::stop::waiting)
+            .await
+            .internal("restore child interruptions")?;
+        self.chats.send_halts(self, waiting);
         if !sockets.is_empty() || unknown_scopes > 0 {
             tracing::warn!(
                 sockets = sockets.len(),

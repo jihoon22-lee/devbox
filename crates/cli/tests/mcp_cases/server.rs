@@ -94,3 +94,58 @@ impl Drop for Server {
 pub fn record(text: &str) -> String {
     format!("2026-10-20T01:02:03.004Z\to\t{text}\n")
 }
+
+/// The names and their order, letter by letter: the delegation server adds nothing to this one.
+#[tokio::test]
+async fn the_general_server_lists_what_it_always_did() {
+    use super::mcp_support::{Mcp, names};
+    use super::support::chat::{Chat, call, profile, start, state};
+    use serde_json::json;
+    const READ: [&str; 7] = [
+        "devbox_projects",
+        "devbox_agents",
+        "devbox_runs",
+        "devbox_logs",
+        "devbox_problems",
+        "devbox_notes_search",
+        "devbox_note_read",
+    ];
+    let written = [
+        &READ[..],
+        &["devbox_note_add", "devbox_agent_send", "devbox_run_task"],
+    ]
+    .concat();
+    for (config, wanted) in [("", &READ[..]), ("[mcp]\nwrite=true\n", &written[..])] {
+        let mut chat = Chat::new();
+        chat.write_script(json!([{"on":"words"}]));
+        chat.daemon
+            .write_config(&format!("{config}{}", profile("synth", &chat.script)));
+        let check = |d: &TestDaemon| {
+            let mut mcp = Mcp::start(d);
+            let list = mcp.call(json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}));
+            let names = names(&list);
+            assert_eq!(names, wanted);
+            for tool in devbox_harness::delegate::TOOLS {
+                assert!(!names.iter().any(|name| name == tool.name));
+            }
+            mcp.finish();
+        };
+        check(&chat.daemon);
+        chat.daemon.launch();
+        let app = chat.daemon.client().await;
+        let mut request = chat.request("tools");
+        request["settings"] = json!({"permission":"wide"});
+        // The synthetic profile runs through python3, so its child step is All even in narrow mode.
+        request["delegation"] = json!([{
+            "name":"worker","profile":"synth","settings":{"permission":"narrow"},
+            "place":{"kind":"folder","path":chat.folder},"shared":true,"confirm":true,"step":"all"
+        }]);
+        let id = start(&app, request).await;
+        state(&app, &id, "idle").await;
+        assert_eq!(
+            call(&app, "agents.children", json!({"id":id})).await["link"],
+            "on"
+        );
+        check(&chat.daemon);
+    }
+}

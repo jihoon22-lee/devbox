@@ -36,6 +36,7 @@ export type QuoteSource =
     }
   | { kind: "turn"; path: string; turn: string; task: string; side?: "old" | "new"; from?: number; to?: number }
   | { kind: "note"; root: string; path: string; from: number; to: number; startColumn?: number; endColumn?: number }
+  | { kind: "child"; title: string; number: number }
   | { kind: "terminal"; title: string }
   | { kind: "log"; title: string };
 
@@ -87,6 +88,8 @@ export function sourceText(source: QuoteSource): string {
       return `${shown(source.path)}${source.from === undefined ? "" : " " + lines(source.from, source.to)}(도구가 알린 편집${source.side ? (source.side === "old" ? " 전" : " 뒤") : ""})`;
     case "note":
       return `노트 ${shown(source.path)} ${lines(source.from, source.to)}`;
+    case "child":
+      return "맡긴 작업 ‘" + shown(source.title) + "’의 답";
     case "terminal":
       return `터미널 ${shown(source.title)}`;
     case "log":

@@ -29,6 +29,9 @@
   border-radius: var(--radius-sm);
   cursor: default;
 }
+.item[data-disabled] {
+  opacity: 0.55;
+}
 .item[data-highlighted] {
   background: var(--selection);
   outline: 2px solid var(--accent);

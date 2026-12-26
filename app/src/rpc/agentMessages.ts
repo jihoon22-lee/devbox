@@ -1,3 +1,4 @@
+import type { PairProblem } from "./gen/rpc";
 import {
   chatUnsupported,
   cloneMessage,
@@ -22,6 +23,17 @@ export const submoduleDiscardMessage = {
 export const submoduleUnknownDiscardMessage = {
   title: "하위 모듈 여부를 확인하지 못해 작업을 폐기할 수 없습니다.",
   action: "작업 폴더와 Git 상태를 확인한 뒤 다시 시도하세요.",
+};
+export const pairProblems: Record<PairProblem, string> = {
+  wider: "이 대화보다 넓은 권한입니다",
+  permission: "이 권한을 지금은 쓸 수 없습니다",
+  shared: "이 대화도 이 폴더에서 작업합니다. 함께 바꿔도 되는지 확인하세요.",
+  changed: "값이 바뀌었습니다. 다시 확인하세요.",
+  settings: "폴더의 도구 설정 파일이 너무 크거나 읽을 수 없어 맡길 수 없습니다",
+  profile: "도구 프로필이 바뀌었습니다",
+  launcher: "도구의 실제 실행 파일을 확인할 수 없습니다. 도구를 직접 실행하는 프로필을 선택하세요.",
+  askEveryTime: "열 때마다 확인해야 하는 도구 설정이 있어 자동으로 작업을 맡길 수 없습니다.",
+  project: "프로젝트나 기준 브랜치를 쓸 수 없습니다",
 };
 type Domain = "agents" | "projects" | "terminal";
 export const WORKTREE_DELETE_WARNING =
@@ -185,10 +197,37 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     action: "Devbox를 최신 버전으로 업데이트해 주세요.",
   },
   "agents.chat_task": { title: "대화로 실행하는 작업입니다", action: "[대화]에서 이어 가세요." },
+  "agents.delegation_unavailable": (d) => ({
+    title: `${field(d, "tool") ?? "이 도구"}에서는 작업 위임을 쓸 수 없습니다.`,
+  }),
+  "agents.delegation_changed": { title: "다른 창에서 작업 위임 설정을 바꿨습니다. 바뀐 설정을 보고 다시 저장하세요." },
+  "agents.delegation_empty": { title: "맡길 대상을 하나 이상 더하세요." },
+  "agents.delegation_child": { title: "맡은 작업은 다시 작업을 맡길 수 없습니다." },
+  "agents.delegation_step": { title: "작업 위임을 켜려면 이 대화의 권한을 먼저 선택하세요." },
+  "agents.pair_invalid": (d) => {
+    const why = field(d, "why");
+    const reason =
+      typeof why === "string" && Object.hasOwn(pairProblems, why)
+        ? pairProblems[why as PairProblem]
+        : pairProblems.changed;
+    return { title: `‘${field(d, "name") ?? "맡길 대상"}’ — ${reason}` };
+  },
   "agents.chat_changed": {
     title: "그 사이 대화가 다시 열렸습니다",
     action: "지금 내용을 확인하고 다시 보내세요.",
   },
+  "agents.children_changed": {
+    title: "함께 멈출 맡긴 작업이 바뀌었습니다",
+    action: "지금 실행 중인 작업을 확인한 뒤 다시 누르세요.",
+  },
+  "agents.seats_full": {
+    title: "함께 실행할 수 있는 맡긴 작업이 모두 실행 중입니다",
+    action: "하나를 중단하거나 끝나기를 기다린 뒤 다시 하세요.",
+  },
+  "agents.folder_shared": (d) => ({
+    title: `${field(field(d, "task"), "title") ?? "다른"} 작업이 같은 폴더에서 실행 중입니다`,
+    action: "끝난 뒤 다시 하거나, 맡긴 대화의 [작업 위임]에서 이 대상이 폴더를 함께 바꿔도 된다고 확인하세요.",
+  }),
   "agents.chat_off": { title: "도구가 종료된 상태입니다", action: "[재연결]한 뒤 다시 보내세요." },
   "agents.chat_open": { title: "이미 연결된 대화입니다", action: "그대로 이어서 보내세요." },
   "agents.old_process": {

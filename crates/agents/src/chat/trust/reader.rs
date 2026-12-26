@@ -14,7 +14,7 @@ impl AgentsService {
         if found.names.is_empty() && !found.files.asks {
             return Ok(Some(FolderSettings::NotAsked));
         }
-        let name = open.answered_for()?;
+        let name = answer_key(open.family, open.profile, open.acp)?;
         let answer = self.stored_answer(&name, found).await?;
         let approved = answer.and_then(|answer| found.stored(answer)) == Some(TrustChoice::Use);
         Ok(approved.then_some(FolderSettings::Use))

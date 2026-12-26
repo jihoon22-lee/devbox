@@ -1,6 +1,7 @@
 //! The cards of what Claude Code asks, and the answers to them.
 
 mod cards;
+mod delegate;
 mod shown;
 mod traces;
 

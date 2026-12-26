@@ -1,4 +1,4 @@
-import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { ProjectWire } from "../../projects/test-wire";
 import { useDrafts, useSending } from "../detail/drafts";
@@ -430,8 +430,7 @@ describe("sending", () => {
   test("and one that takes the place of the answer, once it is taken", async () => {
     const { log, answered, wire } = await tab(answering);
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "중단하고 보내기" })));
-    const confirm = within(screen.getByRole("dialog")).getByRole("button", { name: "중단하고 보내기" });
-    await act(async () => fireEvent.click(confirm));
+    expect(screen.queryByRole("dialog")).toBeNull();
     // The composer has the focus: the button that had it is gone.
     await waitFor(() => expect(screen.getByRole("textbox", { name: "에이전트에게 보낼 지시" })).toHaveFocus());
     await act(async () => wire.reply("agents.interrupt", {}));

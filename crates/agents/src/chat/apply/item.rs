@@ -72,10 +72,33 @@ pub(super) fn put(
     open: bool,
     at_ms: i64,
     turn: Option<String>,
-    item: ChatItemBody,
+    mut item: ChatItemBody,
 ) -> rusqlite::Result<()> {
+    let own = if let ChatItemBody::Tool { server, name, .. } = &mut item
+        && let Some(open) = &chat.record.open
+        && open.generation == chat.generation
+        && (server.is_some()
+            || chat.record.delegate == crate::delegation::settings::DelegateLink::On)
+        && let Some(known) = devbox_harness::delegate::own_tool(server.as_deref(), name, open)
+    {
+        *name = known.into();
+        true
+    } else {
+        false
+    };
     let earlier = chats::item(tx, &chat.id, key)?.map(|row| row.stored);
+    let by_parent = match &item {
+        ChatItemBody::User {
+            instruction: Some(id),
+            ..
+        } if key == user_key(id) => chats::instruction(tx, id)?.is_some_and(|(owner, row)| {
+            owner == chat.id && row.stored.is_some_and(|s| s.by_parent)
+        }),
+        _ => false,
+    };
     let stored = StoredItem {
+        own,
+        by_parent,
         at_ms: earlier
             .as_ref()
             .map(|earlier| earlier.at_ms)
@@ -158,6 +181,12 @@ pub(super) fn add_text(
     }
     if part > row.stored.part && row.stored.item.append(&text) {
         row.stored.part = part;
+        if matches!(row.stored.item, ChatItemBody::Answer { .. })
+            && let Some(turn) = row.stored.turn.as_deref()
+            && chat.record.turn.as_ref().is_none_or(|open| open.id != turn)
+        {
+            crate::delegation::news::recovered(tx, chat, row.stored.generation, turn, key)?;
+        }
         chats::put_item(tx, chat, key, row.open, &row.stored)?;
     }
     Ok(())

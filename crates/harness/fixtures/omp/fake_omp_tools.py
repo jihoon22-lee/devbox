@@ -115,7 +115,8 @@ class Tools:
 
     def allowed(self, name, call, title):
         """Whether it may run; None when a stop took the question back."""
-        asks = self.mode == "always-ask" or (self.mode == "write" and name == "bash")
+        asks = self.mode == "always-ask" or (self.mode == "write" and
+                                              (name == "bash" or name in self.host.tools))
         if not asks or name in self.approved or name in folder_allows():
             return True
         options = ["Approve", f"Approve {name} for this session", "Deny"]

@@ -1,6 +1,7 @@
 //! Turns: what each recorded trace becomes, and what the traces do not have. Items are in
 //! `items.rs`.
 
+mod delegate;
 mod items;
 mod settings;
 mod steer;

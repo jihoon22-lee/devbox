@@ -1,4 +1,10 @@
-import { type ReactNode, useLayoutEffect, useRef } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { useRpcQuery } from "../../../rpc/query";
+import { Button } from "../../../ui";
+import { openConversation } from "../delegation/childActions";
+import { DelegationDialog } from "../delegation/DelegationDialog";
+import { delegationState } from "../delegation/delegationText";
+import { supportsDelegation } from "../delegation/pairs";
 import { HANDOVER } from "../limits";
 import { type AgentTask, isChat } from "../model";
 import { ToTerminal } from "../past/ToTerminal";
@@ -8,6 +14,7 @@ import { FolderLine } from "./FolderLine";
 import type { Feed } from "./feed";
 import { SettingPicker } from "./SettingPicker";
 import { showFocused } from "./showFocused";
+import { shown } from "./unseen";
 import { useConfigure } from "./useConfigure";
 import { useConversation } from "./useFeed";
 
@@ -31,6 +38,7 @@ export function ChatHeader({
   onMoved?: () => void;
 }): ReactNode {
   const known = useConversation(feed, () => true);
+  const parent = useConversation(feed, (chat) => chat.delegatedBy);
   const { refusal } = useConfigure(feed, task);
   const line = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -52,6 +60,17 @@ export function ChatHeader({
   return (
     <>
       <div ref={line} className={s.top} onFocus={showFocused} onScroll={(event) => markEdges(event.currentTarget)}>
+        {parent && (
+          <div className={s.settings}>
+            <span>
+              맡긴 대화: {shown(parent.title)}
+              {parent.closed ? " (끝냄)" : ""}
+            </span>
+            <Button size="sm" onClick={() => openConversation(parent.id)}>
+              열기
+            </Button>
+          </div>
+        )}
         <div role="group" aria-label="대화 설정" className={s.settings}>
           <SettingPicker feed={feed} task={task} setting="model" />
           <SettingPicker feed={feed} task={task} setting="effort" />
@@ -62,12 +81,33 @@ export function ChatHeader({
         )}
         <ContextMeter feed={feed} task={task} />
         <FolderLine feed={feed} task={task} popout={popout} />
+        {task.state !== "closed" && !task.delegatedBy && !task.imported && <DelegationButton feed={feed} task={task} />}
       </div>
       {refusal && task.state !== "closed" && (
         <p role="alert" className={s.process}>
           {refusal}
         </p>
       )}
+    </>
+  );
+}
+
+function DelegationButton({ feed, task }: { feed: Feed; task: AgentTask }) {
+  const [open, setOpen] = useState(false);
+  const child = useConversation(feed, (chat) => !!chat.delegatedBy);
+  const known = useConversation(feed, (chat) => chat.delegates);
+  const support = useRpcQuery("agents.capabilities", { profile: task.profile }, { enabled: !child });
+  const available = !child && !support.isError && supportsDelegation(support.data);
+  const state = useRpcQuery("agents.delegation", { id: task.id }, { enabled: !child && !!known, staleTime: 0 });
+  const chat = useConversation(feed, (now) => (open ? now : undefined)) ?? feed.conversation();
+  if (!chat || (!open && (child || (!available && !(known && state.data?.enabled)) || (known && !state.data))))
+    return null;
+  return (
+    <>
+      <Button size="sm" aria-live="polite" onClick={() => setOpen(true)}>
+        {delegationState(!!state.data?.enabled)}
+      </Button>
+      {open && <DelegationDialog of={{ task, chat, revokeOnly: !available }} onClose={() => setOpen(false)} />}
     </>
   );
 }

@@ -1,6 +1,11 @@
 pub mod chat;
 mod close;
 pub mod command_path;
+pub mod delegation;
+pub use delegation::news::{ChildNews, NewsKind, TakeNews};
+pub use delegation::result::ChildState;
+pub use delegation::settings::*;
+pub use delegation::view::{AgentChild, AgentChildren, ChildResult, GetChild, RunningSeat};
 mod error;
 mod history;
 pub mod hooks;
@@ -81,6 +86,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 6,
         sql: store::MIGRATION_6,
     },
+    Migration {
+        domain: "agents",
+        version: 7,
+        sql: store::MIGRATION_7,
+    },
 ];
 method!(pub AgentsPresets = "agents.presets", query, NoParams => AgentPresets, AgentsError);
 method!(pub AgentsPresetSave = "agents.preset_save", mutation, SavePreset => AgentPreset, AgentsError);
@@ -93,6 +103,12 @@ method!(pub AgentsHistoryKeepSet = "agents.history_keep_set", mutation(always), 
 method!(pub AgentsCreate = "agents.create", mutation, CreateAgentTask => AgentTask, AgentsError);
 method!(pub AgentsStarted = "agents.started", query, StartAgentTask => Option<StartedTask>, AgentsError);
 method!(pub AgentsHandoverChanges = "agents.handover_changes", query, GetAgent => Option<Vec<HandoverFile>>, AgentsError);
+method!(pub AgentsChildren = "agents.children", query, GetAgent => AgentChildren, AgentsError);
+method!(pub AgentsChildResult = "agents.child_result", query, GetChild => ChildResult, AgentsError);
+method!(pub AgentsNewsTaken = "agents.news_taken", mutation, TakeNews => devbox_protocol::Done, AgentsError);
+method!(pub AgentsDelegation = "agents.delegation", query, GetAgent => Delegation, AgentsError);
+method!(pub AgentsSetDelegation = "agents.set_delegation", mutation, SetDelegation => Delegation, AgentsError);
+method!(pub AgentsFolderWorkers = "agents.folder_workers", query, GetFolderWorkers => Vec<TaskRef>, AgentsError);
 method!(pub AgentsStart = "agents.start", mutation, StartAgentTask => AgentTask, AgentsError);
 method!(pub AgentsPast = "agents.past", query, GetAgent => PastTask, AgentsError);
 method!(pub AgentsImportCandidates = "agents.import_candidates", query, GetImportCandidates => ImportCandidates, AgentsError);
@@ -157,6 +173,12 @@ pub fn export<X: Exporter>(e: &mut X) {
     e.method::<AgentsStarted>();
     e.method::<AgentsHandoverChanges>();
     e.method::<AgentsStart>();
+    e.method::<AgentsChildren>();
+    e.method::<AgentsChildResult>();
+    e.method::<AgentsNewsTaken>();
+    e.method::<AgentsDelegation>();
+    e.method::<AgentsSetDelegation>();
+    e.method::<AgentsFolderWorkers>();
     e.method::<AgentsPast>();
     e.method::<AgentsImportCandidates>();
     e.method::<AgentsImportSession>();

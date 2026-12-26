@@ -70,6 +70,8 @@ pub enum KeptReason {
     CleanupUnconfirmed,
     /// There is no such task.
     Missing,
+    Children,
+    Result,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -95,7 +97,7 @@ pub(super) enum Deletion {
 /// asks in the write that deletes, so nothing comes between. `runs`: the terminal of one that was
 /// a conversation, whose record is what keeps the tool from being opened beside it.
 pub(crate) fn blocked(
-    _tx: &Transaction<'_>,
+    tx: &Transaction<'_>,
     task: &AgentTask,
     folder_left: bool,
     runs: bool,
@@ -110,6 +112,10 @@ pub(crate) fn blocked(
         Some(KeptReason::Cleaning)
     } else if cleanup_unconfirmed {
         Some(KeptReason::CleanupUnconfirmed)
+    } else if crate::delegation::news::busy_child(tx, &task.id)? {
+        Some(KeptReason::Children)
+    } else if crate::delegation::news::keeps_result(tx, &task.id)? {
+        Some(KeptReason::Result)
     } else {
         None
     })
@@ -289,6 +295,7 @@ impl AgentsService {
         };
         let checked = task;
         let (asked, now, stops) = (id.to_owned(), now_ms(), self.stops_at_deletion());
+        let hub = self.hub.clone();
         let written = self
             .db
             .write_checked_with_commit(
@@ -315,11 +322,16 @@ impl AgentsService {
                     if reason.is_some() {
                         return Ok(Err(reason));
                     }
-                    store::delete(tx, &asked, &task, now).map(Ok)
+                    let changed = crate::delegation::ends::forget(tx, &asked)?;
+                    store::delete(tx, &asked, &task, now)?;
+                    Ok(Ok(changed))
                 },
-                move |(), _| {
+                move |changed, rev| {
                     if stops {
                         std::process::abort();
+                    }
+                    for survivor in changed {
+                        survivor.announce(&hub, rev);
                     }
                 },
             )

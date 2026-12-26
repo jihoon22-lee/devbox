@@ -9,11 +9,13 @@ pub(crate) mod actor;
 mod alone;
 mod apart;
 pub mod apply;
+mod asker;
 mod capabilities;
 mod command;
 mod compact;
-mod conversation;
+pub(crate) mod conversation;
 pub mod fault;
+pub(crate) mod gate;
 pub mod idle;
 mod image_folder;
 pub(crate) mod images;
@@ -43,6 +45,7 @@ mod write;
 
 pub(crate) use submit::reads_as_command;
 pub use write::ChatWrite;
+pub(crate) use write::restore_wakes;
 
 use crate::{
     model::{AgentMode, AgentTask, AgentsError},
@@ -76,6 +79,7 @@ pub(crate) struct Chats {
     service: OnceLock<Weak<AgentsService>>,
     actors: Mutex<HashMap<String, mpsc::UnboundedSender<ActorMessage>>>,
     hosts: Hosts,
+    calls: Arc<Mutex<HashMap<String, Weak<tokio::sync::Notify>>>>,
     probes: capabilities::Probes,
     firsts: alone::Firsts,
     /// The conversations in which what waits was stopped, or had nothing to stop, since the
@@ -144,21 +148,59 @@ impl Chats {
         let service = self.service()?;
         takes_input(&service.get(id).await?)?;
         let (reply, answered) = oneshot::channel();
-        let message = command(reply);
-        {
-            // Sent under the lock an actor takes to leave, so no message is lost.
-            let mut actors = locked(&self.actors);
-            let unsent = match actors.get(id) {
-                Some(actor) => actor.send(message).err().map(|error| error.0),
-                None => Some(message),
-            };
-            if let Some(message) = unsent {
-                let sender = self.spawn(&mut actors, &service, id, None);
-                let _ = sender.send(message);
-            }
-        }
+        self.post(&service, id, command(reply));
         let gone = |_| Fail::Internal("conversation actor: left without an answer".into());
         answered.await.map_err(gone)?
+    }
+
+    pub(crate) fn call_signal(&self, parent: &str) -> Arc<tokio::sync::Notify> {
+        let mut calls = locked(&self.calls);
+        if let Some(signal) = calls.get(parent).and_then(Weak::upgrade) {
+            return signal;
+        }
+        calls.retain(|_, signal| signal.strong_count() > 0);
+        let signal = Arc::new(tokio::sync::Notify::new());
+        calls.insert(parent.into(), Arc::downgrade(&signal));
+        signal
+    }
+
+    pub(crate) fn grant(&self, parent: &str, version: u32) {
+        if let Some(actor) = locked(&self.actors).get(parent) {
+            let _ = actor.send(ActorMessage::Grant(version));
+        }
+    }
+
+    // A disconnected parent will pick up its answered rows when it attaches.
+    pub(crate) fn tell(&self, parent: &str, calls: Vec<String>) {
+        if calls.is_empty() {
+            return;
+        }
+        if let Some(actor) = locked(&self.actors).get(parent) {
+            for call in calls {
+                let _ = actor.send(ActorMessage::Tell { call });
+            }
+        }
+    }
+
+    /// Queue every message without waiting for any one child's reply.
+    pub(crate) fn send_halts(&self, service: &Arc<AgentsService>, ids: Vec<String>) {
+        for id in ids {
+            let (reply, _) = oneshot::channel();
+            self.post(service, &id, ActorMessage::Halt { reply });
+        }
+    }
+
+    fn post(&self, service: &Arc<AgentsService>, id: &str, message: ActorMessage) {
+        // Sent under the lock an actor takes to leave, so no message is lost.
+        let mut actors = locked(&self.actors);
+        let unsent = match actors.get(id) {
+            Some(actor) => actor.send(message).err().map(|error| error.0),
+            None => Some(message),
+        };
+        if let Some(message) = unsent {
+            let sender = self.spawn(&mut actors, service, id, None);
+            let _ = sender.send(message);
+        }
     }
 
     fn service(&self) -> Result<Arc<AgentsService>> {
@@ -245,6 +287,9 @@ impl Chats {
 }
 
 #[cfg(test)]
+#[path = "../delegation/again_tests.rs"]
+mod again_tests;
+#[cfg(test)]
 mod apart_tests;
 #[cfg(test)]
 mod apply_end_tests;
@@ -254,6 +299,9 @@ mod apply_fixture;
 mod apply_rule_tests;
 #[cfg(test)]
 mod apply_tests;
+#[cfg(test)]
+#[path = "../delegation/calls_tests.rs"]
+mod calls_tests;
 #[cfg(test)]
 mod claude_card_tests;
 #[cfg(test)]
@@ -269,7 +317,16 @@ mod images_tests;
 #[cfg(test)]
 mod launch_tests;
 #[cfg(test)]
+#[path = "../delegation/news_tests.rs"]
+mod news_tests;
+#[cfg(test)]
 mod next_tests;
+#[cfg(test)]
+#[path = "../delegation/outcome_tests.rs"]
+mod outcome_tests;
+#[cfg(test)]
+#[path = "../delegation/parked_tests.rs"]
+mod parked_tests;
 #[cfg(test)]
 mod probe_past_tests;
 #[cfg(test)]
@@ -289,7 +346,13 @@ mod requests_tests;
 #[cfg(test)]
 mod restore_tests;
 #[cfg(test)]
+#[path = "../delegation/run_tests.rs"]
+mod run_tests;
+#[cfg(test)]
 mod send_images_tests;
+#[cfg(test)]
+#[path = "../delegation/send_tests.rs"]
+mod send_tests;
 #[cfg(test)]
 mod settings_folder_tests;
 #[cfg(test)]
@@ -298,6 +361,9 @@ mod settings_tests;
 mod settings_turn_tests;
 #[cfg(test)]
 mod state_tests;
+#[cfg(test)]
+#[path = "../delegation/stop_tests.rs"]
+mod stop_tests;
 #[cfg(test)]
 mod store_tests;
 #[cfg(test)]
@@ -316,6 +382,9 @@ mod trust_registered_tests;
 mod trust_tests;
 #[cfg(test)]
 mod turn_changes_tests;
+#[cfg(test)]
+#[path = "../delegation/view_tests.rs"]
+mod view_tests;
 #[cfg(test)]
 mod wire_tests;
 #[cfg(test)]

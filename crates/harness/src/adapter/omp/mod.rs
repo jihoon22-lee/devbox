@@ -1,6 +1,9 @@
 //! `omp --mode rpc-ui`: JSON lines over pipes, one conversation per process.
 
 mod approval;
+mod delegate;
+#[cfg(test)]
+mod delegate_tests;
 mod form;
 mod html;
 mod items;
@@ -63,6 +66,7 @@ use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 
+const DELEGATION_VERIFIED: bool = true;
 const VERSION: u32 = 1;
 pub const OMP_MIN_VERSION: &str = "19.8.0";
 /// What omp was seen to do with `OMP_MIN_VERSION`.
@@ -80,7 +84,7 @@ const SUPPORT: [(SupportItem, Support); 11] = {
         (Context, Yes),
         (Compact, Yes),
         (Work, Yes),
-        (Delegation, Unknown),
+        (Delegation, if DELEGATION_VERIFIED { Yes } else { Unknown }),
     ]
 };
 
@@ -106,6 +110,15 @@ const ASKS: Asks = Asks {
 pub struct Omp;
 
 impl Tool for Omp {
+    fn delegates(&self) -> crate::delegate::DelegateWay {
+        use crate::delegate::DelegateWay;
+        if DELEGATION_VERIFIED {
+            DelegateWay::OwnLine
+        } else {
+            DelegateWay::No
+        }
+    }
+
     fn support(&self) -> &'static [(SupportItem, Support)] {
         &SUPPORT
     }
@@ -323,6 +336,8 @@ struct State {
     #[serde(default)]
     pipe: Pipe,
     #[serde(default)]
+    host: delegate::Host,
+    #[serde(default)]
     settings: Settings,
     #[serde(default)]
     phase: Phase,
@@ -379,6 +394,7 @@ impl State {
         Self {
             open,
             pipe: Pipe::default(),
+            host: delegate::Host::default(),
             settings: Settings::default(),
             phase: Phase::default(),
             ready: false,
@@ -437,7 +453,11 @@ impl Adapter for Session {
                 stream: Stream::Err,
                 bytes,
             } => self.complained(bytes),
+            Input::Do(Command::Tell { call, error, text }) => {
+                self.tell(&mut step, call, error, text)
+            }
             Input::Wrote(id) => {
+                self.0.host.wrote(&mut step, id);
                 match self.0.pipe.wrote(id) {
                     // One that omp took back in the meantime is closed already.
                     Some(WriteKind::Answer(request)) if self.0.dialogs.is_open(&request) => {
@@ -554,6 +574,7 @@ impl Session {
     }
 
     fn not_written(&mut self, step: &mut Step, id: u64) {
+        self.0.host.not_written(id);
         self.0.pipe.not_written(id, step);
         self.of_open_requests(&mut step.events);
         for event in &step.events {

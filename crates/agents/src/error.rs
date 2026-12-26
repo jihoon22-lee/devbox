@@ -34,6 +34,12 @@ domain_error! {
         NotChat {} = "agents.not_chat",
         // The conversation is stored in a shape this version cannot read.
         ChatUnreadable {} = "agents.chat_unreadable",
+        DelegationUnavailable { tool: String } = "agents.delegation_unavailable",
+        DelegationChanged { version: u32 } = "agents.delegation_changed",
+        DelegationEmpty {} = "agents.delegation_empty",
+        DelegationChild {} = "agents.delegation_child",
+        DelegationStep {} = "agents.delegation_step",
+        PairInvalid { name: String, why: crate::PairProblem, folder: Option<String> } = "agents.pair_invalid",
         // A command-line action was asked of a conversation.
         ChatTask {} = "agents.chat_task",
         // The profile cannot be started as a conversation. `tool` is its label.
@@ -53,6 +59,9 @@ domain_error! {
         ConfirmFolderSettings {} = "agents.confirm_folder_settings",
         // A send while the tool is answering or about to.
         TurnRunning {} = "agents.turn_running",
+        ChildrenChanged { running: Vec<crate::TaskRef> } = "agents.children_changed",
+        SeatsFull { running: Vec<crate::RunningSeat>, limit: u32 } = "agents.seats_full",
+        FolderShared { task: crate::TaskRef } = "agents.folder_shared",
         // The answer to steer is over.
         TurnOver {} = "agents.turn_over",
         SteerUnavailable {} = "agents.steer_unavailable",
@@ -77,7 +86,7 @@ domain_error! {
         // `files` names them and `more` counts the rest; `without` is that the tool can be opened
         // without them; `note` is a sentence of the tool's adapter. `acp` carries the registered
         // command for the confirmation, with each argument separate.
-        FolderTrust { folder: String, files: Vec<String>, more: u32, digest: String, without: bool, note: Option<String>, acp: Option<Box<[String]>> } = "agents.folder_trust",
+        FolderTrust { tool: Box<str>, location: crate::TaskLocation, worktree: bool, folder: Box<str>, files: Box<[String]>, more: u32, digest: String, without: bool, note: Option<Box<str>>, acp: Option<Box<[String]>> } = "agents.folder_trust",
         // The value is not one that can be chosen now.
         SettingUnknown { key: devbox_harness::model::SettingKey } = "agents.setting_unknown",
         // Another change came between. `version` is the present one.
