@@ -7,6 +7,7 @@ import { noteLanguage } from "../../markdown/language";
 import { blocks } from "../blocks";
 import { guard } from "../guard";
 import { held, hold } from "../held";
+import { look } from "../look";
 import { enterTable, tableKeys } from "./keys";
 import * as reader from "./read";
 
@@ -95,6 +96,22 @@ test("native cell input reuses the table read for history and leaves neighbourin
     for (const table of tables) expect(table.isConnected).toBe(true);
   } finally {
     vi.restoreAllMocks();
+    view.destroy();
+  }
+});
+test("only the focused cell asks for its own paint layer as focus moves", () => {
+  const view = new EditorView({ doc: table, extensions: [language, tableKeys, blocks, look], parent: document.body });
+  try {
+    forceParsing(view, table.length, 5000);
+    const cells = [...view.dom.querySelectorAll<HTMLElement>('.cm-note-grid [role="textbox"]')];
+    expect(cells).toHaveLength(4);
+    const separate = () => cells.filter((box) => getComputedStyle(box).transform === "translateZ(0)");
+    expect(separate()).toHaveLength(0);
+    for (const box of cells) {
+      box.focus();
+      expect(separate()).toEqual([box]);
+    }
+  } finally {
     view.destroy();
   }
 });
