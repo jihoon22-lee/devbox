@@ -330,6 +330,9 @@ pub struct ChatRecord {
     pub not_found: bool,
     /// This generation's new UUID (`Open.fresh`).
     pub fresh: String,
+    /// The host's pid and start time during setup, before the tool exists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub setup_host: Option<(i32, u64)>,
     /// The tool's pid and the start time of `/proc/<pid>/stat`.
     pub tool_process: Option<(i32, u64)>,
     /// The host has said this generation's tool is running. Kept apart from `tool_process`,

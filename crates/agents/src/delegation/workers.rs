@@ -78,13 +78,18 @@ pub(crate) fn workers(
             if task.mode != AgentMode::Chat {
                 continue;
             }
-            if let ReadChat::Found(chat) = chats::read(tx, &task.id)?
-                && (chat.record.process == crate::ChatProcess::Off
-                    || (!chat.record.started && chat.record.folder.is_empty())
-                    || (!overlap(folder, Path::new(&chat.record.folder), false)
-                        && (!chat.record.started || crate::chat::procs::host_in_folder(&chat))))
-            {
-                continue;
+            if let ReadChat::Found(chat) = chats::read(tx, &task.id)? {
+                let r = &chat.record;
+                // Open is stored before spawning the host. From then on, setup
+                // can already be writing even without a Started record.
+                let before_launch = !r.started && r.open.is_none() && r.setup_host.is_none();
+                if r.process == crate::ChatProcess::Off
+                    || (before_launch && r.folder.is_empty())
+                    || (!overlap(folder, Path::new(&r.folder), false)
+                        && (before_launch || crate::chat::procs::host_in_folder(&chat)))
+                {
+                    continue;
+                }
             }
         }
         let runs = match task.mode {

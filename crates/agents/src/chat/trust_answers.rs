@@ -1,35 +1,32 @@
 //! A request has one answer to route across all current targets and the parent.
 use super::*;
 
-/// Only a matching question consumes the reply. If all questions reuse saved
-/// choices, show a current question again instead of silently losing a refusal.
+/// A reply belongs to one tool and folder, even when the files have changed.
 #[derive(Clone)]
 pub(crate) struct Answers {
     pub(crate) pending: Option<TrustAnswer>,
-    current: Option<AskTrust>,
 }
 
 impl Answers {
     pub(crate) fn new(answer: TrustAnswer) -> Self {
         Self {
             pending: Some(answer),
-            current: None,
         }
     }
 
-    fn take(&mut self, found: &Found, digest: &str) -> Option<TrustAnswer> {
-        let reply = self.pending.as_ref()?;
-        if reply.digest == digest {
-            return self.pending.take();
-        }
-        self.current = Some(found.question(digest.to_owned()));
-        None
+    fn take(&mut self, digest: &str) -> Option<TrustAnswer> {
+        let (target, _) = digest.split_once(':')?;
+        self.pending.take_if(|reply| {
+            reply
+                .digest
+                .split_once(':')
+                .is_some_and(|(given, _)| given == target)
+        })
     }
 
     pub(crate) fn finish(&self) -> Result<()> {
         if self.pending.is_some() {
-            let question = self.current.clone().ok_or(AgentsError::InvalidInput)?;
-            Trust::Ask(question).used()?;
+            return Err(AgentsError::InvalidInput.into());
         }
         Ok(())
     }
@@ -39,9 +36,19 @@ impl AgentsService {
     pub(crate) async fn trust_or_ask(
         &self,
         open: ToOpen<'_>,
-        route: Option<&mut Answers>,
+        mut route: Option<&mut Answers>,
     ) -> Result<Trust> {
-        self.resolve_trust(open, None, false, route, false).await
+        let trust = self
+            .resolve_trust(open, None, false, route.as_deref_mut(), false)
+            .await?;
+        // The app can send only one answer. A newly required earlier question
+        // would displace a pending reply for a later target or the parent.
+        if matches!(trust, Trust::Ask(_))
+            && let Some(route) = route
+        {
+            route.finish()?;
+        }
+        Ok(trust)
     }
 
     /// Whether the tool can be opened as `open` says. An `answer` counts when its digest is that
@@ -70,23 +77,20 @@ impl AgentsService {
         // A durable answer may have changed since admission. Only replay a one-time answer.
         let answer = answer.filter(|_| !last || found.files.ask_each_time);
         let multiple = route.is_some();
+        let digest = found.digest(&name)?;
+        let answer = match route {
+            Some(route) => route.take(&digest),
+            None => answer,
+        };
         let mut given = None;
         let mut once = None;
         let settings = if found.names.is_empty() && !found.files.asks && found.files.unresolved.is_empty() {
             // The last file may have disappeared while a question was open.
-            if let Some(route) = route
-                && route.pending.is_some()
-                && route.current.is_none()
-            {
-                let _ = route.take(&found, &found.digest(&name)?);
+            if multiple && answer.is_some_and(|a| a.digest != digest) {
+                return Ok(Trust::Ask(found.question(digest)));
             }
             FolderSettings::NotAsked
         } else {
-            let digest = found.digest(&name)?;
-            let answer = match route {
-                Some(route) => route.take(&found, &digest),
-                None => answer,
-            };
             let choice = match answer {
                 Some(answer) if answer.digest != digest => None,
                 Some(answer) => {
@@ -164,7 +168,6 @@ impl AgentsService {
                 .await
                 .internal("store a folder's answer")?;
             if !saved {
-                let digest = found.digest(&name)?;
                 return Ok(Trust::Ask(found.question(digest)));
             }
         }

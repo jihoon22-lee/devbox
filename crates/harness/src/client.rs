@@ -96,6 +96,14 @@ impl HostClient {
         self.entries.recv().await
     }
 
+    /// Snapshot of records already queued for this client. None once
+    /// disconnected and drained, like next().
+    pub fn queued(&self) -> Option<usize> {
+        let closed = self.entries.is_closed();
+        let count = self.entries.len();
+        (!closed || count != 0).then_some(count)
+    }
+
     /// Queues the message. `Ok` does not say that the host got it: the next Hello does.
     pub fn send(&self, message: ToHost, body: Vec<u8>) -> Result<(), WireError> {
         if self.shared.closed.load(Ordering::SeqCst) {

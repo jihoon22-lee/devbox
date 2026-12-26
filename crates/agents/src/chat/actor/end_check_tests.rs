@@ -2,6 +2,92 @@
 use super::*;
 use tokio::time::{Duration, timeout};
 
+async fn stop_with_output(stall: bool) {
+    let f = family().await;
+    let _ = child(&f, ChatProcess::On).await;
+    let mut host = crate::chat::actor::idle_tests::scripted(&f, "a", true, true).await;
+    let _held = f
+        .svc
+        .hold_chat(&f.task("a").await, false, None)
+        .await
+        .expect("hold");
+    let scanned = f.svc.gate.stop(Fault::WorkScanned);
+    let svc = f.svc.clone();
+    let stopping = tokio::spawn(async move { svc.chats.stop("a").await });
+    scanned.reached().await;
+    // Fill one byte-limited batch without changing the work facts.
+    host.say(1, "reported", &format!("{}{{}}", " ".repeat(1024 * 1024)));
+    host.say(
+        2,
+        "turnStarted",
+        r#"{"turn":"new","by":"tool","quiet":false}"#,
+    );
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+    }
+    if stall {
+        let (inside, entered) = oneshot::channel();
+        let (release, released) = std::sync::mpsc::channel();
+        let db = f.svc.db.clone();
+        let writer = tokio::spawn(async move {
+            db.write(move |_| {
+                inside.send(()).expect("waiting");
+                released
+                    .recv_timeout(Duration::from_secs(20))
+                    .expect("release");
+                Ok(())
+            })
+            .await
+            .expect("writer");
+        });
+        entered.await.expect("stalled writer");
+        scanned.release();
+        tokio::task::yield_now().await;
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(11)).await;
+        tokio::task::yield_now().await;
+        tokio::time::resume();
+        release.send(()).expect("unblock writer");
+        writer.await.expect("joined");
+    } else {
+        scanned.release();
+    }
+    let refused = stopping.await.expect("stop");
+    if stall {
+        assert!(matches!(refused, Err(Fail::Internal(_))), "{refused:?}");
+        host.say(3, "reported", "{}");
+        timeout(Duration::from_secs(5), async {
+            while f.row("a").await.applied_seq < 3 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("later output applied without an app request");
+    } else {
+        assert!(
+            matches!(
+                refused,
+                Err(Fail::Domain(AgentsError::WorkRunning { turn: true, .. }))
+            ),
+            "{refused:?}"
+        );
+    }
+    let row = f.row("a").await;
+    assert_eq!(row.record.turn.expect("queued turn").id, "new");
+    assert_eq!(row.record.process, ChatProcess::On);
+    assert!(host.lines.try_recv().is_err(), "no close command");
+}
+
+#[tokio::test]
+async fn round_three_a_full_batch_cannot_hide_a_queued_turn() {
+    stop_with_output(false).await;
+}
+
+#[tokio::test]
+async fn round_three_a_deadline_during_the_flush_keeps_the_host_connected() {
+    stop_with_output(true).await;
+}
+
 #[tokio::test]
 async fn round_two_progress_does_not_restart_the_process_scan() {
     let f = family().await;

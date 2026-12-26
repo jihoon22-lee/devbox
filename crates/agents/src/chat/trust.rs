@@ -204,7 +204,13 @@ impl Found {
             serde_json::to_vec(&(folder, &self.files.unresolved))
         }
         .internal("encode settings files")?;
-        Ok(format!("{:x}", Sha256::digest(shown)))
+        // Only the route survives a change to the files.
+        let target = serde_json::to_vec(&(tool, &self.owner)).internal("encode trust target")?;
+        Ok(format!(
+            "{:x}:{:x}",
+            Sha256::digest(target),
+            Sha256::digest(shown)
+        ))
     }
 
     /// What a stored answer says about these files. `None`: the user has to be asked.

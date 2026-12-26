@@ -15,12 +15,12 @@ use crate::{
     service::Result,
 };
 use devbox_protocol::{Fail, Internal};
-use futures::FutureExt;
 use std::{collections::VecDeque, convert::Infallible};
 use tokio::sync::{
     mpsc::UnboundedReceiver,
     oneshot::{Receiver, Sender},
 };
+use tokio::time::{Instant, sleep_until};
 
 /// Answers a message that nothing is done for.
 pub(super) fn refuse(message: ActorMessage, error: Fail<AgentsError>) {
@@ -201,33 +201,55 @@ impl Actor {
         let _ = reply.send(self.flush_host().await);
     }
 
-    /// Normal event processing disconnects on a failed write. Before an end,
-    /// that is a refusal unless the host's end was itself stored.
-    async fn receive_for_check(
-        &mut self,
-        entry: Option<devbox_harness::client::Received>,
-    ) -> Result<()> {
-        self.records(entry).await;
-        if self.link.is_none() && self.row().await?.0.record.process != crate::ChatProcess::Off {
+    async fn flush_host(&mut self) -> Result<()> {
+        self.flush_snapshot(Instant::now() + super::END, true)
+            .await?;
+        Ok(())
+    }
+
+    fn check_deadline(&self, deadline: Instant) -> Result<()> {
+        if self.svc.stop.is_cancelled() {
             return Err(AgentsError::ChatOff {}.into());
+        }
+        if Instant::now() >= deadline {
+            return Err(Fail::Internal("work check timed out".into()));
         }
         Ok(())
     }
 
-    /// Include buffered host events before deciding what the user is about to end.
-    async fn flush_host(&mut self) -> Result<()> {
-        // records consumes at most one batch (both an entry and byte limit).
-        if let Some(entry) = self
-            .link
-            .as_mut()
-            .and_then(|link| link.client.next().now_or_never())
-        {
-            self.receive_for_check(entry).await?;
+    /// Only drain the queue as it stood at this point. The first flush also
+    /// commits earlier buffered text. A write owns the link until it returns.
+    async fn flush_snapshot(&mut self, deadline: Instant, initial: bool) -> Result<bool> {
+        self.check_deadline(deadline)?;
+        let Some(link) = &self.link else {
+            return Ok(false);
+        };
+        let mut left = match link.client.queued() {
+            Some(0) if !initial => return Ok(false),
+            Some(count) => count,
+            None => {
+                self.records(None).await;
+                return Err(AgentsError::ChatOff {}.into());
+            }
+        };
+        while left > 0 {
+            let Some(link) = &mut self.link else {
+                return Err(AgentsError::ChatOff {}.into());
+            };
+            let first = link.client.next().await.ok_or(AgentsError::ChatOff {})?;
+            left -= self.batch(first, left).await;
+            self.check_deadline(deadline)?;
         }
-        if self.link.is_some() {
+        if self.link.is_none() {
+            // A failed write disconnects too. Only a stored end is safe.
+            if self.row().await?.0.record.process != crate::ChatProcess::Off {
+                return Err(AgentsError::ChatOff {}.into());
+            }
+        } else {
             self.transact::<()>(true, None).await?;
         }
-        Ok(())
+        self.check_deadline(deadline)?;
+        Ok(true)
     }
 
     /// A hold queues app requests, but the host can still start new work. Drain it
@@ -239,34 +261,34 @@ impl Actor {
 
     pub(super) async fn check_ending(&mut self, confirmed: Option<&str>) -> Result<()> {
         let stop = self.svc.stop.clone();
-        let check = async {
-            self.flush_host().await?;
-            loop {
+        let deadline = Instant::now() + super::END;
+        let mut previous = None;
+        loop {
+            let flushed = self.flush_snapshot(deadline, previous.is_none()).await?;
+            if previous.is_some() && !flushed {
+                return self.check_deadline(deadline);
+            }
+            // Only the read-only scan is safe to cancel in flight.
+            let scan = async {
                 let task = self.svc.get(&self.id).await?;
-                let before = self.svc.consent_facts(&task).await?;
+                let facts = self.svc.consent_facts(&task).await?;
+                if previous.as_ref() == Some(&facts) {
+                    return Ok(None);
+                }
                 self.svc.check_work(&task, confirmed).await?;
                 self.svc.at(crate::chat::fault::Fault::WorkScanned).await;
-                let Some(entry) = self
-                    .link
-                    .as_mut()
-                    .and_then(|link| link.client.next().now_or_never())
-                else {
-                    return Ok(());
-                };
-                self.receive_for_check(entry).await?;
-                if self.link.is_some() {
-                    self.transact::<()>(true, None).await?;
-                }
-                if self.svc.consent_facts(&task).await? == before {
-                    return Ok(());
-                }
+                Ok(Some(facts))
+            };
+            let scanned: Result<_> = tokio::select! {
+                biased;
+                _ = stop.cancelled() => return Err(AgentsError::ChatOff {}.into()),
+                _ = sleep_until(deadline) => return Err(Fail::Internal("work check timed out".into())),
+                result = scan => result,
+            };
+            previous = scanned?;
+            if previous.is_none() {
+                return self.check_deadline(deadline);
             }
-        };
-        tokio::select! {
-            biased;
-            _ = stop.cancelled() => Err(AgentsError::ChatOff {}.into()),
-            _ = tokio::time::sleep(super::END) => Err(Fail::Internal("work check timed out".into())),
-            result = check => result,
         }
     }
 

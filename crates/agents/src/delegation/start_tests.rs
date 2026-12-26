@@ -5,6 +5,85 @@ use devbox_harness::adapter::FolderSettings;
 use devbox_protocol::Fail;
 
 #[tokio::test]
+async fn round_three_a_rename_during_setup_blocks_an_editing_child() {
+    use crate::{GetFolderWorkers, chat::actor::idle_tests::host_with_pid};
+    let f = Fixture::new();
+    let svc = &f.svc;
+    svc.chats.connect(svc);
+    let _prepare = svc.gate.stop(Fault::ChildPrepare);
+    let original = svc.paths.home.join("original");
+    let moved = svc.paths.home.join("moved");
+    let other = svc.paths.home.join("other");
+    fs::create_dir(&original).expect("setup folder");
+    fs::create_dir(&other).expect("unrelated folder");
+    f.chat("setup", AgentState::Preparing).await;
+    let path = original.display().to_string();
+    f.write("setup", move |_, chat, task| {
+        task.workdir = path.clone();
+        task.profile = "synth".into();
+        chat.record.folder = path;
+        chat.record.tool = "synthetic".into();
+        chat.record.process = ChatProcess::Starting;
+        chat.record.prepare = vec!["setup".into()];
+        Ok(())
+    })
+    .await;
+    let workers = |path: &Path| {
+        svc.folder_workers(GetFolderWorkers {
+            path: path.display().to_string(),
+            id: None,
+        })
+    };
+    assert!(workers(&other).await.expect("pre-launch").is_empty());
+    let mut process = tokio::process::Command::new("python3")
+        .args([
+            "-c",
+            "import time; time.sleep(180)",
+            "--instance",
+            svc.paths.instance.as_str(),
+            "agent-host",
+            "--task",
+            "setup",
+            "--generation",
+            "1",
+        ])
+        .current_dir(&original)
+        .kill_on_drop(true)
+        .spawn()
+        .expect("setup host");
+    f.write("setup", |_, chat, _| {
+        chat.record.open = Some(Default::default());
+        Ok(())
+    })
+    .await;
+    let uncertain = workers(&other).await.expect("waiting for Hello");
+    assert!(uncertain.iter().any(|worker| worker.id == "setup"));
+    let target = devbox_harness::client::HostTarget {
+        task: "setup".into(),
+        generation: 1,
+        socket: svc.paths.agent_socket("setup", 1),
+    };
+    let _host = host_with_pid(&target, true, process.id().expect("pid"));
+    let setup = svc.get("setup").await.expect("task");
+    let _held = svc.hold_chat(&setup, false, None).await.expect("attached");
+    let row = f.row("setup").await;
+    assert!(!row.record.started && row.record.tool_process.is_none());
+    assert!(workers(&other).await.expect("disjoint").is_empty());
+    fs::rename(&original, &moved).expect("rename");
+    fs::create_dir(&original).expect("replacement");
+    parent(&f, "p", folder(&f, &moved, "acceptEdits").await).await;
+    let found = workers(&moved).await.expect("workers");
+    let result = start(svc, "p", 1).await;
+    process.kill().await.expect("end setup");
+    assert!(
+        found.iter().any(|worker| worker.id == "setup"),
+        "{result:?}"
+    );
+    assert!(matches!(result, Err(No::Shared(who)) if who.id == "setup"));
+    assert_eq!(counts(svc, "p").await, (0, 0, 1, 0));
+}
+
+#[tokio::test]
 async fn a_second_windows_explicit_answer_wins() {
     let f = Fixture::new();
     f.svc.chats.connect(&f.svc);

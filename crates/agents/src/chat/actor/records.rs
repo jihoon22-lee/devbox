@@ -179,38 +179,41 @@ impl AgentsService {
 impl Actor {
     /// Takes in what has arrived and stores it, at once unless it is added text alone.
     pub(super) async fn records(&mut self, first: Option<Received>) {
-        if self.link.is_none() {
-            return;
-        }
-        let Some(first) = first else {
+        if let Some(first) = first {
+            self.batch(first, BATCH).await;
+        } else if self.link.is_some() {
             // The host and the tool stay.
             self.release().await;
-            return self.again();
-        };
+            self.again();
+        }
+    }
+
+    pub(super) async fn batch(&mut self, first: Received, limit: usize) -> usize {
         self.rest.used = Instant::now();
         let (mut bytes, mut count, mut next) = (0, 0, Some(first));
         while let Some(entry) = next {
             bytes += entry.body.len();
             count += 1;
             if self.take(entry).is_err() {
-                return self.panicked().await;
+                self.panicked().await;
+                return count;
             }
             next = match &mut self.link {
-                Some(link) if count < BATCH && bytes < BATCH_BYTES => {
+                Some(link) if count < limit.min(BATCH) && bytes < BATCH_BYTES => {
                     link.client.next().now_or_never().flatten()
                 }
                 _ => None,
             };
         }
-        let Some(link) = &mut self.link else {
-            return;
-        };
-        if link.urgent {
-            self.commit(true).await;
-        } else if link.save_at.is_none() {
-            link.save_at = Some(Instant::now() + SAVE);
+        if let Some(link) = &mut self.link {
+            if link.urgent {
+                self.commit(true).await;
+            } else if link.save_at.is_none() {
+                link.save_at = Some(Instant::now() + SAVE);
+            }
+            self.caught_up().await;
         }
-        self.caught_up().await;
+        count
     }
 
     /// One record of the host, into the adapter and into the next write.
@@ -305,8 +308,7 @@ impl Actor {
         Ok(self.read_again(read, generation, answer).await)
     }
 
-    /// One write: the changes of the records, what an app asked, the instruction that goes out
-    /// next, and the state that all of it leaves. Then what that write said to send.
+    /// Store host records, the app request and the next instruction together, then send.
     pub(super) async fn transact<T: Send + 'static>(
         &mut self,
         send: bool,
@@ -401,6 +403,7 @@ impl Actor {
                         link.reached.sent = link.reached.sent.max(last);
                     }
                     chat.applied_seq = link.reached.seq;
+                    chat.record.setup_host = link.host.filter(|_| !chat.record.started);
                     chat.record.written = link.reached.written;
                     chat.record.sent_write = link.reached.sent;
                     // With the write that says it is off: a daemon that ends here knows why.

@@ -242,6 +242,7 @@ pub(super) fn raise_generation(chat: &mut ChatRow, folder: String, fresh: String
     record.not_found = false;
     record.open = None;
     record.awaiting_turn = None;
+    record.setup_host = None;
     record.tool_process = None;
     record.started = false;
     record.reported.permission = None;

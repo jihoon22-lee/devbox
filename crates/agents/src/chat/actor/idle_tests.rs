@@ -58,6 +58,11 @@ const LAST: u64 = 9;
 
 /// With `ends` its tool ends when it is told to. Otherwise nothing ends it, and it stays.
 pub(super) fn host(target: &HostTarget, ends: bool) -> Host {
+    // No process has it, so none can be signalled.
+    host_with_pid(target, ends, u32::MAX)
+}
+
+pub(crate) fn host_with_pid(target: &HostTarget, ends: bool, host_pid: u32) -> Host {
     let folder = target.socket.parent().expect("folder");
     std::fs::create_dir_all(folder).expect("owned folder");
     let listener = UnixListener::bind(&target.socket).expect("owned socket");
@@ -65,8 +70,7 @@ pub(super) fn host(target: &HostTarget, ends: bool) -> Host {
         protocol: PROTOCOL,
         task: target.task.clone(),
         generation: target.generation,
-        // No process has it, so none can be signalled.
-        host_pid: u32::MAX,
+        host_pid,
         first_seq: 1,
         next_seq: 1,
         last_write: 0,

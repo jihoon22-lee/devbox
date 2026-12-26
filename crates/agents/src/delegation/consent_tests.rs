@@ -48,21 +48,67 @@ async fn round_two_a_stale_parent_answer_reasks_before_start() {
 }
 
 #[tokio::test]
-async fn round_two_a_stale_target_answer_makes_no_grant() {
+async fn round_three_a_stale_target_answer_reasks_the_same_of_two_saved_targets() {
+    let (f, dir) = parent("narrow").await;
+    let other = f.svc.paths.home.join("other");
+    write(&dir, ".claude/settings.json", "{}");
+    write(&other, ".claude/settings.json", "{}");
+    let target = choice(&dir, "claude", "default");
+    let second = choice(&other, "claude", "default");
+    let mut p = request(vec![target.clone(), second.clone()]);
+    let original = answer(refused(&f, p.clone()).await, &mut vec![]);
+    confirm(&f.svc, target.clone(), TrustChoice::Use).await;
+    confirm(&f.svc, second, TrustChoice::Use).await;
+    let extra = write(&dir, ".claude/settings.local.json", "{}");
+    let mut stale = answer(
+        refused(&f, p.clone()).await,
+        &mut vec![original.digest.clone()],
+    );
+    stale.answer = TrustChoice::Without;
+    fs::remove_file(extra).expect("remove B");
+    p.trust = Some(stale);
+    // If another question now comes first, it must not replace this reply.
+    let intervening = write(&other, ".claude/settings.local.json", "{}");
+    let mut reordered = p.clone();
+    reordered.pairs.reverse();
+    assert!(matches!(
+        refused(&f, reordered).await,
+        AgentsError::PairInvalid {
+            why: PairProblem::Changed,
+            ..
+        }
+    ));
+    assert_eq!(read(&f).await.version, 0);
+    fs::remove_file(intervening).expect("restore other target");
+    let mut current = answer(refused(&f, p.clone()).await, &mut vec![]);
+    assert_eq!(current.digest, original.digest);
+    assert_eq!(read(&f).await.version, 0);
+    current.answer = TrustChoice::Without;
+    p.trust = Some(current);
+    // Contradicting the saved choice requires explicit confirmation.
+    let again = answer(refused(&f, p.clone()).await, &mut vec![]);
+    assert_eq!(again.digest, original.digest);
+    assert_eq!(read(&f).await.version, 0);
+    assert!(f.svc.set_delegation(p).await.expect("confirmed").enabled);
+    let (_, seen) = f.svc.look(&target, None).await.expect("first target");
+    assert_eq!(
+        seen.settings,
+        devbox_harness::adapter::FolderSettings::Without
+    );
+}
+
+#[tokio::test]
+async fn round_three_an_unroutable_reply_cannot_select_another_question() {
     let (f, dir) = parent("narrow").await;
     write(&dir, ".claude/settings.json", "{}");
     let target = choice(&dir, "claude", "default");
     confirm(&f.svc, target.clone(), TrustChoice::Use).await;
-    let extra = write(&dir, ".claude/settings.local.json", "{}");
     let mut p = request(vec![target]);
-    let mut stale = answer(refused(&f, p.clone()).await, &mut vec![]);
-    stale.answer = TrustChoice::Without;
-    fs::remove_file(extra).expect("remove B");
-    p.trust = Some(stale);
-    assert!(matches!(
-        refused(&f, p).await,
-        AgentsError::FolderTrust { .. }
-    ));
+    p.trust = Some(TrustAnswer {
+        digest: "unknown".into(),
+        answer: TrustChoice::Without,
+    });
+    assert!(matches!(refused(&f, p).await, AgentsError::InvalidInput));
     assert_eq!(read(&f).await.version, 0);
 }
 

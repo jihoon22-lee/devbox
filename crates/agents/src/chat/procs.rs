@@ -205,21 +205,25 @@ pub(crate) fn host_generation(proc: &Proc, instance: &str, task: &str) -> Option
     proc.command.rsplit_once(&words)?.1.parse().ok()
 }
 
-/// The recorded tool was forked directly by this generation's host. Check
-/// the tool's identity on both sides of the lookup to exclude pid reuse.
+/// During setup the host identifies itself in Hello. Once the tool starts
+/// its direct parent is the host. Check identities around the cwd lookup.
 pub(crate) fn host_in_folder(chat: &super::store::ChatRow) -> bool {
-    let Some((pid, started)) = chat.record.tool_process else {
-        return false;
-    };
     let root = Path::new("/proc");
     let inspect = || -> io::Result<bool> {
-        let Some(tool) = process(root, pid)? else {
-            return Ok(false);
+        let tool = chat.record.tool_process;
+        let host = if let Some((pid, started)) = tool {
+            let Some(child) = process(root, pid)?.filter(|p| p.started == started) else {
+                return Ok(false);
+            };
+            process(root, child.ppid)?.filter(|p| p.started <= started)
+        } else if !chat.record.started
+            && let Some(id) = chat.record.setup_host
+        {
+            process(root, id.0)?.filter(|p| p.id() == id)
+        } else {
+            None
         };
-        if tool.started != started {
-            return Ok(false);
-        }
-        let Some(host) = process(root, tool.ppid)? else {
+        let Some(host) = host else {
             return Ok(false);
         };
         let Some((_, tail)) = host.command.rsplit_once(" --instance ") else {
@@ -228,16 +232,18 @@ pub(crate) fn host_in_folder(chat: &super::store::ChatRow) -> bool {
         let Some((instance, _)) = tail.split_once(' ') else {
             return Ok(false);
         };
-        if host_generation(&host, instance, &chat.id) != Some(chat.generation)
-            || host.started > started
-        {
+        if host_generation(&host, instance, &chat.id) != Some(chat.generation) {
             return Ok(false);
         }
         let cwd = std::fs::metadata(root.join(host.pid.to_string()).join("cwd"))?;
         let folder = std::fs::metadata(&chat.record.folder)?;
-        Ok((cwd.dev(), cwd.ino()) == (folder.dev(), folder.ino())
-            && process(root, pid)?
+        if let Some((pid, started)) = tool
+            && !process(root, pid)?
                 .is_some_and(|now| now.started == started && now.ppid == host.pid)
+        {
+            return Ok(false);
+        }
+        Ok((cwd.dev(), cwd.ino()) == (folder.dev(), folder.ino())
             && process(root, host.pid)?.is_some_and(|now| now.id() == host.id()))
     };
     inspect().unwrap_or(false)

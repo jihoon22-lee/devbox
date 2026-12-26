@@ -305,10 +305,10 @@ impl AgentsService {
             command: &profile.command,
             permission: if stored.is_some() { None } else { permission },
         };
-        let trust = self
-            .trust_or_ask(open, answer)
-            .await
-            .map_err(|e| (Settings, e))?;
+        let trust = self.trust_or_ask(open, answer).await.map_err(|e| match e {
+            Fail::Domain(AgentsError::InvalidInput) => (Folder, e),
+            _ => (Settings, e),
+        })?;
         if matches!(trust, Trust::NotKept) {
             return Err((Permission, permission_error()));
         }

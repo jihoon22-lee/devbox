@@ -27,6 +27,8 @@ pub(super) async fn child(f: &Fixture, process: ChatProcess) -> Actor {
     f.write("a", move |_, chat, task| {
         task.workdir = dir.display().to_string();
         task.location = TaskLocation::Directory;
+        task.project_id = None;
+        task.worktree_path = None;
         task.profile = "synth".into();
         chat.record = settings_tests::running();
         chat.record.process = process;
