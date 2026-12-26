@@ -142,6 +142,7 @@ test("a conversation keeps its parts in the smallest window and in half a pane",
 
         // What is said of a locked button covers none, whichever way the focus goes.
         const head = parts.settings.locator("..");
+        await head.getByRole("button", { name: /^문맥/, expanded: false }).press("Enter");
         await head.getByRole("button", { name: "문맥 압축" }).press("Enter");
         await inside(head.getByText("답변이 끝난 뒤에 쓸 수 있습니다."), head, "what is said in the head");
         const buttons = await head.getByRole("button").all();

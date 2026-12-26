@@ -386,3 +386,14 @@ test("the settings line marks only the edges with more to read", async () => {
   expect(line).not.toHaveAttribute("data-more-right");
   expect(line).toHaveAttribute("data-more-left");
 });
+
+test("unavailable chat actions stay out of the setting line until the tool opens", async () => {
+  const features = { steer: false, compact: true, slashText: false, work: false, images: false };
+  const state = { features, folderSettings: "notAsked" as const };
+  const chat = await mount({ ...state, process: "starting" });
+  for (const name of ["폴더 설정 다시 확인", "문맥 압축"]) expect(screen.queryByRole("button", { name })).toBeNull();
+  chat.become({ ...state, head: 2, process: "on", turn });
+  for (const name of ["폴더 설정 다시 확인", "문맥 압축"]) expect(screen.queryByRole("button", { name })).toBeNull();
+  chat.become({ ...state, head: 3, process: "on" });
+  for (const name of ["폴더 설정 다시 확인", "문맥 압축"]) expect(screen.getByRole("button", { name })).toBeEnabled();
+});
