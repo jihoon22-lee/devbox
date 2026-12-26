@@ -273,6 +273,23 @@ test.each([
   expect(await sent(wire, method, 2)).toEqual({ ...first, stopRunning: true, confirmed: "s1" });
 });
 
+test("a preparing worktree conversation offers a non-destructive end instead of discard", async () => {
+  const item = chatTask("a1", "preparing");
+  const { wire } = await show({ ...item, chat: { ...item.chat, generation: 0, process: "starting", waiting: 1 } });
+  await userEvent.click(screen.getByRole("button", { name: "더 보기" }));
+  expect(screen.queryByRole("menuitem", { name: "폐기" })).toBeNull();
+  await userEvent.click(await screen.findByRole("menuitem", { name: "세션 끝내기" }));
+  const dialog = await screen.findByRole("dialog", { name: "세션 끝내기 · 작업 a1" });
+  expect(dialog).toHaveAccessibleDescription(/시작을 취소합니다.*작업 폴더.*agent\/a1 브랜치.*남습니다/);
+  expect(dialog).not.toHaveAccessibleDescription(/폴더가 없습니다|디스크/);
+  await userEvent.click(within(dialog).getByRole("button", { name: "세션 끝내기" }));
+  expect(await sent(wire, "agents.close", 1)).toEqual({ id: "a1", stopRunning: false });
+  await act(async () => wire.reply("agents.close", { ...item, state: "closed", closedHow: "ended" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(wire.requests("agents.discard_check")).toHaveLength(0);
+  expect(wire.requests("agents.discard")).toHaveLength(0);
+});
+
 test("ending a conversation before launch explains cancellation", async () => {
   const { wire } = await show({
     ...inPlace,

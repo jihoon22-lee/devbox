@@ -15,7 +15,7 @@ import { type AgentTask, chatRuns, isChat, ownerProject } from "../model";
 import { useTerminalResume } from "../past/ResumeTerminal";
 import s from "./Detail.module.css";
 import { useAgentRefresh, useAgentResult } from "./data";
-import { EndSession, endsInPlace } from "./EndSession";
+import { EndSession, endsInPlace, MissingWorktree } from "./EndSession";
 import { ConflictBanner, GitButtons } from "./GitActions";
 import { QueryError } from "./QueryError";
 import { type EditIntent, ReviewDialogs } from "./ReviewDialogs";
@@ -71,7 +71,8 @@ export function AgentActions({
   );
   const gone = !!task.worktreePath && rebaseStatus.error?.code === "agents.worktree_gone";
   // Git actions, discards and tests here all compare with a base branch.
-  const based = task.baseBranch !== null && !gone;
+  const endOnly = gone || endsInPlace(task);
+  const based = task.baseBranch !== null && !endOnly;
   const discardable = !!owner && based;
   const apply = useAgentResult(),
     refresh = useAgentRefresh();
@@ -206,15 +207,19 @@ export function AgentActions({
           }
           items={[
             ...(owner && based ? [{ label: "테스트 실행", disabled: !hasTest, onSelect: () => void runTest() }] : []),
-            {
-              label: "검토 시작",
-              disabled: !["running", "waiting", "idle"].includes(task.state),
-              onSelect: () =>
-                void run(async () => {
-                  apply(await review.mutateAsync({ id: task.id }));
-                }),
-            },
-            ...(gone ? [] : workspace),
+            ...(gone
+              ? []
+              : [
+                  {
+                    label: "검토 시작",
+                    disabled: !["running", "waiting", "idle"].includes(task.state),
+                    onSelect: () =>
+                      void run(async () => {
+                        apply(await review.mutateAsync({ id: task.id }));
+                      }),
+                  },
+                  ...workspace,
+                ]),
             ...(registrable
               ? [
                   {
@@ -224,7 +229,7 @@ export function AgentActions({
                   },
                 ]
               : []),
-            ...(gone || endsInPlace(task)
+            ...(endOnly
               ? [{ label: "세션 끝내기", danger: true, afterClose: true, onSelect: () => setEnding(task.id) }]
               : []),
             ...(discardable
@@ -251,7 +256,7 @@ export function AgentActions({
       {trust.notice && <Banner tone="danger">{trust.notice}</Banner>}
       {error && <Banner tone="danger">{error}</Banner>}
       {gone ? (
-        <Banner tone="warn">작업 폴더가 없습니다. [더 보기]에서 세션을 끝낼 수 있습니다.</Banner>
+        <MissingWorktree blocked={blocked} onEnd={() => setEnding(task.id)} />
       ) : (
         <QueryError query={rebaseStatus} />
       )}

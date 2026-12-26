@@ -27,7 +27,10 @@ impl AgentsService {
             .hold_chat(&task, p.stop_running, p.confirmed.as_deref())
             .await?;
         let base_branch = task.base()?;
-        self.can_end_held(&task).await?;
+        // An unlaunched worktree can only be closed without deleting its files.
+        if task.worktree_path.is_some() || !self.can_cancel_start_held(&task).await? {
+            crate::actions::can_end(&task)?;
+        }
         if task.worktree_path.is_none() && task.branch.is_none() {
             let project_id = task.owner_project()?;
             let project = self
