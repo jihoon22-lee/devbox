@@ -68,8 +68,17 @@ impl RuntimeService {
         }
         // No trustworthy observation. Preserve the unit for Stop and later
         // reconciliation; the schedule itself must not report a failure.
-        self.save_run_as(submitted, ScheduleOutcome::Unknown)
-            .await?;
+        if let Some(claim) = &submitted.schedule {
+            // The starting row is already durable. A failed claim write is queued
+            // by finish_schedule and must not replace the observation error.
+            let _ = self
+                .finish_schedule(
+                    claim.clone(),
+                    ScheduleOutcome::Unknown,
+                    Some(submitted.run.id.clone()),
+                )
+                .await;
+        }
         Err(RuntimeError::OutcomeUnknown.into())
     }
 

@@ -87,6 +87,47 @@ async fn lost_response(failure: &str) {
 }
 
 #[tokio::test]
+async fn an_unwritable_unknown_outcome_never_becomes_a_failure() {
+    if !in_a_fake_manager(
+        module_path!(),
+        "an_unwritable_unknown_outcome_never_becomes_a_failure",
+    ) {
+        return;
+    }
+    let f = fixture().await;
+    save(&f, "task", &folder(&f, "work"), &[]).await;
+    scheduled(&f, "daily", "task").await;
+    let manager = PathBuf::from(std::env::var_os(FAKE_MANAGER).expect("owned manager"));
+    std::fs::write(manager.join("blind"), "").expect("no observation");
+    let mut alerts = f.hub.subscribe("notify.raised");
+    f.db.write(|tx| {
+        tx.execute_batch(
+            r#"CREATE TRIGGER reject_unknown BEFORE UPDATE OF result ON runtime_schedule_claims
+        WHEN NEW.result='"unknown"' BEGIN SELECT RAISE(ABORT,'unavailable'); END;"#,
+        )
+    })
+    .await
+    .expect("reject unknown");
+    let scheduler = due(&f).await;
+    scheduler.drain().await;
+    let (outcome, id) = last(&f).await;
+    assert_eq!(outcome, ScheduleOutcome::Running);
+    let id = id.expect("submitted run");
+    f.db.write(|tx| tx.execute_batch("DROP TRIGGER reject_unknown"))
+        .await
+        .expect("restore");
+    scheduler.tick(false).await.expect("retry");
+    scheduler.drain().await;
+    assert_eq!(last(&f).await, (ScheduleOutcome::Unknown, Some(id.clone())));
+    assert!(f.runs.stored(&id).await.expect("run").run.state.is_live());
+    assert_eq!(restart::raised(&mut alerts).await, 0);
+    assert_eq!(
+        std::fs::read_to_string(manager.join("submissions")).expect("starts"),
+        "submitted\n"
+    );
+}
+
+#[tokio::test]
 async fn review_accepted_then_timeout() {
     if in_a_fake_manager(module_path!(), "review_accepted_then_timeout") {
         lost_response("timeout").await;
