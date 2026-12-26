@@ -2,6 +2,7 @@ mod agent_test;
 mod app_only;
 mod debug;
 mod dedupe;
+mod distro;
 pub mod doctor;
 pub mod env_file;
 mod exe;
