@@ -69,7 +69,7 @@ fn sending_since(c: &Connection, chat: &ChatRow) -> rusqlite::Result<Option<i64>
 }
 
 /// The places of the requests that wait for an answer, oldest first.
-fn open_requests(c: &Connection, id: &str) -> rusqlite::Result<Vec<u64>> {
+pub(crate) fn open_requests(c: &Connection, id: &str) -> rusqlite::Result<Vec<u64>> {
     let open = |body: &ChatItemBody| matches!(body, ChatItemBody::Request(request) if request.state == RequestState::Open);
     let requests = chats::open_requests(c, id)?.into_iter();
     Ok(requests

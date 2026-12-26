@@ -115,7 +115,9 @@ pub(crate) fn state_of(
         Unsure
     } else if task.state == AgentState::Failed || r.failure.is_some() {
         Failed
-    } else if task.state == AgentState::Waiting || !chats::open_requests(tx, &id)?.is_empty() {
+    } else if task.state == AgentState::Waiting
+        || !crate::chat::conversation::open_requests(tx, &id)?.is_empty()
+    {
         Waiting
     } else if task.state == AgentState::Preparing || r.process == ChatProcess::Starting {
         Preparing
@@ -271,6 +273,7 @@ pub(super) fn original(
 }
 
 struct Status {
+    inferred: bool,
     parked: bool,
     task: Option<String>,
     state: ChildState,
@@ -303,6 +306,7 @@ impl Status {
             _ => format!("child-{n}"),
         };
         let mut result = Status {
+            inferred: false,
             parked: false,
             task,
             state,
@@ -326,8 +330,10 @@ impl Status {
                 || (state == ChildState::Failed
                     && store::get(tx, id)?.is_some_and(|task| task.state == AgentState::Failed));
             if let Some(outcome) = current(tx, parent, n, &chat, failed)?
-                && outcome.what == state.label()
+                && (outcome.what == state.label()
+                    || (state == ChildState::Finished && outcome.what == "quiet"))
             {
+                result.inferred = outcome.what == "quiet";
                 let news = outcome.id;
                 result.answer = outcome.read(tx)?;
                 if !matches!(result.answer, Answer::Unreadable) {
@@ -341,6 +347,9 @@ impl Status {
     async fn reply(self, svc: &AgentsService, number: u32) -> Reply {
         let mut text = format!("{}: {}", self.name, self.state.label());
         let info = match self.state {
+            ChildState::Finished if self.inferred => Some(
+                "Devbox inferred the end of the turn from silence. The answer may be incomplete.",
+            ),
             ChildState::Waiting if self.parked => {
                 Some("The instruction is paused. The user can resume it in Devbox.")
             }

@@ -235,6 +235,40 @@ async fn taken_in_one_window_is_gone_in_the_other() {
 }
 
 #[tokio::test]
+async fn silence_is_not_a_confirmed_finish() {
+    let f = family().await;
+    f.apply("p", vec![started("parent")]).await;
+    f.apply(
+        "b",
+        vec![
+            started("one"),
+            said("text", "one", false, "partial answer"),
+            ended("one", TurnEnd::Quiet),
+        ],
+    )
+    .await;
+    let text = status(&f, "quiet").await;
+    assert!(
+        text.contains("inferred") && text.contains("partial answer"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn a_parent_in_the_terminal_cannot_keep_a_child_for_unread_news() {
+    let f = family().await;
+    f.write("p", |tx, _, task| {
+        task.mode = crate::AgentMode::Cli;
+        task.was_chat = true;
+        crate::delegation::ends::moved(tx, task)
+    })
+    .await;
+    finish(&f, "b", "after").await;
+    close(&f, "b").await;
+    assert_eq!(f.svc.delete_one("b", false).await.expect("delete"), Ok(()));
+}
+
+#[tokio::test]
 async fn a_result_nobody_took_keeps_its_record() {
     for how in ["dismiss", "close", "tell"] {
         let f = family().await;

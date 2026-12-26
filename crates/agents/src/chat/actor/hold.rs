@@ -270,6 +270,8 @@ impl Actor {
                 return self.check_deadline(deadline);
             }
             // Only the read-only scan is safe to cancel in flight.
+            #[cfg(test)]
+            let client = self.link.as_ref().map(|link| &link.client);
             let scan = async {
                 let task = self.svc.get(&self.id).await?;
                 let facts = self.svc.consent_facts(&task).await?;
@@ -277,6 +279,10 @@ impl Actor {
                     return Ok(None);
                 }
                 self.svc.check_work(&task, confirmed).await?;
+                #[cfg(test)]
+                if let Some(client) = client {
+                    self.svc.gate.before_scan_stop(client).await;
+                }
                 self.svc.at(crate::chat::fault::Fault::WorkScanned).await;
                 Ok(Some(facts))
             };

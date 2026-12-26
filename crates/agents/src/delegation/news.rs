@@ -154,7 +154,8 @@ pub(crate) fn ended(
         return Ok(());
     };
     let what = match end {
-        TurnEnd::Completed | TurnEnd::Quiet => "finished",
+        TurnEnd::Completed => "finished",
+        TurnEnd::Quiet => "quiet",
         TurnEnd::Interrupted => "stopped",
         TurnEnd::Failed { .. } => "failed",
     };
@@ -215,7 +216,7 @@ pub(super) fn visible(tx: &Transaction<'_>, parent: &str) -> rusqlite::Result<Ve
     )?
     .query_map([parent], |row| {
         let what = match row.get::<_, String>(2)?.as_str() {
-            "finished" => NewsKind::Finished,
+            "finished" | "quiet" => NewsKind::Finished,
             "failed" => NewsKind::Failed,
             "stopped" => NewsKind::Stopped,
             _ => return Err(rusqlite::Error::InvalidQuery),
@@ -288,7 +289,8 @@ pub(crate) fn busy_child(tx: &Transaction<'_>, parent: &str) -> rusqlite::Result
 pub(crate) fn keeps_result(tx: &Transaction<'_>, child: &str) -> rusqlite::Result<bool> {
     tx.prepare_cached(
         "SELECT 1 FROM agents_news n JOIN agents_tasks t ON t.id=n.parent
-        WHERE n.task=?1 AND t.state<>'closed' AND n.taken=0",
+        WHERE n.task=?1 AND t.state<>'closed' AND n.taken=0
+          AND json_extract(t.body, '$.mode') IS NOT 'cli'",
     )?
     .exists([child])
 }

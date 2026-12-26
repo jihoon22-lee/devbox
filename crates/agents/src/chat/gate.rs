@@ -10,6 +10,7 @@ use tokio::sync::Notify;
 #[derive(Default)]
 pub(crate) struct Gate {
     points: Mutex<Vec<(Fault, Arc<Stop>)>>,
+    pub(crate) before_scan_barrier: Mutex<Option<(usize, tokio::sync::oneshot::Sender<()>)>>,
 }
 
 #[cfg(test)]
@@ -38,6 +39,17 @@ impl Stopped {
 
 #[cfg(test)]
 impl Gate {
+    pub(crate) async fn before_scan_stop(&self, client: &devbox_harness::client::HostClient) {
+        let ready = super::locked(&self.before_scan_barrier).take();
+        if let Some((count, notify)) = ready {
+            let _ = notify.send(());
+            // Bounded by check_ending's deadline. The actor cannot drain the queue here.
+            while client.queued().is_some_and(|n| n < count) {
+                tokio::task::yield_now().await;
+            }
+        }
+    }
+
     pub(crate) fn stop(&self, point: Fault) -> Stopped {
         let mut points = super::locked(&self.points);
         points.retain(|(p, _)| *p != point);

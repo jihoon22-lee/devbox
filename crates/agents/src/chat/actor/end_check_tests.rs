@@ -12,9 +12,14 @@ async fn stop_with_output(stall: bool) {
         .await
         .expect("hold");
     let scanned = f.svc.gate.stop(Fault::WorkScanned);
+    let (notify, scan) = oneshot::channel();
+    *f.svc.gate.before_scan_barrier.lock().expect("owned gate") = Some((2, notify));
     let svc = f.svc.clone();
     let stopping = tokio::spawn(async move { svc.chats.stop("a").await });
-    scanned.reached().await;
+    timeout(Duration::from_secs(5), scan)
+        .await
+        .expect("process scan")
+        .expect("connected");
     // Fill one byte-limited batch without changing the work facts.
     host.say(1, "reported", &format!("{}{{}}", " ".repeat(1024 * 1024)));
     host.say(
@@ -22,9 +27,7 @@ async fn stop_with_output(stall: bool) {
         "turnStarted",
         r#"{"turn":"new","by":"tool","quiet":false}"#,
     );
-    for _ in 0..100 {
-        tokio::task::yield_now().await;
-    }
+    scanned.reached().await;
     if stall {
         let (inside, entered) = oneshot::channel();
         let (release, released) = std::sync::mpsc::channel();

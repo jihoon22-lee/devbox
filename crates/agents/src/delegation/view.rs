@@ -133,8 +133,14 @@ fn entry(tx: &Transaction<'_>, parent: &str, n: u32) -> rusqlite::Result<Option<
             row.generation = Some(chat.generation);
             if let Some(at) = chat.record.stopping {
                 row.since_ms = at;
+            } else if state == ChildState::Running
+                && let Some(turn) = &chat.record.turn
+            {
+                row.since_ms = turn.started_ms;
             }
-            row.request = chats::open_requests(tx, &id)?.first().map(|r| r.position);
+            row.request = crate::chat::conversation::open_requests(tx, &id)?
+                .first()
+                .copied();
             row.answer = result::last(tx, parent, n, &chat)?
                 .text()
                 .map(|text| text.chars().take(200).collect());

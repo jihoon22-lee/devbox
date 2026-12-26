@@ -166,6 +166,42 @@ async fn the_budget_is_shared_but_the_results_are_not() {
 }
 
 #[tokio::test]
+async fn a_reply_in_flight_needs_no_second_answer() {
+    use super::requests_tests::{answer, choice};
+    use devbox_harness::model::ChatChoice;
+    let f = family().await;
+    f.apply(
+        "a",
+        vec![started("turn"), approval("one", Some("turn"), "first")],
+    )
+    .await;
+    answer(&f, "a", "one", choice(ChatChoice::Refuse))
+        .await
+        .expect("respond");
+    let row = first(&f).await;
+    assert_eq!((row.state, row.request), (ChildState::Running, None));
+    assert_eq!(list(&f, "p").await.running, 2);
+    f.apply("a", vec![approval("two", Some("turn"), "second")])
+        .await;
+    let row = first(&f).await;
+    assert_eq!((row.state, row.request), (ChildState::Waiting, Some(2)));
+}
+
+#[tokio::test]
+async fn elapsed_time_starts_with_the_running_turn() {
+    let f = family().await;
+    f.apply(
+        "a",
+        vec![started("first"), completed("first"), started("follow")],
+    )
+    .await;
+    assert_eq!(
+        first(&f).await.since_ms,
+        f.row("a").await.record.turn.expect("turn").started_ms
+    );
+}
+
+#[tokio::test]
 async fn the_oldest_request_and_only_the_final_answer_are_shown() {
     let f = family().await;
     f.apply(
