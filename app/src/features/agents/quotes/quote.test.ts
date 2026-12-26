@@ -1,6 +1,7 @@
 import {
   bytesOf,
   canSend,
+  claudeFiles,
   hashOf,
   instructionOf,
   type Quote,
@@ -16,6 +17,11 @@ const quote = (source: QuoteSource, text: string, note = ""): Quote => ({
   masked: 0,
   note,
   atMs: 1,
+});
+test("Claude references include labels and quoted text, skip emails and show five distinct paths", () => {
+  const body = instructionOf("답 @a", [quote({ kind: "file", path: "@b" }, "@c @d @e @f @g @c")]);
+  expect(claudeFiles(body)).toBe("Claude Code가 이 파일을 읽을 수 있습니다. @a, @b, @c, @d, @e 외 2개");
+  expect(claudeFiles("user@example.org @ ")).toBeUndefined();
 });
 const diff = (side: "old" | "new", from: number, to: number): QuoteSource => ({
   kind: "diff",

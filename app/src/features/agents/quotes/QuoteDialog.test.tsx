@@ -215,7 +215,7 @@ test("quotes_become_one_instruction", async () => {
   expect(quotes.map((q) => q.hash)).toEqual(await Promise.all(["new", "second", "첫 줄\n둘째 줄"].map(hashOf)));
   panel.unmount();
   const chat = await mount({}, fixture());
-  const comments = screen.getAllByLabelText("이 부분에 대한 의견");
+  const comments = screen.getAllByLabelText(/^이 부분에 대한 의견/);
   fireEvent.change(comments[0]!, { target: { value: "첫 의견" } });
   fireEvent.change(comments[2]!, { target: { value: "둘째 의견" } });
   fireEvent.click(button(/^첫 줄$/));

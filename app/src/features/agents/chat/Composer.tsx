@@ -14,8 +14,8 @@ import { commandSource } from "./commandSource";
 import type { Feed } from "./feed";
 import { searchOf } from "./folderSearch";
 import { FileButton, PartsRow } from "./parts/PartsRow";
-import { partsOf } from "./parts/parts";
-import { uploadsOf } from "./parts/upload";
+import { partsOf, useParts } from "./parts/parts";
+import { uploadsOf, usePicks } from "./parts/upload";
 import { useTakeFiles } from "./parts/useDropFiles";
 import { pathSource } from "./pathSource";
 import { useRequested } from "./requested";
@@ -115,7 +115,33 @@ export function Composer({
   };
   const sendNow = () => sendAs(compose.how);
   /** The turn to stop, of the task it was asked for. */
-  const [asked, setAsked] = useState<{ task: string; turn: string }>();
+  const generation = useConversation(feed, (now) => now.generation);
+  const turnId = useConversation(feed, (now) => now.turn?.id);
+  const revision = useDrafts((state) => state.revisions[id]);
+  const mark = useDrafts((state) => state.marks[id]);
+  const parts = useParts((state) => state.parts[id]);
+  const picks = usePicks(id);
+  const question = (turn: string) => ({
+    task: id,
+    turn,
+    generation: feed.conversation()?.generation,
+    revision: useDrafts.getState().revisions[id],
+    mark: useDrafts.getState().marks[id],
+    parts: useParts.getState().parts[id],
+    picks: uploadsOf(id),
+  });
+  const [asked, setAsked] = useState<ReturnType<typeof question>>();
+  if (
+    asked &&
+    (asked.task !== id ||
+      asked.generation !== generation ||
+      asked.turn !== turnId ||
+      asked.revision !== revision ||
+      asked.mark !== mark ||
+      asked.parts !== parts ||
+      asked.picks !== picks)
+  )
+    setAsked(undefined);
   const agreed = (turn: string) => {
     setAsked(undefined);
     toComposer();
@@ -143,7 +169,7 @@ export function Composer({
           if (!isModifier(event) && !event.repeat) pressed.current = selectionAtPress(sendNow);
         }}
       >
-        <PartsRow key={`parts-${id}`} task={task} disabled={busy} />
+        <PartsRow key={`parts-${id}`} tool={tool} task={task} disabled={busy} />
         <ChatEditor
           onFiles={take}
           key={id}
@@ -169,7 +195,7 @@ export function Composer({
           sending={sending}
           checkingQuotes={review.reading}
           onSteer={(turn) => pressSend(() => sendAs({ steer: turn }))}
-          onInstead={(turn) => press(() => setAsked({ task: id, turn }))}
+          onInstead={(turn) => press(() => setAsked(question(turn)))}
         />
         {compose.reason && <p>{compose.reason}</p>}
         {uncertain && (

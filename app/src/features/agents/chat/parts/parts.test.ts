@@ -190,6 +190,35 @@ test("nothing is left of tasks whose records were deleted, and nothing late come
   expect(partsOf("gone")).toEqual(parts({}));
 });
 
+test("an unsaved comment survives a competing edit without overwriting it", async () => {
+  const { change } = useParts.getState();
+  change("conflict", add("q"));
+  const other = await otherWindow();
+  const edit = (note: string) => (now: DraftParts) => ({ ...now, quotes: [{ ...quote("q"), note, edit: note }] });
+  vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new Error("full");
+  });
+  change("conflict", edit("여기"));
+  other.useParts.getState().change("conflict", edit("저기"));
+  change("conflict", (now) => now);
+  expect(partsOf("conflict").quotes[0]?.note).toBe("여기");
+  expect(stored().conflict.quotes[0].note).toBe("저기");
+  expect(useParts.getState().conflicts.conflict).toBe(true);
+});
+
+test("a validation read retries an unsaved comment and removal", () => {
+  const { change } = useParts.getState();
+  change("local", add("keep", "remove"));
+  vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new Error("full");
+  });
+  const edited = { ...quote("keep"), note: "의견", edit: "new" };
+  change("local", (now) => ({ ...now, quotes: [edited] }));
+  change("local", (now) => now);
+  expect(partsOf("local").quotes).toEqual([edited]);
+  expect(stored().local.quotes).toEqual([edited]);
+});
+
 test("after a failed write only unsaved additions join the other window's current task", async () => {
   const { change, sent } = useParts.getState();
   change("a", add("first"));

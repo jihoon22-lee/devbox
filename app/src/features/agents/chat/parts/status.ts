@@ -9,7 +9,7 @@ import { imageLimit, uploadsOf, useFiles } from "./upload";
 function currentParts(task: string) {
   const shown = partsOf(task);
   useParts.getState().change(task, (now) => now);
-  return shown === partsOf(task);
+  return shown === partsOf(task) && !useParts.getState().conflicts[task];
 }
 export function written(task: string) {
   return canSend(draftOf(task).text, partsOf(task).quotes);

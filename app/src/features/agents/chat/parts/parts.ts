@@ -2,6 +2,7 @@
 // stored now and leaves the other tasks as they are. The bytes of an image are never in here.
 import { create } from "zustand";
 import type { ChatImage } from "../../../../rpc/gen/rpc";
+import { markDeleted, wasDeleted } from "../../history/deleted";
 import type { Quote, QuoteSource } from "../../quotes/quote";
 
 export interface DraftParts {
@@ -14,16 +15,27 @@ type Parts = Record<string, DraftParts>;
 
 const KEY = "devbox.agentParts";
 const NONE: DraftParts = { images: [], pending: [], quotes: [] };
-/** Shared state at the last failed write. Only IDs added here since then can be recovered. */
+/** Shared state at the last failed write. Apply local edits only over their original version. */
 const unsaved = new Map<string, DraftParts>();
-/** The tasks whose records were deleted: a late answer brings nothing back for them. */
-const deleted = new Set<string>();
-export const wasDeleted = (task: string) => deleted.has(task);
 
-function recovered(shared: DraftParts, base: DraftParts, held = NONE): DraftParts {
+export { wasDeleted };
+
+function recovered(shared: DraftParts, base: DraftParts, held = NONE, conflict?: () => void): DraftParts {
   function merge<T extends { id: string }>(current: T[], before: T[], local: T[]) {
-    const known = new Set([...before, ...current].map(({ id }) => id));
-    return [...current, ...local.filter(({ id }) => !known.has(id))];
+    const prior = new Map(before.map((item) => [item.id, item]));
+    const mine = new Map(local.map((item) => [item.id, item]));
+    const merged = new Map(current.map((item) => [item.id, item]));
+    for (const [id, old] of prior) {
+      const next = mine.get(id);
+      const saved = merged.get(id);
+      const original = JSON.stringify(old);
+      if (original === JSON.stringify(next)) continue;
+      if (original !== JSON.stringify(saved) && JSON.stringify(next) !== JSON.stringify(saved)) conflict?.();
+      if (next) merged.set(id, next);
+      else merged.delete(id);
+    }
+    for (const item of local) if (!prior.has(item.id) && !merged.has(item.id)) merged.set(item.id, item);
+    return [...merged.values()];
   }
   return {
     images: merge(shared.images, base.images, held.images),
@@ -130,6 +142,8 @@ const without = (parts: Parts, tasks: ReadonlySet<string>): Parts =>
 
 export const useParts = create<{
   parts: Parts;
+  conflicts: Record<string, boolean>;
+  resolve(task: string, keep: boolean): void;
   /** `now` is what is stored now, also by another window. */
   change(task: string, change: (now: DraftParts) => DraftParts, requireStorage?: boolean): void;
   /** Takes away what went out with an instruction that was accepted. What was added since stays. */
@@ -138,21 +152,34 @@ export const useParts = create<{
   forget(tasks: string[]): void;
 }>()((set, get) => ({
   parts: stored() ?? {},
+  conflicts: {},
+  resolve: (task, keep) => {
+    const all = stored();
+    if (!all) return;
+    if (keep) unsaved.set(task, all[task] ?? NONE);
+    else unsaved.delete(task);
+    get().change(task, (now) => now);
+  },
   change: (task, change, requireStorage) => {
-    if (deleted.has(task)) return;
+    if (wasDeleted(task)) return;
     const held = get().parts;
     const all = stored();
     const base = unsaved.get(task);
     const shared = (all ?? held)[task] ?? NONE;
-    const now = all && base ? recovered(shared, base, held[task]) : shared;
+    let conflict = false;
+    const now =
+      all && base
+        ? recovered(shared, base, held[task], () => {
+            conflict = true;
+          })
+        : shared;
     const { images, pending, quotes } = change(now);
     const next = { images, pending, quotes };
-    if (!same(next, now)) {
-      if (all && store(withOwn(all, task, next))) unsaved.delete(task);
+    if (conflict !== !!get().conflicts[task]) set({ conflicts: { ...get().conflicts, [task]: conflict } });
+    if (!same(next, now) || base) {
+      if (!conflict && all && (same(next, shared) || store(withOwn(all, task, next)))) unsaved.delete(task);
       else if (requireStorage) return;
-      else unsaved.set(task, all ? shared : (base ?? shared));
-    } else if (base && all) {
-      unsaved.set(task, shared);
+      else if (!conflict) unsaved.set(task, all ? shared : (base ?? shared));
     }
     if (!same(next, held[task])) set({ parts: withOwn(held, task, next) });
   },
@@ -164,10 +191,8 @@ export const useParts = create<{
     })),
   forget: (tasks) => {
     const gone = new Set(tasks);
-    for (const task of gone) {
-      deleted.add(task);
-      unsaved.delete(task);
-    }
+    markDeleted(tasks);
+    for (const task of gone) unsaved.delete(task);
     const all = stored();
     if (all && tasks.some((task) => task in all)) store(without(all, gone));
     set({ parts: without(get().parts, gone) });
@@ -211,7 +236,8 @@ window.addEventListener("storage", (event) => {
   const after = parsed(event.newValue) ?? {};
   let { parts } = useParts.getState();
   for (const task of new Set([...Object.keys(before), ...Object.keys(after)])) {
-    if (deleted.has(task) || same(before[task], after[task]) || !same(parts[task], before[task])) continue;
+    if (wasDeleted(task) || unsaved.has(task) || same(before[task], after[task]) || !same(parts[task], before[task]))
+      continue;
     parts = withOwn(parts, task, after[task] ?? NONE);
   }
   if (parts !== useParts.getState().parts) useParts.setState({ parts });

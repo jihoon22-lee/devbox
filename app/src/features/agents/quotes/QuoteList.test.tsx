@@ -16,7 +16,22 @@ beforeEach(() => {
     quotes: [{ id: "q", source: { kind: "terminal", title: "shell" }, text: "본문", masked: 0, atMs: 1, note: "" }],
   }));
 });
-const comment = () => screen.getByLabelText("이 부분에 대한 의견");
+test("Claude gets a visible warning for a copied file word in a collapsed quote", async () => {
+  useParts.getState().change("c", (now) => ({ ...now, quotes: [{ ...now.quotes[0]!, text: "첫 줄\n@private" }] }));
+  await mount({ state: { tool: "claude" } });
+  expect(screen.getByText(/Claude Code가 이 파일/)).toHaveTextContent("@private");
+});
+
+test("identifies each comment and removal by ordinal and source", async () => {
+  useParts.getState().change("c", (now) => ({ ...now, quotes: [...now.quotes, { ...now.quotes[0]!, id: "q2" }] }));
+  await mount();
+  for (const at of [1, 2]) {
+    expect(screen.getByLabelText(new RegExp("의견.*" + at + ".*shell"))).toBeVisible();
+    expect(button(new RegExp("빼기.*" + at + ".*shell"))).toBeVisible();
+  }
+});
+
+const comment = () => screen.getByLabelText(/^이 부분에 대한 의견/);
 test("a late acceptance keeps a comment edited meanwhile in another window", async () => {
   const chat = await mount();
   fireEvent.change(comment(), { target: { value: "보낼 의견" } });
@@ -48,6 +63,6 @@ test("the quote budget includes comments and a composing syllable cannot submit"
   expect(screen.getByText(QUOTE_REFUSED.tooLong)).toBeVisible();
   chat.press();
   expect(chat.wire.requests("agents.submit")).toHaveLength(0);
-  fireEvent.click(button(/^빼기$/));
+  fireEvent.click(button(/^빼기/));
   expect(partsOf("c").quotes).toHaveLength(0);
 });

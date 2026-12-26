@@ -1,3 +1,4 @@
+import { EditorView } from "@codemirror/view";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { Composer } from "../chat/Composer";
@@ -334,6 +335,36 @@ test.each(["queue", "steer", "stop"])("check before %s, even before interrupting
   expect(chat.wire.requests("agents.submit")).toHaveLength(0);
   expect(chat.wire.requests("agents.interrupt")).toHaveLength(0);
 });
+test("a reselected Korean note sends only the highlighted columns", async () => {
+  const text = "비공개 첫 줄\n둘째 줄 비공개";
+  useParts.getState().change("c", (now) => ({
+    ...now,
+    quotes: [{ ...now.quotes[0]!, source: { kind: "note", root: "vault", path: "a.md", from: 1, to: 2 } }],
+  }));
+  const chat = await mount({}, wireFor(text));
+  chat.press();
+  fireEvent.click(await screen.findByRole("button", { name: "지금 내용으로 다시 고르기" }));
+  const view = EditorView.findFromDOM(await screen.findByRole("textbox", { name: "a.md" }))!;
+  act(() => view.dispatch({ selection: { anchor: 4, head: text.length - 4 } }));
+  fireEvent.click(await screen.findByRole("button", { name: "지시에 인용" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(quotes()[0]?.source).toMatchObject({ from: 1, to: 2, startColumn: 4, endColumn: 4 });
+  chat.press();
+  await chat.sent(1);
+  expect(chat.params().content).toMatchObject({ text: expect.stringContaining("첫 줄\n둘째 줄") });
+  expect(JSON.stringify(chat.params().content)).not.toContain("비공개");
+  await chat.answer();
+});
+
+test("a replacement quote withdraws the interrupt question", async () => {
+  const chat = await mount({ state: { turn, features } }, wireFor(old));
+  fireEvent.click(button(/^중단하고 보내기/));
+  expect(screen.getByRole("dialog")).toBeVisible();
+  act(() => useParts.getState().change("c", (now) => ({ ...now, quotes: [{ ...now.quotes[0]!, id: "new" }] })));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(chat.wire.requests("agents.interrupt")).toHaveLength(0);
+});
+
 test("a changed note reopens at its line and closes after replacement", async () => {
   const wire = wireFor();
   useParts.getState().change("c", (now) => ({

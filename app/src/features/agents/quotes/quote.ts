@@ -3,6 +3,21 @@
 import { shown } from "../chat/unseen";
 import { fenced, quoteForPrompt } from "../detail/quote";
 
+/** Claude can expand a file word even inside copied text. Never rewrite the instruction. */
+export function claudeFiles(text: string) {
+  const paths = [...new Set(text.match(/(?<![\p{L}\p{N}_.+-])@[^\s@"'`<>]+/gu) ?? [])];
+  if (!paths.length) return;
+  const more = paths.length > 5 ? " 외 " + (paths.length - 5) + "개" : "";
+  return (
+    "Claude Code가 이 파일을 읽을 수 있습니다. " +
+    paths
+      .slice(0, 5)
+      .map((path) => shown(path))
+      .join(", ") +
+    more
+  );
+}
+
 export type QuoteSource =
   /**
    * `task`: the file was seen in the folder of that task. With neither lines nor a task it is a file that was put in,

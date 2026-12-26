@@ -114,7 +114,13 @@ function Current({
   );
   const note = useRpcQuery("notes.read", { path: source.path }, { enabled: source.kind === "note", staleTime: 0 });
   const read = source.kind === "note" ? note : file;
-  const [range, select] = useState<{ from: number; to: number; text: string }>();
+  const [range, select] = useState<{
+    from: number;
+    to: number;
+    text: string;
+    startColumn?: number;
+    endColumn?: number;
+  }>();
   const name = shown(source.path);
   const error =
     read.error || (!view && source.kind !== "note") || (read.isFetchedAfterMount && read.data?.text == null);
@@ -140,20 +146,29 @@ function Current({
               readOnly
               value={read.data.text}
               ariaLabel={name}
+              exactSelection={source.kind === "note"}
               onSelectLines={select}
               reveal={{ line: source.from ?? 1, version: 1 }}
             />
           </div>
           {range && (
             <QuoteButton
-              key={`${range.from}-${range.to}`}
+              key={`${range.from}-${range.to}-${range.startColumn}-${range.endColumn}`}
               task={task}
               replaceId={replaceId}
               raw={range.text}
               onAdded={close}
               source={
                 source.kind === "note"
-                  ? { kind: "note", root: source.root, path: source.path, from: range.from, to: range.to }
+                  ? {
+                      kind: "note",
+                      root: source.root,
+                      path: source.path,
+                      from: range.from,
+                      to: range.to,
+                      startColumn: range.startColumn,
+                      endColumn: range.endColumn,
+                    }
                   : { kind: "file", view, path: path ?? source.path, from: range.from, to: range.to }
               }
             />

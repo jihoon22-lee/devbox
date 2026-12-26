@@ -6,16 +6,18 @@ import { shown } from "../chat/unseen";
 import { useDrafts } from "../detail/drafts";
 import { INPUT_BYTES, QUOTES } from "../limits";
 import { QuoteBody } from "./QuoteDialog";
-import { bytesOf, type Quote, sourceText } from "./quote";
+import { bytesOf, claudeFiles, instructionOf, type Quote, sourceText } from "./quote";
 
-export function QuoteList({ task, disabled }: { task: string; disabled: boolean }): ReactNode {
+export function QuoteList({ task, disabled, tool }: { task: string; disabled: boolean; tool?: string }): ReactNode {
   const quotes = useParts((state) => state.parts[task]?.quotes);
   const text = useDrafts((state) => state.text[task] ?? "");
   const bytes = bytesOf(text, quotes ?? []);
+  const files = tool === "claude" && quotes?.length ? claudeFiles(instructionOf("", quotes)) : undefined;
   return (
     <>
-      {quotes?.map((quote) => (
-        <QuoteRow key={quote.id} task={task} quote={quote} disabled={disabled} />
+      {files && <p role="status">{files}</p>}
+      {quotes?.map((quote, index) => (
+        <QuoteRow at={index + 1} key={quote.id} task={task} quote={quote} disabled={disabled} />
       ))}
       {(bytes >= INPUT_BYTES * 0.9 || (quotes?.length ?? 0) >= QUOTES * 0.9) && (
         <p role="status">
@@ -25,9 +27,10 @@ export function QuoteList({ task, disabled }: { task: string; disabled: boolean 
     </>
   );
 }
-function QuoteRow({ task, quote, disabled }: { task: string; quote: Quote; disabled: boolean }) {
+function QuoteRow({ task, quote, disabled, at }: { at: number; task: string; quote: Quote; disabled: boolean }) {
   const [expanded, expand] = useState(false);
   const { id, source, text, masked, note } = quote;
+  const label = `인용 ${at} ${sourceText(source)}`;
   const change = (note: string) =>
     useParts.getState().change(task, (now) => ({
       ...now,
@@ -42,7 +45,7 @@ function QuoteRow({ task, quote, disabled }: { task: string; quote: Quote; disab
       </button>
       {expanded ? <QuoteBody quote={quote} /> : !!masked && <span>비밀 {masked}곳을 가렸습니다</span>}
       <textarea
-        aria-label="이 부분에 대한 의견"
+        aria-label={`이 부분에 대한 의견 · ${label}`}
         placeholder="이 부분에 대한 의견"
         rows={1}
         value={note}
@@ -54,6 +57,7 @@ function QuoteRow({ task, quote, disabled }: { task: string; quote: Quote; disab
       />
       <PassingButton
         size="sm"
+        aria-label={`빼기 · ${label}`}
         off={disabled}
         onClick={() => useParts.getState().sent(task, { images: [], quotes: [id] })}
       >

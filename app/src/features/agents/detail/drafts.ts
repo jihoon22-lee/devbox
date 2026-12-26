@@ -74,8 +74,14 @@ export function behindName(text: string, name: string): string | undefined {
 export const firstWord = (text: string, marked?: string): string =>
   marked !== undefined && behindName(text, marked) !== undefined ? `/${marked}` : (/^\S*/.exec(text)?.[0] ?? "");
 export const sameMark = (a?: Mark, b?: Mark) => a?.name === b?.name && a?.origin === b?.origin && !a?.late === !b?.late;
+export const samePictures = (a?: QueueEditing, b?: QueueEditing) =>
+  JSON.stringify(a?.images ?? []) === JSON.stringify(b?.images ?? []);
 export const sameEdit = (a?: QueueEditing, b?: QueueEditing) =>
-  a?.instruction === b?.instruction && a?.original === b?.original && a?.text === b?.text && a?.command === b?.command;
+  a?.instruction === b?.instruction &&
+  a?.original === b?.original &&
+  a?.text === b?.text &&
+  a?.command === b?.command &&
+  samePictures(a, b);
 
 /** The mark that holds for `text`. A first word like a command that nothing is known of was not typed here. */
 function markOf(text: string, stored: Mark | undefined): Mark {
@@ -246,12 +252,15 @@ function store(id: string, { text, marks }: Drafts) {
   }
 }
 
+/** A moved task can drop the local quote parts only after the terminal draft reached storage. */
+export const draftStored = (id: string, text: string) => stored()?.text[id] === text;
+
 export const storedEdits = () => stored()?.edits ?? {};
-/** `closed`: the edit that has ended. What another window stored since stays. */
-export function storeEdit(task: string, edit: QueueEditing | undefined, closed?: QueueEditing) {
+/** Keep an edit written elsewhere since this box last read it, even before its storage event. */
+export function storeEdit(task: string, edit: QueueEditing | undefined, before?: QueueEditing) {
   const { text, marks } = useDrafts.getState();
   const { edits = {}, ...others } = stored() ?? { text, marks };
-  if (!edit && !sameEdit(edits[task], closed)) return;
+  if ((!edit || (before && edit.instruction === before.instruction)) && !sameEdit(edits[task], before)) return;
   const state: Stored = { ...others, edits: edit ? { ...edits, [task]: edit } : without(edits, task) };
   void kept.setItem(NAME, { state, version: 0 });
 }

@@ -533,7 +533,7 @@ test("a draft does not leave ahead of another window's pending picture", async (
   expect(document.querySelector('[data-state="pending"]')).toHaveTextContent("다른 그림: 다 올리지 못했습니다.");
   chat.press();
   expect(chat.wire.requests("agents.submit")).toHaveLength(0);
-  fireEvent.click(button(/^빼기$/));
+  fireEvent.click(button(/^빼기.*다른 그림/));
   expect(chat.wire.request("agents.attachment_remove").params).toEqual({ id: "c", image: "other" });
 });
 test("an arrival after a lost answer clears just the old picture", async () => {

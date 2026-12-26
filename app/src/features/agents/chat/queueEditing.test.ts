@@ -169,6 +169,21 @@ describe("an edit that is not finished", () => {
   const longer = editing("고친 글을 더 길게");
   beforeEach(() => localStorage.clear());
 
+  test("a picture removal alone reaches another window and survives stale writes and closes", async () => {
+    const a = await anew();
+    const both = { ...edit, images: ["1", "2"] };
+    const one = { ...edit, images: ["2"] };
+    a.set("a", both);
+    const b = await anew();
+    const stale = await anew();
+    const late = await anew();
+    does(a, () => a.set("a", one), b);
+    expect(b.held().a).toEqual(one);
+    stale.set("a", { ...both, text: "새 글" });
+    late.set("a");
+    expect((await anew()).held().a?.images).toEqual(["2"]);
+  });
+
   test("is there again after a reload, as the text of the writing box is", async () => {
     const window = await anew();
     window.drafts.getState().set("a", "초안");

@@ -7,7 +7,7 @@ import { TextArea } from "../../../ui";
 import { useKept } from "../../../workbench/kept";
 import { usePreferences } from "../../settings/preferences";
 import { isModifier, keysText } from "../detail/composeKey";
-import { composingDrafts, markSending, useSending } from "../detail/drafts";
+import { composingDrafts, markSending, samePictures, storedEdits, useSending } from "../detail/drafts";
 import { useComposeKeys } from "../detail/useComposeKeys";
 import type { AgentTask } from "../model";
 import s from "./Chat.module.css";
@@ -101,6 +101,11 @@ function Box({ feed, id, edit }: { feed: Feed; id: string; edit: QueueEditing })
     const generation = feed.conversation()?.generation;
     if (!mine || generation === undefined || state !== "ready" || useSending.getState().keys[key]) return;
     if (!mine.text.trim() || (place.state !== "open" && place.state !== "changed")) return;
+    const shared = storedEdits()[id];
+    if (shared?.instruction === mine.instruction && !samePictures(shared, mine)) {
+      useQueueEdits.setState(({ edits }) => ({ edits: { ...edits, [id]: { ...mine, images: shared.images } } }));
+      return;
+    }
     const { version } = place;
     const content = contentOf(mine);
     markSending(key, true);

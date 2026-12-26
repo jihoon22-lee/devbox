@@ -91,6 +91,21 @@ test("an image-only conflict shows the other selection before replacing it", asy
   expect(box.querySelector('[data-image="ours"]')).toBeInTheDocument();
 });
 
+test("a save before the storage event cannot restore a picture removed in another window", async () => {
+  const wire = await editing([row("i", { content: { type: "text", text: "i의 글", images: ["a", "b"] } })]);
+  const key = "devbox.agentDrafts";
+  const saved = JSON.parse(localStorage.getItem(key)!);
+  saved.state.edits.c.images = ["b"];
+  localStorage.setItem(key, JSON.stringify(saved));
+  write("새 글");
+  press("저장");
+  expect(wire.changes()).toEqual([]);
+  expect(edited().queryAllByText("빼기")).toHaveLength(1);
+  press("저장");
+  await wire.asked(1);
+  expect(wire.changes()[0]).toMatchObject({ content: { text: "새 글", images: ["b"] } });
+});
+
 test("an edit keeps the pictures unless the user removes them", async () => {
   const content: ChatContent = { type: "text", text: "i의 글", images: ["a", "b"] };
   const wire = await editing([row("i", { content })]);

@@ -11,7 +11,14 @@ import { codeTheme } from "./theme";
 export interface CodeViewProps {
   value: string;
   language?: string;
-  onSelectLines?: (range?: { from: number; to: number; text: string }) => void;
+  onSelectLines?: (range?: {
+    from: number;
+    to: number;
+    text: string;
+    startColumn?: number;
+    endColumn?: number;
+  }) => void;
+  exactSelection?: boolean;
   readOnly?: boolean;
   onChange?: (text: string) => void;
   ariaLabel: string;
@@ -43,6 +50,7 @@ export function CodeView({
   readOnly = false,
   onChange,
   onSelectLines,
+  exactSelection,
   ariaLabel,
   scrollRef,
   reveal,
@@ -50,6 +58,8 @@ export function CodeView({
   const host = useRef<HTMLDivElement>(null);
   const initial = useRef({ value, readOnly, ariaLabel });
   const change = useRef(onChange);
+  const exact = useRef(exactSelection);
+  exact.current = exactSelection;
   const select = useRef(onSelectLines);
   select.current = onSelectLines;
   const editor = useRef<{
@@ -93,7 +103,17 @@ export function CodeView({
               else {
                 const first = doc.lineAt(from),
                   last = doc.lineAt(to - 1);
-                select.current({ from: first.number, to: last.number, text: doc.sliceString(first.from, last.to) });
+                select.current({
+                  from: first.number,
+                  to: last.number,
+                  ...(exact.current
+                    ? {
+                        text: doc.sliceString(from, to),
+                        startColumn: from - first.from,
+                        endColumn: to - last.from,
+                      }
+                    : { text: doc.sliceString(first.from, last.to) }),
+                });
               }
             }
             if (
