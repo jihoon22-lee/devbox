@@ -80,6 +80,7 @@ fn a_saved_state_without_a_later_field_still_loads() {
         turn: String::new(),
         content: ChatContent::Text {
             text: "look here".into(),
+            images: vec![],
         },
     }));
     fed(

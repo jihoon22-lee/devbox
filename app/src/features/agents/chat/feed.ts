@@ -1,6 +1,6 @@
 import type { RpcClient, RpcError } from "../../../rpc/client";
 import type { ChatConversation, TimelineItem } from "../../../rpc/gen/rpc";
-import { follow } from "./feedReader";
+import { type ClosedFile, follow } from "./feedReader";
 import { blank, gone, type Store, takeState } from "./feedStore";
 import { around, type Timeline } from "./timeline";
 
@@ -40,6 +40,8 @@ export interface Feed {
   open(): readonly number[];
   /** A number stands for the row at that place. All that is said of the rows together is told as `rows`. */
   subscribe(what: What, run: () => void): () => void;
+  /** Closed edits from changes, even outside the retained window. */
+  onFiles(run: (files: ClosedFile[]) => void): () => void;
   loadOlder(): void;
   loadNewer(): void;
   retry(): void;
@@ -84,6 +86,12 @@ export function feedOf(client: RpcClient, id: string): Feed {
   return feed;
 }
 
+/** Lets go of the conversations of these tasks. Their records were deleted. */
+export function dropFeeds(client: RpcClient, ids: ReadonlySet<string>): void {
+  const feeds = windows.get(client);
+  for (const id of ids) feeds?.byId.get(id)?.drop();
+}
+
 function evict({ byId, used, left }: Feeds) {
   for (const oldest of left) {
     if (used.size + left.size <= KEPT) return;
@@ -98,6 +106,7 @@ class Held implements Feed {
   private readonly store: Store;
   private reader?: ReturnType<typeof follow>;
   private holders = 0;
+  private dropped = false;
   private readonly listeners = new Map<What, Set<() => void>>();
   /** What was last told. */
   private timeline: Timeline;
@@ -145,6 +154,11 @@ class Held implements Feed {
       if (!set.size && this.listeners.get(what) === set) this.listeners.delete(what);
     };
   };
+  private readonly files = new Set<(files: ClosedFile[]) => void>();
+  onFiles = (run: (files: ClosedFile[]) => void) => {
+    this.files.add(run);
+    return () => this.files.delete(run);
+  };
   loadOlder = () => this.reader?.loadOlder();
   loadNewer = () => this.reader?.loadNewer();
   retry = () => this.reader?.retry();
@@ -181,7 +195,9 @@ class Held implements Feed {
       used.add(this);
       if (!byId.has(this.id)) byId.set(this.id, this);
       evict(this.feeds);
-      this.reader = follow(this.client, this.store, this.publish);
+      this.reader = follow(this.client, this.store, this.publish, (files) => {
+        for (const run of this.files) run(files);
+      });
     }
     let holding = true;
     return () => {
@@ -193,9 +209,17 @@ class Held implements Feed {
       this.store.timeline = around(this.store.timeline, this.store.at, AWAY);
       this.publish();
       this.feeds.used.delete(this);
+      if (this.dropped) return this.drop();
       this.feeds.left.add(this);
       evict(this.feeds);
     };
+  };
+  /** While it is drawn it stays the same one: another one would read again what is not there. */
+  drop = () => {
+    this.dropped = true;
+    if (this.holders) return;
+    this.feeds.left.delete(this);
+    if (this.feeds.byId.get(this.id) === this) this.feeds.byId.delete(this.id);
   };
 
   /** Tells those whose part changed, after every part is in place. */

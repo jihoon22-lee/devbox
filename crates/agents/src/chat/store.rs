@@ -146,7 +146,10 @@ pub fn new_chat(
     let Some((instruction, text)) = first.filter(|(_, text)| !text.is_empty()) else {
         return Ok(());
     };
-    let content = ChatContent::Text { text: text.into() };
+    let content = ChatContent::Text {
+        text: text.into(),
+        images: vec![],
+    };
     let row = InstructionRow {
         id: instruction.into(),
         place: 1,
@@ -205,7 +208,7 @@ pub fn put_item(
 
 /// One row of `position,key,change,kind,open,body`, its change and the size of its body.
 /// A body this version cannot read is a hidden item of its kind.
-pub(super) fn item_row(row: &Row<'_>) -> rusqlite::Result<(ItemRow, u64, usize)> {
+pub(crate) fn item_row(row: &Row<'_>) -> rusqlite::Result<(ItemRow, u64, usize)> {
     let body = row.get::<_, String>(5).ok();
     let size = body.as_ref().map_or(0, String::len);
     let stored = match body.and_then(|body| serde_json::from_str::<StoredItem>(&body).ok()) {
@@ -400,10 +403,11 @@ pub(super) fn sending(c: &Connection, chat: &str) -> rusqlite::Result<bool> {
     )
 }
 
-/// The conversation's part of the write that closes its task: what waits is taken back, and nothing
-/// runs any more, because the processes were ended before. Where that end was not stored yet,
-/// nothing may stay open for good: no later write would close it. One that cannot be read closes
-/// too: of what waits only the rows' state changes. A command-line task has nothing of it.
+/// The conversation's part of the write that closes its task or moves it to a terminal: what waits
+/// is taken back, and nothing runs any more, because the processes were ended before. Where that
+/// end was not stored yet, nothing may stay open for good: no later write would close it. One that
+/// cannot be read closes too: of what waits only the rows' state changes. A command-line task has
+/// nothing of it.
 pub(crate) fn withdraw(tx: &Transaction<'_>, task: &mut AgentTask) -> rusqlite::Result<()> {
     if let Some(chat) = &mut task.chat {
         tx.execute(
@@ -414,8 +418,7 @@ pub(crate) fn withdraw(tx: &Transaction<'_>, task: &mut AgentTask) -> rusqlite::
         if let ReadChat::Found(mut row) = read(tx, &task.id)?
             && row.record.process != ChatProcess::Off
         {
-            // An end that was asked for. The task is closed already: its state and its alert are
-            // not settled again.
+            // An end that was asked for. The caller has settled the task's state and its alert.
             process_over(tx, &mut row, now_ms())?;
             row.record.untold = None;
             row.record.head += 1;

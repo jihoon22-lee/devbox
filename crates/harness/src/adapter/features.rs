@@ -12,6 +12,8 @@ pub struct ChatFeatures {
     pub slash_text: bool,
     /// The tool tells which background work it has.
     pub work: bool,
+    /// An instruction can carry images.
+    pub images: bool,
     /// Interrupting the turn also ends subagents running in the background.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]

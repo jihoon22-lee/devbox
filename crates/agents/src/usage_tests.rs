@@ -31,7 +31,7 @@ fn codex(source: &str, origin: &str) -> String {
 }
 #[test]
 fn codex_last_cumulative_primary_total_excludes_reasoning_duplication() {
-    let result = codex_read(Cursor::new(codex("cli", "user")), "s", "/work");
+    let result = codex_read(Cursor::new(codex("cli", "user")), "s", "/work", false);
     let t = result.tokens.expect("owned fixture");
     assert_eq!(
         (t.input, t.output, t.cache_read, t.cache_write),
@@ -40,18 +40,18 @@ fn codex_last_cumulative_primary_total_excludes_reasoning_duplication() {
     assert!(!result.truncated);
     for (source, origin) in [("cli", "title"), ("exec", "user")] {
         assert!(
-            codex_read(Cursor::new(codex(source, origin)), "s", "/work")
+            codex_read(Cursor::new(codex(source, origin)), "s", "/work", false)
                 .tokens
                 .is_none()
         );
     }
     assert!(
-        codex_read(Cursor::new(codex("cli", "user")), "other", "/work")
+        codex_read(Cursor::new(codex("cli", "user")), "other", "/work", false)
             .tokens
             .is_none()
     );
     assert!(
-        codex_read(Cursor::new(codex("cli", "user")), "s", "/other")
+        codex_read(Cursor::new(codex("cli", "user")), "s", "/other", false)
             .tokens
             .is_none()
     );
@@ -175,7 +175,7 @@ fn partial_usage_is_retained_and_overflow_is_explicit() {
     assert!(!claude_read(Cursor::new(lines), "s", "/work").truncated);
     let lines = codex("cli", "user")
         + "{\"type\":\"event_msg\",\"payload\":{\"type\":\"unrelated\",\"info\":\"fixture\"}}\n";
-    assert!(!codex_read(Cursor::new(lines), "s", "/work").truncated);
+    assert!(!codex_read(Cursor::new(lines), "s", "/work", false).truncated);
 }
 #[test]
 fn file_budget_is_bounded_without_allocating_a_full_file() {
@@ -230,7 +230,7 @@ fn unavailable_counters_differ_from_explicitly_measured_zero() {
                 "\n{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"token_count\",\"info\":{{\"total_token_usage\":{usage}}}}}}}\n"
             );
         assert!(
-            codex_read(Cursor::new(lines), "s", "/work")
+            codex_read(Cursor::new(lines), "s", "/work", false)
                 .tokens
                 .is_none()
         );
@@ -245,7 +245,7 @@ fn unavailable_counters_differ_from_explicitly_measured_zero() {
         .expect("owned fixture")
         .to_owned()
         + "\n{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":0,\"output_tokens\":0}}}}\n";
-    let report = codex_read(Cursor::new(lines), "s", "/work");
+    let report = codex_read(Cursor::new(lines), "s", "/work", false);
     let zero = report.tokens.expect("owned fixture");
     assert_eq!((zero.input, zero.output), (0, 0));
     assert!(!report.truncated);

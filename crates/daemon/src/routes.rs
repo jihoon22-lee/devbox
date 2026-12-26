@@ -219,9 +219,48 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
             s.folders.patch(p).await
         });
     let router = router
+        .register::<devbox_agents::AgentsPresets, _, _>(|s, _, p| async move {
+            s.agents.presets(p).await
+        })
+        .register::<devbox_agents::AgentsPresetSave, _, _>(|s, _, p| async move {
+            s.agents.preset_save(p).await
+        })
+        .register::<devbox_agents::AgentsPresetDelete, _, _>(|s, _, p| async move {
+            s.agents.preset_delete(p).await
+        })
+        .register::<devbox_agents::AgentsHistory, _, _>(|s, _, p| async move {
+            s.agents.history(p).await
+        })
+        .register::<devbox_agents::AgentsPast, _, _>(
+            |s, _, p| async move { s.agents.past(p).await },
+        )
+        .register::<devbox_agents::AgentsImportCandidates, _, _>(|s, _, p| async move {
+            s.agents.import_candidates(p).await
+        })
+        .register::<devbox_agents::AgentsImportSession, _, _>(|s, _, p| async move {
+            s.agents.import_session(p).await
+        })
+        .register::<devbox_agents::AgentsHistoryDelete, _, _>(|s, _, p| async move {
+            s.agents.delete_history(p).await
+        })
+        .register::<devbox_agents::AgentsDeleted, _, _>(|s, _, p| async move {
+            s.agents.deleted(p).await
+        })
+        .register::<devbox_agents::AgentsHistoryKeep, _, _>(|s, _, p| async move {
+            s.agents.history_keep(p).await
+        })
+        .register::<devbox_agents::AgentsHistoryKeepSet, _, _>(|s, _, p| async move {
+            s.agents.set_history_keep(p).await
+        })
         .register::<devbox_agents::AgentsCreate, _, _>(
             |s, _, p| async move { s.agents.create(p).await },
         )
+        .register::<devbox_agents::AgentsStarted, _, _>(|s, _, p| async move {
+            s.agents.started(p).await
+        })
+        .register::<devbox_agents::AgentsHandoverChanges, _, _>(|s, _, p| async move {
+            s.agents.handover_changes(&p.id).await
+        })
         .register::<devbox_agents::AgentsStart, _, _>(
             |s, _, p| async move { s.agents.start(p).await },
         )
@@ -247,6 +286,9 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         .register::<devbox_agents::AgentsTimeline, _, _>(|s, _, p| async move {
             s.agents.timeline(p).await
         })
+        .register::<devbox_agents::AgentsTurnChanges, _, _>(|s, _, p| async move {
+            s.agents.turn_changes(p).await
+        })
         .register::<devbox_agents::AgentsSubmit, _, _>(
             |s, _, p| async move { s.agents.submit(p).await },
         )
@@ -271,14 +313,32 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         .register::<devbox_agents::AgentsCompact, _, _>(|s, _, p| async move {
             s.agents.compact(p).await
         })
+        .register::<devbox_agents::AgentsTerminalPlan, _, _>(|s, _, p| async move {
+            s.agents.terminal_plan(p).await
+        })
+        .register::<devbox_agents::AgentsToTerminal, _, _>(|s, _, p| async move {
+            s.agents.to_terminal(p).await
+        })
         .register::<devbox_agents::AgentsCapabilities, _, _>(|s, _, p| async move {
             s.agents.capabilities(p).await
+        })
+        .register::<devbox_agents::AgentsAttach, _, _>(
+            |s, _, p| async move { s.agents.attach(p).await },
+        )
+        .register::<devbox_agents::AgentsAttachment, _, _>(|s, _, p| async move {
+            s.agents.attachment(p).await
+        })
+        .register::<devbox_agents::AgentsAttachments, _, _>(|s, _, p| async move {
+            s.agents.attachments(p).await
+        })
+        .register::<devbox_agents::AgentsAttachmentRemove, _, _>(|s, _, p| async move {
+            s.agents.remove_attachment(p).await
         })
         .register::<devbox_agents::AgentsSend, _, _>(
             |s, _, p| async move { s.agents.send(p).await },
         )
         .register::<devbox_agents::AgentsResume, _, _>(|s, _, p| async move {
-            s.agents.resume(&p.id).await
+            s.agents.resume_confirmed(&p.id, p.plan).await
         })
         .register::<devbox_agents::AgentsRecoverConversation, _, _>(|s, _, p| async move {
             s.agents.recover_conversation(p).await

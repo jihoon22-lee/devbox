@@ -6,6 +6,7 @@ export function SelectionMenu({
   getSelection,
   items,
   tabIndex = 0,
+  menuKey = true,
   label,
   className,
   dataKeyscope,
@@ -14,11 +15,14 @@ export function SelectionMenu({
   getSelection: (element: HTMLElement) => string;
   items: { label: string; onSelect: (text: string) => void }[];
   tabIndex?: number;
+  /** The edit view of a note owns the menu key for its block actions. */
+  menuKey?: boolean;
   label: string;
   className?: string;
   dataKeyscope?: string;
 }) {
-  const [selection, setSelection] = useState<{ text: string; items: typeof items; x: number; y: number } | null>(null);
+  const [selection, setSelection] = useState<{ text: string; x: number; y: number; items: typeof items } | null>(null);
+  const composing = useRef(false);
   const host = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
@@ -47,6 +51,7 @@ export function SelectionMenu({
     buttons.at(next % buttons.length)?.focus();
   };
   const open = (event: { preventDefault(): void; stopPropagation(): void }, x: number, y: number) => {
+    if (composing.current) return;
     const text = host.current ? getSelection(host.current) : "";
     if (!text) return;
     event.preventDefault();
@@ -68,8 +73,15 @@ export function SelectionMenu({
       tabIndex={tabIndex}
       className={className}
       data-keyscope={dataKeyscope}
+      onCompositionStartCapture={() => {
+        composing.current = true;
+      }}
+      onCompositionEndCapture={() => {
+        composing.current = false;
+      }}
       onContextMenu={(event) => open(event, event.clientX, event.clientY)}
       onKeyDownCapture={(event) => {
+        if (event.nativeEvent.isComposing || composing.current) return;
         if (selection) {
           if (event.key === "Escape") {
             event.preventDefault();
@@ -80,7 +92,7 @@ export function SelectionMenu({
             event.preventDefault();
             move(event.key);
           }
-        } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+        } else if (menuKey && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) {
           const rect = event.currentTarget.getBoundingClientRect();
           open(event, rect.left, rect.top);
         }
@@ -98,6 +110,7 @@ export function SelectionMenu({
           {selection.items.map((item) => (
             <button
               key={item.label}
+              tabIndex={-1}
               role="menuitem"
               type="button"
               onClick={() => {

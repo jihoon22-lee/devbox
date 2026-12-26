@@ -21,6 +21,8 @@ pub enum CloseHow {
     Discarded,
     Archived,
     Ended,
+    /// It never ran here: its conversation was made outside Devbox.
+    Imported,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

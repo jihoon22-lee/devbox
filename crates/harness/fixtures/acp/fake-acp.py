@@ -6,6 +6,8 @@
     fake-acp.py --as TOOL        --dir D --version
     fake-acp.py --as opencode    --dir D models --standalone
     fake-acp.py --as antigravity --dir D models
+    fake-acp.py --as opencode    --dir D -s ID              the program of the user on a conversation: it
+    fake-acp.py --as antigravity --dir D --conversation ID  answers every line once
     fake-acp.py --as plain       --dir D [ANYTHING]
 
 It is started through a link or a two-line script named opencode or agy: the adapter knows OpenCode by that name.
@@ -13,7 +15,8 @@ D holds fake.json, read at the start, which changes what happens: version, signe
 errors {method: {code, message, data}}, lacks [what OpenCode does not say of itself in a _meta] and failedLists (so
 many lists of the models fail first). What the plain tool reads there is in fake_plain.py. The fake writes
 received.jsonl (how each process was started and every line it got) and conversations.json there. Several processes
-may share D.
+may share D: one that opens a conversation another one has open leaves a line in overlap.log. `past` in fake.json are
+conversations that were there before (see `Record` in fake_words.py).
 The OPTIONS of agy are --dangerously-skip-permissions, --sandbox and those a conversation drops without a word:
 --model M, --effort E and --mode M.
 The text of an instruction says what the "model" does: see fake_turns.py, or fake_words.py with "words": true in
@@ -32,9 +35,9 @@ import traceback
 
 sys.dont_write_bytecode = True  # the folder is a part of the repository
 from fake_plain import PlainAnswers  # noqa: E402
-from fake_talk import new_id, now  # noqa: E402
+from fake_talk import new_id, now, still_run  # noqa: E402
 from fake_turns import AntigravityTalk, OpenCodeTalk  # noqa: E402
-from fake_words import speaking  # noqa: E402
+from fake_words import AntigravityRecord, OpenCodeRecord, speaking  # noqa: E402
 
 VERSIONS = {"opencode": "2.6.3", "antigravity": "1.6.3", "plain": "1.2.0"}
 SKIP = "--dangerously-skip-permissions"
@@ -53,6 +56,8 @@ class Refused(Exception):
 
 class Folder:
     """The files of D."""
+
+    past = {}  # what is known without conversations.json
 
     def __init__(self, path):
         self.path = path
@@ -78,15 +83,19 @@ class Folder:
             return sum("models" in json.loads(line).get("arguments", []) for line in file)
 
     def conversations(self):
-        return self.read("conversations.json")
+        return {**self.past, **self.read("conversations.json")}
 
-    def keep(self, conversation, **changes):
-        """Changes what is kept of a conversation. One process at a time, and never half a file."""
+    def keep(self, conversation, change=None, **changes):
+        """Changes what is kept of a conversation, `change` as it is by now. One process at a time, and never half a
+        file."""
         folder = os.open(self.path, os.O_RDONLY)
         try:
             fcntl.flock(folder, fcntl.LOCK_EX)
-            kept = self.conversations()
-            kept.setdefault(conversation, {}).update(changes, updatedAt=now())
+            kept = self.read("conversations.json")
+            one = kept.setdefault(conversation, {**self.past.get(conversation, {})})
+            one.update(changes, updatedAt=now())
+            if change:
+                change(one)
             path = os.path.join(self.path, "conversations.json")
             with open(path + ".new", "w", encoding="utf-8") as file:
                 json.dump(kept, file, ensure_ascii=False, indent=1)
@@ -168,6 +177,11 @@ class Fake:
         """Leaves no command behind, nor what one of them started."""
         for command in list(self.commands):
             command.kill()
+        # Killed is not gone yet: whoever looks once the fake has ended would still find it.
+        groups = {command.process.pid for command in self.commands}
+        end = time.monotonic() + 2
+        while still_run(groups) and time.monotonic() < end:
+            time.sleep(0.005)
         os._exit(code)
 
     def open(self, conversation):
@@ -188,15 +202,6 @@ class Fake:
         self.open(conversation)
         self.greet(request, conversation, {"sessionId": conversation})
 
-    def on_session_list(self, request, params):
-        kept = self.folder.conversations().items()
-        listed = [
-            {"sessionId": id, **{name: one[name] for name in ("cwd", "title", "updatedAt")}}
-            for id, one in kept
-            if params.get("cwd") in (None, one["cwd"])
-        ]
-        self.result(request, self.listed(listed))
-
     def on_session_set_config_option(self, request, params):
         conversation = self.talk(params).id
         now = self.folder.conversations()[conversation]
@@ -212,7 +217,7 @@ class Fake:
 
 
 def text_of(params):
-    return "\n".join(part.get("text", "") for part in params["prompt"])
+    return "\n".join(part.get("text", "") for part in params["prompt"] if part.get("type") != "image")
 
 
 def option(id, name, category, now, values, **more):
@@ -224,7 +229,7 @@ def named(values, names=None):
     return [{"value": value, "name": (names or {}).get(value, value.capitalize())} for value in values]
 
 
-class OpenCode(Fake):
+class OpenCode(OpenCodeRecord, Fake):
     Talk = OpenCodeTalk
     TERMINATED = 143
     START = {"model": "mock/m1", "effort": "default", "mode": "build"}
@@ -314,10 +319,8 @@ class OpenCode(Fake):
             raise Refused(BAD_PARAMS, f"Invalid params: session not found: {id}", {"sessionId": id})
         return self.talks[id]
 
-    def listed(self, sessions):
-        return {"sessions": sessions, "nextCursor": "cursor"}
-
-    def on_session_resume(self, request, params):
+    def look_up(self, params):
+        """A conversation that is not open: it has to be of the folder."""
         id, folder = params["sessionId"], params["cwd"]
         kept = self.folder.conversations().get(id)
         if kept is None:
@@ -325,8 +328,11 @@ class OpenCode(Fake):
         if kept["cwd"] != folder:
             data = {"sessionId": id, "cwd": folder, "directory": kept["cwd"]}
             raise Refused(BAD_PARAMS, f"Invalid params: session {id} does not belong to cwd: {folder}", data)
-        self.open(id)
-        self.greet(request, id, {})
+
+    def on_session_resume(self, request, params):
+        self.look_up(params)
+        self.open(params["sessionId"])
+        self.greet(request, params["sessionId"], {})
 
     def on_session_close(self, request, params):
         """Of a conversation: its run ends. Of a subagent: the conversation hears how it ended."""
@@ -340,13 +346,14 @@ class OpenCode(Fake):
         talk.close()
         self.changed.wait_for(lambda: talk.run is None)
         del self.talks[id]
+        self.release(id)
         self.result(request, {})
 
     def on_session_steering(self, request, params):
         self.result(request, self.talk(params).steer(text_of(params)))
 
 
-class Antigravity(Fake):
+class Antigravity(AntigravityRecord, Fake):
     Talk = AntigravityTalk
     # Also with --dangerously-skip-permissions the mode is said to be the asking one.
     START = {"model": "gemini-4-neon", "effort": "high", "mode": "default"}
@@ -451,8 +458,10 @@ class Antigravity(Fake):
             raise Refused(NOT_FOUND, f"Session not found: {id}")
         return self.talks[id]
 
-    def listed(self, sessions):
-        return {"sessions": sessions}
+    def look_up(self, params):
+        """In any folder."""
+        if params["sessionId"] not in self.folder.conversations():
+            raise Refused(NOT_FOUND, f"Session not found: {params['sessionId']}")
 
     def on_session_new(self, request, params):
         if self.script.get("signedOut"):
@@ -555,6 +564,10 @@ def run(words):
         return 0
     if tool == "plain":  # its arguments are the user's own
         serve(folder, tool, skips)
+    flag = {"opencode": "-s", "antigravity": "--conversation"}[tool]
+    if flag in words[:-1]:
+        folder.received({"terminal": words})
+        return tool_of(folder, tool)(folder, skips).terminal(words[words.index(flag) + 1])
     if words == {"opencode": ["models", "--standalone"], "antigravity": ["models"]}[tool]:
         return list_models(folder, tool)
     if words == {"opencode": ["acp"], "antigravity": ["acp", "--process-per-session"]}[tool]:

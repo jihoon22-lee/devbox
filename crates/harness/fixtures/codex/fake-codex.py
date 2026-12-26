@@ -8,12 +8,20 @@ above 0.180.0 loses the methods listed in `missing`, and `schemaFails` makes
 `fake-codex.py app-server` reads $CODEX_HOME/fake.json and writes down what it was given in
 $CODEX_HOME/fake-received.jsonl, each line with its work folder. Threads are kept in $CODEX_HOME/fake-threads/. The first word of an
 instruction picks what a turn does, the same words the synthetic tool knows: `run: <command>`,
-`patch: <file>`, `ask`, `slow: <seconds>`, `fail: <code>`, `compact`, `many: <n>`,
+`patch: <file>`, `edit: <file>` (a line more, without asking), `images` (tells of the `localImage`
+parts it was given), `ask`, `slow: <seconds>`, `fail: <code>`, `compact`, `many: <n>`,
 `stay: <seconds>`, `say: <file>`, and `hold: <file>` (goes on once the file is there); anything
 else is only answered. A turn that was not interrupted or failed ends with the answer
 `echo: <instruction>`. `skills` in fake.json are {"name", "description"} each.
 `completions` in fake.json sends `turn/completed` that often, and `completedAt` is its time.
 `broken` is written to the standard error by an app server that then exits with 1.
+`past` are threads that were there before (see `Threads` in codex_words.py), listed and read beside
+those of fake-threads/. One process has a thread open at a time, and any other is refused.
+
+`fake-codex.py [OPTIONS] resume <id>` is the program of the user on a thread: it answers every line
+once, until `exit` or the end of the input. That it was refused is written down as well. With
+`linger` in fake.json two processes stay behind it, whose numbers are written down as `left`, and
+the first keeps the thread until it is ended.
 """
 
 import fcntl
@@ -27,7 +35,7 @@ import time
 # Also under `-I`, and nothing is to appear beside the fixtures.
 sys.dont_write_bytecode = True
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
-from codex_words import Words  # noqa: E402
+from codex_words import Threads, Words  # noqa: E402
 
 VERSION = "0.180.0"
 MODELS = [{
@@ -43,7 +51,7 @@ SANDBOXES = {"read-only": "readOnly", "workspace-write": "workspaceWrite",
 METHODS = {
     "ClientRequest.json": [
         "initialize", "account/read", "model/list", "config/read", "skills/list",
-        "thread/start", "thread/resume", "thread/read", "thread/turns/list", "thread/items/list",
+        "thread/start", "thread/resume", "thread/list", "thread/read", "thread/turns/list", "thread/items/list",
         "thread/compact/start", "thread/backgroundTerminals/list",
         "thread/backgroundTerminals/terminate", "turn/start", "turn/steer", "turn/interrupt"],
     "ServerRequest.json": [
@@ -51,6 +59,9 @@ METHODS = {
         "item/permissions/requestApproval", "item/tool/requestUserInput",
         "mcpServer/elicitation/request"],
 }
+
+
+READS = ("thread/read", "thread/turns/list", "thread/items/list")
 
 
 class Rpc(Exception):
@@ -68,14 +79,14 @@ def settings():
         return {}
 
 
-class Server(Words):
+class Server(Words, Threads):
     def __init__(self):
         self.home = os.environ["CODEX_HOME"]
         self.setup = settings()
         self.lock = threading.RLock()
         self.out = threading.Lock()
         self.thread = None
-        self.held = None
+        self.held = {}  # the lock of each thread it has open
         self.turn = None
         self.waiting = {}
         self.asked = 0
@@ -124,7 +135,7 @@ class Server(Words):
 
     def hold(self, thread):
         """One server writes a thread at a time."""
-        if self.held:
+        if thread in self.held:
             return
         file = open(self.path(thread, ".lock"), "w")
         try:
@@ -132,12 +143,15 @@ class Server(Words):
         except OSError:
             file.close()
             raise Rpc(f"thread {thread} already has an active writer")
-        self.held = file
+        self.held[thread] = file
 
     def save(self):
         with self.lock:
-            with open(self.path(self.thread["id"]), "w") as file:
+            # Another server may read it at any time.
+            path = self.path(self.thread["id"])
+            with open(path + ".new", "w") as file:
                 json.dump(self.thread, file)
+            os.replace(path + ".new", path)
 
     def settings(self):
         return {key: self.thread[key] for key in
@@ -208,21 +222,25 @@ class Server(Words):
             folders = [{"cwd": cwd, "skills": skills, "errors": []} for cwd in params["cwds"]]
             return {"data": folders}, None
         if method == "thread/start":
-            thread = {"id": f"thread-{self.number()}", "turns": []}
+            cwd = params.get("cwd", os.getcwd())
+            thread = {"id": f"thread-{self.number()}", "cwd": cwd, "turns": []}
             reply = self.open_thread(params, thread)
             started = {"method": "thread/started", "params": {"thread": self.described()}}
             return reply, lambda: self.send(started)
         if method == "thread/resume":
             wanted = params["threadId"]
-            try:
-                with open(self.path(wanted)) as file:
-                    thread = json.load(file)
-            except FileNotFoundError:
+            if self.stored(wanted) is None:
                 raise Rpc(f"no rollout found for thread id {wanted}")
             self.hold(wanted)
-            return self.open_thread(params, thread), None
+            # Read once nobody else writes it.
+            return self.open_thread(params, self.stored(wanted)), None
+        if method == "thread/list":
+            return self.list_threads(params), None
         if not self.thread or params.get("threadId") != self.thread["id"]:
-            raise Rpc(f"thread not found: {params.get('threadId')}")
+            other = self.stored(params.get("threadId")) if method in READS else None
+            if other is None:
+                raise Rpc(f"thread not found: {params.get('threadId')}")
+            return self.read(method, other, params), None
         return self.in_thread(method, params)
 
     def in_thread(self, method, params):
@@ -244,15 +262,8 @@ class Server(Words):
                 return {}, lambda: self.run(turn, self.compaction)
             if method == "thread/read":
                 return {"thread": self.described()}, None
-            if method == "thread/turns/list":
-                turns = [{**turn, "items": [], "itemsView": "notLoaded"}
-                         for turn in self.thread["turns"]]
-                return self.page(turns, params, "desc"), None
-            if method == "thread/items/list":
-                wanted = params.get("turnId")
-                entries = [entry for turn in self.thread["turns"]
-                           if wanted in (None, turn["id"]) for entry in turn["items"]]
-                return self.page(entries, params, "asc"), None
+            if method in READS:
+                return self.read(method, self.thread, params), None
             if method == "thread/backgroundTerminals/list":
                 data = [{"itemId": command.item, "processId": process,
                          "command": command.command, "cwd": os.getcwd()}
@@ -286,6 +297,8 @@ class Server(Words):
         return self.turn
 
     def start_turn(self, params):
+        # Read while it takes the instruction: the files may be gone after its reply.
+        params = {**params, "pictures": self.pictures(params["input"])}
         running = self.turn
         if running and running.get("compacting"):
             raise Rpc("failed to submit turn input: ActiveTurnNotSteerable "
@@ -365,11 +378,24 @@ class Server(Words):
                     "completedAtMs": now})
                 self.save()
 
+    def pictures(self, parts):
+        """The bytes of each, `None` for one that cannot be read, which stops nothing."""
+        found = []
+        for part in parts:
+            if part.get("type") == "localImage":
+                try:
+                    with open(part["path"], "rb") as file:
+                        found.append(file.read())
+                except OSError:
+                    found.append(None)
+        return found
+
     def said(self, turn, params):
-        text = " ".join(part.get("text", "") for part in params["input"])
+        shown = [part for part in params["input"] if part.get("type") == "localImage"]
+        text = " ".join(part.get("text", "") for part in params["input"] if part not in shown)
         item = {"type": "userMessage", "id": f"item-{self.number()}",
                 "clientId": params.get("clientUserMessageId"),
-                "content": [{"type": "text", "text": text, "text_elements": []}]}
+                "content": [{"type": "text", "text": text, "text_elements": []}, *shown]}
         self.item(turn, item, False)
         self.item(turn, item, True)
         return text
@@ -484,5 +510,12 @@ if __name__ == "__main__":
         Server().serve()
     elif after and after[0] == "generate-json-schema" and "--out" in after[:-1]:
         write_schema(after[after.index("--out") + 1])
+    elif after is None and "resume" in words[:-1]:
+        server = Server()
+        try:
+            server.terminal(words[words.index("resume") + 1])
+        except Rpc as refused:
+            server.record({"refused": str(refused), "folder": os.getcwd()})
+            sys.exit(f"Error: {refused}")
     else:
-        sys.exit("usage: fake-codex.py app-server | --version")
+        sys.exit("usage: fake-codex.py app-server | resume <id> | --version")

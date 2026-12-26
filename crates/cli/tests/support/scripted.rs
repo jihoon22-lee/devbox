@@ -39,19 +39,24 @@ pub enum Scripted {
 
 impl Scripted {
     pub fn launched(tool: Tool) -> Self {
-        let acp = |tool: Acp| Self::Acp(AcpChat::launched(tool, json!({})));
-        let rpc = |tool: Rpc| Self::Rpc(RpcChat::launched(tool, json!({})));
+        Self::with(tool, json!({}))
+    }
+
+    /// `setup`: what the tool does otherwise than usual.
+    pub fn with(tool: Tool, mut setup: Value) -> Self {
+        let acp = |tool: Acp, setup| Self::Acp(AcpChat::launched(tool, setup));
+        let rpc = |tool: Rpc, setup| Self::Rpc(RpcChat::launched(tool, setup));
         match tool {
-            Tool::Claude => Self::Claude(Claude::launched(json!({}))),
+            Tool::Claude => Self::Claude(Claude::launched(setup)),
             Tool::Codex => {
-                let models = [codex_model("m1", true), codex_model("m2", false)];
-                Self::Codex(Codex::launched(json!({"models":models})))
+                setup["models"] = json!([codex_model("m1", true), codex_model("m2", false)]);
+                Self::Codex(Codex::launched(setup))
             }
-            Tool::OpenCode => acp(OPENCODE),
-            Tool::Antigravity => acp(ANTIGRAVITY),
-            Tool::Pi => rpc(PI),
-            Tool::Omp => rpc(OMP),
-            Tool::Registered => acp(REGISTERED),
+            Tool::OpenCode => acp(OPENCODE, setup),
+            Tool::Antigravity => acp(ANTIGRAVITY, setup),
+            Tool::Pi => rpc(PI, setup),
+            Tool::Omp => rpc(OMP, setup),
+            Tool::Registered => acp(REGISTERED, setup),
         }
     }
 
@@ -64,13 +69,17 @@ impl Scripted {
         }
     }
 
-    pub async fn restart(&mut self) -> Client {
-        let chat = match self {
+    pub fn chat_mut(&mut self) -> &mut Chat {
+        match self {
             Self::Claude(one) => &mut one.chat,
             Self::Codex(one) => &mut one.chat,
             Self::Acp(one) => &mut one.chat,
             Self::Rpc(one) => &mut one.chat,
-        };
+        }
+    }
+
+    pub async fn restart(&mut self) -> Client {
+        let chat = self.chat_mut();
         chat.terminate(PATIENCE).await;
         chat.relaunch();
         chat.daemon.client().await

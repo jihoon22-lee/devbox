@@ -11,6 +11,14 @@ import { codeTheme } from "./theme";
 export interface CodeViewProps {
   value: string;
   language?: string;
+  onSelectLines?: (range?: {
+    from: number;
+    to: number;
+    text: string;
+    startColumn?: number;
+    endColumn?: number;
+  }) => void;
+  exactSelection?: boolean;
   readOnly?: boolean;
   onChange?: (text: string) => void;
   ariaLabel: string;
@@ -36,10 +44,24 @@ function attributes(ariaLabel: string, readOnly: boolean) {
   });
 }
 
-export function CodeView({ value, language, readOnly = false, onChange, ariaLabel, scrollRef, reveal }: CodeViewProps) {
+export function CodeView({
+  value,
+  language,
+  readOnly = false,
+  onChange,
+  onSelectLines,
+  exactSelection,
+  ariaLabel,
+  scrollRef,
+  reveal,
+}: CodeViewProps) {
   const host = useRef<HTMLDivElement>(null);
   const initial = useRef({ value, readOnly, ariaLabel });
   const change = useRef(onChange);
+  const exact = useRef(exactSelection);
+  exact.current = exactSelection;
+  const select = useRef(onSelectLines);
+  select.current = onSelectLines;
   const editor = useRef<{
     view: EditorView;
     syntax: Compartment;
@@ -74,6 +96,26 @@ export function CodeView({ value, language, readOnly = false, onChange, ariaLabe
           editing.of(editability(initial.current.readOnly)),
           accessibility.of(attributes(initial.current.ariaLabel, initial.current.readOnly)),
           EditorView.updateListener.of((update) => {
+            if (select.current && (update.selectionSet || update.docChanged)) {
+              const { doc, selection } = update.state;
+              const { from, to, empty } = selection.main;
+              if (empty || selection.ranges.length !== 1 || update.docChanged) select.current();
+              else {
+                const first = doc.lineAt(from),
+                  last = doc.lineAt(to - 1);
+                select.current({
+                  from: first.number,
+                  to: last.number,
+                  ...(exact.current
+                    ? {
+                        text: doc.sliceString(from, to),
+                        startColumn: from - first.from,
+                        endColumn: to - last.from,
+                      }
+                    : { text: doc.sliceString(first.from, last.to) }),
+                });
+              }
+            }
             if (
               update.transactions.some(
                 (transaction) => transaction.docChanged && !transaction.annotation(externalValue),

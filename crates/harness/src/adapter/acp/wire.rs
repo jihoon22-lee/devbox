@@ -166,6 +166,18 @@ pub(super) enum Content {
     Other(String),
 }
 
+impl Content {
+    /// Of an update.
+    pub(super) fn read(update: &Fields) -> Option<Self> {
+        let content: Fields = field(update, "content")?;
+        let name: String = field(&content, "type").unwrap_or_default();
+        Some(match name.as_str() {
+            "text" => Self::Text(field(&content, "text")?),
+            _ => Self::Other(name),
+        })
+    }
+}
+
 pub(in crate::adapter) struct AvailableCommand {
     pub name: String,
     pub description: String,
@@ -179,16 +191,10 @@ pub(super) fn update_of(raw: &RawValue) -> Option<Update> {
 fn update(mut fields: Fields) -> Option<Update> {
     let kind: String = field(&fields, "sessionUpdate")?;
     let chunk = |voice| {
-        let content: Fields = field(&fields, "content")?;
-        let name: String = field(&content, "type").unwrap_or_default();
-        let content = match name.as_str() {
-            "text" => Content::Text(field(&content, "text")?),
-            _ => Content::Other(name),
-        };
         Some(Update::Chunk {
             voice,
             message: field(&fields, "messageId"),
-            content,
+            content: Content::read(&fields)?,
         })
     };
     match kind.as_str() {
@@ -442,6 +448,8 @@ pub(in crate::adapter) struct Initialized {
     pub loads: bool,
     /// It takes `session/resume`.
     pub resumes: bool,
+    /// It takes images in `session/prompt`.
+    pub images: bool,
     pub meta: Option<Box<RawValue>>,
     pub agent_meta: Option<Box<RawValue>>,
 }
@@ -454,12 +462,14 @@ impl Initialized {
         let named =
             |field_name| field::<String>(&agent, field_name).filter(|name| !name.trim().is_empty());
         let session = object(&capabilities, "sessionCapabilities");
+        let prompt = object(&capabilities, "promptCapabilities");
         Self {
             name: named("title").or_else(|| named("name")),
             version: field(&agent, "version"),
             protocol: field(&fields, "protocolVersion"),
             loads: field(&capabilities, "loadSession").unwrap_or_default(),
             resumes: field::<Fields>(&session, "resume").is_some(),
+            images: field(&prompt, "image").unwrap_or_default(),
             meta: fields.remove("_meta"),
             agent_meta: capabilities.remove("_meta"),
         }

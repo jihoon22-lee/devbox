@@ -176,6 +176,7 @@ fn the_list_of_commands_decides_about_compacting() {
             slash_text: true,
             stops_subagents: false,
             work: steers,
+            images: true,
         })
     };
     let long = "a".repeat(257);

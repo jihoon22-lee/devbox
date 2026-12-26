@@ -5,6 +5,7 @@ import { useRpcSession } from "../../rpc/RpcProvider";
 import { Button } from "../../ui";
 import { useAgentResult } from "./detail/data";
 import type { AgentTask } from "./model";
+import { useTerminalPlan } from "./past/ResumeTerminal";
 
 export function ConversationRecovery({
   task,
@@ -17,17 +18,25 @@ export function ConversationRecovery({
   onStart?: () => void;
   disabled?: boolean;
 }) {
+  const consent = useTerminalPlan();
   const recover = useRpcMutation("agents.recover_conversation");
   const { state } = useRpcSession();
   const apply = useAgentResult();
   const pending = useRef(false);
-  const blocked = disabled || pending.current || recover.isPending || state !== "ready";
+  const blocked = disabled || consent.isPending || recover.isPending || state !== "ready";
   const choose = async (action: "startNew" | "archive") => {
     if (pending.current || blocked) return;
     pending.current = true;
-    if (action === "startNew") onPress?.();
     try {
-      apply(await recover.mutateAsync({ id: task.id, updatedMs: task.updatedMs, action }));
+      let plan: string | undefined;
+      if (action === "startNew") {
+        if (task.wasChat) {
+          plan = await consent.confirm(task, true);
+          if (!plan) return;
+        }
+        onPress?.();
+      }
+      apply(await recover.mutateAsync({ id: task.id, updatedMs: task.updatedMs, action, ...(plan && { plan }) }));
       if (action === "startNew") onStart?.();
     } catch {
       /* The typed failure stays next to the available choices. */
@@ -35,7 +44,8 @@ export function ConversationRecovery({
       pending.current = false;
     }
   };
-  const error = recover.error && messageFor(recover.error.code, recover.error.detail);
+  const failure = consent.error ?? recover.error;
+  const error = failure && messageFor(failure.code, failure.detail);
   return (
     <>
       <Button size="sm" disabled={blocked} onClick={() => void choose("startNew")}>
@@ -49,6 +59,7 @@ export function ConversationRecovery({
       >
         목록에서 정리
       </Button>
+      {consent.dialog}
       {error && (
         <p role="alert">
           {error.title} {error.action}

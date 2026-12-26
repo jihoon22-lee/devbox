@@ -1,9 +1,12 @@
-"""The words of `fake-codex.py` (see there): what a turn does, in the lines of Codex."""
+"""The words of `fake-codex.py` (see there): what a turn does, in the lines of Codex. Also the
+threads that are not open here, and `codex resume` in a terminal."""
 
+import hashlib
 import json
 import os
 import signal
 import subprocess
+import sys
 import threading
 import time
 
@@ -25,6 +28,14 @@ def pieces(text, size):
 
 def now_ms():
     return str(time.time_ns() // 1_000_000)
+
+
+def told(pictures):
+    """What `images` answers: how much of each came in, and which."""
+    lines = [f"그림 {number}: " + ("읽을 수 없음" if data is None else
+                                 f"{len(data)} {hashlib.sha256(data).hexdigest()[:12]}")
+             for number, data in enumerate(pictures, 1)]
+    return "\n".join(lines) or "그림 없음"
 
 
 class Command:
@@ -65,12 +76,16 @@ class Words:
     def act(self, turn, params):
         text = self.said(turn, params)
         verb, separator, rest = text.partition(": ")
-        verb = verb if separator or text in ("ask", "compact") else None
+        verb = verb if separator or text in ("ask", "compact", "images") else None
         status = "completed"
         if verb == "run":
             status = self.command(turn, rest)
         elif verb == "patch":
-            status = self.patch(turn, rest)
+            status = self.patch(turn, os.path.basename(rest))
+        elif verb == "edit":
+            status = self.patch(turn, rest, "edited", asks=False)
+        elif verb == "images":
+            self.answer(turn, told(params["pictures"]))
         elif verb == "ask":
             status = self.questions(turn)
         elif verb == "slow":
@@ -194,28 +209,160 @@ class Words:
                 return "interrupted"
         return "completed"
 
-    def patch(self, turn, name):
-        path = os.path.join(os.getcwd(), os.path.basename(name))
+    def patch(self, turn, name, line="patched", asks=True):
+        path = os.path.join(os.getcwd(), name)
         try:
             with open(path, encoding="utf-8", errors="replace") as file:
                 held = file.read()
         except FileNotFoundError:
             held = None
         if held is None:
-            change = {"path": path, "kind": {"type": "add"}, "diff": "patched\n"}
+            change = {"path": path, "kind": {"type": "add"}, "diff": f"{line}\n"}
         else:
             lines = len(held.splitlines())
             change = {"path": path, "kind": {"type": "update", "move_path": None},
-                      "diff": f"@@ -{lines},0 +{lines + 1} @@\n+patched\n"}
+                      "diff": f"@@ -{lines},0 +{lines + 1} @@\n+{line}\n"}
         item = {"type": "fileChange", "id": f"item-{self.number()}", "status": "inProgress",
                 "changes": [change]}
         self.item(turn, item, False)
-        ended = self.approval(turn, "item/fileChange/requestApproval",
-                              {"itemId": item["id"], "reason": None, "grantRoot": None})
+        ended = asks and self.approval(turn, "item/fileChange/requestApproval",
+                                       {"itemId": item["id"], "reason": None, "grantRoot": None})
         if ended:
             self.item(turn, dict(item, status="declined"), True)
             return ended
         with open(path, "a", encoding="utf-8") as file:
-            file.write(("\n" if held and not held.endswith("\n") else "") + "patched\n")
+            file.write(("\n" if held and not held.endswith("\n") else "") + f"{line}\n")
         self.item(turn, dict(item, status="completed"), True)
         return "completed"
+
+
+def heard(item):
+    """The words of the user in an item."""
+    return " ".join(part["text"] for part in item["content"] if part["type"] == "text")
+
+
+class Threads:
+    """The threads of the home folder, open here or not: those that were kept, and the `past` ones
+    of fake.json, {"id", "folder", "title", "items"} each. An item of these is {"user"}, {"answer"}
+    or {"command", "output", "code"}. Reading takes no lock and writes nothing."""
+
+    def turns_of(self, thread, items, now, cwd):
+        """The turns that these items make, each from one {"user"} on."""
+        turns = []
+        for number, item in enumerate(items, 1):
+            if "user" in item or not turns:
+                turns.append({"id": f"{thread}-turn-{len(turns) + 1}", "status": "completed",
+                              "error": None, "items": []})
+            own = {"id": f"{thread}-item-{number}"}
+            if "user" in item:
+                text = {"type": "text", "text": item["user"], "text_elements": []}
+                own.update(type="userMessage", clientId=None, content=[text])
+            elif "answer" in item:
+                own.update(type="agentMessage", text=item["answer"])
+            else:
+                code = item.get("code", 0)
+                own.update(type="commandExecution", command=item["command"], cwd=cwd,
+                           processId=None, status="failed" if code else "completed",
+                           aggregatedOutput=item.get("output", ""), exitCode=code)
+            turns[-1]["items"].append({"turnId": turns[-1]["id"], "item": own,
+                                       "startedAtMs": now, "completedAtMs": now})
+        return turns
+
+    def past(self):
+        """The first of the list is the newest."""
+        for age, talk in enumerate(self.setup.get("past", []), 1):
+            now = os.path.getmtime(os.path.join(self.home, "fake.json")) - 60 * age
+            turns = self.turns_of(talk["id"], talk["items"], int(now * 1000), talk["folder"])
+            yield now, {"id": talk["id"], "cwd": talk["folder"], "name": talk["title"],
+                        "turns": turns}
+
+    def threads(self):
+        """All of them, with when each was last written, the newest first."""
+        folder = os.path.join(self.home, "fake-threads")
+        found = {}
+        for file in os.listdir(folder) if os.path.isdir(folder) else []:
+            if file.endswith(".json"):
+                path = os.path.join(folder, file)
+                with open(path, encoding="utf-8") as kept:
+                    found[file.removesuffix(".json")] = (os.path.getmtime(path), json.load(kept))
+        for now, thread in self.past():
+            found.setdefault(thread["id"], (now, thread))
+        return sorted(found.values(), key=lambda one: one[0], reverse=True)
+
+    def stored(self, thread):
+        return next((found for _, found in self.threads() if found["id"] == thread), None)
+
+    def listing(self, now, thread):
+        """A thread that is not open here, as `thread/list` and `thread/read` give it."""
+        said = [entry["item"] for turn in thread["turns"] for entry in turn["items"]]
+        first = next((heard(item) for item in said if item["type"] == "userMessage"), "")
+        return {
+            "id": thread["id"], "sessionId": thread["id"], "preview": first, "ephemeral": False,
+            "modelProvider": "openai", "model": thread.get("model"), "createdAt": int(now),
+            "updatedAt": int(now), "recencyAt": int(now), "status": {"type": "notLoaded"},
+            "path": os.path.join(self.home, "fake-threads", thread["id"] + ".json"),
+            "cwd": thread["cwd"], "cliVersion": "0.180.0", "originator": "devbox",
+            "source": "vscode", "threadSource": None, "gitInfo": None,
+            "name": thread.get("name"), "turns": []}
+
+    def list_threads(self, params):
+        listed = [self.listing(now, thread) for now, thread in self.threads()
+                  if params.get("cwd") in (None, thread["cwd"])]
+        # `page` takes the oldest first.
+        return {**self.page(listed[::-1], params, "desc"), "readStates": {}}
+
+    def read(self, method, thread, params):
+        if method == "thread/turns/list":
+            turns = [{**turn, "items": [], "itemsView": "notLoaded"} for turn in thread["turns"]]
+            return self.page(turns, params, "desc")
+        if method == "thread/items/list":
+            wanted = params.get("turnId")
+            entries = [entry for turn in thread["turns"]
+                       if wanted in (None, turn["id"]) for entry in turn["items"]]
+            return self.page(entries, params, "asc")
+        now = next(now for now, found in self.threads() if found["id"] == thread["id"])
+        return {"thread": self.listing(now, thread)}
+
+    # The program of the user.
+
+    def linger(self):
+        """What `codex resume` leaves behind: a server that goes on writing the thread, and one that
+        looks after it. Their command lines are the recorded ones. Whoever asks for them ends them;
+        in ten minutes they end by themselves."""
+        folder = os.path.join(self.home, "fake-daemon")
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "app-server"), "w", encoding="utf-8") as file:
+            file.write("read -t 600 _\n")
+        # Both ends are theirs, so that nothing ever comes.
+        silence, end = os.pipe()
+
+        def start(words, *files):
+            process = subprocess.Popen(
+                ["codex", "app-server", *words], executable="/bin/bash", cwd=folder, stdin=silence,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, pass_fds=(end, *files),
+                start_new_session=True)
+            return process.pid
+
+        # With the open file it has the lock, also when the terminal is gone.
+        server = start(["--listen", "unix"], self.held[self.thread["id"]].fileno())
+        self.record({"left": [server, start(["daemon", "pid-update-loop"])]})
+
+    def terminal(self, wanted):
+        """`codex resume`: every line is answered once, until `exit` or the end of the input."""
+        self.record({"terminal": sys.argv[1:], "folder": os.getcwd()})
+        if self.stored(wanted) is None:
+            sys.exit(f"Error: No saved session found with ID {wanted}")
+        self.hold(wanted)
+        self.thread = self.stored(wanted)
+        if self.setup.get("linger"):
+            self.linger()
+        for line in sys.stdin:
+            line = line.rstrip("\n")
+            self.record({"typed": line, "folder": os.getcwd()})
+            if line == "exit":
+                return
+            said = [{"user": line}, {"answer": f"echo: {line}"}]
+            name = f"typed-{self.number()}"
+            self.thread["turns"] += self.turns_of(name, said, int(now_ms()), os.getcwd())
+            self.save()
+            print(f"echo: {line}", flush=True)

@@ -18,7 +18,7 @@ use crate::{
     service::{AgentsService, Result},
 };
 use devbox_harness::{
-    adapter::{self, Family, FolderSettings, OpenFailure, Tool, TrustFiles},
+    adapter::{self, Family, FolderSettings, Open, OpenFailure, Tool, TrustFiles},
     model::{SettingKey, text::visible},
 };
 use devbox_protocol::{Fail, Internal};
@@ -147,6 +147,11 @@ impl ToOpen<'_> {
     }
 }
 
+pub(super) struct ReadSettings {
+    pub variables: Vec<(&'static str, String)>,
+    pub recheck: bool,
+}
+
 /// What is in the folders right now.
 struct Found {
     /// The real path of the folder the answer is stored for, and which folder it is.
@@ -248,6 +253,11 @@ impl Found {
         }
     }
 }
+
+mod reader;
+#[path = "terminal_files.rs"]
+mod terminal_files;
+pub(super) use terminal_files::terminal_files;
 
 /// `file` as seen from the folder it is in, so that a work folder's file has the name of the
 /// project's. A folder within the owner keeps its own name in front: what one task was allowed
@@ -367,15 +377,10 @@ impl AgentsService {
                     }
                     None
                 }
-                None => {
-                    let (name, owner) = (name.clone(), found.owner.clone());
-                    let stored = self
-                        .db
-                        .read(move |tx| chats::folder_answer(tx, &name, &owner))
-                        .await
-                        .internal("read a folder's answer")?;
-                    stored.and_then(|stored| found.stored(stored))
-                }
+                None => self
+                    .stored_answer(&name, &found)
+                    .await?
+                    .and_then(|answer| found.stored(answer)),
             };
             match choice {
                 Some(TrustChoice::Use) => FolderSettings::Use,
@@ -424,6 +429,14 @@ impl AgentsService {
             shown,
             once,
         })
+    }
+
+    async fn stored_answer(&self, name: &str, found: &Found) -> Result<Option<FolderAnswer>> {
+        let (name, owner) = (name.to_owned(), found.owner.clone());
+        self.db
+            .read(move |tx| chats::folder_answer(tx, &name, &owner))
+            .await
+            .internal("read a folder's answer")
     }
 
     async fn settings_files(&self, tool: &'static dyn Tool, open: &ToOpen<'_>) -> Result<Found> {
@@ -505,6 +518,9 @@ impl AgentsService {
         once: Option<TrustAnswer>,
     ) -> std::result::Result<ChatRow, LaunchError> {
         let work = Path::new(&chat.record.folder);
+        let identity = FolderId::of(work)
+            .map_err(|_| LaunchError::refused())?
+            .to_string();
         let permission = chat.record.opening.permission.as_deref();
         let failed = |error: Fail<AgentsError>| {
             // The text of either can name a folder.
@@ -535,6 +551,7 @@ impl AgentsService {
                 let stored = self
                     .chat_write(&task.id, chat.generation, move |_, chat, _| {
                         chat.record.generation_trust = once;
+                        chat.record.folder_identity = Some(identity);
                         chat.record.trust = Some(UsedTrust { settings, shown });
                         Ok(chat.clone())
                     })

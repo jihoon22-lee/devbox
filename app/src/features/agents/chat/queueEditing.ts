@@ -9,7 +9,7 @@ import {
   storeEdit,
   useSending,
 } from "../detail/drafts";
-import { contentKey, contentOf, contentText } from "./content";
+import { contentKey, contentOf, contentText, textKey } from "./content";
 import type { Feed } from "./feed";
 
 export type { QueueEditing };
@@ -25,10 +25,15 @@ export const useQueueEdits = create<{
   edits: storedEdits(),
   set: (task, edit) => {
     const { [task]: before, ...others } = get().edits;
-    set({ edits: edit ? { ...others, [task]: edit } : others });
+    // An edit begun in another window has no box here until this row is opened.
+    const opening = edit && edit.instruction !== before?.instruction;
+    const seen = opening ? storedEdits()[task] : before;
+    // A second row must never take the only slot from unfinished writing, even after its window closed.
+    const next = opening && seen && (seen.instruction === edit.instruction || isEdited(seen)) ? seen : edit;
+    set({ edits: next ? { ...others, [task]: next } : others });
     if (edit) own.add(task);
     else own.delete(task);
-    if (edit || before) storeEdit(task, edit, before);
+    if (!sameEdit(next, seen)) storeEdit(task, next, seen);
   },
 }));
 
@@ -102,7 +107,7 @@ export function editPlace(
   }
   switch (gone) {
     case "sent":
-      return { state: sentText === contentText(mine) ? "saved" : "sent" };
+      return { state: sentText === textKey(contentText(mine), edit.images) ? "saved" : "sent" };
     case "notSent":
       return { state: "removed" };
     case "reading":

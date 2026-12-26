@@ -1,12 +1,17 @@
+import { hashKey } from "@tanstack/react-query";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { AgentMode } from "../../../rpc/gen/rpc";
+import type { AgentMode, ChosenSettings } from "../../../rpc/gen/rpc";
 import type { NoteTaskInfo } from "../../notes/noteTask";
 import { safeStorage } from "../detail/storage";
+import { choose, type KeptChoice, parseChoices, parseSettings } from "./choices";
 
 /** Everything the new task form holds. */
 export interface StartDraft {
   requestId: string;
+  handover?: { from: string };
+  /** alone means that we must ask, never that the user has agreed. */
+  past?: { task: string; alone?: boolean };
   kind: "managed" | "directory" | "project" | "worktree";
   /** The folder of a `directory` start. */
   path: string;
@@ -18,12 +23,16 @@ export interface StartDraft {
   baseBranch: string;
   /** The edited branch name; `null` while it follows the title. */
   branch: string | null;
-  /** Only when chosen by hand or filled from a task: else the tool's answer decides. */
+  /** What was chosen by hand, by the profile of its tool. */
+  chosen?: Record<string, KeptChoice>;
+  /** The way of the task that filled the form. It holds for the first tool and waits for its answer. */
   mode?: AgentMode;
-  /** `mode` came from a task, not from a choice: it holds for the first tool and waits for its answer. */
+  /** With `mode`. A draft of an earlier version also has a chosen one there. */
   modeFilled?: boolean;
   /** The way of a request whose answer did not arrive. Until the form changes, a retry sends it again. */
   sent?: AgentMode;
+  /** The values that went with it. */
+  sentSettings?: ChosenSettings;
   /** The number already made another task: the next change takes a new one. */
   reused?: boolean;
   truncated?: boolean;
@@ -50,11 +59,59 @@ function parseStartDraft(value: unknown): StartDraft | undefined {
   if (!["projectId", "profile", "branch"].every(optional)) return;
   if (!KINDS.includes(draft.kind as string)) return;
   if (![draft.mode, draft.sent].every((way) => [undefined, "cli", "chat"].includes(way as string | undefined))) return;
-  // What it says of its note is not worth the text.
-  return { ...(value as StartDraft), note: isNote(draft.note) ? draft.note : undefined };
+  // Choices of another shape count as none: what the user wrote is not lost with them.
+  const read = { ...(value as StartDraft), note: isNote(draft.note) ? draft.note : undefined };
+  if (read.handover !== undefined) {
+    if (
+      read.past !== undefined ||
+      !read.profile ||
+      !read.handover ||
+      typeof read.handover.from !== "string" ||
+      !read.handover.from
+    )
+      return;
+    read.handover = { from: read.handover.from };
+  }
+  if (read.past !== undefined) {
+    const past = read.past;
+    if (
+      !past ||
+      typeof past.task !== "string" ||
+      (past.alone !== undefined && typeof past.alone !== "boolean") ||
+      read.kind !== "directory" ||
+      !read.profile ||
+      read.sent === "cli"
+    )
+      return;
+    // Older forms copied the title and path of the source.
+    read.past = { task: past.task, alone: past.alone };
+    read.path = "";
+  }
+  if (draft.chosen !== undefined) read.chosen = parseChoices(draft.chosen);
+  if (draft.sentSettings !== undefined) read.sentSettings = parseSettings(draft.sentSettings);
+  const { mode, modeFilled, profile } = read;
+  return mode && !modeFilled && profile ? { ...read, ...choose(read, profile, { mode }) } : read;
 }
 
 const STORAGE_KEY = "devbox.startDraft";
+
+// Failed writes belong to this window. Only a successful write advances its shared snapshot.
+let unsaved: { base?: StartDraft; stored?: StartDraft } | undefined;
+
+export function sameStart(a?: StartDraft, b?: StartDraft) {
+  return hashKey([a]) === hashKey([b]);
+}
+
+export function startSnapshot() {
+  if (unsaved) return unsaved;
+  const saved = readStart();
+  return { base: saved, stored: saved };
+}
+
+export function acceptStoredStart() {
+  unsaved = undefined;
+  void useStartDraft.persist.rehydrate();
+}
 
 /** The unfinished new task, kept on this PC until it starts or is emptied. */
 export const useStartDraft = create<{ draft?: StartDraft; save(draft: StartDraft): void; clear(): void }>()(
@@ -66,15 +123,84 @@ export const useStartDraft = create<{ draft?: StartDraft; save(draft: StartDraft
     }),
     {
       name: STORAGE_KEY,
-      storage: safeStorage,
+      storage: {
+        ...safeStorage!,
+        setItem(name, value) {
+          try {
+            localStorage.setItem(name, JSON.stringify(value));
+            unsaved = undefined;
+          } catch {
+            unsaved = { base: readStart(), stored: useStartDraft.getState().draft };
+          }
+        },
+      },
       partialize: (state) => ({ draft: state.draft }),
       merge: (saved, current) => ({
         ...current,
-        draft: parseStartDraft((saved as { draft?: unknown } | null)?.draft),
+        draft: unsaved ? unsaved.stored : parseStartDraft((saved as { draft?: unknown } | null)?.draft),
       }),
     },
   ),
 );
+
+/** A storage event may still be on the way. */
+export function readStart(): StartDraft | undefined {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    return raw ? parseStartDraft(JSON.parse(raw)?.state?.draft) : undefined;
+  } catch {
+    return unsaved ? unsaved.base : useStartDraft.getState().draft;
+  }
+}
+
+export function saveStart(draft: StartDraft | undefined, base: StartDraft | undefined) {
+  if (draft) useStartDraft.getState().save(draft);
+  else useStartDraft.getState().clear();
+  if (unsaved) unsaved.base = base;
+  return !unsaved;
+}
+
+/** Leave only what was written by hand. The next start needs a new folder and request. */
+export function detached(draft: Pick<StartDraft, "title" | "prompt">): StartDraft {
+  return {
+    requestId: crypto.randomUUID(),
+    kind: "directory",
+    path: "",
+    projectId: null,
+    profile: null,
+    baseBranch: "",
+    branch: null,
+    title: draft.title,
+    prompt: draft.prompt,
+  };
+}
+
+// An open form follows only the exact revision detached here, never an intervening writer.
+type Detachment = (before: StartDraft, after: StartDraft) => void;
+const detachments = new Set<Detachment>();
+export function onStartDetached(listener: Detachment) {
+  detachments.add(listener);
+  return () => {
+    detachments.delete(listener);
+  };
+}
+
+export function forgetStart(ids: ReadonlySet<string>) {
+  const saved = readStart();
+  const local = unsaved?.stored;
+  if (unsaved && local?.past && ids.has(local.past.task)) unsaved.stored = detached(local);
+  if (saved?.past && ids.has(saved.past.task)) {
+    if (!unsaved || sameStart(saved, unsaved.base)) {
+      const next = unsaved ? unsaved.stored : detached(saved);
+      if (saveStart(next, saved) && next) for (const listener of detachments) listener(saved, next);
+      return;
+    }
+    // Another window's draft must lose its own reference without replacing our local revision.
+    void safeStorage!.setItem(STORAGE_KEY, { state: { draft: detached(saved) }, version: 0 });
+  }
+  const past = useStartDraft.getState().draft?.past;
+  if (past && ids.has(past.task)) void useStartDraft.persist.rehydrate();
+}
 
 // Another window (a note popout) writes the same key. Only the next opening reads it: an open form
 // holds its own copy.

@@ -98,7 +98,7 @@ fn a_conversation_reads_and_writes() {
         "permissionLockedBy":null,"models":null,
         "applies":{"model":"withInstruction","effort":"byItself","permission":["reopen"],
             "permissionDefault":"reopen"},
-        "features":{"steer":true,"compact":false,"slashText":false,"work":true},
+        "features":{"steer":true,"compact":false,"slashText":false,"work":true,"images":true},
         "commands":null,"context":{"used":null,"size":200000},"tokens":null,
         "work":null,"folderSettings":"notAsked"
     });
@@ -130,7 +130,7 @@ fn every_support_answer_reads_and_writes() {
     }
     let ready: ChatSupport = same(json!({"state":"ready","version":null,"worked":null,
         "models":null,"permissions":[],
-        "features":{"steer":false,"compact":false,"slashText":false,"work":false},
+        "features":{"steer":false,"compact":false,"slashText":false,"work":false,"images":false},
         "support":[["steer","unknown"]],
         "ignored":[{"name":"--sandbox","rights":true}]}));
     let ChatSupport::Ready {

@@ -6,7 +6,11 @@ import { Kbd } from "./Kbd";
 import s from "./Menu.module.css";
 
 export interface MenuItem {
+  /** Where two labels may be the same. */
+  id?: string;
   label: string;
+  /** Small, under the label. */
+  note?: string;
   description?: string;
   /** Tells items of one label apart. */
   key?: string;
@@ -20,6 +24,8 @@ export interface MenuItem {
   disabled?: boolean;
   shortcut?: string[];
   afterClose?: boolean;
+  /** The menu stays open, and shows what comes of it. */
+  stay?: boolean;
 }
 /** The menu key must not bring up the browser's own menu over this one. */
 const keepOff = (event: MouseEvent) => event.preventDefault();
@@ -27,7 +33,7 @@ const keepOff = (event: MouseEvent) => event.preventDefault();
 function Items({ items, onChoose }: { items: MenuItem[]; onChoose: (item: MenuItem) => void }) {
   return items.map((item) =>
     item.items ? (
-      <M.Sub key={item.key ?? item.label}>
+      <M.Sub key={item.key ?? item.id ?? item.label}>
         <M.SubTrigger className={s.item} disabled={item.disabled}>
           <span>{item.label}</span>
           <ChevronRight size={14} aria-hidden="true" />
@@ -40,16 +46,25 @@ function Items({ items, onChoose }: { items: MenuItem[]; onChoose: (item: MenuIt
       </M.Sub>
     ) : (
       <M.Item
-        key={item.key ?? item.label}
+        key={item.key ?? item.id ?? item.label}
         aria-label={item.description ? item.label : undefined}
         aria-description={item.description}
         aria-current={item.current ? "page" : undefined}
         className={s.item}
         data-danger={item.danger || undefined}
         disabled={item.disabled}
-        onSelect={() => onChoose(item)}
+        onSelect={(event) => {
+          if (item.stay) event.preventDefault();
+          onChoose(item);
+        }}
       >
-        <span>{item.label}</span>
+        {item.note === undefined ? (
+          <span>{item.label}</span>
+        ) : (
+          <span className={s.words}>
+            {item.label} <span className={s.note}>{item.note}</span>
+          </span>
+        )}
         {item.description && <small>{item.description}</small>}
         {item.shortcut && <Kbd keys={item.shortcut} />}
       </M.Item>

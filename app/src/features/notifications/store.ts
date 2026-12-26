@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { type PersistStorage, persist } from "zustand/middleware";
+import { wasDeleted } from "../agents/history/deleted";
 import { runLink } from "../runs/search";
 
 export interface NoticeTarget {
@@ -61,6 +62,7 @@ function notices(value: unknown): Notice[] {
       keys.has(item.key) ||
       typeof item.key !== "string" ||
       !item.key.trim() ||
+      (item.kind === "agent" && wasDeleted(item.id ?? item.key.slice(6))) ||
       (item.kind !== "agent" && item.kind !== "run" && item.kind !== "error") ||
       typeof item.title !== "string" ||
       typeof item.body !== "string" ||
@@ -137,6 +139,7 @@ function history(
       if (receipts.length === NOTICE_LIMIT) break;
       const key = item?.key;
       if (typeof key !== "string" || !key.startsWith("agent:") || key.length > 70 || keys.has(key)) continue;
+      if (wasDeleted(key.slice(6))) continue;
       const attention = occurrence(item.attention);
       if (!attention) continue;
       receipts.push({ key, attention });
@@ -375,12 +378,16 @@ function synchronize(raw: unknown, local: NoticeHistory) {
     lastWrite = 0;
     changes = changesSinceClear();
   }
-  repair = known < lastWrite;
+  const rows = (raw as NoticeHistory | null)?.items;
+  repair =
+    known < lastWrite ||
+    (Array.isArray(rows) &&
+      rows.some((item) => item?.kind === "agent" && wasDeleted(item.id ?? String(item.key).slice(6))));
   const before = repair ? changes.baseline(beforeFailure ?? identities(local), known) : beforeFailure;
   const result = reconcile(saved, local, before);
   observed = identities(saved);
   if (beforeFailure) beforeFailure = observed;
-  return result;
+  return result === saved ? saved : readHistory(result);
 }
 
 function latest(fallback: NoticeHistory) {
@@ -391,7 +398,7 @@ function latest(fallback: NoticeHistory) {
     // Never replace an unreadable record with the last state of this window.
     observed = beforeFailure ?? identities(fallback);
     readable = false;
-    return fallback;
+    return readHistory(fallback);
   }
 }
 
@@ -555,6 +562,16 @@ export const useNotifications = create<Store>()(
     },
   ),
 );
+
+export function noticeTasks() {
+  const local = useNotifications.getState();
+  return [local, latest(local)].flatMap(({ items, receipts }) => [
+    ...items.flatMap((item) => (item.kind === "agent" ? [item.id ?? item.key.slice(6)] : [])),
+    ...receipts.map((item) => item.key.slice(6)),
+  ]);
+}
+
+export const forgetNotices = () => useNotifications.setState(latest(useNotifications.getState()));
 
 // A popout may retain errors too. Read the latest persisted list before mutations,
 // then refresh other windows on storage events so they do not overwrite stale history.

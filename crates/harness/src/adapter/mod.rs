@@ -20,8 +20,10 @@ mod event;
 mod family;
 mod features;
 mod found;
+mod importing;
 pub mod omp;
 pub mod opencode;
+mod opening;
 pub mod pi;
 mod probe;
 pub mod registered;
@@ -35,12 +37,16 @@ pub use crate::wire::Stream;
 pub use event::*;
 pub use family::*;
 pub use features::{ChatFeatures, ChatWork};
+pub use importing::*;
+pub use opening::*;
 pub use probe::*;
 pub use writes::*;
 
 use crate::model::*;
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::ffi::OsString;
+use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -62,6 +68,11 @@ pub trait Tool: Sync {
     /// What is known before the tool is asked. What only an open tool can tell is false here and
     /// `Unknown` in [`Tool::support`], and comes with `Event::Features`.
     fn features(&self) -> ChatFeatures;
+    /// `No` exactly where `features().images` is false, but for a tool the user registered: only
+    /// an open one tells whether it takes them, and this is how they go to it then.
+    fn images(&self) -> ImageForm {
+        ImageForm::No
+    }
     /// Corrects `open` by what the tool itself has kept: the conversation (another one, or whether
     /// it was used) and which of the unsettled instructions arrived. One that is found stays in
     /// `unsettled`, and the adapter says `Accepted` for it after `Opened`. One that is not found
@@ -144,10 +155,47 @@ pub trait Tool: Sync {
     fn probe_limit(&self) -> Duration {
         Duration::from_secs(10)
     }
+    /// Standalone words that would run an action instead of opening the protocol.
+    fn action_words(&self) -> &'static [&'static str] {
+        &[]
+    }
     /// Options of the profile's command a conversation does not use, each name once. `words` are
     /// those after the tool's own, or from the first option on when none is. With one about
     /// `rights` the window says that no right of the command holds: only set it when that is so.
     fn ignored(&self, words: &[String]) -> Vec<IgnoredOption>;
+    /// Whether the tool still has its record of `conversation`. Only looks whether the file is
+    /// there and never reads it.
+    fn kept(&self, _conversation: &Conversation, _place: &Place<'_>) -> Kept {
+        Kept::Unknown
+    }
+    /// The ID that the tool's terminal program takes for `conversation`. `None` when it cannot be
+    /// read from what is stored.
+    fn cli_id(&self, _conversation: &Conversation) -> Option<String> {
+        None
+    }
+    /// Arguments for a permission chosen in the chat. Only values the tool knows may reach
+    /// its resume command. `None` means the window must say it cannot be carried over.
+    fn cli_permission(&self, _permission: &str) -> Option<Vec<String>> {
+        None
+    }
+    /// What to store for the conversation that the terminal program calls `session`. `stored` is
+    /// what the task had before it moved there, and stays as it is when its [`Tool::cli_id`] is
+    /// `session`.
+    #[allow(clippy::wrong_self_convention)] // It makes no tool: the counterpart of `cli_id`.
+    fn from_cli(&self, _session: &str, _stored: &Conversation) -> Option<Conversation> {
+        None
+    }
+    /// How a conversation that was made outside Devbox is taken in.
+    fn importing(&self) -> Importing {
+        Importing::Changes
+    }
+    /// The arguments to append to the profile's command, and what reads the conversations through
+    /// it. `None` unless [`Tool::importing`] is `List`. The tool may run what the settings files of
+    /// the folder name, as when it is opened there: it is started with [`Tool::environment`] and
+    /// with folder settings suppressed or covered by a stored approval.
+    fn read_past(&self, _ask: PastAsk) -> Option<(Vec<String>, Box<dyn PastReader>)> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -173,6 +221,17 @@ pub enum Support {
     No,
     /// Not checked.
     Unknown,
+}
+
+/// How a tool takes the images of an instruction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageForm {
+    /// Not at all.
+    No,
+    /// The tool gets the path of the file and reads it itself.
+    Path,
+    /// The bytes go into the line of the instruction, in base64.
+    Bytes,
 }
 
 /// An option of the profile's command that a conversation does not use.
@@ -220,67 +279,6 @@ pub struct Place<'a> {
     pub var: &'a dyn Fn(&str) -> Option<OsString>,
     /// The profile's command as written.
     pub command: &'a str,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct Open {
-    /// Goes in front of keys and request ids when the tool's own numbers start over each time.
-    pub generation: u32,
-    /// The real path.
-    pub folder: PathBuf,
-    /// `None` for a new conversation.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub conversation: Option<Conversation>,
-    /// A UUID the daemon made and stored for this generation, for a tool that lets us name a new
-    /// conversation.
-    pub fresh: String,
-    /// Has to hold when `Opened` is said: no `Set` follows for it.
-    pub settings: ChosenSettings,
-    /// What the tool last said, so that it does not go on with another model unnoticed.
-    pub reported: ReportedSettings,
-    /// The stored total, for a tool that counts from zero in every process.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tokens: Option<TokenCount>,
-    pub trust: FolderSettings,
-    /// The settings files the user was shown. The tool is not opened if it would read others.
-    pub shown: Vec<PathBuf>,
-    /// Instructions whose delivery is not confirmed. The adapter says `Accepted` after `Opened`
-    /// for each one it finds in the tool's history, or, if it cannot ask the tool, for each one
-    /// [`Tool::recall`] left here.
-    pub unsettled: Vec<String>,
-    /// The options of the profile's command that [`Tool::ignored`] named: they must not hold.
-    pub ignored: Vec<String>,
-    /// Devbox's version.
-    pub client: String,
-    /// The command's program, for a text that says what to type. Only from [`Tool::recall`].
-    pub program: String,
-    /// The command holds words that may change the mode. Only from [`Tool::recall`].
-    pub unsure: bool,
-    /// Real home only for Pi's default storage when the work folder contains it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pi_home: Option<PathBuf>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct Conversation {
-    /// Whatever the adapter chose, at most 1 KiB.
-    pub id: String,
-    /// An instruction was accepted in it at least once.
-    pub used: bool,
-}
-
-/// Whether the folder's own settings are used.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub enum FolderSettings {
-    Use,
-    /// Also for a saved state that does not say.
-    #[default]
-    Without,
-    /// There are no such files, or the user has not answered yet.
-    NotAsked,
 }
 
 pub trait Adapter: Send {
@@ -380,6 +378,9 @@ pub enum Command {
         content: ChatContent,
         #[serde(default)]
         settings: ChosenSettings,
+        /// Those that `content` names, in their order.
+        #[serde(skip)]
+        images: Vec<InstructImage>,
     },
     Steer {
         id: String,
@@ -412,6 +413,49 @@ pub enum Command {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum ChatContent {
-    Text { text: String },
-    Command { name: String, args: String },
+    Text {
+        text: String,
+        /// The IDs of images that were attached to the task before.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(as = "Option<Vec<String>>", optional)]
+        images: Vec<String>,
+    },
+    Command {
+        name: String,
+        args: String,
+    },
+}
+
+impl ChatContent {
+    pub fn images(&self) -> &[String] {
+        match self {
+            Self::Text { images, .. } => images,
+            Self::Command { .. } => &[],
+        }
+    }
+}
+
+/// An image as the adapter gets it: whole, checked and in a folder of Devbox.
+#[derive(Clone, PartialEq, Eq)]
+pub struct InstructImage {
+    /// What the bytes say.
+    pub mime: String,
+    pub path: PathBuf,
+    /// In base64. Empty for a tool that takes the path.
+    pub data: String,
+}
+
+impl InstructImage {
+    /// As the Agent Client Protocol, Pi and omp take it.
+    fn block(&self) -> Value {
+        json!({"type": "image", "mimeType": self.mime, "data": self.data})
+    }
+}
+
+/// Neither the image nor its path gets into a message.
+impl fmt::Debug for InstructImage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { mime, data, .. } = self;
+        write!(f, "InstructImage({mime}, {} in base64)", data.len())
+    }
 }

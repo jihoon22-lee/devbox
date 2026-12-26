@@ -136,6 +136,27 @@ fn codex_needs_nothing_more() {
     );
 }
 
+/// Of a tool the user registered only an open one tells that it takes images.
+#[test]
+fn every_tool_has_a_form_for_the_images_it_takes() {
+    use ImageForm::{Bytes, No, Path};
+    for (family, form) in [
+        (Family::Codex, Path),
+        (Family::Claude, Bytes),
+        (Family::OpenCode, Bytes),
+        (Family::Antigravity, Bytes),
+        (Family::Pi, Bytes),
+        (Family::Omp, Bytes),
+        (Family::Registered, Bytes),
+        (Family::Synthetic, No),
+    ] {
+        let tool = tool(family);
+        assert_eq!(tool.images(), form, "{family:?}");
+        let known = form != No && family != Family::Registered;
+        assert_eq!(tool.features().images, known, "{family:?}");
+    }
+}
+
 #[test]
 fn the_app_can_read_what_a_tool_tells() {
     let config = ts_rs::Config::new().with_large_int("number");

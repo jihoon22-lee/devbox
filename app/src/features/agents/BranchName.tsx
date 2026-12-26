@@ -48,7 +48,13 @@ export function useBranchName(
   };
 }
 
-export function BranchNameField({ branch }: { branch: ReturnType<typeof useBranchName> }) {
+export function BranchNameField({
+  branch,
+  readOnly,
+}: {
+  branch: ReturnType<typeof useBranchName>;
+  readOnly?: boolean;
+}) {
   const id = useId();
   const field = useRef<HTMLInputElement>(null);
   const caret = useRef<[number, number] | null>(null);
@@ -67,6 +73,7 @@ export function BranchNameField({ branch }: { branch: ReturnType<typeof useBranc
         <span aria-hidden="true">{BRANCH_PREFIX}</span>
         <input
           ref={field}
+          readOnly={readOnly}
           id={`${id}-branch`}
           value={branch.value}
           placeholder={branch.suggested}

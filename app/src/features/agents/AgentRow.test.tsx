@@ -170,12 +170,15 @@ test("a missing Claude conversation offers explicit recovery choices", async () 
   expect(wire.requests("agents.discard")).toHaveLength(0);
 });
 
-test("external kill displays explicit resume, typed failure then confirmed retry", async () => {
+test.each([
+  ["killed:9", /외부에서 종료됨/, "agents.session_missing"],
+  ["session_lost", /WSL/, "agents.tool_running"],
+] as const)("%s offers resume again after a refusal", async (reason, note, code) => {
   const wire = new ProjectWire();
   render(
     <RpcProvider client={wire.client}>
       <AgentRow
-        task={{ ...task("f", "failed"), reason: "killed:9" }}
+        task={{ ...task("f", "failed"), reason, wasChat: reason === "session_lost" }}
         selected={false}
         place="devbox"
         toolName="Claude Code"
@@ -183,17 +186,33 @@ test("external kill displays explicit resume, typed failure then confirmed retry
       />
     </RpcProvider>,
   );
-  expect(screen.getByText(/외부에서 종료됨/)).toBeInTheDocument();
+  expect(screen.getByText(note)).toBeInTheDocument();
   await waitFor(() => expect(wire.client.state).toBe("ready"));
-  await userEvent.click(screen.getByRole("button", { name: "재개" }));
-  await waitFor(() => expect(wire.requests("agents.resume")).toHaveLength(1));
-  expect(wire.request("agents.resume").params).toEqual({ id: "f" });
-  await act(async () =>
-    wire.deliver({ type: "response", id: wire.request("agents.resume").id, error: { code: "agents.session_missing" } }),
-  );
+  const resume = async (attempt: number) => {
+    await userEvent.click(screen.getByRole("button", { name: "재개" }));
+    if (reason === "session_lost") {
+      await waitFor(() => expect(wire.requests("agents.terminal_plan")).toHaveLength(attempt));
+      await act(async () =>
+        wire.reply("agents.terminal_plan", {
+          plan: "same",
+          generation: 1,
+          used: true,
+          settingsVersion: 1,
+          rights: [],
+          rightsKnown: true,
+        }),
+      );
+    }
+    await waitFor(() => expect(wire.requests("agents.resume")).toHaveLength(attempt));
+    expect(wire.request("agents.resume", -1).params).toEqual({
+      id: "f",
+      ...(reason === "session_lost" && { plan: "same" }),
+    });
+  };
+  await resume(1);
+  await act(async () => wire.deliver({ type: "response", id: wire.request("agents.resume").id, error: { code } }));
   expect(await screen.findByRole("alert")).toHaveTextContent("재개");
-  await userEvent.click(screen.getByRole("button", { name: "재개" }));
-  await waitFor(() => expect(wire.requests("agents.resume")).toHaveLength(2));
+  await resume(2);
   await act(async () => wire.reply("agents.resume", task("f")));
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 });

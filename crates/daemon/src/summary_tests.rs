@@ -179,6 +179,26 @@ async fn past_date_summary_uses_that_calendar_day() {
 }
 
 #[tokio::test]
+async fn an_imported_conversation_is_no_work_of_the_day() {
+    let at_noon = "2026-10-21T12:00:00+09:00";
+    let mut fake = Fake {
+        tasks: vec![task("c1", "imported", CloseHow::Imported, None, at_noon)],
+        ..Fake::default()
+    };
+    let (d, now) = (day("2026-10-21"), at("2026-10-21T18:00:00+09:00"));
+    let nothing = compose(&Fake::default(), &d, now).await.expect("compose");
+    assert_eq!(compose(&fake, &d, now).await.expect("compose"), nothing);
+    fake.tasks
+        .push(task("c2", "ended", CloseHow::Ended, None, at_noon));
+    let out = compose(&fake, &d, now).await.expect("compose");
+    assert!(
+        out.contains("  - [ended](devbox:task/c2) · 끝냄\n"),
+        "{out}"
+    );
+    assert!(!out.contains("imported"), "{out}");
+}
+
+#[tokio::test]
 async fn summary_includes_only_activity_duration_inside_the_selected_day() {
     use devbox_activity::{Session, SessionSink, store::DbSink};
     let home = tempfile::tempdir().expect("owned home");

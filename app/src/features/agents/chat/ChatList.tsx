@@ -189,7 +189,13 @@ export function ChatList({ feed, task, popout = false }: { feed: Feed; task: Age
         }}
       >
         {loading && <p className={s.note}>대화를 불러오는 중…</p>}
-        {!loading && !error && positions.length === 0 && <p className={s.note}>아직 주고받은 내용이 없습니다</p>}
+        {!loading && !error && positions.length === 0 && (
+          <p className={s.note}>
+            {task.imported && task.state === "closed"
+              ? `${tool}는 지난 내용을 알려 주지 않습니다. 이어서 하면 도구는 앞의 대화를 기억한 채 답합니다.`
+              : "아직 주고받은 내용이 없습니다"}
+          </p>
+        )}
         <div
           className={s.rows}
           style={{ height: virtual.getTotalSize(), visibility: scroll.hidden ? "hidden" : undefined }}

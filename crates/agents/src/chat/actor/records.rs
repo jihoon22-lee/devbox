@@ -8,11 +8,12 @@ use super::{
 use crate::{
     chat::{
         apply::{Change, apply_then},
+        conversation::features_of,
         fault::Fault,
         idle::unrested,
         model::{ChatProcess, InstructionState},
         procs::since_tool,
-        queue::{Decided, decide, mark_sending},
+        queue::{Decided, decide},
         settings,
         store::{self as chats, ChatRow, ReadChat},
         submit::Refusal,
@@ -24,7 +25,7 @@ use crate::{
 };
 use devbox_core::log::place_only;
 use devbox_harness::{
-    adapter::{Command, Event, Input, ProcessStep},
+    adapter::{ChatFeatures, Command, Event, Input, ProcessStep},
     client::Received,
     model::text::clean,
     wire::{Entry, ToHost},
@@ -136,24 +137,10 @@ impl AgentsService {
         let command = match out.steer {
             Some(command) => command,
             None => match decide(tx, chat, task, out.held)? {
-                Decided::Send(mut row) => {
-                    // Without a readable body there is nothing to send.
-                    let Some(stored) = &mut row.stored else {
-                        return Ok(went);
-                    };
-                    stored.sent_with = Some((chat.generation, settings::sent(&mut chat.record)));
-                    let content = stored.content.clone();
-                    mark_sending(tx, chat, &mut row)?;
-                    Command::Instruct {
-                        id: row.id,
-                        content,
-                        settings: settings::carried_by(
-                            &chat.record,
-                            link.tool,
-                            &link.open.settings,
-                        ),
-                    }
-                }
+                Decided::Send(row) => match self.instruct(link, tx, chat, *row)? {
+                    Some(command) => command,
+                    None => return Ok(went),
+                },
                 Decided::Set => {
                     if let Some(command) = settings::ask(&mut chat.record, now_ms()) {
                         self.give(id, link, command);
@@ -192,6 +179,12 @@ impl AgentsService {
 }
 
 impl Actor {
+    pub(super) async fn features(&mut self) -> Result<ChatFeatures> {
+        let (chat, task) = self.row().await?;
+        self.svc.chat_profile(&task, &chat.record.tool)?;
+        Ok(features_of(&chat.record))
+    }
+
     /// Takes in what has arrived and stores it, at once unless it is added text alone.
     pub(super) async fn records(&mut self, first: Option<Received>) {
         if self.link.is_none() {

@@ -1,74 +1,13 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { RpcProvider } from "../../../rpc/RpcProvider";
-import type { StartSource } from "../../../shell/startSource";
 import type { NoteTaskInfo } from "../../notes/noteTask";
-import { useCurrentProject } from "../../projects/store";
-import { projects } from "../../projects/test-wire";
 import { trustPreview } from "../../projects/trust-fixtures";
-import { AgentDataProvider } from "../AgentData";
-import { NewTaskDialog } from "../NewTaskDialog";
-import { profiles, task } from "../test-fixtures";
-import { type AgentDraft, useAgentsUi } from "../ui";
-import { StartWire } from "./start-wire";
+import { task } from "../test-fixtures";
+import { useAgentsUi } from "../ui";
+import { open, prompt, STORAGE } from "./start-dialog-fixture";
+import type { StartWire } from "./start-wire";
 import { useStartDraft } from "./startDraft";
 
-const antigravity = { ...profiles[0]!, id: "antigravity", label: "Antigravity", hooks: "antigravity" as const };
-const STORAGE = "devbox.startDraft";
-
-beforeEach(() => {
-  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
-  useStartDraft.getState().clear();
-  localStorage.clear();
-  useCurrentProject.getState().set(undefined);
-});
-afterEach(() => useAgentsUi.getState().setCreating(false));
-
-function Host({ created }: { created: (id: string) => void }) {
-  const { creating, setCreating } = useAgentsUi();
-  return <NewTaskDialog open={creating} onOpenChange={setCreating} onCreated={created} />;
-}
-
-interface Options {
-  filled?: AgentDraft;
-  source?: StartSource | null;
-  scope?: string;
-  items?: typeof projects | null | "fail";
-  tasks?: ReturnType<typeof task>[];
-  answers?: StartWire["answers"];
-}
-/** Opens the form the way the app does: the request is in place before the form mounts. */
-async function open({ filled, source = null, scope, items = projects, tasks, answers }: Options = {}) {
-  useCurrentProject.getState().set(scope);
-  useAgentsUi.getState().setCreating(true, filled, source);
-  const wire = new StartWire({});
-  Object.assign(wire.answers, answers);
-  const created = vi.fn();
-  const view = render(
-    <RpcProvider client={wire.client}>
-      {tasks ? (
-        <AgentDataProvider>
-          <Host created={created} />
-        </AgentDataProvider>
-      ) : (
-        <Host created={created} />
-      )}
-    </RpcProvider>,
-  );
-  const lists = async () => {
-    await waitFor(() => expect(wire.requests("agents.profiles").length).toBeGreaterThan(0));
-    await act(async () => {
-      wire.reply("agents.profiles", { items: [...profiles, antigravity] });
-      if (items === "fail") wire.fail("projects.list");
-      else if (items) wire.reply("projects.list", { rev: "1", items });
-      if (tasks) wire.reply("agents.list", { rev: "1", items: tasks, nextCursor: null });
-    });
-  };
-  // While the form asks about a written draft, it reads nothing yet.
-  if (!screen.queryByRole("dialog", { name: "쓰던 초안을 바꿀까요?" })) await lists();
-  return { wire, created, view, lists };
-}
-const prompt = () => screen.getByLabelText("지시문");
 const startButton = () => screen.getByRole("button", { name: "시작" });
 const place = (name: string) => screen.getByRole("radio", { name });
 const stored = () => JSON.parse(localStorage.getItem(STORAGE) ?? "null")?.state?.draft;
@@ -163,6 +102,19 @@ test("an unanswered or failed shell lookup blocks the start until a place is pic
   expect(startButton()).toBeEnabled();
 });
 
+test("a late terminal folder cannot overwrite another window's handover", async () => {
+  const { wire, view } = await open({ source: { kind: "terminal", id: "t1" } });
+  await waitFor(() => expect(wire.requests("terminal.current_directory")).toHaveLength(1));
+  fireEvent.change(prompt(), { target: { value: "내 글" } });
+  const newer = { ...stored(), requestId: "other", profile: "codex", handover: { from: "c" }, prompt: "다른 창" };
+  localStorage.setItem(STORAGE, JSON.stringify({ state: { draft: newer }, version: 0 }));
+  await act(async () => wire.reply("terminal.current_directory", { path: "/late" }));
+  expect(stored()).toEqual(newer);
+  await screen.findByText("쓰던 초안을 바꿀까요?");
+  fireEvent.click(screen.getByText("초안 열기"));
+  expect(prompt()).toHaveValue("다른 창");
+  view.unmount();
+});
 test("a late answer about the shell does not undo a place the user picked", async () => {
   const { wire } = await open({ source: { kind: "terminal", id: "t1" } });
   await waitFor(() => expect(wire.requests("terminal.current_directory")).toHaveLength(1));
@@ -243,6 +195,57 @@ test("after a lost answer, closing and reloading, [시작] sends the same reques
   act(() => useAgentsUi.getState().setCreating(true, undefined, null));
   expect(prompt()).toHaveValue("fix it");
   expect(await start(wire, 3)).toEqual(first);
+});
+
+test.each(["", "첫 글"])("a failed draft write reopens the local text over %j", async (prefix) => {
+  await open();
+  if (prefix) fireEvent.change(prompt(), { target: { value: prefix } });
+  const before = localStorage.getItem(STORAGE);
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("storage full");
+  });
+  try {
+    fireEvent.change(prompt(), { target: { value: "첫 글 뒤" } });
+    fireEvent.change(prompt(), { target: { value: "첫 글 뒤에 쓴 지시" } });
+    expect(localStorage.getItem(STORAGE)).toBe(before);
+    fireEvent.click(screen.getByRole("button", { name: "닫기" }));
+    act(() => useAgentsUi.getState().setCreating(true, undefined, null));
+    expect(prompt()).toHaveValue("첫 글 뒤에 쓴 지시");
+    expect(screen.queryByText("쓰던 초안을 바꿀까요?")).toBeNull();
+  } finally {
+    write.mockRestore();
+  }
+  const local = useStartDraft.getState().draft!;
+  const other = JSON.stringify({ state: { draft: { ...local, prompt: "다른 창에서 쓴 글" } }, version: 0 });
+  localStorage.setItem(STORAGE, other);
+  act(() => window.dispatchEvent(new StorageEvent("storage", { key: STORAGE, newValue: other })));
+  fireEvent.change(prompt(), { target: { value: "여기서 더 쓴 지시" } });
+  expect(await screen.findByText("쓰던 초안을 바꿀까요?")).toBeVisible();
+  expect(localStorage.getItem(STORAGE)).toBe(other);
+  fireEvent.click(screen.getByRole("button", { name: "바꾸기" }));
+  expect(stored().prompt).toBe("여기서 더 쓴 지시");
+});
+
+test("a lost reuse refusal keeps the second draft when the first start is found", async () => {
+  const { wire, created } = await open();
+  fireEvent.change(prompt(), { target: { value: "먼저 보낸 글" } });
+  const first = await start(wire);
+  await reconnect(wire);
+  fireEvent.change(prompt(), { target: { value: "다시 쓴 글" } });
+  expect(await start(wire, 2)).toMatchObject({ requestId: first.requestId, prompt: "다시 쓴 글" });
+  await reconnect(wire);
+  wire.answers["agents.started"] = () => ({ result: { id: "first", same: false } });
+  await userEvent.click(startButton());
+  await waitFor(() => expect(wire.requests("agents.started")).toHaveLength(1));
+  expect(wire.request("agents.started").params).toEqual(wire.starts()[1]);
+  expect(created).not.toHaveBeenCalled();
+  expect(prompt()).toHaveValue("다시 쓴 글");
+  expect(stored().prompt).toBe("다시 쓴 글");
+  expect(screen.getByText(/먼저 보낸 내용으로 시작된 작업이 있습니다/)).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "열기" }));
+  expect(created).toHaveBeenCalledWith("first");
+  expect(stored().prompt).toBe("다시 쓴 글");
+  expect(wire.starts()).toHaveLength(2);
 });
 
 test("the request survives a reload of the window", async () => {

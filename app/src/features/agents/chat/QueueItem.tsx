@@ -5,6 +5,7 @@ import s from "./Chat.module.css";
 import { contentText } from "./content";
 import type { Feed } from "./feed";
 import { Copy } from "./markdown/CodeBlock";
+import { Images } from "./parts/ImageView";
 import q from "./Queue.module.css";
 import { useEditLocked } from "./queueEditing";
 import { QueueButton, QueueRow, QueueText, useQueueWork } from "./queueParts";
@@ -108,6 +109,7 @@ export function QueueItem({ feed, task, item }: { feed: Feed; task: AgentTask; i
       <QueueText instruction={id} content={content} says={says}>
         {buttons}
       </QueueText>
+      {content.type === "text" && <Images task={task.id} images={content.images} />}
       {unknown && <p className={q.unsure}>{unsureText(look)}</p>}
       {refused && <p className={s.note}>{`도구가 거절했습니다${reason ? `: ${reason}` : ""}`}</p>}
       {unknown && !history && <p className={s.note}>{resend ? `${NO_RECORD} ${resend}` : NO_RECORD}</p>}

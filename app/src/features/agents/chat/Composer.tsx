@@ -1,4 +1,4 @@
-import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { type MouseEvent, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { RpcClient } from "../../../rpc/client";
 import { useRpc } from "../../../rpc/RpcProvider";
 import { ConfirmDialog } from "../../../ui";
@@ -8,10 +8,15 @@ import { isModifier, keysText } from "../detail/composeKey";
 import detail from "../detail/Detail.module.css";
 import { useDrafts } from "../detail/drafts";
 import type { AgentTask } from "../model";
+import { ChangedQuotes } from "../quotes/ChangedQuotes";
 import { ChatEditor, type ChatEditorHandle } from "./ChatEditor";
 import { commandSource } from "./commandSource";
 import type { Feed } from "./feed";
 import { searchOf } from "./folderSearch";
+import { FileButton, PartsRow } from "./parts/PartsRow";
+import { partsOf, useParts } from "./parts/parts";
+import { uploadsOf, usePicks } from "./parts/upload";
+import { useTakeFiles } from "./parts/useDropFiles";
 import { pathSource } from "./pathSource";
 import { useRequested } from "./requested";
 import { SendButtons } from "./SendButtons";
@@ -54,8 +59,9 @@ export function Composer({
 }): ReactNode {
   const { id } = task;
   const client = useRpc();
+  const take = useTakeFiles(task, feed);
   const { compose } = useChatStatus(feed, task);
-  const { send, stopFirst, busy, sending, refusal, dialogs } = useSend(feed, task);
+  const { send, stopFirst, busy, sending, uncertain, refusal, dialogs, review } = useSend(feed, task);
   const enterSends = usePreferences((preferences) => preferences.enterSends);
   const { names, suggest } = useCommands(feed, client, id);
   const tool = useConversation(feed, (now) => now.tool) ?? "";
@@ -74,8 +80,29 @@ export function Composer({
 
   /** What the last press of a button or a key does once the editor has every letter: what it said at the press. */
   const pressed = useRef<() => void>(undefined);
+  // A picker or a preview would take the focus away with the syllable still in the input method.
+  const composingComment = useRef<HTMLElement>(null);
+  const holdFiles = (event: MouseEvent) => {
+    if (composingComment.current?.isConnected && event.target !== composingComment.current) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (editor.current?.composing() && event.target instanceof Element && event.target.closest("[data-parts]")) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+  const selectionAtPress = (run: () => void) => {
+    const parts = partsOf(id);
+    const picks = uploadsOf(id);
+    const box = editor.current;
+    return () => {
+      if (box === editor.current && parts === partsOf(id) && picks === uploadsOf(id)) run();
+    };
+  };
   const press = (run: () => void) => {
-    pressed.current = run;
+    pressed.current = selectionAtPress(run);
     editor.current?.submit();
   };
   /** Of a button that sends: it goes grey, and the next thing to do is to write. */
@@ -88,7 +115,33 @@ export function Composer({
   };
   const sendNow = () => sendAs(compose.how);
   /** The turn to stop, of the task it was asked for. */
-  const [asked, setAsked] = useState<{ task: string; turn: string }>();
+  const generation = useConversation(feed, (now) => now.generation);
+  const turnId = useConversation(feed, (now) => now.turn?.id);
+  const revision = useDrafts((state) => state.revisions[id]);
+  const mark = useDrafts((state) => state.marks[id]);
+  const parts = useParts((state) => state.parts[id]);
+  const picks = usePicks(id);
+  const question = (turn: string) => ({
+    task: id,
+    turn,
+    generation: feed.conversation()?.generation,
+    revision: useDrafts.getState().revisions[id],
+    mark: useDrafts.getState().marks[id],
+    parts: useParts.getState().parts[id],
+    picks: uploadsOf(id),
+  });
+  const [asked, setAsked] = useState<ReturnType<typeof question>>();
+  if (
+    asked &&
+    (asked.task !== id ||
+      asked.generation !== generation ||
+      asked.turn !== turnId ||
+      asked.revision !== revision ||
+      asked.mark !== mark ||
+      asked.parts !== parts ||
+      asked.picks !== picks)
+  )
+    setAsked(undefined);
   const agreed = (turn: string) => {
     setAsked(undefined);
     toComposer();
@@ -98,16 +151,27 @@ export function Composer({
     <>
       <form
         className={detail.compose}
+        onCompositionStartCapture={(event) => {
+          if (event.target instanceof HTMLElement && event.target.closest("[data-quote]"))
+            composingComment.current = event.target;
+        }}
+        onCompositionEndCapture={() => {
+          composingComment.current = null;
+        }}
+        onMouseDownCapture={holdFiles}
+        onClickCapture={holdFiles}
         onSubmit={(event) => {
           event.preventDefault();
-          pressSend(sendNow);
+          if (!composingComment.current?.isConnected) pressSend(sendNow);
         }}
         onKeyDownCapture={(event) => {
           // Whether this key sends is for the editor to say. One that is held never does.
-          if (!isModifier(event) && !event.repeat) pressed.current = sendNow;
+          if (!isModifier(event) && !event.repeat) pressed.current = selectionAtPress(sendNow);
         }}
       >
+        <PartsRow key={`parts-${id}`} tool={tool} task={task} disabled={busy} />
         <ChatEditor
+          onFiles={take}
           key={id}
           ref={editor}
           task={id}
@@ -123,14 +187,22 @@ export function Composer({
         >
           {suggesting && <SuggestLine now={suggesting} task={task} tool={tool} popout={popout} />}
         </ChatEditor>
+        <FileButton key={`files-${id}`} take={take} />
         <SendButtons
           task={task}
           feed={feed}
           busy={busy}
           sending={sending}
+          checkingQuotes={review.reading}
           onSteer={(turn) => pressSend(() => sendAs({ steer: turn }))}
-          onInstead={(turn) => press(() => setAsked({ task: id, turn }))}
+          onInstead={(turn) => press(() => setAsked(question(turn)))}
         />
+        {compose.reason && <p>{compose.reason}</p>}
+        {uncertain && (
+          <p role="alert">
+            앞에 보낸 지시가 닿았는지 확인하지 못했습니다. 다시 보내면 그림이나 인용이 두 번 갈 수 있습니다.
+          </p>
+        )}
         {refusal && <p role="alert">{refusal}</p>}
       </form>
       {/* Outside the form: a key pressed in a dialog is not one pressed in the box. */}
@@ -142,6 +214,14 @@ export function Composer({
         onConfirm={() => asked && agreed(asked.turn)}
         onCancel={() => setAsked(undefined)}
       />
+      {review.question && (
+        <ChangedQuotes
+          task={task}
+          quotes={review.question.quotes}
+          onCancel={review.cancel}
+          onSend={review.question.approve}
+        />
+      )}
       {dialogs}
     </>
   );

@@ -8,12 +8,14 @@ import { Button } from "../../../ui";
 import { useKept } from "../../../workbench/kept";
 import { useAgentResult } from "../detail/data";
 import { type AgentTask, ownWorktree } from "../model";
+import { useQueueVisit } from "../past/moveWriting";
 import s from "./Chat.module.css";
 import { holdsBack, reservedOf, resumable } from "./chatStatus";
 import { pausedText } from "./chatText";
 import { contentKey, contentText } from "./content";
 import type { Feed } from "./feed";
 import { OpenedContext, openedOf } from "./opened";
+import { Images } from "./parts/ImageView";
 import q from "./Queue.module.css";
 import { QueueEdit } from "./QueueEdit";
 import { QueueItem } from "./QueueItem";
@@ -115,7 +117,16 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
   const edited = useQueueEdits(({ edits }) => edits[id]?.instruction);
   const { ahead, behind } = useSplit(items, edited);
   const focused = useRef<string>(undefined);
+  const [unfinished, setUnfinished] = useState<string>();
   const { list, passed } = usePassedFocus();
+  const visit = useQueueVisit((state) => (state.request?.task === id ? state.request : undefined));
+  const section = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (!visit) return;
+    useQueueVisit.setState({ request: undefined });
+    setOpened(true);
+    section.current?.focus();
+  }, [visit]);
 
   const off = busy !== undefined || ask.asking || state !== "ready";
   const generation = () => feed.conversation()?.generation ?? 0;
@@ -177,11 +188,17 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
         return true;
       }),
     edit: ({ id: instruction, content }) => {
-      focused.current = instruction;
       const command = content.type === "command" ? content.name : undefined;
-      useQueueEdits
-        .getState()
-        .set(id, { instruction, original: contentKey(content), text: contentText(content), command });
+      useQueueEdits.getState().set(id, {
+        instruction,
+        original: contentKey(content),
+        text: contentText(content),
+        command,
+        images: content.type === "text" ? content.images : undefined,
+      });
+      const current = useQueueEdits.getState().edits[id]?.instruction;
+      focused.current = current === instruction ? instruction : undefined;
+      setUnfinished(current !== instruction ? current : undefined);
     },
     focused,
     passed,
@@ -211,6 +228,8 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
           <OpenedContext.Provider value={openedOf(id)}>
             <section
               className={q.queue}
+              ref={section}
+              tabIndex={-1}
               data-queue
               aria-label="예약 목록"
               data-folded={(folds && !opened) || undefined}
@@ -249,15 +268,30 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
                   )}
                 </div>
               )}
+              {unfinished && unfinished === edited && (
+                <div role="status" className={s.status}>
+                  <span>고치던 지시를 먼저 저장하거나 취소하세요.</span>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      list.current?.querySelector("textarea")?.focus();
+                      setUnfinished(undefined);
+                    }}
+                  >
+                    고치던 지시로 이동
+                  </Button>
+                </div>
+              )}
               {listed && (
                 <ul ref={list} id={listId} aria-label="전송 예약">
                   {/* Three places that stay: rows that come and go never move the box somebody writes in. */}
                   {rows(ahead)}
                   <QueueEdit feed={feed} task={task} />
                   {rows(behind)}
-                  {lost.map(({ instruction, text, fate }) => (
+                  {lost.map(({ instruction, text, fate, images }) => (
                     <QueueRow key={instruction} instruction={instruction}>
                       <div className={s.text}>{text}</div>
+                      <Images task={id} images={images} />
                       {fate === "reading" ? (
                         <p className={s.note}>지시가 어떻게 되었는지 확인하는 중…</p>
                       ) : (

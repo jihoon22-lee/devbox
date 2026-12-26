@@ -9,12 +9,13 @@ mod trust_tests;
 pub use trust::files as trust_files;
 
 use crate::adapter::acp::{
-    self, Asked, Call, ErrorReply, Holds, Initialized, NotTaken, Part, Probing, Remark, Session,
-    SessionReply, listed_model,
+    self, Asked, Call, ErrorReply, Holds, Initialized, Lists, NotTaken, Part, Probing, Reading,
+    Remark, Session, SessionReply, listed_model,
 };
 use crate::adapter::{
-    Adapter, ChatFeatures, FailReason, FolderSettings, IgnoredOption, Open, Place, Probe, Saved,
-    Support, SupportItem, Tool, TrustFiles,
+    Adapter, ChatFeatures, Conversation, FailReason, FolderSettings, IgnoredOption, ImageForm,
+    Importing, Open, PastAsk, PastReader, Place, Probe, Saved, Support, SupportItem, Tool,
+    TrustFiles, same_id, same_talk,
 };
 use crate::model::{Applies, ChatModel, PermissionChoice, ReportedPermission, SettingKey};
 use serde_json::value::RawValue;
@@ -174,7 +175,12 @@ impl Tool for Antigravity {
             // Cancellation ends commands and timers. No background subagents are reported.
             stops_subagents: false,
             work: true,
+            images: true,
         }
+    }
+
+    fn images(&self) -> ImageForm {
+        ImageForm::Bytes
     }
 
     fn recall(&self, open: &mut Open, place: &Place<'_>) -> io::Result<()> {
@@ -189,6 +195,14 @@ impl Tool for Antigravity {
 
     fn arguments(&self, _open: &Open) -> Vec<String> {
         vec!["acp".into(), "--process-per-session".into()]
+    }
+
+    fn cli_id(&self, conversation: &Conversation) -> Option<String> {
+        same_id(conversation)
+    }
+
+    fn from_cli(&self, session: &str, stored: &Conversation) -> Option<Conversation> {
+        same_talk(session, stored)
     }
 
     fn trust_files(&self, place: &Place<'_>) -> io::Result<TrustFiles> {
@@ -227,6 +241,46 @@ impl Tool for Antigravity {
     fn probe(&self, client: &str) -> (Vec<String>, Box<dyn Probe>) {
         let arguments = self.arguments(&Open::default());
         (arguments, Box::new(Probing::new(&Antigravity, client)))
+    }
+
+    /// Loading a conversation marks what another program does in it as stopped.
+    fn importing(&self) -> Importing {
+        Importing::List { alone: true }
+    }
+
+    fn read_past(&self, ask: PastAsk) -> Option<(Vec<String>, Box<dyn PastReader>)> {
+        let arguments = self.arguments(&Open::default());
+        let reading = Reading::new(&Antigravity, ask, Lists::All);
+        Some((arguments, Box::new(reading)))
+    }
+
+    fn action_words(&self) -> &'static [&'static str] {
+        &[
+            "-p",
+            "--print",
+            "--prompt",
+            "-i",
+            "--prompt-interactive",
+            "acp",
+            "agents",
+            "agent",
+            "agentview",
+            "changelog",
+            "conversations",
+            "help",
+            "install",
+            "login",
+            "logout",
+            "mcp",
+            "mic-serve",
+            "models",
+            "plugin",
+            "plugins",
+            "remote-control",
+            "server",
+            "update",
+            "usage",
+        ]
     }
 
     fn ignored(&self, words: &[String]) -> Vec<IgnoredOption> {

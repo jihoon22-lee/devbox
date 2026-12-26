@@ -2,10 +2,11 @@
 //! daemon could not store.
 
 use super::config_folder;
-use crate::adapter::checkout::{is_file, present};
-use crate::adapter::{Open, Place};
+use crate::adapter::checkout::present;
+use crate::adapter::{Conversation, Kept, Open, PastRefusal, Place};
 use serde::Deserialize;
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom};
 use std::path::Path;
@@ -25,7 +26,49 @@ pub fn recall(open: &mut Open, place: &Place<'_>) -> io::Result<()> {
     result
 }
 
-/// Looks in every project folder: the tool finds a conversation by its id from any folder.
+/// What [`crate::adapter::Tool::kept`] means.
+pub fn kept(conversation: &Conversation, place: &Place<'_>) -> Kept {
+    let mut file = None;
+    let looked = histories(&conversation.id, place, |found| {
+        file.get_or_insert_with(|| found.to_owned());
+        Ok(())
+    });
+    match (file, looked) {
+        (Some(file), _) => Kept::Yes(Some(file)),
+        (None, Ok(())) => Kept::Gone,
+        (None, Err(_)) => Kept::Unknown,
+    }
+}
+
+/// The name of the folder in which Claude Code keeps the histories of the work folder `folder`,
+/// a real path. `/a-b` and `/a/b` have the same one.
+pub fn project_name(folder: &str) -> String {
+    folder
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
+}
+
+/// Whether the conversation `id` was held in the folder of `place`: the tool itself would open it
+/// in any other. Only looks where its history is.
+pub fn linked(id: &str, place: &Place<'_>) -> Result<(), PastRefusal> {
+    let name = place.folder.to_str().map(project_name);
+    let name = name.ok_or(PastRefusal::Failed)?;
+    let (mut found, mut here) = (false, false);
+    let looked = histories(id, place, |file| {
+        found = true;
+        let project = file.parent().and_then(Path::file_name);
+        here |= project == Some(OsStr::new(&name));
+        Ok(())
+    });
+    match looked {
+        _ if here => Ok(()),
+        Err(_) => Err(PastRefusal::Failed),
+        Ok(()) if found => Err(PastRefusal::OtherFolder),
+        Ok(()) => Err(PastRefusal::NotFound),
+    }
+}
+
 fn look(
     open: &mut Open,
     place: &Place<'_>,
@@ -35,21 +78,42 @@ fn look(
     let Some(conversation) = &mut open.conversation else {
         return Ok(());
     };
+    let Conversation { id, used } = conversation;
+    histories(id, place, |file| {
+        *used = true;
+        if wanted.is_empty() {
+            return Ok(());
+        }
+        read(file, wanted, MAX_READ, MAX_LINE, found)
+    })
+}
+
+/// Gives every history of the conversation `id` to `each`. Looks in every project folder: the
+/// tool finds a conversation by its id from any folder.
+fn histories(
+    id: &str,
+    place: &Place<'_>,
+    mut each: impl FnMut(&Path) -> io::Result<()>,
+) -> io::Result<()> {
     let invalid = |what| io::Error::new(ErrorKind::InvalidInput, what);
-    if !is_uuid(&conversation.id) {
+    if !is_uuid(id) {
         return Err(invalid("the conversation id is not a UUID"));
     }
     let Some(config) = config_folder(place) else {
         return Err(invalid("the config folder of Claude Code cannot be read"));
     };
-    let Some(projects) = present(fs::read_dir(config.join("projects")))? else {
+    let projects = config.join("projects");
+    if present(fs::symlink_metadata(&projects))?.is_some_and(|m| m.is_symlink()) {
+        return Err(invalid("linked history folder"));
+    }
+    let Some(projects) = present(fs::read_dir(projects))? else {
         return Ok(());
     };
-    let name = format!("{}.jsonl", conversation.id);
+    let name = format!("{id}.jsonl");
     let mut folders = 0;
     for project in projects {
         let project = project?.path();
-        if !present(fs::metadata(&project))?.is_some_and(|meta| meta.is_dir()) {
+        if !present(fs::symlink_metadata(&project))?.is_some_and(|meta| meta.is_dir()) {
             continue;
         }
         folders += 1;
@@ -57,17 +121,15 @@ fn look(
             return Err(io::Error::other("too many history folders"));
         }
         let file = project.join(&name);
-        if is_file(&file)? {
-            conversation.used = true;
-            if !wanted.is_empty() {
-                read(&file, wanted, MAX_READ, MAX_LINE, found)?;
-            }
+        if present(fs::symlink_metadata(&file))?.is_some_and(|meta| meta.is_file()) {
+            each(&file)?;
         }
     }
     Ok(())
 }
 
-fn is_uuid(id: &str) -> bool {
+/// Whether this is a whole ID.
+pub fn is_uuid(id: &str) -> bool {
     id.len() == 36
         && id.bytes().enumerate().all(|(at, byte)| match at {
             8 | 13 | 18 | 23 => byte == b'-',

@@ -17,11 +17,12 @@ import { chatTask, task as cliTask, conversation } from "../test-fixtures";
 import { renderAgents, settle } from "../test-panes";
 import { useAgentsUi } from "../ui";
 import { openedOf } from "./opened";
+import { useParts } from "./parts/parts";
 import { askForRequest } from "./requested";
 import { forgetWindow } from "./submission";
 import { row as instruction } from "./test-composer";
 import { fakeLayout } from "./test-layout";
-import { history, line, mountTab as mount, said, silence } from "./test-tab";
+import { answerChange, history, line, mountTab as mount, said, silence } from "./test-tab";
 import { boxText, requestRow, sizedList, typeText } from "./testing";
 
 // A conversation shows no terminal; xterm would only complain about jsdom.
@@ -33,6 +34,7 @@ beforeEach(() => {
   localStorage.clear();
   useDrafts.setState({ text: {}, marks: {}, revisions: {} });
   useSending.setState({ keys: {} });
+  useParts.setState({ parts: {} });
   forgetWindow();
 });
 afterEach(() => {
@@ -167,27 +169,11 @@ test("a_request_for_the_focus_is_used_once", async () => {
   const box = () => screen.getByLabelText("에이전트에게 보낼 지시");
   expect(box()).not.toHaveFocus();
   fireEvent.click(screen.getByRole("tab", { name: "변경" }));
-  await waitFor(() => expect(wire.requests("agents.changes")).toHaveLength(1));
-  await act(async () =>
-    wire.reply("agents.changes", {
-      base: "main",
-      ahead: 1,
-      behind: 0,
-      headOid: "h",
-      baseOid: "b",
-      prefix: "",
-      files: [{ path: "a.txt", oldPath: null, status: "modified", added: 1, removed: 1 }],
-    }),
-  );
-  await waitFor(() => expect(wire.requests("agents.patch")).toHaveLength(1));
-  await act(async () =>
-    wire.reply("agents.patch", {
-      patch: "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old text\n+new text\n",
-      truncated: false,
-    }),
-  );
+  await answerChange(wire);
   fireEvent.click(await screen.findByRole("button", { name: "변경 전 1줄" }));
   fireEvent.click(await screen.findByRole("button", { name: "지시에 인용" }));
+  await waitFor(() => expect(wire.requests("secrets.mask")).toHaveLength(1));
+  await act(async () => wire.reply("secrets.mask", { ...(wire.request("secrets.mask").params as object), count: 0 }));
   expect(screen.getByRole("tab", { name: "대화" })).toHaveAttribute("aria-selected", "true");
   await waitFor(() => expect(box()).toHaveFocus());
 

@@ -7,12 +7,13 @@ import { TextArea } from "../../../ui";
 import { useKept } from "../../../workbench/kept";
 import { usePreferences } from "../../settings/preferences";
 import { isModifier, keysText } from "../detail/composeKey";
-import { composingDrafts, markSending, useSending } from "../detail/drafts";
+import { composingDrafts, markSending, samePictures, storedEdits, useSending } from "../detail/drafts";
 import { useComposeKeys } from "../detail/useComposeKeys";
 import type { AgentTask } from "../model";
 import s from "./Chat.module.css";
 import { contentKey, contentOf, contentText } from "./content";
 import type { Feed } from "./feed";
+import { Images } from "./parts/ImageView";
 import q from "./Queue.module.css";
 import { type EditPlace, editPlace, type QueueEditing, savingKey, useQueueEdits } from "./queueEditing";
 import { QueueRow, useQueueWork } from "./queueParts";
@@ -100,6 +101,11 @@ function Box({ feed, id, edit }: { feed: Feed; id: string; edit: QueueEditing })
     const generation = feed.conversation()?.generation;
     if (!mine || generation === undefined || state !== "ready" || useSending.getState().keys[key]) return;
     if (!mine.text.trim() || (place.state !== "open" && place.state !== "changed")) return;
+    const shared = storedEdits()[id];
+    if (shared?.instruction === mine.instruction && !samePictures(shared, mine)) {
+      useQueueEdits.setState(({ edits }) => ({ edits: { ...edits, [id]: { ...mine, images: shared.images } } }));
+      return;
+    }
     const { version } = place;
     const content = contentOf(mine);
     markSending(key, true);
@@ -139,7 +145,8 @@ function Box({ feed, id, edit }: { feed: Feed; id: string; edit: QueueEditing })
     const mine = held();
     if (!mine) return;
     const content = contentOf(mine);
-    if (mine.text.trim()) intoDraft(id, mine.text, content.type === "command" ? content.name : undefined);
+    if (mine.text.trim() || mine.images?.length)
+      intoDraft(id, mine.text, content.type === "command" ? content.name : undefined, mine.images);
     close();
     toComposer();
   };
@@ -154,7 +161,20 @@ function Box({ feed, id, edit }: { feed: Feed; id: string; edit: QueueEditing })
     <QueueRow instruction={instruction}>
       <div role="status" className={q.place}>
         {placeText(place)}
+        {place.state === "changed" && place.content.type === "text" && (
+          <Images task={id} images={place.content.images} />
+        )}
       </div>
+      <Images
+        task={id}
+        images={edit.images}
+        off={saving}
+        remove={(at) => {
+          const mine = held();
+          if (mine && !useSending.getState().keys[key])
+            useQueueEdits.getState().set(id, { ...mine, images: mine.images?.filter((_, i) => i !== at) });
+        }}
+      />
       <TextArea
         {...field}
         ref={box}

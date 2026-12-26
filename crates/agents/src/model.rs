@@ -179,6 +179,18 @@ pub struct AgentTask {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub chat: Option<ChatSummary>,
+    /// The task whose conversation this one carries on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub continues: Option<String>,
+    /// The task was a conversation and moved to a terminal. What was said before is still stored.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub was_chat: bool,
+    /// The conversation began outside of Devbox. A task that carries it on has this too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub imported: bool,
     /// Where the task works.
     // No default: a record the upgrade missed is a read error, not a guess. Kept last, so a
     // record written again keeps the key where the upgrade put it.
@@ -249,6 +261,9 @@ pub struct RecoverConversation {
     pub id: String,
     pub updated_ms: i64,
     pub action: ConversationAction,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub plan: Option<String>,
 }
 #[derive(Debug, Serialize, Deserialize, TS)]
 pub struct AgentsList {
@@ -262,9 +277,24 @@ pub struct AgentsList {
     #[ts(optional)]
     pub next_after_id: Option<String>,
 }
-#[derive(Debug, Serialize, Deserialize, TS)]
+#[derive(Default, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct AgentProfiles {
     pub items: Vec<crate::profile::ToolProfile>,
+    /// Profile IDs whose command can change the destination or resume another conversation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub handover_blocked: Vec<String>,
+    /// CLI handover needs separate confirmation of folder settings for these profile IDs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub terminal_folder_warning: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+pub struct HandoverFile {
+    pub path: String,
+    pub status: devbox_git::ChangeStatus,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

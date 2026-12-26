@@ -62,7 +62,10 @@ fn another_conversation_is_left_at_once() {
     let turn = turn.clone();
     moved(&step);
 
-    let content = || ChatContent::Text { text: "x".into() };
+    let content = || ChatContent::Text {
+        text: "x".into(),
+        images: vec![],
+    };
     let id = |id: &str| id.to_owned();
     let cases = [
         (
@@ -70,6 +73,7 @@ fn another_conversation_is_left_at_once() {
                 id: id("i2"),
                 content: content(),
                 settings: ChosenSettings::default(),
+                images: vec![],
             },
             vec![returned("i2")],
         ),
@@ -151,6 +155,7 @@ fn what_is_open_is_closed_when_the_conversation_is_left() {
             turn: String::new(),
             content: ChatContent::Text {
                 text: "also".into(),
+                images: vec![],
             },
         },
     );
@@ -273,6 +278,7 @@ fn look_an_ended_turn_cannot_be_steered_while_checking() {
             turn: "g1-t1".into(),
             content: ChatContent::Text {
                 text: "private".into(),
+                images: vec![],
             },
         },
     );

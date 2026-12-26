@@ -2,8 +2,8 @@
 
 use super::{Claude, Session, State, VERSION, open, past, probe, trust};
 use crate::adapter::{
-    Adapter, ChatFeatures, FolderSettings, IgnoredOption, Open, Place, Probe, Saved, Support,
-    SupportItem, Tool, TrustFiles,
+    Adapter, ChatFeatures, Conversation, FolderSettings, IgnoredOption, ImageForm, Importing, Kept,
+    Open, Place, Probe, Saved, Support, SupportItem, Tool, TrustFiles, same_id, same_talk,
 };
 use crate::model::{Applies, PermissionChoice, SettingKey};
 use std::io;
@@ -39,6 +39,35 @@ impl Tool for Claude {
         Duration::from_secs(20)
     }
 
+    fn action_words(&self) -> &'static [&'static str] {
+        &[
+            "-p",
+            "--print",
+            "accept-program",
+            "agents",
+            "attach",
+            "auth",
+            "auto-mode",
+            "doctor",
+            "gateway",
+            "import",
+            "install",
+            "logs",
+            "mcp",
+            "plugin",
+            "plugins",
+            "purge",
+            "respawn",
+            "rm",
+            "setup-token",
+            "stop",
+            "kill",
+            "ultrareview",
+            "update",
+            "upgrade",
+        ]
+    }
+
     fn ignored(&self, words: &[String]) -> Vec<IgnoredOption> {
         probe::ignored(words)
     }
@@ -54,11 +83,38 @@ impl Tool for Claude {
             compact: true,
             slash_text: true,
             work: true,
+            images: true,
         }
+    }
+
+    fn images(&self) -> ImageForm {
+        ImageForm::Bytes
     }
 
     fn recall(&self, open: &mut Open, place: &Place<'_>) -> io::Result<()> {
         past::recall(open, place)
+    }
+
+    fn kept(&self, conversation: &Conversation, place: &Place<'_>) -> Kept {
+        past::kept(conversation, place)
+    }
+
+    fn cli_id(&self, conversation: &Conversation) -> Option<String> {
+        same_id(conversation)
+    }
+
+    fn cli_permission(&self, permission: &str) -> Option<Vec<String>> {
+        open::rank(permission)?;
+        Some(vec![format!("--permission-mode={permission}")])
+    }
+
+    fn from_cli(&self, session: &str, stored: &Conversation) -> Option<Conversation> {
+        same_talk(session, stored)
+    }
+
+    /// Its histories have no list that a program can ask for.
+    fn importing(&self) -> Importing {
+        Importing::ById
     }
 
     fn arguments(&self, open: &Open) -> Vec<String> {

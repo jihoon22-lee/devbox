@@ -94,7 +94,7 @@ impl AgentsService {
         Ok((project, path, branch.clone()))
     }
 
-    async fn owned_absent_branch(
+    pub(crate) async fn owned_absent_branch(
         &self,
         task: &AgentTask,
     ) -> Result<(devbox_projects::Project, String, Release)> {

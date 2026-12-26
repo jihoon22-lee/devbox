@@ -12,6 +12,7 @@ devbox-core.workspace = true
 devbox-git.workspace = true
 devbox-harness.workspace = true
 devbox-protocol.workspace = true
+devbox-search.workspace = true
 devbox-secrets.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
@@ -22,6 +23,7 @@ thiserror.workspace = true
 tracing.workspace = true
 regex = "1"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+data-encoding.workspace = true
 futures.workspace = true
 sha2.workspace = true
 
@@ -32,7 +34,7 @@ tokio-util.workspace = true
 uuid.workspace = true
 tempfile.workspace = true
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.30", features = ["signal", "process", "fs"] }
+nix = { version = "0.30", features = ["signal", "process", "fs", "dir"] }
 [dev-dependencies]
 devbox-test-support.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

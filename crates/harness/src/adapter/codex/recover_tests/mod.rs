@@ -5,7 +5,7 @@ mod gap;
 mod lost;
 mod reopen;
 
-use super::open_tests::{Drive, open_of};
+use super::open_tests::{Drive, hi, open_of};
 use super::replay::{Play, Replay, replay};
 use crate::adapter::*;
 use crate::model::*;
@@ -23,8 +23,9 @@ pub(super) fn notice(method: &str, mut params: Value) -> Value {
 pub(super) fn instruct(drive: &mut Drive, id: &str) -> Step {
     drive.command(Command::Instruct {
         id: id.into(),
-        content: ChatContent::Text { text: "hi".into() },
+        content: hi(),
         settings: ChosenSettings::default(),
+        images: vec![],
     })
 }
 
@@ -302,8 +303,9 @@ fn an_instruction_or_answer_that_does_not_arrive_comes_back() {
     let mut drive = Drive::opened(open_of("/w"));
     let step = drive.unconfirmed(Input::Do(Command::Instruct {
         id: "i-1".into(),
-        content: ChatContent::Text { text: "hi".into() },
+        content: hi(),
         settings: ChosenSettings::default(),
+        images: vec![],
     }));
     let step = drive.unconfirmed(Input::NotWritten(step.writes[0].id));
     let back = Event::Returned {

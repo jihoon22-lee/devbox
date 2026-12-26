@@ -24,7 +24,10 @@ fn instruction(id: &str, state: InstructionState) -> InstructionRow {
         version: 1,
         hash: "hash".into(),
         stored: Some(StoredInstruction {
-            content: ChatContent::Text { text: "go".into() },
+            content: ChatContent::Text {
+                text: "go".into(),
+                images: vec![],
+            },
             reason: None,
             at_ms: 1,
             in_tool: false,

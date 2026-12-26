@@ -104,6 +104,7 @@ impl Binding {
             return None;
         }
         let mut next = self.clone();
+        next.from_chat = seen.from_chat;
         next.thread_id = seen.thread_id;
         next.rollout = seen.rollout;
         next.rollout_stamp = seen.rollout_stamp;
@@ -170,12 +171,24 @@ impl AgentsService {
         report: Option<(Option<&str>, &crate::hooks::CodexCompletionCandidate)>,
     ) -> Result<Option<Binding>> {
         let id = task.id.clone();
+        // Only a report from this launch can select another thread.
+        let thread =
+            report.and_then(|(launch, candidate)| launch.map(|_| candidate.thread_id.clone()));
+        let moved = task.was_chat;
+        let created = task.created_ms;
         let mut old = self
             .db
-            .read(move |tx| store::binding(tx, &id))
+            .read(move |tx| {
+                let mut binding = store::binding(tx, &id)?.unwrap_or_else(|| Binding::new(created));
+                if let Some(thread) = thread {
+                    binding.from_chat = moved
+                        && crate::chat::to_terminal::original_chat(tx, &id, "codex", &thread)?
+                            .is_some();
+                }
+                Ok(binding)
+            })
             .await
-            .internal("read agent binding")?
-            .unwrap_or_else(|| Binding::new(task.created_ms));
+            .internal("read agent binding")?;
         if let Some((Some(launch), candidate)) = report {
             if launch.is_empty() || old.launch_id.as_deref() != Some(launch) || task.tool_exited {
                 return Ok(None);

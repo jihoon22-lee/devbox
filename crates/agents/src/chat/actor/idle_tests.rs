@@ -45,6 +45,14 @@ pub(super) struct Host {
     says: mpsc::UnboundedSender<(FromHost, Vec<u8>)>,
 }
 
+impl Host {
+    /// Its tool says one event, as record `seq`.
+    pub(super) fn say(&self, seq: u64, kind: &str, value: &str) {
+        let line = (entry(seq, Entry::Out), said(kind, value));
+        assert!(self.says.send(line).is_ok());
+    }
+}
+
 /// Behind anything a test lets the tool say.
 const LAST: u64 = 9;
 
@@ -174,7 +182,10 @@ fn submission(words: &str) -> SubmitInstruction {
         id: "a".into(),
         request_id: words.into(),
         generation: 1,
-        content: ChatContent::Text { text: words.into() },
+        content: ChatContent::Text {
+            text: words.into(),
+            images: vec![],
+        },
         how: SubmitHow::Send,
         trust: None,
         stop_running: false,
@@ -326,7 +337,11 @@ async fn unanswered(f: &Fixture) -> (Actor, tempfile::TempDir) {
     task.location = TaskLocation::Directory;
     let written = f.svc.db.write(move |tx| store::put(tx, &task)).await;
     written.expect("owned write");
-    let mut late = Ask::submit(submission("late"), ChatFeatures::default());
+    let mut late = Ask::submit(
+        submission("late"),
+        ChatFeatures::default(),
+        f.svc.paths.clone(),
+    );
     late.sends = Sends::Nothing;
     actor.asked(late).await.expect("stored");
     assert_eq!(f.row("a").await.record.direct.as_deref(), Some("late"));

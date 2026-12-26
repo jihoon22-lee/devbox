@@ -192,6 +192,16 @@ async fn manual_cleanup_keeps_the_note_until_the_last_resource_is_gone() {
     assert!(!wt.exists());
     assert_eq!(reservation(&fixture, &task).await, Resources::Owned);
     assert_eq!(cleanup_note(&fixture, &task.id).await, Some(note));
+    let past = fixture.svc.get(&task.id).await.expect("closed");
+    assert!(fixture.svc.cleanup_available(&past).await);
+    assert_eq!(
+        fixture
+            .svc
+            .delete_one(&past.id, false)
+            .await
+            .expect("check"),
+        Err(crate::KeptReason::CleanupUnconfirmed)
+    );
     // The branch alone is then offered, and removing it ends the task's leftovers.
     fixture
         .svc

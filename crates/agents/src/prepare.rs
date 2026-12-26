@@ -222,7 +222,11 @@ impl AgentsService {
             tool,
             project,
             once,
-            (&launch_id, binding.generation),
+            (
+                &launch_id,
+                binding.generation,
+                binding.handover_profile.is_some(),
+            ),
         )
         .await
         .map_err(|failure| match failure {
@@ -240,7 +244,7 @@ impl AgentsService {
         tool: Option<&ResolvedCommand>,
         project: Option<(&Project, &SetupSnapshot)>,
         once: Option<crate::chat::wire::TrustAnswer>,
-        (launch_id, scope_generation): (&str, u32),
+        (launch_id, scope_generation, handover): (&str, u32, bool),
     ) -> PreparationResult {
         if let (Some((project, config)), Some(path), Some(branch)) =
             (project, &task.worktree_path, &task.branch)
@@ -302,6 +306,18 @@ impl AgentsService {
         let phase = self.phase_path(task, launch_id);
         private_file(&phase, "starting\n", false).map_err(|e| internal("agent phase", e))?;
         let hook_file = self.connection(task, profile, true).await?;
+        let mut tool_command = profile.command.clone();
+        let variables = if handover {
+            crate::chat::terminal_policy::configure(
+                profile,
+                None,
+                Path::new(&task.workdir),
+                &self.paths.home,
+                &mut tool_command,
+            )?
+        } else {
+            vec![]
+        };
         let plan = crate::start::StartPlan {
             devbox: self.devbox_bin.clone(),
             instance: self.paths.instance.as_str().into(),
@@ -312,9 +328,11 @@ impl AgentsService {
             generation: scope_generation,
             workdir: task.workdir.clone(),
             setup: project.map_or_else(Vec::new, |(_, config)| config.setup().to_vec()),
-            tool_command: profile.command.clone(),
+            variables,
+            tool_command,
             tool_dir: tool.and_then(ResolvedCommand::dir).map(Into::into),
             hooks: profile.hooks,
+            family: crate::profile::chat_family(profile),
             hook_file,
             prompt_file: Some(prompt.to_string_lossy().into_owned()),
             prompt_arg: crate::prompt_arg::for_launch(profile, &task.prompt),

@@ -7,6 +7,7 @@ use crate::{
     },
     command_path::ResolvedCommand,
     model::*,
+    past::Carried,
     profile::ToolProfile,
     service::{AgentsService, Result, changed, now_ms},
     state::AgentState,
@@ -27,6 +28,7 @@ use std::{
 
 /// A task that passed its start's checks.
 pub(crate) struct NewTask {
+    pub handover: bool,
     /// `new_id`, chosen by the caller.
     pub id: String,
     pub location: TaskLocation,
@@ -49,6 +51,8 @@ pub(crate) struct NewTask {
     /// The chosen values of a conversation. `None` for a command-line task.
     pub chat: Option<ChosenSettings>,
     pub once: Option<crate::chat::wire::TrustAnswer>,
+    /// The conversation of an earlier task, to go on with.
+    pub carried: Option<Carried>,
 }
 
 pub(crate) struct NewBranch {
@@ -58,7 +62,7 @@ pub(crate) struct NewBranch {
 
 /// In front of the id of its profile: the name of a tool the user registered. No name of a known
 /// tool starts like this, so a profile called `claude` shares nothing with Claude.
-const REGISTERED: &str = "registered:";
+pub(crate) const REGISTERED: &str = "registered:";
 
 /// How a tool is named in the store. Only one the user registered goes by its profile.
 pub(crate) fn tool_name(family: Family, profile: &str) -> String {
@@ -106,15 +110,50 @@ pub(crate) fn named_tool(name: &str) -> Option<&'static dyn Tool> {
     Some(adapter::tool(family))
 }
 
-fn allocate_port(tasks: &[AgentTask]) -> std::result::Result<u16, AgentsError> {
-    allocate_port_from(tasks, 20000)
+/// Reserve readable names even if an old closed task no longer decodes.
+/// The indexed state owns the port lifetime. Keyed reads and deletion stay strict.
+fn reservations(
+    tx: &rusqlite::Transaction<'_>,
+    project: Option<&Project>,
+) -> rusqlite::Result<(HashSet<u16>, HashSet<String>)> {
+    let mut stmt = tx.prepare_cached(
+        "SELECT state,project_id,
+        CASE WHEN json_valid(body) THEN json_extract(body,'$.port') END,
+        CASE WHEN json_valid(body) THEN json_extract(body,'$.branch') END,
+        CASE WHEN json_valid(body) THEN json_extract(body,'$.projectId') END,
+        CASE WHEN json_valid(body) THEN json_extract(body,'$.worktreePath') END
+        FROM agents_tasks",
+    )?;
+    let mut rows = stmt.query([])?;
+    let mut ports = HashSet::new();
+    let mut names = HashSet::new();
+    while let Some(row) = rows.next()? {
+        if row.get::<_, String>(0)? != "closed" {
+            ports.insert(row.get::<_, u16>(2)?);
+        }
+        let Some(project) = project else { continue };
+        let text = |col: usize| row.get_ref(col).ok().and_then(|value| value.as_str().ok());
+        if [text(1), text(4)].contains(&Some(project.id.as_str()))
+            && let Some(slug) = text(3).and_then(|name| name.strip_prefix("agent/"))
+        {
+            names.insert(slug.to_owned());
+        }
+        if let Some(path) = text(5) {
+            reserve_path(&mut names, Path::new(&project.path), Path::new(path));
+        }
+    }
+    Ok((ports, names))
 }
-fn allocate_port_from(tasks: &[AgentTask], start: u16) -> std::result::Result<u16, AgentsError> {
-    let used: HashSet<_> = tasks
-        .iter()
-        .filter(|t| t.state != AgentState::Closed)
-        .map(|t| t.port)
-        .collect();
+
+fn reserve_path(taken: &mut HashSet<String>, repo: &Path, path: &Path) {
+    if let Some(slug) = path.file_name().and_then(|s| s.to_str())
+        && crate::plan::worktree_dir(repo, slug).is_ok_and(|dir| dir == path)
+    {
+        taken.insert(slug.to_owned());
+    }
+}
+
+fn allocate_port_from(used: &HashSet<u16>, start: u16) -> std::result::Result<u16, AgentsError> {
     for base in (u32::from(start)..=65520).step_by(10) {
         let base = base as u16;
         if used.contains(&base) {
@@ -139,6 +178,7 @@ impl AgentsService {
     /// The caller holds `reservations`.
     pub(crate) async fn reserve(self: &Arc<Self>, new: NewTask) -> Result<AgentTask> {
         let NewTask {
+            handover,
             id,
             location,
             project,
@@ -153,6 +193,7 @@ impl AgentsService {
             request,
             chat,
             once,
+            carried,
         } = new;
         // Where the task works, unless it gets a work folder.
         let directory = match (&folder, &project) {
@@ -166,7 +207,7 @@ impl AgentsService {
         // pi starts the session devbox names, so the task has it before anything is launched.
         let cli = chat.is_none();
         // What a conversation is stored with: its preparation commands are fixed now.
-        let record = chat.map(|chosen| ChatRecord {
+        let mut record = chat.map(|chosen| ChatRecord {
             tool: crate::profile::chat_family(&profile)
                 .map(|family| tool_name(family, &profile.id))
                 .unwrap_or_default(),
@@ -175,6 +216,10 @@ impl AgentsService {
             prepare: project
                 .as_ref()
                 .map_or_else(Vec::new, |(_, config)| config.setup().to_vec()),
+            conversation: carried.as_ref().map(|from| from.conversation.clone()),
+            // Only this task can report settings for its later reconnects. On
+            // first opening the form alone supplies model and effort.
+            reported: Default::default(),
             ..Default::default()
         });
         let session_id = (cli && profile.hooks == crate::profile::Hooks::Pi)
@@ -189,11 +234,19 @@ impl AgentsService {
             .write_checked_with_commit(
                 move |tx| {
                     // Once more, with the write itself: one request, one task.
-                    if let Some((request_id, hash)) = &request
-                        && let Some(found) = store::requested(tx, request_id)?
-                    {
-                        return Ok(crate::start_task::same_request(found, hash)
-                            .map(|task| Reserved::Earlier(Box::new(task))));
+                    if let Some((request_id, hash)) = &request {
+                        let found = store::requested(tx, request_id)?;
+                        match crate::start_task::same_request(found, hash) {
+                            Ok(None) => {}
+                            Ok(Some(task)) => return Ok(Ok(Reserved::Earlier(Box::new(task)))),
+                            Err(e) => return Ok(Err(e)),
+                        }
+                    }
+                    if let (Some(from), Some(record)) = (&carried, &mut record) {
+                        match from.take_over(tx)? {
+                            Ok(from_terminal) => record.from_terminal = from_terminal,
+                            Err(e) => return Ok(Err(e)),
+                        }
                     }
                     if let Some(id) = &link {
                         let project_exists: bool = tx.query_row(
@@ -205,14 +258,21 @@ impl AgentsService {
                             return Ok(Err(AgentsError::ProjectNotFound { id: id.clone() }));
                         }
                     }
-                    let existing = store::list(tx, i64::MIN)?;
+                    let (ports, names) = reservations(tx, branched.as_ref())?;
                     let (branch, worktree) = match branch.as_mut().zip(branched.as_ref()) {
                         Some((NewBranch { given, taken }, project)) => {
-                            for task in &existing {
-                                if task.owner_project().ok() == Some(project.id.as_str())
-                                    && let Some(branch) = &task.branch
-                                    && let Some(slug) = branch.strip_prefix("agent/")
-                                {
+                            // A name of a deleted task stays taken: its work folder had a path
+                            // that a tool may still trust.
+                            let deleted = store::deleted_branches(tx, &project.id)?;
+                            // Registration can change the project ID while keeping the repository path.
+                            let repo = Path::new(&project.path);
+                            let mut paths = tx.prepare_cached("SELECT worktree_path FROM agents_deleted WHERE worktree_path IS NOT NULL")?;
+                            for path in paths.query_map([], |row| row.get::<_,String>(0))? {
+                                reserve_path(taken, repo, Path::new(&path?));
+                            }
+                            taken.extend(names);
+                            for branch in &deleted {
+                                if let Some(slug) = branch.strip_prefix("agent/") {
                                     taken.insert(slug.into());
                                 }
                             }
@@ -242,7 +302,7 @@ impl AgentsService {
                     {
                         return Ok(Err(e));
                     }
-                    let port = match allocate_port(&existing) {
+                    let port = match allocate_port_from(&ports, 20000) {
                         Ok(v) => v,
                         Err(e) => return Ok(Err(e)),
                     };
@@ -298,6 +358,9 @@ impl AgentsService {
                             waiting,
                             unknown: false,
                         }),
+                        continues: carried.as_ref().map(|from| from.task.clone()),
+                        was_chat: false,
+                        imported: carried.as_ref().is_some_and(|from| from.imported),
                         location,
                     };
                     if let Err(error) = crate::limits::serialized(&task, crate::limits::TASK_BYTES)
@@ -314,6 +377,9 @@ impl AgentsService {
                     let mut binding = Binding::new(now);
                     binding.launch_id = Some(uuid::Uuid::new_v4().simple().to_string());
                     binding.generation = 1;
+                    if handover && cli {
+                        binding.handover_profile=Some(crate::chat::terminal_policy::profile_hash(&profile));
+                    }
                     // agy gets no prompt argument: its first launch waits at its prompt for an
                     // instruction, like a resumed session's (`Binding::resumed_session`).
                     binding.resumed_session = cli
@@ -421,7 +487,7 @@ mod tests {
                 Some((base, block.swap_remove(3)))
             })
             .expect("available owned block");
-        assert!(allocate_port_from(&[], base).expect("owned fixture") >= base + 10);
+        assert!(allocate_port_from(&HashSet::new(), base).expect("owned fixture") >= base + 10);
         drop(listener);
     }
 }

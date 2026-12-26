@@ -35,7 +35,10 @@ impl Claude {
         chat.without_installed_tools();
         let folder = ("CLAUDE_CONFIG_DIR".into(), config.display().to_string());
         chat.daemon.extra_env.push(folder);
-        let body = format!("#!/bin/sh\nexec python3 -B {fake} \"$@\"\n");
+        // A terminal does not get the variables of the daemon.
+        let own = devbox_core::sh_quote(config.to_str().expect("UTF-8 path"));
+        let body =
+            format!("#!/bin/sh\nexport CLAUDE_CONFIG_DIR={own}\nexec python3 -B {fake} \"$@\"\n");
         chat.fake("claude", &body);
         let claude = Self { chat, config };
         claude.set_up(json!({}));

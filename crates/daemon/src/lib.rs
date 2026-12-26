@@ -302,6 +302,12 @@ pub async fn run(paths: Paths, foreground: bool) -> anyhow::Result<()> {
     let runtime = system::Runtime::new(!foreground);
     let shutdown = runtime.shutdown.clone();
     let services = build_services_with_runtime(paths.clone(), runtime.clone())?;
+    // Before the notes write their own index: this waits its turn behind them. It is filled in the
+    // background, and without it only the search for past tasks fails.
+    if let Err(error) = services.agents.start_history(services.index.clone()) {
+        tracing::warn!(?error, "past tasks cannot be searched");
+    }
+    services.agents.start_upkeep();
     // A tmux server that outlived an update never re-reads tmux.conf, so Shift+Enter would stay
     // Enter in its sessions. Give it the key options once, off the startup path: no server is
     // fine, and nothing here may delay or fail the start.

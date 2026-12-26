@@ -22,7 +22,8 @@ pub(in crate::adapter) mod replay;
 #[cfg(test)]
 mod tests;
 
-use crate::adapter::{ChatContent, Event, Open, OpenFailure, Step};
+use crate::adapter::checkout::{Seen, seen};
+use crate::adapter::{ChatContent, Conversation, Event, Kept, Open, OpenFailure, Step};
 use crate::model::text::{clean, cut_end, visible};
 use pipe::{Pipe, Why};
 use serde::{Deserialize, Serialize};
@@ -88,7 +89,7 @@ pub fn compact(step: &mut Step, pipe: &mut Pipe, talk: &Talk) {
 /// What is sent for an instruction: the text as it is, or "/name args" without a trailing blank.
 pub fn text(content: &ChatContent) -> String {
     match content {
-        ChatContent::Text { text } => text.clone(),
+        ChatContent::Text { text, .. } => text.clone(),
         ChatContent::Command { name, args } => format!("/{name} {args}").trim_end().to_owned(),
     }
 }
@@ -139,5 +140,28 @@ impl Record {
             });
         }
         Ok(Some(record))
+    }
+
+    /// What [`crate::adapter::Tool::kept`] means.
+    pub fn kept(conversation: &Conversation) -> Kept {
+        let Ok(record) = serde_json::from_str::<Record>(&conversation.id) else {
+            return Kept::Unknown;
+        };
+        match seen(&record.file) {
+            Ok(Seen::There) => Kept::Yes(Some(record.file)),
+            Ok(Seen::Absent) => Kept::Gone,
+            Ok(Seen::Unsure) | Err(_) => Kept::Unknown,
+        }
+    }
+
+    /// The terminal program takes the ID in the record.
+    pub fn cli_id(conversation: &Conversation) -> Option<String> {
+        let record: Record = serde_json::from_str(&conversation.id).ok()?;
+        Some(record.id)
+    }
+
+    /// Nobody knows the file of another conversation that the terminal went on to.
+    pub fn from_cli(session: &str, stored: &Conversation) -> Option<Conversation> {
+        (Self::cli_id(stored)? == session).then(|| stored.clone())
     }
 }

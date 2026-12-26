@@ -1,19 +1,24 @@
 //! Reopening a conversation, and reading back what lines that are missing said.
 
 use super::wire::{self, History, LastTurn, ThreadStatus};
-use super::{Pending, Phase, Session, message};
+use super::{Pending, Phase, Session, State, message};
 use crate::adapter::{Event, ItemUpdate, OpenFailure, Step, TurnEnd};
 use crate::model::text::short_id;
 use crate::model::{ChatItemBody, NoticeCode, NoticeLevel};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use serde_json::value::RawValue;
+use std::time::Duration;
 
 const PAGE: u32 = 100;
 /// For the second try of a page that did not fit in a line.
 const SMALL_PAGE: u32 = 10;
 /// Of one history.
 const MAX_PAGES: u8 = 10;
+/// A daemon that the terminal's Codex leaves behind keeps the thread for about a minute. It is
+/// asked for this often, and this many times more.
+pub(super) const ASK_AGAIN: Duration = Duration::from_secs(5);
+const ASKED_AGAIN: u8 = 18;
 
 /// A turn whose items are read back.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -67,9 +72,17 @@ impl Session {
             self.start_thread(step);
             return;
         }
+        let held = error.contains("already has an active writer");
+        if held && self.may_wait() {
+            if self.0.asked_again == 0 {
+                step.events.push(Event::OpenWaits);
+            }
+            self.0.held = true;
+            return;
+        }
         let failure = if missing {
             OpenFailure::Gone
-        } else if error.contains("already has an active writer") {
+        } else if held {
             OpenFailure::InUse
         } else {
             OpenFailure::Tool {
@@ -77,6 +90,31 @@ impl Session {
             }
         };
         self.fail(step, failure);
+    }
+
+    /// Only a thread the terminal had last is worth waiting for: another holder keeps it.
+    fn may_wait(&self) -> bool {
+        let State {
+            open,
+            phase,
+            closing,
+            asked_again,
+            ..
+        } = &self.0;
+        open.from_terminal && *phase == Phase::Opening && !closing && *asked_again < ASKED_AGAIN
+    }
+
+    /// The thread was refused and is asked for again after [`ASK_AGAIN`].
+    pub(super) fn waits_for_thread(&self) -> bool {
+        self.0.held && self.may_wait()
+    }
+
+    pub(super) fn resume_again(&mut self, step: &mut Step) {
+        if self.waits_for_thread() {
+            self.0.held = false;
+            self.0.asked_again += 1;
+            self.start_thread(step);
+        }
     }
 
     /// One page of the history, newest first, for the instructions that were not confirmed.

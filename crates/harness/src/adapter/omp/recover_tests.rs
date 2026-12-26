@@ -86,7 +86,10 @@ impl Recorded {
     /// The user's action behind a recorded command.
     fn ask(&mut self, at: usize, msg: &Value) -> Step {
         let text = msg["message"].as_str().unwrap_or_default();
-        let content = ChatContent::Text { text: text.into() };
+        let content = ChatContent::Text {
+            text: text.into(),
+            images: vec![],
+        };
         let turn = self.turn.clone();
         let step = match (msg["type"].as_str(), msg["streamingBehavior"].as_str()) {
             (Some("prompt"), None) => instruct(&mut self.drive, &format!("i{at}"), text),

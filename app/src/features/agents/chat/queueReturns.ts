@@ -12,7 +12,7 @@ const waiting = new Set<string>();
 /** Puts a text that was taken back into the draft, once. */
 export function restore(task: string, instruction: string): void {
   const back = returned(task, instruction);
-  if (back) intoDraft(task, back.text, back.command);
+  if (back) intoDraft(task, back.text, back.command, back.images);
 }
 
 /** Takes an instruction out of the queue and puts its text into the draft. Errors are thrown on. */
@@ -24,7 +24,13 @@ export async function takeBack(
   // An earlier try whose answer was lost may be what took the row away.
   const triedBefore = returns(task).some(({ instruction }) => instruction === id);
   // Kept first: once the daemon withdraws it, the text is nowhere else.
-  returning(task, id, contentText(content), content.type === "command" ? content.name : undefined);
+  returning(
+    task,
+    id,
+    contentText(content),
+    content.type === "command" ? content.name : undefined,
+    content.type === "text" ? content.images : undefined,
+  );
   waiting.add(id);
   try {
     await change(

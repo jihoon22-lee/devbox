@@ -8,6 +8,7 @@ import { isPaneVisible } from "../../workbench/open";
 import { targetKey } from "../../workbench/target";
 import { useActivityHealth } from "../activity/useActivityStatus";
 import { useAgentData } from "../agents/AgentData";
+import { wasDeleted } from "../agents/history/deleted";
 import { STATE_LABEL, taskFolder, toolLabel } from "../agents/model";
 import { ownerOf } from "../runs/owner";
 import { missedChats } from "./missedChats";
@@ -132,6 +133,7 @@ function recordAttention(
   title: string,
   body: string,
 ) {
+  if (wasDeleted(id)) return false;
   const key = `agent:${id}`;
   const seen = attentionMap(client);
   const store = useNotifications.getState();

@@ -1,5 +1,5 @@
 import { RpcError } from "../../../rpc/client";
-import type { AgentMode, Methods } from "../../../rpc/gen/rpc";
+import type { AgentMode, ChosenSettings, Methods } from "../../../rpc/gen/rpc";
 import { rememberedProfile } from "../lastProfile";
 import type { StartDraft } from "./startDraft";
 import { inProject } from "./startPlace";
@@ -10,6 +10,7 @@ export function toolOf(
   draft: StartDraft,
   projects: { id: string }[],
 ) {
+  if (draft.past || draft.handover) return options.find((option) => option.id === draft.profile);
   const project = inProject(draft.kind) ? projects.find((p) => p.id === draft.projectId)?.id : undefined;
   // A remembered tool that was removed since is ignored.
   return (
@@ -20,19 +21,21 @@ export function toolOf(
 }
 
 /**
- * Keeps the way in the draft while the daemon may have it: after a lost answer the retry is then the
- * same request. An answered refusal made no task, so the way is free again.
+ * Keeps the way and its values in the draft while the daemon may have them: after a lost answer the retry is
+ * then the same request. An answered refusal made no task, so they are free again.
  */
 export async function sendAs<T>(
   record: (patch: Partial<StartDraft>) => void,
   mode: AgentMode,
+  settings: ChosenSettings | undefined,
   send: () => Promise<T>,
 ): Promise<T> {
-  record({ sent: mode });
+  record({ sent: mode, sentSettings: settings });
   try {
     return await send();
   } catch (error) {
-    if (error instanceof RpcError && error.code !== "connection_lost") record({ sent: undefined });
+    if (error instanceof RpcError && error.code !== "connection_lost")
+      record({ sent: undefined, sentSettings: undefined });
     throw error;
   }
 }

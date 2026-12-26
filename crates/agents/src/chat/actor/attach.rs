@@ -2,7 +2,7 @@
 //! again after it lost the connection. The rows of the table are decided in `restore.rs`.
 
 use super::{
-    Actor, After, OPEN, Watch,
+    Actor, After, OPEN, OPEN_WAITING, Watch,
     end_host::{Connection, Ended},
     link::{Link, Replay, process_of},
 };
@@ -312,7 +312,12 @@ impl Actor {
         // A failure is stored and the process was not ended: that is still to do.
         link.open_failed = chat.record.failure.is_some();
         if process == ChatProcess::Starting && link.adapter.is_some() {
-            link.open_until = Some(Instant::now() + OPEN);
+            let limit = if chat.record.waits_tool {
+                OPEN_WAITING
+            } else {
+                OPEN
+            };
+            link.open_until = Some(Instant::now() + limit);
         }
         link.replay = Some(Replay {
             next_seq: hello.next_seq,

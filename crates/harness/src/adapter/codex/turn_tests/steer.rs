@@ -11,8 +11,12 @@ fn a_long_turn_id_goes_back_as_codex_wrote_it() {
     let long = "t".repeat(300);
     drive.command(Command::Instruct {
         id: "i-1".into(),
-        content: ChatContent::Text { text: "go".into() },
+        content: ChatContent::Text {
+            text: "go".into(),
+            images: vec![],
+        },
         settings: Default::default(),
+        images: vec![],
     });
     let started = json!({"method": "turn/started",
         "params": {"threadId": "t-1", "turn": {"id": long}}});
@@ -22,6 +26,7 @@ fn a_long_turn_id_goes_back_as_codex_wrote_it() {
         turn: short_id(&long),
         content: ChatContent::Text {
             text: "more".into(),
+            images: vec![],
         },
     });
     assert_eq!(drive.asked("turn/steer")["params"]["expectedTurnId"], long);

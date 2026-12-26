@@ -1,26 +1,59 @@
 use crate::{
+    chat::terminal_policy,
     model::*,
+    past::free,
+    profile::chat_family,
+    reserve::tool_name,
     service::{AgentsService, Result, changed, now_ms},
     state::{AgentEvent, AgentState},
     tool_lifecycle::Phase,
 };
 use devbox_protocol::Internal;
+use serde::{Deserialize, Serialize};
 use std::{path::Path, sync::Arc};
+use ts_rs::TS;
+
+/// The approved terminal plan when resuming a moved task.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct ResumeAgent {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub plan: Option<String>,
+}
+
 impl AgentsService {
     /// Track the launch independently of the RPC waiter so cancellation cannot orphan tmux.
     pub async fn resume(self: &Arc<Self>, id: &str) -> Result<AgentTask> {
-        self.launch_after_exit(id, None).await
+        self.resume_confirmed(id, None).await
+    }
+    pub async fn resume_confirmed(
+        self: &Arc<Self>,
+        id: &str,
+        plan: Option<String>,
+    ) -> Result<AgentTask> {
+        self.launch_checked(id, None, plan).await
     }
     pub(crate) async fn launch_after_exit(
         self: &Arc<Self>,
         id: &str,
         recovery: Option<RecoverConversation>,
     ) -> Result<AgentTask> {
+        let confirmed = recovery.as_ref().and_then(|request| request.plan.clone());
+        self.launch_checked(id, recovery, confirmed).await
+    }
+    async fn launch_checked(
+        self: &Arc<Self>,
+        id: &str,
+        recovery: Option<RecoverConversation>,
+        confirmed: Option<String>,
+    ) -> Result<AgentTask> {
         let service = self.clone();
         let id = id.to_owned();
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.background.spawn(async move {
-            let result = service.resume_owned(&id, recovery).await;
+            let result = service.resume_owned(&id, recovery, confirmed).await;
             let _ = tx.send(result);
         });
         rx.await.internal("resume task completion")?
@@ -29,6 +62,7 @@ impl AgentsService {
         &self,
         id: &str,
         recovery: Option<RecoverConversation>,
+        confirmed: Option<String>,
     ) -> Result<AgentTask> {
         // A task's profile is fixed when it is created, so its CLI is looked up before the shared
         // action lock: a slow shell must not hold up other tasks. The result is checked below,
@@ -64,6 +98,10 @@ impl AgentsService {
             Some(Phase::Tool | Phase::Ended(AgentEvent::Exited { .. }))
         ) {
             return Err(AgentsError::ResumeUnavailable.into());
+        }
+        // tmux may have disappeared, or the daemon died before it stored the terminal ID.
+        if task.was_chat && phase == Some(Phase::Tool) && self.terminal_runs(&task).await {
+            return Err(AgentsError::ToolRunning.into());
         }
         if task.terminal_id.as_ref().is_some_and(|id| !id.is_empty())
             && self
@@ -129,13 +167,67 @@ impl AgentsService {
         } else {
             task.session_id.clone()
         };
-        // Stored with the launch below. A number is never used twice: what is left of an earlier
-        // launch may still hold its name.
-        let scope_generation = self
-            .launch_binding(&task.id)
-            .await?
-            .generation
-            .saturating_add(1);
+        let family = chat_family(&profile);
+        // What the tool will write to.
+        let talk = family
+            .zip(session_id.clone())
+            .map(|(family, session)| (tool_name(family, &profile.id), session));
+        let binding = self.launch_binding(&task.id).await?;
+        if binding
+            .handover_profile
+            .as_ref()
+            .is_some_and(|hash| *hash != terminal_policy::profile_hash(&profile))
+        {
+            return Err(terminal_policy::changed().into());
+        }
+        if task.was_chat && talk.is_none() && recovery.is_none() {
+            return Err(terminal_policy::changed().into());
+        }
+        let mut tool_command = profile.command.clone();
+        if let Some((tool, session)) = talk.clone() {
+            let own = task.id.clone();
+            self.db
+                .read(move |tx| free(tx, &tool, &session, Some(&own)))
+                .await
+                .internal("read who has the conversation")??;
+        }
+        let mut approved = None;
+        let variables = if task.was_chat {
+            let plan = self.terminal_plan(GetAgent { id: id.to_owned() }).await?;
+            let expected = confirmed.as_ref().or(binding.terminal_plan.as_ref());
+            if (plan.needs_confirmation && confirmed.is_none())
+                || expected != Some(&plan.plan)
+                || plan.session != session_id
+            {
+                return Err(terminal_policy::changed().into());
+            }
+            tool_command.push_str(&plan.permission_flags);
+            approved = Some(plan.plan);
+            terminal_policy::apply(
+                &profile,
+                plan.folder_settings.ok_or_else(terminal_policy::changed)?,
+                plan.carried_permission.as_deref() == Some(devbox_harness::adapter::opencode::ASK),
+                Path::new(&task.workdir),
+                &self.paths.home,
+                &mut tool_command,
+            )?
+        } else {
+            if confirmed.is_some() {
+                return Err(terminal_policy::changed().into());
+            }
+            if binding.handover_profile.is_some() {
+                terminal_policy::configure(
+                    &profile,
+                    None,
+                    Path::new(&task.workdir),
+                    &self.paths.home,
+                    &mut tool_command,
+                )?
+            } else {
+                vec![]
+            }
+        };
+        let scope_generation = binding.generation.saturating_add(1);
         let data = self.paths.data_dir.join("agents").join(&task.id);
         crate::prepare::private_dir(&data).internal("resume data directory")?;
         let generation = uuid::Uuid::new_v4().simple().to_string();
@@ -176,12 +268,14 @@ impl AgentsService {
             phase_file: phase.to_string_lossy().into_owned(),
             workdir: task.workdir.clone(),
             setup: vec![],
-            tool_command: profile.command.clone(),
+            variables,
+            tool_command,
             tool_dir: tool
                 .as_ref()
                 .and_then(crate::command_path::ResolvedCommand::dir)
                 .map(Into::into),
             hooks: profile.hooks,
+            family,
             hook_file: settings,
             prompt_file,
             // A `promptArg` profile gets the prompt only on its first launch: the tool may have run
@@ -219,25 +313,63 @@ impl AgentsService {
             _ => false,
         };
         // agy opens a new conversation without a word when it does not know the id it is given,
-        // so the launch's first hook must name this one (`antigravity_service`).
+        // so the launch's first hook must name this one (`antigravity_service`). Without a work
+        // folder, where only a conversation of Devbox can have left an id, there is no hook.
         let unconfirmed_session = session_id.is_some()
-            && matches!(
-                profile.hooks,
-                crate::profile::Hooks::Antigravity | crate::profile::Hooks::Claude
-            );
+            && match profile.hooks {
+                crate::profile::Hooks::Claude => true,
+                crate::profile::Hooks::Antigravity => task.worktree_path.is_some(),
+                _ => false,
+            };
+        let previous_session = task.session_id.clone();
         let initial_session = session_id.clone();
         let hub = self.hub.clone();
         let approvals = self.approvals.clone();
+        let home = self.paths.home.clone();
         let previous_binding = self
             .db
             .write_checked_with_commit(
                 move |tx| {
+                    // Another task may have taken it since then.
+                    if let Some((tool, session)) = &talk
+                        && let Err(held) = free(tx, tool, session, Some(&key))?
+                    {
+                        return Ok(Err(held));
+                    }
                     let mut binding = crate::store::binding(tx, &key)?
                         .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
                     let mut current =
                         crate::store::get(tx, &key)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
                     let previous = current.state;
                     let previous_binding = binding.clone();
+                    if let Some(approved) = approved {
+                        use crate::chat::store::{self as chats, ReadChat};
+                        let (Some(family), ReadChat::Found(chat)) =
+                            (family, chats::read(tx, &key)?)
+                        else {
+                            return Ok(Err(terminal_policy::changed()));
+                        };
+                        let current_plan = terminal_policy::checked_plan(
+                            &chat,
+                            &profile,
+                            family,
+                            &current,
+                            &home,
+                            Some(&binding),
+                        );
+                        if current.session_id != previous_session
+                            || recovery
+                                .as_ref()
+                                .is_some_and(|request| request.updated_ms != current.updated_ms)
+                            || current.profile != profile.id
+                            || !current_plan.is_ok_and(|plan| {
+                                plan.plan == approved && plan.session == initial_session
+                            })
+                        {
+                            return Ok(Err(terminal_policy::changed()));
+                        }
+                        binding.terminal_plan = Some(approved);
+                    }
                     binding.launch_ms = launch;
                     binding.launch_id = Some(generation);
                     binding.generation = scope_generation;
@@ -267,12 +399,7 @@ impl AgentsService {
                     approvals.forget(&key);
                     crate::store::put_binding(tx, &key, &binding)?;
                     crate::store::put(tx, &current)?;
-                    Ok(Ok::<_, std::convert::Infallible>((
-                        current,
-                        previous,
-                        previous_binding,
-                        queued,
-                    )))
+                    Ok(Ok((current, previous, previous_binding, queued)))
                 },
                 move |(current, previous, _, queued), rev| {
                     let why = "the task was resumed";
@@ -282,7 +409,7 @@ impl AgentsService {
             )
             .await
             .internal("resume launch state")?
-            .unwrap_or_else(|never| match never {})
+            .map_err(devbox_protocol::Fail::Domain)?
             .0
             .2;
         let launched = self

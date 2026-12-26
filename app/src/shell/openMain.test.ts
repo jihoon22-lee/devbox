@@ -241,6 +241,28 @@ test("while a secret is being typed nothing is made before the confirmation, and
     secret.remove();
   }
 });
+test("the past conversations a popout asks for hide no secret that is being typed before the user agrees", () => {
+  const run = vi.fn();
+  const remove = useCommands.getState().register({ id: "agents.history", label: "지난 대화", run });
+  const prompt = vi.fn();
+  const stop = receiveMainNavigation(vi.fn(), prompt);
+  const secret = unkept();
+  try {
+    openMainEvent("agents.history");
+    expect(prompt).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ label: "지난 대화" }));
+    expect(run).not.toHaveBeenCalled();
+    prompt.mock.calls[0]![0].answer(true);
+    expect(run).toHaveBeenCalledOnce();
+    secret.value = "";
+    openMainEvent("agents.history");
+    expect(run).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+    remove();
+    secret.remove();
+  }
+});
+
 test("typing that stays with its pane is not unsaved input", () => {
   const open = vi.fn(async () => true);
   const stopHandler = handleNewTerminals({ open, choose: vi.fn() });

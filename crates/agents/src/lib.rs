@@ -2,10 +2,14 @@ pub mod chat;
 mod close;
 pub mod command_path;
 mod error;
+mod history;
 pub mod hooks;
+mod import;
 pub mod model;
+mod past;
 pub mod plan;
 pub mod plugin_event;
+mod presets;
 pub mod profile;
 pub mod service;
 pub mod shell_lookup;
@@ -17,17 +21,33 @@ mod title;
 pub mod tracker;
 pub use actions::AgentTestSpec;
 pub use chat::idle::ConversationSettings;
+pub use chat::images::{
+    AttachPiece, AttachState, AttachmentData, GetAttachment, ImageRefusal, WaitingImages,
+};
 pub use chat::model::*;
+pub use chat::to_terminal::{MovedToTerminal, TerminalPlan, ToTerminal};
+pub use chat::turn_changes::{GetTurnChanges, TurnChanges, TurnFile, TurnStep};
 pub use chat::wire::*;
 pub use close::CloseAgent;
 use devbox_core::Migration;
 use devbox_protocol::{Exporter, method, topic};
+pub use history::{
+    DeleteHistory, DeletedHistory, DeletedIds, GetDeleted, GetHistory, GetKeep, HistoryEntry,
+    HistoryFound, HistoryKeep, HistoryPage, HistoryPart, HistoryPlace, KeptHistory, KeptReason,
+    SetKeep,
+};
+pub use import::{
+    GetImportCandidates, ImportCandidate, ImportCandidates, ImportRefusal, ImportSession,
+    ImportedSession,
+};
 pub use in_use::{FolderUser, FolderUserKind, UsedFolder};
 pub use lifecycle::KnownTasks;
 pub use limits::{contains_command_line, input as validate_input};
 pub use model::*;
+pub use past::{CarryOn, PastLeaves, PastReason, PastTask, TaskRef};
+pub use presets::{AgentPreset, AgentPresets, DeletePreset, NoParams, SavePreset};
 pub use service::{AgentRuntime, AgentsService};
-pub use start_task::{StartAgentTask, StartTarget};
+pub use start_task::{StartAgentTask, StartTarget, StartedTask};
 pub use title::{SetAgentTitle, TitleExpect};
 pub const MIGRATIONS: &[Migration] = &[
     Migration {
@@ -55,15 +75,33 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 5,
         sql: store::MIGRATION_5,
     },
+    Migration {
+        domain: "agents",
+        version: 6,
+        sql: store::MIGRATION_6,
+    },
 ];
+method!(pub AgentsPresets = "agents.presets", query, NoParams => AgentPresets, AgentsError);
+method!(pub AgentsPresetSave = "agents.preset_save", mutation, SavePreset => AgentPreset, AgentsError);
+method!(pub AgentsPresetDelete = "agents.preset_delete", mutation(reversible), DeletePreset => devbox_protocol::Done, AgentsError);
+method!(pub AgentsHistory = "agents.history", query, GetHistory => HistoryPage, AgentsError);
+method!(pub AgentsHistoryDelete = "agents.history_delete", mutation(always), DeleteHistory => DeletedHistory, AgentsError);
+method!(pub AgentsDeleted = "agents.deleted", query, GetDeleted => DeletedIds, AgentsError);
+method!(pub AgentsHistoryKeep = "agents.history_keep", query, GetKeep => HistoryKeep, AgentsError);
+method!(pub AgentsHistoryKeepSet = "agents.history_keep_set", mutation(always), SetKeep => HistoryKeep, AgentsError);
 method!(pub AgentsCreate = "agents.create", mutation, CreateAgentTask => AgentTask, AgentsError);
+method!(pub AgentsStarted = "agents.started", query, StartAgentTask => Option<StartedTask>, AgentsError);
+method!(pub AgentsHandoverChanges = "agents.handover_changes", query, GetAgent => Option<Vec<HandoverFile>>, AgentsError);
 method!(pub AgentsStart = "agents.start", mutation, StartAgentTask => AgentTask, AgentsError);
+method!(pub AgentsPast = "agents.past", query, GetAgent => PastTask, AgentsError);
+method!(pub AgentsImportCandidates = "agents.import_candidates", query, GetImportCandidates => ImportCandidates, AgentsError);
+method!(pub AgentsImportSession = "agents.import_session", mutation, ImportSession => ImportedSession, AgentsError);
 method!(pub AgentsListMethod = "agents.list", query, ListAgents => AgentsList, AgentsError);
 method!(pub AgentsGet = "agents.get", query, GetAgent => AgentTask, AgentsError);
 method!(pub AgentsProfiles = "agents.profiles", query, devbox_protocol::system::PingParams => AgentProfiles, AgentsError);
 method!(pub AgentsEvent = "agents.event", mutation, AgentEventParams => devbox_protocol::Done, AgentsError);
 method!(pub AgentsSend = "agents.send", mutation, SendToAgent => AgentTask, AgentsError);
-method!(pub AgentsResume = "agents.resume", mutation, GetAgent => AgentTask, AgentsError);
+method!(pub AgentsResume = "agents.resume", mutation, ResumeAgent => AgentTask, AgentsError);
 method!(pub AgentsRecoverConversation = "agents.recover_conversation", mutation, RecoverConversation => AgentTask, AgentsError);
 method!(pub AgentsReview = "agents.review", mutation, GetAgent => AgentTask, AgentsError);
 method!(pub AgentsRebase = "agents.rebase", mutation, RebaseAgent => AgentRebase, AgentsError);
@@ -84,6 +122,7 @@ method!(pub AgentsGitStats = "agents.git_stats", query, devbox_protocol::system:
 method!(pub AgentsResources = "agents.resources", query, devbox_protocol::system::PingParams => AgentResources, AgentsError);
 method!(pub AgentsSetTitle = "agents.set_title", mutation, SetAgentTitle => AgentTask, AgentsError);
 method!(pub AgentsClose = "agents.close", mutation(always), CloseAgent => AgentTask, AgentsError);
+method!(pub AgentsTurnChanges = "agents.turn_changes", query, GetTurnChanges => TurnChanges, AgentsError);
 method!(pub AgentsTimeline = "agents.timeline", query, GetTimeline => ChatTimeline, AgentsError);
 method!(pub AgentsSubmit = "agents.submit", mutation, SubmitInstruction => QueuedInstruction, AgentsError);
 method!(pub AgentsQueue = "agents.queue", mutation, ChangeQueue => ChatQueue, AgentsError);
@@ -94,12 +133,32 @@ method!(pub AgentsConversation = "agents.conversation", query, GetAgent => ChatC
 method!(pub AgentsConfigure = "agents.configure", mutation, ConfigureChat => ChatConversation, AgentsError);
 method!(pub AgentsCompact = "agents.compact", mutation, CompactChat => devbox_protocol::Done, AgentsError);
 method!(pub AgentsCapabilities = "agents.capabilities", query, GetCapabilities => ChatSupport, AgentsError);
+method!(pub AgentsTerminalPlan = "agents.terminal_plan", query, GetAgent => TerminalPlan, AgentsError);
+method!(pub AgentsToTerminal = "agents.to_terminal", mutation, ToTerminal => MovedToTerminal, AgentsError);
+method!(pub AgentsAttach = "agents.attach", mutation, AttachPiece => AttachState, AgentsError);
+method!(pub AgentsAttachment = "agents.attachment", query, GetAttachment => AttachmentData, AgentsError);
+method!(pub AgentsAttachments = "agents.attachments", query, GetAgent => WaitingImages, AgentsError);
+method!(pub AgentsAttachmentRemove = "agents.attachment_remove", mutation, GetAttachment => devbox_protocol::Done, AgentsError);
 topic!(pub AgentsTimelineChangedTopic = "agents.timeline_changed", TimelineChanged);
+topic!(pub AgentsHistoryDeletedTopic = "agents.history_deleted", DeletedIds);
 topic!(pub AgentsChangedTopic = "agents.changed", AgentsChanged);
 topic!(pub AgentsAttentionTopic = "agents.attention", AgentsAttention);
 pub fn export<X: Exporter>(e: &mut X) {
+    e.method::<AgentsPresets>();
+    e.method::<AgentsPresetSave>();
+    e.method::<AgentsPresetDelete>();
+    e.method::<AgentsHistory>();
+    e.method::<AgentsHistoryDelete>();
+    e.method::<AgentsDeleted>();
+    e.method::<AgentsHistoryKeep>();
+    e.method::<AgentsHistoryKeepSet>();
     e.method::<AgentsCreate>();
+    e.method::<AgentsStarted>();
+    e.method::<AgentsHandoverChanges>();
     e.method::<AgentsStart>();
+    e.method::<AgentsPast>();
+    e.method::<AgentsImportCandidates>();
+    e.method::<AgentsImportSession>();
     e.method::<AgentsListMethod>();
     e.method::<AgentsGet>();
     e.method::<AgentsProfiles>();
@@ -127,6 +186,7 @@ pub fn export<X: Exporter>(e: &mut X) {
     e.method::<AgentsSetTitle>();
     e.method::<AgentsClose>();
     e.method::<AgentsTimeline>();
+    e.method::<AgentsTurnChanges>();
     e.method::<AgentsSubmit>();
     e.method::<AgentsQueue>();
     e.method::<AgentsRespond>();
@@ -136,9 +196,16 @@ pub fn export<X: Exporter>(e: &mut X) {
     e.method::<AgentsConfigure>();
     e.method::<AgentsCompact>();
     e.method::<AgentsCapabilities>();
+    e.method::<AgentsTerminalPlan>();
+    e.method::<AgentsToTerminal>();
+    e.method::<AgentsAttach>();
+    e.method::<AgentsAttachment>();
+    e.method::<AgentsAttachments>();
+    e.method::<AgentsAttachmentRemove>();
     e.topic::<AgentsChangedTopic>();
     e.topic::<AgentsAttentionTopic>();
     e.topic::<AgentsTimelineChangedTopic>();
+    e.topic::<AgentsHistoryDeletedTopic>();
 }
 
 mod antigravity;
@@ -168,6 +235,7 @@ mod cleanup;
 mod cleanup_safety;
 mod queries;
 mod resume;
+pub use resume::ResumeAgent;
 
 mod usage;
 mod usage_antigravity;
@@ -189,5 +257,7 @@ mod watch;
 
 mod run_worktree;
 
+#[cfg(test)]
+mod past_tests;
 #[cfg(test)]
 mod schema_tests;

@@ -6,7 +6,9 @@ import { useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { Button, StatusDot } from "../../ui";
 import { useCurrentProject } from "../projects/store";
 import { AgentCleanup } from "./AgentCleanup";
+import { HistoryKeep } from "./HistoryKeep";
 import { QueryResult } from "./QueryResult";
+import { StartPresets } from "./StartPresets";
 export function AgentsSettings() {
   const profiles = useRpcQuery("agents.profiles", {});
   const doctor = useRpcQuery("system.doctor", {});
@@ -54,7 +56,7 @@ export function AgentsSettings() {
           <ul>
             {profiles.data?.items.map((profile) => (
               <li key={profile.id}>
-                {profile.label} · <code>{profile.command}</code>
+                {profile.label} · <code>{profile.command}</code> <span>설정 파일</span>
               </li>
             ))}
           </ul>
@@ -70,6 +72,8 @@ export function AgentsSettings() {
           </Button>
         </QueryResult>
       </section>
+      <StartPresets />
+      <HistoryKeep />
       <section aria-label="도구와 상태 알림 점검">
         <h3>도구와 상태 알림 점검</h3>
         <QueryResult pending={doctor.isPending} error={doctor.error} retry={() => void doctor.refetch()}>

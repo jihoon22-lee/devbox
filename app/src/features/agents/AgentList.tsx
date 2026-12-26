@@ -1,17 +1,18 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { messageFor, messageText } from "../../rpc/messages";
-import { useRpcMutation, useRpcQuery } from "../../rpc/query";
+import { useRpcQuery } from "../../rpc/query";
 import { useFirstDataPaint } from "../../shell/paintTrace";
 import { Button, EmptyState, ErrorState } from "../../ui";
 import { useProjectData } from "../projects/ProjectData";
 import { scopeOf, useCurrentProject } from "../projects/store";
 import { agentTaskKeys } from "./AgentData";
 import { AgentFilterBar } from "./AgentFilterBar";
-import { AgentRow } from "./AgentRow";
+import { AgentRow, FocusLeftContext } from "./AgentRow";
 import s from "./Agents.module.css";
 import type { useAgentsData } from "./hooks";
 import { type AgentTask, filterTasks, groupByUrgency, isAgentFilterActive, taskPlace, toolLabel } from "./model";
+import { useTerminalResume } from "./past/ResumeTerminal";
 import { useAgentsUi } from "./ui";
 
 export function AgentList({
@@ -29,10 +30,15 @@ export function AgentList({
   const scope = scopeOf(useCurrentProject());
   const filter = useAgentsUi((state) => state.filter);
   const resetFilter = useAgentsUi((state) => state.resetFilter);
-  const resume = useRpcMutation("agents.resume");
+  const resume = useTerminalResume();
   const qc = useQueryClient();
   const resumingRef = useRef(false);
   const mountedRef = useRef(true);
+  const focusLeft = useRef<string>(undefined);
+  // After the rows of the same update: a task that is not listed any more takes no focus when it comes back.
+  useLayoutEffect(() => {
+    focusLeft.current = undefined;
+  });
   const [resumingLost, setResumingLost] = useState(false);
   const [bulkError, setBulkError] = useState<string | null>(null);
   useEffect(() => {
@@ -59,7 +65,8 @@ export function AgentList({
       for (const task of lost) {
         if (!mountedRef.current) break;
         try {
-          const updated = await resume.mutateAsync({ id: task.id });
+          const updated = await resume.run(task);
+          if (!updated) break;
           qc.setQueryData(["agents.get", { id: task.id }], updated);
           for (const queryKey of agentTaskKeys(task.id)) void qc.invalidateQueries({ queryKey }).catch(() => {});
         } catch {
@@ -78,6 +85,7 @@ export function AgentList({
     <div className={s.list}>
       <div className={s.header}>{header}</div>
       {showFilters && <AgentFilterBar tasks={data.tasks} profiles={data.profiles.data?.items} />}
+      {resume.dialog}
       {banner}
       {error && (
         <ErrorState
@@ -113,36 +121,40 @@ export function AgentList({
         ) : (
           <EmptyState title="에이전트 작업이 없습니다" body="새 에이전트 작업으로 도구와 지시문을 선택하세요." />
         ))}
-      {groups.map((group) => {
-        const lost =
-          group.key === "failed" ? group.items.filter((task) => task.reason === "session_lost" && task.sessionId) : [];
-        return (
-          <section key={group.key} aria-label={group.label} className={s.group}>
-            <div className={s.groupHeader}>
-              <h2>
-                {group.label} · {group.items.length}
-              </h2>
-              {lost.length > 0 && (
-                <Button size="sm" disabled={resumingLost} onClick={() => void resumeAllLost(lost)}>
-                  {resumingLost ? "재개 중…" : `끊긴 작업 재개 (${lost.length})`}
-                </Button>
-              )}
-            </div>
-            {group.items.map((task) => (
-              <AgentRow
-                key={task.id}
-                task={task}
-                selected={task.id === selected}
-                now={data.now}
-                place={taskPlace(task, projects.data?.items, home)}
-                toolName={toolLabel(data.profiles.data?.items, task.profile)}
-                stats={data.stats.get(task.id)}
-                resources={data.resources.get(task.id)}
-              />
-            ))}
-          </section>
-        );
-      })}
+      <FocusLeftContext value={focusLeft}>
+        {groups.map((group) => {
+          const lost =
+            group.key === "failed"
+              ? group.items.filter((task) => task.reason === "session_lost" && task.sessionId)
+              : [];
+          return (
+            <section key={group.key} aria-label={group.label} className={s.group}>
+              <div className={s.groupHeader}>
+                <h2>
+                  {group.label} · {group.items.length}
+                </h2>
+                {lost.length > 0 && (
+                  <Button size="sm" disabled={resumingLost} onClick={() => void resumeAllLost(lost)}>
+                    {resumingLost ? "재개 중…" : `끊긴 작업 재개 (${lost.length})`}
+                  </Button>
+                )}
+              </div>
+              {group.items.map((task) => (
+                <AgentRow
+                  key={task.id}
+                  task={task}
+                  selected={task.id === selected}
+                  now={data.now}
+                  place={taskPlace(task, projects.data?.items, home)}
+                  toolName={toolLabel(data.profiles.data?.items, task.profile)}
+                  stats={data.stats.get(task.id)}
+                  resources={data.resources.get(task.id)}
+                />
+              ))}
+            </section>
+          );
+        })}
+      </FocusLeftContext>
     </div>
   );
 }

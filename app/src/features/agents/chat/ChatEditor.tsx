@@ -15,6 +15,7 @@ export interface ChatEditorHandle {
   /** Of a button. The same way as the keys. */
   submit(): void;
   focus(): void;
+  composing(): boolean;
 }
 interface Opened extends ChatEditorHandle {
   settings(placeholder: string, commands: readonly string[], suggest: readonly SuggestSource[]): void;
@@ -155,6 +156,7 @@ function openEditor(
   parent.ownerDocument.addEventListener("pointerdown", () => void (pressed = taking), page);
   parent.ownerDocument.addEventListener("keydown", () => void (pressed = undefined), page);
   return {
+    composing: () => composing,
     submit() {
       // The click ends a press that began before the text now in the box was there to be seen.
       if (pressed === undefined || pressed === taking) keys.submit();
@@ -196,6 +198,7 @@ export function ChatEditor({
   onSuggest,
   focusRequest,
   onSubmit,
+  onFiles,
   besideCommand = false,
   children,
 }: {
@@ -218,6 +221,7 @@ export function ChatEditor({
   focusRequest?: number;
   /** Once per press. What to send is `draftOf(task)`. */
   onSubmit(): void;
+  onFiles?(files: File[]): void;
   /** What stands under the box. The line that names the command takes its place, unless `besideCommand`. */
   children?: ReactNode;
   besideCommand?: boolean;
@@ -255,7 +259,11 @@ export function ChatEditor({
   const command = outAsText ? undefined : marked;
   useImperativeHandle(
     ref,
-    () => ({ submit: () => editor.current?.submit(), focus: () => editor.current?.focus() }),
+    () => ({
+      submit: () => editor.current?.submit(),
+      focus: () => editor.current?.focus(),
+      composing: () => !!editor.current?.composing(),
+    }),
     [],
   );
   useEffect(() => {
@@ -264,6 +272,16 @@ export function ChatEditor({
   return (
     <div
       className={s.write}
+      onPasteCapture={(event) => {
+        const data = event.clipboardData;
+        if (!data.files?.length) return;
+        onFiles?.(Array.from(data.files));
+        // CodeMirror handles the plain text of a mixed paste itself.
+        if (!data.getData("text/plain")) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) editor.current?.leave();
       }}

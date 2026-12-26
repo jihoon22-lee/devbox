@@ -23,17 +23,23 @@ impl Drop for TmuxCleanup {
 /// The server is always started without TMUX_TMPDIR. A stopped server can leave its socket
 /// behind, so locate that exact socket independently of whether tmux can still answer.
 pub fn kill_tmux_server(socket: &str) {
-    let owned = [
-        "devbox-test-",
-        "devbox-test-resource-",
-        "devbox-dev-refresh-",
-    ]
-    .iter()
-    .filter_map(|prefix| socket.strip_prefix(prefix))
-    .any(|id| matches!(id.len(), 8 | 32) && id.bytes().all(|b| b.is_ascii_hexdigit()));
-    if owned {
+    if owned(socket) {
         stop(socket);
     }
+}
+
+/// `devbox-test-` or `devbox-dev-refresh-`, the kind of test if it has one, and 8 or 32 hex digits:
+/// no instance that a person uses has such a name.
+fn owned(socket: &str) -> bool {
+    ["devbox-test-", "devbox-dev-refresh-"]
+        .iter()
+        .filter_map(|prefix| socket.strip_prefix(prefix))
+        .any(|rest| {
+            let (kind, id) = rest.rsplit_once('-').unwrap_or(("", rest));
+            kind.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
+                && matches!(id.len(), 8 | 32)
+                && id.bytes().all(|b| b.is_ascii_hexdigit())
+        })
 }
 
 #[cfg(unix)]
@@ -93,4 +99,34 @@ fn stop(socket: &str) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::owned;
+
+    #[test]
+    fn only_servers_of_tests_are_ended() {
+        let id = "0123456789abcdef0123456789abcdef";
+        for name in ["test-", "test-resource-", "test-chat-", "dev-refresh-"] {
+            assert!(owned(&format!("devbox-{name}{id}")), "{name}");
+            assert!(owned(&format!("devbox-{name}{}", &id[..8])), "{name}");
+        }
+        for other in [
+            "default",
+            "devbox-prod",
+            "devbox-dev",
+            "devbox-dev-01234567",
+            "devbox-prod-test-01234567",
+            "devbox-test-",
+            "devbox-test-chat",
+            "devbox-test-chat-",
+            "devbox-test-chat-0123456",
+            "devbox-test-chat-0123456g",
+            "devbox-test-../01234567",
+            "my-devbox-test-01234567",
+        ] {
+            assert!(!owned(other), "{other}");
+        }
+    }
 }

@@ -1,6 +1,6 @@
 //! The settings and rights that go with an instruction.
 
-use super::super::open_tests::{Drive, open_of, user_layer};
+use super::super::open_tests::{Drive, hi, open_of, user_layer};
 use crate::adapter::*;
 use crate::model::*;
 use serde_json::{Value, json};
@@ -16,8 +16,9 @@ fn chosen(model: Option<&str>, effort: Option<&str>, permission: Option<&str>) -
 fn instruct(drive: &mut Drive, id: &str, settings: ChosenSettings) -> Step {
     drive.command(Command::Instruct {
         id: id.into(),
-        content: ChatContent::Text { text: "hi".into() },
+        content: hi(),
         settings,
+        images: vec![],
     })
 }
 

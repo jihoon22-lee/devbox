@@ -38,6 +38,22 @@ impl Drop for Recovery {
         self.recovery.zeroize();
     }
 }
+/// The longest text that is masked at once, in bytes.
+pub const MASK_BYTES: usize = 256 * 1024;
+// Deliberately no Debug implementation on either: the text is the user's.
+#[derive(Serialize, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+pub struct MaskText {
+    pub text: String,
+}
+#[derive(Serialize, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+pub struct MaskedText {
+    /// Without colour codes and other control characters. Tabs and line feeds stay.
+    pub text: String,
+    /// The places that were masked.
+    pub count: u32,
+}
 #[derive(Debug, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SecretInfo {

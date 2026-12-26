@@ -1,13 +1,26 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useRpcQuery } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import type { StartSource } from "../../../shell/startSource";
 import { scopeOf, useCurrentProject } from "../../projects/store";
+import { useParts, wasDeleted } from "../chat/parts/parts";
 import type { AgentDraft } from "../ui";
-import { type StartDraft, useStartDraft } from "./startDraft";
+import {
+  acceptStoredStart,
+  detached,
+  forgetStart,
+  onStartDetached,
+  readStart,
+  type StartDraft,
+  sameStart,
+  saveStart,
+  useStartDraft,
+} from "./startDraft";
 import { defaultPlace, placeWithoutShell, unknownFolder } from "./startPlace";
 
 export interface Opening {
   stored?: StartDraft;
+  base?: StartDraft;
   filled?: AgentDraft;
   source: StartSource | null;
 }
@@ -42,6 +55,30 @@ export function useStartForm(opening: Opening, replacing: boolean) {
   const [problem, setProblem] = useState(initial.ask ? ASKING : "");
   const latest = useRef(draft);
   const stored = useRef(!!opening.stored);
+  const base = useRef(opening.base);
+  const [conflict, setConflict] = useState<StartDraft>();
+  const id = draft.past?.task ?? "";
+  const deleted = useParts(() => !!id && wasDeleted(id));
+  const source = useRpcQuery("agents.get", { id }, { enabled: !!id && !deleted });
+  const gone = deleted || source.error?.code === "agents.not_found" || source.error?.code === "agents.task_deleted";
+  const ownsDraft = (ask = true) => {
+    const { past } = latest.current;
+    if (past && wasDeleted(past.task)) return false;
+    const saved = readStart();
+    if (!saved || sameStart(saved, base.current)) return true;
+    if (ask) setConflict(saved);
+    return false;
+  };
+  const revision = useRef(0);
+  const openedAt = revision.current;
+  const clearSent = (sent: StartDraft) => {
+    if (openedAt === revision.current && sent.requestId === latest.current.requestId && ownsDraft(false))
+      useStartDraft.getState().clear();
+  };
+  const cancelHandover = () => {
+    const saved = useStartDraft.getState().draft;
+    if (saved?.handover) clearSent(saved);
+  };
   // The number of the shell lookup whose answer may still be used.
   const lookup = useRef(0);
   // A lookup waits here for the daemon.
@@ -50,33 +87,86 @@ export function useStartForm(opening: Opening, replacing: boolean) {
     latest.current = next;
     setDraft(next);
     stored.current = store;
-    if (store) useStartDraft.getState().save(next);
+    if (store && saveStart(next, base.current)) base.current = next;
   };
   /**
    * What the start itself notes about the draft: no change of the user's. What is said of a request
    * number (`of`) is dropped once the draft has another.
    */
   const record = (patch: Partial<StartDraft>, of?: string) => {
-    if (of === undefined || of === latest.current.requestId) set({ ...latest.current, ...patch }, true);
+    if (of !== undefined && of !== latest.current.requestId) return;
+    const before = latest.current;
+    const next = { ...before, ...patch };
+    if (!ownsDraft(false)) {
+      // The open form still owns its writing. A reply never owns a newer draft.
+      latest.current = next;
+      setDraft(next);
+    } else set(next, true);
   };
   /** A change of the form: what was sent is no longer what it holds, and a used number is left. */
   const update = (patch: Partial<StartDraft>) => {
+    revision.current++;
     if (patch.kind !== undefined || patch.path !== undefined) {
       lookup.current++;
       setAsking(0);
       setProblem("");
     }
-    record({
-      sent: undefined,
-      ...(latest.current.reused ? { requestId: crypto.randomUUID(), reused: false } : {}),
-      ...patch,
-    });
+    set(
+      {
+        ...latest.current,
+        sent: undefined,
+        sentSettings: undefined,
+        ...(latest.current.reused ? { requestId: crypto.randomUUID(), reused: false } : {}),
+        ...patch,
+      },
+      // A handover edit stays here until the daemon checks it for secrets.
+      !latest.current.handover && ownsDraft(),
+    );
   };
+  const resolve = (choice: "cancel" | "keep" | "replace") => {
+    const saved = readStart();
+    setConflict(undefined);
+    if (choice === "cancel") return;
+    if (choice === "keep") {
+      if (saved) {
+        lookup.current++;
+        setAsking(0);
+        setProblem("");
+        acceptStoredStart();
+        base.current = saved;
+        set(saved, false);
+        stored.current = true;
+      }
+      return;
+    }
+    if (saved && !sameStart(saved, conflict)) {
+      setConflict(saved);
+      return;
+    }
+    base.current = saved;
+    if (!latest.current.handover) set(latest.current, true);
+  };
+  useLayoutEffect(
+    () =>
+      onStartDetached((before, after) => {
+        if (sameStart(base.current, before)) base.current = after;
+      }),
+    [],
+  );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The new draft belongs to the user even if its source was deleted elsewhere.
+  useLayoutEffect(() => {
+    if (!id || !gone || latest.current.past?.task !== id) return;
+    forgetStart(new Set([id]));
+    lookup.current++;
+    setAsking(0);
+    const saved = readStart();
+    setConflict(sameStart(saved, base.current) ? undefined : saved);
+    set(detached(latest.current), false);
+    setProblem("앞의 작업을 찾을 수 없습니다. 폴더를 다시 선택하세요.");
+  }, [id, gone]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: [바꾸기] is the user's own change, stored once.
   useEffect(() => {
-    if (!replacing) return;
-    stored.current = true;
-    useStartDraft.getState().save(latest.current);
+    if (replacing && !latest.current.handover && ownsDraft()) set(latest.current, true);
   }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: asked once per request, for the pane that opened the form.
   useEffect(() => {
@@ -86,7 +176,7 @@ export function useStartForm(opening: Opening, replacing: boolean) {
       if (mine !== lookup.current) return;
       lookup.current++;
       setAsking(0);
-      set({ ...latest.current, kind, path }, stored.current);
+      set({ ...latest.current, kind, path }, stored.current && ownsDraft());
       setProblem(problem ?? "");
     });
   }, [asking, state === "ready"]);
@@ -98,12 +188,13 @@ export function useStartForm(opening: Opening, replacing: boolean) {
   );
   /** Back to where a form without a draft would start. */
   const reset = () => {
-    useStartDraft.getState().clear();
+    if (!ownsDraft()) return;
+    if (saveStart(undefined, base.current)) base.current = undefined;
     const next = firstDraft({ source: opening.source });
     set(next.draft, false);
     lookup.current++;
     setProblem(next.ask ? ASKING : "");
     setAsking((count) => (next.ask ? count + 1 : 0));
   };
-  return { draft, problem, update, record, reset };
+  return { draft, problem, update, record, reset, source, ownsDraft, conflict, resolve, clearSent, cancelHandover };
 }

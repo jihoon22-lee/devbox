@@ -31,6 +31,8 @@ pub struct AgentRuntime {
     pub lookups: Arc<crate::command_path::LookupCache>,
     pub conversations: crate::ConversationSettings,
 }
+type ImportLocks = Mutex<HashMap<(String, String), std::sync::Weak<Mutex<()>>>>;
+
 pub struct AgentsService {
     pub(crate) db: Db,
     pub(crate) hub: Arc<Hub>,
@@ -41,6 +43,7 @@ pub struct AgentsService {
     pub(crate) devbox_bin: String,
     pub(crate) use_scope: bool,
     pub(crate) reservations: Mutex<()>,
+    imports: ImportLocks,
     pub(crate) actions: Mutex<()>,
     /// One completed teardown awaiting a fresh, matching discard confirmation.
     pub(crate) discard_retry: Mutex<Option<[u8; 32]>>,
@@ -75,6 +78,8 @@ pub struct AgentsService {
     /// the watcher's first sight of its pane (see `first_instruction`). Kept in memory, so no
     /// change of the clock moves a task to either side.
     pub(crate) created: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// The index of past tasks. Unset while it is not open: they are listed but not searched.
+    pub(crate) history: OnceLock<crate::history::HistoryIndex>,
 }
 pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -97,6 +102,28 @@ pub(crate) enum CodexTurnEnd {
     Ready(Box<crate::watch::Snapshot>),
 }
 impl AgentsService {
+    pub(crate) async fn lock_import(
+        &self,
+        tool: &str,
+        id: &str,
+    ) -> tokio::sync::OwnedMutexGuard<()> {
+        let key = (
+            tool.to_owned(),
+            crate::past::cli_id(tool, id).unwrap_or_else(|| id.to_owned()),
+        );
+        let lock = {
+            let mut imports = self.imports.lock().await;
+            imports.retain(|_, lock| lock.strong_count() > 0);
+            let entry = imports.entry(key).or_default();
+            entry.upgrade().unwrap_or_else(|| {
+                let lock = Arc::new(Mutex::new(()));
+                *entry = Arc::downgrade(&lock);
+                lock
+            })
+        };
+        lock.lock_owned().await
+    }
+
     pub fn new(
         db: Db,
         hub: Arc<Hub>,
@@ -116,6 +143,7 @@ impl AgentsService {
             devbox_bin: runtime.devbox_bin,
             use_scope: runtime.use_scope,
             reservations: Mutex::new(()),
+            imports: Default::default(),
             actions: Mutex::new(()),
             discard_retry: Default::default(),
             cleanup_after_close: runtime.cleanup_after_close,
@@ -136,6 +164,7 @@ impl AgentsService {
             conversations: runtime.conversations,
             unobserved: Default::default(),
             created: Default::default(),
+            history: OnceLock::new(),
         }
     }
     pub fn profiles(&self) -> AgentProfiles {
@@ -146,7 +175,7 @@ impl AgentsService {
             }
         }
         items.sort_by_key(|profile| profile.acp.is_some());
-        AgentProfiles { items }
+        AgentProfiles::for_start(items)
     }
     pub fn cleanup_after_close_enabled(&self) -> bool {
         self.cleanup_after_close
@@ -211,8 +240,12 @@ impl AgentsService {
                     let was_recovering =
                         task.reason.as_deref() == Some(crate::claude_recovery::REASON);
                     let previous_state = task.state;
+                    let previous_session = task.session_id.clone();
                     if !f(&mut task, binding.as_mut()) {
                         return Ok(Err(None));
+                    }
+                    if let Some(b) = binding.as_mut() {
+                        b.record_switch(&task, previous_session);
                     }
                     if let Some(binding) = binding.filter(|b| Some(b) != stored.as_ref()) {
                         store::put_binding(tx, &id, &binding)?;

@@ -51,7 +51,10 @@ fn skill(args: &str) -> ChatContent {
 }
 
 fn text(text: &str) -> ChatContent {
-    ChatContent::Text { text: text.into() }
+    ChatContent::Text {
+        text: text.into(),
+        images: vec![],
+    }
 }
 
 /// The message of a skill as recorded, of a text that was sent.

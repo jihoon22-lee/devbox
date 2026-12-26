@@ -20,7 +20,12 @@ macro_rules! plain {
                     slash_text: true,
                     stops_subagents: false,
                     work: true,
+                    images: true,
                 }
+            }
+
+            fn images(&self) -> ImageForm {
+                ImageForm::Bytes
             }
 
             fn arguments(&self, _open: &Open) -> Vec<String> {

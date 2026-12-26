@@ -19,13 +19,14 @@ pub use environment::environment;
 pub use trust::{MOVED, check_locations, files as trust_files};
 
 use crate::adapter::acp::{
-    self, Asked, AvailableCommand, Call, Child, ErrorReply, Holds, Initialized, NotTaken, Part,
-    Probing, Remark, Retry, SIGN_IN, Session, Steering, listed_model,
+    self, Asked, AvailableCommand, Call, Child, ErrorReply, Holds, Initialized, Lists, NotTaken,
+    Part, Probing, Reading, Remark, Retry, SIGN_IN, Session, Steering, listed_model,
 };
 use crate::adapter::checkout::{Seen, seen};
 use crate::adapter::{
-    Adapter, ChatFeatures, FailReason, FolderSettings, Helper, IgnoredOption, Open, Place, Probe,
-    Saved, Support, SupportItem, Tool, TrustFiles,
+    Adapter, ChatFeatures, Conversation, FailReason, FolderSettings, Helper, IgnoredOption,
+    ImageForm, Importing, Open, PastAsk, PastReader, Place, Probe, Saved, Support, SupportItem,
+    Tool, TrustFiles, same_id, same_talk,
 };
 use crate::model::{Applies, ChatModel, PermissionChoice, ReportedPermission, SettingKey};
 use serde_json::value::RawValue;
@@ -104,6 +105,12 @@ const SUPPORT: [(SupportItem, Support); 11] = {
 
 pub struct OpenCode;
 
+/// Whether the command can honor the project exclusion in a terminal.
+pub fn can_exclude(command: &str) -> bool {
+    let start = command::start(command);
+    start.itself && !start.overrides()
+}
+
 impl Tool for OpenCode {
     fn features(&self) -> ChatFeatures {
         ChatFeatures {
@@ -113,7 +120,12 @@ impl Tool for OpenCode {
             // Stopping a user turn leaves children running. Only a tool turn needs a close.
             stops_subagents: false,
             work: true,
+            images: true,
         }
+    }
+
+    fn images(&self) -> ImageForm {
+        ImageForm::Bytes
     }
 
     fn recall(&self, open: &mut Open, _place: &Place<'_>) -> io::Result<()> {
@@ -149,6 +161,14 @@ impl Tool for OpenCode {
 
     fn arguments(&self, _open: &Open) -> Vec<String> {
         vec!["acp".into()]
+    }
+
+    fn cli_id(&self, conversation: &Conversation) -> Option<String> {
+        same_id(conversation)
+    }
+
+    fn from_cli(&self, session: &str, stored: &Conversation) -> Option<Conversation> {
+        same_talk(session, stored)
     }
 
     fn trust_files(&self, place: &Place<'_>) -> io::Result<TrustFiles> {
@@ -192,9 +212,45 @@ impl Tool for OpenCode {
         (arguments, Box::new(Probing::new(&OpenCode, client)))
     }
 
+    fn importing(&self) -> Importing {
+        Importing::List { alone: false }
+    }
+
+    fn read_past(&self, ask: PastAsk) -> Option<(Vec<String>, Box<dyn PastReader>)> {
+        let arguments = self.arguments(&Open::default());
+        let reading = Reading::new(&OpenCode, ask, Lists::Folder);
+        Some((arguments, Box::new(reading)))
+    }
+
     /// The first start in an empty data folder took 4 to 14 seconds.
     fn probe_limit(&self) -> Duration {
         Duration::from_secs(30)
+    }
+
+    fn action_words(&self) -> &'static [&'static str] {
+        &[
+            "-p",
+            "--prompt",
+            "upgrade",
+            "update",
+            "uninstall",
+            "acp",
+            "api",
+            "debug",
+            "auth",
+            "mcp",
+            "plugin",
+            "models",
+            "stats",
+            "mini",
+            "run",
+            "session",
+            "service",
+            "reload",
+            "machine",
+            "pair",
+            "serve",
+        ]
     }
 
     /// There are none: an option `acp` does not know ends the tool with its name.

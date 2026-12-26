@@ -123,6 +123,7 @@ fn view(chat: ChatRow, around: Around) -> ChatConversation {
         context: record.context,
         tokens: record.tokens,
         work: record.work,
+        waits_tool: record.waits_tool,
     }
 }
 
@@ -155,7 +156,7 @@ fn locked_by(offers: &Offers, permissions: &[PermissionChoice]) -> Option<Permis
 }
 
 impl AgentsService {
-    pub(super) fn chat_profile(
+    pub(crate) fn chat_profile(
         &self,
         task: &AgentTask,
         original: &str,

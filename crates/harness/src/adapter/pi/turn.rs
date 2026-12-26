@@ -5,7 +5,7 @@ use crate::adapter::rpc::items::ToolLine;
 use crate::adapter::rpc::pipe::Why;
 use crate::adapter::rpc::wire::{Line, odd, said};
 use crate::adapter::rpc::{command, message, text, turned_down};
-use crate::adapter::{ChatContent, Event, Step, TurnBy, TurnEnd};
+use crate::adapter::{ChatContent, Event, InstructImage, Step, TurnBy, TurnEnd};
 use crate::model::text::sha256_hex;
 use serde::Deserialize;
 use serde_json::json;
@@ -82,7 +82,13 @@ struct Settled {
 }
 
 impl Session {
-    pub(super) fn instruct(&mut self, step: &mut Step, instruction: String, content: &ChatContent) {
+    pub(super) fn instruct(
+        &mut self,
+        step: &mut Step,
+        instruction: String,
+        content: &ChatContent,
+        images: &[InstructImage],
+    ) {
         if self.0.closed {
             step.events.push(Event::Returned { instruction });
             return;
@@ -93,10 +99,11 @@ impl Session {
         };
         let text = text(content);
         let hash = sha256_hex(text.as_bytes());
-        let number = self
-            .0
-            .pipe
-            .ask(step, why, "prompt", json!({"message": text}));
+        let mut fields = json!({"message": text});
+        if !images.is_empty() {
+            fields["images"] = images.iter().map(InstructImage::block).collect();
+        }
+        let number = self.0.pipe.ask(step, why, "prompt", fields);
         self.0.sent.insert(number, hash);
         // Those whose responses were lost stay behind.
         if self.0.sent.len() > KEPT {

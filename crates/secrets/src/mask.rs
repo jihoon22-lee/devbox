@@ -39,6 +39,13 @@ pub struct Known {
     words: Matcher,
 }
 
+/// A caller with several readings can keep token boundaries tied to the displayed text.
+pub enum Search {
+    Stored,
+    Tokens,
+    Both,
+}
+
 impl SecretsService {
     /// `Locked` or `KeyMismatch` when there are stored values that cannot be read: a text never
     /// passes as searched when it was not.
@@ -82,6 +89,11 @@ impl Known {
     /// hides it: the caller removes or refuses them first. Only matches wholly inside an existing marker are ignored.
     /// With `with_cut_titles`, a long enough prefix before a final `CUT` also counts.
     pub fn find(&self, text: &str) -> Vec<Range<usize>> {
+        self.find_in(text, Search::Both)
+    }
+
+    /// Like `find`, restricted to the requested kinds of matches.
+    pub fn find_in(&self, text: &str, search: Search) -> Vec<Range<usize>> {
         let blank = |out: &mut String, len| out.extend(std::iter::repeat_n('\0', len));
         // No value, no token and no edge of a key has a NUL in it: what is blank is never part of a
         // find.
@@ -91,30 +103,36 @@ impl Known {
         let whole = |places: Vec<Range<usize>>| {
             joined(places.into_iter().map(|at| escapes.widened(at)).collect())
         };
-        let mut new = patterns::private_keys(&rest);
-        new.extend(patterns::tokens(&rest));
-        // A stored value can itself contain or straddle a literal marker. Check
-        // each original span before merging touching matches.
-        let markers: Vec<_> = text.match_indices(MASK).map(|(at, _)| at).collect();
-        for reading in readings(text) {
-            let found = self.values.find(&reading.bytes).into_iter();
-            for at in found.chain(self.cut_value(&reading.bytes)) {
-                let mut place = reading.place(at);
-                let before = markers.partition_point(|start| *start <= place.start);
-                if before > 0 && place.start < markers[before - 1] + MASK.len() {
-                    if place.end <= markers[before - 1] + MASK.len() {
-                        continue;
+        let mut new = Vec::new();
+        if !matches!(search, Search::Tokens) {
+            // A stored value can itself contain or straddle a literal marker. Check
+            // each original span before merging touching matches.
+            let markers: Vec<_> = text.match_indices(MASK).map(|(at, _)| at).collect();
+            for reading in readings(text) {
+                let found = self.values.find(&reading.bytes).into_iter();
+                for at in found.chain(self.cut_value(&reading.bytes)) {
+                    let mut place = reading.place(at);
+                    let before = markers.partition_point(|start| *start <= place.start);
+                    if before > 0 && place.start < markers[before - 1] + MASK.len() {
+                        if place.end <= markers[before - 1] + MASK.len() {
+                            continue;
+                        }
+                        place.start = markers[before - 1];
                     }
-                    place.start = markers[before - 1];
+                    // Do not leave a fragment of a marker to be matched again.
+                    let end = markers.partition_point(|start| *start < place.end);
+                    if end > 0 {
+                        place.end = place.end.max(markers[end - 1] + MASK.len());
+                    }
+                    new.push(place);
                 }
-                // Do not leave a fragment of a marker to be matched again.
-                let end = markers.partition_point(|start| *start < place.end);
-                if end > 0 {
-                    place.end = place.end.max(markers[end - 1] + MASK.len());
-                }
-                new.push(place);
             }
         }
+        if matches!(search, Search::Stored) {
+            return whole(joined(new));
+        }
+        new.extend(patterns::private_keys(&rest));
+        new.extend(patterns::tokens(&rest));
         let mut found = Vec::new();
         // Beside a masked place a token can have edges it did not have before.
         while !new.is_empty() {
@@ -161,6 +179,27 @@ impl Known {
             count: found.len() as u32,
         }
     }
+}
+
+/// JSON and URL escapes read together, with the original byte range of each character.
+/// An invalid URL byte interrupts the reading without hiding valid text on either side.
+pub fn decoded_chars(text: &str) -> Vec<(char, Range<usize>)> {
+    let reading = Reading::whole(text);
+    let mut chars = Vec::new();
+    let mut at = 0;
+    for chunk in reading.bytes.utf8_chunks() {
+        for c in chunk.valid().chars() {
+            let end = at + c.len_utf8();
+            chars.push((c, reading.place(at..end)));
+            at = end;
+        }
+        if !chunk.invalid().is_empty() {
+            let end = at + chunk.invalid().len();
+            chars.push((char::REPLACEMENT_CHARACTER, reading.place(at..end)));
+            at = end;
+        }
+    }
+    chars
 }
 
 /// How a value may be written in a log: as it is, inside JSON and inside Rust's `Debug`, without

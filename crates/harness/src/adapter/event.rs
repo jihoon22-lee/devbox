@@ -25,6 +25,9 @@ pub enum Event {
     },
     /// No instruction was sent. The actor ends the tool.
     OpenFailed(OpenFailure),
+    /// The tool has not let go of the conversation yet and is asked again. At most once, before
+    /// `Opened` or `OpenFailed`.
+    OpenWaits,
     /// A `None` field was not said: the earlier value stays.
     Reported(ReportedSettings),
     /// The waiting `Set` of `key` ends without the value. Only while one waits.

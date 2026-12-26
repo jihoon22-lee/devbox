@@ -5,6 +5,7 @@ use crate::{
     command_path::{ResolvedCommand, tool_path},
     plan::sh_quote,
     profile::ToolProfile,
+    reserve::program_name,
 };
 use devbox_harness::{
     adapter::{Family, rpc::overrides},
@@ -110,4 +111,72 @@ pub(super) fn prepare_probe(
     line.remove = REDIRECTS;
     line.tool = parsed.probe_prefix(&removed, private)?.into();
     Some(private || omitted || options)
+}
+
+/// Admission has already checked the program and prefixes. An action would consume the protocol arguments.
+pub(super) fn action(family: Family, command: &str) -> bool {
+    if matches!(family, Family::Synthetic | Family::Registered) {
+        return false;
+    }
+    let actions = devbox_harness::adapter::tool(family).action_words();
+    devbox_harness::profile::invocation(command, None).is_none_or(|line| {
+        line.words[1..]
+            .iter()
+            .any(|word| actions.contains(&word.as_str()))
+    })
+}
+
+/// Reading requires a known program and known options, even when a chat could open.
+pub(super) fn reader(family: Family, command: &str) -> bool {
+    if super::launch::unusable(family, command).is_some() {
+        return false;
+    }
+    let Some(line) = devbox_harness::profile::invocation(command, None) else {
+        return false;
+    };
+    if line.wrapped || line.unresolved {
+        return false;
+    }
+    let Some((program, args)) = line.words.split_first() else {
+        return false;
+    };
+    let name = program_name(family);
+    let direct = program == &name
+        || ((program.starts_with('/') || program.starts_with("~/"))
+            && program.rsplit('/').next() == Some(name.as_str())
+            && !program.contains('='));
+    direct && reader_options(family, args)
+}
+
+fn reader_options(family: Family, args: &[String]) -> bool {
+    use Family::*;
+    let mut args = args.iter().map(String::as_str);
+    while let Some(word) = args.next() {
+        let (name, inline) = word
+            .split_once('=')
+            .map_or((word, None), |(name, value)| (name, Some(value)));
+        match (family, name) {
+            (_, "--" | "-" | "--prompt" | "--print") | (Claude | Pi | Omp, "-p") => return false,
+            (Codex, "--no-alt-screen" | "--no-daemon")
+            | (Claude | Pi | Omp, "--verbose")
+            | (
+                Antigravity,
+                "--sandbox" | "--dangerously-skip-permissions" | "--disable-telemetry",
+            ) if inline.is_none() => {}
+            (Codex, "--model" | "--sandbox" | "--ask-for-approval")
+            | (OpenCode, "--log-level")
+            | (Claude, "--model" | "--permission-mode" | "--effort")
+            | (Antigravity, "--mode" | "--model" | "--effort")
+            | (Pi | Omp, "--mode" | "--model") => {
+                if inline
+                    .or_else(|| args.next())
+                    .is_none_or(|value| value.is_empty() || value.starts_with('-'))
+                {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
 }

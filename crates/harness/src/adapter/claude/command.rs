@@ -16,6 +16,20 @@ const ADD_DIR: &str = "--add-dir";
 /// Characters of a value that are shown.
 const MAX_SHOWN: usize = 80;
 
+/// Before a terminal handover has a destination, any settings path can be local to it.
+/// Use the same parsed words and options as the folder inspection below.
+pub fn can_exclude(command: &str) -> bool {
+    let Some(line) = crate::profile::invocation(command, None) else {
+        return false;
+    };
+    let words: Vec<_> = line.words[1..].iter().map(String::as_str).collect();
+    !line.unresolved
+        && !words
+            .iter()
+            .any(|word| word.split('=').next() == Some("--setting-sources"))
+        && values(&words).is_empty()
+}
+
 #[derive(Default)]
 pub(super) struct Named {
     /// The command names something that `--setting-sources user` may not leave out.

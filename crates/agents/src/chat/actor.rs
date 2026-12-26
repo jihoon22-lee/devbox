@@ -9,6 +9,7 @@ mod hold;
 mod idle;
 #[cfg(test)]
 mod idle_tests;
+mod instruct;
 mod link;
 mod records;
 mod reopen;
@@ -16,6 +17,8 @@ mod reopen;
 mod retry_tests;
 mod setting;
 mod trust;
+#[cfg(test)]
+mod waits_tests;
 mod watch;
 
 pub(super) use attach::runs;
@@ -25,21 +28,20 @@ pub(super) use records::{Ask, Sends};
 use super::{
     alone::Turn,
     apply::{Change, apply},
-    conversation::features_of,
     launch::{LaunchError, TAKE_OVER},
     model::*,
     reopen::ReopenFor,
     restore::Found,
     store::{self as chats, ChatRow, ReadChat},
+    takes_input,
     wire::{CompactChat, ConfigureChat},
 };
 use crate::{
     model::{AgentTask, AgentsError},
     service::{AgentsService, Result, now_ms},
-    state::AgentState,
 };
 use devbox_harness::{
-    adapter::{self, ChatFeatures, Input},
+    adapter::{self, Input},
     client::{HostClient, HostTarget},
 };
 use devbox_protocol::{Fail, Internal};
@@ -62,6 +64,8 @@ const PUBLISH: Duration = Duration::from_millis(50);
 const NOTICE_BYTES: usize = 32 * 1024;
 /// How long a tool has to open after it started.
 const OPEN: Duration = Duration::from_secs(90);
+/// The same from the moment on when it waits for another program: the adapter asks for 90 seconds.
+const OPEN_WAITING: Duration = Duration::from_secs(180);
 /// How long an ending tool has before its generation is taken back.
 const END: Duration = Duration::from_secs(10);
 
@@ -301,19 +305,12 @@ impl Actor {
         }
     }
 
-    async fn features(&mut self) -> Result<ChatFeatures> {
-        let (chat, task) = self.row().await?;
-        self.svc.chat_profile(&task, &chat.record.tool)?;
-        Ok(features_of(&chat.record))
-    }
-
-    /// A task that closed while its conversation was held takes nothing any more. While a process
-    /// of before is out of reach nothing is opened, sent or set.
+    /// A task that closed or moved to a terminal while its conversation was held takes nothing any
+    /// more. While a process of before is out of reach nothing is opened, sent or set.
     async fn refuse_old(&mut self, message: ActorMessage) -> Option<ActorMessage> {
         let task = self.svc.get(&self.id).await;
-        if matches!(&task, Ok(task) if task.state == AgentState::Closed) {
-            let state = "closed".into();
-            refuse(message, AgentsError::BadState { state }.into());
+        if let Ok(Err(over)) = task.as_ref().map(takes_input) {
+            refuse(message, over.into());
             return None;
         }
         let unknown = task.is_ok_and(|task| {
@@ -384,7 +381,7 @@ impl Actor {
             ActorMessage::Submit { request, reply } => match self.features().await {
                 Ok(features) => {
                     let adapter = self.link.as_ref().and_then(|link| link.adapter.as_deref());
-                    let ask = Ask::submit_to(request, features, adapter);
+                    let ask = Ask::submit_to(request, features, self.svc.paths.clone(), adapter);
                     self.ask_to_send(ask, reply).await
                 }
                 Err(error) => {
@@ -393,8 +390,11 @@ impl Actor {
             },
             ActorMessage::Queue { request, reply } => match self.features().await {
                 Ok(features) => {
-                    self.ask_to_send(Ask::change(request, features), reply)
-                        .await
+                    self.ask_to_send(
+                        Ask::change(request, features, self.svc.paths.clone()),
+                        reply,
+                    )
+                    .await
                 }
                 Err(error) => {
                     let _ = reply.send(Err(error));

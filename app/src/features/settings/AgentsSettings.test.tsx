@@ -45,6 +45,8 @@ test("agent settings filter tool checks, copy actual config path and refresh onl
   const { wire } = await setup();
   expect(screen.getByText("PATH에서 찾지 못했습니다")).toBeInTheDocument();
   expect(screen.getByText("Claude Code ·")).toBeInTheDocument();
+  // Where the profile is kept, unlike a start profile.
+  expect(screen.getByText("Claude Code ·")).toHaveTextContent("Claude Code · claude 설정 파일");
   expect(screen.queryByText("systemd가 켜져 있습니다")).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "설정 파일 위치 복사" }));
   expect(copy).toHaveBeenCalledWith(info.configPath);

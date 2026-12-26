@@ -34,6 +34,13 @@ test("agent errors use actual generated file details and terminal codes", () => 
   }
 });
 
+test("a conversation that is not imported names the folder's settings when they are why", () => {
+  expect(messageFor("agents.import_refused", { reason: "folderSettings" }).action).toContain("폴더 설정을 확인");
+  expect(messageFor("agents.import_refused", { reason: "notFound" }).action).toBe(
+    "대화와 폴더를 확인하고 다시 가져오세요.",
+  );
+});
+
 test("a folder is told of settings files only where there are any", () => {
   expect(messageFor("agents.folder_trust", { files: [".codex/config.toml"] }).title).toBe(
     "이 폴더에 도구 설정 파일이 있습니다",
@@ -60,6 +67,17 @@ test("a prompt a tool could read as an option says why it is not passed and whic
       '앞에 다른 말을 붙여 다시 시작하세요. 도구가 받는다면 도구 프로필의 promptArg를 "--prompt="처럼 =로 끝나게 적거나 "--"로 바꿔도 됩니다.',
   });
   expect(messageFor("agents.prompt_option").title).toContain("이 도구가 옵션으로");
+});
+
+test("a refused image says what is wrong with it", () => {
+  for (const [reason, title, action] of [
+    ["type", "PNG, JPEG, GIF, WebP 그림만 보낼 수 있습니다", "다른 형식으로 바꿔 다시 넣으세요."],
+    ["size", "그림은 모두 합쳐 10 MiB까지 보낼 수 있습니다", "크기를 줄이거나 몇 개를 빼세요."],
+    ["count", "한 지시에 그림을 8개까지 넣을 수 있습니다", "몇 개를 빼세요."],
+    ["hash", "올리는 동안 그림이 바뀌었습니다", "다시 넣으세요."],
+  ]) {
+    expect(messageFor("agents.image_refused", { reason })).toEqual({ title, action });
+  }
 });
 
 test("a leftover hooks folder beside the work folder is named, with what to do about it", () => {

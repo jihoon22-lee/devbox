@@ -358,8 +358,12 @@ impl Run {
         let id = self.next_id();
         self.give(Input::Do(Command::Instruct {
             id: id.clone(),
-            content: ChatContent::Text { text: text.into() },
+            content: ChatContent::Text {
+                text: text.into(),
+                images: vec![],
+            },
             settings: ChosenSettings::default(),
+            images: vec![],
         }));
         id
     }
@@ -370,7 +374,10 @@ impl Run {
         self.give(Input::Do(Command::Steer {
             id: id.clone(),
             turn: turn.into(),
-            content: ChatContent::Text { text: text.into() },
+            content: ChatContent::Text {
+                text: text.into(),
+                images: vec![],
+            },
         }));
         id
     }

@@ -80,6 +80,10 @@ pub struct ChatConversation {
     /// The background work the tool told of. `None` when it cannot be known.
     pub work: Option<Vec<ChatWork>>,
     pub folder_settings: Option<FolderSettings>,
+    /// The tool is asked again and again to open: another program has the conversation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub waits_tool: bool,
 }
 
 /// What decides the permission in the user's place.

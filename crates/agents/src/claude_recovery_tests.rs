@@ -8,6 +8,7 @@ fn request(task: &AgentTask, action: ConversationAction) -> RecoverConversation 
     RecoverConversation {
         id: task.id.clone(),
         updated_ms: task.updated_ms,
+        plan: None,
         action,
     }
 }

@@ -13,6 +13,8 @@ fn start(request_id: &str, target: StartTarget) -> StartAgentTask {
         mode: Default::default(),
         settings: None,
         trust: None,
+        handover: false,
+        confirm_folder_settings: false,
     }
 }
 
@@ -85,7 +87,23 @@ async fn register(f: &Fixture, name: &str, git_init: bool) -> (PathBuf, String) 
 async fn the_same_request_returns_the_same_task_after_a_restart_and_after_it_ended() {
     let mut f = Fixture::new().await;
     let request = start("req-1", worktree(&f.project));
+    let lookup = request.clone();
+    assert!(
+        f.svc
+            .started(lookup.clone())
+            .await
+            .expect("before")
+            .is_none()
+    );
     let first = f.svc.start(request.clone()).await.expect("start");
+    assert_eq!(
+        f.svc
+            .started(lookup)
+            .await
+            .expect("committed")
+            .map(|hit| hit.id),
+        Some(first.id.clone())
+    );
     f.drain().await;
     let made = counts(&f).await;
 
@@ -385,12 +403,14 @@ async fn one_request_to_two_services_leaves_one_task_and_one_folder() {
 async fn a_task_too_large_to_store_takes_its_folder_away() {
     let f = Fixture::new().await;
     let large = crate::start_task::Start {
+        handover: false,
         trust: None,
         chat: None,
         title: Some("large".into()),
         prompt: "x".repeat(crate::limits::TASK_BYTES),
         profile_id: "claude".into(),
         request: ("req-1".into(), "hash".into()),
+        carried: None,
     };
     let refused = f.svc.start_in_folder(large, None, None).await;
     assert!(
@@ -432,4 +452,125 @@ fn a_request_without_a_mode_hashes_as_before() {
         crate::start_task::content_hash(&chat).expect("hash"),
         crate::start_task::content_hash(&request).expect("hash")
     );
+}
+
+#[tokio::test]
+async fn handovers_refuse_redirects_and_require_separate_terminal_consent() {
+    let f = Fixture::new().await;
+    let mut profile = crate::profile::resolve(&[], "claude").expect("profile");
+    profile.command.push_str(" --resume previous");
+    let svc = restarted(&f, vec![profile]);
+    let profiles = svc.profiles();
+    assert!(profiles.handover_blocked.contains(&"claude".to_owned()));
+    assert!(
+        profiles
+            .terminal_folder_warning
+            .contains(&"codex".to_owned())
+    );
+    let mut request = start("handover", StartTarget::Managed { project_id: None });
+    request.handover = true;
+    assert!(matches!(
+        svc.start(request.clone()).await,
+        Err(Fail::Domain(AgentsError::HandoverBlocked {}))
+    ));
+    request.profile = "codex".into();
+    assert!(matches!(
+        svc.start(request).await,
+        Err(Fail::Domain(AgentsError::ConfirmFolderSettings {}))
+    ));
+    assert_eq!(counts(&f).await, (0, 0));
+}
+
+#[tokio::test]
+async fn a_handover_rechecks_the_exact_folder() {
+    let f = Fixture::new().await;
+    let here = f.root.path().join("here");
+    std::os::unix::fs::symlink(f.root.path(), &here).expect("link");
+    let mut request = start(
+        "handover",
+        StartTarget::Directory {
+            path: here.display().to_string(),
+            project_id: None,
+        },
+    );
+    request.handover = true;
+    assert!(matches!(
+        f.svc.start(request).await,
+        Err(Fail::Domain(AgentsError::PastUnavailable {
+            reason: crate::PastReason::FolderGone
+        }))
+    ));
+    assert_eq!(counts(&f).await, (0, 0));
+}
+
+#[tokio::test]
+async fn claude_cannot_exclude_a_named_project_mcp_file_in_a_terminal() {
+    let f = Fixture::new().await;
+    let mut profile = crate::profile::resolve(&[], "claude").expect("profile");
+    profile.command.push_str(" --mcp-config tools.json");
+    let svc = restarted(&f, vec![profile]);
+    assert!(
+        svc.profiles()
+            .terminal_folder_warning
+            .contains(&"claude".to_owned())
+    );
+    let mut request = start("mcp", StartTarget::Managed { project_id: None });
+    request.handover = true;
+    assert!(matches!(
+        svc.start(request).await,
+        Err(Fail::Domain(AgentsError::ConfirmFolderSettings {}))
+    ));
+    assert_eq!(counts(&f).await, (0, 0));
+}
+
+#[tokio::test]
+async fn a_damaged_closed_row_reserves_its_branch_without_stopping_other_starts() {
+    let f = Fixture::new().await;
+    let project = f.project.clone();
+    f.svc
+        .db
+        .write(move |tx| {
+            let mut task =
+                crate::chat::test_fixture::task("broken", "cli", crate::state::AgentState::Closed);
+            task.project_id = Some(project);
+            task.closed_ms = Some(1);
+            task.branch = Some("agent/occupied".into());
+            store::put(tx, &task)?;
+            tx.execute(
+                "UPDATE agents_tasks SET body=json_set(body,'$.id','another') WHERE id='broken'",
+                [],
+            )
+        })
+        .await
+        .expect("owned damage");
+    assert!(f.svc.get("broken").await.is_err());
+    f.svc
+        .start(start("fresh", StartTarget::Managed { project_id: None }))
+        .await
+        .expect("unrelated start");
+    let mut reserved = worktree(&f.project);
+    if let StartTarget::Worktree { branch, .. } = &mut reserved {
+        *branch = Some("occupied".into());
+    }
+    assert!(f.svc.start(start("occupied", reserved)).await.is_err());
+    f.drain().await;
+}
+
+#[tokio::test]
+async fn a_start_lookup_compares_the_exact_attempt_before_releasing_a_draft() {
+    let f = Fixture::new().await;
+    let first = start("lost", StartTarget::Managed { project_id: None });
+    let task = f.svc.start(first.clone()).await.expect("start");
+    for (prompt, same) in [("", true), ("edited", false)] {
+        let mut submitted = first.clone();
+        submitted.prompt = prompt.into();
+        let params = serde_json::from_value(serde_json::to_value(submitted).expect("serialize"))
+            .expect("lookup");
+        let answer = f.svc.started(params).await.expect("read");
+        assert_eq!(
+            serde_json::to_value(answer).expect("result"),
+            serde_json::json!({"id":task.id,"same":same})
+        );
+    }
+    f.drain().await;
 }

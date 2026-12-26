@@ -1,0 +1,41 @@
+.rows {
+  display: grid;
+  gap: var(--space-1);
+  max-height: 35vh;
+  overflow: auto;
+}
+.rows > button {
+  height: auto;
+  justify-content: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.rows > [aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--bg-2);
+}
+.moves {
+  position: fixed;
+  inset: auto var(--space-4) var(--space-4) auto;
+  z-index: 30;
+  max-height: 40vh;
+  max-width: min(30rem, 90vw);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: var(--space-3);
+  background: var(--bg-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-1);
+}
+.recovery {
+  max-height: 30vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.recovery pre,
+.moves pre {
+  white-space: pre-wrap;
+  user-select: text;
+}

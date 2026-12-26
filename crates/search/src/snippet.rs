@@ -22,7 +22,7 @@ pub(crate) fn find_all(matcher: &RegexMatcher, text: &str, max: usize) -> Vec<Ra
 /// line, at most `lead` characters before the match (the text start when there
 /// is none). Line breaks and tabs become spaces (one UTF-16 unit each, so the
 /// ranges stay valid); ranges are clipped to the excerpt.
-pub(crate) fn excerpt(
+pub fn excerpt(
     text: &str,
     matches: &[Range<usize>],
     max_chars: usize,

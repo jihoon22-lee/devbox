@@ -32,8 +32,8 @@ export async function watchFor(page: Page, text: string): Promise<() => Promise<
 }
 
 /**
- * Two instructions wait behind a request. `popup` writes in the box of the first, and in the middle of a syllable
- * `page` changes the second and lets both go. What was written goes into the draft of `popup`.
+ * Save the second row before starting the single unfinished edit. While the popup composes a syllable,
+ * the main window finds that edit instead of replacing it, then lets both instructions go.
  */
 export async function editWhileSent(page: Page, popup: Page, tool: ChatTool) {
   await send(page, "run: true");
@@ -51,6 +51,13 @@ export async function editWhileSent(page: Page, popup: Page, tool: ChatTool) {
     await expect(box(window)).toBeFocused();
   };
 
+  await edit(page, "둘째 예약");
+  await box(page).fill("둘째 고침");
+  await button(page, "저장").click();
+  await expect(box(page)).toHaveCount(0);
+  await expect(waitingWith(page, "둘째 고침")).toBeFocused();
+  await waitingWith(popup, "둘째 고침").waitFor();
+
   await edit(popup, "첫 예약");
   const ime = new Ime(popup, await popup.context().newCDPSession(popup));
   await ime.type(" 고침", { finish: false });
@@ -60,12 +67,16 @@ export async function editWhileSent(page: Page, popup: Page, tool: ChatTool) {
   );
   expect(share).toBeLessThanOrEqual(0.4);
 
-  await edit(page, "둘째 예약");
-  await box(page).fill("둘째 고침");
-  await button(page, "저장").click();
+  const second = waitingWith(page, "둘째 고침").getByRole("button", { name: "고치기", exact: true });
+  await second.click();
+  await expect(queue(page)).toContainText("고치던 지시를 먼저 저장하거나 취소하세요.");
+  await button(page, "고치던 지시로 이동").click();
+  await expect(box(page)).toBeFocused();
+  await expect(box(page)).toHaveValue("첫 예약 고침");
+  await expect(second).toBeDisabled();
+  await button(page, "취소").click();
   await expect(box(page)).toHaveCount(0);
-  await expect(waitingWith(page, "둘째 고침")).toBeFocused();
-  await waitingWith(popup, "둘째 고침").waitFor();
+  await expect(box(popup)).toHaveValue("첫 예약 고침");
 
   await pressAllow(allow);
   await expect(queue(popup)).toContainText("그 사이 이 지시를 보냈습니다. 고친 글은 여기에 있습니다.");

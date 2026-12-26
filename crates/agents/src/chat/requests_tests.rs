@@ -20,6 +20,7 @@ const FEATURES: ChatFeatures = ChatFeatures {
     compact: true,
     slash_text: true,
     work: true,
+    images: false,
 };
 
 pub(super) type Said = Result<Option<Command>, AgentsError>;
@@ -106,14 +107,16 @@ pub(super) async fn asked(
         generation: 1,
         content: ChatContent::Text {
             text: request.into(),
+            images: vec![],
         },
         how,
         trust: None,
         stop_running: false,
         confirmed: None,
     };
+    let paths = f.svc.paths.clone();
     f.write(id, move |tx, chat, task| {
-        Ok(said_as(submit(tx, chat, task, &p, FEATURES, true))?.map(|_| ()))
+        Ok(said_as(submit(tx, chat, task, &p, FEATURES, &paths, true))?.map(|_| ()))
     })
     .await
 }

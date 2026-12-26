@@ -395,6 +395,8 @@ async fn ended_launch(f: &Fixture, log: &Path, link: Option<String>) -> AgentTas
             profile: "claude".into(),
             prompt: String::new(),
             trust: None,
+            handover: false,
+            confirm_folder_settings: false,
         })
         .await
         .expect("start");
@@ -522,6 +524,7 @@ async fn a_failed_conversation_resume_keeps_the_task_and_files() {
             id: kept.id,
             updated_ms: kept.updated_ms,
             action: ConversationAction::StartNew,
+            plan: None,
         })
         .await
         .expect("new conversation");

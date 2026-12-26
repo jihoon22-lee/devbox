@@ -584,3 +584,13 @@ async fn ensure_domain_with_replay_checks_only_the_current_version() -> Result<(
     assert!(!db.ensure_domain_with_replay("search", 2, "INVALID SQL", pending)?);
     Ok(())
 }
+
+#[tokio::test]
+async fn the_writer_overwrites_what_it_deletes() {
+    let (_dir, db) = fixture();
+    let secure = db
+        .write(|tx| tx.query_row("PRAGMA secure_delete", [], |r| r.get::<_, i64>(0)))
+        .await
+        .expect("writer secure_delete");
+    assert_eq!(secure, 2, "2 is FAST");
+}

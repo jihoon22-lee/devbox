@@ -52,9 +52,9 @@ use super::rpc::settings::Settings;
 use super::rpc::talk::Talk;
 use super::rpc::{self, Complaint};
 use super::{
-    Adapter, ChatFeatures, Command, Event, FolderSettings, Helper, IgnoredOption, Input, Open,
-    Place, Probe, ProcessStep, Saved, Step, Stream, Support, SupportItem, Tool, TrustFiles,
-    WriteKind,
+    Adapter, ChatFeatures, Command, Conversation, Event, FolderSettings, Helper, IgnoredOption,
+    ImageForm, Input, Kept, Open, Place, Probe, ProcessStep, Saved, Step, Stream, Support,
+    SupportItem, Tool, TrustFiles, WriteKind,
 };
 use crate::model::{Applies, PermissionChoice, SettingKey};
 use serde::{Deserialize, Serialize};
@@ -117,7 +117,12 @@ impl Tool for Omp {
             slash_text: true,
             stops_subagents: false,
             work: true,
+            images: true,
         }
+    }
+
+    fn images(&self) -> ImageForm {
+        ImageForm::Bytes
     }
 
     fn recall(&self, open: &mut Open, place: &Place<'_>) -> io::Result<()> {
@@ -197,8 +202,94 @@ impl Tool for Omp {
         Duration::from_secs(30)
     }
 
+    fn action_words(&self) -> &'static [&'static str] {
+        &[
+            "acp",
+            "agents",
+            "anonymize",
+            "auth",
+            "auth-broker",
+            "auth-gateway",
+            "bash",
+            "bench",
+            "browser-relay",
+            "cleanse",
+            "clip",
+            "collab",
+            "commit",
+            "completions",
+            "compress",
+            "config",
+            "debug",
+            "dry-balance",
+            "find",
+            "gallery",
+            "gc",
+            "git",
+            "grep",
+            "grievances",
+            "if-bench",
+            "images",
+            "install",
+            "join",
+            "login",
+            "models",
+            "mv",
+            "play",
+            "plugin",
+            "predict",
+            "ps",
+            "read",
+            "render",
+            "render-system",
+            "say",
+            "search",
+            "secrets",
+            "session",
+            "setup",
+            "sh",
+            "share",
+            "shell",
+            "size-bench",
+            "skill",
+            "spot",
+            "ssh",
+            "stats",
+            "stream",
+            "tiny-models",
+            "token",
+            "toks",
+            "ttsr",
+            "update",
+            "usage",
+            "wm-bench",
+            "worktree",
+            "wrapped",
+            "zsh",
+        ]
+    }
+
     fn ignored(&self, words: &[String]) -> Vec<IgnoredOption> {
         probe::ignored(words, &["--mode", "--print", "-p", "--cwd"])
+    }
+
+    fn kept(&self, conversation: &Conversation, _place: &Place<'_>) -> Kept {
+        rpc::Record::kept(conversation)
+    }
+
+    fn cli_id(&self, conversation: &Conversation) -> Option<String> {
+        rpc::Record::cli_id(conversation)
+    }
+
+    fn cli_permission(&self, permission: &str) -> Option<Vec<String>> {
+        Some(vec![
+            "--approval-mode".into(),
+            own::mode(permission)?.into(),
+        ])
+    }
+
+    fn from_cli(&self, session: &str, stored: &Conversation) -> Option<Conversation> {
+        rpc::Record::from_cli(session, stored)
     }
 
     fn open(&self, open: Open) -> Box<dyn Adapter> {
@@ -363,10 +454,15 @@ impl Adapter for Session {
                     self.0.settings.set(&mut step, &mut self.0.pipe, key, value);
                 }
             }
-            Input::Do(Command::Instruct { id, content, .. }) => {
+            Input::Do(Command::Instruct {
+                id,
+                content,
+                images,
+                ..
+            }) => {
                 // A value of `settings` that applies by itself has already been set.
                 if self.0.phase == Phase::Opened {
-                    self.instruct(&mut step, id, &content);
+                    self.instruct(&mut step, id, &content, &images);
                 }
             }
             Input::Do(Command::Steer { id, turn, content }) => {

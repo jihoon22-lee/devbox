@@ -15,6 +15,17 @@ const MAX_DIFFS: usize = 1024 * 1024;
 const MAX_FILES: usize = 200;
 const MAX_HIDDEN_NAME: usize = 64;
 
+/// An image that came for an instruction and is whole.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatImage {
+    pub id: String,
+    pub name: String,
+    /// What its first bytes say: PNG, JPEG, GIF or WebP.
+    pub mime: String,
+    pub size: u64,
+}
+
 /// What is stored of an item and what the app is shown.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(
@@ -31,6 +42,10 @@ pub enum ChatItemBody {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         instruction: Option<String>,
+        /// The images of that instruction. Written by the actor too.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(as = "Option<Vec<ChatImage>>", optional)]
+        images: Vec<ChatImage>,
     },
     Answer {
         #[serde(default)]
@@ -191,6 +206,10 @@ pub enum NoticeCode {
     /// Idle conversations of this tool are no longer ended, because one could not be opened
     /// again.
     IdleStopOff,
+    /// Only the end of a conversation that was made outside Devbox was taken over.
+    ImportCut,
+    /// The text holds the number of unreadable entries in the imported history.
+    ImportUnreadable,
 }
 
 impl ChatItemBody {

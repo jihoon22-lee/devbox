@@ -161,7 +161,7 @@ export const AGENT_MESSAGES: Messages<Domain> = {
   },
   "agents.tool_running": {
     title: "도구가 아직 실행 중입니다.",
-    action: "도구까지 끝내려면 확인 창에서 [세션 끝내기]를 누르세요.",
+    action: "도구가 끝난 뒤 [재개]를 다시 누르세요. 도구까지 끝내려면 확인 창에서 [세션 끝내기]를 누르세요.",
   },
   "agents.close_unavailable": {
     title: "이 작업은 폐기나 병합으로 닫습니다.",
@@ -194,6 +194,18 @@ export const AGENT_MESSAGES: Messages<Domain> = {
   "agents.old_process": {
     title: "이전에 실행한 도구가 남아 있어 바꿀 수 없습니다",
     action: "[재연결]하거나 작업을 끝내세요.",
+  },
+  "agents.move_refused": {
+    title: "도구가 거절한 지시가 남아 있습니다",
+    action: "먼저 [초안으로 되돌리기]를 누르세요.",
+  },
+  "agents.handover_blocked": {
+    title: "이 프로필은 다른 폴더나 대화에서 시작할 수 있습니다",
+    action: "다른 프로필을 고르세요.",
+  },
+  "agents.confirm_folder_settings": {
+    title: "터미널에서 폴더의 도구 설정을 제외할 수 없습니다",
+    action: "폴더의 도구 설정을 사용해도 되는지 확인하세요.",
   },
   "agents.turn_running": {
     title: "답변 중이라 보내지 않았습니다",
@@ -252,6 +264,36 @@ export const AGENT_MESSAGES: Messages<Domain> = {
   "agents.compact_unavailable": {
     title: "지금은 문맥을 압축할 수 없습니다",
     action: "답변과 요청이 끝난 뒤 다시 시도하세요.",
+  },
+  "agents.image_refused": (d) => {
+    const reason = field(d, "reason");
+    if (reason === "size") {
+      return {
+        title: "그림은 모두 합쳐 10 MiB까지 보낼 수 있습니다",
+        action: "크기를 줄이거나 몇 개를 빼세요.",
+      };
+    }
+    if (reason === "count") {
+      return { title: "한 지시에 그림을 8개까지 넣을 수 있습니다", action: "몇 개를 빼세요." };
+    }
+    if (reason === "hash") return { title: "올리는 동안 그림이 바뀌었습니다", action: "다시 넣으세요." };
+    return {
+      title: "PNG, JPEG, GIF, WebP 그림만 보낼 수 있습니다",
+      action: "다른 형식으로 바꿔 다시 넣으세요.",
+    };
+  },
+  // Not shown: the app sends the rest from where the daemon is.
+  "agents.image_offset": { title: "그림을 다 올리지 못했습니다", action: "다시 시도하세요." },
+  "agents.image_missing": { title: "그림을 찾을 수 없습니다", action: "그림을 빼거나 다시 넣으세요." },
+  "agents.images_unsupported": {
+    title: "이 도구는 그림을 받지 않습니다",
+    action: "그림을 빼고 보내세요.",
+  },
+  "agents.preset_name_taken": { title: "같은 이름의 시작 프로필이 있습니다", action: "다른 이름을 쓰세요." },
+  "agents.preset_changed": { title: "다른 창에서 이 시작 프로필을 바꿨습니다", action: "다시 열어 확인하세요." },
+  "agents.preset_limit": {
+    title: "시작 프로필은 50개까지 저장할 수 있습니다",
+    action: "쓰지 않는 것을 지우세요.",
   },
   "agents.chat_unsupported": chatUnsupported,
   "agents.chat_settings_path": { title: "OpenCode 설정 경로를 확인할 수 없어 터미널에서만 시작할 수 있습니다." },
@@ -329,6 +371,20 @@ export const AGENT_MESSAGES: Messages<Domain> = {
   "agents.request_reused": (d) => ({
     title: `이 요청으로 이미 시작한 작업이 있습니다: ${field(d, "title")}`,
     action: "그 작업은 목록에서 여세요. 지금 내용으로 따로 시작하려면 내용을 고친 뒤 [시작]을 누르세요.",
+  }),
+  "agents.task_deleted": { title: "기록을 지운 작업입니다", action: "새 작업으로 시작하세요." },
+  "agents.past_unavailable": { title: "이 대화는 이어서 할 수 없습니다", action: "새 작업으로 시작하세요." },
+  "agents.conversation_held": { title: "이미 이어서 하고 있는 작업이 있습니다", action: "그 작업으로 가세요." },
+  "agents.confirm_alone": {
+    title: "다른 곳에서 이 대화를 닫았는지 확인해 주세요",
+    action: "닫은 것을 확인하고 다시 이어서 하세요.",
+  },
+  "agents.import_refused": (d) => ({
+    title: "이 대화를 가져올 수 없습니다",
+    action:
+      field(d, "reason") === "folderSettings"
+        ? "이 도구로 대화를 열 때 폴더 설정을 확인한 뒤 다시 가져오세요. 믿는 설정만 허용하세요."
+        : "대화와 폴더를 확인하고 다시 가져오세요.",
   }),
   "agents.folder_invalid": (d) => ({
     title: `폴더를 열 수 없습니다: ${field(d, "path")}`,

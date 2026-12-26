@@ -4,6 +4,7 @@ use super::requests::shown_changes;
 use super::wire::{self, ToolCall};
 use super::{OpenItem, Session};
 use crate::adapter::diff::whole;
+use crate::adapter::importing::{over, placeholder};
 use crate::adapter::{Event, ItemUpdate, Step};
 use crate::model::text::{Cleaner, clean, patch, short_id, visible};
 use crate::model::{
@@ -180,6 +181,37 @@ fn body(kind: &str, item: &RawValue, completed: bool) -> Option<(ChatItemBody, C
     Some((body, cleaner))
 }
 
+/// An item of a thread that is only read. An instruction of ours is one here too: this
+/// conversation has no other sign of it.
+pub(super) fn past(raw: &RawValue) -> Option<ChatItemBody> {
+    let head: wire::ItemHead = wire::read(raw)?;
+    if head.kind == "userMessage" {
+        let said: wire::UserMessage = wire::read(raw)?;
+        let parts = said
+            .content
+            .iter()
+            .map(|part| match part.kind.as_str() {
+                "text" | "" => part.text.as_deref(),
+                kind => Some(placeholder(kind)),
+            })
+            .collect::<Option<Vec<_>>>()?;
+        if parts.is_empty() {
+            return None;
+        }
+        return Some(ChatItemBody::User {
+            text: clean(&parts.join("\n")),
+            instruction: None,
+            images: vec![],
+        });
+    }
+    let (body, _) = body(
+        &head.kind,
+        raw,
+        !matches!(head.kind.as_str(), "commandExecution" | "fileChange"),
+    )?;
+    Some(over(body))
+}
+
 impl Session {
     /// `item/started` and `item/completed`. Item ids start over in every turn.
     pub(super) fn item(&mut self, step: &mut Step, params: &RawValue, completed: bool) {
@@ -275,6 +307,7 @@ impl Session {
             body: ChatItemBody::User {
                 text: clean(&texts(&said.content)),
                 instruction: None,
+                images: vec![],
             },
         }));
     }
@@ -362,5 +395,20 @@ impl Session {
                 text: clean(&lines.join("\n")),
             },
         }));
+    }
+}
+
+#[test]
+fn imported_edits_need_positive_completion() {
+    for status in [None, Some("future"), Some("completed")] {
+        let mut item = serde_json::json!({"type":"fileChange","id":"edit","changes":[]});
+        if let Some(status) = status {
+            item["status"] = status.into();
+        }
+        let item = serde_json::value::to_raw_value(&item).expect("fixture");
+        let Some(ChatItemBody::Files { status: actual, .. }) = past(&item) else {
+            panic!("file change")
+        };
+        assert_eq!(actual == ItemStatus::Done, status == Some("completed"));
     }
 }

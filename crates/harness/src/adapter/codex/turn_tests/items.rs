@@ -2,9 +2,9 @@
 
 use super::{accepted, append, instruct, item, notice, played, running, started, update};
 use crate::adapter::codex::Codex;
-use crate::adapter::codex::open_tests::{Drive, open_of};
+use crate::adapter::codex::open_tests::{Drive, hi, open_of};
 use crate::adapter::codex::replay::{Play, replay};
-use crate::adapter::{ChatContent, Command, Event, Input, Tool};
+use crate::adapter::{Command, Event, Input, Tool};
 use crate::model::*;
 use serde_json::{Value, json};
 
@@ -38,6 +38,7 @@ fn every_kind_of_item_becomes_a_common_one() {
             ChatItemBody::User {
                 text: "a\nb".into(),
                 instruction: None,
+                images: vec![],
             },
         ),
         (
@@ -324,7 +325,7 @@ fn a_settled_instruction_is_not_kept() {
     drive.command(Command::Steer {
         id: "settled-steer".into(),
         turn: "u-49".into(),
-        content: ChatContent::Text { text: "hi".into() },
+        content: hi(),
     });
     drive.error("turn/steer", "no");
     let lost = drive.unconfirmed(Input::Do(instruct(

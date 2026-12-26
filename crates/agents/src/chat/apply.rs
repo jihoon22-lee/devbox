@@ -200,6 +200,7 @@ pub fn process_over(
     chat.record.awaiting_turn = None;
     chat.record.tool_process = None;
     chat.record.work = None;
+    chat.record.waits_tool = false;
     chat.record.clear_stop();
     settings::over(&mut chat.record);
     chat.record.process = ChatProcess::Off;

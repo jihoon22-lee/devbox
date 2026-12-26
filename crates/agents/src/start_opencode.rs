@@ -51,3 +51,22 @@ pub(super) fn server_choice(tool: &str, phase_file: &str) -> (String, &'static s
     );
     (lines, " $standalone")
 }
+
+/// The server check sees the policy alone. Only the terminal loads the plugin.
+pub(super) fn with_plugin(content: Option<&str>, plugin: String) -> String {
+    use serde_json::value::RawValue;
+    use std::collections::BTreeMap;
+    let mut config: BTreeMap<String, Box<RawValue>> = content
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or_default();
+    let mut plugins: Vec<Box<RawValue>> = config
+        .remove("plugin")
+        .and_then(|raw| serde_json::from_str(raw.get()).ok())
+        .unwrap_or_default();
+    plugins.push(serde_json::value::to_raw_value(&plugin).expect("plugin URL"));
+    config.insert(
+        "plugin".into(),
+        serde_json::value::to_raw_value(&plugins).expect("plugin list"),
+    );
+    serde_json::to_string(&config).expect("adapter settings")
+}

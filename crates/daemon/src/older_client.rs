@@ -99,6 +99,7 @@ mod tests {
         ];
         let mut items = old.to_vec();
         items.insert(1, task("ended", Some("ended")));
+        items.insert(3, task("imported", Some("imported")));
         items.push(json!({"id":"unlinked","projectId":null,"baseBranch":"main","closedHow":null}));
         items.push(json!({"id":"baseless","projectId":"p","baseBranch":null,"closedHow":null}));
         let listed = answer(&json!({"rev":"7","items":items,"nextAfterId":"ended"}));

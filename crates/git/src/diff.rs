@@ -169,6 +169,10 @@ async fn changed_names(
     }
     names_args.push("--");
     let names = git(dir, &names_args).await?;
+    parse_names(&names)
+}
+
+pub(crate) fn parse_names(names: &str) -> Result<BTreeMap<String, FileChange>, GitError> {
     let mut map = BTreeMap::new();
     let mut entries = names.split_terminator('\0');
     while let Some(code) = entries.next() {

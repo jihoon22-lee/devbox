@@ -104,6 +104,7 @@ pub fn run() {
             platform::update_install::update_install_summary,
             platform::update_install::update_install_confirm,
             platform::popout::popout_create,
+            platform::popout::agent_popout_close,
             platform::popout::popout_set_title,
             platform::presence::window_shown
         ])

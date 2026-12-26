@@ -113,7 +113,10 @@ fn queued(drive: &mut Drive, id: &str) {
         Command::Steer {
             id: id.into(),
             turn: String::new(),
-            content: ChatContent::Text { text: id.into() },
+            content: ChatContent::Text {
+                text: id.into(),
+                images: vec![],
+            },
         },
     );
     fed(

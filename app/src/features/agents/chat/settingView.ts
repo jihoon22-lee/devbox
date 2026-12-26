@@ -1,8 +1,15 @@
 // What the head of a conversation says of one setting, and what can be chosen. The present value is what the
 // tool told: the name of a chosen one stands nowhere in its place.
-import type { Applies, ChatConversation, ChatModel, PendingState, SettingKey } from "../../../rpc/gen/rpc";
+import type {
+  Applies,
+  ChatConversation,
+  ChatModel,
+  PendingState,
+  PermissionChoice,
+  SettingKey,
+} from "../../../rpc/gen/rpc";
 import type { Choice } from "../../../ui";
-import type { ToolText } from "./toolText";
+import type { Rights, ToolText } from "./toolText";
 import type { Widening } from "./useAskFirst";
 
 export type { SettingKey };
@@ -20,7 +27,7 @@ export interface SettingView {
   message?: string;
 }
 
-const AS_SET = "도구 설정대로";
+export const AS_SET = "도구 설정대로";
 /** A chosen value should be in use, and the tool told nothing. */
 const UNTOLD = "확인 전";
 const REOPENS = "다시 열어 적용";
@@ -51,6 +58,8 @@ function ending(name: string): number {
   const code = (/\d/.test(last) ? "영일이삼사오육칠팔구"[Number(last)]! : last).charCodeAt(0) - 0xac00;
   return code >= 0 && code < 11172 ? code % 28 : 0;
 }
+export const topic = (name: string) => `${name}${ending(name) ? "은" : "는"}`;
+export const subject = (name: string) => `${name}${ending(name) ? "이" : "가"}`;
 const object = (name: string) => `${name}${ending(name) ? "을" : "를"}`;
 const toward = (name: string) => (name === AS_SET ? name : `${name}${[0, 8].includes(ending(name)) ? "로" : "으로"}`);
 
@@ -100,39 +109,70 @@ function goesAlong(chat: ChatConversation, key: SettingKey, chosen: string | nul
 }
 
 /** Whether `model` does not take the effort that is chosen. */
-export function dropsEffort({ chosen }: ChatConversation, model: ChatModel | undefined): boolean {
+export function dropsEffort({ chosen }: Pick<ChatConversation, "chosen">, model: ChatModel | undefined): boolean {
   return !!model && chosen.effort !== undefined && !model.efforts.includes(chosen.effort);
+}
+
+/** What a tool offers. */
+interface Offer {
+  models?: ChatModel[] | null;
+  permissions: PermissionChoice[];
+}
+const OWN: Choice = { value: null, label: AS_SET };
+/** The model the efforts go by. `null`: the tool's own. */
+const usedModel = ({ models }: Offer, model: string | null) =>
+  models?.find((each) => (model === null ? each.isDefault : each.value === model));
+
+/**
+ * What can be chosen, the tool's own setting first. Nothing where the tool offers nothing. `model` is the
+ * one in use: which efforts there are goes by it.
+ */
+export function choicesOf(key: SettingKey, from: Offer, model: string | null): Choice[] {
+  const { models, permissions } = from;
+  let offered: Choice[] | undefined;
+  if (key === "model")
+    offered = models?.map(({ value, label, isDefault }) => ({ value, label, ...(isDefault && { mark: "기본" }) }));
+  else if (key === "permission")
+    offered = permissions.map(({ value, label, note }) => ({ value, label, ...(note && { note }) }));
+  else
+    offered = usedModel(from, model)?.efforts.map((value) => {
+      const label = effortText(value);
+      return { value, label, ...(label !== value && { mark: value }) };
+    });
+  return offered?.length ? [OWN, ...offered] : [];
+}
+
+/** Why neither a model nor an effort can be chosen where `choicesOf` has none. */
+export function noChoice(key: "model" | "effort", from: Offer, model: string | null): string {
+  if (key === "model")
+    return from.models ? "이 도구에서는 모델을 바꿀 수 없습니다." : "도구가 모델 목록을 알려 주면 고를 수 있습니다.";
+  return usedModel(from, model) ? "이 모델에는 추론 수준이 없습니다." : "이 모델이 받는 추론 수준을 아직 모릅니다.";
+}
+
+/** The models, each that does not take the chosen effort with a word on it. */
+export function modelChoices(from: Offer, effort: string | undefined): Choice[] {
+  return choicesOf("model", from, null).map((choice) => {
+    const model = choice.value === null ? undefined : usedModel(from, choice.value);
+    if (!dropsEffort({ chosen: { effort } }, model)) return choice;
+    return { ...choice, mark: [choice.mark, "추론은 도구 설정대로"].filter(Boolean).join(" · ") };
+  });
 }
 
 type List = Pick<SettingView, "choices" | "message">;
 
 function modelList(chat: ChatConversation): List {
-  const { models } = chat;
-  if (!models) return { choices: [], message: "도구가 모델 목록을 알려 주면 고를 수 있습니다." };
-  if (!models.length) return { choices: [], message: "이 도구에서는 모델을 바꿀 수 없습니다." };
-  const markOf = (model: ChatModel) =>
-    [model.isDefault && "기본", dropsEffort(chat, model) && "추론은 도구 설정대로"].filter(Boolean).join(" · ");
-  const choices = models.map((model) => {
-    const mark = markOf(model);
-    return { value: model.value, label: model.label, ...(mark && { mark }) };
-  });
-  return { choices: [{ value: null, label: AS_SET }, ...choices] };
+  const choices = modelChoices(chat, chat.chosen.effort);
+  return choices.length ? { choices } : { choices, message: noChoice("model", chat, null) };
 }
 
 function effortList(chat: ChatConversation): List {
-  const used = chat.chosen.model ?? chat.reported.model;
-  const model = used === undefined ? chat.models?.find((each) => each.isDefault) : modelOf(chat, used);
-  if (!model) return { choices: [], message: "이 모델이 받는 추론 수준을 아직 모릅니다." };
-  if (!model.efforts.length) return { choices: [], message: "이 모델에는 추론 수준이 없습니다." };
-  const choices = model.efforts.map((value) => {
-    const label = effortText(value);
-    return { value, label, ...(label !== value && { mark: value }) };
-  });
-  return { choices: [{ value: null, label: AS_SET }, ...choices] };
+  const used = chat.chosen.model ?? chat.reported.model ?? null;
+  const choices = choicesOf("effort", chat, used);
+  return choices.length ? { choices } : { choices, message: noChoice("effort", chat, used) };
 }
 
-const ownNote = (chat: ChatConversation, text: ToolText) =>
-  text.asConfigured(chat) ?? "도구 설정에 적힌 권한을 씁니다.";
+/** What the tool's own permission means. */
+export const ownNote = (chat: Rights, text: ToolText) => text.asConfigured(chat) ?? "도구 설정에 적힌 권한을 씁니다.";
 const ownPermission = (chat: ChatConversation, text: ToolText): Choice => ({
   value: null,
   label: AS_SET,
@@ -146,13 +186,15 @@ function permissionList(chat: ChatConversation, text: ToolText): List {
   // The only one, and in use: choosing it would open the tool again and change nothing.
   if (permissions.length === 1 && !chosen.permission && toldValue(chat, "permission") === permissions[0]!.value)
     return { choices: [], message: permissions[0]!.note || text.permission(chat) };
-  const choices = permissions.map(({ value, label, note }) => ({
-    value,
-    label,
-    ...(note && { note }),
-    ...(appliesTo(chat, "permission", value) === "reopen" && { mark: REOPENS }),
-  }));
-  return { choices: [ownPermission(chat, text), ...choices] };
+  const [, ...choices] = choicesOf("permission", chat, null);
+  return {
+    choices: [
+      ownPermission(chat, text),
+      ...choices.map((choice) =>
+        appliesTo(chat, "permission", choice.value) === "reopen" ? { ...choice, mark: REOPENS } : choice,
+      ),
+    ],
+  };
 }
 
 function listOf(chat: ChatConversation, key: SettingKey, text: ToolText): List {

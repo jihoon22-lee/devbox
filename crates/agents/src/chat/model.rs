@@ -298,6 +298,9 @@ pub struct ChatRecord {
     pub prepare: Vec<String>,
     /// The real path this generation opened.
     pub folder: String,
+    /// Identity of the directory at the last trust check for this generation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder_identity: Option<String>,
     /// How this generation was opened with the settings files of its folder. `None` before the
     /// last look at them.
     pub trust: Option<UsedTrust>,
@@ -370,6 +373,11 @@ pub struct ChatRecord {
     pub idle_stopped: bool,
     /// The user was told that it could not be opened again after that. Cleared with it.
     pub idle_stop_told: bool,
+    /// The tool's own terminal program had this conversation before the task did, and the tool has
+    /// not opened it here yet ([`Open::from_terminal`]).
+    pub from_terminal: bool,
+    /// The tool that is opening waits until another program lets go of the conversation.
+    pub waits_tool: bool,
 }
 
 impl ChatRecord {

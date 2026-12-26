@@ -31,7 +31,7 @@ impl Env for TestEnv {
     }
 }
 
-pub(super) struct Fixture {
+pub(crate) struct Fixture {
     pub svc: Arc<AgentsService>,
     _root: tempfile::TempDir,
 }
@@ -92,6 +92,27 @@ impl Fixture {
             },
         ));
         Self { svc, _root: root }
+    }
+
+    /// The daemon started again on the same databases and folders.
+    pub fn again(&self) -> Arc<AgentsService> {
+        let svc = &self.svc;
+        Arc::new(AgentsService::new(
+            svc.db.clone(),
+            svc.hub.clone(),
+            svc.paths.clone(),
+            svc.projects.clone(),
+            svc.terminal.clone(),
+            vec![synth()],
+            crate::AgentRuntime {
+                devbox_bin: "/owned/devbox".into(),
+                use_scope: false,
+                cleanup_after_close: false,
+                shell: svc.shell.clone(),
+                lookups: Arc::new(crate::command_path::LookupCache::stopped()),
+                conversations: Default::default(),
+            },
+        ))
     }
 
     /// A task in the folder of a project's worktree, with its conversation row in generation 1.
@@ -192,7 +213,7 @@ fn synth() -> ToolProfile {
     .expect("owned profile")
 }
 
-pub(super) fn task(id: &str, mode: &str, state: AgentState) -> AgentTask {
+pub(crate) fn task(id: &str, mode: &str, state: AgentState) -> AgentTask {
     serde_json::from_value(json!({
         "id":id,"projectId":"p","title":"제목","profile":"codex","baseBranch":"main",
         "branch":"agent/x","worktreePath":"/owned/work","location":"worktree","workdir":"/owned/work",
@@ -203,7 +224,7 @@ pub(super) fn task(id: &str, mode: &str, state: AgentState) -> AgentTask {
     .expect("owned task")
 }
 
-pub(super) fn item(body: ChatItemBody) -> StoredItem {
+pub(crate) fn item(body: ChatItemBody) -> StoredItem {
     StoredItem {
         at_ms: 1,
         generation: 1,
@@ -213,9 +234,28 @@ pub(super) fn item(body: ChatItemBody) -> StoredItem {
     }
 }
 
-pub(super) fn answer(text: &str) -> StoredItem {
+pub(crate) fn answer(text: &str) -> StoredItem {
     item(ChatItemBody::Answer {
         text: text.into(),
         questions: vec![],
     })
+}
+
+/// The drop of the fixture does it, so it does when a test fails too.
+#[tokio::test]
+async fn a_fixture_ends_its_tmux_server() {
+    let f = Fixture::new();
+    let tmux = f.svc.terminal.tmux().clone();
+    // Neither of the two starts a server.
+    let answers = |asked: &[&str]| {
+        let mut command = std::process::Command::new("tmux");
+        command.args(["-L", tmux.socket()]).args(asked);
+        command.env_remove("TMUX").env_remove("TMUX_TMPDIR");
+        command.output().expect("tmux").status.success()
+    };
+    tmux.start_direct().await.expect("owned server");
+    assert!(answers(&["show-options", "-g"]));
+    drop(f);
+    let left = answers(&["kill-server"]);
+    assert!(!left, "{} was left", tmux.socket());
 }

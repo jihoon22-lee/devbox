@@ -5,10 +5,11 @@ use crate::{
     chat::{trust::ToOpen, wire::TrustAnswer},
     create::{base_branch, new_id},
     model::*,
+    past::Carried,
     profile::ToolProfile,
     reserve::{NewBranch, NewTask},
     service::{AgentsService, Result},
-    store,
+    store::{self, Requested},
 };
 use devbox_harness::model::ChosenSettings;
 use devbox_protocol::{Fail, Internal};
@@ -41,11 +42,27 @@ pub enum StartTarget {
         path: String,
         project_id: Option<String>,
     },
+    /// The conversation of an ended task, in its folder and with its profile. The mode is `chat`.
+    Past {
+        task: String,
+        /// The user has said that no other program has the conversation open.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        alone: bool,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StartAgentTask {
+    /// A handover requires a fresh conversation at the exact destination shown.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub handover: bool,
+    /// CLI handover to a profile in AgentProfiles.terminalFolderWarning only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub confirm_folder_settings: bool,
     /// Chosen by the app: 1 to 128 bytes of letters, digits, `-` and `_`.
     pub request_id: String,
     pub target: StartTarget,
@@ -67,12 +84,25 @@ pub struct StartAgentTask {
     pub trust: Option<TrustAnswer>,
 }
 
-/// What makes two requests the same one: everything but the ID and the answer to a question about
-/// the folder, as received.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StartedTask {
+    pub id: String,
+    pub same: bool,
+}
+
+/// What makes two requests the same one: everything but the ID and the answers to a question about
+/// the folder or the conversation, as received.
 pub(crate) fn content_hash(p: &StartAgentTask) -> Result<String> {
-    let before = (&p.target, &p.title, &p.profile, &p.prompt);
+    let mut target = p.target.clone();
+    if let StartTarget::Past { alone, .. } = &mut target {
+        *alone = false;
+    }
+    let before = (&target, &p.title, &p.profile, &p.prompt);
     // A request without a mode and settings hashes as it did before they existed.
-    let content = if p.mode == AgentMode::Cli && p.settings.is_none() {
+    let content = if p.handover {
+        serde_json::to_vec(&(before, p.mode, &p.settings, "handover"))
+    } else if p.mode == AgentMode::Cli && p.settings.is_none() {
         serde_json::to_vec(&before)
     } else {
         serde_json::to_vec(&(before, p.mode, &p.settings))
@@ -82,12 +112,52 @@ pub(crate) fn content_hash(p: &StartAgentTask) -> Result<String> {
 }
 
 impl AgentsService {
+    /// Check the exact attempted start without opening a tool or returning the request hash.
+    pub async fn started(&self, p: StartAgentTask) -> Result<Option<StartedTask>> {
+        use rusqlite::OptionalExtension;
+        crate::limits::identity(&p.request_id)?;
+        let hash = content_hash(&p)?;
+        self.db
+            .read(move |tx| {
+                tx.query_row(
+                    "SELECT id,request_hash IS ?2 FROM agents_tasks WHERE request_id=?1",
+                    [p.request_id, hash],
+                    |row| {
+                        Ok(StartedTask {
+                            id: row.get(0)?,
+                            same: row.get(1)?,
+                        })
+                    },
+                )
+                .optional()
+            })
+            .await
+            .internal("look up start request")
+    }
+
     pub async fn start(self: &Arc<Self>, p: StartAgentTask) -> Result<AgentTask> {
         crate::limits::identity(&p.request_id)?;
         let hash = content_hash(&p)?;
         // Before every other check: the trust, profile or project the first start had may be gone.
         if let Some(task) = self.requested(&p.request_id, &hash).await? {
             return Ok(task);
+        }
+        if p.handover {
+            use crate::chat::{terminal_policy, to_terminal::TerminalFolderSettings};
+            let profile = crate::profile::resolve(&self.profiles, &p.profile).ok_or_else(|| {
+                AgentsError::ProfileNotFound {
+                    id: p.profile.clone(),
+                }
+            })?;
+            if matches!(p.target, StartTarget::Past { .. }) || terminal_policy::blocked(&profile) {
+                return Err(AgentsError::HandoverBlocked {}.into());
+            }
+            if p.mode == AgentMode::Cli
+                && !p.confirm_folder_settings
+                && terminal_policy::policy(&profile, None) == TerminalFolderSettings::Confirm
+            {
+                return Err(AgentsError::ConfirmFolderSettings {}.into());
+            }
         }
         crate::limits::input(&p.prompt)?;
         let given_title = match p.title.as_deref().filter(|title| !title.trim().is_empty()) {
@@ -100,12 +170,14 @@ impl AgentsService {
             AgentMode::Cli => None,
         };
         let start = Start {
+            handover: p.handover,
             chat,
             trust: p.trust,
             title: given_title,
             prompt: p.prompt,
             profile_id: p.profile,
             request: (p.request_id, hash),
+            carried: None,
         };
         match p.target {
             StartTarget::Project { project_id } => {
@@ -125,11 +197,23 @@ impl AgentsService {
             StartTarget::Directory { path, project_id } => {
                 self.start_in_folder(start, Some(path), project_id).await
             }
+            StartTarget::Past { task, alone } => {
+                let (request_id, hash) = start.request.clone();
+                match self.start_past(start, &task, alone).await {
+                    // The same request may have made its task during the look, and that one may
+                    // have changed what was seen.
+                    Err(refused) => {
+                        let made = self.requested(&request_id, &hash).await?;
+                        made.ok_or(refused)
+                    }
+                    started => started,
+                }
+            }
         }
     }
 
     /// In the project's folder, or in a new work folder when `worktree` names its base and branch.
-    async fn start_in_project(
+    pub(crate) async fn start_in_project(
         self: &Arc<Self>,
         start: Start,
         project_id: String,
@@ -171,6 +255,16 @@ impl AgentsService {
             )
             .await?;
         let repo = Path::new(&project.path);
+        if (start.handover || start.carried.is_some())
+            && !tokio::fs::canonicalize(repo)
+                .await
+                .is_ok_and(|real| real == repo)
+        {
+            return Err(AgentsError::PastUnavailable {
+                reason: crate::PastReason::FolderGone,
+            }
+            .into());
+        }
         let (base, branch) = if is_worktree {
             let base = base_branch(repo, base).await?;
             let taken = crate::create::agent_slugs(repo, true).await?;
@@ -178,9 +272,10 @@ impl AgentsService {
         } else {
             (checked_out(repo).await?, None)
         };
-        let once = self.start_trust(&start, &profile, repo).await?;
+        let once = self.start_trust(&start, &profile, repo, repo).await?;
         let title = start.title(&profile);
         self.reserve(NewTask {
+            handover: start.handover,
             id: new_id(),
             location: if is_worktree {
                 TaskLocation::Worktree
@@ -199,6 +294,7 @@ impl AgentsService {
             request: Some(start.request),
             chat: start.chat,
             once,
+            carried: start.carried,
         })
         .await
     }
@@ -234,21 +330,36 @@ impl AgentsService {
             start.chat.as_ref(),
         )?;
         let chosen = match &path {
-            Some(path) => Some(self.checked_folder(path).await?),
+            Some(path) => {
+                let folder = self.checked_folder(path).await?;
+                if (start.handover || start.carried.is_some()) && folder != Path::new(path) {
+                    return Err(AgentsError::PastUnavailable {
+                        reason: crate::PastReason::FolderGone,
+                    }
+                    .into());
+                }
+                Some(folder)
+            }
             None => None,
         };
+        // The folder that Devbox made for the task whose conversation goes on.
+        let managed = start.carried.as_ref().is_some_and(|from| from.managed);
         let once = match &chosen {
-            Some(folder) => self.start_trust(&start, &profile, folder).await?,
+            Some(folder) if managed => {
+                let root = self.work_root().await?;
+                self.start_trust(&start, &profile, folder, &root).await?
+            }
+            Some(folder) => self.start_trust(&start, &profile, folder, folder).await?,
             // The one folder that may exist before a refusal, empty: its answer is stored for it.
             None if start.chat.is_some() => {
                 let root = self.work_root().await?;
-                self.start_trust(&start, &profile, &root).await?
+                self.start_trust(&start, &profile, &root, &root).await?
             }
             None => None,
         };
         let id = new_id();
         let title = start.title(&profile);
-        let location = if chosen.is_some() {
+        let location = if chosen.is_some() && !managed {
             TaskLocation::Directory
         } else {
             TaskLocation::Managed
@@ -263,6 +374,7 @@ impl AgentsService {
         };
         let stored = self
             .reserve(NewTask {
+                handover: start.handover,
                 id: id.clone(),
                 location,
                 link,
@@ -277,6 +389,7 @@ impl AgentsService {
                 request: Some(start.request),
                 chat: start.chat,
                 once,
+                carried: start.carried,
             })
             .await;
         // Not stored, or the request had a task already: nothing uses the folder. `remove_dir`
@@ -291,13 +404,14 @@ impl AgentsService {
     }
 
     /// Refuses a conversation whose tool may not be opened with the settings files in `folder`,
-    /// which stands for the task's own one while that does not exist. A command-line tool asks
-    /// by itself.
+    /// which stands for the task's own one while that does not exist. The answer is kept for
+    /// `owner`. A command-line tool asks by itself.
     async fn start_trust(
         &self,
         start: &Start,
         profile: &ToolProfile,
         folder: &Path,
+        owner: &Path,
     ) -> Result<Option<TrustAnswer>> {
         let (Some(chosen), Some(family)) = (&start.chat, crate::profile::chat_family(profile))
         else {
@@ -308,7 +422,7 @@ impl AgentsService {
             profile: &profile.id,
             acp: profile.acp.as_deref(),
             work: folder,
-            owner: folder,
+            owner,
             command: &profile.command,
             permission: chosen.permission.as_deref(),
         };
@@ -317,21 +431,24 @@ impl AgentsService {
     }
 
     /// The task `request_id` already made, as it is now.
-    async fn requested(&self, request_id: &str, hash: &str) -> Result<Option<AgentTask>> {
+    pub(crate) async fn requested(
+        &self,
+        request_id: &str,
+        hash: &str,
+    ) -> Result<Option<AgentTask>> {
         let id = request_id.to_owned();
         let found = self
             .db
             .read(move |tx| store::requested(tx, &id))
             .await
             .internal("read start request")?;
-        found
-            .map(|found| same_request(found, hash).map_err(Fail::Domain))
-            .transpose()
+        same_request(found, hash).map_err(Fail::Domain)
     }
 }
 
 /// What every target starts with.
 pub(crate) struct Start {
+    pub handover: bool,
     /// The title the request gave.
     pub title: Option<String>,
     pub prompt: String,
@@ -341,6 +458,8 @@ pub(crate) struct Start {
     pub trust: Option<TrustAnswer>,
     /// The request ID and the hash of what it asked for.
     pub request: (String, String),
+    /// The conversation of an earlier task, to go on with.
+    pub carried: Option<Carried>,
 }
 
 impl Start {
@@ -356,15 +475,17 @@ impl Start {
     }
 }
 
-/// The task of an earlier request, unless that one asked for something else.
+/// The task of an earlier request, unless that one asked for something else. A request whose task
+/// was deleted makes no other one, whatever it asks for.
 pub(crate) fn same_request(
-    (task, stored): (AgentTask, String),
+    found: Requested,
     hash: &str,
-) -> std::result::Result<AgentTask, AgentsError> {
-    if stored == hash {
-        Ok(task)
-    } else {
-        Err(AgentsError::RequestReused { title: task.title })
+) -> std::result::Result<Option<AgentTask>, AgentsError> {
+    match found {
+        Requested::No => Ok(None),
+        Requested::Task(task, stored) if stored == hash => Ok(Some(*task)),
+        Requested::Task(task, _) => Err(AgentsError::RequestReused { title: task.title }),
+        Requested::Deleted => Err(AgentsError::TaskDeleted {}),
     }
 }
 

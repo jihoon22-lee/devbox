@@ -56,6 +56,7 @@ async fn review_the_next_instruction_waits_for_a_matching_session() {
             let prompt = first(&adapter.step(Input::Do(Command::Instruct {
                 id: "first".into(),
                 content: said_text("first"),
+                images: vec![],
                 settings: Default::default(),
             })));
             let sent = feed(
@@ -98,7 +99,12 @@ async fn review_the_next_instruction_waits_for_a_matching_session() {
                 stop_running: false,
                 confirmed: None,
             };
-            let request = crate::chat::actor::Ask::submit_to(steer, FEATURES, Some(&*adapter));
+            let request = crate::chat::actor::Ask::submit_to(
+                steer,
+                FEATURES,
+                f.svc.paths.clone(),
+                Some(&*adapter),
+            );
             f.write("a", move |tx, chat, task| {
                 assert!(matches!(
                     (request.act)(tx, chat, task, true),
@@ -165,6 +171,7 @@ fn review_returning_a_rewrite_after_an_extension_message_is_not_delivery() {
             let prompt = first(&adapter.step(Input::Do(Command::Instruct {
                 id: "first".into(),
                 content: said_text("first"),
+                images: vec![],
                 settings: Default::default(),
             })));
             let a = adapter.as_mut();

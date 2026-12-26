@@ -9,6 +9,7 @@ use super::replay::{ANTIGRAVITY, OPENCODE, Traced, replay, written};
 use super::{Part, Session};
 use crate::adapter::antigravity::Antigravity;
 use crate::adapter::opencode::OpenCode;
+use crate::adapter::registered::Registered;
 use crate::adapter::tests::Contract;
 use crate::adapter::*;
 use crate::model::{ChatModel, ReportedPermission, ReportedSettings};
@@ -158,7 +159,10 @@ pub(super) fn initialized(version: Value) -> Value {
     json!({
         "protocolVersion": 1,
         "agentInfo": {"version": version},
-        "agentCapabilities": {"_meta": {"opencode/child-session-updates": true}},
+        "agentCapabilities": {
+            "promptCapabilities": {"image": true},
+            "_meta": {"opencode/child-session-updates": true},
+        },
         "_meta": {"steering": {"supported": true}},
     })
 }
@@ -416,6 +420,32 @@ fn only_known_fields_are_written() {
 }
 
 #[test]
+fn a_tool_that_does_not_announce_images_takes_none() {
+    let image = |takes: Value| json!({"promptCapabilities": {"image": takes}});
+    let rows: [(&'static dyn Part, Value, bool); 6] = [
+        (&Registered, image(json!(true)), true),
+        (&Registered, image(json!(false)), false),
+        (&Registered, image(json!("yes")), false),
+        (&Registered, json!({"promptCapabilities": {}}), false),
+        (&Registered, json!({}), false),
+        (&OpenCode, json!({}), false),
+    ];
+    for (part, abilities, takes) in rows {
+        let mut talk = Talk::start(part, opening());
+        let mut told = initialized(json!("9.0.0"));
+        told["agentCapabilities"] = abilities.clone();
+        talk.reply(told);
+        talk.reply(json!({"sessionId": "n1"}));
+        let features = talk.events.iter().find_map(|event| match event {
+            Event::Features(features) => Some(*features),
+            _ => None,
+        });
+        let features = features.unwrap_or(part.features());
+        assert_eq!(features.images, takes, "{abilities}");
+    }
+}
+
+#[test]
 fn a_third_tool_opens_without_a_change() {
     let less = Event::Features(ChatFeatures {
         steer: false,
@@ -423,6 +453,7 @@ fn a_third_tool_opens_without_a_change() {
         slash_text: true,
         stops_subagents: false,
         work: false,
+        images: true,
     });
     for (open, method, conversation) in [
         (opening(), "session/new", "n1"),

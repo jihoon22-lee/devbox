@@ -1,7 +1,6 @@
 //! Openings that fail, and what is made anew.
 
 use super::*;
-use crate::adapter::registered::Registered;
 use std::ffi::OsString;
 use std::path::PathBuf;
 

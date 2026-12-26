@@ -36,11 +36,15 @@ pub(super) fn instruct(id: &str, content: ChatContent) -> Input<'static> {
         id: id.into(),
         content,
         settings: Default::default(),
+        images: vec![],
     })
 }
 
 pub(super) fn say(text: &str) -> ChatContent {
-    ChatContent::Text { text: text.into() }
+    ChatContent::Text {
+        text: text.into(),
+        images: vec![],
+    }
 }
 
 /// An open conversation whose one instruction `i1` was written.

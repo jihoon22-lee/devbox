@@ -1,6 +1,6 @@
 //! A state an earlier version saved.
 
-use super::{Drive, open_of};
+use super::{Drive, hi, open_of};
 use crate::adapter::codex::Codex;
 use crate::adapter::*;
 use crate::model::*;
@@ -17,8 +17,9 @@ fn a_saved_state_without_a_later_field_still_loads() {
     let mut drive = Drive::opened(open);
     drive.unconfirmed(Input::Do(Command::Instruct {
         id: "i-1".into(),
-        content: ChatContent::Text { text: "hi".into() },
+        content: hi(),
         settings: ChosenSettings::default(),
+        images: vec![],
     }));
     let saved = drive.adapter.save();
     let state: Value = serde_json::from_str(&saved.state).expect("JSON");

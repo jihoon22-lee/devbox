@@ -7,7 +7,13 @@ export const mock = {
   searches: [] as any[],
   webgl: [] as any[],
   callbacks: [] as (() => void)[],
-  client: { call: vi.fn(async () => ({ path: "/daemon/says" })), state: "ready", welcomeCount: 0 },
+  client: {
+    call: vi.fn(async () => ({ path: "/daemon/says" })),
+    // ShellScreen mounts AgentDataProvider, which watches deletions even with no agent pane.
+    subscribe: vi.fn(() => vi.fn()),
+    state: "ready",
+    welcomeCount: 0,
+  },
   create: vi.fn(async () => ({ id: "s2" })),
   openError: false,
   webglError: false,

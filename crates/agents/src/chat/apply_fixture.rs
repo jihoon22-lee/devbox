@@ -155,6 +155,7 @@ impl Fixture {
             stored: Some(StoredInstruction {
                 content: ChatContent::Text {
                     text: "go on".into(),
+                    images: vec![],
                 },
                 reason: None,
                 at_ms: 1,

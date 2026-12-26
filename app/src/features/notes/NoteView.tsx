@@ -162,6 +162,7 @@ export function NoteView({
       <RecoveryView docKey={key} />
       {failed && <Banner tone="warn">{EDIT_FAILED}</Banner>}
       <NoteBody
+        popout={popout}
         selected={selected}
         path={path}
         candidates={candidates}

@@ -2,7 +2,7 @@ import { act, cleanup, render } from "@testing-library/react";
 import { createElement } from "react";
 import { ChatEditor } from "../chat/ChatEditor";
 import { boxText, typeText } from "../chat/testing";
-import { appendLast, composingDrafts, draftOf, type Mark, useDrafts } from "./drafts";
+import { appendLast, composingDrafts, draftOf, latestDraft, type Mark, useDrafts } from "./drafts";
 
 afterEach(cleanup);
 
@@ -52,6 +52,18 @@ test("a draft follows the other window unless this window wrote something else",
   // Taking over writes nothing back: the other window's drafts would be overwritten with these.
   expect(write).toHaveBeenCalledTimes(1);
   write.mockRestore();
+});
+
+test("a read failure before a late answer is not a deletion", () => {
+  useDrafts.getState().set("lost-read", "여기서 쓴 지시");
+  const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+    throw new Error("unavailable");
+  });
+  try {
+    expect(latestDraft("lost-read")).toBe("여기서 쓴 지시");
+  } finally {
+    read.mockRestore();
+  }
 });
 
 test("a draft being composed here is not replaced", () => {

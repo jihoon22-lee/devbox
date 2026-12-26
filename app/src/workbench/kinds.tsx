@@ -2,6 +2,7 @@ import { Activity, Bot, Box, FileText, Folder, FolderGit2, Play, SquareDashed, S
 import type { ReactNode } from "react";
 import { GridPane } from "../features/agents/AgentGrid";
 import { AgentPane } from "../features/agents/AgentPane";
+import { HistoryPage } from "../features/agents/history/HistoryPage";
 import { keyId } from "../features/documents/offlineJournal";
 import { FolderPane } from "../features/folders/FolderPane";
 import { NotePane } from "../features/notes/NotePane";
@@ -74,7 +75,7 @@ export const KINDS: PaneKinds = {
   source: { icon: <FolderGit2 size={14} />, render: (target) => <GitPane projectId={target.projectId} /> },
   page: {
     icon: <Activity size={14} />,
-    ownsFocus: (target) => target.name === "search",
+    ownsFocus: (target) => target.name === "search" || target.name === "agents-history",
     render: (target) =>
       target.name === "system" ? (
         <SystemPane />
@@ -82,6 +83,8 @@ export const KINDS: PaneKinds = {
         <ToolsPane />
       ) : target.name === "agents-grid" ? (
         <GridPane />
+      ) : target.name === "agents-history" ? (
+        <HistoryPage />
       ) : target.name === "search" ? (
         <SearchPage />
       ) : (

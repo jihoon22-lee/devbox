@@ -64,17 +64,20 @@ export function useConfigure(
     if (changed) feed.accept(changed);
     return changed;
   };
-  const attempt = async (doing: Doing, run: (from: ChatConversation) => Promise<unknown>) => {
+  const attempt = async (doing: Doing, run: (from: ChatConversation, reset: () => void) => Promise<unknown>) => {
     const from = feed.conversation();
     // Two with one number: the second would be refused.
     if (!from || state !== "ready" || useChanges.getState().byTask[id]?.doing) return;
     put(id, { doing });
     let refused: string | undefined;
     try {
-      await run(from);
+      const result = await run(from, () => {
+        refused = "추론은 도구 설정대로 바뀌었습니다.";
+      });
+      if (result) refused = undefined;
     } catch (failed) {
       const { code, detail, diagnosticId } = asRpcError(failed);
-      refused = messageText(code, detail, diagnosticId);
+      refused = [refused, messageText(code, detail, diagnosticId)].filter(Boolean).join(" ");
     } finally {
       put(id, { refusal: refused });
     }
@@ -88,11 +91,14 @@ export function useConfigure(
 
   return {
     choose: (key, value) =>
-      void attempt({ type: "set", key }, async (from) => {
+      void attempt({ type: "set", key }, async (from, reset) => {
         const model = key === "model" ? from.models?.find((each) => each.value === value) : undefined;
         // First the effort: with it the new model would be refused.
-        const at = dropsEffort(from, model) ? await set(from, "effort", null) : from;
-        if (at) await set(at, key, value);
+        if (!dropsEffort(from, model)) return set(from, key, value);
+        const at = await set(from, "effort", null);
+        if (!at) return;
+        reset();
+        return set(at, key, value);
       }),
     cancel: (key) =>
       void attempt({ type: "cancel", key }, (from) =>

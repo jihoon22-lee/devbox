@@ -1,6 +1,10 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { safeStorage, stringMap } from "./storage";
+import { omit, safeStorage, stringMap } from "./storage";
+
+export function appended(previous: string, text: string): string {
+  return `${previous}${previous && !previous.endsWith("\n") ? "\n" : ""}${text}`;
+}
 
 /** Whether `draft` ends with `text` as words of their own, not with the end of a longer word. */
 export const endsIn = (draft: string, text: string) =>
@@ -37,6 +41,8 @@ export interface Draft {
 }
 
 const NAME = "devbox.agentDrafts";
+/** The value last taken from or successfully written to the shared store. */
+const synchronized = new Map<string, string>();
 /** The drafts this window is composing (Korean input) in a text box right now. */
 export const composingDrafts = new Set<string>();
 
@@ -48,6 +54,7 @@ interface Drafts {
 export interface QueueEditing {
   instruction: string;
   original: string;
+  images?: string[];
   text: string;
   /** The command it was reserved as. */
   command?: string;
@@ -67,8 +74,14 @@ export function behindName(text: string, name: string): string | undefined {
 export const firstWord = (text: string, marked?: string): string =>
   marked !== undefined && behindName(text, marked) !== undefined ? `/${marked}` : (/^\S*/.exec(text)?.[0] ?? "");
 export const sameMark = (a?: Mark, b?: Mark) => a?.name === b?.name && a?.origin === b?.origin && !a?.late === !b?.late;
+export const samePictures = (a?: QueueEditing, b?: QueueEditing) =>
+  JSON.stringify(a?.images ?? []) === JSON.stringify(b?.images ?? []);
 export const sameEdit = (a?: QueueEditing, b?: QueueEditing) =>
-  a?.instruction === b?.instruction && a?.original === b?.original && a?.text === b?.text && a?.command === b?.command;
+  a?.instruction === b?.instruction &&
+  a?.original === b?.original &&
+  a?.text === b?.text &&
+  a?.command === b?.command &&
+  samePictures(a, b);
 
 /** The mark that holds for `text`. A first word like a command that nothing is known of was not typed here. */
 function markOf(text: string, stored: Mark | undefined): Mark {
@@ -96,9 +109,16 @@ function markMap(value: unknown): Record<string, Mark> {
 function editMap(value: unknown): Edits {
   const edits: Edits = {};
   for (const [id, edit] of Object.entries((value ?? {}) as Record<string, Partial<QueueEditing> | null>)) {
-    const { instruction, original, text, command } = edit ?? {};
+    const { instruction, original, text, command, images } = edit ?? {};
     if (typeof instruction !== "string" || typeof original !== "string" || typeof text !== "string") continue;
-    edits[id] = { instruction, original, text, ...(typeof command === "string" && { command }) };
+    if (images !== undefined && (!Array.isArray(images) || !images.every((id) => typeof id === "string"))) continue;
+    edits[id] = {
+      instruction,
+      original,
+      text,
+      ...(images && { images }),
+      ...(typeof command === "string" && { command }),
+    };
   }
   return edits;
 }
@@ -164,8 +184,7 @@ export const useDrafts = create<
           else put(id, text, mark);
         },
         append: (id, text) => {
-          const previous = get().text[id] ?? "";
-          get().set(id, `${previous}${previous && !previous.endsWith("\n") ? "\n" : ""}${text}`, true);
+          get().set(id, appended(get().text[id] ?? "", text), true);
         },
         appendOnce: (id, text) => {
           if (!(get().text[id] ?? "").includes(text)) get().append(id, text);
@@ -176,7 +195,12 @@ export const useDrafts = create<
       name: NAME,
       // Only `store` writes: all that this window holds would put back old texts of the other tasks.
       storage: { ...kept, setItem: () => {} },
-      merge: (saved, current) => ({ ...current, ...draftsIn(saved) }),
+      merge: (saved, current) => {
+        const drafts = draftsIn(saved);
+        synchronized.clear();
+        for (const [id, value] of Object.entries(drafts.text)) synchronized.set(id, value);
+        return { ...current, ...drafts };
+      },
     },
   ),
 );
@@ -193,6 +217,24 @@ function stored(): Stored | undefined {
 function filled<T>(all: Record<string, T>, text: Record<string, string>): Record<string, T> {
   return Object.fromEntries(Object.entries(all).filter(([id]) => text[id]));
 }
+
+/** A reply can arrive before the storage event of a newer edit. */
+export function latestDraft(id: string): string {
+  const here = draftOf(id).text;
+  let shared: string;
+  try {
+    const raw = localStorage.getItem(NAME);
+    const saved = parsed(raw);
+    if (raw !== null && !saved) return here;
+    shared = saved?.text[id] ?? "";
+  } catch {
+    return here;
+  }
+  const before = synchronized.get(id) ?? "";
+  if (here === before && !composingDrafts.has(id)) return shared;
+  if (!shared || shared === before || here.startsWith(shared)) return here;
+  return shared.startsWith(here) ? shared : appendLast(here, shared);
+}
 /** Changes what is stored of one draft and leaves the others as another window may have written them. */
 function store(id: string, { text, marks }: Drafts) {
   const others = stored() ?? { text, marks };
@@ -202,16 +244,45 @@ function store(id: string, { text, marks }: Drafts) {
     text: filled(texts, texts),
     marks: filled(withMark(others.marks, id, marks[id]), texts),
   };
+  try {
+    localStorage.setItem(NAME, JSON.stringify({ state, version: 0 }));
+    synchronized.set(id, state.text[id] ?? "");
+  } catch {
+    // The unsaved local revision still belongs to this window.
+  }
+}
+
+/** A moved task can drop the local quote parts only after the terminal draft reached storage. */
+export const draftStored = (id: string, text: string) => stored()?.text[id] === text;
+
+export const storedEdits = () => stored()?.edits ?? {};
+/** Keep an edit written elsewhere since this box last read it, even before its storage event. */
+export function storeEdit(task: string, edit: QueueEditing | undefined, before?: QueueEditing) {
+  const { text, marks } = useDrafts.getState();
+  const { edits = {}, ...others } = stored() ?? { text, marks };
+  if (!sameEdit(edits[task], before)) return;
+  const state: Stored = { ...others, edits: edit ? { ...edits, [task]: edit } : without(edits, task) };
   void kept.setItem(NAME, { state, version: 0 });
 }
 
-export const storedEdits = () => stored()?.edits ?? {};
-/** `closed`: the edit that has ended. What another window stored since stays. */
-export function storeEdit(task: string, edit: QueueEditing | undefined, closed?: QueueEditing) {
-  const { text, marks } = useDrafts.getState();
-  const { edits = {}, ...others } = stored() ?? { text, marks };
-  if (!edit && !sameEdit(edits[task], closed)) return;
-  const state: Stored = { ...others, edits: edit ? { ...edits, [task]: edit } : without(edits, task) };
+/** The tasks something is written for here or in the storage. */
+export function draftTasks(): string[] {
+  const { text, marks, edits = {} } = stored() ?? { text: {}, marks: {} };
+  return [useDrafts.getState().text, text, marks, edits].flatMap((all) => Object.keys(all));
+}
+/** Takes away all that was written for these tasks, also an edit. Their records were deleted. */
+export function dropDrafts(tasks: ReadonlySet<string>): void {
+  for (const id of tasks) synchronized.delete(id);
+  useDrafts.setState(({ text, marks, revisions, added }) => ({
+    text: omit(text, tasks),
+    marks: omit(marks, tasks),
+    revisions: omit(revisions, tasks),
+    added: omit(added, tasks),
+  }));
+  const saved = stored();
+  if (!saved) return;
+  const { text, marks, edits } = saved;
+  const state = { text: omit(text, tasks), marks: omit(marks, tasks), edits: edits && omit(edits, tasks) };
   void kept.setItem(NAME, { state, version: 0 });
 }
 
@@ -245,6 +316,7 @@ window.addEventListener("storage", (event) => {
     if (was === value && sameMark(before.marks[id], mark)) continue;
     const held = text[id] ?? "";
     if (held !== was || composingDrafts.has(id) || (held === value && sameMark(marks[id], mark))) continue;
+    synchronized.set(id, value);
     next.text[id] = value;
     next.marks = withMark(next.marks, id, mark);
     next.revisions[id] = (revisions[id] ?? 0) + 1;
@@ -264,9 +336,8 @@ export const markSending = (key: string, on: boolean) =>
   useSending.setState(({ keys }) => ({ keys: { ...keys, [key]: on } }));
 
 /** Puts a text at the end of the draft: one that did not go or was taken back, or an answer that is quoted. */
-export function putLast(task: string, text: string): void {
+export function putLast(task: string, text: string, now = useDrafts.getState().text[task] ?? ""): void {
   const drafts = useDrafts.getState();
-  const now = drafts.text[task] ?? "";
   // A text on its way leaves the draft soon. The same words at its end are not this text.
   const apart = useSending.getState().keys[task] && now.trim();
   drafts.set(task, apart ? `${now.replace(/\n+$/, "")}\n\n${text}` : appendLast(now, text), true);

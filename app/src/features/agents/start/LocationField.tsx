@@ -9,6 +9,7 @@ import { useProjectData } from "../../projects/ProjectData";
 import { absoluteFolder, FolderProblem } from "../../terminal/newTerminal";
 import { useAgentSummary } from "../AgentData";
 import s from "../Agents.module.css";
+import { numbered, shown } from "../chat/unseen";
 import type { StartDraft } from "./startDraft";
 import { inProject, workFolderTask } from "./startPlace";
 
@@ -53,7 +54,7 @@ export function LocationField({ draft, onChange, disabled, problem, refused, dra
   }, [choosing, onFolderChosen]);
   const items = projects.data?.items ?? [];
   const project = items.find((item) => item.id === draft.projectId);
-  const options = items.map((item) => ({ value: item.id, label: item.name }));
+  const options = items.map((item) => ({ value: item.id, label: shown(item.name) }));
   const sharing = draft.kind === "directory" ? workFolderTask(tasks ?? [], draft.path) : undefined;
   // An unread list, or one that failed to refresh, cannot say the linked project is gone: it stays linked.
   const read = !!projects.data && !projects.isError;
@@ -91,14 +92,14 @@ export function LocationField({ draft, onChange, disabled, problem, refused, dra
       {draft.kind === "directory" && (
         <>
           <div className={s.folder}>
-            {draft.path && <span title={draft.path}>{shortFolder(draft.path, home)}</span>}
+            {draft.path && <span title={numbered(draft.path)}>{numbered(shortFolder(draft.path, home))}</span>}
             <Button size="sm" onClick={() => setChoosing(true)}>
               폴더 바꾸기
             </Button>
           </div>
           {!draft.path && <p role="status">{problem || "[폴더 바꾸기]로 폴더를 선택해 주세요."}</p>}
           {refused && <p role="alert">{refused}</p>}
-          {sharing && <p role="status">작업 {sharing.title}의 작업 폴더입니다. 같은 브랜치를 함께 고칩니다.</p>}
+          {sharing && <p role="status">작업 {shown(sharing.title)}의 작업 폴더입니다. 같은 브랜치를 함께 고칩니다.</p>}
         </>
       )}
       <div className={`${s.field} ${s.half}`}>

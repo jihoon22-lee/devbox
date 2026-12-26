@@ -363,8 +363,12 @@ impl Run {
         let id = self.next_id();
         self.act(Command::Instruct {
             id,
-            content: ChatContent::Text { text: text.into() },
+            content: ChatContent::Text {
+                text: text.into(),
+                images: vec![],
+            },
             settings: ChosenSettings::default(),
+            images: vec![],
         });
     }
 
@@ -374,7 +378,10 @@ impl Run {
         self.act(Command::Steer {
             id,
             turn: turn.into(),
-            content: ChatContent::Text { text: text.into() },
+            content: ChatContent::Text {
+                text: text.into(),
+                images: vec![],
+            },
         });
     }
 

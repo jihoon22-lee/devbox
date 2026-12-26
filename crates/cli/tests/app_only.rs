@@ -92,6 +92,9 @@ async fn a_shell_client_cannot_rename_a_task() {
     assert_eq!(title(&test, &id).await, "Renamed");
 }
 
+#[path = "app_only/past.rs"]
+mod past;
+
 /// One Hello and one subscription on `channel`.
 async fn subscribe(d: &TestDaemon, client: ClientKind, channel: u32, topic: &str) -> ServerMessage {
     let stream = tokio::net::UnixStream::connect(&d.socket)
@@ -124,27 +127,29 @@ async fn subscribe(d: &TestDaemon, client: ClientKind, channel: u32, topic: &str
     parse_json::<ServerMessage>(&frame).expect("reply")
 }
 
+/// Nor is anybody else told which past tasks were deleted.
 #[tokio::test]
 async fn the_text_of_answers_goes_only_to_the_app() {
     let d = fixture();
-    let topic = "agents.timeline_changed";
-    for (client, channel) in [
-        (ClientKind::Cli, 0),
-        (ClientKind::Mcp, 0),
-        (ClientKind::App, 0),
-    ] {
-        let reply = subscribe(&d, client, channel, topic).await;
+    for topic in ["agents.timeline_changed", "agents.history_deleted"] {
+        for (client, channel) in [
+            (ClientKind::Cli, 0),
+            (ClientKind::Mcp, 0),
+            (ClientKind::App, 0),
+        ] {
+            let reply = subscribe(&d, client, channel, topic).await;
+            assert!(
+                matches!(&reply, ServerMessage::Response { error: Some(error), .. }
+                    if error.code == "method_not_found"),
+                "{client:?} {channel} {topic}: {reply:?}"
+            );
+        }
+        let reply = subscribe(&d, ClientKind::App, 1, topic).await;
         assert!(
-            matches!(&reply, ServerMessage::Response { error: Some(error), .. }
-                if error.code == "method_not_found"),
-            "{client:?} {channel}: {reply:?}"
+            matches!(&reply, ServerMessage::Subscribed { .. }),
+            "{topic}: {reply:?}"
         );
     }
-    let reply = subscribe(&d, ClientKind::App, 1, topic).await;
-    assert!(
-        matches!(&reply, ServerMessage::Subscribed { .. }),
-        "{reply:?}"
-    );
     for (client, channel) in [
         (ClientKind::Cli, 0),
         (ClientKind::Mcp, 0),

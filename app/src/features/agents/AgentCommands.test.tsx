@@ -3,6 +3,7 @@ import { type ComponentProps, StrictMode } from "react";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { CommandPalette } from "../../shell/CommandPalette";
 import { useCommands } from "../../shell/commands";
+import { receiveMainNavigation } from "../../shell/openMain";
 import { useToasts } from "../../ui";
 import { activePane } from "../../workbench/layout";
 import { PaneContext } from "../../workbench/pane";
@@ -53,24 +54,92 @@ test("a popout forwards only global commands and shortcuts to the latest handler
   const second = vi.fn();
   const view = render(commands(first));
   const globals = ["agents.new", "agents.nextWaiting"];
+  const past = "agents.history";
   const shortcuts = () => {
     for (const code of ["KeyN", "KeyJ"]) fireEvent.keyDown(window, { code, ctrlKey: true, shiftKey: true });
   };
   for (const forward of [first, second]) {
     view.rerender(commands(forward));
-    expect(ids()).toEqual([...globals, "chat.stop"]);
-    for (const id of globals) act(() => items().get(id)!.run());
+    expect(ids()).toEqual([...globals, "chat.stop", past, "agents.import"]);
+    for (const id of [...globals, past]) act(() => items().get(id)!.run());
     shortcuts();
     const sent = [{ newAgent: null }, "agents.nextWaiting"];
-    expect(forward.mock.calls).toEqual([...sent, ...sent].map((request) => [request]));
+    expect(forward.mock.calls).toEqual([...sent, past, ...sent].map((request) => [request]));
   }
   view.unmount();
   expect(ids()).toEqual([]);
   shortcuts();
-  expect(first).toHaveBeenCalledTimes(4);
-  expect(second).toHaveBeenCalledTimes(4);
+  expect(first).toHaveBeenCalledTimes(5);
+  expect(second).toHaveBeenCalledTimes(5);
   expect(opened()).toBeUndefined();
   expect(useAgentsUi.getState().creating).toBe(false);
+});
+
+test("commands_are_the_same_in_three_places", () => {
+  data.tasks = [task("r"), task("w", "waiting"), chatTask("i")];
+  const named = ["agents.new", "agents.nextWaiting"];
+  const labels = () => named.map((id) => items().get(id)?.label);
+  const press = (index: number) =>
+    fireEvent.keyDown(window, { code: ["KeyN", "KeyJ"][index], ctrlKey: true, shiftKey: true });
+  /** What a command leads to: the form with the folder it starts from, or a task. */
+  const result = (run: () => void) => {
+    act(run);
+    const { creating, source } = useAgentsUi.getState();
+    act(() => useAgentsUi.getState().setCreating(false));
+    return creating ? { form: source } : opened();
+  };
+  const requests: unknown[] = [];
+  const popout = render(commands((request) => requests.push(request)));
+  const inPopout = labels();
+  named.forEach((id, index) => {
+    act(() => items().get(id)!.run());
+    press(index);
+  });
+  popout.unmount();
+
+  render(commands());
+  const stop = receiveMainNavigation(vi.fn(), vi.fn());
+  try {
+    expect(labels()).toEqual(["새 에이전트 작업", "다음 입력 대기"]);
+    expect(inPopout).toEqual(labels());
+    named.forEach((id, index) => {
+      const sent = requests.slice(index * 2, index * 2 + 2);
+      const led = [
+        result(() => press(index)),
+        result(() => items().get(id)!.run()),
+        ...sent.map((detail) =>
+          result(() => window.dispatchEvent(new CustomEvent("devbox://open-main", { detail, cancelable: true }))),
+        ),
+      ];
+      expect(led).toEqual(Array(4).fill(index === 0 ? { form: null } : "w"));
+    });
+  } finally {
+    stop();
+  }
+});
+
+test("the past conversations open from the palette of the main window and of a popout, without a key", () => {
+  const sent: unknown[] = [];
+  const popout = render(commands((request) => sent.push(request)));
+  act(() => items().get("agents.history")!.run());
+  popout.unmount();
+  render(commands());
+  expect(items().get("agents.history")).toMatchObject({ label: "지난 대화" });
+  expect(items().get("agents.history")!.keys).toBeUndefined();
+  const shown = () => activePane(useWorkbench.getState().layout);
+  const page = { kind: "page", name: "agents-history" };
+  act(() => items().get("agents.history")!.run());
+  expect(shown()).toEqual(page);
+  resetWorkbench();
+  const stop = receiveMainNavigation(vi.fn(), vi.fn());
+  try {
+    for (const detail of sent)
+      act(() => void window.dispatchEvent(new CustomEvent("devbox://open-main", { detail, cancelable: true })));
+    expect(sent).toEqual(["agents.history"]);
+    expect(shown()).toEqual(page);
+  } finally {
+    stop();
+  }
 });
 
 test("switching to a popout removes task commands atomically and returning restores current local actions", () => {
@@ -81,7 +150,7 @@ test("switching to a popout removes task commands atomically and returning resto
   const off = useCommands.subscribe(() => published.push(ids()));
   try {
     view.rerender(commands(forward));
-    const globals = ["agents.new", "agents.nextWaiting", "chat.stop"];
+    const globals = ["agents.new", "agents.nextWaiting", "chat.stop", "agents.history", "agents.import"];
     expect(published).toEqual([globals]);
     data.tasks = [{ ...task("a", "waiting"), title: "변경", profile: "codex" }, task("b", "closed")];
     data.profiles.data = { items: profiles };
@@ -114,7 +183,7 @@ test.each([500, 1000])("one task change publishes one complete list of %i and re
     data.tasks = [task("0", "running", 2), ...data.tasks.slice(1)];
     view.rerender(commands());
     expect(published).toHaveLength(1);
-    expect(published[0]).toBe(count + 33);
+    expect(published[0]).toBe(count + 35);
     expect(before.get("agents.open.0")?.label).toContain("다음 지시 대기");
     expect(items().get("agents.open.0")?.label).toContain("실행 중");
     for (const [id, command] of before) {
@@ -125,7 +194,7 @@ test.each([500, 1000])("one task change publishes one complete list of %i and re
     items().get("agents.open.1")?.run();
     expect(opened()).toBe("1");
     view.unmount();
-    expect(published).toEqual([count + 33, 30]);
+    expect(published).toEqual([count + 35, 30]);
   } finally {
     off();
   }
@@ -177,6 +246,8 @@ test("task order drives keyboard selection, keeping unrelated commands on either
     "agents.new",
     "agents.nextWaiting",
     "chat.stop",
+    "agents.history",
+    "agents.import",
     "agents.open.c",
     "agents.open.a",
     "agents.open.d",
@@ -194,7 +265,15 @@ test("task order drives keyboard selection, keeping unrelated commands on either
 test("StrictMode keeps the last duplicate and never replaces or removes a newer owner", () => {
   data.tasks = [task("a"), task("b"), task("a", "idle")];
   const view = render(<StrictMode>{commands()}</StrictMode>);
-  expect(ids()).toEqual(["agents.new", "agents.nextWaiting", "chat.stop", "agents.open.a", "agents.open.b"]);
+  expect(ids()).toEqual([
+    "agents.new",
+    "agents.nextWaiting",
+    "chat.stop",
+    "agents.history",
+    "agents.import",
+    "agents.open.a",
+    "agents.open.b",
+  ]);
   expect(items().get("agents.open.a")?.label).toContain("다음 지시 대기");
   const release = useCommands.getState().register({ id: "agents.open.a", label: "다른 등록자", run: vi.fn() });
   const replacement = items().get("agents.open.a");
@@ -267,7 +346,7 @@ test("a new task before the selected terminal action does not change what Enter 
   useCommands.getState().register({ id: "term.new", label: "새 터미널", run: create });
   useCommands.getState().register({ id: "term.popout", label: "터미널을 새 창으로", run: popout });
   const { select, selected } = palette();
-  for (let i = 0; i < 4; i++) select("ArrowDown");
+  for (let i = 0; i < 6; i++) select("ArrowDown");
   expect(selected()).toHaveTextContent("터미널을 새 창으로");
   data.tasks = [task("a")];
   view.rerender(commands());

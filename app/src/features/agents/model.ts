@@ -33,7 +33,7 @@ export function elapsed(seconds: number) {
 }
 /** The name lists show a task under: its project, or a folder task's folder without one. */
 export function taskPlace(
-  task: AgentTask,
+  task: Pick<AgentTask, "projectId" | "location" | "workdir">,
   projects: { id: string; name: string }[] | undefined,
   home?: string,
 ): string {
@@ -69,28 +69,47 @@ export function groupByUrgency(tasks: AgentTask[], nowMs: number) {
   })).filter((g) => g.items.length > 0);
 }
 export type AgentStateFilter = "all" | "attention" | "running" | "review" | "failed" | "closed";
+/** "": everywhere. "current": the scope of the lists, whatever it is now. */
+export type AgentPlace = "" | "current" | "unlinked" | `project:${string}`;
 export interface AgentFilter {
-  currentScopeOnly: boolean;
+  place: AgentPlace;
   profile: string;
   state: AgentStateFilter;
 }
 export const DEFAULT_AGENT_FILTER: AgentFilter = {
-  currentScopeOnly: false,
+  place: "",
   profile: "",
   state: "all",
 };
-/** The scope "all" holds every task, so a kept [현재 범위만] filters nothing there. */
-export function isAgentFilterActive(filter: AgentFilter, scope: Scope): boolean {
-  return (filter.currentScopeOnly && scope.kind !== "all") || filter.profile !== "" || filter.state !== "all";
+export const projectPlace = (id: string): AgentPlace => `project:${id}`;
+/** The project of a chosen place, also of one that is gone. */
+export const placeProject = (place: AgentPlace): string | undefined =>
+  place.startsWith("project:") ? place.slice("project:".length) : undefined;
+/** What a choice leaves now; undefined: everything. The scope "all" holds every task, so "current" is no choice there. */
+export function chosenPlace(
+  place: AgentPlace,
+  scope: Scope,
+): { kind: "project"; projectId: string } | { kind: "unlinked" } | undefined {
+  if (place === "current") {
+    if (scope.kind === "project") return { kind: "project", projectId: scope.id };
+    return scope.kind === "unlinked" ? scope : undefined;
+  }
+  if (place === "unlinked") return { kind: "unlinked" };
+  const projectId = placeProject(place);
+  return projectId === undefined ? undefined : { kind: "project", projectId };
 }
-/** A link to a project is what places a task in its scope, also a folder task's. */
-function inScope(task: AgentTask, scope: Scope) {
-  if (scope.kind === "all") return true;
-  return scope.kind === "project" ? task.projectId === scope.id : !task.projectId;
+/** A link to a project is what places a task there, also a folder task's. */
+export function inPlace(task: Pick<AgentTask, "projectId">, place: AgentPlace, scope: Scope): boolean {
+  const chosen = chosenPlace(place, scope);
+  if (!chosen) return true;
+  return chosen.kind === "project" ? task.projectId === chosen.projectId : !task.projectId;
+}
+export function isAgentFilterActive(filter: AgentFilter, scope: Scope): boolean {
+  return !!chosenPlace(filter.place, scope) || filter.profile !== "" || filter.state !== "all";
 }
 export function filterTasks(tasks: AgentTask[], filter: AgentFilter, scope: Scope): AgentTask[] {
   return tasks.filter((task) => {
-    if (filter.currentScopeOnly && !inScope(task, scope)) return false;
+    if (!inPlace(task, filter.place, scope)) return false;
     if (filter.profile && task.profile !== filter.profile) return false;
     if (filter.state === "attention") return task.state === "waiting" || task.state === "idle";
     if (filter.state === "running") return task.state === "running" || task.state === "preparing";

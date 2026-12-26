@@ -1,12 +1,14 @@
 import { create } from "zustand";
 import type { RpcClient } from "../../../rpc/client";
-import { draftOf, markSending, useSending } from "../detail/drafts";
+import { markSending, useSending } from "../detail/drafts";
 import { contentKey } from "./content";
 import type { Feed } from "./feed";
-import { keep, outAs, outgoing, post, unsentText, withKept } from "./submission";
+import { canPost, written } from "./parts/status";
+import { keep, type Outgoing, outAs, outgoing, post, unsentText, withKept } from "./submission";
 
 /** How long the answer may take to end. */
 const WAIT_MS = 10_000;
+const NOT_SENT = "답변은 중단했지만 지시는 보내지 않았습니다. 초안을 확인한 뒤 다시 보내세요.";
 const UNCONFIRMED = "중단을 확인하지 못해 보내지 않았습니다. 지금 상태를 보고 다시 보내세요.";
 
 interface Run {
@@ -55,13 +57,20 @@ function over(feed: Feed, generation: number, turn: string): Promise<boolean> {
  * queue as it took the stop, so nothing else gets in between. Without a confirmed end nothing is sent, and the text
  * is kept.
  */
-export async function stopAndSend(client: RpcClient, feed: Feed, turn: string): Promise<void> {
+export async function stopAndSend(
+  client: RpcClient,
+  feed: Feed,
+  turn: string,
+  draft = outgoing(feed.id),
+  recheck?: () => Promise<Outgoing | undefined>,
+): Promise<void> {
   const task = feed.id;
   if (useSending.getState().keys[task]) return;
   put(task, IDLE);
   const generation = feed.conversation()?.generation;
-  if (generation === undefined || !draftOf(task).text.trim()) return;
-  const draft = outgoing(task);
+  if (generation === undefined || !written(task)) return;
+
+  if (!canPost(task, draft.content.type === "command", true)) return;
   const listed = new Set(feed.conversation()?.queue.items.map(({ id }) => id));
   put(task, { running: true });
   markSending(task, true);
@@ -70,25 +79,28 @@ export async function stopAndSend(client: RpcClient, feed: Feed, turn: string): 
   try {
     await client.call("agents.interrupt", { id: task, generation, what: { type: "turn", turn } });
     if (await over(feed, generation, turn)) {
-      const done = await post(feed, draft, "send", (request) =>
+      last = { running: false, message: NOT_SENT };
+      const checked = recheck ? await recheck() : draft;
+      if (!checked) return;
+      const done = await post(feed, checked, "send", (request) =>
         client.call("agents.submit", { id: task, generation, ...request }),
       );
       if (done && "notice" in done) {
         const { notice } = done;
         last = { running: false, message: unsentText(notice), requestId: notice.requestId };
-      } else last = { running: false, sent: done?.how !== "queue" };
+      } else last = { running: false, sent: !!done && done.how !== "queue" };
     }
   } catch {
     // The stop was refused or its answer was lost.
   } finally {
-    if (last.message === UNCONFIRMED) {
+    if (last.message === UNCONFIRMED || last.message === NOT_SENT) {
       const key = contentKey(draft.content);
       // Another window may have reserved the same text meanwhile, out of the draft that they share.
       const reserved = feed
         .conversation()
         ?.queue.items.some(({ id, content }) => !listed.has(id) && contentKey(content) === key);
       // It was not sent now, but may have been before.
-      if (!reserved) last = { running: false, message: withKept(UNCONFIRMED, keep(feed, draft, outAs(task, key))) };
+      if (!reserved) last = { running: false, message: withKept(last.message, keep(feed, draft, outAs(task, key))) };
     }
     release();
     markSending(task, false);

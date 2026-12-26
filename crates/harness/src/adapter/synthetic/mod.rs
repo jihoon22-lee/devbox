@@ -4,7 +4,8 @@
 use super::{
     Adapter, ChatFeatures, Command, Conversation, Event, FolderSettings, Helper, IgnoredOption,
     Input, Open, OpenFailure, Place, Probe, ProbeInput, ProbeStep, Probed, ProcessStep, Saved,
-    Step, Stream, Support, SupportItem, Tool, TrustFiles, TurnEnd, WriteKind, Writes,
+    Step, Stream, Support, SupportItem, Tool, TrustFiles, TurnEnd, WriteKind, Writes, same_id,
+    same_talk,
 };
 use crate::model::text::clean;
 use crate::model::{Applies, ChosenSettings, PermissionChoice, SettingKey};
@@ -90,6 +91,7 @@ impl Tool for Synthetic {
             compact: true,
             slash_text: true,
             work: true,
+            images: false,
         }
     }
 
@@ -133,6 +135,14 @@ impl Tool for Synthetic {
             .map(|text| ("SYNTHETIC_SETTINGS", text))
             .into_iter()
             .collect())
+    }
+
+    fn cli_id(&self, conversation: &Conversation) -> Option<String> {
+        same_id(conversation)
+    }
+
+    fn from_cli(&self, session: &str, stored: &Conversation) -> Option<Conversation> {
+        same_talk(session, stored)
     }
 
     fn start_apart(&self, trust: FolderSettings) -> bool {

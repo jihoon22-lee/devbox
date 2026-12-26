@@ -3,6 +3,8 @@ import { createContext, type ReactNode, useContext, useEffect, useState } from "
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { usePageVisible } from "../../shell/visibility";
 import { forgetEnded } from "./chat/forgetEnded";
+import { useDeleted } from "./history/deleted";
+import { useForget } from "./history/useForget";
 import {
   type AgentTask,
   attentionCount,
@@ -23,6 +25,7 @@ export const AGENT_KEYS = [
   ["agents.patch"],
   ["agents.usage"],
   ["agents.discard_check"],
+  ["agents.past"],
 ];
 
 /** Query keys scoped to a single agent task mutation, avoiding cross-task cache wipes. */
@@ -78,7 +81,10 @@ function useSharedAgents() {
   const list = useRpcQuery("agents.list", { includeClosedHours: 24 });
   const profiles = useRpcQuery("agents.profiles", {});
   useTopicInvalidation("agents.changed", AGENT_KEYS);
-  const tasks = list.data?.items ?? [];
+  useForget();
+  const forgotten = useDeleted();
+  const rows = list.data?.items ?? [];
+  const tasks = forgotten.size ? rows.filter((task) => !forgotten.has(task.id)) : rows;
   const profileItems = profiles.data?.items ?? [];
   const ended = JSON.stringify(tasks.filter((task) => task.state === "closed").map((task) => task.id));
   useEffect(() => {

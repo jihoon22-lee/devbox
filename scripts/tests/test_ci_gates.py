@@ -57,6 +57,21 @@ class CiGates(unittest.TestCase):
             self.assertIn(key + ": ${{ needs." + job + ".result }}", gate)
         self.check_gate(shell_after(gate, "steps:"), inputs)
 
+    def test_workspace_parts_cover_the_packages_once_and_publish_one_search_report(self):
+        job = jobs("ci.yml")["workspace-tests"]
+        self.assertIn("fail-fast: false", job)
+        self.assertIn("matrix: { part: [agents, rest] }", job)
+        self.assertIn("timeout-minutes: 20", job)
+        steps = job.split("\n      - ")
+        def only(part, command):
+            found = [step for step in steps if command in step]
+            self.assertEqual(len(found), 1, command)
+            self.assertIn(f"matrix.part == '{part}'", found[0])
+        only("agents", "cargo test -p devbox-agents -p devbox-harness --locked --no-fail-fast")
+        only("rest", "cargo test --workspace --locked --no-fail-fast --exclude devbox-agents --exclude devbox-harness")
+        only("agents", "scripts/performance.py --suite search")
+        only("agents", "name: performance-search")
+
     def test_windows_and_release_require_musl_tests_and_build(self):
         win = jobs("windows.yml")
         self.assertIn("linux-tests", win.keys())

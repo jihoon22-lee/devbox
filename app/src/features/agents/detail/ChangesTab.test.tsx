@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { ProjectWire } from "../../projects/test-wire";
+import { task } from "../test-fixtures";
 import { ChangesTab } from "./ChangesTab";
 import { useDrafts } from "./drafts";
 import { useSeen } from "./seen";
@@ -36,7 +37,7 @@ test("late file patches never replace current selection, quotes append to live d
   const focus = vi.fn();
   render(
     <RpcProvider client={wire.client}>
-      <ChangesTab agentId="a" onQuote={focus} />
+      <ChangesTab agentId="a" task={task("a")} onQuote={focus} />
     </RpcProvider>,
   );
   await waitFor(() => expect(wire.requests("agents.changes")).toHaveLength(1));
@@ -55,6 +56,9 @@ test("late file patches never replace current selection, quotes append to live d
   fireEvent.click(screen.getByRole("button", { name: "변경 전 1줄" }));
   act(() => useDrafts.getState().set("a", "방금 쓴 지시"));
   fireEvent.click(screen.getByRole("button", { name: "지시에 인용" }));
+  await waitFor(() => expect(wire.requests("secrets.mask")).toHaveLength(1));
+  await act(async () => wire.reply("secrets.mask", { ...(wire.request("secrets.mask").params as object), count: 0 }));
+  await waitFor(() => expect(focus).toHaveBeenCalledOnce());
   expect(useDrafts.getState().text.a).toBe("방금 쓴 지시\n`old.txt` L1 (변경 전):\n```\nold text\n```\n");
   expect(focus).toHaveBeenCalledOnce();
   await waitFor(() => expect(screen.getByRole("button", { name: /^검토 완료/ })).toBeEnabled());

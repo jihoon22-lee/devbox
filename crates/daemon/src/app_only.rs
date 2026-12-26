@@ -3,19 +3,39 @@ use devbox_core::Instance;
 use devbox_protocol::message::ClientKind;
 
 pub(crate) const APP_ONLY: &[&str] = &[
+    "agents.attach",
+    "agents.attachment",
+    "agents.attachments",
+    "agents.attachment_remove",
     "agents.capabilities",
     "agents.close",
     "agents.compact",
     "agents.configure",
     "agents.conversation",
+    "agents.deleted",
+    "agents.history",
+    "agents.history_delete",
+    "agents.history_keep",
+    "agents.history_keep_set",
+    "agents.import_candidates",
+    "agents.import_session",
     "agents.interrupt",
+    "agents.past",
+    "agents.preset_delete",
+    "agents.preset_save",
+    "agents.presets",
     "agents.queue",
     "agents.reopen",
     "agents.respond",
     "agents.set_title",
     "agents.start",
+    "agents.started",
+    "agents.handover_changes",
     "agents.submit",
     "agents.timeline",
+    "agents.terminal_plan",
+    "agents.to_terminal",
+    "agents.turn_changes",
     "folders.changes",
     "folders.find",
     "folders.open",
@@ -33,10 +53,11 @@ pub(crate) const APP_ONLY: &[&str] = &[
     "notes.row_update",
     // What a personal schedule runs is what the user confirmed in the app.
     "runtime.schedule_use",
+    "secrets.mask",
 ];
 
-/// Topics whose events carry the text of a conversation.
-pub(crate) const APP_ONLY_TOPICS: &[&str] = &["agents.timeline_changed"];
+/// Topics whose events carry the text of a conversation or say which past tasks were deleted.
+pub(crate) const APP_ONLY_TOPICS: &[&str] = &["agents.history_deleted", "agents.timeline_changed"];
 
 /// Every method outside `APP_ONLY` is true. A listed one needs the app: its renderer (channel 0 is
 /// the native side), the browser development screen, or a test client.
@@ -104,12 +125,19 @@ mod tests {
     ];
 
     #[test]
+    fn handover_queries_are_private() {
+        for name in ["agents.started", "agents.handover_changes"] {
+            assert!(APP_ONLY.contains(&name));
+        }
+    }
+
+    #[test]
     fn every_agent_folder_and_schedule_method_is_listed_once() {
         let declared = crate::routes::declared().methods;
         let areas = ["agents.", "folders.", "runtime.schedule_"];
-        let decided = declared
-            .iter()
-            .filter(|method| areas.iter().any(|area| method.starts_with(area)));
+        let decided = declared.iter().filter(|method| {
+            **method == "secrets.mask" || areas.iter().any(|area| method.starts_with(area))
+        });
         for method in decided {
             let listed = APP_ONLY.iter().chain(SHARED).filter(|m| *m == method);
             assert_eq!(listed.count(), 1, "decide who may call {method}");

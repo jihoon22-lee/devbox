@@ -345,7 +345,8 @@ set -sq extended-keys-format csi-u
 | 파일 | 내용 | 백업·마이그레이션 |
 |---|---|---|
 | `devbox.db` | 프로젝트·에이전트 작업과 대화·실행 기록·예약·웹훅 규칙·활동·설정 중 DB 항목·암호화한 비밀 | 마이그레이션 전 `VACUUM INTO backups/devbox-pre-<버전>.db` 1개 보관 |
-| `index.db` | 노트 FTS5·파일 이름 색인·API 기록 색인 같은 파생 데이터 | 백업·마이그레이션 없음. 도메인(`notes`·`search`·`api`)마다 버전을 두고, 버전이 바뀐 도메인의 테이블만 지우고 다시 만든다(`IndexDb::ensure_domain`, S2 Task 15b) |
+| `index.db` | 노트·지난 대화 FTS5, 파일 이름·API 기록 색인 | 백업·마이그레이션 없음. 도메인(`notes`·`search`·`api`·`history`)마다 버전을 두고, 버전이 바뀐 도메인의 테이블만 지우고 다시 만든다(`IndexDb::ensure_domain`, S2 Task 15b) |
+| `agents/<작업 ID>/images/<그림 ID>` | 지시에 넣은 그림 사본. 폴더 0700, 파일 0600 | DB 백업에 들어가지 않는다. 기록을 지울 때 작업별 폴더도 지운다 |
 | `runs/`, `api-history/`, `webhooks/` | 실행 로그, API·웹훅 본문 파일 | 보관 기한(기본 30일)으로 정리 |
 
 - `rusqlite`(bundled), WAL. DB 파일마다 쓰기 전용 연결 1개(전용 스레드) + 읽기 연결 풀.
@@ -354,11 +355,14 @@ set -sq extended-keys-format csi-u
 - 이벤트는 커밋 뒤에 발행하고, 그 커밋의 `rev`를 담는다.
 - enum 컬럼은 공통 `ToSql/FromSql` 파생 매크로로 처리한다(문자열 수작업 parse 금지).
 - 테이블 이름은 `<domain>_<name>`이다. 다른 도메인의 테이블은 그 도메인 서비스를 통해서만 접근한다.
-- `agents`의 표: 작업(`agents_tasks`), 실행(`agents_runtime`), 닫힌 검토(`agents_closed_reviews`), 이 PC에서 턴이 끝까지 간 도구의 버전(`agents_tool_worked`)과 대화의 표 넷이다.
+- `agents` 스키마 6은 작업(`agents_tasks`), 실행(`agents_runtime`), 닫힌 검토(`agents_closed_reviews`), 이 PC에서 회차를 끝낸 도구의 버전(`agents_tool_worked`)과 다음 표를 둔다.
   - `agents_chats`: 대화 하나에 한 줄. 세대, 도구의 대화 ID, 열린 턴, 고른 설정과 도구가 알린 설정, 예약이 멈춘 이유, 어디까지 받고 보냈는지.
   - `agents_items`: 화면에 보이는 항목(지시·답·명령·파일·요청 등). 순서(`position`)와 마지막으로 바뀐 번호(`change`)로 읽는다. 비밀 칸의 값은 넣지 않는다.
   - `agents_instructions`: 보냈거나 기다리는 지시와 그 상태. ID가 화면이 만든 요청 번호다.
   - `agents_folder_trust`: 폴더의 도구 설정을 쓸지 답한 것. 도구와 폴더마다 한 줄이고 그때 보인 파일 이름을 함께 둔다.
+  - `agents_presets`는 시작 프로필, `agents_keep`은 보관 기간과 선택 시각(`chosen_ms`), 마지막 정리 시각(`ran_ms`), `agents_deleted`는 지운 작업을 다시 만들지 않기 위한 값이다.
+  - `agents_images`는 그림의 이름·크기·해시·완료 여부와 사용 여부, `agents_images_upkeep`은 정리 시각이다. `agents_items.turn`은 본문에서 회차를 읽는 생성 열이다.
+- `index.db`의 `history` 영역(버전 1)은 닫힌 작업의 제목·지시·답에서 모양을 아는 토큰을 가려 색인을 만든다. 기동 때 빠진 부분을 뒤에서 채운다. 결과의 글은 `devbox.db`에서 다시 읽는다. 채우는 동안 `filling`으로 결과가 더 있을 수 있음을 알린다.
 - `runtime`의 표 가운데 정의(`runtime_definitions`)·실행(`runtime_runs`)·예약 상태(`runtime_schedule_state`)·예약 기록(`runtime_schedule_claims`)은 소유자를 `owner` 열에 둔다(스키마 7). `personal`이거나 `project:<프로젝트 ID>`이고, 프로젝트 것만 `project_id`가 있어 프로젝트를 제거하면 함께 지워진다. 두 열이 어긋나는 행은 CHECK가 막는다. 정의·예약의 이름은 소유자 안에서만 하나다.
   - 스키마 5·6의 행은 모두 `project:<ID>`로 옮긴다. 실행 ID·시각·예약 승인은 그대로다. 표 넷을 한 트랜잭션에서 새로 만들어, 도중에 끊기면 옛 표가 그대로 있고 다음 시작이 처음부터 다시 한다. 옮기기 전의 데이터베이스는 백업에 있다.
   - `runtime_schedule_state.confirmed_digest`는 사용자가 확인한 개인 예약의 요약값이다(§7). 비어 있으면 "사용 안 함"이다.
@@ -453,6 +457,17 @@ topic!(pub AgentsChanged = "agents.changed", AgentChanged);
   - 시간은 `*_ms: i64`로 보낸다(ts-rs에는 `Duration` 구현이 없음).
 - CI는 `gen-ts --check`와 `tsc`를 돌린다.
 
+지난 대화와 시작 설정에 쓰는 다음 메서드와 토픽은 앱 전용이다.
+
+| 용도 | 메서드와 토픽 |
+|---|---|
+| 시작 프로필 | `agents.presets`, `agents.preset_save`, `agents.preset_delete` |
+| 찾기와 이어서 하기 | `agents.history`, `agents.past`, `agents.start`의 `past` 대상, `agents.started`, `agents.terminal_plan`, `agents.to_terminal` |
+| 지우기와 보관 | `agents.history_delete`, `agents.deleted`, `agents.history_keep`, `agents.history_keep_set`, 토픽 `agents.history_deleted` |
+| 그림 | `agents.attach`, `agents.attachment`, `agents.attachments`, `agents.attachment_remove`. 글 지시의 `images`에 다 올린 그림의 ID를 넣는다 |
+| 가져오기 | `agents.import_candidates`, `agents.import_session` |
+| 인용·인계와 회차별 변경 | `secrets.mask`, `agents.handover_changes`, `agents.turn_changes` |
+
 ### 5.3 오류와 결과
 
 - 도메인 오류는 `domain_error!` 매크로로 만든다.
@@ -469,7 +484,7 @@ topic!(pub AgentsChanged = "agents.changed", AgentChanged);
   - 클라이언트 전용 `connection_lost`(결과 불명)
 - **커밋 뒤 부분 실패:** Err로 돌려주지 않는다. `Ok({ value, warnings: Warning[] })`로 돌려준다(예: 저장은 됐고 색인은 미뤄짐).
 - **잘린 결과:** 상한에 걸려 잘렸으면 결과의 bool 표시(`truncated`, 부분별로는 `bodyTruncated`·`historyTruncated`·`previewTruncated`·`tokensTruncated`)를 `true`로 둔다. 잘린 이유는 싣지 않는다(ADR 0005 유지).
-- **멱등성:** 생성형 mutation(`agents.create`, `runtime.start` 등)은 `clientRequestId`로 멱등 처리한다. 데몬은 10분간 결과를 기억한다. 재시작 뒤에는 기억이 없으므로 화면은 "결과 확인 필요" 후 상태를 다시 읽는다. `agents.start`는 다르다. 화면이 정한 요청 번호(`requestId`)와 요청 내용의 해시를 작업과 함께 DB에 저장하므로, 시간이 지났거나 데몬이 다시 시작했거나 작업이 끝났어도 같은 번호는 그 작업을 답한다. 내용이 다르면 `agents.request_reused`다.
+- **멱등성:** 생성형 mutation(`agents.create`, `runtime.start` 등)은 `clientRequestId`로 멱등 처리한다. 데몬은 10분간 결과를 기억한다. 재시작 뒤에는 기억이 없으므로 화면은 "결과 확인 필요" 후 상태를 다시 읽는다. `agents.start`는 다르다. 화면이 정한 요청 번호(`requestId`)와 요청 내용의 해시를 작업과 함께 DB에 저장하므로, 시간이 지났거나 데몬이 다시 시작했거나 작업이 끝났어도 같은 번호는 그 작업을 답한다. 내용이 다르면 `agents.request_reused`다. 시작 결과를 받지 못한 앱은 도구를 다시 시작하기 전에 `agents.started`로 그 번호의 작업 ID와 요청 내용의 해시가 같은지 확인한다. 내용이 같으면 그 작업을 열고 다르면 초안을 남기고 [열기]를 보인다. 작업이 없는 인계는 받는 도구와 비밀을 다시 확인하고, 글이 바뀌면 사용자가 다시 눌러야 보낸다.
 - **문구:** `app/src/rpc/messages.ts`는 `{ [C in RpcErrorCode]: Message | ((detail) => Message) }` 객체 리터럴이다. 빠진 키와 남는 키가 모두 컴파일 오류가 된다.
 
 ### 5.4 브리지와 Tauri 연결
@@ -624,6 +639,10 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 
 화면의 사전 조회는 데몬의 실제 동작 분기에 따라 승인 필요 여부를 안내한다. 자동 정리를 끈 병합/PR, inline 세션 종료, 브랜치만 정리하는 경우처럼 `.devbox/devbox.toml`에 정의된 명령이 실행되지 않으면 승인 창을 생략한다. 이 안내는 실행 권한을 부여하지 않으며, 실제 mutation은 현재 상태를 다시 검사하고 필요한 승인 snapshot을 확보한다.
 
+**지난 대화 보관**
+
+보관 기간은 인스턴스의 DB에만 둔다. 기본은 직접 지울 때까지다. 30·90·180일 중 더 짧은 기간을 고르면 끝낸 시각부터 세어 지금 지울 수 있는 수를 보여 준다. 저장 직전 이전 값이 바뀌거나 수가 늘면 다시 묻는다. 데몬은 기동 5분 뒤부터 한 시간마다 하루가 지났는지 본다. 자동 삭제는 작업 폴더·브랜치가 남았거나 이를 확인할 수 없는 기록을 건너뛴다.
+
 ## 8. 화면
 
 ### 8.1 프레임과 범위
@@ -673,7 +692,7 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 
 | 섹션 | 목록과 칸 | 핵심 동작 |
 |---|---|---|
-| 에이전트 | [목록 \| 격자] 전환. 칸: 작업 상세, 격자. 목록: 긴급순 그룹(입력 대기·실패·검토 대기·실행 중·준비 중·닫힘 24시간), 행에 hook 메시지 한 줄. 상세: 머리줄(작업·프로젝트·폴더·브랜치·도구·상태·경과·CPU·메모리·토큰·뒤처짐) + 동작 버튼 + 탭(터미널·파일·변경·커밋·실행·지시. 기준 브랜치가 없는 작업은 커밋·실행이 없고 변경이 폴더 보기다) + 지시 작성란(Enter 줄바꿈, Ctrl+Enter 보내기). 대화로 하는 작업의 [대화] 탭: 머리(설정·문맥·폴더), 대화 목록, 승인·질문 카드, 도구가 띄운 작업, 상태 줄, 예약, 요청 줄, 작성칸. 새 작업 창: 도구·위치(독립 폴더·폴더 선택·프로젝트·작업 폴더)·지시문, 접힌 [자세히]. 처음 위치는 활성 칸의 폴더이고, 없으면 조회 범위가 프로젝트일 때 그 작업 폴더, 아니면 독립 폴더. 초안은 성공할 때까지 남긴다 | 새 작업(Ctrl+Shift+N), 다음 입력 대기로(Ctrl+Shift+J), 이어서 지시, 테스트 실행, 기준 반영, 병합▾·PR·폐기, 세션 끝내기, 프로젝트로 등록, 현재 범위만, 재개, 새 창 |
+| 에이전트 | 목록에서 [격자]와 [지난 대화]를 연다. 칸에는 작업 상세, 격자, 지난 대화가 온다. [지난 대화]는 끝낸 작업을 도구·위치·기간과 찾는 말로 좁힌다. 맞은 행을 읽기 전용으로 연다. 목록: 긴급순 그룹(입력 대기·실패·검토 대기·실행 중·준비 중·닫힘 24시간), 행에 hook 메시지 한 줄. 상세: 머리줄(작업·프로젝트·폴더·브랜치·도구·상태·경과·CPU·메모리·토큰·뒤처짐) + 동작 버튼 + 탭(터미널·파일·변경·커밋·실행·지시. 기준 브랜치가 없는 작업은 커밋·실행이 없고 변경이 폴더 보기다) + 지시 작성란(Enter 줄바꿈, Ctrl+Enter 보내기). 대화로 하는 작업의 [대화] 탭: 머리(설정·문맥·폴더), 대화 목록, 승인·질문 카드, 도구가 띄운 작업, 상태 줄, 예약, 요청 줄, 작성칸. 새 작업 창: 도구·위치(독립 폴더·폴더 선택·프로젝트·작업 폴더)·지시문, 접힌 [자세히]. 처음 위치는 활성 칸의 폴더이고, 없으면 조회 범위가 프로젝트일 때 그 작업 폴더, 아니면 독립 폴더. 초안은 성공할 때까지 남긴다 | 새 작업(Ctrl+Shift+N), 다음 입력 대기로(Ctrl+Shift+J), 이어서 지시, 테스트 실행, 기준 반영, 병합▾·PR·폐기, 세션 끝내기, 프로젝트로 등록, 현재 범위만, 재개, 새 창 |
 | 터미널 | 목록: 조회 범위의 터미널(이름·폴더로 찾기). 칸: 셸(tmux 세션), 폴더 보기 | 새 터미널, 분할, 프로젝트 연결 바꾸기, 이 폴더 보기(읽기 전용 파일·변경), 분리 창, 검색, 선택을 변환 도구로 |
 | 실행 | 목록: 서비스·작업·예약·정의 없는 실행·컨테이너(Compose 묶음·단독, 범위가 프로젝트면 접힌 '다른 컨테이너')·사용자 서비스. 조회 범위(프로젝트·전체·미연결)는 목록만 바꾸고, 개인 것은 전체와 미연결에 나온다. 읽지 못한 프로젝트는 빈 곳으로 보이지 않고 목록 위에 까닭을 보인다. 목록 위 [작업 추가]·[시스템 상태]와 찾기·상태·유형 필터. 칸: 실행·컨테이너의 로그(가상 스크롤, 시각·스트림 열) + 위쪽 포트·자원 칩, 시스템 상태(포트·프로세스·사용자 서비스·WSL 리소스) | 시작·중지·재시작, 개인 예약 확인([예약 사용]), 로그 검색·필터·소스 병합, 대화에 인용, 포트 열기·점유 종료, 문제 이동 |
 | 소스 | 목록 위 [파일 \| 변경 \| 브랜치] 전환. 칸: 파일마다 편집기, 프로젝트마다 Git 도구(비교·커밋 기록·브랜치·충돌 해결) | 파일 편집, stage/commit/push, 충돌 해결, 정리, 미리보기 |
@@ -870,7 +889,7 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 - `sys.rs`: OS·외부 명령
 - `tests/`
 
-`agents.start`·`agents.set_title`·`agents.close`, 대화의 메서드(아래 표)와 토픽 `agents.timeline_changed`, `folders.*`는 앱 채널에서만 받는다(`crates/daemon/src/app_only.rs`). 셸의 `devbox` 명령과 MCP는 부를 수 없다. 작업 목록(`agents.list`·`agents.get`, 토픽 `agents.attention`, MCP `devbox_agents`)은 그들도 읽는다. 거기에는 대화로 하는 작업의 첫 지시, 제목, 폴더와 알림 한 줄(마지막 답의 첫 줄, 승인을 기다리는 명령이나 파일, 질문, 또는 도구가 알린 실패 이유)이 들어 있다.
+`agents.start`·`agents.set_title`·`agents.close`, 지난 대화와 시작 설정의 메서드(§5.2), 대화의 메서드(아래 표)와 토픽 `agents.timeline_changed`·`agents.history_deleted`, `folders.*`는 앱 채널에서만 받는다(`crates/daemon/src/app_only.rs`). 셸의 `devbox` 명령과 MCP는 부를 수 없다. 작업 목록(`agents.list`·`agents.get`, 토픽 `agents.attention`, MCP `devbox_agents`)은 그들도 읽는다. 거기에는 대화로 하는 작업의 첫 지시, 제목, 폴더와 알림 한 줄(마지막 답의 첫 줄, 승인을 기다리는 명령이나 파일, 질문, 또는 도구가 알린 실패 이유)이 들어 있다.
 
 | crate | 책임 | 주요 메서드(예) | 이벤트 |
 |---|---|---|---|
@@ -896,6 +915,14 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 | `tools` | 개발 환경 점검(doctor)·도구 설치 명령·지원 번들. 변환 도구 21종은 화면(TS)에 둔다(해시·HMAC는 WebCrypto) | `tools.doctor/install_command/support_bundle` | — |
 | `cli` | 바이너리 조립: daemon·bridge·exec·mcp·dev-gateway·setup·doctor·secrets·CLI | — | — |
 | `win` | Windows 앱 전용: 활동 수집, 오버레이 배지·FlashWindow, (대체 경로) DPAPI | — | — |
+
+**지우기**
+
+직접 지우기·가져온 대화의 연결 해제·기간이 지난 기록 지우기는 같은 경로를 쓴다. 한 요청은 200개까지, 한 작업씩 쓰며 `history::blocked`에서 닫힘·도구 종료·정리 상태와 필요한 확인을 다시 본다. 기간이 지난 기록은 작업 잠금을 잡고 쓰기 직전에 폴더와 브랜치를 다시 확인한다. 하나라도 남아 있거나 확인할 수 없으면 보관한다. 지운 ID·시작 요청 ID·프로젝트 ID·브랜치·작업 폴더와 선택한 경로·지운 시각을 남겨 늦은 시작 요청과 경로 재사용을 막는다. 본문과 검토 기록을 지운 뒤 색인과 소유 폴더를 정리한다. 도중에 데몬이 끝나면 다음 기동에서 마친다. 앱은 삭제 알림을 받거나 다시 연결할 때 지운 작업의 초안과 에이전트 알림을 버린다. 도구 원본·작업 폴더·브랜치와 실행 기록은 남는다.
+
+**도구 대화를 쥐는 규칙**
+
+도구 대화 하나를 쓰는 프로그램은 하나다. 이어서 하면 같은 도구와 폴더에 새 작업을 만들고 `continues`에 앞 작업의 ID를 쓴다. 두 창에서 함께 시작하면 나중 창은 먼저 만들어진 작업으로 간다. 거절된 지시가 남아 있으면 터미널로 옮길 수 없다. 옮길 때는 대화 프로세스가 끝난 뒤 마지막 트랜잭션에서 폴더 설정 사용 여부를 포함한 계획을 다시 확인한다. 계획이 달라지면 예약을 취소하지 않고 다시 묻는다. 터미널을 띄우거나 재개할 때도 폴더의 식별값과 설정 파일 목록을 다시 읽는다. 현재 실행에서 다른 대화로 전환한 보고를 받으면 그 대화 ID와 현재 프로필의 권한으로 새 계획을 만든다. 앱은 달라진 계획을 확인받은 뒤 `agents.resume`에 계획의 해시를 넣는다. 그 터미널의 도구가 도는 동안은 돌아올 수 없다. 다른 프로그램에서 연 대화는 알 수 없어 가져온 대화를 이을 때마다 확인한다. Antigravity는 이력을 읽는 것만으로도 진행 중인 답변을 멈춘 것으로 기록하므로 읽기 전에도 확인한다.
 
 ### 9.1 회귀 조건 (도메인별로 꼭 지킬 동작)
 
@@ -969,7 +996,7 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 | `idle` | 턴 종료, 다음 지시를 기다림 | Claude hook `Stop`, Codex `notify`(agent-turn-complete), Antigravity hook `Stop`, opencode 플러그인이 알린 쉬는 상태, 지시 없이 시작한 launch(재개한 Claude·Codex·Antigravity, 지시문 없이 만든 Antigravity 작업)가 빈 입력창에 있을 때. 작업 폴더 없이 시작한 Antigravity 터미널 작업은 hook이 없어 `running`에 남는다 |
 | `failed` | 준비 실패, 도구 비정상 종료, 도구가 작업의 대화가 아닌 대화를 엶 | setup 실패, scope 종료 코드 ≠ 0, 재개한 Antigravity의 첫 hook 대화 id가 작업의 것과 다름(`session_mismatch`, 도구는 계속 돈다) |
 | `review` | 사용자가 "검토 시작"을 눌렀거나 도구가 정상 종료 | 사용자 동작, scope 종료 코드 = 0 |
-| `closed` | 병합·PR 생성 후 닫기·폐기·세션 끝내기·목록에서 정리 | 사용자 동작. 닫힘 사유는 `merged`·`pullRequest`·`discarded`·`ended`(끝냄)·`archived`(Claude 대화를 잃은 작업의 정리) |
+| `closed` | 병합·PR 생성 후 닫기·폐기·세션 끝내기·목록에서 정리 | 사용자 동작. 닫힘 사유는 `merged`·`pullRequest`·`discarded`·`ended`(끝냄)·`archived`(Claude 대화를 잃은 작업의 정리)·`imported`(가져온 대화) |
 
 - 목록의 "입력 대기" 그룹은 `waiting`과 `idle`이다. 행에 어느 쪽인지 표시한다. 세션이 없고 `closed`가 아니면 [재개]를 보인다.
 - **대화의 상태:** 대화로 하는 작업은 hook이나 화면이 아니라 저장한 대화에서 상태를 정한다. 위에서부터 처음 맞는 것이다.
@@ -1085,7 +1112,7 @@ CV·AR이 확정한 v0.9.0 결함을 새 구조에서 어떻게 막는지 적는
 |---|---|---|---|
 | L1 | Rust 단위: 도메인 순수 로직, `mux` 라우팅, 이식한 기존 테스트 | Linux | 매 PR |
 | L2 | 데몬 통합: `DEVBOX_INSTANCE=test-<난수>`로 실제 git·tmux·systemd user에서 데몬을 띄워 RPC 시나리오 실행 | Linux(WSL·CI) | 매 PR |
-| L3 | 화면 E2E 126개. Playwright(Chromium) + dev-gateway + 실제 데몬으로 여정을 검증한다. 별도로 측정할 때만 켜는 시험 12개가 있다 | Linux | 매 PR 전부(측정 제외) |
+| L3 | 화면 E2E 133개. Playwright(Chromium) + dev-gateway + 실제 데몬으로 여정을 검증한다. 별도로 측정할 때만 켜는 시험 13개가 있다 | Linux | 매 PR 전부(측정 제외) |
 | 브라우저 부품 시험 | 실제 Chromium에서 데몬 없이 노트 편집기만 띄워 키·조합·초점·선택·배치를 검증한다(146개) | Linux | 매 PR 전부 |
 | L4 | Windows: `crates/win` 단위 테스트, 앱 빌드, self-check | Windows CI | 태그, 수동 실행, `app/src-tauri/**`·`crates/win/**`를 바꾼 PR |
 | L5 | 에이전트 Windows CI 설치본 스모크 | Windows(WSL에서 절대 경로 PowerShell 호출) | S1부터 하위 프로젝트마다 PR 전 1회. 사용자 실사용은 기능 완성 뒤 기본, S2 뒤 선택적 조기 사용 |
@@ -1121,6 +1148,10 @@ CV·AR이 확정한 v0.9.0 결함을 새 구조에서 어떻게 막는지 적는
 - 결과는 PROGRESS와 PR 본문에 **PASS·FAIL·미실행**으로 구분한다. 자동 시험 성공을 Windows 실기 PASS로 바꾸지 않는다. 사용자에게 중간 확인 목록을 넘기거나 실사용을 기다리지 않는다. R1 30분 유휴 유지와 R2 WSL shutdown 뒤 재연결(걸린 시간 기록)은 **S6 공개 직전 사용자 확인**으로 남기며 그전까지 미실행이다(07 S6-6).
 
 ## 12. 보안 범위 (ADR 0016 유지)
+
+**지난 대화의 보안과 복구**
+
+인용·인계는 모양을 아는 토큰과 저장된 비밀 값을 가린다. 모든 비밀을 찾을 수는 없다. 기록 지우기는 디스크의 바이트나 기존 백업을 지우지 않는다. 문제가 생기면 `app/src/features/agents/limits.ts`의 `IMPORT`(새로 가져오기)·`HANDOVER`(인계), `crates/agents/src/history/keep.rs`의 `DAILY_DELETE`(기간에 따른 지우기)를 `false`로 바꾼 판을 낸다. 초안, 가져온 대화, 전달 상태와 저장한 기간은 그대로 둔다.
 
 **유지하는 것**
 - 데몬은 unix socket(0600)만 연다. TCP 예외는 §5.1의 셋뿐이다.

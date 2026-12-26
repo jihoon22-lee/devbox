@@ -2,6 +2,7 @@ import type { AgentsError, TrustChoice } from "../../../rpc/gen/rpc";
 import { AcpCommand } from "./AcpCommand";
 import { AskDialog } from "./AskDialog";
 import s from "./Chat.module.css";
+import { numbered, shown } from "./unseen";
 import type { AskedWorktree } from "./useAskFirst";
 
 /** File names that are drawn; the rest is counted. */
@@ -49,18 +50,18 @@ export function TrustDialog({
       onCancel={onCancel}
     >
       {/* Always the project's folder, also for a task that runs in a work folder. */}
-      <p className={s.text}>{detail.folder}</p>
-      {worktree?.workdir && <p className={s.text}>이 작업의 작업 폴더: {worktree.workdir}</p>}
+      <p className={s.text}>{numbered(detail.folder)}</p>
+      {worktree?.workdir && <p className={s.text}>이 작업의 작업 폴더: {numbered(worktree.workdir)}</p>}
       {known && (
         <ul className={s.text}>
           {files.map((file) => (
-            <li key={file}>{file}</li>
+            <li key={file}>{numbered(file)}</li>
           ))}
         </ul>
       )}
       {more > 0 && <p>외 {more}개</p>}
       {detail.acp && <AcpCommand words={detail.acp} />}
-      {detail.note && <p className={s.text}>{detail.note}</p>}
+      {detail.note && <p className={s.text}>{shown(detail.note)}</p>}
       {known ? (
         <>
           <p>이 파일은 명령을 실행하거나, 묻지 않고 실행할 수 있는 명령을 늘릴 수 있습니다. 믿는 폴더일 때만 쓰세요.</p>

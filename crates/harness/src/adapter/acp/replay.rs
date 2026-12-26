@@ -406,6 +406,7 @@ fn follow_lines(
                     .as_str()
                     .unwrap_or_default()
                     .into(),
+                images: vec![],
             };
             let id = format!("line-{}", at + 1);
             let key = match msg["params"]["configId"].as_str() {
@@ -429,6 +430,7 @@ fn follow_lines(
                         id,
                         content: content(),
                         settings: Default::default(),
+                        images: vec![],
                     })
                 }
                 // One after the end of the turn names no turn that is open.

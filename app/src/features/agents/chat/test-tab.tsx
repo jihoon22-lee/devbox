@@ -31,6 +31,8 @@ export async function mountTab(
   task: AgentTask = chatTask("c"),
   rows = history,
   popout = false,
+  /** What is drawn of the rows. */
+  seen: string | RegExp = "처음",
 ) {
   const wire = new ProjectWire();
   const view = render(
@@ -43,7 +45,7 @@ export async function mountTab(
   await waitFor(() => expect(wire.requests("agents.conversation")).toHaveLength(1));
   await act(async () => wire.reply("agents.profiles", { items: profiles }));
   await act(async () => wire.reply("agents.conversation", conversation("c", state)));
-  await screen.findByText("처음");
+  await screen.findByText(seen);
   let head = 1;
   return Object.assign(wire, {
     become: (next: Partial<ChatConversation>) =>
@@ -54,3 +56,26 @@ export async function mountTab(
 /** What is announced. Some of its boxes are there before they say anything. */
 export const said = () => screen.queryAllByRole("status").filter((each) => each.textContent);
 export const line = () => said()[0]?.textContent ?? "";
+
+/** One selected change in the task of a conversation. */
+export async function answerChange(wire: ProjectWire) {
+  await waitFor(() => expect(wire.requests("agents.changes")).toHaveLength(1));
+  await act(async () =>
+    wire.reply("agents.changes", {
+      base: "main",
+      ahead: 1,
+      behind: 0,
+      headOid: "h",
+      baseOid: "b",
+      prefix: "",
+      files: [{ path: "a.txt", oldPath: null, status: "modified", added: 1, removed: 1 }],
+    }),
+  );
+  await waitFor(() => expect(wire.requests("agents.patch")).toHaveLength(1));
+  await act(async () =>
+    wire.reply("agents.patch", {
+      patch: "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old text\n+new text\n",
+      truncated: false,
+    }),
+  );
+}

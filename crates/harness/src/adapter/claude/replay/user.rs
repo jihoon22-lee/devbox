@@ -36,7 +36,10 @@ impl Run {
                         args: args.into(),
                     }
                 }
-                None => ChatContent::Text { text },
+                None => ChatContent::Text {
+                    text,
+                    images: vec![],
+                },
             };
             let id = msg["uuid"].as_str().map(str::to_owned);
             let id = id.unwrap_or_else(|| format!("line-{at}"));
@@ -53,6 +56,7 @@ impl Run {
                     id,
                     content,
                     settings: ChosenSettings::default(),
+                    images: vec![],
                 }
             };
             self.step(Input::Do(command), at);

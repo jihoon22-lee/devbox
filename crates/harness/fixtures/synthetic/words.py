@@ -1,5 +1,7 @@
-"""The words of the synthetic tool (see `tool.py`), and how it reads lines while one works."""
+"""The words of the synthetic tool (see `tool.py`), and how it reads lines while one works. Also what
+it does without them: one process at a time on a conversation, and the terminal."""
 
+import fcntl
 import json
 import os
 import select
@@ -50,12 +52,19 @@ class Words:
     def word(self, turn, text):
         self.emit("turnStarted", {"turn": turn, "by": "user", "quiet": False})
         verb, separator, rest = text.partition(": ")
-        verb = verb if separator or text in ("ask", "compact") else None
+        verb = verb if separator or text in ("ask", "compact", "images") else None
         end = {"type": "completed"}
         if verb == "run":
             self.run_word(turn, rest)
         elif verb == "patch":
             self.patch_word(turn, rest)
+        elif verb == "edit":
+            body, write = self.added(os.path.join(self.folder, rest), "edited")
+            write()
+            self.item(f"{turn}-files", turn, {**body, "status": "done"})
+        elif verb == "images":
+            # It takes none.
+            self.answer(f"{turn}-images", turn, "그림 없음")
         elif verb == "ask":
             self.ask_word(turn)
         elif verb == "slow":
@@ -149,26 +158,32 @@ class Words:
         status = "done" if child.returncode == 0 else "failed"
         self.item(key, turn, self.command_body(command, status, said, child.returncode))
 
-    def patch_word(self, turn, name):
-        key = f"{turn}-files"
-        path = os.path.join(self.folder, os.path.basename(name))
+    def added(self, path, line):
+        """The item for one more line at the end of a file, and what writes it."""
         try:
             with open(path, encoding="utf-8", errors="replace") as file:
                 held = file.read()
         except FileNotFoundError:
             held = None
         lines = len((held or "").splitlines())
-        change = {"type": "add" if held is None else "edit"}
-        files = [{"path": path, "change": change, "diff": f"@@ -{lines},0 +{lines + 1} @@\n+patched\n",
-                  "leftOut": 0}]
-        body = {"kind": "files", "files": files, "more": 0, "status": "running"}
+        files = [{"path": path, "change": {"type": "add" if held is None else "edit"},
+                  "diff": f"@@ -{lines},0 +{lines + 1} @@\n+{line}\n", "leftOut": 0}]
+
+        def write():
+            with open(path, "a", encoding="utf-8") as file:
+                file.write(("\n" if held and not held.endswith("\n") else "") + line + "\n")
+
+        return {"kind": "files", "files": files, "more": 0, "status": "running"}, write
+
+    def patch_word(self, turn, name):
+        key = f"{turn}-files"
+        body, write = self.added(os.path.join(self.folder, os.path.basename(name)), "patched")
         self.item(key, turn, body, True)
-        allowed = self.allowed(turn, "files", key, files=files)
+        allowed = self.allowed(turn, "files", key, files=body["files"])
         if allowed is None:
             return
         if allowed:
-            with open(path, "a", encoding="utf-8") as file:
-                file.write(("\n" if held and not held.endswith("\n") else "") + "patched\n")
+            write()
         self.item(key, turn, {**body, "status": "done" if allowed else "refused"})
 
     def ask_word(self, turn):
@@ -249,6 +264,52 @@ class Words:
             self.emit("append", {"key": key, "text": piece.replace("$now", now_ms())})
         self.emit("closed", {"key": key, "status": "done"})
 
+    # The conversation outside its turns.
+
+    def was_there(self, conversation):
+        """Whether the script has it as a past one of this folder."""
+        past = (self.words or {}).get("past", [])
+        return any(talk["id"] == conversation and talk["folder"] == self.folder for talk in past)
+
+    def hold(self, conversation):
+        """Keeps the conversation while this process runs. One that another has open is opened all
+        the same, as most tools do, and `overlap.log` says so."""
+        if conversation in self.held:
+            return
+        lock = self.held[conversation] = open(self.state_of(conversation) + ".lock", "w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            log = os.path.join(os.path.dirname(self.path), "overlap.log")
+            with open(log, "a", encoding="utf-8") as file:
+                file.write(json.dumps({"id": conversation, "argv": sys.argv}) + "\n")
+
+    def is_typed(self, line=None):
+        """Whether a user types to it: a terminal starts it as Devbox does, whose first line is an
+        object. Without a line it is asked at the start, where only a screen tells, or at the end of
+        the input."""
+        if self.typed is None:
+            try:
+                self.typed = "--resume" in self.arguments and not isinstance(json.loads(line or ""), dict)
+            except ValueError:
+                self.typed = "--resume" in self.arguments
+            if self.typed:
+                self.begin_typed(self.arguments[self.arguments.index("--resume") + 1])
+        return self.typed
+
+    def begin_typed(self, conversation):
+        self.record(json.dumps({"terminal": self.arguments}))
+        if self.words is not None:
+            self.load(self.state_of(conversation), conversation)
+        if self.state["conversation"] != conversation:
+            sys.exit(f"no conversation {conversation}")
+
+    def answer_typed(self, line):
+        self.record(json.dumps({"typed": line}))
+        if line == "exit":
+            sys.exit(0)
+        self.write(f"echo: {line}")
+
     # Lines in, with words: they are read while a word works.
 
     def next_line(self, timeout):
@@ -269,6 +330,8 @@ class Words:
             self.receive(line, during=True)
 
     def receive(self, line, during=False):
+        if self.is_typed(line):
+            return self.answer_typed(line)
         self.record(line)
         try:
             message = json.loads(line)

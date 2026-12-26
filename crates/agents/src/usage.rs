@@ -65,7 +65,7 @@ struct CodexRecord {
 struct Session {
     id: String,
     cwd: String,
-    source: Box<serde_json::value::RawValue>,
+    source: Option<Box<serde_json::value::RawValue>>,
     thread_source: Option<Box<serde_json::value::RawValue>>,
 }
 #[derive(Deserialize)]
@@ -179,7 +179,8 @@ fn claude_read(reader: impl BufRead, session: &str, cwd: &str) -> AgentUsage {
     });
     AgentUsage { tokens, truncated }
 }
-fn codex_read(reader: impl BufRead, session: &str, cwd: &str) -> AgentUsage {
+/// `from_chat`: the thread began as a conversation of Devbox (`Binding::from_chat`).
+fn codex_read(reader: impl BufRead, session: &str, cwd: &str, from_chat: bool) -> AgentUsage {
     let mut verified = false;
     let mut invalid = false;
     let mut last = None;
@@ -192,16 +193,14 @@ fn codex_read(reader: impl BufRead, session: &str, cwd: &str) -> AgentUsage {
                 invalid = true;
                 return false;
             };
-            let source = serde_json::from_str::<String>(meta.source.get()).ok();
-            let origin = meta
-                .thread_source
-                .and_then(|s| serde_json::from_str::<String>(s.get()).ok());
-            if verified
-                || meta.id != session
-                || meta.cwd != cwd
-                || source.as_deref() != Some("cli")
-                || origin.as_deref() != Some("user")
-            {
+            let says = |raw: &Option<Box<serde_json::value::RawValue>>, word| {
+                let raw = raw.as_ref();
+                raw.and_then(|raw| serde_json::from_str::<String>(raw.get()).ok())
+                    .as_deref()
+                    == Some(word)
+            };
+            let primary = says(&meta.source, "cli") && says(&meta.thread_source, "user");
+            if verified || meta.id != session || meta.cwd != cwd || !(primary || from_chat) {
                 invalid = true;
             } else {
                 verified = true;
@@ -244,10 +243,7 @@ pub(crate) fn safe_file(path: &Path) -> bool {
         .all(|p| std::fs::symlink_metadata(p).is_ok_and(|m| !m.file_type().is_symlink()))
 }
 fn claude_project_dir(home: &Path, cwd: &str) -> PathBuf {
-    let name: String = cwd
-        .chars()
-        .map(|b| if b.is_ascii_alphanumeric() { b } else { '-' })
-        .collect();
+    let name = devbox_harness::adapter::claude::past::project_name(cwd);
     home.join(".claude/projects").join(name)
 }
 // The CLI's directory escaping has changed across versions. Probe only the
@@ -374,7 +370,10 @@ pub(crate) fn tokens_for(
     };
     match hooks {
         Hooks::Claude => claude_read(BufReader::new(file), session, &task.workdir),
-        Hooks::Codex => codex_read(BufReader::new(file), session, &task.workdir),
+        Hooks::Codex => {
+            let from_chat = binding.is_some_and(|binding| binding.from_chat);
+            codex_read(BufReader::new(file), session, &task.workdir, from_chat)
+        }
         Hooks::Omp
         | Hooks::None
         | Hooks::Synthetic

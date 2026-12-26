@@ -4,6 +4,7 @@ mod config;
 mod incoming;
 mod items;
 mod open;
+mod past;
 mod probe;
 mod recover;
 mod requests;
@@ -15,6 +16,8 @@ mod work;
 
 #[cfg(test)]
 mod open_tests;
+#[cfg(test)]
+mod past_tests;
 #[cfg(test)]
 mod probe_tests;
 #[cfg(test)]
@@ -29,9 +32,9 @@ mod trust_tests;
 mod turn_tests;
 
 use super::{
-    Adapter, ChatFeatures, Command, Event, FolderSettings, IgnoredOption, Input, Open, OpenFailure,
-    Place, Probe, ProcessStep, Saved, Step, Stream, Support, SupportItem, Tool, TrustFiles,
-    WriteKind, Writes,
+    Adapter, ChatFeatures, Command, Conversation, Event, FolderSettings, IgnoredOption, ImageForm,
+    Importing, Input, Open, OpenFailure, PastAsk, PastReader, Place, Probe, ProcessStep, Saved,
+    Step, Stream, Support, SupportItem, Tool, TrustFiles, WriteKind, Writes, same_id, same_talk,
 };
 use crate::model::text::{Cleaner, clean, cut_end};
 use crate::model::{Applies, PermissionChoice, SettingKey};
@@ -88,6 +91,47 @@ impl Tool for Codex {
         (vec!["app-server".into()], Box::new(probing))
     }
 
+    fn importing(&self) -> Importing {
+        Importing::List { alone: false }
+    }
+
+    fn read_past(&self, ask: PastAsk) -> Option<(Vec<String>, Box<dyn PastReader>)> {
+        let reading = past::Reading::new(ask);
+        Some((vec!["app-server".into()], Box::new(reading)))
+    }
+
+    fn action_words(&self) -> &'static [&'static str] {
+        &[
+            "agents",
+            "exec",
+            "e",
+            "review",
+            "login",
+            "logout",
+            "mcp",
+            "plugin",
+            "app-server",
+            "remote-control",
+            "completion",
+            "update",
+            "doctor",
+            "sandbox",
+            "debug",
+            "resume",
+            "queue",
+            "archive",
+            "delete",
+            "migrate-rollouts",
+            "migrate-nfs-db",
+            "unarchive",
+            "fork",
+            "apply",
+            "exec-server",
+            "features",
+            "help",
+        ]
+    }
+
     fn ignored(&self, words: &[String]) -> Vec<IgnoredOption> {
         probe::ignored(words)
     }
@@ -99,11 +143,36 @@ impl Tool for Codex {
             compact: true,
             slash_text: false,
             work: true,
+            images: true,
         }
+    }
+
+    fn images(&self) -> ImageForm {
+        ImageForm::Path
     }
 
     fn arguments(&self, _open: &Open) -> Vec<String> {
         vec!["app-server".into()]
+    }
+
+    fn cli_id(&self, conversation: &Conversation) -> Option<String> {
+        same_id(conversation)
+    }
+
+    fn cli_permission(&self, permission: &str) -> Option<Vec<String>> {
+        let choice = open::CHOICES
+            .iter()
+            .find(|choice| choice.value == permission)?;
+        Some(vec![
+            "-a".into(),
+            choice.approval.into(),
+            "-s".into(),
+            choice.mode.into(),
+        ])
+    }
+
+    fn from_cli(&self, session: &str, stored: &Conversation) -> Option<Conversation> {
+        same_talk(session, stored)
     }
 
     fn trust_files(&self, place: &Place<'_>) -> io::Result<TrustFiles> {
@@ -314,6 +383,12 @@ struct State {
     /// The conversation asked for was not there, and a new one was made.
     #[serde(default)]
     replaced: bool,
+    /// The Codex of the terminal still has the thread, which is asked for again at the next wake.
+    #[serde(default)]
+    held: bool,
+    /// How often it was asked for again.
+    #[serde(default)]
+    asked_again: u8,
 }
 
 impl State {
@@ -355,6 +430,8 @@ impl State {
             compacts: 0,
             compact_behind: false,
             replaced: false,
+            held: false,
+            asked_again: 0,
         }
     }
 }
@@ -419,7 +496,8 @@ impl Session {
                 id,
                 content,
                 settings,
-            } => self.instruct(step, id, &content, &settings),
+                images,
+            } => self.instruct(step, id, &content, &settings, &images),
             Command::Steer { id, turn, content } => self.steer(step, id, &turn, &content),
             Command::Answer { request, answer } => self.answer(step, request, &answer),
             Command::Interrupt { turn } => self.interrupt(step, turn),
@@ -485,13 +563,14 @@ impl Adapter for Session {
             Input::TooLong {
                 stream: Stream::Out,
             } => self.too_long(&mut step),
-            Input::TooLong { .. } | Input::Wake => {}
+            Input::Wake => self.resume_again(&mut step),
+            Input::TooLong { .. } => {}
         }
         step
     }
 
     fn wake(&self) -> Option<Duration> {
-        None
+        self.waits_for_thread().then_some(recover::ASK_AGAIN)
     }
 
     fn save(&self) -> Saved {

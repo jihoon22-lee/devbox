@@ -268,7 +268,10 @@ fn a_refused_stop_is_told() {
 fn what_comes_back_after_the_end_waits_again() {
     let (mut drive, turn, sent) = running();
     for (id, text) in [("s1", "one"), ("s2", "two"), ("s3", "three")] {
-        let content = ChatContent::Text { text: text.into() };
+        let content = ChatContent::Text {
+            text: text.into(),
+            images: vec![],
+        };
         let steer = Command::Steer {
             id: id.into(),
             turn: turn.clone(),

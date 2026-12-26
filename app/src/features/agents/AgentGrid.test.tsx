@@ -180,8 +180,8 @@ test.each([
   const row = within(await screen.findByRole("region", { name: "실행 중" })).getByRole("button", {
     name: /^작업 c(?! 메뉴)/,
   });
-  // The second line of the row: project · tool.
-  expect(row.children[1]).toHaveTextContent(new RegExp(`^app · ${tool}$`));
+  // The second line of the row: project · tool, and that it runs in a terminal.
+  expect(row.children[1]).toHaveTextContent(new RegExp(`^app · ${tool} 터미널$`));
   const tile = screen.getByRole("button", { name: "작업 c 터미널 미리보기" });
   expect(within(tile).getByText(`app · ${tool}`, { exact: true })).toBeInTheDocument();
   // The tile keeps its name; a screen reader gets the state, project and tool as its description.
@@ -242,19 +242,21 @@ const shown = (view: "list" | "grid") =>
 test.each([
   ["project", { id: "a", unlinked: false }, ["in-a", "linked"]],
   ["unlinked", { id: undefined, unlinked: true }, ["free"]],
-])("[현재 범위만] keeps the same tasks in the list and the grid: %s", async (_, scope, expected) => {
+])("[지금 범위] keeps the same tasks in the list and the grid: %s", async (_, scope, expected) => {
   useCurrentProject.setState(scope);
   await showListAndGrid();
-  const [button] = screen.getAllByRole("button", { name: "현재 범위만" });
-  fireEvent.click(button!);
+  const [place] = screen.getAllByRole("combobox", { name: "위치 필터" });
+  await userEvent.selectOptions(place!, "지금 범위");
   expect(shown("list")).toEqual(expected);
   expect(shown("grid")).toEqual(expected);
 });
 
-test("the scope of everything has no [현재 범위만], and a kept choice hides nothing", async () => {
-  useAgentsUi.getState().setFilter({ currentScopeOnly: true });
+test("the scope of everything has no [지금 범위], and a kept choice hides nothing", async () => {
+  useAgentsUi.getState().setFilter({ place: "current" });
   await showListAndGrid();
-  expect(screen.queryByRole("button", { name: "현재 범위만" })).toBeNull();
+  expect(screen.queryByRole("option", { name: "지금 범위" })).toBeNull();
+  for (const place of screen.getAllByRole("combobox", { name: "위치 필터" }))
+    expect(place).toHaveDisplayValue("모든 위치");
   expect(screen.queryByRole("button", { name: "필터 초기화" })).toBeNull();
   const every = scoped.map((item) => item.id);
   expect(shown("list")).toEqual(every);

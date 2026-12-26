@@ -12,6 +12,7 @@ import { MergePanel } from "../../source/merge/MergePanel";
 import { ConversationRecovery } from "../ConversationRecovery";
 import { useAskFirst } from "../chat/useAskFirst";
 import { type AgentTask, chatRuns, isChat, ownerProject } from "../model";
+import { useTerminalResume } from "../past/ResumeTerminal";
 import s from "./Detail.module.css";
 import { useAgentRefresh, useAgentResult } from "./data";
 import { EndSession, endsInPlace } from "./EndSession";
@@ -42,7 +43,7 @@ export function AgentActions({
   onShowTerminal?: () => void;
   onTest?: (id: string) => void;
 }) {
-  const resume = useRpcMutation("agents.resume"),
+  const resume = useTerminalResume(),
     review = useRpcMutation("agents.review"),
     rebase = useRpcMutation("agents.rebase"),
     abort = useRpcMutation("agents.rebase_abort"),
@@ -177,7 +178,9 @@ export function AgentActions({
             onClick={() =>
               void run(async () => {
                 onResumePress?.();
-                apply(await resume.mutateAsync({ id: task.id }));
+                const updated = await resume.run(task);
+                if (!updated) return;
+                apply(updated);
                 onResume?.();
               })
             }
@@ -285,6 +288,7 @@ export function AgentActions({
       {ending === task.id && <EndSession task={task} running={toolMayRun} onClose={() => setEnding(undefined)} />}
       <ReviewDialogs task={task} edit={edit} setEdit={setEdit} review={destructive} />
       {destructive.askDialogs}
+      {resume.dialog}
       {ask.dialogs}
     </>
   );

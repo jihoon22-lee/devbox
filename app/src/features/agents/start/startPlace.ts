@@ -46,6 +46,7 @@ export async function defaultPlace(
 }
 
 export function startTarget(draft: StartDraft): Methods["agents.start"]["params"]["target"] {
+  if (draft.past) return { kind: "past", task: draft.past.task };
   const { kind, path, projectId } = draft;
   if (kind === "managed") return { kind, projectId };
   if (kind === "directory") return { kind, path, projectId };

@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { Button, Dialog } from "../../../ui";
 import { useAgentsUi } from "../ui";
-import { useStartDraft } from "./startDraft";
+import { startSnapshot } from "./startDraft";
 import type { Opening } from "./useStartForm";
 
 /** Decides what the form starts from: a written draft is not replaced without asking. */
@@ -17,27 +17,39 @@ export function DraftChoice({
   // Read once: from here on the form is the user's.
   const [asked] = useState(() => {
     const { draft, source } = useAgentsUi.getState();
-    return { filled: draft, source: source ?? null, stored: useStartDraft.getState().draft };
+    return { filled: draft, source: source ?? null, ...startSnapshot() };
   });
-  const conflicts = !!asked.filled && !!asked.stored?.prompt.trim();
+  const conflicts =
+    !!asked.filled &&
+    !!asked.stored &&
+    (!!asked.filled.past || !!asked.filled.handover || !!asked.stored.prompt.trim());
   const [choice, setChoice] = useState<"keep" | "replace">();
   if (conflicts && !choice)
-    return (
-      <Dialog
-        open={open}
-        onOpenChange={onOpenChange}
-        title="쓰던 초안을 바꿀까요?"
-        footer={
-          <>
-            <Button onClick={() => setChoice("keep")}>초안 열기</Button>
-            <Button variant="danger" onClick={() => setChoice("replace")}>
-              바꾸기
-            </Button>
-          </>
-        }
+    return open ? (
+      <DraftQuestion
+        onClose={() => onOpenChange(false)}
+        keep={() => setChoice("keep")}
+        replace={() => setChoice("replace")}
       />
-    );
-  // A filled opener wins over a draft with no instruction, and over a written one only by [바꾸기].
+    ) : null;
   const stored = !asked.filled || choice === "keep" ? asked.stored : undefined;
   return children({ ...asked, stored }, choice === "replace");
+}
+
+export function DraftQuestion({ onClose, keep, replace }: { onClose(): void; keep(): void; replace(): void }) {
+  return (
+    <Dialog
+      open
+      onOpenChange={onClose}
+      title="쓰던 초안을 바꿀까요?"
+      footer={
+        <>
+          <Button onClick={keep}>초안 열기</Button>
+          <Button variant="danger" onClick={replace}>
+            바꾸기
+          </Button>
+        </>
+      }
+    />
+  );
 }

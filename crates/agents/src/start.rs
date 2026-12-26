@@ -3,6 +3,7 @@ use crate::hooks::codex_notify_arg;
 use crate::plan::sh_quote;
 use crate::profile::Hooks;
 use devbox_core::agent_scope::AgentScope;
+use devbox_harness::adapter::Family;
 
 #[path = "start_opencode.rs"]
 mod opencode;
@@ -17,10 +18,14 @@ pub struct StartPlan {
     pub workdir: String,
     pub setup: Vec<String>,
     pub tool_command: String,
+    /// The adapter's project exclusions and policy, also for the server check.
+    pub variables: Vec<(&'static str, String)>,
     /// The folder of the CLI found for `tool_command`, put first on `PATH` before the CLI runs by
     /// name. A shared folder such as `/usr/bin` goes last instead, and the CLI runs by its path.
     pub tool_dir: Option<String>,
     pub hooks: Hooks,
+    /// The tool the command runs, when Devbox knows it (`profile::chat_family`).
+    pub family: Option<Family>,
     /// The file the tool loads devbox's connection from. For Antigravity, the hooks folder.
     pub hook_file: Option<String>,
     pub prompt_file: Option<String>,
@@ -81,6 +86,9 @@ pub fn render_start_script(p: &StartPlan) -> String {
         Some(dir) => s.push_str(&format!("export PATH={}:\"$PATH\"\n", sh_quote(dir))),
         None => {}
     }
+    for (name, value) in &p.variables {
+        s.push_str(&format!("export {name}={}\n", sh_quote(value)));
+    }
     // Asked before the plugin is configured, so the question loads nothing of devbox's.
     if p.hooks == Hooks::Opencode {
         let (lines, option) = opencode::server_choice(&tool, &p.phase_file);
@@ -89,10 +97,15 @@ pub fn render_start_script(p: &StartPlan) -> String {
     }
     if let (Hooks::Opencode, Some(plugin)) = (p.hooks, &p.hook_file) {
         // opencode merges this into the user's own config, so their plugins still load.
-        let config = serde_json::json!({ "plugin": [file_url(plugin)] });
+        let content = p
+            .variables
+            .iter()
+            .find(|(name, _)| *name == "OPENCODE_CONFIG_CONTENT");
+        let config =
+            opencode::with_plugin(content.map(|(_, value)| value.as_str()), file_url(plugin));
         s.push_str(&format!(
             "export OPENCODE_CONFIG_CONTENT={}\n",
-            sh_quote(&config.to_string())
+            sh_quote(&config)
         ));
     }
     match p.hooks {
@@ -156,7 +169,12 @@ pub fn render_start_script(p: &StartPlan) -> String {
                 tool.push_str(&format!(" -- \"$(cat {})\"", sh_quote(f)));
             }
         }
-        (Some(_), Hooks::Omp | Hooks::None | Hooks::Synthetic) => {}
+        // No connection tells the ID of these sessions: it is of a conversation that moved here.
+        (Some(id), Hooks::Omp | Hooks::None | Hooks::Synthetic) => {
+            if matches!(p.family, Some(Family::Omp | Family::Synthetic)) {
+                tool.push_str(&format!(" --resume {}", sh_quote(id)));
+            }
+        }
     }
     if p.use_scope {
         let unit = AgentScope::unit(&p.instance, &p.agent_id, p.generation);
@@ -209,10 +227,12 @@ mod tests {
             phase_file: "/d/phase".into(),
             workdir: "/w/x y".into(),
             setup: vec!["pnpm install".into()],
+            variables: vec![],
             tool_command: "claude".into(),
             tool_dir: None,
             generation: 1,
             hooks: Hooks::Claude,
+            family: Some(Family::Claude),
             hook_file: Some("/d/claude.json".into()),
             prompt_file: Some("/d/prompt.md".into()),
             prompt_arg: None,
@@ -464,6 +484,32 @@ mod tests {
         p.prompt_file = None;
         let s = render_start_script(&p);
         assert!(s.contains("-- opencode $standalone\n"), "{s}");
+    }
+    #[test]
+    fn a_session_without_a_connection_is_resumed_by_the_tools_that_take_its_id() {
+        let mut p = plan();
+        p.resume_session = Some("s-9".into());
+        p.hook_file = None;
+        for (hooks, family, command, line) in [
+            (Hooks::Omp, Family::Omp, "omp", "omp --resume 's-9'"),
+            (
+                Hooks::Synthetic,
+                Family::Synthetic,
+                "fake",
+                "fake --resume 's-9'",
+            ),
+            (Hooks::None, Family::Registered, "other", "other"),
+        ] {
+            p.hooks = hooks;
+            p.family = Some(family);
+            p.tool_command = command.into();
+            let script = render_start_script(&p);
+            assert!(script.contains(&format!(" -- {line}\n")), "{script}");
+        }
+        p.family = None;
+        p.tool_command = "other".into();
+        let script = render_start_script(&p);
+        assert!(script.contains(" -- other\n"), "{script}");
     }
     #[test]
     fn resume_and_custom_profiles_have_no_prompt_argument() {

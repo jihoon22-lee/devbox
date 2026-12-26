@@ -525,6 +525,7 @@ fn a_dead_process_is_ended_once() {
                 id: "i2".into(),
                 content: say("a"),
                 settings: Default::default(),
+                images: vec![],
             },
             returned("i2"),
         ),

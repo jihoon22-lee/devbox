@@ -11,12 +11,14 @@ pub mod chat;
 pub mod claude;
 pub mod codex;
 pub mod hosts;
+pub mod outside;
 pub mod private;
 pub mod rpc;
 pub mod runtime;
 pub mod scripted;
 pub mod settings;
 pub mod shown;
+pub mod terminal;
 pub mod trust;
 
 pub struct ChildGuard(pub Child);

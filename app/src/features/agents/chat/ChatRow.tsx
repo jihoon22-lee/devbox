@@ -4,14 +4,16 @@ import { Button, useToasts } from "../../../ui";
 import { answerParcel, sendToNote } from "../../notes/sendToNote";
 import { AskedContext, askedBy } from "./CardButton";
 import s from "./Chat.module.css";
-import { rowName } from "./chatText";
+import { pictureAdvice, rowName } from "./chatText";
 import { rowText } from "./copy";
 import type { Feed } from "./feed";
 import { ItemView, isBlank } from "./ItemView";
 import { Copy } from "./markdown/CodeBlock";
+import { Images } from "./parts/ImageView";
 import { RefuseOnly, RequestCard } from "./RequestCard";
 import { RowBoundary } from "./RowBoundary";
-import { useAwaits, useIsLastAnswer, useRow } from "./useFeed";
+import { shown } from "./unseen";
+import { useAwaits, useConversation, useIsLastAnswer, usePictureTurn, useRow } from "./useFeed";
 
 /** What the rows of one list have in common. */
 export const RowsContext = createContext({ id: "", title: "", workdir: "", tool: "" });
@@ -19,6 +21,17 @@ export const RowsContext = createContext({ id: "", title: "", workdir: "", tool:
 function below(item: TimelineItem): ReactNode {
   const { body } = item;
   return body.kind === "request" && body.state.type === "open" && <RefuseOnly item={item} body={body} />;
+}
+
+function PictureWarning({ feed, turn, tool }: { feed: Feed; turn: string | null; tool: string }) {
+  const images = usePictureTurn(feed, turn);
+  const kind = useConversation(feed, (chat) => chat.tool);
+  return images && kind && kind !== "claude" ? (
+    <p className={s.note}>
+      그림 때문이라면 그림이 {shown(tool)}의 기록에 남아 다음 지시도 거절될 수 있습니다.{" "}
+      {pictureAdvice("그때는 새 대화로 이어 가세요.")}
+    </p>
+  ) : null;
 }
 
 /** Our own words: nobody needs a copy of them. */
@@ -60,6 +73,10 @@ export const ChatRow = memo(
                 <RequestCard feed={feed} item={item} body={item.body} />
               ) : (
                 <ItemView item={item} workdir={workdir} asks={asks} awaits={awaits} height={height} />
+              )}
+              {item.body.kind === "user" && <Images task={feed.id} images={item.body.images} />}
+              {item.body.kind === "notice" && item.body.code === "turnFailed" && (
+                <PictureWarning feed={feed} turn={item.turn} tool={tool} />
               )}
             </RowBoundary>
           </AskedContext.Provider>

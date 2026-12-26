@@ -196,7 +196,7 @@ async fn ready_lists_models_and_permissions() {
     assert_eq!(ready["support"].as_array().expect("support").len(), 11);
     assert_eq!(
         ready["features"],
-        json!({"steer":true,"compact":true,"slashText":false,"work":true})
+        json!({"steer":true,"compact":true,"slashText":false,"work":true,"images":true})
     );
     assert_eq!(ready["ignored"], json!([]));
 }
@@ -292,7 +292,7 @@ async fn a_newer_codex_shows_what_it_lost() {
     }
     assert_eq!(
         unknown["features"],
-        json!({"steer":false,"compact":false,"slashText":false,"work":false})
+        json!({"steer":false,"compact":false,"slashText":false,"work":false,"images":true})
     );
 }
 
@@ -560,4 +560,35 @@ async fn a_probe_leaves_the_profiles_files_for_the_opening() {
         json!({"type":"open","why":{"type":"signIn"}})
     );
     assert_eq!(claude.arguments("--settings")[2], ["--settings"]);
+}
+
+#[tokio::test]
+async fn capabilities_never_start_a_package_action() {
+    let mut codex = Codex::new();
+    let plain = a_profile("plain", "npx @openai/codex@latest", "codex");
+    let action = a_profile("action", "npx @openai/codex@latest exec", "codex");
+    codex.chat.daemon.write_config(&format!("{plain}{action}"));
+    codex.chat.fake(
+        "npx",
+        r#"#!/bin/sh
+echo started >> "$HOME/launcher"
+shift
+[ "$1" = exec ] && exit 1
+exec "$HOME/bin/codex" "$@"
+"#,
+    );
+    codex.chat.daemon.launch();
+    let client = codex.chat.daemon.client().await;
+    let log = codex.chat.daemon.home.path().join("launcher");
+    let support = ask(&client, "action").await;
+    assert!(!log.exists(), "a probe started the action");
+    assert_eq!(support["state"], "terminal");
+    let mut request = codex.chat.request("");
+    request["profile"] = json!("action");
+    let (code, _) = refused(&client, "agents.start", request).await;
+    assert_eq!(code, "agents.chat_unsupported");
+    assert!(!log.exists());
+    let support = ask(&client, "plain").await;
+    assert_eq!(support["state"], "terminal", "{support}");
+    assert!(!log.exists());
 }

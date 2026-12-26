@@ -1,9 +1,9 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Ellipsis } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { createContext, type RefObject, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Methods, Run } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
-import { useRpcMutation, useRpcQuery } from "../../rpc/query";
+import { useRpcQuery } from "../../rpc/query";
 import { usePageVisible } from "../../shell/visibility";
 import { Button, Menu, useToasts } from "../../ui";
 import { openItems, rowOpener } from "../../workbench/menus";
@@ -15,6 +15,7 @@ import { AgentStateMark } from "./AgentStateMark";
 import s from "./Agents.module.css";
 import { ConversationRecovery } from "./ConversationRecovery";
 import { type AgentTask, attentionNote, failureLabel, isChat, ownerProject } from "./model";
+import { useTerminalResume } from "./past/ResumeTerminal";
 import { TokenMetrics } from "./TokenMetrics";
 
 /** The row's own menu: where to open the task, and its folder while it is open. */
@@ -78,6 +79,23 @@ function TaskAge({ createdMs, baseNow }: { createdMs: number; baseNow: number })
   }, [visible, recent]);
   return <span className={s.muted}>{age(createdMs, effectiveNow)}</span>;
 }
+/** The task whose row had the focus and goes in the update that is being drawn. The list clears it after each. */
+export const FocusLeftContext = createContext<RefObject<string | undefined> | undefined>(undefined);
+/** A row that moves to another group is drawn anew there: the focus is of the task and goes along. */
+function useMovingFocus(id: string) {
+  const button = useRef<HTMLButtonElement>(null);
+  const left = useContext(FocusLeftContext);
+  useLayoutEffect(() => {
+    const el = button.current!;
+    if (left?.current === id) el.focus({ preventScroll: true });
+    // Runs while the old row is still in the document.
+    return () => {
+      if (left && document.activeElement === el) left.current = id;
+    };
+  }, [left, id]);
+  return button;
+}
+
 export function AgentRow({
   task,
   selected,
@@ -95,10 +113,11 @@ export function AgentRow({
   stats?: Methods["agents.git_stats"]["result"]["items"][number];
   resources?: Methods["agents.resources"]["result"]["items"][number];
 }) {
-  const resume = useRpcMutation("agents.resume"),
+  const resume = useTerminalResume(),
     qc = useQueryClient(),
     pending = useRef(false);
   const row = useRef<HTMLDivElement>(null);
+  const opener = useMovingFocus(task.id);
   const [onScreen, setOnScreen] = useState(typeof IntersectionObserver === "undefined");
   const pageVisible = usePageVisible();
   useEffect(() => {
@@ -129,7 +148,8 @@ export function AgentRow({
     if (pending.current) return;
     pending.current = true;
     try {
-      const updated = await resume.mutateAsync({ id: task.id });
+      const updated = await resume.run(task);
+      if (!updated) return;
       qc.setQueryData(["agents.get", { id: task.id }], updated);
       for (const queryKey of agentTaskKeys(task.id)) void qc.invalidateQueries({ queryKey }).catch(() => {});
     } catch {
@@ -147,8 +167,10 @@ export function AgentRow({
       : attentionNote(task);
   return (
     <div ref={row} className={s.row} data-selected={selected || undefined} data-state={task.state}>
+      {resume.dialog}
       <div className={s.top}>
         <button
+          ref={opener}
           type="button"
           className={s.open}
           aria-current={selected ? "true" : undefined}
@@ -160,6 +182,12 @@ export function AgentRow({
           </span>
           <span className={s.muted} title={task.workdir}>
             {place} · {toolName}
+            {!chat && (
+              <>
+                {" "}
+                <small className={s.mode}>터미널</small>
+              </>
+            )}
           </span>
           <span className={s.status}>
             <AgentStateMark state={task.state} firstInstruction={task.firstInstruction} />

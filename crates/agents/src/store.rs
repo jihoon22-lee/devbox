@@ -1,5 +1,5 @@
-use crate::model::AgentTask;
-use rusqlite::{OptionalExtension, Transaction, params, types::Type};
+use crate::model::{AgentTask, TaskLocation};
+use rusqlite::{OptionalExtension, Transaction, params, params_from_iter, types::Type};
 
 pub const MIGRATION_1: &str = "
 CREATE TABLE agents_tasks (
@@ -56,6 +56,36 @@ CREATE TABLE agents_folder_trust (
   answered_ms INTEGER NOT NULL, PRIMARY KEY (tool, path)) WITHOUT ROWID;
 CREATE TABLE agents_tool_worked (tool TEXT PRIMARY KEY, version TEXT NOT NULL, at_ms INTEGER NOT NULL) WITHOUT ROWID;";
 
+/// Every table of start profiles and past conversations at once. No row of before is written.
+/// Skip JSON parsing on every append to a growing item (see ChatItemBody::append).
+/// Its turn enters the indexes when it closes. A broken body has no turn.
+/// The two report indexes walk by position and check for earlier reports of a turn.
+///
+/// In `agents_deleted`, `worktree_path` is the work folder that devbox made for the task, and
+/// `directory` the folder that a `directory` task was started in ([`directory_task_in`]).
+pub const MIGRATION_6: &str = "
+ALTER TABLE agents_items ADD COLUMN turn TEXT GENERATED ALWAYS AS
+  (CASE WHEN open<>0 AND kind IN ('answer','thinking','plan','command','tool','preparation') THEN NULL
+        WHEN json_valid(body) THEN json_extract(body,'$.turn') END) VIRTUAL;
+CREATE INDEX agents_items_any_turn ON agents_items(chat, turn, position) WHERE turn IS NOT NULL;
+CREATE INDEX agents_items_latest ON agents_items(chat, position) WHERE turn IS NOT NULL;
+CREATE INDEX agents_items_report_position ON agents_items(chat, position, turn)
+  WHERE kind IN ('files','command') AND turn IS NOT NULL;
+CREATE INDEX agents_items_turn ON agents_items(chat, turn, position) WHERE kind IN ('files','command');
+CREATE TABLE agents_presets (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, version INTEGER NOT NULL, body TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE agents_deleted (
+  id TEXT PRIMARY KEY, request_id TEXT UNIQUE, project_id TEXT, branch TEXT, worktree_path TEXT,
+  directory TEXT, deleted_ms INTEGER NOT NULL) WITHOUT ROWID;
+CREATE INDEX agents_deleted_project ON agents_deleted(project_id) WHERE project_id IS NOT NULL;
+CREATE TABLE agents_images (
+  id TEXT PRIMARY KEY, chat TEXT NOT NULL REFERENCES agents_tasks(id), name TEXT NOT NULL, mime TEXT,
+  size INTEGER NOT NULL, sha256 TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0,
+  at_ms INTEGER NOT NULL) WITHOUT ROWID;
+CREATE INDEX agents_images_chat ON agents_images(chat);
+CREATE TABLE agents_images_upkeep (one INTEGER PRIMARY KEY CHECK (one = 1), ran_ms INTEGER NOT NULL);
+CREATE TABLE agents_keep (one INTEGER PRIMARY KEY CHECK (one = 1), days INTEGER, ran_ms INTEGER NOT NULL, chosen_ms INTEGER NOT NULL);";
+
 pub fn put(tx: &Transaction<'_>, task: &AgentTask) -> rusqlite::Result<()> {
     let body = serde_json::to_string(task)
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
@@ -70,21 +100,104 @@ pub fn put(tx: &Transaction<'_>, task: &AgentTask) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// The task an `agents.start` request made, with the hash of what it asked for.
-pub(crate) fn requested(
-    tx: &Transaction<'_>,
-    request_id: &str,
-) -> rusqlite::Result<Option<(AgentTask, String)>> {
-    tx.query_row(
-        "SELECT body,request_hash,id FROM agents_tasks WHERE request_id=?1",
-        [request_id],
-        |row| Ok((decode(row)?, row.get(1)?)),
-    )
-    .optional()
+/// What an `agents.start` request made before.
+#[derive(Debug)]
+pub enum Requested {
+    No,
+    /// Its task, with the hash of what it asked for.
+    Task(Box<AgentTask>, String),
+    /// A task whose record was deleted.
+    Deleted,
 }
 
-/// Whether another task, closed ones too, was started in `folder` as a `directory` task. The
-/// `CASE` keeps one broken body from failing the question.
+pub(crate) fn requested(tx: &Transaction<'_>, request_id: &str) -> rusqlite::Result<Requested> {
+    let found = tx
+        .query_row(
+            "SELECT body,request_hash,id FROM agents_tasks WHERE request_id=?1",
+            [request_id],
+            |row| Ok(Requested::Task(Box::new(decode(row)?), row.get(1)?)),
+        )
+        .optional()?;
+    if let Some(found) = found {
+        return Ok(found);
+    }
+    let deleted: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agents_deleted WHERE request_id=?1)",
+        [request_id],
+        |row| row.get(0),
+    )?;
+    Ok(if deleted {
+        Requested::Deleted
+    } else {
+        Requested::No
+    })
+}
+
+/// Takes every row of `task`, which is stored as `id`, out, those that refer to others first, and
+/// leaves the one that says so. It has no title and no text, but the names of the branch and the
+/// folder can hold English words of the title.
+pub(crate) fn delete(
+    tx: &Transaction<'_>,
+    id: &str,
+    task: &AgentTask,
+    now: i64,
+) -> rusqlite::Result<()> {
+    if task.id != id {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    let directory = (task.location == TaskLocation::Directory).then_some(&task.workdir);
+    tx.execute(
+        "INSERT INTO agents_deleted(id,request_id,project_id,branch,worktree_path,directory,deleted_ms)
+  SELECT id,request_id,project_id,?2,?3,?4,?5 FROM agents_tasks WHERE id=?1",
+        params![id, task.branch, task.worktree_path, directory, now],
+    )?;
+    for rows in [
+        "agents_items WHERE chat=?1",
+        "agents_instructions WHERE chat=?1",
+        "agents_images WHERE chat=?1",
+        "agents_closed_reviews WHERE id=?1",
+        "agents_runtime WHERE id=?1",
+        "agents_chats WHERE id=?1",
+        "agents_tasks WHERE id=?1",
+    ] {
+        tx.execute(&format!("DELETE FROM {rows}"), [id])?;
+    }
+    Ok(())
+}
+
+/// Whether the record of the task was deleted.
+pub(crate) fn is_deleted(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<bool> {
+    tx.prepare_cached("SELECT EXISTS(SELECT 1 FROM agents_deleted WHERE id=?1)")?
+        .query_row([id], |row| row.get(0))
+}
+
+/// The tasks whose records were deleted, or the one of them, each with the work folder that devbox
+/// made for it.
+pub(crate) fn deleted_folders(
+    tx: &Transaction<'_>,
+    one: Option<&str>,
+) -> rusqlite::Result<Vec<(String, Option<String>)>> {
+    let only = one.map_or("", |_| " WHERE id=?1");
+    tx.prepare(&format!(
+        "SELECT id,worktree_path FROM agents_deleted{only}"
+    ))?
+    .query_map(params_from_iter(one), |row| Ok((row.get(0)?, row.get(1)?)))?
+    .collect()
+}
+
+/// The branches of the project's tasks whose records were deleted.
+pub(crate) fn deleted_branches(
+    tx: &Transaction<'_>,
+    project: &str,
+) -> rusqlite::Result<Vec<String>> {
+    tx.prepare("SELECT branch FROM agents_deleted WHERE project_id=?1 AND branch IS NOT NULL")?
+        .query_map([project], |row| row.get(0))?
+        .collect()
+}
+
+/// Whether another task was started in `folder` as a `directory` task. Closed and deleted ones
+/// count too: the conversation of their tool is still on the disk. The `CASE` keeps one broken
+/// body from failing the question.
 pub(crate) fn directory_task_in(
     tx: &Transaction<'_>,
     id: &str,
@@ -92,7 +205,8 @@ pub(crate) fn directory_task_in(
 ) -> rusqlite::Result<bool> {
     tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM agents_tasks WHERE id!=?1 AND CASE WHEN json_valid(body)
-  THEN json_extract(body,'$.location')='directory' AND json_extract(body,'$.workdir')=?2 ELSE 0 END)",
+  THEN json_extract(body,'$.location')='directory' AND json_extract(body,'$.workdir')=?2 ELSE 0 END)
+  OR EXISTS(SELECT 1 FROM agents_deleted WHERE id!=?1 AND directory=?2)",
         [id, folder],
         |row| row.get(0),
     )
@@ -116,11 +230,16 @@ pub(crate) fn set_request(
 /// title or an instruction and errors are logged, so only the row and the column are named.
 pub(crate) fn decode(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentTask> {
     let body: String = row.get(0)?;
-    serde_json::from_str(&body).map_err(|_| {
-        let id = row.get::<_, String>("id").unwrap_or_default();
+    let id: String = row.get("id")?;
+    let task: AgentTask = serde_json::from_str(&body).map_err(|_| {
         let error = std::io::Error::other(format!("unreadable body of agent task {id}"));
         rusqlite::Error::FromSqlConversionFailure(0, Type::Text, Box::new(error))
-    })
+    })?;
+    if task.id != id {
+        tracing::warn!("agent task skipped because its key and body disagree");
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    Ok(task)
 }
 
 pub fn get(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<Option<AgentTask>> {
@@ -137,20 +256,44 @@ pub fn list(
     stmt.query_map([include_closed_since_ms], decode)?.collect()
 }
 
-// The watchers of command-line tasks leave conversations out: they have no terminal to watch.
+/// The rows that the watchers of command-line tasks read. A conversation has no terminal to watch
+/// until it moves to one, and its rows stay then. A body that is no JSON must not take the status
+/// of the other tasks with it.
+const IN_TERMINAL: &str = "CASE WHEN json_valid(body) THEN \
+    (NOT EXISTS (SELECT 1 FROM agents_chats c WHERE c.id=agents_tasks.id) \
+    OR json_extract(body,'$.mode') IS NOT 'chat') ELSE 0 END";
+
+/// A body may be valid JSON from a newer version. Keep database errors, skip unreadable tasks.
+fn watch_tasks(tx: &Transaction<'_>, sql: &str) -> rusqlite::Result<Vec<AgentTask>> {
+    let mut stmt = tx.prepare_cached(sql)?;
+    let mut rows = stmt.query([])?;
+    let mut tasks = Vec::new();
+    while let Some(row) = rows.next()? {
+        if let Ok(task) = decode(row) {
+            tasks.push(task);
+        }
+    }
+    Ok(tasks)
+}
 
 /// Only open tasks need lifecycle exit recovery and Codex metadata polling.
 pub(crate) fn open_tasks(tx: &Transaction<'_>) -> rusqlite::Result<Vec<AgentTask>> {
-    let mut stmt = tx.prepare(
-        "SELECT body,id FROM agents_tasks WHERE state != 'closed' AND NOT EXISTS (SELECT 1 FROM agents_chats c WHERE c.id=agents_tasks.id) ORDER BY updated_ms DESC, id",
-    )?;
-    stmt.query_map([], decode)?.collect()
+    watch_tasks(
+        tx,
+        &format!(
+            "SELECT body,id FROM agents_tasks WHERE state != 'closed' AND {IN_TERMINAL} ORDER BY updated_ms DESC, id",
+        ),
+    )
 }
 
 /// Only active turns and existing output waits are polled every pass.
 pub(crate) fn active_watch_tasks(tx: &Transaction<'_>) -> rusqlite::Result<Vec<AgentTask>> {
-    let mut stmt = tx.prepare("SELECT body,id FROM agents_tasks WHERE state IN ('running','waiting') AND NOT EXISTS (SELECT 1 FROM agents_chats c WHERE c.id=agents_tasks.id) ORDER BY updated_ms DESC,id")?;
-    stmt.query_map([], decode)?.collect()
+    watch_tasks(
+        tx,
+        &format!(
+            "SELECT body,id FROM agents_tasks WHERE state IN ('running','waiting') AND {IN_TERMINAL} ORDER BY updated_ms DESC, id",
+        ),
+    )
 }
 
 /// A fixed end for each round prevents newly created idle tasks from starving older ones.
@@ -162,33 +305,32 @@ pub(crate) struct IdleCursor {
 
 impl IdleCursor {
     /// The state index includes rowid. Seek the next row in this round, then wrap and start
-    /// another round if it ended (even when the last row was removed). Decode at most one task.
+    /// another round if it ended (even when the last row was removed). Stop at the first readable task.
     pub(crate) fn next(self, tx: &Transaction<'_>) -> rusqlite::Result<Option<(Self, AgentTask)>> {
-        let mut stmt = tx.prepare_cached(
-            "SELECT body,rowid,id FROM agents_tasks WHERE state='idle' AND rowid>?1 AND rowid<=?2 AND NOT EXISTS (SELECT 1 FROM agents_chats c WHERE c.id=agents_tasks.id) ORDER BY rowid LIMIT 1",
-        )?;
+        let mut stmt = tx.prepare_cached(&format!(
+            "SELECT body,rowid,id FROM agents_tasks WHERE state='idle' AND rowid>?1 AND rowid<=?2 AND {IN_TERMINAL} ORDER BY rowid"
+        ))?;
         let mut read = |after, through| {
-            stmt.query_row(params![after, through], |row| {
-                Ok((
-                    Self {
+            let mut rows = stmt.query(params![after, through])?;
+            while let Some(row) = rows.next()? {
+                if let Ok(task) = decode(row) {
+                    let next = Self {
                         after: row.get(1)?,
                         through,
-                    },
-                    decode(row)?,
-                ))
-            })
-            .optional()
+                    };
+                    return Ok::<_, rusqlite::Error>(Some((next, task)));
+                }
+            }
+            Ok(None)
         };
         if self.after < self.through
             && let Some(next) = read(self.after, self.through)?
         {
             return Ok(Some(next));
         }
-        let end = tx.query_row(
-            "SELECT max(rowid) FROM agents_tasks WHERE state='idle' AND NOT EXISTS (SELECT 1 FROM agents_chats c WHERE c.id=agents_tasks.id)",
-            [],
-            |r| r.get::<_, Option<i64>>(0),
-        )?;
+        let end =
+            format!("SELECT max(rowid) FROM agents_tasks WHERE state='idle' AND {IN_TERMINAL}");
+        let end = tx.query_row(&end, [], |row| row.get::<_, Option<i64>>(0))?;
         match end {
             Some(through) => read(0, through),
             None => Ok(None),
@@ -314,6 +456,9 @@ mod tests {
             first_instruction: None,
             mode: crate::model::AgentMode::Cli,
             chat: None,
+            continues: None,
+            was_chat: false,
+            imported: false,
             location: crate::model::TaskLocation::Worktree,
         }
     }
@@ -363,11 +508,16 @@ mod tests {
             [],
         )
         .expect("another shape");
+        // Watchers must still see other tasks. Direct reads identify the unreadable one.
+        put(&tx, &task("readable")).expect("put");
+        for watched in [open_tasks(&tx), active_watch_tasks(&tx)] {
+            let tasks = watched.expect("watchers skip unreadable tasks");
+            assert_eq!(tasks.len(), 1);
+            assert_eq!(tasks[0].id, "readable");
+        }
         let errors = [
             get(&tx, "broken-one").expect_err("get"),
             list(&tx, 0).expect_err("list"),
-            open_tasks(&tx).expect_err("open"),
-            active_watch_tasks(&tx).expect_err("active"),
         ];
         for error in errors {
             let said = format!("{error} {error:?}");

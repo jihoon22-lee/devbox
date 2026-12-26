@@ -1,18 +1,26 @@
 """The words of the screen tests, which every fake tool knows (see `../codex/codex_words.py`), in the lines of
 fake-pi.py. Used with `"words": true` in fake.json; the words of `Fake.act` are others.
 
-    run: <command>, patch: <file>, ask, slow: <seconds>, fail: <text>, compact, many: <n>, stay: <seconds>, say: <file>
+    run: <command>, patch: <file>, edit: <file>, images, ask, slow: <seconds>, fail: <text>, compact,
+    many: <n>, stay: <seconds>, say: <file>
 
-Anything else is only answered. A turn that was not stopped or failed ends with the answer `echo: <instruction>`.
+`edit` adds a line without asking, `images` tells of the pictures of the instruction. Anything else is only answered.
+A turn that was not stopped or failed ends with the answer `echo: <instruction>`.
 `commands` in fake.json are {"name", "description"} each and stand for the tool's own.
 What is not as with the other fakes is so with Pi: it asks for no approval, so before `run` and `patch` an extension
 asks whether to go on, as the recorded one does (`dialogs.jsonl`); `ask` is one dialog of an extension; nothing tells
 of what `stay` leaves; the model `refused` is refused when it is set and not when an instruction names it.
+
+`Kept` is there without the words: a conversation of `past` in fake.json, one process at a time, and the terminal.
 """
 
+import base64
+import fcntl
+import hashlib
 import json
 import os
 import subprocess
+import sys
 import time
 
 SAY_CHUNK = 64 * 1024  # what `say:` sends at once
@@ -47,6 +55,63 @@ def filled(text):
 def placed(script, entry):
     """What is written down of a line: with the words one record holds what several conversations were given."""
     return {"folder": os.getcwd(), **entry} if script.get("words") is True else entry
+
+
+def told(pictures):
+    """What `images` answers: how much of each picture came in, and which."""
+    data = [base64.b64decode(picture["data"]) for picture in pictures]
+    lines = [f"그림 {number}: {len(one)} {hashlib.sha256(one).hexdigest()[:12]}" for number, one in enumerate(data, 1)]
+    return "\n".join(lines) or "그림 없음"
+
+
+def one_more(name):
+    """What a file holds, `None` without one, and what it is to hold with one more line."""
+    if not os.path.exists(name):
+        return None, "edited\n"
+    with open(name, encoding="utf-8") as file:
+        held = file.read()
+    return held, held + ("\n" if held and not held.endswith("\n") else "") + "edited\n"
+
+
+class Kept:
+    """The record of a conversation, whoever writes it."""
+
+    def past(self, name):
+        """What was said in a past conversation of this folder that is asked for by its ID, or by the file with it in
+        the name. It is in no list."""
+        asked = name.removesuffix(".jsonl").rsplit("_", 1)[-1]
+        for talk in self.script.get("past", []):
+            if (talk["id"], talk["folder"]) == (asked, os.getcwd()):
+                return talk["id"], [self.said_by(item) for item in talk["items"]]
+        return None
+
+    def said_by(self, item):
+        role = "user" if "user" in item else "assistant"
+        return {"role": role, "content": block(item.get("user", item.get("answer", "")))}
+
+    def hold(self):
+        """Keeps the conversation while this process runs, by its ID: one that is not written yet can have several
+        names for its file. One that another has open is opened all the same, as the tool does, and `overlap.log` says
+        so."""
+        folder = os.path.dirname(self.file)
+        os.makedirs(folder, exist_ok=True)
+        self.held = open(os.path.join(folder, f"{self.id}.lock"), "w")
+        try:
+            fcntl.flock(self.held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            with open(os.path.join(self.home, "overlap.log"), "a", encoding="utf-8") as file:
+                file.write(json.dumps({"id": self.id, "argv": sys.argv}) + "\n")
+
+    def terminal(self):
+        """The program of the user: every line is answered once, until `exit` or the end of the input."""
+        for line in sys.stdin:
+            line = line.rstrip("\n")
+            self.keep({"typed": line})
+            if line == "exit":
+                return
+            self.remember({"role": "user", "content": block(line)})
+            self.remember({"role": "assistant", "content": block(f"echo: {line}")})
+            print(f"echo: {line}", flush=True)
 
 
 class Words:
@@ -84,7 +149,7 @@ class Words:
         if not self.words:
             return super().act(text)
         verb, colon, rest = text.partition(": ")
-        word = getattr(self, f"word_{verb}", None) if colon or text in ("ask", "compact") else None
+        word = getattr(self, f"word_{verb}", None) if colon or text in ("ask", "compact", "images") else None
         # A word that ends the run says so.
         if not (word and word(rest)):
             self.say(f"echo: {text}")
@@ -139,6 +204,36 @@ class Words:
             return {"content": block(f"Successfully wrote to {name}"), "details": {}}, False
 
         self.tool("write", {"path": name, "content": text}, self.gated(name, work))
+
+    def prompt(self, asked):
+        if not self.running:
+            self.pictures = asked.get("images", [])
+        return super().prompt(asked)
+
+    def word_images(self, _):
+        self.tell([(told(self.pictures), 0)])
+
+    def word_edit(self, name):
+        """As the tool changes a file: with the text before and after, or all of a new one."""
+        held, text = one_more(name)
+
+        def write(said, details):
+            def work(_call):
+                with open(name, "w", encoding="utf-8") as file:
+                    file.write(text)
+                return {"content": block(said), "details": details}, False
+
+            return work
+
+        if held is None:
+            said = f"Successfully wrote {len(text.encode())} bytes to {name}"
+            return self.tool("write", {"path": name, "content": text}, write(said, {}))
+        lines = held.splitlines()
+        last, number = lines[-1] if lines else "", len(lines)
+        patch = f"--- {name}\n+++ {name}\n@@ -{number},1 +{number},2 @@\n {last}\n+edited\n"
+        details = {"diff": f" {number} {last}\n+{number + 1} edited", "patch": patch, "firstChangedLine": number + 1}
+        args = {"path": name, "edits": [{"oldText": last, "newText": f"{last}\nedited"}]}
+        self.tool("edit", args, write(f"Successfully replaced 1 block(s) in {name}.", details))
 
     def word_ask(self, _):
         self.answers[self.dialog("select", title="색", options=["빨강", "파랑"])].get()

@@ -25,6 +25,13 @@ pub(super) struct Drive {
     unconfirmed: VecDeque<u64>,
 }
 
+pub(super) fn hi() -> ChatContent {
+    ChatContent::Text {
+        text: "hi".into(),
+        images: vec![],
+    }
+}
+
 pub(super) fn open_of(folder: &str) -> Open {
     Open {
         generation: 1,
@@ -42,6 +49,7 @@ pub(super) fn open_of(folder: &str) -> Open {
         program: String::new(),
         unsure: false,
         pi_home: None,
+        from_terminal: false,
     }
 }
 
@@ -472,6 +480,7 @@ fn what_the_daemon_knows_of_codex_before_it_runs() {
             compact: true,
             slash_text: false,
             work: true,
+            images: true,
         }
     );
 }

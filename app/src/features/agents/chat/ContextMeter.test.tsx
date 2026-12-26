@@ -22,7 +22,7 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-const features = { steer: false, compact: true, slashText: false, work: false };
+const features = { steer: false, compact: true, slashText: false, work: false, images: false };
 const turn = { id: "t", by: "user" as const, startedMs: 1 };
 const use = (used: number | null, size: number | null): ContextUse => ({ used, size });
 

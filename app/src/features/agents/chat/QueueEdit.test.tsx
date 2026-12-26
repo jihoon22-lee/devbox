@@ -82,6 +82,41 @@ async function editing(items = [row("i"), row("j")], first = "i의 글") {
   });
 }
 
+test("an image-only conflict shows the other selection before replacing it", async () => {
+  const wire = await editing([row("i", { content: { type: "text", text: "i의 글", images: ["ours"] } })]);
+  await wire.list([row("i", { version: 4, content: { type: "text", text: "i의 글", images: ["theirs"] } })]);
+  expect(edited().getByText(/다른 창에서 고쳤습니다/)).toBeInTheDocument();
+  const box = field().closest("[data-instruction]")!;
+  expect(box.querySelector('[data-image="theirs"]')).toBeInTheDocument();
+  expect(box.querySelector('[data-image="ours"]')).toBeInTheDocument();
+});
+
+test("a save before the storage event cannot restore a picture removed in another window", async () => {
+  const wire = await editing([row("i", { content: { type: "text", text: "i의 글", images: ["a", "b"] } })]);
+  const key = "devbox.agentDrafts";
+  const saved = JSON.parse(localStorage.getItem(key)!);
+  saved.state.edits.c.images = ["b"];
+  localStorage.setItem(key, JSON.stringify(saved));
+  write("새 글");
+  press("저장");
+  expect(wire.changes()).toEqual([]);
+  expect(edited().queryAllByText("빼기")).toHaveLength(1);
+  press("저장");
+  await wire.asked(1);
+  expect(wire.changes()[0]).toMatchObject({ content: { text: "새 글", images: ["b"] } });
+});
+
+test("an edit keeps the pictures unless the user removes them", async () => {
+  const content: ChatContent = { type: "text", text: "i의 글", images: ["a", "b"] };
+  const wire = await editing([row("i", { content })]);
+  write("새 글");
+  expect(contentOf(useQueueEdits.getState().edits.c!)).toEqual({ ...content, text: "새 글" });
+  fireEvent.click(edited().getAllByText("빼기")[0]!);
+  press("저장");
+  await wire.asked(1);
+  expect(wire.changes()[0]).toMatchObject({ content: { type: "text", text: "새 글", images: ["b"] } });
+});
+
 test("a press opens the box with the cursor at its end, and [저장] sends the text once", async () => {
   const chat = await editing();
   expect(field()).toHaveValue("i의 글");
@@ -458,6 +493,26 @@ const loaded = async () => {
   vi.resetModules();
   return (await import("./queueEditing")).useQueueEdits.getState().edits;
 };
+
+test("trying the next row offers to go to the unfinished edit", async () => {
+  const content: ChatContent = { type: "text", text: "i의 글", images: ["a", "b"] };
+  const items = [row("i", { content }), row("j")];
+  await editing(items);
+  write("고치던 글");
+  fireEvent.click(edited().getAllByText("빼기")[0]!);
+  cleanup();
+  useQueueEdits.setState({ edits: {} });
+  await mountTab(queue(items));
+  press("고치기", rowOf("j의 글"));
+  expect(screen.getByText(/고치던 지시를 먼저 저장하거나 취소하세요/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "고치던 지시로 이동" }));
+  expect(field()).toHaveFocus();
+  expect(field()).toHaveValue("고치던 글");
+  expect(edited().getAllByText("빼기")).toHaveLength(1);
+  press("취소");
+  press("고치기", rowOf("j의 글"));
+  expect(field()).toHaveValue("j의 글");
+});
 
 test("a_half_edited_instruction_is_there_after_a_reload", async () => {
   await editing();

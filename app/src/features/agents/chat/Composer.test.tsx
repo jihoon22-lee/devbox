@@ -3,6 +3,7 @@ import type { ChatConversation, TimelineItem } from "../../../rpc/gen/rpc";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { draftOf, useDrafts, useSending } from "../detail/drafts";
 import { chatTask } from "../test-fixtures";
+import { useParts } from "./parts/parts";
 import { forgetWindow, intoDraft, returns } from "./submission";
 import { button, commandLine, mount, names, type Props, row, turn } from "./test-composer";
 import { fakeClock } from "./test-layout";
@@ -10,6 +11,7 @@ import { boxText, chatEditor, composeText, pasteText, pressKey, typeText } from 
 
 beforeEach(() => {
   localStorage.clear();
+  useParts.setState({ parts: {} });
   useDrafts.setState({ text: {}, revisions: {} });
   useSending.setState({ keys: {} });
   forgetWindow();
@@ -408,6 +410,22 @@ test("a send that waited for a composition is dropped when the task changes righ
   await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
   expect(chat.wire.requests("agents.submit")).toHaveLength(0);
   expect(useDrafts.getState().text.c).toBe("c의 글하");
+});
+
+test("a_command_takes_no_image", async () => {
+  const image = { id: "one", name: "one.png", size: 8, mime: "image/png" };
+  useParts.getState().change("c", (now) => ({ ...now, images: [image] }));
+  const chat = await mount({ state: { ...names("x") } });
+  typeText("/x a");
+  chat.press();
+  expect(chat.wire.requests("agents.submit")).toHaveLength(0);
+  expect(
+    screen.getByText("명령에는 그림과 인용을 함께 보낼 수 없습니다. 빼거나 명령 표시를 떼세요."),
+  ).toBeInTheDocument();
+  fireEvent.click(button(/^글로 바꾸기/));
+  chat.press();
+  await chat.sent(1);
+  expect(chat.params().content).toEqual({ type: "text", text: "/x a", images: ["one"] });
 });
 
 test("a_marked_word_goes_as_a_command", async () => {

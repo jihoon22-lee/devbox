@@ -1,9 +1,9 @@
 /** The journey `settings` of `chat.spec.ts`: the model, the reasoning and the permission of a conversation. */
-import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { queue, reserve, waitingWith } from "./chatQueue";
-import { answered, begin, composer, log, openChat, popOut, send } from "./chatScreen";
+import { answered, composer, log, popOut, send } from "./chatScreen";
 import { type ChatTool, instructions } from "./chatTools";
+import { startAfterSwitch } from "./chatVisits";
 import { expect, type Stack, test } from "./support";
 
 const { step } = test;
@@ -22,17 +22,15 @@ async function choose(page: Page, key: Setting, name: string) {
 
 export async function settingsJourney(page: Page, stack: Stack, tool: ChatTool) {
   const { first, second, refused, refusedBy, refusedEffort, narrow, wide, button = "권한 넓히기" } = tool.settings;
-  const folder = join(stack.home, "one");
-  tool.prepare(stack);
-  const id = await begin(stack, tool, folder, "one", "hello");
+  const folder = await step("start after changing tools", () => startAfterSwitch(page, stack, tool));
   const received = () => tool.received(stack, folder);
   const ask = async (text: string) => {
     await send(page, text);
     await answered(page, text);
   };
   await step("open", async () => {
-    await openChat(page, stack, id);
-    await answered(page, "hello");
+    expect(received().filter((line) => line.what === "setting")).toEqual([]);
+    expect(instructions(received())).toEqual(["hello"]);
     await says(page, "모델", first);
     if (narrow) await says(page, "권한", narrow);
   });

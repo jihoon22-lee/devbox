@@ -6,7 +6,7 @@ use super::{
     apply::user,
     model::*,
     next::{Next, PendingSetting, Snapshot, next_step},
-    settings,
+    send_images, settings,
     store::{self as chats, ChatRow, InstructionRow},
     submit::{Refusal, check_content, check_room},
 };
@@ -15,6 +15,7 @@ use crate::{
     service::{AgentsService, Result, now_ms},
     state::AgentState,
 };
+use devbox_core::Paths;
 use devbox_harness::adapter::{ChatContent, ChatFeatures};
 use rusqlite::Transaction;
 use std::sync::Arc;
@@ -97,6 +98,7 @@ pub(super) fn view(row: InstructionRow) -> QueuedInstruction {
         None => (
             ChatContent::Text {
                 text: String::new(),
+                images: vec![],
             },
             None,
             0,
@@ -250,6 +252,7 @@ pub(super) fn change(
     task: &AgentTask,
     p: &ChangeQueue,
     features: ChatFeatures,
+    paths: &Paths,
 ) -> std::result::Result<(), Refusal> {
     if p.generation != chat.generation {
         return Err(AgentsError::ChatChanged {
@@ -278,6 +281,8 @@ pub(super) fn change(
             let mut row = seen(instruction, Some(*version), &EDITABLE)?;
             check_content(content, features, chat.record.commands.as_deref())?;
             check_room(tx, &chat.id, content, Some(instruction))?;
+            let takes = send_images::takes(chat, features.images);
+            send_images::check(tx, paths, &chat.id, content, takes)?;
             row.state = InstructionState::Queued;
             row.version += 1;
             row.stored = Some(StoredInstruction {
@@ -289,6 +294,7 @@ pub(super) fn change(
                 sent_ms: None,
             });
             chats::put_instruction(tx, chat, &row)?;
+            send_images::keep(tx, content)?;
         }
         QueueChange::Remove {
             instruction,
@@ -345,7 +351,7 @@ impl AgentsService {
 }
 
 impl Ask<ChatQueue> {
-    pub(super) fn change(mut p: ChangeQueue, features: ChatFeatures) -> Self {
+    pub(super) fn change(mut p: ChangeQueue, features: ChatFeatures, paths: Paths) -> Self {
         Ask {
             sends: match p.change {
                 QueueChange::Resume => Sends::Waiting,
@@ -356,7 +362,7 @@ impl Ask<ChatQueue> {
             trust: p.trust.take(),
             ends: p.confirmed.take().filter(|_| p.stop_running),
             act: Box::new(move |tx, chat, task, _| {
-                change(tx, chat, task, &p, features).map(|()| None)
+                change(tx, chat, task, &p, features, &paths).map(|()| None)
             }),
             answer: Arc::new(chat_queue),
         }

@@ -63,13 +63,62 @@ test("filter bar narrows tasks and resets when no task matches", async () => {
   ]);
   expect(await screen.findByText("작업 t1")).toBeInTheDocument();
   expect(screen.getByText("작업 t2")).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: "현재 범위만" }));
+  await userEvent.selectOptions(screen.getByLabelText("위치 필터"), "지금 범위");
   expect(screen.getByText("작업 t1")).toBeInTheDocument();
   expect(screen.queryByText("작업 t2")).toBeNull();
   await userEvent.selectOptions(screen.getByLabelText("도구 필터"), "codex");
   expect(screen.getByText("조건에 맞는 에이전트 작업이 없습니다")).toBeInTheDocument();
   await userEvent.click(screen.getAllByRole("button", { name: "필터 초기화" })[0]!);
   expect(screen.getByText("작업 t2")).toBeInTheDocument();
+});
+
+test("the places are the projects, what is linked to none, and the scope while there is one", async () => {
+  const places = () => [...(screen.getByLabelText("위치 필터") as HTMLSelectElement).options].map((one) => one.text);
+  await setup(projects, [
+    { ...task("t1"), projectId: "a" },
+    { ...chatTask("t2"), projectId: null, location: "directory" as const, workdir: "/fixture/free" },
+  ]);
+  await screen.findByText("작업 t1");
+  expect(places()).toEqual(["모든 위치", "프로젝트 연결 없음", "devbox", "family"]);
+  act(() => useCurrentProject.getState().set("a"));
+  expect(places()).toEqual(["모든 위치", "지금 범위", "프로젝트 연결 없음", "devbox", "family"]);
+  await userEvent.selectOptions(screen.getByLabelText("위치 필터"), "프로젝트 연결 없음");
+  expect(screen.queryByText("작업 t1")).toBeNull();
+  expect(screen.getByText("작업 t2")).toBeInTheDocument();
+  await userEvent.selectOptions(screen.getByLabelText("위치 필터"), "family");
+  expect(screen.getByText("조건에 맞는 에이전트 작업이 없습니다")).toBeInTheDocument();
+});
+
+test("each row says its place and tool, and only a terminal that it is one", async () => {
+  await setup(projects, [task("cli"), chatTask("chat")]);
+  const line = async (title: string) =>
+    (await screen.findByText(title)).closest("button")!.querySelector("[title='/fixture/worktree']");
+  expect(await line("작업 cli")).toHaveTextContent(/^devbox · Claude Code 터미널$/);
+  expect(await line("작업 chat")).toHaveTextContent(/^devbox · Claude Code$/);
+});
+
+test("a_removed_project_resets_the_place", async () => {
+  useAgentsUi.getState().setFilter({ place: "project:b", profile: "claude" });
+  const wire = await setup(projects, [{ ...task("t1"), projectId: "a" }]);
+  const place = await screen.findByLabelText("위치 필터");
+  expect(place).toHaveDisplayValue("family");
+  expect(screen.queryByText("작업 t1")).toBeNull();
+  const { id: subId } = wire.sent.find((message) => message.topic === "projects.changed")!;
+  const change = async (rev: string) => {
+    const before = wire.requests("projects.list").length;
+    await act(async () => wire.deliver({ type: "event", subId, rev, payload: {} }));
+    await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(before + 1));
+  };
+  await change("2");
+  // Not before the list has said so: a list that is being read, or failed, tells nothing.
+  expect(place).toHaveDisplayValue("family");
+  await act(async () => wire.fail("projects.list"));
+  expect(place).toHaveDisplayValue("family");
+  await change("3");
+  await act(async () => wire.reply("projects.list", { rev: "3", items: projects.slice(0, 1) }));
+  await waitFor(() => expect(place).toHaveDisplayValue("모든 위치"));
+  expect(useAgentsUi.getState().filter).toMatchObject({ place: "", profile: "claude" });
+  expect(screen.getByText("작업 t1")).toBeInTheDocument();
 });
 
 test("failed group offers sequential bulk resume for session_lost tasks with partial failure notice", async () => {

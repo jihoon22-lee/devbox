@@ -10,10 +10,10 @@ import { useKept, useKeptScroll } from "../../../workbench/kept";
 import { type OpenRequest, useOpenRequest } from "../../folders/openRequest";
 import { ChangesList } from "../../source/ChangesList";
 import { SourceDiff } from "../../source/SourceDiff";
+import type { AgentTask } from "../model";
+import { QuoteButton } from "../quotes/QuoteDialog";
 import s from "./Detail.module.css";
-import { useDrafts } from "./drafts";
 import { QueryError } from "./QueryError";
-import { quoteForPrompt } from "./quote";
 import { freshReviewPatch } from "./reviewPatch";
 import { useReviewSignature, useReviewSnapshot } from "./reviewSignature";
 import { useSeen } from "./seen";
@@ -30,12 +30,14 @@ function isSafeRelPath(rel: string) {
 
 export function ChangesTab({
   agentId,
+  task,
   closed,
   worktreePath,
   open,
   onQuote,
 }: {
   agentId: string;
+  task?: AgentTask;
   closed?: boolean;
   worktreePath?: string | null;
   /** A file to show, as seen from the work folder. Each version is handled once. */
@@ -198,18 +200,23 @@ export function ChangesTab({
               {!range && !closed && patch.data?.patch && (
                 <span className={s.quoteHint}>변경한 줄을 선택하면 지시에 인용할 수 있습니다.</span>
               )}
-              {range && !closed && (
-                <Button
-                  size="sm"
-                  disabled={stale}
-                  onClick={() => {
-                    const quotePath = range.side === "old" ? (current?.oldPath ?? path) : path;
-                    useDrafts.getState().append(agentId, quoteForPrompt(quotePath, range));
-                    onQuote?.();
+              {range && !closed && task?.id === agentId && (
+                <QuoteButton
+                  key={JSON.stringify([path, range.side, range.from, range.to])}
+                  task={task}
+                  stale={stale}
+                  raw={range.text}
+                  onQuote={onQuote}
+                  source={{
+                    kind: "diff",
+                    task: agentId,
+                    path: range.side === "old" ? (current?.oldPath ?? path) : path,
+                    side: range.side,
+                    from: range.from,
+                    to: range.to,
+                    prefix: prefix || undefined,
                   }}
-                >
-                  지시에 인용
-                </Button>
+                />
               )}
               {"__TAURI_INTERNALS__" in window &&
                 !closed &&

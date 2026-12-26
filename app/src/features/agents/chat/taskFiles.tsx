@@ -8,7 +8,7 @@ import { useToasts } from "../../../ui";
 import { validCodeKey } from "../../source/editor/location";
 import { openFile } from "../../source/openFile";
 import type { AgentTask } from "../model";
-import { UNSEEN_CLASS } from "./unseen";
+import { numbered } from "./unseen";
 
 export interface TaskFiles {
   /** The path as seen from the work folder. `undefined`: outside of it, or a name that cannot be opened. */
@@ -17,13 +17,15 @@ export interface TaskFiles {
   open(path: string, line?: number): void;
   /** Shows that file in [변경]. Only a task with a base branch has it. */
   review?(path: string): void;
+  turn?(id: string): void;
+  /** [파일] also for a registered project, so that the next selection returns to this task. */
+  quote?(path: string, line: number, replaceId: string): void;
 }
 interface Ways extends TaskFiles {
   /** A path in an answer was pressed. It is looked at only now. */
   press?(path: string, line?: number): void;
 }
 
-const UNSEEN = new RegExp(`[${UNSEEN_CLASS}]`, "gu");
 /** Another folder than this one, whatever follows: a home, a share, a drive, an address. */
 const ELSEWHERE = /^(?:~|\\|[a-z]:|[a-z][a-z0-9+.-]*:\/\/)/i;
 
@@ -38,7 +40,7 @@ function resolved(path: string): string[] {
 
 export function inside(workdir: string, path: string): string | undefined {
   // `\u{` is how the daemon writes a character that is not seen: the real name is another one.
-  if (ELSEWHERE.test(path) || path.includes("\\u{") || path.search(UNSEEN) >= 0) return undefined;
+  if (ELSEWHERE.test(path) || path.includes("\\u{") || numbered(path) !== path) return undefined;
   const folder = resolved(workdir);
   const parts = resolved(path.startsWith("/") ? path : `${workdir}/${path}`);
   if (folder.some((part, at) => parts[at] !== part)) return undefined;
@@ -52,7 +54,7 @@ export const useTaskFiles = (): TaskFiles => useContext(TaskFilesContext);
 export const usePressPath = () => useContext(TaskFilesContext).press;
 
 /** What is copied: a line break that is pasted into a shell would run what stands before it. */
-export const copied = (path: string) => path.replace(UNSEEN, (char) => `\\u{${char.codePointAt(0)!.toString(16)}}`);
+export const copied = numbered;
 
 async function copyPath(path: string) {
   const { push } = useToasts.getState();
@@ -68,16 +70,21 @@ async function copyPath(path: string) {
 export function TaskFilesProvider({
   task,
   show,
+  turn,
   children,
 }: {
   task: AgentTask;
   /** Shows the file in that tab of the task. */
-  show(tab: "files" | "changes", path: string, line?: number): void;
+  show(tab: "files" | "changes", path: string, line?: number, replaceId?: string): void;
+  turn?(id: string): void;
   children: ReactNode;
 }): ReactNode {
   const client = useRpc();
   const latest = useRef(show);
   latest.current = show;
+  const selectTurn = useRef(turn);
+  selectTurn.current = turn;
+  const hasTurns = !!turn;
   const shown = useRef(false);
   useEffect(() => {
     shown.current = true;
@@ -120,10 +127,12 @@ export function TaskFilesProvider({
     };
     return {
       inside: within,
+      quote: (path, line, replaceId) => latest.current("files", path, line, replaceId),
       open,
+      turn: hasTurns ? (id) => selectTurn.current?.(id) : undefined,
       review: baseBranch === null ? undefined : (path) => latest.current("changes", path),
       press: (path, line) => void press(path, line),
     };
-  }, [client, id, workdir, location, projectId, baseBranch]);
+  }, [client, id, workdir, location, projectId, baseBranch, hasTurns]);
   return <TaskFilesContext.Provider value={ways}>{children}</TaskFilesContext.Provider>;
 }

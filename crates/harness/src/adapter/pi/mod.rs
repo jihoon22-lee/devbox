@@ -36,8 +36,9 @@ use super::rpc::settings::Settings;
 use super::rpc::talk::Talk;
 use super::rpc::{self, Complaint};
 use super::{
-    Adapter, ChatFeatures, Command, Event, FolderSettings, IgnoredOption, Input, Open, Place,
-    Probe, ProcessStep, Saved, Step, Stream, Support, SupportItem, Tool, TrustFiles, WriteKind,
+    Adapter, ChatFeatures, Command, Conversation, Event, FolderSettings, IgnoredOption, ImageForm,
+    Input, Kept, Open, Place, Probe, ProcessStep, Saved, Step, Stream, Support, SupportItem, Tool,
+    TrustFiles, WriteKind,
 };
 use crate::model::{Applies, PermissionChoice, SettingKey};
 use recover::Held;
@@ -110,7 +111,12 @@ impl Tool for Pi {
             slash_text: true,
             stops_subagents: false,
             work: false,
+            images: true,
         }
+    }
+
+    fn images(&self) -> ImageForm {
+        ImageForm::Bytes
     }
 
     /// Pi's record has no id of our instructions, so none can be found, and what is left here
@@ -162,8 +168,33 @@ impl Tool for Pi {
         (arguments.map(Into::into).into(), Box::new(probing))
     }
 
+    fn action_words(&self) -> &'static [&'static str] {
+        &[
+            "install",
+            "remove",
+            "uninstall",
+            "update",
+            "list",
+            "config",
+            "auth",
+            "mcp",
+        ]
+    }
+
     fn ignored(&self, words: &[String]) -> Vec<IgnoredOption> {
         probe::ignored(words, &OVERRIDDEN)
+    }
+
+    fn kept(&self, conversation: &Conversation, _place: &Place<'_>) -> Kept {
+        rpc::Record::kept(conversation)
+    }
+
+    fn cli_id(&self, conversation: &Conversation) -> Option<String> {
+        rpc::Record::cli_id(conversation)
+    }
+
+    fn from_cli(&self, session: &str, stored: &Conversation) -> Option<Conversation> {
+        rpc::Record::from_cli(session, stored)
     }
 
     fn open(&self, open: Open) -> Box<dyn Adapter> {
@@ -296,10 +327,15 @@ impl Adapter for Session {
                 _ => {}
             },
             Input::NotWritten(id) => self.not_written(&mut step, id),
-            Input::Do(Command::Instruct { id, content, .. }) => {
+            Input::Do(Command::Instruct {
+                id,
+                content,
+                images,
+                ..
+            }) => {
                 // A value of `settings` that applies by itself has already been set.
                 if self.0.phase == Phase::Opened {
-                    self.instruct(&mut step, id, &content);
+                    self.instruct(&mut step, id, &content, &images);
                 }
             }
             Input::Do(Command::Steer { id, turn, content }) => {

@@ -1,6 +1,9 @@
+/* Radix gives the room in window pixels; the content is zoomed by the UI scale (global.css). */
 .content {
   z-index: var(--z-popover);
   min-width: 160px;
+  max-height: calc(var(--radix-dropdown-menu-content-available-height) / var(--ui-zoom, 1));
+  overflow: auto;
   padding: var(--space-1);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
@@ -17,6 +20,19 @@
   padding: 0 var(--space-2);
   border-radius: var(--radius-sm);
   cursor: default;
+}
+.words {
+  max-width: 360px;
+  padding-block: var(--space-1);
+  overflow-wrap: anywhere;
+}
+.note {
+  display: block;
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+.item[data-disabled] .note {
+  color: inherit;
 }
 .item[data-danger] {
   color: var(--danger);
@@ -57,6 +73,9 @@
     box-shadow: none;
     --kbd-color: HighlightText;
     --kbd-border: HighlightText;
+  }
+  .item[data-highlighted] .note {
+    color: HighlightText;
   }
   .item[data-disabled] {
     color: GrayText;

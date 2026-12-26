@@ -14,11 +14,16 @@ received is appended to <script.json>.received.jsonl, and what has to survive a 
 
 With an entry {"on": "words", "commands": [...], "models": [...]} (see `words.py`) an instruction
 that no entry takes is read for its first word, the same ones `fake-codex.py` knows: `run: <command>`,
-`patch: <file>`, `ask`, `slow: <seconds>`, `fail: <text>`, `compact`, `many: <n>`,
-`stay: <seconds>`, `say: <file>`; anything else is only echoed. A turn that was not interrupted or
-failed ends with the answer `echo: <instruction>`. Lines are read while a word works. Each
-conversation then keeps its own <script.json>.<id>.state.json, and every received line says the
-work folder.
+`patch: <file>`, `edit: <file>` (a line more, without asking), `images` (it takes none), `ask`,
+`slow: <seconds>`, `fail: <text>`, `compact`, `many: <n>`, `stay: <seconds>`, `say: <file>`; anything
+else is only echoed. A turn that was not interrupted or failed ends with the answer
+`echo: <instruction>`. Lines are read while a word works. Each conversation then keeps its own
+<script.json>.<id>.state.json, and every received line says the work folder. "past" there are
+{"id", "folder", "title", "items"} each: conversations that can be opened again in their folder.
+
+With `--resume` it is the tool in a terminal when it is on a screen, or when its first line is no
+object: every line is answered once, until `exit` or the end of the input. A process that opens a
+conversation another one has open leaves a line in overlap.log beside the script.
 """
 
 import json
@@ -86,14 +91,17 @@ class Tool(Words):
         self.answers = {}  # by request
         self.stream = None  # the answer that a steer adds to
         self.stays = {}  # commands that outlive their turn, by process
+        self.held = {}  # the lock of each conversation it has open
+        self.typed = None  # whether a user types to it, once a line has come
 
-    def load(self, path):
+    def load(self, path, conversation=None):
         self.state_path = path
         try:
             with open(path, encoding="utf-8") as file:
                 self.state = json.load(file)
         except FileNotFoundError:
-            self.state = {"conversation": None, "accepted": [], "model": None}
+            known = conversation if self.was_there(conversation) else None
+            self.state = {"conversation": known, "accepted": [], "model": None}
 
     def state_of(self, conversation):
         return f"{self.path}.{os.path.basename(conversation)}.state.json"
@@ -264,7 +272,8 @@ class Tool(Words):
         chosen = asked.get("settings", {})
         if self.words is not None:
             self.folder = asked.get("folder") or self.folder
-            self.load(self.state_of(conversation["id"] if conversation else asked["fresh"]))
+            wanted = conversation["id"] if conversation else asked["fresh"]
+            self.load(self.state_of(wanted), wanted)
         reported = asked.get("reported", {}).get("model")
         known = conversation is None or conversation["id"] == self.state["conversation"]
         replaced = conversation is not None and not known
@@ -281,6 +290,7 @@ class Tool(Words):
                 self.state_path = self.state_of(identifier)
         else:
             identifier = conversation["id"]
+        self.hold(identifier)
         self.values = {"id": identifier}
         if self.scripted("open"):
             return
@@ -412,16 +422,26 @@ class Tool(Words):
             "settings": os.environ.get("SYNTHETIC_SETTINGS"),
         }
         self.record(json.dumps(started))
+        if sys.stdin.isatty():
+            self.is_typed()
+        for option in ("--resume", "--session-id"):
+            if option in words:
+                self.hold(words[words.index(option) + 1])
         if self.words is not None:
             self.serve_words()
         for line in [] if self.words is not None else sys.stdin:
             line = line.rstrip("\n")
+            if self.is_typed(line):
+                self.answer_typed(line)
+                continue
             self.record(line)
             try:
                 message = json.loads(line)
             except ValueError:
                 continue
             self.handle(message)
+        # Closed before its first line.
+        self.is_typed()
         while self.hanging:
             time.sleep(60)
 

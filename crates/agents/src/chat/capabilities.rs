@@ -1,16 +1,18 @@
 //! `agents.capabilities`, and what the daemon remembers of the tools it asked. A tool is asked
 //! without a conversation; one question runs at a time for one command and program file.
 
-use super::{command::tool_line, launch::unusable, probe, store as chats, wire::*};
+use super::{command::tool_line, launch::unusable, probe, store as chats, trust::ToOpen, wire::*};
 use crate::{
     command_path::{ResolvedCommand, plain_words, program_of},
+    import::ImportRefusal,
     model::AgentsError,
     profile::{ToolProfile, chat_family},
     reserve::{program_name, tool_name},
     service::{AgentsService, Result},
 };
 use devbox_harness::adapter::{
-    self, ChatFeatures, Family, FolderSettings, IgnoredOption, Probed, Support, SupportItem, Tool,
+    self, ChatFeatures, Family, FolderSettings, IgnoredOption, PastAsk, PastFound, Probed, Support,
+    SupportItem, Tool,
 };
 use devbox_protocol::{Fail, Internal};
 use std::{
@@ -117,6 +119,7 @@ fn features_with(tool: &dyn Tool, support: &[(SupportItem, Support)]) -> ChatFea
         compact: known.compact && yes(SupportItem::Compact),
         work: known.work && yes(SupportItem::Work),
         slash_text: known.slash_text,
+        images: known.images,
     }
 }
 
@@ -357,6 +360,75 @@ impl AgentsService {
         Ok(probed)
     }
 
+    pub(super) async fn reader_turn(
+        &self,
+        family: Family,
+        profile: &str,
+    ) -> Option<super::alone::Turn> {
+        if !adapter::tool(family).opens_alone() {
+            return None;
+        }
+        let name = tool_name(family, profile);
+        Some(self.chats.firsts.wait(&name, self.turn_limit()).await)
+    }
+
+    /// Reads from the probe folder. No new folder answer is stored.
+    pub(crate) async fn read_past(
+        self: &Arc<Self>,
+        profile: &ToolProfile,
+        family: Family,
+        ask: PastAsk,
+    ) -> Result<std::result::Result<PastFound, ImportRefusal>> {
+        if !super::command::reader(family, &profile.command) {
+            return Ok(Err(ImportRefusal::Failed));
+        }
+        let found = self.resolve_chat_tool(profile).await?;
+        let (PastAsk::List { folder, .. } | PastAsk::One { folder, .. }) = &ask;
+        let work = folder.clone();
+        let Some((arguments, reader)) = adapter::tool(family).read_past(ask) else {
+            return Ok(Err(ImportRefusal::Failed));
+        };
+        let line = tool_line(profile, found, &[]);
+        let profile = profile.clone();
+        let service = self.clone();
+        // A window that closes leaves no tool behind that nobody waits for.
+        let reading = self.background.spawn(async move {
+            let folder = service.paths.data_dir.join("agent-probe");
+            let _turn = tokio::select! {
+                turn = service.reader_turn(family,&profile.id) => turn,
+                () = service.stop.cancelled() => return Err(devbox_harness::adapter::PastRefusal::Failed),
+            };
+            let stop = service.stop.cancelled();
+            let open = ToOpen {
+                family,
+                profile: &profile.id,
+                acp: profile.acp.as_deref(),
+                work: &work,
+                owner: &work,
+                command: &profile.command,
+                permission: None,
+            };
+            let Ok(Some(settings)) = service.read_settings(&open).await else {
+                return Err(devbox_harness::adapter::PastRefusal::FolderSettings);
+            };
+            let shell = probe::Shell::of(&line, &folder, settings.variables);
+            let recheck = settings.recheck.then_some(&open);
+            probe::read_past(
+                &service,
+                recheck,
+                shell,
+                &arguments,
+                reader,
+                probe::READ,
+                stop,
+            )
+            .await
+        });
+        // What a panic said could quote a conversation, so it is not logged.
+        let gone = |_| Fail::Internal("read past conversations: the tool gave no answer".into());
+        Ok(reading.await.map_err(gone)?.map_err(Into::into))
+    }
+
     /// What is remembered of the tool that is about to start a conversation: its features, and
     /// the version of one that does not say it. The tool is not asked.
     pub(super) async fn starting_tool(
@@ -398,6 +470,19 @@ impl AgentsService {
         };
         super::locked(&self.chats.probes.launched).insert(task.to_owned(), launched);
         (features, version)
+    }
+
+    /// Whether a tool that the user registered has said lately that it opens no conversation again.
+    /// It is not asked here, and what the other tools do is known without asking.
+    pub(crate) async fn reopens_nothing(&self, profile: &ToolProfile) -> bool {
+        let key = key_of(profile, Family::Registered, None).await;
+        let slot = super::locked(&self.chats.probes.slots).get(&key).cloned();
+        slot.is_some_and(|slot| match &super::locked(&slot.told).answer {
+            Some((Probed::Ready { support, .. }, at)) => {
+                at.elapsed() < UNTOLD_FOR && support.contains(&(SupportItem::Resume, Support::No))
+            }
+            _ => false,
+        })
     }
 
     /// The version for an opening that named none: the remembered one. Without one it is read
@@ -459,133 +544,5 @@ fn stopping() -> Fail<AgentsError> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn what_follows_the_tools_own_word_is_looked_at() {
-        const PROMPTS: &str = "--permission-prompt-tool";
-        use Family::{Antigravity, Claude, Codex, OpenCode, Registered};
-        let cases: [(Family, &str, Option<&[&str]>); 28] = [
-            (Claude, "claude hi", Some(&["hi"])),
-            (Claude, "/opt/claude 'fix it' --verbose", Some(&["fix it"])),
-            (Claude, "~/.local/bin/claude 'fix it'", Some(&["fix it"])),
-            (Claude, "'/opt/my tools/claude' hi", Some(&["hi"])),
-            (Claude, "/opt/claude@2/bin/claude hi", Some(&["hi"])),
-            (Claude, "env A=1 claude hi", Some(&["hi"])),
-            (Claude, "claude", Some(&[])),
-            (Claude, "npx claude", Some(&[])),
-            (Claude, "npx -y claude hi", Some(&["hi"])),
-            (Claude, "nice claude hi", Some(&["hi"])),
-            (Claude, "nice -n 5 claude --verbose", Some(&[])),
-            (
-                Claude,
-                "npx claude --permission-prompt-tool x",
-                Some(&[PROMPTS]),
-            ),
-            // No word is the tool's: those before the first option may name it.
-            (Claude, "npx @anthropic-ai/claude-code", Some(&[])),
-            (
-                Claude,
-                "npx @anthropic-ai/claude-code --permission-prompt-tool x",
-                Some(&[PROMPTS]),
-            ),
-            (Claude, "claude --settings \"$HOME/x.json\"", Some(&[])),
-            (Codex, "codex --sandbox x", Some(&["--sandbox"])),
-            (Codex, "npx codex --sandbox x", Some(&["--sandbox"])),
-            // The word may be the value of an option of the tool's.
-            (
-                Codex,
-                "npx @openai/codex@latest --sandbox read-only --cd ~/src/codex",
-                Some(&["--sandbox", "--cd"]),
-            ),
-            (
-                Codex,
-                "npx -y codex --sandbox x",
-                Some(&["-y", "--sandbox"]),
-            ),
-            (Codex, "codex && true", None),
-            (Antigravity, "agy --mode plan", Some(&["--mode"])),
-            (Antigravity, "agy --sandbox --log-file x", Some(&[])),
-            (Antigravity, "nice agy --mode plan", Some(&["--mode"])),
-            (Antigravity, "nice -n 5 agy", Some(&[])),
-            (
-                Antigravity,
-                "env A=1 ~/bin/agy --mode plan",
-                Some(&["--mode"]),
-            ),
-            // The tool's name in the store is no word of its command.
-            (
-                Antigravity,
-                "~/antigravity/run --mode plan",
-                Some(&["--mode"]),
-            ),
-            (OpenCode, "opencode --model x", Some(&[])),
-            (Registered, "goose --mode \"$X\"", Some(&[])),
-        ];
-        for (family, command, expected) in cases {
-            let found = ignored(family, command);
-            let names = found.as_ref().map(|found| {
-                let names = found.iter().map(|option| option.name.as_str());
-                names.collect::<Vec<_>>()
-            });
-            assert_eq!(names.as_deref(), expected, "{command}");
-        }
-
-        let rights = |command: &str| {
-            let found = ignored(Claude, command).expect("words");
-            found.iter().map(|option| option.rights).collect::<Vec<_>>()
-        };
-        let hidden = "npx @anthropic-ai/claude-code --dangerously-skip-permissions \
-                      --add-dir ~/src/claude --permission-prompt-tool x";
-        assert_eq!(rights(hidden), [false]);
-        assert_eq!(rights("nice claude --permission-prompt-tool x"), [true]);
-        for (command, said) in [
-            ("agy --mode plan", true),
-            ("agy --mode=plan --sandbox", false),
-        ] {
-            let found = ignored(Antigravity, command).expect("words");
-            assert_eq!(found.len(), 1, "{command}");
-            assert_eq!(found[0].rights, said, "{command}");
-        }
-    }
-
-    #[tokio::test]
-    async fn only_the_tools_own_program_is_told() {
-        let cases = [
-            (Family::Codex, "codex --enable x", true),
-            (Family::Codex, "/usr/bin/codex", true),
-            (Family::Codex, "env codex", false),
-            (Family::Codex, "env FOO=1 codex", false),
-            (Family::Codex, "/usr/bin/env codex", false),
-            (Family::Codex, "npx codex", false),
-            (Family::Claude, "claude --model opus", true),
-            (Family::Claude, "npx claude", false),
-            (Family::Synthetic, "python3 tool.py", true),
-            (Family::Synthetic, "env python3 tool.py", false),
-            (Family::Antigravity, "agy --mode plan", true),
-            (Family::Antigravity, "npx agy", false),
-            (Family::OpenCode, "/usr/bin/opencode", true),
-            (Family::OpenCode, "env opencode", false),
-            (Family::Pi, "pi --offline", true),
-            (Family::Pi, "npx pi", false),
-            (Family::Omp, "/usr/bin/omp", true),
-            (Family::Omp, "env omp", false),
-            (Family::Omp, "npx omp", false),
-            (Family::Registered, "goose", false),
-        ];
-        for (family, command, told) in cases {
-            let profile: ToolProfile = serde_json::from_value(serde_json::json!({
-                "id":"p","label":"p","command":command,"hooks":"codex"
-            }))
-            .expect("profile");
-            let found = ResolvedCommand {
-                program: "/bin/sh".into(),
-                source: crate::command_path::CommandSource::ServicePath,
-                version: None,
-            };
-            let key = key_of(&profile, family, Some(found)).await;
-            assert_eq!(key.program.is_some(), told, "{command}");
-        }
-    }
-}
+#[path = "capability_options_tests.rs"]
+mod tests;

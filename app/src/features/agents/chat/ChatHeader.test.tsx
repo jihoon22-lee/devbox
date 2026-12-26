@@ -234,6 +234,7 @@ test("a_model_without_the_chosen_effort", async () => {
   expect(chat.sent()[1]).toEqual(chat.set("model", "slow", 4));
   // The first one stays.
   await chat.refuse("agents.settings_changed", { version: 5 });
+  expect(screen.getByRole("alert")).toHaveTextContent("추론은 도구 설정대로 바뀌었습니다.");
   expect(screen.getByRole("alert")).toHaveTextContent("그 사이 설정이 바뀌었습니다");
   expect(chat.sent()).toHaveLength(2);
   expect(chat.feed.conversation()!.chosen).toEqual({});

@@ -16,8 +16,14 @@ export class AutoWire extends ProjectWire {
     super.send(frame);
     const message = this.sent.at(-1) as { id: string; method?: string; params: Record<string, unknown> };
     const handler = message.method && this.handlers[message.method];
-    if (handler)
-      queueMicrotask(() => this.deliver({ type: "response", id: message.id, result: handler(message.params) }));
+    if (!handler) return;
+    queueMicrotask(() => {
+      const result = handler(message.params);
+      // A handler that has nothing for it: the task is not there. An answer without either would end the connection.
+      const answer =
+        result === undefined ? { error: { code: "agents.not_found", detail: message.params } } : { result };
+      this.deliver({ type: "response", id: message.id, ...answer });
+    });
   }
 }
 

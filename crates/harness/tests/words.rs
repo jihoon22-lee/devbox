@@ -304,7 +304,8 @@ fn a_word_listens_while_it_works() {
             id: "s-1".into(),
             turn: turn.expect("a turn"),
             content: ChatContent::Text {
-                text: "더 ".into()
+                text: "더 ".into(),
+                images: vec![],
             },
         });
         let mut events = seen;

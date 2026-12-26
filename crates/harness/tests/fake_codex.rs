@@ -126,8 +126,12 @@ impl Live {
     fn say(&mut self, id: &str, text: &str) {
         self.command(Command::Instruct {
             id: id.into(),
-            content: ChatContent::Text { text: text.into() },
+            content: ChatContent::Text {
+                text: text.into(),
+                images: vec![],
+            },
             settings: ChosenSettings::default(),
+            images: vec![],
         });
     }
 
@@ -461,6 +465,7 @@ fn the_fake_answers_like_the_recorded_tool() {
         turn: turn.clone(),
         content: ChatContent::Text {
             text: "more".into(),
+            images: vec![],
         },
     });
     live.step(Input::Lost);
@@ -494,11 +499,15 @@ fn the_fake_answers_like_the_recorded_tool() {
     // New rights are told back.
     live.command(Command::Instruct {
         id: "i-7".into(),
-        content: ChatContent::Text { text: "hi".into() },
+        content: ChatContent::Text {
+            text: "hi".into(),
+            images: vec![],
+        },
         settings: ChosenSettings {
             permission: Some("full".into()),
             ..ChosenSettings::default()
         },
+        images: vec![],
     });
     assert_eq!(live.end(), TurnEnd::Completed);
     let (mut given, mut got) = (live.given.clone(), live.got.clone());

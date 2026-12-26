@@ -218,6 +218,41 @@ async fn a_killed_tool_goes_on_only_where_it_said_it_can() {
     assert_eq!(methods(&acp), sent);
 }
 
+/// Goes on with the conversation of the closed task `id`.
+fn past(id: &str) -> Value {
+    request(json!({"kind":"past","task":id}), "goose", "")
+}
+
+#[tokio::test]
+async fn a_past_one_goes_on_only_where_it_said_it_can() {
+    let acp = AcpChat::launched(REGISTERED, json!({"abilities":{"loadSession":true}}));
+    let client = acp.chat.daemon.client().await;
+    let id = opened(&acp, &client, "hi").await;
+    state(&client, &id, "idle").await;
+    ends(&client, "agents.close", &id, false).await;
+    let next = start(&client, past(&id)).await;
+    task_when(&client, &next, |task| task["chat"]["process"] == "on").await;
+    let loaded = acp.got("session/load");
+    let loaded: Vec<_> = loaded.iter().map(|given| &given["sessionId"]).collect();
+    assert_eq!(loaded, [&json!(acp.conversations()[0])]);
+    assert_eq!(acp.got("session/new").len(), 1);
+
+    let acp = AcpChat::launched(REGISTERED, json!({}));
+    let client = acp.chat.daemon.client().await;
+    let id = opened(&acp, &client, "hi").await;
+    state(&client, &id, "idle").await;
+    ends(&client, "agents.close", &id, false).await;
+    let check = json!({"profile":"goose","fresh":true});
+    call(&client, "agents.capabilities", check).await;
+    let starts = acp.starts().len();
+    let answer = call(&client, "agents.past", json!({"id":id})).await;
+    assert_eq!(answer["carryOn"], json!({"state":"no","reason":"tool"}));
+    let (code, detail) = refused(&client, "agents.start", past(&id)).await;
+    assert_eq!(code, "agents.past_unavailable");
+    assert_eq!(detail, json!({"reason":"tool"}));
+    assert_eq!(acp.starts().len(), starts);
+}
+
 #[tokio::test]
 async fn the_check_asks_for_the_handshake_alone() {
     let setup = json!({"abilities":{"loadSession":true}});

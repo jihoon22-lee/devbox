@@ -3,11 +3,27 @@ use devbox_protocol::domain_error;
 
 domain_error! {
     pub enum AgentsError {
+        // Another start profile has the name, without regard to case.
+        PresetNameTaken {} = "agents.preset_name_taken",
+        // The start profile was changed or removed since the window read it.
+        PresetChanged {} = "agents.preset_changed",
+        PresetLimit { limit: u32 } = "agents.preset_limit",
         TitleInvalid = "agents.title_invalid",
         // A rename started from another title. `title` is the current one.
         TitleChanged { title: String } = "agents.title_changed",
         // The request ID already made a task from other content. `title` is that task's now.
         RequestReused { title: String } = "agents.request_reused",
+        // The record of the task that the request ID made was deleted.
+        TaskDeleted {} = "agents.task_deleted",
+        // The conversation of an ended task cannot be carried on in a new one.
+        PastUnavailable { reason: crate::past::PastReason } = "agents.past_unavailable",
+        // `task` is open and has the conversation. `title` is that task's now.
+        ConversationHeld { task: String, title: String } = "agents.conversation_held",
+        // The conversation began outside of Devbox, so the user has to say that no other program
+        // has it open.
+        ConfirmAlone {} = "agents.confirm_alone",
+        // A conversation that began outside of Devbox is not taken over.
+        ImportRefused { reason: crate::import::ImportRefusal } = "agents.import_refused",
         SlugExhausted = "agents.slug_exhausted",
         // The folder cannot be opened and entered. `path` is as it was given.
         FolderInvalid { path: String } = "agents.folder_invalid",
@@ -32,6 +48,9 @@ domain_error! {
         ChatOpen {} = "agents.chat_open",
         // A process of before is still there and cannot be spoken to.
         OldProcess {} = "agents.old_process",
+        MoveRefused {} = "agents.move_refused",
+        HandoverBlocked {} = "agents.handover_blocked",
+        ConfirmFolderSettings {} = "agents.confirm_folder_settings",
         // A send while the tool is answering or about to.
         TurnRunning {} = "agents.turn_running",
         // The answer to steer is over.
@@ -66,6 +85,13 @@ domain_error! {
         // A wider permission that was not confirmed.
         SettingWidens {} = "agents.setting_widens",
         CompactUnavailable {} = "agents.compact_unavailable",
+        ImageRefused { reason: crate::chat::images::ImageRefusal } = "agents.image_refused",
+        // The piece does not go on where the image ends. The next one starts at `received`.
+        ImageOffset { received: u64 } = "agents.image_offset",
+        // The task has no such image, or its file is gone.
+        ImageMissing { id: String } = "agents.image_missing",
+        // The tool takes no images, or takes none into a running turn.
+        ImagesUnsupported {} = "agents.images_unsupported",
         ProjectNotFound { id: String } = "agents.project_not_found",
         ProfileNotFound { id: String } = "agents.profile_not_found",
         BadState { state: String } = "agents.bad_state",

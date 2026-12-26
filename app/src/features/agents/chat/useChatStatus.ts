@@ -6,6 +6,8 @@ import { draftOf, useDrafts } from "../detail/drafts";
 import type { AgentTask } from "../model";
 import { type ChatStatus, chatStatus } from "./chatStatus";
 import type { Feed } from "./feed";
+import { partsOf } from "./parts/parts";
+import { partsStatus, subscribeParts, written } from "./parts/status";
 import { isOutAsText } from "./submission";
 import { useConversation } from "./useFeed";
 
@@ -39,7 +41,12 @@ export function useChatStatus(feed: Feed, task: AgentTask): ChatStatus {
   const held = useRef<ChatStatus>(undefined);
   const subscribe = useCallback(
     (run: () => void) => {
-      const ends = [feed.subscribe("conversation", run), feed.subscribe("status", run), useDrafts.subscribe(run)];
+      const ends = [
+        feed.subscribe("conversation", run),
+        feed.subscribe("status", run),
+        useDrafts.subscribe(run),
+        subscribeParts(run),
+      ];
       const timer = ticks ? setInterval(run, 1000) : undefined;
       return () => {
         clearInterval(timer);
@@ -57,7 +64,9 @@ export function useChatStatus(feed: Feed, task: AgentTask): ChatStatus {
       read: chat ? "ready" : feed.status().error ? "error" : "loading",
       chat,
       waited: chat ? waitedFor(feed, chat) : () => 0,
-      text: !!draft.text.trim(),
+      text: written(id),
+      parts: partsStatus(id),
+      images: !!partsOf(id).images.length || !!partsOf(id).pending.length,
       command: draft.command !== undefined && !isOutAsText(id, draft),
     });
     held.current = replaceEqualDeep(held.current, next);

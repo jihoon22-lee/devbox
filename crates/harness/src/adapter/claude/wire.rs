@@ -2,6 +2,7 @@
 //! Unknown fields are ignored. The answers hold the user's environment and secrets, so a type
 //! here has only the fields that are used.
 
+use crate::adapter::InstructImage;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use serde_json::value::RawValue;
@@ -20,10 +21,20 @@ pub(super) use settings::{
 pub(super) use tasks::{OverTask, StartedTask, TasksChanged};
 
 /// An instruction; `uuid` is how the tool names it from then on.
-pub(super) fn user_message(uuid: &str, text: &str, priority: &str) -> String {
+pub(super) fn user_message(
+    uuid: &str,
+    text: &str,
+    images: &[InstructImage],
+    priority: &str,
+) -> String {
+    let mut content = vec![json!({"type": "text", "text": text})];
+    content.extend(images.iter().map(|image| {
+        let source = json!({"type": "base64", "media_type": image.mime, "data": image.data});
+        json!({"type": "image", "source": source})
+    }));
     json!({
         "type": "user",
-        "message": {"role": "user", "content": [{"type": "text", "text": text}]},
+        "message": {"role": "user", "content": content},
         "parent_tool_use_id": null,
         "session_id": "",
         "uuid": uuid,

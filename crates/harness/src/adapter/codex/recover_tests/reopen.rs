@@ -1,7 +1,9 @@
 //! Reopening a conversation: what a failed `thread/resume` means and which instructions are found.
 
 use super::*;
+use crate::adapter::codex::Codex;
 use crate::adapter::codex::open_tests::user_layer;
+use std::time::Duration;
 
 fn resumed(used: bool, unsettled: &[&str]) -> Open {
     let mut open = open_of("/w");
@@ -86,6 +88,102 @@ fn the_recorded_refusals_to_resume() {
     assert_eq!(gone.at(6), [Event::OpenFailed(OpenFailure::Gone)]);
     let held = with("06-two-servers-B", true);
     assert_eq!(held.at(7), [Event::OpenFailed(OpenFailure::InUse)]);
+}
+
+const HELD: &str = "thread t-old already has an active writer";
+
+/// A conversation the terminal had last, whose first `thread/resume` failed with `message`.
+fn back(message: &str) -> Drive {
+    let open = Open {
+        from_terminal: true,
+        ..resumed(true, &["i-9"])
+    };
+    let mut drive = Drive::configured(open, json!([]));
+    drive.error("thread/resume", message);
+    drive
+}
+
+fn resumes(drive: &Drive) -> usize {
+    let asked = drive.sent.iter();
+    asked
+        .filter(|line| line["method"] == "thread/resume")
+        .count()
+}
+
+fn waits(drive: &Drive) -> usize {
+    let said = drive.events.iter();
+    said.filter(|event| **event == Event::OpenWaits).count()
+}
+
+/// The five seconds pass: the thread is asked for once more, and once only.
+fn asks_again(drive: &mut Drive) {
+    assert_eq!(drive.adapter.wake(), Some(Duration::from_secs(5)));
+    let before = resumes(drive);
+    let step = drive.input(Input::Wake);
+    assert_eq!((step.events.len(), step.writes.len()), (0, 1));
+    assert_eq!(drive.adapter.wake(), None, "its answer is waited for");
+    assert_eq!(drive.input(Input::Wake), Step::default());
+    assert_eq!(resumes(drive), before + 1);
+}
+
+#[test]
+fn codex_is_asked_again_while_it_holds() {
+    // Refused three times, then taken.
+    let mut drive = back(HELD);
+    for _ in 0..2 {
+        asks_again(&mut drive);
+        drive.error("thread/resume", HELD);
+    }
+    asks_again(&mut drive);
+    let step = drive.answer(|_| {});
+    assert!(matches!(
+        step.events.first(),
+        Some(Event::Opened {
+            replaced: false,
+            ..
+        })
+    ));
+    assert_eq!((waits(&drive), resumes(&drive)), (1, 4));
+    assert_eq!((drive.failure(), drive.adapter.wake()), (None, None));
+
+    // Never let go. What was counted survives a restart of the daemon.
+    let mut drive = back(HELD);
+    for _ in 0..18 {
+        assert_eq!(drive.failure(), None);
+        drive.adapter = Codex.load(&drive.adapter.save()).expect("saved");
+        asks_again(&mut drive);
+        drive.adapter = Codex.load(&drive.adapter.save()).expect("saved");
+        drive.error("thread/resume", HELD);
+    }
+    assert_eq!(drive.failure(), Some(&OpenFailure::InUse));
+    assert_eq!((waits(&drive), resumes(&drive)), (1, 19));
+    assert_eq!(drive.adapter.wake(), None);
+    assert_eq!(drive.input(Input::Wake), Step::default());
+
+    // Another error, and a conversation that does not come from the terminal, fail at once.
+    let failure = OpenFailure::Tool {
+        message: "something else".into(),
+    };
+    for (drive, failure) in [
+        (back("something else"), failure),
+        (refused(true, HELD), OpenFailure::InUse),
+    ] {
+        assert_eq!(drive.failure(), Some(&failure));
+        assert_eq!((waits(&drive), resumes(&drive)), (0, 1));
+        assert_eq!(drive.adapter.wake(), None);
+    }
+
+    // Nothing is asked for once the tool is to end.
+    let mut drive = back(HELD);
+    drive.input(Input::Close);
+    assert_eq!(drive.adapter.wake(), None);
+    assert_eq!(drive.input(Input::Wake), Step::default());
+    let mut drive = back(HELD);
+    asks_again(&mut drive);
+    drive.input(Input::Close);
+    drive.error("thread/resume", HELD);
+    assert_eq!(drive.failure(), Some(&OpenFailure::InUse));
+    assert_eq!((drive.adapter.wake(), resumes(&drive)), (None, 2));
 }
 
 fn said(turn: &str, client: &str) -> Value {

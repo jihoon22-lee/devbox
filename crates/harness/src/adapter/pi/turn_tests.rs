@@ -39,8 +39,12 @@ pub(super) fn instruct(drive: &mut Drive, id: &str, text: &str) -> Step {
         drive,
         Command::Instruct {
             id: id.into(),
-            content: ChatContent::Text { text: text.into() },
+            content: ChatContent::Text {
+                text: text.into(),
+                images: vec![],
+            },
             settings: ChosenSettings::default(),
+            images: vec![],
         },
     )
 }

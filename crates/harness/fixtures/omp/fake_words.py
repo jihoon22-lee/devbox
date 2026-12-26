@@ -1,21 +1,30 @@
 """The words of the screen tests, which every fake tool knows (see `../codex/codex_words.py`), in the lines of
 fake-omp.py. Used with `"words": true` in fake.json; the words of `Fake.act` are others.
 
-    run: <command>, patch: <file>, ask, slow: <seconds>, fail: <text>, compact, many: <n>, stay: <seconds>, say: <file>
+    run: <command>, patch: <file>, edit: <file>, images, ask, slow: <seconds>, fail: <text>, compact,
+    many: <n>, stay: <seconds>, say: <file>
 
-Anything else is only answered. A turn that was not stopped or failed ends with the answer `echo: <instruction>`.
+`edit` adds a line without asking, `images` tells of the pictures of the instruction. Anything else is only answered.
+A turn that was not stopped or failed ends with the answer `echo: <instruction>`.
 `commands` in fake.json are {"name", "description"} each and stand for the tool's own: `jobs`, by which a command in
 the background is ended, is the tool's own there too.
 What is not as with the other fakes is so with omp: a form can be sent off without an answer, and refusing it ends the
 turn; `patch` writes the whole file anew; the model `refused` is refused when it is set and not when an instruction
 names it.
+
+`Kept` is there without the words: a conversation of `past` in fake.json, one process at a time, and the terminal.
 """
 
+import base64
+import fcntl
+import hashlib
 import json
 import os
+import sys
 import time
+import uuid
 
-from fake_omp_tools import Aborted, block
+from fake_omp_tools import Aborted, block, stamp
 
 SAY_CHUNK = 64 * 1024  # what `say:` sends at once
 REFUSED = "이 모델을 쓸 수 없습니다"
@@ -46,6 +55,74 @@ def filled(text):
 def placed(script, entry):
     """What is written down of a line: with the words one record holds what several conversations were given."""
     return {"folder": os.getcwd(), **entry} if script.get("words") is True else entry
+
+
+def told(pictures):
+    """What `images` answers: how much of each picture came in, and which."""
+    data = [base64.b64decode(picture["data"]) for picture in pictures]
+    lines = [f"그림 {number}: {len(one)} {hashlib.sha256(one).hexdigest()[:12]}" for number, one in enumerate(data, 1)]
+    return "\n".join(lines) or "그림 없음"
+
+
+def one_more(name):
+    """What a file holds, `None` without one, and what it is to hold with one more line."""
+    if not os.path.exists(name):
+        return None, "edited\n"
+    with open(name, encoding="utf-8") as file:
+        held = file.read()
+    return held, held + ("\n" if held and not held.endswith("\n") else "") + "edited\n"
+
+
+class Kept:
+    """The record of a conversation, whoever writes it."""
+
+    def past(self, name):
+        """What was said in a past conversation of this folder that is asked for by its ID, or by the file with it in
+        the name. It is in no list."""
+        asked = name.removesuffix(".jsonl").rsplit("_", 1)[-1]
+        for talk in self.script.get("past", []):
+            if (talk["id"], talk["folder"]) == (asked, os.getcwd()):
+                return talk["id"], [self.said_by(item) for item in talk["items"]]
+        return None
+
+    def said_by(self, item):
+        role = "user" if "user" in item else "assistant"
+        return {"role": role, "content": block(item.get("user", item.get("answer", "")))}
+
+    def take_file(self):
+        """By the ID of the conversation: before it is written each process has a name of its own for its file."""
+        folder = os.path.dirname(self.file)
+        os.makedirs(folder, exist_ok=True)
+        self.writing = open(os.path.join(folder, f"{self.id}.lock"), "w", encoding="utf-8")
+        fcntl.flock(self.writing, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def hold(self):
+        """One process writes a conversation. A second one goes on in a new one, and says this; `overlap.log` says so
+        too."""
+        try:
+            return self.take_file()
+        except BlockingIOError:
+            self.overlap()
+        other, self.id = self.file, str(uuid.uuid4())
+        self.file = os.path.join(os.path.dirname(other), f"{stamp()}_{self.id}.jsonl")
+        self.take_file()
+        return (f"Session {other} is open for writing in another omp process, so this session now saves to {self.file} "
+                "instead of mixing its entries into that file.")
+
+    def overlap(self):
+        with open(os.path.join(self.home, "overlap.log"), "a", encoding="utf-8") as file:
+            file.write(json.dumps({"id": self.id, "argv": sys.argv}) + "\n")
+
+    def terminal(self):
+        """The program of the user: every line is answered once, until `exit` or the end of the input."""
+        for line in sys.stdin:
+            line = line.rstrip("\n")
+            self.record({"typed": line})
+            if line == "exit":
+                return
+            self.remember({"role": "user", "content": block(line)})
+            self.remember({"role": "assistant", "content": block(f"echo: {line}")})
+            print(f"echo: {line}", flush=True)
 
 
 class Words:
@@ -87,7 +164,7 @@ class Words:
         if not self.words:
             return super().act(text)
         verb, colon, rest = text.partition(": ")
-        word = getattr(self, f"word_{verb}", None) if colon or text in ("ask", "compact") else None
+        word = getattr(self, f"word_{verb}", None) if colon or text in ("ask", "compact", "images") else None
         error = word(rest) if word else None
         if not error:
             self.say(f"echo: {text}")
@@ -126,6 +203,34 @@ class Words:
             with open(name, encoding="utf-8") as file:
                 text = file.read() + text
         self.patch(name, text)
+
+    def prompt(self, asked):
+        if not self.running:
+            self.pictures = asked.get("images", [])
+        return super().prompt(asked)
+
+    def word_images(self, _):
+        self.tell([(told(self.pictures), 0)])
+
+    def word_edit(self, name):
+        """As the tool changes a file, with what it held before and after. Nobody is asked."""
+        held, text = one_more(name)
+        lines = (held or "").splitlines()
+        last, number = lines[-1:], len(lines)
+        shown = "".join(f" {number}|{line}\n" for line in last) + f"+{number + 1}|edited"
+        change = {"path": os.path.join(os.getcwd(), name), "diff": shown, "firstChangedLine": number + 1,
+                  "op": "create" if held is None else "update", "oldText": held or "", "newText": text}
+        find = "".join(f"@@:find\n{line}\n" for line in last)
+        args = {"input": f"@@:open {name}\n{find}@@:rep\n" + "\n".join([*last, "edited"])}
+
+        def work(call):
+            self.started(call, "edit", args)
+            with open(name, "w", encoding="utf-8") as file:
+                file.write(text)
+            details = {"diff": shown, "firstChangedLine": number + 1, "perFileResults": [change]}
+            return f"Edited {name}", details, False
+
+        self.tool("edit", args, work)
 
     def word_ask(self, _):
         self.ask()

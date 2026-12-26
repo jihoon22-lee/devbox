@@ -12,6 +12,11 @@ export function openedOf(task: string): Map<string, unknown> {
   return opened;
 }
 
+/** For tasks whose records were deleted. */
+export function dropOpened(ids: ReadonlySet<string>): void {
+  for (const id of ids) tasks.delete(id);
+}
+
 export const OpenedContext = createContext(new Map<string, unknown>());
 
 /** `key` is "<position>:<part>". Setting it draws only the part that uses it. */

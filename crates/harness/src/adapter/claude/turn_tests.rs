@@ -15,7 +15,10 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 fn text(said: &str) -> ChatContent {
-    ChatContent::Text { text: said.into() }
+    ChatContent::Text {
+        text: said.into(),
+        images: vec![],
+    }
 }
 
 fn slash(name: &str, args: &str) -> ChatContent {
@@ -30,6 +33,7 @@ fn instruct(id: &str, content: ChatContent) -> Command {
         id: id.into(),
         content,
         settings: ChosenSettings::default(),
+        images: vec![],
     }
 }
 

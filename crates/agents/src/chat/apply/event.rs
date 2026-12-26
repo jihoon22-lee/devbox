@@ -25,7 +25,8 @@ impl Applying<'_, '_> {
                 replaced,
             } => self.opened(at_ms, conversation, version, replaced)?,
             Event::OpenFailed(why) => {
-                let record = &self.chat.record;
+                let record = &mut self.chat.record;
+                record.waits_tool = false;
                 if record.failure.is_none() {
                     let again = record.trust.is_some() && record.trust == record.unfound;
                     let mut failure = ChatFailure::Open { why };
@@ -36,6 +37,7 @@ impl Applying<'_, '_> {
                     self.fail(at_ms, failure);
                 }
             }
+            Event::OpenWaits => self.chat.record.waits_tool = true,
             Event::Reported(said) => self.reported(at_ms, said),
             Event::Tokens(tokens) => {
                 self.chat.record.tokens = Some(tokens);
@@ -155,6 +157,8 @@ impl Applying<'_, '_> {
         record.conversation = Some(Conversation { id, used });
         record.version = version;
         record.process = ChatProcess::On;
+        record.from_terminal = false;
+        record.waits_tool = false;
         record.idle_stopped = false;
         record.idle_stop_told = false;
         settings::opened(record, at_ms);

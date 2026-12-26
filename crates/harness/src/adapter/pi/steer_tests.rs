@@ -12,7 +12,10 @@ fn steer(drive: &mut super::open_tests::Drive, id: &str, text: &str) -> Step {
         Command::Steer {
             id: id.into(),
             turn: String::new(),
-            content: ChatContent::Text { text: text.into() },
+            content: ChatContent::Text {
+                text: text.into(),
+                images: vec![],
+            },
         },
     )
 }
@@ -192,6 +195,7 @@ fn a_steer_of_a_stranger_is_theirs() {
     let user = ChatItemBody::User {
         text: "from elsewhere".into(),
         instruction: None,
+        images: vec![],
     };
     assert_eq!(item.body, user);
 }

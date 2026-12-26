@@ -9,6 +9,7 @@ export function FolderDialog(props: {
   title: string;
   confirmLabel: string;
   initial: string;
+  showPath?: (path: string) => string;
   problem?: string;
   /** A returned text is shown in the dialog as an error. */
   onSubmit: (path: string) => Promise<string | undefined>;
@@ -20,6 +21,7 @@ export function FolderDialog(props: {
   const [pending, setPending] = useState(false);
   // What was submitted takes the focus itself; only a cancelled dialog gives it back.
   const submitted = useRef(false);
+  const composing = useRef(false);
   const home = useRpcQuery("system.info", {}).data?.homeDir;
   const sessions = useSessions();
   const shared = useOptionalProjectData();
@@ -33,7 +35,7 @@ export function FolderDialog(props: {
     { label: "프로젝트 폴더", paths: (shared ?? own).data?.items.map((project) => project.path) ?? [] },
   ];
   const submit = async () => {
-    if (pending || !path) return;
+    if (pending || composing.current || !path) return;
     setError(undefined);
     setPending(true);
     submitted.current = true;
@@ -42,7 +44,7 @@ export function FolderDialog(props: {
     setError(failed);
   };
   const cancel = () => {
-    if (pending) return;
+    if (pending || composing.current) return;
     submitted.current = false;
     props.onClose();
   };
@@ -57,10 +59,10 @@ export function FolderDialog(props: {
       description={props.problem}
       footer={
         <>
-          <Button disabled={pending} onClick={cancel}>
+          <Button aria-disabled={pending || undefined} onClick={cancel}>
             취소
           </Button>
-          <Button variant="primary" type="submit" form={form} disabled={pending || !path}>
+          <Button variant="primary" type="submit" form={form} aria-disabled={pending || !path || undefined}>
             {props.confirmLabel}
           </Button>
         </>
@@ -76,9 +78,21 @@ export function FolderDialog(props: {
       >
         <label>
           폴더
-          <input value={path} spellCheck={false} onChange={(event) => setPath(event.target.value)} />
+          <input
+            onCompositionStart={() => {
+              composing.current = true;
+            }}
+            onCompositionEnd={() => {
+              composing.current = false;
+            }}
+            readOnly={pending}
+            value={path}
+            spellCheck={false}
+            onChange={(event) => setPath(event.target.value)}
+          />
         </label>
       </form>
+      {pending ? <p role="status">폴더를 확인하는 중…</p> : !path && <p>폴더를 입력해 주세요.</p>}
       {error && (
         <p role="alert" className={s.error}>
           {error}
@@ -90,8 +104,14 @@ export function FolderDialog(props: {
             <fieldset key={group.label} className={s.group}>
               <legend>{group.label}</legend>
               {[...new Set(group.paths)].map((folder) => (
-                <Button key={folder} variant="ghost" size="sm" disabled={pending} onClick={() => setPath(folder)}>
-                  {folder}
+                <Button
+                  key={folder}
+                  variant="ghost"
+                  size="sm"
+                  aria-disabled={pending || undefined}
+                  onClick={() => !pending && !composing.current && setPath(folder)}
+                >
+                  {props.showPath?.(folder) ?? folder}
                 </Button>
               ))}
             </fieldset>

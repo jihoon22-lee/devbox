@@ -19,6 +19,7 @@ fn text_over_its_limit_loses_the_middle() {
             |text| ChatItemBody::User {
                 text,
                 instruction: None,
+                images: vec![],
             },
             1024 * KIB,
         ),

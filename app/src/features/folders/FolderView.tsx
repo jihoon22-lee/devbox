@@ -8,6 +8,7 @@ import { useStartSource } from "../../shell/startSource";
 import { Banner, Button, ErrorState, Tabs } from "../../ui";
 import { useKept, useKeptRef } from "../../workbench/kept";
 import { PaneContext, usePane } from "../../workbench/pane";
+import type { AgentTask } from "../agents/model";
 import { FolderChanges } from "./FolderChanges";
 import { FolderFile } from "./FolderFile";
 import s from "./Folders.module.css";
@@ -17,6 +18,8 @@ import { readsView, useFolderView } from "./useFolderView";
 import { useRegisterFolder } from "./useRegisterFolder";
 
 interface Props {
+  task?: AgentTask;
+  onQuote?(): void;
   target: Methods["folders.open"]["params"];
   /** Where the shell is now, to offer following it. */
   currentPath?: string;
@@ -47,7 +50,18 @@ export function FolderView(props: Props) {
   );
 }
 
-function Opened({ target, currentPath, only, canRegister = true, goneText, inPane, open, onClose }: Props) {
+function Opened({
+  task,
+  onQuote,
+  target,
+  currentPath,
+  only,
+  canRegister = true,
+  goneText,
+  inPane,
+  open,
+  onClose,
+}: Props) {
   const { view, notice, error, lost, reopen } = useFolderView(target);
   const qc = useQueryClient();
   const home = useRpcQuery("system.info", {}).data?.homeDir;
@@ -132,7 +146,16 @@ function Opened({ target, currentPath, only, canRegister = true, goneText, inPan
               onSelect={setTab}
             />
           )}
-          <Body key={view.path} name={JSON.stringify(target)} view={view} tab={shownTab} open={open} lost={lost} />
+          <Body
+            task={task}
+            onQuote={onQuote}
+            key={view.path}
+            name={JSON.stringify(target)}
+            view={view}
+            tab={shownTab}
+            open={open}
+            lost={lost}
+          />
         </>
       )}
     </div>
@@ -140,12 +163,16 @@ function Opened({ target, currentPath, only, canRegister = true, goneText, inPan
 }
 
 function Body({
+  task,
+  onQuote,
   name,
   view,
   tab,
   open,
   lost,
 }: {
+  task?: AgentTask;
+  onQuote?(): void;
   /** Whose folder it is. */
   name: string;
   view: Methods["folders.open"]["result"];
@@ -164,18 +191,18 @@ function Body({
       return next;
     });
   const readBefore = useKeptRef(`scroll:file:${open?.path ?? ""}`, 0);
-  const [line, setLine] = useState<{ line: number; version: number }>();
-  const opening = useOpenRequest(name, tab === "files" ? open : undefined, ({ path, line, version }) => {
+  const [line, setLine] = useState<{ line: number; version: number; replaceId?: string }>();
+  const opening = useOpenRequest(name, tab === "files" ? open : undefined, ({ path, line, version, replaceId }) => {
     const folders = path.split("/").slice(0, -1);
     setExpanded((now) => new Set([...now, ...folders.map((_, at) => folders.slice(0, at + 1).join("/"))]));
     setFile(path);
-    setLine(line === undefined ? undefined : { line, version });
+    setLine(line === undefined ? undefined : { line, version, replaceId });
     // Or the file would go back to where it was read before, away from the line.
     if (line !== undefined) readBefore.current = 0;
   });
   if (tab === "changes")
     return view.git ? (
-      <FolderChanges view={view.id} selected={change} onSelect={setChange} lost={lost} />
+      <FolderChanges task={task} onQuote={onQuote} view={view.id} selected={change} onSelect={setChange} lost={lost} />
     ) : (
       <p className={s.note}>Git 저장소가 아니라 변경을 볼 수 없습니다.</p>
     );
@@ -195,7 +222,9 @@ function Body({
         />
       </div>
       <div className={s.content}>
-        {file && !opening && <FolderFile key={file} view={view.id} path={file} lost={lost} reveal={line} />}
+        {file && !opening && (
+          <FolderFile task={task} onQuote={onQuote} key={file} view={view.id} path={file} lost={lost} reveal={line} />
+        )}
       </div>
     </div>
   );

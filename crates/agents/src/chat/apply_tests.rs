@@ -359,6 +359,7 @@ async fn an_accepted_instruction_runs_until_its_turn_opens() {
         ChatItemBody::User {
             text: "go on".into(),
             instruction: Some("i1".into()),
+            images: vec![],
         }
     );
     assert_eq!(items[0].turn, None);

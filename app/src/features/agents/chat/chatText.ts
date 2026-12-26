@@ -12,6 +12,7 @@ import type {
   SettingKey,
   ToolOption,
 } from "../../../rpc/gen/rpc";
+import { HANDOVER } from "../limits";
 import { failureLabel } from "../model";
 import type { ChatStatus } from "./chatStatus";
 import { towardValue } from "./settingView";
@@ -146,6 +147,7 @@ export function statusText(
       case 6:
         return "Devbox가 이 대화의 도구와 통신하지 못합니다. 내용은 볼 수 있습니다. [재연결]하면 그 도구를 끝내고 이 대화를 이어서 엽니다.";
       case 7:
+        if (chat?.waitsTool) return "Codex가 대화를 놓아주기를 기다립니다";
         return at.preparing ? "준비 명령을 실행하는 중…" : "대화를 여는 중…";
       case 8:
         return "도구가 중단에 답하지 않습니다.";
@@ -194,6 +196,10 @@ export function statusText(
   return title === undefined ? undefined : { title };
 }
 
+export function pictureAdvice(original: string, handover = HANDOVER): string {
+  return handover ? "그때는 [다른 도구로 인계]로 새 대화를 시작하세요." : original;
+}
+
 const NOTICE: Record<Exclude<NoticeCode, "tool">, string> = {
   newConversation: "도구에 이전 대화가 없어 새 대화로 시작했습니다",
   startedByTool: "도구가 스스로 시작함",
@@ -209,11 +215,14 @@ const NOTICE: Record<Exclude<NoticeCode, "tool">, string> = {
   interruptFailed: "중단하지 못했습니다",
   compactFailed: "문맥을 압축하지 못했습니다",
   idleStopOff: "이 도구의 대화를 다시 열지 못해, 쉬는 대화의 도구를 자동으로 끝내지 않습니다",
+  importUnreadable: "대화 항목 일부를 읽지 못했습니다",
+  importCut: "대화가 길어 앞부분은 가져오지 않았습니다",
 };
 /** The notices whose words of the tool follow ours. */
 const WITH_TEXT = new Set<NoticeCode>(["unknownRequest", "turnFailed", "retrying", "compactFailed"]);
 
 export function noticeText(body: Extract<ChatItemBody, { kind: "notice" }>): string {
+  if (body.code === "importUnreadable" && /^\d+$/.test(body.text)) return `대화 항목 ${body.text}개를 읽지 못했습니다`;
   // A code of a later daemon is not in the table.
   const ours = body.code === "tool" ? undefined : (NOTICE[body.code] as string | undefined);
   if (!ours) return body.text || "알림";

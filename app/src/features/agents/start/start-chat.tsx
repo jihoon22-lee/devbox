@@ -1,3 +1,4 @@
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ChatSupport } from "../../../rpc/gen/rpc";
@@ -26,9 +27,16 @@ export async function openStart(support: ChatSupport | null, filled?: AgentDraft
   useAgentsUi.getState().setCreating(true, filled, null);
   const wire = new StartWire({});
   wire.capabilities = support;
+  let qc!: QueryClient;
+  function Cache() {
+    qc = useQueryClient();
+    return null;
+  }
+  const created = vi.fn();
   const view = render(
     <RpcProvider client={wire.client}>
-      <NewTaskDialog open onOpenChange={vi.fn()} onCreated={vi.fn()} />
+      <Cache />
+      <NewTaskDialog open onOpenChange={vi.fn()} onCreated={created} />
     </RpcProvider>,
   );
   await waitFor(() => expect(wire.requests("agents.profiles")).toHaveLength(1));
@@ -37,7 +45,7 @@ export async function openStart(support: ChatSupport | null, filled?: AgentDraft
     wire.reply("agents.profiles", { items: tools });
   });
   await waitFor(() => expect(wire.requests("agents.capabilities").length).toBeGreaterThan(0));
-  return { wire, view };
+  return { wire, view, qc, created };
 }
 
 export const radio = (name: "대화" | "터미널") => screen.getByRole("radio", { name });

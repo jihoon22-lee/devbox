@@ -208,6 +208,8 @@ pub struct Invocation<'a> {
     pub prefix: &'a str,
     /// Literal assignments in order, including assignments passed to env.
     pub assignments: Vec<(String, String)>,
+    /// The prefix contains more than assignments (possibly passed through env).
+    pub wrapped: bool,
     pub words: Vec<String>,
     pub unresolved: bool,
 }
@@ -244,6 +246,7 @@ pub fn invocation<'a>(command: &'a str, home: Option<&Path>) -> Option<Invocatio
     let mut words = split(command)?.into_iter().peekable();
     let mut assignments = Vec::new();
     let mut assigned_home = home.map(Path::to_owned);
+    let mut wrapped = false;
     while let Some(word) = words.next_if(|word| word.assignment) {
         word.check_assignment()?;
         let expanded = word.expanded(assigned_home.as_deref())?;
@@ -257,6 +260,7 @@ pub fn invocation<'a>(command: &'a str, home: Option<&Path>) -> Option<Invocatio
         match words.peek()?.program()? {
             "env" => {
                 words.next();
+                let before = assignments.len();
                 while let Some(word) =
                     words.next_if(|word| !word.text.starts_with('-') && word.text.contains('='))
                 {
@@ -266,11 +270,14 @@ pub fn invocation<'a>(command: &'a str, home: Option<&Path>) -> Option<Invocatio
                     let (key, value) = expanded.split_once('=')?;
                     assignments.push((key.to_owned(), value.to_owned()));
                 }
+                wrapped |= assignments.len() == before;
             }
             "exec" | "command" => {
+                wrapped = true;
                 words.next();
             }
             "nice" => {
+                wrapped = true;
                 words.next();
                 if words.next_if(|word| word.text == "-n").is_some() {
                     words.next()?.text.parse::<i32>().ok()?;
@@ -289,6 +296,7 @@ pub fn invocation<'a>(command: &'a str, home: Option<&Path>) -> Option<Invocatio
     Some(Invocation {
         prefix: &command[..end],
         assignments,
+        wrapped,
         words: result,
         unresolved,
     })

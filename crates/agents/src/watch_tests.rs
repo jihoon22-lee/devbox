@@ -11,8 +11,11 @@ fn snapshot() -> Snapshot {
 #[test]
 fn observed_codex_0_162_1_approval_with_wrapped_choices_is_waiting() {
     let builtin = profile::builtin();
-    let patterns =
-        profile::compiled(&crate::AgentProfiles { items: builtin }).expect("owned fixture");
+    let patterns = profile::compiled(&crate::AgentProfiles {
+        items: builtin,
+        ..Default::default()
+    })
+    .expect("owned fixture");
     // Scrubbed fixture follows the owned S0a 0.162.1 approval capture. The header is
     // 19 physical lines above the bottom and option 2 spans multiple lines.
     let tail = "old conversation\n\nWould you like to run the following command?\n\nEnvironment: local\n\nReason: create an owned fixture\n\n$ mkdir -p /owned/test && printf hi >\n/owned/test/hello.txt\n\n\n› 1. Yes, proceed (y)\n2. Yes, and don't ask again for commands that start with `mkdir -p /owned/long-path\n  /with/more/wrapping/hello.txt` (p)\n3. No, and tell Codex what to do differently (esc)\n\nPress enter to confirm or esc to cancel\n";
@@ -181,6 +184,7 @@ fn screen(fixture: &str) -> &str {
 fn builtin_patterns(id: &str) -> WaitingPatterns {
     profile::compiled(&crate::AgentProfiles {
         items: profile::builtin(),
+        ..Default::default()
     })
     .expect("owned fixture")
     .remove(id)

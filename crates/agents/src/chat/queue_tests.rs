@@ -19,10 +19,14 @@ const FEATURES: ChatFeatures = ChatFeatures {
     compact: true,
     slash_text: true,
     work: true,
+    images: false,
 };
 
 fn said_text(text: &str) -> ChatContent {
-    ChatContent::Text { text: text.into() }
+    ChatContent::Text {
+        text: text.into(),
+        images: vec![],
+    }
 }
 
 pub(super) async fn asked(f: &Fixture, id: &str, request: &str, how: SubmitHow) {
@@ -36,8 +40,9 @@ pub(super) async fn asked(f: &Fixture, id: &str, request: &str, how: SubmitHow) 
         stop_running: false,
         confirmed: None,
     };
+    let paths = f.svc.paths.clone();
     f.write(id, move |tx, chat, task| {
-        submit(tx, chat, task, &p, FEATURES, true).expect("submit");
+        submit(tx, chat, task, &p, FEATURES, &paths, true).expect("submit");
         Ok(())
     })
     .await;
@@ -68,8 +73,9 @@ pub(super) async fn changed(f: &Fixture, id: &str, to: QueueChange) -> Result<()
         stop_running: false,
         confirmed: None,
     };
+    let paths = f.svc.paths.clone();
     f.write(id, move |tx, chat, task| {
-        Ok(match change(tx, chat, task, &p, FEATURES) {
+        Ok(match change(tx, chat, task, &p, FEATURES, &paths) {
             Ok(()) => Ok(()),
             Err(Refusal::Domain(error)) => Err(error),
             Err(Refusal::Sql(error)) => return Err(error),
@@ -403,8 +409,9 @@ async fn answered(f: &Fixture, id: &str, request: &str, text: &str, how: SubmitH
         stop_running: false,
         confirmed: None,
     };
+    let paths = f.svc.paths.clone();
     f.write(id, move |tx, chat, task| {
-        Ok(match submit(tx, chat, task, &p, FEATURES, true) {
+        Ok(match submit(tx, chat, task, &p, FEATURES, &paths, true) {
             Ok(_) => "stored".to_owned(),
             Err(Refusal::Domain(error)) => format!("{error:?}"),
             Err(Refusal::Sql(error)) => return Err(error),
@@ -563,35 +570,4 @@ async fn a_conversation_that_cannot_be_read_says_so() {
     }
 }
 
-#[tokio::test]
-async fn an_end_after_an_earlier_stop_tells_of_the_unsent_instruction() {
-    let f = Fixture::new();
-    answering(&f, "a", true).await;
-    f.apply("a", vec![ended("t1", TurnEnd::Interrupted)]).await;
-    asked(&f, "a", "late", SubmitHow::Send).await;
-    f.apply("a", vec![over(false)]).await;
-    let note = f.task("a").await.attention.expect("note");
-    assert_eq!(note.message, "도구가 종료되어 지시를 보내지 못했습니다");
-}
-
-#[tokio::test]
-async fn a_late_steer_finished_between_turns_releases_the_reservation() {
-    let f = Fixture::new();
-    answering(&f, "a", false).await;
-    asked(&f, "a", "second", SubmitHow::Steer { turn: "t1".into() }).await;
-    asked(&f, "a", "third", SubmitHow::Queue).await;
-    f.apply("a", vec![ended("t1", TurnEnd::Quiet)]).await;
-    assert_eq!(
-        f.instruction("second").await.state,
-        InstructionState::Unknown
-    );
-    let accepted = Event::Accepted {
-        instruction: "second".into(),
-    };
-    let finished = Event::Finished {
-        instruction: "second".into(),
-    };
-    f.apply("a", vec![event(accepted), event(finished)]).await;
-    assert!(f.row("a").await.record.awaiting_turn.is_none());
-    assert_eq!(send_next(&f, "a").await.as_deref(), Some("third"));
-}
+mod late;

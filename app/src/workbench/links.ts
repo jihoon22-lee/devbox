@@ -54,8 +54,9 @@ function settingsLink({ tab }: Record<string, unknown>): Link {
 }
 
 function agentLink({ id, view }: Record<string, unknown>): Link | undefined {
-  // The grid is a target of its own; a task named beside it is not opened.
-  if (view === "grid") return { section: "/agents", target: { kind: "page", name: "agents-grid" } };
+  // These are targets of their own; a task named beside one is not opened.
+  if (view === "grid" || view === "history")
+    return { section: "/agents", target: { kind: "page", name: `agents-${view}` } };
   if (typeof id !== "string" || !AGENT_ID.test(id)) return;
   return { section: "/agents", target: { kind: "agent", id }, place: "preview" };
 }

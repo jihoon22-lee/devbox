@@ -2,7 +2,7 @@ import { keyId } from "../features/documents/offlineJournal";
 import { validCodeKey } from "../features/source/editor/location";
 import type { DocKey } from "../rpc/gen/rpc";
 
-const PAGES = ["agents-grid", "system", "tools", "search", "settings"] as const;
+const PAGES = ["agents-grid", "agents-history", "system", "tools", "search", "settings"] as const;
 export type PageName = (typeof PAGES)[number];
 
 export type Target =

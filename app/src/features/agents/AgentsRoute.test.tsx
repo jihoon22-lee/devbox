@@ -91,6 +91,18 @@ test("the grid opens as an ordinary tab, is pressed while active, and a tile pre
   expect(grid()).toHaveAttribute("aria-pressed", "false");
 });
 
+test("the past conversations open as an ordinary tab from the head of the list", async () => {
+  await renderAgents([task("a1")]);
+  await row("a1");
+  const past = () => within(list()).getByRole("button", { name: "지난 대화" });
+  expect(past()).toHaveAttribute("aria-pressed", "false");
+  await userEvent.click(past());
+  expect(past()).toHaveAttribute("aria-pressed", "true");
+  expect(shown()).toEqual({ kind: "page", name: "agents-history" });
+  expect(tabs()[0]!.preview).toBeFalsy();
+  expect(await screen.findByRole("tab", { name: /^지난 대화/ })).toBeInTheDocument();
+});
+
 test("the last of 300 tasks opens", async () => {
   await renderAgents(Array.from({ length: 300 }, (_, index) => task(`n${index}`, "running", 300 - index)));
   await userEvent.click(await row("n299"));
@@ -128,4 +140,81 @@ test("three presses of Ctrl+Shift+J show three waiting tasks in one tab", async 
     expect(tabs()).toHaveLength(1);
   }
   expect(new Set(seen.map((target) => JSON.stringify(target))).size).toBe(3);
+});
+
+/** Two that look alike, told apart by their tool. */
+const twins = () => [
+  { ...task("one", "running", 1), title: "같은 제목", profile: "claude" },
+  { ...task("two", "running", 2), title: "같은 제목", profile: "codex" },
+];
+/** The tool of each row, in their order, with a mark at the chosen one. */
+const rowTools = () =>
+  within(list())
+    .getAllByRole("button", { name: /^(같은 제목|바꾼 제목)(?! 메뉴)/ })
+    .map((one) => {
+      const tool = one.textContent!.includes("Codex") ? "Codex" : "Claude Code";
+      return one.getAttribute("aria-current") === "true" ? `[${tool}]` : tool;
+    });
+
+test("the_chosen_task_stays_chosen", async () => {
+  const { wire } = await renderAgents(twins());
+  const [codex] = await within(list()).findAllByRole("button", { name: /^같은 제목(?! 메뉴)/ });
+  await userEvent.click(codex!);
+  expect(shown()).toEqual({ kind: "agent", id: "two" });
+  expect(rowTools()).toEqual(["[Codex]", "Claude Code"]);
+  const tool = within(list()).getByLabelText("도구 필터");
+  await userEvent.selectOptions(tool, "claude");
+  expect(rowTools()).toEqual(["Claude Code"]);
+  await userEvent.selectOptions(tool, "");
+  expect(rowTools()).toEqual(["[Codex]", "Claude Code"]);
+
+  // The other one comes first, in another group, and both get another title.
+  let rev = 1;
+  const change = async (items: ReturnType<typeof task>[]) => {
+    const now = String(++rev);
+    wire.handlers["agents.list"] = () => ({ rev: now, items });
+    wire.handlers["agents.get"] = (({ id }: { id: string }) => items.find((item) => item.id === id)) as never;
+    const { id: subId } = wire.sent.findLast((message) => message.topic === "agents.changed")!;
+    await act(async () => wire.deliver({ type: "event", subId, rev: now, payload: {} }));
+  };
+  const [one, two] = twins();
+  within(list())
+    .getAllByRole("button", { name: /^같은 제목(?! 메뉴)/ })[0]!
+    .focus();
+  await change([
+    { ...one!, state: "waiting", updatedMs: 3 },
+    { ...two!, title: "바꾼 제목" },
+  ]);
+  await waitFor(() => expect(rowTools()).toEqual(["Claude Code", "[Codex]"]));
+  expect(document.activeElement).toHaveTextContent("바꾼 제목");
+  // Its own state changes: the row moves to another group, and the focus goes along.
+  await change([
+    { ...one!, title: "바꾼 제목" },
+    { ...two!, title: "바꾼 제목", state: "review", updatedMs: 4 },
+  ]);
+  await waitFor(() => expect(rowTools()).toEqual(["[Codex]", "Claude Code"]));
+  expect(document.activeElement).toHaveAttribute("aria-current", "true");
+  expect(shown()).toEqual({ kind: "agent", id: "two" });
+  expect(tabs()).toHaveLength(1);
+});
+
+test("the focus of a row that a filter hides is not given to it again later", async () => {
+  await renderAgents(twins());
+  const [codex] = await within(list()).findAllByRole("button", { name: /^같은 제목(?! 메뉴)/ });
+  codex!.focus();
+  act(() => useAgentsUi.getState().setFilter({ profile: "claude" }));
+  expect(document.activeElement).toBe(document.body);
+  act(() => useAgentsUi.getState().resetFilter());
+  expect(rowTools()).toHaveLength(2);
+  expect(document.activeElement).toBe(document.body);
+});
+
+test("the_next_waiting_ignores_the_filter", async () => {
+  await renderAgents([task("r1"), { ...task("w1", "waiting"), profile: "codex" }]);
+  await row("r1");
+  await userEvent.selectOptions(within(list()).getByLabelText("도구 필터"), "claude");
+  expect(within(list()).queryByText("작업 w1")).toBeNull();
+  await userEvent.keyboard("{Control>}{Shift>}J{/Shift}{/Control}");
+  expect(shown()).toEqual({ kind: "agent", id: "w1" });
+  expect(within(list()).getByLabelText("도구 필터")).toHaveValue("claude");
 });
