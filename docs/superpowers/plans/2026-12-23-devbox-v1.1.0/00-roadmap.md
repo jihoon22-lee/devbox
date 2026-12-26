@@ -58,7 +58,7 @@
 | 14 | NT-01 | [문서 편집과 연결](08-documents.md) | 한글 블록 편집, 외부 변경과 창 인계, 선택 영역 전달 |
 | 15 | DB-01 | [페이지 데이터베이스](09-databases.md) | 보드에서 바꾼 상태를 표에서 확인, 다른 편집기로 고친 속성 반영, 보관함 사본 복원 |
 | 16 | QA-01 | [정확도와 안정성](10-reliability.md) | 기존 오판 재현과 독립 시험, 데이터 손실·오발송 0건 |
-| 17 | PF-01 | [성능](11-performance.md)과 [통합 수용](12-acceptance-release.md) | 동일 조건 전후 비교와 실제 6종 검증 |
+| 17 | [PF-01](tasks/pr17-pf-01.md) | [성능](11-performance.md)과 [통합 수용](12-acceptance-release.md) | 동일 조건 전후 비교와 실제 6종 검증 |
 | 18 | RL-01 | [릴리스 준비](12-acceptance-release.md) | 버전·고지 일치, main 병합본 설치·업데이트·복구 |
 | 19 | RL-02 | [정식 공개와 운영 결과 기록](12-acceptance-release.md) | 승인된 정식판과 운영 앱·데몬 대조, 종료 기록 보존 |
 
