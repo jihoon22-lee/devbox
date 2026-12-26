@@ -2,7 +2,7 @@
 use super::*;
 
 impl Fixture {
-    async fn notify_from(&self, launch: &str, thread: &str, turn: &str) -> Result<Done> {
+    pub(super) async fn notify_from(&self, launch: &str, thread: &str, turn: &str) -> Result<Done> {
         self.svc
             .event(AgentEventParams {
                 agent_id: "a".into(),
@@ -235,7 +235,7 @@ async fn a_deleted_neighbour_does_not_give_away_its_conversation() {
 
 /// What the app server of Codex 0.180.0 writes of a thread, also after its terminal program went on
 /// with it: `source` is `vscode` and nobody says who began it.
-fn chat_rollout(f: &Fixture, id: &str, cwd: &str) -> PathBuf {
+pub(super) fn chat_rollout(f: &Fixture, id: &str, cwd: &str) -> PathBuf {
     let path = f.sessions.join(format!("rollout-{id}.jsonl"));
     let lines = [
         serde_json::json!({"type":"session_meta","payload":{

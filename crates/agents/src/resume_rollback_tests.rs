@@ -516,3 +516,6 @@ fn ran_one_test(stdout: &[u8]) -> bool {
 
 #[path = "resume_discovery_tests.rs"]
 mod resume_discovery_tests;
+
+#[path = "resume_switch_tests.rs"]
+mod resume_switch_tests;

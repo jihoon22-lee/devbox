@@ -130,6 +130,8 @@ struct Held {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stamp: Option<Box<Stamp>>,
     from_launch: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    from_chat: bool,
     message: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     unproven: bool,
@@ -159,6 +161,7 @@ impl Held {
             rollout: seen.rollout,
             stamp: seen.rollout_stamp,
             from_launch,
+            from_chat: seen.from_chat,
             unproven,
             written_ms,
             message: candidate
@@ -169,6 +172,7 @@ impl Held {
     }
 
     fn bind(&mut self, binding: &mut Binding) {
+        binding.from_chat = self.from_chat;
         binding.thread_id = Some(self.thread.clone());
         binding.turn_id = Some(self.turn.clone());
         binding.turn_offset = self.offset;
@@ -243,22 +247,12 @@ impl Binding {
         let Some(mut ended) = ready.ended else {
             return false;
         };
-        if self.thread_id.as_ref().is_some_and(|t| t != &ended.thread) {
-            task.tokens = None;
-            task.tokens_truncated = false;
-        }
         // A different report may have occupied the pending send's held slot.
         self.remember_turn(&ended.thread, &ended.turn);
         ended.bind(self);
         // The report's start clock is untrusted, even if it is far in the future.
         self.turn_started_ms = self.turn_started_ms.max(Some(ready.checked_ms));
-        apply_event(
-            task,
-            &AgentEvent::SessionStarted {
-                session_id: ended.thread,
-            },
-            now_ms(),
-        );
+        self.report_session(task, ended.thread, ended.from_launch, now_ms());
         true
     }
 
@@ -344,6 +338,7 @@ impl Binding {
             candidate.thread_id,
             candidate.turn_id,
             candidate.message,
+            from_launch,
         )
         .then_some(true)
     }
@@ -383,7 +378,54 @@ impl Binding {
         let Some(next) = self.observe_turn(seen, switch) else {
             return Some(false);
         };
-        Some(self.apply_report(task, next, held.thread, held.turn, held.message))
+        Some(self.apply_report(
+            task,
+            next,
+            held.thread,
+            held.turn,
+            held.message,
+            held.from_launch,
+        ))
+    }
+
+    // The same verified launch owns an immediate end, a held report and a confirmed switch.
+    pub(crate) fn report_session(
+        &mut self,
+        task: &mut AgentTask,
+        thread: String,
+        from_launch: bool,
+        now: i64,
+    ) {
+        let previous = task.session_id.clone();
+        if previous.as_ref().is_some_and(|id| id != &thread) {
+            task.tokens = None;
+            task.tokens_truncated = false;
+        }
+        apply_event(
+            task,
+            &AgentEvent::SessionStarted { session_id: thread },
+            now,
+        );
+        if from_launch {
+            self.record_switch(task, previous);
+        }
+    }
+
+    /// A quiet end that never got its pane check can propose a session, not complete a turn.
+    pub(crate) fn pending_switch(&self) -> Option<Self> {
+        let ready = self.codex_send.as_ref().and_then(|p| p.ready.as_deref());
+        let end = ready
+            .into_iter()
+            .chain(self.codex_ready.as_deref())
+            .filter_map(|r| r.ended.as_deref())
+            .find(|h| {
+                h.from_launch
+                    && self.launch_id.is_some()
+                    && self.thread_id.as_ref().is_some_and(|t| t != &h.thread)
+            })?;
+        let mut candidate = self.clone();
+        end.clone().bind(&mut candidate);
+        Some(candidate)
     }
 
     fn apply_report(
@@ -393,6 +435,7 @@ impl Binding {
         thread: String,
         turn: String,
         message: Option<String>,
+        from_launch: bool,
     ) -> bool {
         if task.tool_exited
             || !matches!(
@@ -405,10 +448,6 @@ impl Binding {
         {
             return false;
         }
-        if self.thread_id.is_some() && self.thread_id != next.thread_id {
-            task.tokens = None;
-            task.tokens_truncated = false;
-        }
         // A newer turn can finish before tmux returns, or after a daemon restart where
         // no delivery result will arrive. Never send the instruction a second time.
         if let Some(pending) = next.codex_send.take() {
@@ -418,11 +457,7 @@ impl Binding {
         next.remember_turn(&thread, &turn);
         *self = next;
         let now = now_ms();
-        apply_event(
-            task,
-            &AgentEvent::SessionStarted { session_id: thread },
-            now,
-        );
+        self.report_session(task, thread, from_launch, now);
         // A turn typed in the pane can end before a poll sees it start. Its notice
         // replaces the previous one even when the text is identical.
         if task.state == AgentState::Idle {

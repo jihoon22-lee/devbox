@@ -58,6 +58,9 @@ function ResumeQuestion({ task, plan, fresh, answer }: Question) {
       <p>
         {shown(task.title)} · {shown(task.profile)} · {shown(task.workdir)}
       </p>
+      {plan.session && task.sessionId && task.sessionId !== plan.session && (
+        <p>도구가 종료되기 전에 대화가 바뀌었을 수 있습니다. 이어서 할 대화 ID를 확인해 주세요.</p>
+      )}
       {plan.session && (
         <p>
           이어서 할 대화 ID <code>{shown(plan.session)}</code>
@@ -126,7 +129,23 @@ export function useTerminalResume() {
   const resume = useRpcMutation("agents.resume");
   const run = async (task: AgentTask) => {
     const { id } = task;
-    if (!task.wasChat) return resume.mutateAsync({ id });
+    if (!task.wasChat) {
+      try {
+        return await resume.mutateAsync({ id });
+      } catch (cause) {
+        const { code, detail } = asRpcError(cause);
+        if (
+          !task.sessionId ||
+          code !== "agents.session_metadata" ||
+          !detail ||
+          typeof detail !== "object" ||
+          !("diagnostic" in detail) ||
+          detail.diagnostic !== "ambiguous"
+        )
+          throw cause;
+        resume.reset();
+      }
+    }
     const plan = await consent.confirm(task);
     if (plan) return resume.mutateAsync({ id, plan });
   };

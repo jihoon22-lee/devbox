@@ -160,7 +160,17 @@ impl AgentsService {
             // The task could not be read before the lock: look now.
             None => self.resolve_tool(&profile).await?,
         };
-        let session_id = if recovery.is_some() {
+        let binding = self.launch_binding(&task.id).await?;
+        let pending = binding.pending_switch();
+        let session_id = if let Some(candidate) = &pending {
+            if confirmed.is_none() {
+                return Err(AgentsError::SessionMetadata {
+                    diagnostic: crate::tracker::Diagnostic::Ambiguous,
+                }
+                .into());
+            }
+            candidate.thread_id.clone()
+        } else if recovery.is_some() {
             None
         } else if profile.hooks == crate::profile::Hooks::Codex {
             Some(self.resume_thread(&task).await?)
@@ -172,7 +182,6 @@ impl AgentsService {
         let talk = family
             .zip(session_id.clone())
             .map(|(family, session)| (tool_name(family, &profile.id), session));
-        let binding = self.launch_binding(&task.id).await?;
         if binding
             .handover_profile
             .as_ref()
@@ -202,7 +211,11 @@ impl AgentsService {
                 return Err(terminal_policy::changed().into());
             }
             tool_command.push_str(&plan.permission_flags);
-            approved = Some(plan.plan);
+            approved = Some(if pending.is_some() {
+                plan.base
+            } else {
+                plan.plan
+            });
             terminal_policy::apply(
                 &profile,
                 plan.folder_settings.ok_or_else(terminal_policy::changed)?,
@@ -212,7 +225,14 @@ impl AgentsService {
                 &mut tool_command,
             )?
         } else {
-            if confirmed.is_some() {
+            if let Some(candidate) = &pending {
+                let plan = self
+                    .codex_switch_plan(task.clone(), candidate.clone())
+                    .await?;
+                if confirmed.as_ref() != Some(&plan.plan) {
+                    return Err(terminal_policy::changed().into());
+                }
+            } else if confirmed.is_some() {
                 return Err(terminal_policy::changed().into());
             }
             if binding.handover_profile.is_some() {
@@ -341,6 +361,16 @@ impl AgentsService {
                         crate::store::get(tx, &key)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
                     let previous = current.state;
                     let previous_binding = binding.clone();
+                    if binding.pending_switch() != pending
+                        || ((approved.is_some() || pending.is_some())
+                            && current.session_id != previous_session)
+                    {
+                        return Ok(Err(terminal_policy::changed()));
+                    }
+                    if let Some(candidate) = pending {
+                        binding = candidate;
+                        binding.select_switch(&mut current);
+                    }
                     if let Some(approved) = approved {
                         use crate::chat::store::{self as chats, ReadChat};
                         let (Some(family), ReadChat::Found(chat)) =
@@ -356,10 +386,9 @@ impl AgentsService {
                             &home,
                             Some(&binding),
                         );
-                        if current.session_id != previous_session
-                            || recovery
-                                .as_ref()
-                                .is_some_and(|request| request.updated_ms != current.updated_ms)
+                        if recovery
+                            .as_ref()
+                            .is_some_and(|request| request.updated_ms != current.updated_ms)
                             || current.profile != profile.id
                             || !current_plan.is_ok_and(|plan| {
                                 plan.plan == approved && plan.session == initial_session

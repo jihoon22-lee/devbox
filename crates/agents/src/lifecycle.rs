@@ -176,6 +176,12 @@ impl AgentsService {
     /// fresh start.
     pub(crate) async fn resume_thread(&self, task: &AgentTask) -> Result<String> {
         let binding = self.launch_binding(&task.id).await?;
+        if binding.pending_switch().is_some() {
+            return Err(AgentsError::SessionMetadata {
+                diagnostic: tracker::Diagnostic::Ambiguous,
+            }
+            .into());
+        }
         if binding.thread_id.is_none() {
             return self
                 .refresh_binding(task, true)
