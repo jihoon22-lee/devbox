@@ -49,37 +49,51 @@ fn identity(at: &Path) -> Option<String> {
 use std::sync::{LazyLock, Mutex};
 use tokio::sync::{Semaphore, watch};
 
+#[path = "folder_mount.rs"]
+mod mount;
+
 type Key = (std::path::PathBuf, Vec<std::path::PathBuf>);
 type Probe = Option<Result<(String, Option<String>), RuntimeError>>;
 static PROBES: LazyLock<Mutex<HashMap<Key, watch::Receiver<Probe>>>> =
     LazyLock::new(Default::default);
 static READERS: Semaphore = Semaphore::const_new(2);
 
-// A timed out waiter cannot cancel an OS call. The blocking worker owns both
-// the permit and the entry until it returns, including when every waiter left.
+// Reserve the path before waiting for either permit. A cancelled waiter
+// releases the entry, but a blocking call keeps it until the OS returns.
+struct Flight {
+    key: Key,
+}
+impl Drop for Flight {
+    fn drop(&mut self) {
+        PROBES.lock().expect("folder reads").remove(&self.key);
+    }
+}
+
 async fn probe(paths: &Paths, dir: &Path) -> Probe {
     let key = (dir.to_owned(), paths.private_dirs());
-    let existing = PROBES.lock().expect("folder reads").get(&key).cloned();
-    let mut result = if let Some(result) = existing {
-        result
-    } else {
-        let permit = READERS.acquire().await.ok()?;
+    let mut launch = None;
+    let mut result = {
         let mut probes = PROBES.lock().expect("folder reads");
         probes
             .entry(key.clone())
             .or_insert_with(|| {
-                let paths = paths.clone();
                 let (send, receive) = watch::channel(None);
-                tokio::task::spawn_blocking(move || {
-                    let _permit = permit;
-                    let answer = read(&paths, &key.0);
-                    PROBES.lock().expect("folder reads").remove(&key);
-                    send.send_replace(answer);
-                });
+                launch = Some((Flight { key }, send));
                 receive
             })
             .clone()
     };
+    if let Some((flight, send)) = launch {
+        let mount = mount::reserve(dir).await;
+        let permit = READERS.acquire().await.ok()?;
+        let paths = paths.clone();
+        tokio::task::spawn_blocking(move || {
+            let _permits = (mount, permit);
+            let answer = read(&paths, &flight.key.0);
+            drop(flight);
+            send.send_replace(answer);
+        });
+    }
     result.changed().await.ok()?;
     result.borrow_and_update().clone()
 }

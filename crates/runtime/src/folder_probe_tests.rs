@@ -87,3 +87,33 @@ fn look_probes_leave_a_blocking_thread_for_database_reads() {
         assert!(calls.len() <= 2);
     });
 }
+
+#[tokio::test]
+async fn look_two_paths_on_a_stalled_mount_leave_room_for_local_work() {
+    let f = crate::personal_run_tests::fixture().await;
+    let paths = &f.runs.execution().expect("config").paths;
+    // No real mount is changed. The gate stalls both names before the first stat.
+    let root = PathBuf::from("/dev/shm").join(uuid::Uuid::new_v4().to_string());
+    let gate = Gate::new(root.clone());
+    let check = FolderCheck {
+        wait: Duration::from_millis(400),
+        silent: false,
+    };
+    for name in ["a", "b"] {
+        assert!(check.inspect(paths, &root.join(name), true).await.is_err());
+    }
+    let local = f.root.path().join("repo");
+    let answer = FolderCheck {
+        wait: Duration::from_secs(2),
+        silent: false,
+    }
+    .inspect(paths, &local, true)
+    .await;
+    let started = gate.1.calls.lock().expect("calls").len();
+    drop(gate);
+    assert_eq!(
+        answer.expect("independent local folder").0,
+        local.to_string_lossy()
+    );
+    assert_eq!(started, 1);
+}
