@@ -1,6 +1,7 @@
 // An answer as words to be read aloud. The text comes from a tool: it is long, deep or broken as it likes.
 import type { SyntaxNode } from "@lezer/common";
 import { decodeHTMLStrict } from "entities";
+import { FOLD_OVER } from "./cut";
 import { DEPTH } from "./inline";
 import { type Block, type Refs, read, name as refName } from "./read";
 
@@ -117,7 +118,8 @@ function previewOf(chunk: readonly Block[]): Preview | null {
   const lines: string[] = [];
   let heading: Block | undefined;
   for (const block of chunk) {
-    if (block.kind === "code") return { text: block.code };
+    // One that will be folded shows no line that then goes away.
+    if (block.kind === "code") return block.code.split("\n").length > FOLD_OVER ? null : { text: block.code };
     if (block.kind === "text") return { text: block.text };
     if (block.kind === "items" || (block.kind === "table" && block.rest)) return null;
     const { node, text } = block;

@@ -97,6 +97,16 @@ it("formats the tail first while keeping distant code searchable", async () => {
   );
 });
 
+it("draws a long code block folded from the first moment", async () => {
+  const long = `\`\`\`\n${Array.from({ length: 41 }, (_, i) => `line ${i};`).join("\n")}\n\`\`\`\n\n`;
+  const view = render(<Markdown text={long + growing} open={false} keep="4:answer" />);
+  const words = () => view.container.querySelector('[data-chunk="0"], [data-pending-part]')!.textContent;
+  expect(words()).toContain("line 29;");
+  expect(words()).not.toContain("line 30;");
+  await waitFor(() => expect(view.container.querySelectorAll("pre")).toHaveLength(301), { timeout: 20000 });
+  expect(words()).not.toContain("line 30;");
+});
+
 it("formats the saved chunk immediately", () => {
   const view = render(
     <ReadingPlace.Provider value={{ position: 4, chunk: 259, offset: 2, last: 4, atMs: 42 }}>

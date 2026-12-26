@@ -62,5 +62,6 @@ export function useReading(text: string, open: boolean, keep: string): Reading |
   }, [reading, open, opened, keep, slow.done, text.length]);
   // Keep the committed nodes (and the browser's selection) only for a verified append.
   const mounted = last.current?.reading;
-  return reading ?? (mounted && text.startsWith(mounted.text) ? mounted : undefined);
+  // One without a word would leave a row that can be selected and has nothing to copy.
+  return reading ?? (mounted?.chunks.length && text.startsWith(mounted.text) ? mounted : undefined);
 }

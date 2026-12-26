@@ -6,11 +6,11 @@ import { CutMark } from "../CutMark";
 import { cutText } from "../chatText";
 import { useOpened } from "../opened";
 import { SAID_MS, useSay } from "../Spoken";
+import { FOLD_OVER } from "./cut";
 import { codeParser, colouredPart, paint, parseCode, type Segment, tokenStyle } from "./highlight";
 import s from "./Markdown.module.css";
 import { own } from "./own";
 
-const FOLD_OVER = 40;
 const FOLDED = 30;
 const GROUP = 50;
 

@@ -3,6 +3,9 @@
 
 import { own } from "./own";
 
+/** A code block with more lines than this is folded. */
+export const FOLD_OVER = 40;
+
 export type Piece =
   | { kind: "markdown"; from: number; to: number }
   | { kind: "code"; from: number; to: number; info: string; body: number; bodyEnd: number; closed: boolean }
