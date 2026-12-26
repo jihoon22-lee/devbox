@@ -250,6 +250,14 @@ async fn overview_budget() {
         )
         .await;
     }
+    f.db.write(|tx| {
+        for n in 0..200 {
+            crate::store::define(tx, &RunOwner::Personal, &task(&format!("mine-{n:03}")))?;
+        }
+        Ok(())
+    })
+    .await
+    .expect("personal definitions");
     for chunk in 0..20_u64 {
         put(
             &f,
