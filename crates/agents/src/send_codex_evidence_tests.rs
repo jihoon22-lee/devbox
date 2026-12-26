@@ -193,6 +193,50 @@ fn an_unsent_paste_with_an_unproven_report_restores_the_task() {
 }
 
 #[test]
+fn a_restart_keeps_the_announced_completion_in_the_list_without_repeating_it() {
+    with_fake_tmux(
+        "codex_order::boundary::reflow::evidence::a_restart_keeps_the_announced_completion_in_the_list_without_repeating_it",
+        || async {
+            for proven in [true, false] {
+                let mut f = shared_launch().await;
+                start(&rollout(&f, "previous"), "late", SAME);
+                Samples::with_test_budget(Duration::ZERO, f.send()).await;
+                let turn = if proven { "new" } else { "hand" };
+                start(&rollout(&f, "next"), turn, SAME);
+                let mut rx = f.svc.hub.subscribe(crate::AgentsAttentionTopic::NAME);
+                let event = input(&f, "next", turn, proven.then_some("owned next instruction"));
+                f.svc.event(event.clone()).await.expect("completion");
+                if !proven {
+                    quiet(&f).await;
+                }
+                let done = f.task().await;
+                assert_eq!((done.state, notices(&mut rx)), (AgentState::Idle, 1));
+                let stamp = done.attention.expect("completion");
+                assert_eq!(stamp.seq, Some(done.activity_seq));
+
+                f.restart().await;
+                let mut rx = f.svc.hub.subscribe(crate::AgentsAttentionTopic::NAME);
+                for replay in [false, true] {
+                    if replay {
+                        f.svc.event(event.clone()).await.expect("late copy");
+                    }
+                    let list = f
+                        .svc
+                        .list(crate::ListAgents::default())
+                        .await
+                        .expect("list");
+                    let task = list.items.iter().find(|t| t.id == "a").expect("task");
+                    assert_eq!(task.state, AgentState::Idle);
+                    assert_eq!(task.attention.as_ref(), Some(&stamp));
+                    assert_eq!(notices(&mut rx), 0);
+                }
+                f.close().await;
+            }
+        },
+    );
+}
+
+#[test]
 fn an_unproven_end_survives_a_restart_and_a_later_turn_is_news() {
     with_fake_tmux(
         "codex_order::boundary::reflow::evidence::an_unproven_end_survives_a_restart_and_a_later_turn_is_news",

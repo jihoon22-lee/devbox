@@ -13,6 +13,7 @@ import { openTarget } from "../../workbench/open";
 import { resetWorkbench, useWorkbench } from "../../workbench/store";
 import { memoryJournal } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
+import { changeValue, useRowChanges } from "./database/rowChanges";
 import { drawnAt, hiddenFolds } from "./editor/blocks";
 import { foldAt, folding } from "./editor/folds";
 import { NoteView } from "./NoteView";
@@ -95,6 +96,83 @@ test.each(["edit", "source"] as const)("selects once after loading in %s and cen
   expect(scroll).toHaveBeenCalledWith(view.state.selection.main, { y: "center" });
   expect(scroll).toHaveBeenCalledTimes(1);
   unchanged(view);
+});
+
+test("a board move waiting on save cannot follow a search hit across a rename and a lease transfer", async () => {
+  const next = noteKey("renamed.md");
+  const docs = useDocuments.getState;
+  const saved = text + "까지";
+  let resume!: () => void;
+  const reply = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const call = wire.docs.call.bind(wire.docs);
+  vi.spyOn(wire.docs, "call").mockImplementation(async (method, params) => {
+    const result = await call(method, params);
+    if (method === "documents.save") await reply;
+    return result;
+  });
+  showNotes(wire);
+  act(() => void openTarget(noteTarget(path)));
+  const view = await editor();
+  const { leaseId, diskRev } = docs().find(key)!;
+  act(() => view.dispatch({ changes: { from: text.length, insert: "까지" }, userEvent: "input.type" }));
+  // Moving a card without a row ID must first save its note and verify the revision.
+  const move = changeValue(
+    wire.client,
+    {
+      database: { id: "ops", path: "board.md", fieldsRev: "one" },
+      view: "board",
+      row: null,
+      path,
+      title: "첫째",
+      field: { type: "status", key: "state", name: "상태" },
+      was: "doing",
+      value: "done",
+      evidence: { path, database: "ops", revision: diskRev!.hash },
+    },
+    vi.fn(),
+  );
+  try {
+    await waitFor(() => expect(wire.docs.count("documents.save")).toBe(1));
+    expect(docs().find(key)?.state).toBe("Saving");
+    act(() => openNoteResult({ path, found }));
+    expect(view.state.selection.main.toJSON()).toEqual({ anchor: found.atUtf16, head: found.atUtf16 + 3 });
+    expect(view.state.doc.toString()).toBe(saved);
+    act(() => {
+      wire.docs.move(key, next);
+      wire.docs.write(key, "다른 카드");
+      wire.emit("documents.moved", { from: key, to: next });
+    });
+    const peer = await call("documents.take", { key: next, policy: { kind: "note" }, windowId: "other" });
+    expect(peer.text).toBe(saved);
+    await act(async () => {
+      wire.emit("documents.lease_lost", { key: next, leaseId: leaseId! }, "3");
+      resume();
+      await move;
+      await docs().settled();
+    });
+    expect(docs().find(next)).toMatchObject({ state: "ReadOnly", text: saved });
+    expect([...wire.docs.leases.keys()]).toEqual([peer.leaseId]);
+    await call("documents.journal", { leaseId: peer.leaseId!, baseRev: peer.rev, seq: 1, text: "다른 창의 초안" });
+    await act(async () => {
+      docs().take(next);
+      await docs().settled();
+    });
+    expect(docs().find(next)).toMatchObject({ text: saved, recovery: { text: "다른 창의 초안" } });
+    expect([...wire.docs.leases.values()]).toMatchObject([{ key: next, window: "main" }]);
+    expect(wire.docs.count("documents.save")).toBe(1);
+    expect(wire.requests("notes.row_update")).toHaveLength(0);
+    expect(Object.values(useRowChanges.getState().changes)).toMatchObject([
+      { path, state: "unsure", value: "done", needsRead: true },
+    ]);
+    expect((await call("documents.read", { key })).text).toBe("다른 카드");
+    expect(usePlaces.getState().places).toEqual({});
+  } finally {
+    resume();
+    await move;
+    useRowChanges.setState({ changes: {} });
+  }
 });
 
 test("an existing edit and its undo survive a match and a stale hit still present elsewhere", async () => {

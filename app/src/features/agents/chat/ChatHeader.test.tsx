@@ -43,9 +43,9 @@ async function mount(state: Partial<ChatConversation> = {}, over: Partial<AgentT
     conversation(task.id, { models: MODELS, permissions: PERMISSIONS, settingsVersion: 3, ...next });
   const become = (next: Partial<ChatConversation>) => act(() => feed.accept(all(next)));
   become(state);
-  render(
+  const view = render(
     <RpcProvider client={wire.client}>
-      <ChatHeader feed={feed} task={task} />
+      <ChatHeader key={task.id} feed={feed} task={task} />
     </RpcProvider>,
   );
   await waitFor(() => expect(wire.client.state).toBe("ready"));
@@ -62,7 +62,7 @@ async function mount(state: Partial<ChatConversation> = {}, over: Partial<AgentT
     version,
     change: { type: "set", key, value },
   });
-  return { wire, feed, task, become, sent, asked, answer, refuse, set };
+  return { wire, feed, task, become, sent, asked, answer, refuse, set, view };
 }
 const head = () => screen.getByRole("group", { name: "대화 설정" });
 const button = (key: string) => within(head()).getByRole("button", { name: new RegExp(`^${key}: `) });
@@ -92,6 +92,28 @@ test("the_running_turn_never_shows_the_new_model", async () => {
   expect(text("모델")).toBe("모델: 지금 A · 다음 지시부터 B");
   chat.become({ ...chosen, reported: { model: "b" }, carried: { model: "b" } });
   expect(text("모델")).toBe("모델: B");
+});
+
+test("a late model change stays with the conversation that asked for it", async () => {
+  const chat = await mount({ reported: { model: "a" } });
+  await pick("모델", "B");
+  await chat.asked(1);
+  expect(chat.sent()[0]).toEqual(chat.set("model", "b"));
+
+  const other = chatTask("other");
+  const feed = feedOf(chat.wire.client, other.id);
+  const before = conversation(other.id, { models: MODELS, reported: { model: "a" }, settingsVersion: 3 });
+  feed.accept(before);
+  chat.view.rerender(
+    <RpcProvider client={chat.wire.client}>
+      <ChatHeader key={other.id} feed={feed} task={other} />
+    </RpcProvider>,
+  );
+  await chat.answer({ chosen: { model: "b" }, reported: { model: "b" }, settingsVersion: 4 });
+  expect(chat.feed.conversation()?.chosen.model).toBe("b");
+  expect(feed.conversation()).toEqual(before);
+  expect(text("모델")).toBe("모델: A");
+  expect(chat.sent()).toHaveLength(1);
 });
 
 test("a_wider_permission_is_asked_about", async () => {

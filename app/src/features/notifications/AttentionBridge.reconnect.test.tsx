@@ -75,7 +75,7 @@ async function mount(chat = false) {
     await act(async () => wire.reply("agents.list", { rev, items }));
     await screen.findByText(rev);
   }
-  return { view, snapshot, reconnect, event, batch };
+  return { view, snapshot, reconnect, event, batch, wire };
 }
 
 test("the tail of a full read history cannot be replayed by a push earlier in the same batch", async () => {
@@ -445,6 +445,29 @@ test("a_chat_notice_missed_while_away_is_told_once", async () => {
   await reconnect(7000, 3, "idle");
   expect(nativeAttention).toHaveBeenCalledTimes(1);
   expect(useNotifications.getState().items).toHaveLength(1);
+});
+
+test("a CLI completion stays read when the restarted daemon lists it and the event arrives again", async () => {
+  const { snapshot, event, reconnect, wire } = await mount();
+  await snapshot();
+  await event(7000, 3, "idle");
+  expect(nativeAttention).toHaveBeenCalledTimes(1);
+  expect(useNotifications.getState().unread).toBe(1);
+  useNotifications.getState().markAllRead();
+  const read = useNotifications.getState().items;
+  const deliver = wire.deliver.bind(wire);
+  vi.spyOn(wire, "deliver").mockImplementationOnce((msg) => {
+    expect(msg).toMatchObject({ type: "welcome" });
+    deliver({ ...(msg as object), daemonId: "restarted" });
+  });
+  await reconnect(7000, 3, "idle");
+  await event(7000, 3, "idle");
+  expect(useNotifications.getState().items).toEqual(read);
+  expect(useNotifications.getState().unread).toBe(0);
+  expect(nativeAttention).toHaveBeenCalledTimes(1);
+  await event(7000, 4, "idle");
+  expect(nativeAttention).toHaveBeenCalledTimes(2);
+  expect(useNotifications.getState().unread).toBe(1);
 });
 
 test("a_cli_task_stays_quiet_after_a_reconnection", async () => {
