@@ -194,7 +194,7 @@ jobs:
     # Files stay together, so equal test counts can still leave one shard over 20 minutes.
     strategy:
       fail-fast: false
-      matrix: { shard: [1, 2, 3] }
+      matrix: { shard: [1, 2, 3, 4, 5] }
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
