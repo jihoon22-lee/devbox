@@ -80,6 +80,11 @@ class Words:
 
     def asked_word(self, verb, rest):
         """A word of `asker.py`: its answer is the answer of the turn."""
+        call = None
+        if verb == "call" and self.server_name and self.SERVER == "child":
+            name, _, arguments = rest.partition(" ")
+            if name in ("list_targets", "start_child", "child_status", "send_child", "stop_child"):
+                call = self.delegation(name, json.loads(arguments or "{}"))
         work = asker.Work(self.asker, verb, rest, self.folder, **self.SHELL)
         try:
             while not work.done.is_set():
@@ -87,6 +92,8 @@ class Words:
         except Stopped:
             work.cancel()
             raise
+        if call:
+            self.delegation_done(call, work.text)
         self.say(work.text)
 
     def word_run(self, command):
@@ -146,6 +153,16 @@ class Words:
 
 class OpenCodeWords(Words, OpenCodeTalk):
     SERVER = "child"
+
+    def delegation(self, name, arguments):
+        tool = f"{self.server_name}_{name}"
+        call = self.tool(tool, "other", tool, arguments)
+        self.permit(tool, "*", tool, call)
+        return call
+
+    def delegation_done(self, call, text):
+        self.done(call, {"truncated": False}, text)
+
     SHELL = {"apart": True}
     QUESTION = ("색", "어느 색입니까?", {"빨강": "", "파랑": ""})
 
@@ -253,6 +270,7 @@ class Record:
         talk.asker = asker.Injected(talk.SERVER)
         given = {one["name"]: {**one, "env": {each["name"]: each["value"] for each in one.get("env", [])}}
                  for one in self.offered if "command" in one}
+        talk.server_name = next((name for name in given if name.startswith(asker.OURS)), None)
         talk.asker.take(given, cwd=talk.folder)
 
     def hold(self, conversation):

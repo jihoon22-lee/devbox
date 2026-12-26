@@ -13,6 +13,16 @@ use std::fs;
 use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
+/// Calls inside execute are asked as execute, never under the nested tool's name.
+pub(super) fn delegated(open: &Open, name: &str, title: Option<&str>) -> Option<&'static str> {
+    if title != Some(name) {
+        return None;
+    }
+    let server = &open.delegate.as_ref()?.server;
+    let tool = name.strip_prefix(server)?.strip_prefix('_')?;
+    crate::delegate::own_tool(Some(server), tool, open)
+}
+
 /// The values are kept as written: in a permission object the last match wins, so the order of
 /// its keys is part of what it says.
 pub(super) type Object = BTreeMap<String, Box<RawValue>>;

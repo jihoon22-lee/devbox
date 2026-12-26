@@ -135,8 +135,17 @@ impl Session {
         json!(self.state.open.folder.to_str())
     }
 
+    pub(super) fn servers(&self) -> Value {
+        match (&self.state.open.delegate, self.part.delegation_option()) {
+            (Some(d), Some(_)) => json!([{
+                "name": d.server, "command": d.program, "args": d.arguments, "env": [],
+            }]),
+            _ => json!([]),
+        }
+    }
+
     fn start(&mut self, step: &mut Step) {
-        let params = json!({"cwd": self.folder(), "mcpServers": []});
+        let params = json!({"cwd": self.folder(), "mcpServers": self.servers()});
         self.request(step, Pending::New, "session/new", params);
     }
 
@@ -148,7 +157,7 @@ impl Session {
         let params = json!({
             "sessionId": self.saved_id(),
             "cwd": self.folder(),
-            "mcpServers": [],
+            "mcpServers": self.servers(),
         });
         self.request(step, pending, method, params);
     }

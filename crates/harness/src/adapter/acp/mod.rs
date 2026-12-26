@@ -25,6 +25,8 @@ mod compact_tests;
 #[cfg(test)]
 mod control_tests;
 #[cfg(test)]
+mod delegation_tests;
+#[cfg(test)]
 mod fake_tests;
 #[cfg(test)]
 mod form_tests;

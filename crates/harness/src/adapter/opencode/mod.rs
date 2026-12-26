@@ -28,6 +28,7 @@ use crate::adapter::{
     ImageForm, Importing, Open, PastAsk, PastReader, Place, Probe, Saved, Support, SupportItem,
     Tool, TrustFiles, same_id, same_talk,
 };
+use crate::delegate::{DelegateWay, ServerParent};
 use crate::model::{Applies, ChatModel, PermissionChoice, ReportedPermission, SettingKey};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
@@ -99,9 +100,11 @@ const SUPPORT: [(SupportItem, Support); 11] = {
         (Context, Yes),
         (Compact, Yes),
         (Work, Yes),
-        (Delegation, Unknown),
+        (Delegation, if DELEGATION_VERIFIED { Yes } else { Unknown }),
     ]
 };
+
+const DELEGATION_VERIFIED: bool = false;
 
 pub struct OpenCode;
 
@@ -112,6 +115,17 @@ pub fn can_exclude(command: &str) -> bool {
 }
 
 impl Tool for OpenCode {
+    fn delegates(&self) -> DelegateWay {
+        if DELEGATION_VERIFIED {
+            DelegateWay::Server {
+                parent: ServerParent::ToolsChild,
+                again: true,
+            }
+        } else {
+            DelegateWay::No
+        }
+    }
+
     fn features(&self) -> ChatFeatures {
         ChatFeatures {
             steer: true,
@@ -266,6 +280,14 @@ fn said(meta: Option<&RawValue>, pointer: &str) -> bool {
 }
 
 impl Part for OpenCode {
+    fn delegation_option(&self) -> Option<&'static str> {
+        Some("once")
+    }
+
+    fn split_delegate(&self, open: &Open, name: &str, title: Option<&str>) -> Option<&'static str> {
+        own::delegated(open, name, title)
+    }
+
     fn needs(&self) -> Option<&'static str> {
         Some(OPENCODE_MIN_VERSION)
     }

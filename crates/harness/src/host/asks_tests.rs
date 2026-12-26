@@ -93,13 +93,14 @@ async fn run(test: impl AsyncFnOnce(&mut Fixture)) {
 }
 
 async fn run_with_buffer(buffer: Buffer, test: impl AsyncFnOnce(&mut Fixture)) {
-    generation(buffer, 1, true, test).await;
+    generation(buffer, 1, true, ServerParent::Tool, test).await;
 }
 
 async fn generation(
     buffer: Buffer,
     number: u32,
     again: bool,
+    parent: ServerParent,
     test: impl AsyncFnOnce(&mut Fixture),
 ) {
     let dir = tempfile::tempdir().expect("work");
@@ -110,12 +111,13 @@ async fn generation(
         generation: number,
         socket: folder.join("host"),
     };
+    let script = admission::script(parent);
     let spec = StartFile {
         protocol: PROTOCOL,
         socket: target.socket.clone(),
         folder: folder.into(),
         prepare: vec![],
-        tool: ToolCommand::Program("/usr/bin/python3".into(), vec!["-c".into(), TOOL.into()]),
+        tool: ToolCommand::Program("/usr/bin/python3".into(), vec!["-c".into(), script.into()]),
         path: None,
         environment: vec![(
             "SERVER".into(),
@@ -126,7 +128,7 @@ async fn generation(
             socket: private.join("ask"),
             program: folder.join("missing"),
             again,
-            parent: ServerParent::Tool,
+            parent,
             file: Some(AskFile {
                 path: private.join("extension"),
                 text: "extension".into(),

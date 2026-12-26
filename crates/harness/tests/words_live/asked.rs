@@ -503,3 +503,36 @@ fn never_refuses_an_unapproved_call_in_a_restricted_sandbox() {
     let messages = std::fs::read_to_string(log).expect("server log");
     assert!(!messages.contains("tools/call"));
 }
+
+fn acp_approval(family: Family, option: &str) {
+    let place = Place::new(family);
+    let script = fixtures().join("../tests/words_live/ping.py");
+    let log = place.home.path().join("list.jsonl");
+    let hook = Hook {
+        delegate: Some(devbox_harness::delegate::Delegate {
+            server: NAME.into(),
+            program: "python3".into(),
+            arguments: vec![
+                script.display().to_string(),
+                log.display().to_string(),
+                "list_targets".into(),
+            ],
+        }),
+        ..Hook::default()
+    };
+    let mut live = Live::hooked(&place, "f-1", None, hook);
+    live.opened();
+    assert_eq!(answers(&mut live, "call: list_targets {}"), ["결과: pong"]);
+    assert!(
+        place
+            .record()
+            .iter()
+            .any(|entry| entry["line"]["result"]["outcome"]
+                == json!({"outcome":"selected","optionId":option}))
+    );
+}
+
+#[test]
+fn opencode_asks_once_for_our_tool() {
+    acp_approval(Family::OpenCode, "once");
+}

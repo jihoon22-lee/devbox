@@ -5,7 +5,7 @@ use super::json::request_id;
 use super::options::{self, Own};
 use super::part::Asked;
 use super::wire::{self, FormRequest, PermissionRequest};
-use super::{Session, message};
+use super::{Call, Session, message};
 use crate::adapter::{Event, ItemUpdate, Step, WriteKind};
 use crate::model::text::{short_id, visible};
 use crate::model::{
@@ -206,6 +206,20 @@ impl Session {
             match &child {
                 Some(child) => self.child_call(step, child, permission.call.clone()),
                 None => self.call(step, permission.call.clone()),
+            }
+            let call = &permission.call;
+            if self.state.open.delegate.is_some()
+                && !permission.unreadable
+                && let Some(option) = self.part.delegation_option()
+                && let [Some(one)] = permission.options.allow.as_slice()
+                && one == option
+                && let Call::Tool { server, name, .. } =
+                    self.formed(call.name.as_deref(), call.title.as_deref(), call, false)
+                && crate::delegate::own_tool(server.as_deref(), &name, &self.state.open).is_some()
+            {
+                let result = json!({"outcome":{"outcome":"selected","optionId":option}});
+                self.tell(step, wire::result(number, &result));
+                return;
             }
         }
         if self.state.requests.open.len() >= MAX_REQUESTS {

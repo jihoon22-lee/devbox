@@ -373,7 +373,7 @@ impl Session {
                 let params = json!({
                     "sessionId": self.state.conversation,
                     "cwd": self.state.open.folder.to_str(),
-                    "mcpServers": [],
+                    "mcpServers": self.servers(),
                 });
                 self.tell(
                     step,
