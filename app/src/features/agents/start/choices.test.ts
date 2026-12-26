@@ -232,3 +232,15 @@ describe("a stored draft", () => {
     expect(await read({ ...draft({ prompt: "p" }), chosen: "x" })).toMatchObject({ prompt: "p" });
   });
 });
+
+test("a resumed tool gets the current default instead of the model and effort the user cleared", () => {
+  const past = draft({
+    past: { task: "old", alone: false },
+    mode: "chat",
+    chosen: { pi: { model: null, effort: null } },
+  });
+  const support = ready({ models: [{ ...MODELS[0], defaultEffort: "low" }, MODELS[1]] });
+  expect(settingsOf(choiceOf(past, "pi", support))).toEqual({ model: "a", effort: "low" });
+  const next = { ...past, ...choose(past, "pi", { model: "b" }) };
+  expect(settingsOf(choiceOf(next, "pi", support))).toEqual({ model: "b" });
+});

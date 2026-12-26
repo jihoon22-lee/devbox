@@ -92,9 +92,9 @@ async fn a_second_try_waits_for_what_the_terminal_left() {
     assert!(!place.take_over(carried).await.expect("taken over"));
 }
 
-/// `/clear` in the terminal begins a conversation that has no record until it is told something.
+/// An expired record is indistinguishable from an unused reset.
 #[tokio::test]
-async fn one_that_was_never_used_there_gives_way_to_the_one_before() {
+async fn a_missing_current_record_never_selects_an_older_one() {
     let place = Place::new();
     let (before, after) = (
         "019b1c2d-0000-7000-8000-000000000001",
@@ -115,10 +115,7 @@ async fn one_that_was_never_used_there_gives_way_to_the_one_before() {
 
     let record = |id: &str| records.join(format!("{id}.jsonl"));
     std::fs::write(record(before), "").expect("owned file");
-    let carried = look().await.expect("the one it moved there with");
-    assert_eq!(carried.conversation.id, before);
-    // The program had it open there too, and what it left may still have it.
-    assert!(place.take_over(carried).await.expect("taken over"));
+    assert_eq!(look().await.err(), Some(PastReason::RecordGone));
 
     std::fs::write(record(after), "").expect("owned file");
     let carried = look().await.expect("the last one");

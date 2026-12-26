@@ -180,9 +180,9 @@ impl AgentsService {
                 .as_ref()
                 .map_or_else(Vec::new, |(_, config)| config.setup().to_vec()),
             conversation: carried.as_ref().map(|from| from.conversation.clone()),
-            reported: carried
-                .as_ref()
-                .map_or_else(Default::default, |from| from.reported.clone()),
+            // Only this task can report settings for its later reconnects. On
+            // first opening the form alone supplies model and effort.
+            reported: Default::default(),
             ..Default::default()
         });
         let session_id = (cli && profile.hooks == crate::profile::Hooks::Pi)

@@ -167,7 +167,7 @@ async fn a_carried_on_conversation_keeps_its_id() {
     assert_eq!(opens[1]["conversation"], *conversation);
     assert_eq!(conversation["used"], json!(true));
     assert_eq!(opens[1]["settings"], json!({}));
-    assert_eq!(opens[1]["reported"], json!({"model":"synthetic"}));
+    assert_eq!(opens[1]["reported"], json!({}));
     assert_eq!(opens[1].get("tokens"), None);
     assert_eq!(opens[1].get("fromTerminal"), None);
     let shown = call(&client, "agents.conversation", json!({"id":new})).await;

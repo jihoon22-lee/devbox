@@ -123,6 +123,18 @@ export function choiceOf(
     const value = own[key] === undefined ? still : own[key];
     if (value !== null) choice[key] = value;
   }
+  // Resuming can keep the old model and effort when the arguments are absent.
+  // Use only the defaults of the current list and of the selected model.
+  if (draft.past && support?.state === "ready") {
+    const model = support.models?.find((item) =>
+      choice.model === undefined ? item.isDefault : item.value === choice.model,
+    );
+    if (model) {
+      choice.model ??= model.value;
+      if (model.defaultEffort !== undefined && model.efforts.includes(model.defaultEffort))
+        choice.effort ??= model.defaultEffort;
+    }
+  }
   return choice;
 }
 

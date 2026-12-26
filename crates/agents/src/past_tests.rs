@@ -364,3 +364,16 @@ async fn a_program_left_in_the_terminal_keeps_the_conversation_there() {
     assert!(!f.svc.terminal_runs(&task).await);
     assert_eq!(delete().await.deleted, ["a"]);
 }
+
+#[tokio::test]
+async fn a_replaced_directory_is_not_offered_to_a_receiver() {
+    let f = Fixture::new();
+    let path = f.svc.paths.home.join("link");
+    std::os::unix::fs::symlink(&f.svc.paths.home, &path).expect("link");
+    let task = AgentTask {
+        workdir: path.display().to_string(),
+        ..talk("a", Some(1))
+    };
+    put(&f, task, had("synthetic", "one")).await;
+    assert!(past(&f, "a").await.leaves.folder.is_none());
+}

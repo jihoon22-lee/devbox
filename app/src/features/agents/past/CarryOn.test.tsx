@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { type CarryOn, type ChatConversation } from "../../../rpc/gen/rpc";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { useToasts } from "../../../ui";
@@ -76,6 +77,13 @@ async function open(chat: Partial<ChatConversation> = {}, over: Partial<AgentTas
   await screen.findByText("앞의 대화와 같은 도구와 폴더에서 이어집니다.");
   return { wire, created, closed };
 }
+
+test("an unknown resume default names the earlier value for comparison", async () => {
+  await open({ reported: { model: "before" } });
+  await userEvent.click(screen.getByRole("button", { name: /모델 before/ }));
+  await userEvent.click(await screen.findByRole("menuitemradio", { name: /도구 설정대로/ }));
+  expect(await screen.findByText(/앞의 모델.*before/)).toBeVisible();
+});
 
 test.each(permissions)("a_permission_is_said_and_not_inherited", async ({ value, label }) => {
   rememberChoice(undefined, "codex", { mode: "cli", model: "last", permission: "full" });
