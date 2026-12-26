@@ -6,6 +6,7 @@ mod compact;
 mod control;
 mod form;
 mod items;
+mod json;
 mod open;
 mod options;
 mod part;

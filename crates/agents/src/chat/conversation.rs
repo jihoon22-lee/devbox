@@ -211,7 +211,7 @@ impl AgentsService {
 fn matching(profile: ToolProfile, original: &str) -> Result<(ToolProfile, Family)> {
     let family = crate::profile::chat_family(&profile);
     if let Some(family) = family
-        && crate::reserve::tool_name(family) == original
+        && crate::reserve::tool_name(family, &profile.id) == original
     {
         return Ok((profile, family));
     }
@@ -223,7 +223,7 @@ fn matching(profile: ToolProfile, original: &str) -> Result<(ToolProfile, Family
         _ => name.to_owned(),
     };
     let current = family.map_or(profile.label, |family| {
-        label(&crate::reserve::tool_name(family))
+        label(&crate::reserve::tool_name(family, &profile.id))
     });
     Err(AgentsError::ChatToolChanged {
         original: label(original),

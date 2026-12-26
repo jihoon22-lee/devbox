@@ -1,15 +1,14 @@
 //! The lines of the Agent Client Protocol, as far as they are read, and those written. Every field
 //! is read on its own: one that is missing or of another type is not there, and the rest counts.
 
+use super::json::Ordered;
 use super::options::Options;
 use super::part::StepState;
 use super::turn::Voice;
-use serde::de::{Deserialize, DeserializeOwned, Deserializer, MapAccess, Visitor};
+use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
-use std::fmt::{self, Formatter};
-use std::marker::PhantomData;
 
 /// The longest request id that is sent back.
 pub(super) const MAX_REQUEST_ID: usize = 256;
@@ -388,31 +387,6 @@ pub(super) fn permission(params: Option<&RawValue>, registered: bool) -> Permiss
         texts,
         places: places.into_iter().flatten().collect(),
         meta: tool.get("_meta").cloned(),
-    }
-}
-
-/// A JSON object in the order it was written.
-pub struct Ordered<T>(pub Vec<(String, T)>);
-
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for Ordered<T> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Entries<T>(PhantomData<T>);
-        impl<'de, T: Deserialize<'de>> Visitor<'de> for Entries<T> {
-            type Value = Ordered<T>;
-
-            fn expecting(&self, formatter: &mut Formatter) -> fmt::Result {
-                formatter.write_str("an object")
-            }
-
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Ordered<T>, A::Error> {
-                let mut entries = Vec::new();
-                while let Some(entry) = map.next_entry()? {
-                    entries.push(entry);
-                }
-                Ok(Ordered(entries))
-            }
-        }
-        deserializer.deserialize_map(Entries(PhantomData))
     }
 }
 

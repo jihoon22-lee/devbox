@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     command_path::{ResolvedCommand, end_reaches},
-    model::{AgentTask, AgentsError},
+    model::AgentTask,
     profile::ToolProfile,
     reserve::program_name,
     service::{AgentsService, Result, now_ms},
