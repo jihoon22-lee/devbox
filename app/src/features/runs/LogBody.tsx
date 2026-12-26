@@ -14,15 +14,16 @@ function parseLine(line: LogLine) {
   const truncated = line.text.length > limit;
   const clipped = line.text.endsWith(daemonMarker);
   const bodyEnd = clipped ? line.text.length - daemonMarker.length : line.text.length;
-  const spans = ansiToSpans(line.text.slice(0, Math.min(limit, bodyEnd)));
+  // A cut through a surrogate pair must leave the same valid text in the row, quote and note.
+  const shown = line.text.slice(0, Math.min(limit, bodyEnd)).replace(/\p{Surrogate}/gu, "\uFFFD");
+  const spans = ansiToSpans(shown);
   return { spans, plain: spans.map((span) => span.text).join(""), truncated, clipped };
 }
 
 /** The line's text as the screen shows it, and as a quote takes it. */
 export function shownText(line: LogLine): string {
   const { plain, truncated, clipped } = parseLine(line);
-  // Half a surrogate pair shows as U+FFFD, and the daemon could not read it.
-  return (clipped && !truncated ? plain + daemonMarker : plain).replace(/\p{Surrogate}/gu, "\uFFFD");
+  return clipped && !truncated ? plain + daemonMarker : plain;
 }
 
 /** A note also keeps the warning shown on a row clipped for display. */

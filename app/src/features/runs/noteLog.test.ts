@@ -4,8 +4,8 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { RpcClient } from "../../rpc/client";
 import type { LogLine, LogSource } from "../../rpc/gen/rpc";
 import { LogBody, shownNoteText as shownText } from "./LogBody";
-import { pickedLog, sourceNames } from "./noteLog";
 import type { LogRow } from "./logState";
+import { pickedLog, sourceNames } from "./noteLog";
 
 const A: LogSource = { kind: "run", runId: "a1" };
 const B: LogSource = { kind: "file", path: "/var/log/app.log" };

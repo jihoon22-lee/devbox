@@ -8,7 +8,7 @@ import { sendToTransforms } from "../tools/transforms/handoff";
 import { shownText } from "./LogBody";
 import { capLines, type PickedLog, useLogSelection } from "./logSelection";
 import type { LogRow } from "./logState";
-import { pickedLog, sourceNames } from "./noteLog";
+import { pickedLines, pickedLog, sourceNames } from "./noteLog";
 import { QuoteDialog } from "./QuoteDialog";
 
 /** What a log list needs to pick lines, send them to the transforms and quote them in a conversation. */
@@ -36,11 +36,14 @@ export function useLogQuote(rows: readonly LogRow[], projectId?: string) {
     visible,
     getSelection: (element: HTMLElement) => {
       const lines = selection.all();
-      note.current = pickedLog(element, rows);
       const native = selection.native(element);
+      // Only a browser selection within the same single row can refine a remembered pick.
+      const partial = lines.length === 1 && lines[0] === native[0] && native.length === 1;
+      const fragment = !lines.length || partial ? pickedLog(element, rows) : null;
+      note.current = fragment ?? (lines.length ? pickedLines(lines) : null);
       menuPick.current = lines.length ? capLines(lines) : native.length ? capLines(native) : null;
       // Over several lines a browser selection goes wrong: the virtual list removes rows and reuses them.
-      if (native.length && (!lines.length || (lines.length === 1 && lines[0] === native[0] && native.length === 1))) {
+      if (native.length && (!lines.length || partial)) {
         const browser = window.getSelection();
         if (browser && element.contains(browser.anchorNode) && element.contains(browser.focusNode)) {
           const text = browser.toString();
@@ -60,15 +63,15 @@ export function useLogQuote(rows: readonly LogRow[], projectId?: string) {
                 if (picked?.lines.length) setQuoting(picked);
               },
             },
-            {
-              label: "노트로 보내기",
-              onSelect: () => {
-                const picked = note.current;
-                if (picked) sendToNote({ text: picked.text, sources: sourceNames(client, picked.sources) });
-              },
-            },
           ]
         : []),
+      {
+        label: "노트로 보내기",
+        onSelect: () => {
+          const picked = note.current;
+          if (picked) sendToNote({ text: picked.text, sources: sourceNames(client, picked.sources) });
+        },
+      },
     ],
     button: available && (
       <Button

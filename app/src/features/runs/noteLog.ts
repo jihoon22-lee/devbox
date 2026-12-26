@@ -1,5 +1,6 @@
 import type { RpcClient } from "../../rpc/client";
-import type { InsertSource, LogSource } from "../../rpc/gen/rpc";
+import type { InsertSource, LogLine, LogSource } from "../../rpc/gen/rpc";
+import { shownNoteText, shownTime } from "./LogBody";
 import type { LogRow } from "./logState";
 import { sourceKey } from "./model";
 
@@ -22,6 +23,19 @@ function partOf(node: Node, range: Range): string {
 
 /** The browser joins the columns of a row with line breaks; a line of a log stays one line. */
 const inOneLine = (columns: (string | null)[]) => columns.filter(Boolean).join(" ");
+
+/** All selected rows, even after the list recycles their elements. Notes have no 200-line quote cap. */
+export function pickedLines(lines: readonly LogLine[]): PickedLog {
+  const sources = new Map<string, LogSource>();
+  const text = lines.map((line) => {
+    sources.set(sourceKey(line.src), line.src);
+    const body = shownNoteText(line);
+    if (lines.length === 1) return body;
+    const time = shownTime(line.ts);
+    return inOneLine([time.date + time.clock + time.zone, line.stream, body]);
+  });
+  return { text: text.join("\n"), sources: [...sources.values()] };
+}
 
 /**
  * The selected text of one line, or every line the selection touches, whole, each with its time and

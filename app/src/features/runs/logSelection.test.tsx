@@ -5,6 +5,8 @@ import { streamFrame } from "../../rpc/frame";
 import type { LogLine, LogSource, QuoteLogs } from "../../rpc/gen/rpc";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { useToasts } from "../../ui";
+import { SendToNote } from "../notes/SendToNoteDialog";
+import { useSendToNote } from "../notes/sendToNote";
 import { ProjectWire } from "../projects/test-wire";
 import { registerTransformsNavigation, useTransformHandoff } from "../tools/transforms/handoff";
 import { LogView } from "./LogView";
@@ -151,6 +153,47 @@ describe("picking lines of a log", () => {
     expect((await quoted(wire)).lines).toHaveLength(51);
   });
 
+  it("inserts the entire offscreen run selection using the masked note preview", async () => {
+    const run: LogSource = { kind: "run", runId: "picked-run" };
+    const lines = numbered(300);
+    lines[14]!.text = "fixture-value";
+    const { wire, user } = await setup(
+      lines.map((line) => ({ ...line, src: run })),
+      [run],
+    );
+    await pick(user, 10, 240);
+    scrollTo(275);
+    expect(pickedRows()).toHaveLength(0);
+    fireEvent.contextMenu(row(280));
+    await user.click(screen.getByRole("menuitem", { name: "노트로 보내기" }));
+    const text = lines
+      .slice(9, 240)
+      .map((line) => "2026-12-24 01:02:03 UTC stdout " + line.text)
+      .join("\n");
+    expect(useSendToNote.getState().parcel?.text).toBe(text);
+    render(
+      <RpcProvider client={wire.client}>
+        <SendToNote />
+      </RpcProvider>,
+    );
+    await act(async () => wire.reply("runtime.get", { run: { defId: "build" } }));
+    const preview = { path: "build.md", rev: null, vault: "fixture", masked: 0, text: "build 실행 로그" };
+    await waitFor(() => expect(wire.requests("notes.insert_preview")).toHaveLength(1));
+    await act(async () => wire.reply("notes.insert_preview", preview));
+    await waitFor(() => expect(wire.requests("notes.insert_preview")).toHaveLength(2));
+    expect(wire.request("notes.insert_preview", -1).params).toMatchObject({
+      text,
+      sources: [{ kind: "run", id: run.runId, label: "build 실행" }],
+    });
+    const masked = text.replace("fixture-value", "[REDACTED]");
+    await act(async () => wire.reply("notes.insert_preview", { ...preview, masked: 1, text: masked }));
+    expect(screen.getByRole("textbox", { name: "넣을 글" })).toHaveValue(masked);
+    await user.click(screen.getByRole("button", { name: "넣기" }));
+    expect(wire.request("notes.insert").params).toMatchObject({ text: masked });
+    await act(async () => wire.reply("notes.insert", { path: preview.path }));
+    expect(useSendToNote.getState().parcel).toBeUndefined();
+  });
+
   it("sends the picked lines to the transforms once rows of the pick left the screen", async () => {
     const { user } = await setup(numbered(200));
     await pick(user, 10, 60);
@@ -237,7 +280,10 @@ describe("picking lines of a log", () => {
       range.selectNodeContents(row(2));
       window.getSelection()!.addRange(range);
       fireEvent.contextMenu(row(2));
-      expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["변환 도구로 보내기"]);
+      expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+        "변환 도구로 보내기",
+        "노트로 보내기",
+      ]);
     } finally {
       window.name = "";
     }
