@@ -147,7 +147,8 @@ export function ChildrenStrip({
     await qc.invalidateQueries({ queryKey: ["agents.children", { id: task.id }] });
     setStopping(false);
   };
-  if (!children.length && link !== "missing" && !refused) return null;
+  const missing = data.enabled && link === "missing";
+  if (!children.length && !missing && !refused) return null;
   return (
     <div className={s.strip}>
       {children.length > 0 && (
@@ -176,7 +177,7 @@ export function ChildrenStrip({
         </>
       )}
       {error && <p role="alert">{error}</p>}
-      {link === "missing" && <Missing task={task} />}
+      {missing && <Missing task={task} />}
       {refused && (
         <div className={s.line}>
           <span role="status">{refusedText(refused)}</span>

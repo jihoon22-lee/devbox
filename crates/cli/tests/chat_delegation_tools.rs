@@ -341,6 +341,11 @@ async fn a_server_that_dies_is_followed_by_another() {
                     .await,
                 ["1", "2"]
             );
+        } else {
+            state(&app, &id, "idle").await;
+            call(&app, "agents.reopen", json!({"id":id,"generation":1})).await;
+            on_in(&app, &id, 2).await;
+            link(&app, &id, "on").await;
         }
         budget(&chat, &app, &id, 1).await;
     }

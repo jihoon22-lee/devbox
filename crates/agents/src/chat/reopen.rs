@@ -55,6 +55,7 @@ pub(crate) struct Standing {
     pub sending_since: Option<i64>,
     /// The delivery of an instruction is not confirmed.
     pub unknown: bool,
+    pub missing_link: bool,
     /// When the stop of the open turn was sent.
     pub stopping: Option<i64>,
     /// When the `Set` that is waited for went out.
@@ -90,7 +91,7 @@ pub(crate) fn may_open(
         && s.awaiting_since.is_none()
         && s.sending_since.is_none();
     let settled = s.asked_since.is_none() && s.compacting_since.is_none();
-    let idle_too = idle && settled && (s.unknown || why == ReopenFor::Trust);
+    let idle_too = idle && settled && (s.unknown || s.missing_link || why == ReopenFor::Trust);
     if !why.by_user() || gone || stuck || idle_too {
         Ok(())
     } else if s.process == ChatProcess::On && !idle {

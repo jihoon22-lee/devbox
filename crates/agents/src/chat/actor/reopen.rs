@@ -23,6 +23,7 @@ use crate::{
         wire::SettingChange,
         write::ChatWrite,
     },
+    delegation::{settings::DelegateLink, store::delegation},
     model::{AgentTask, AgentsError, Attention},
     past::free,
     service::{Result, now_ms},
@@ -266,25 +267,26 @@ impl Actor {
 
     async fn standing(&mut self, chat: &ChatRow, task: &AgentTask) -> Result<Standing> {
         let id = self.id.clone();
-        let awaiting = chat.record.awaiting_turn.clone();
-        let (rows, requests, awaited) = self
-            .svc
-            .db
+        let record = &chat.record;
+        let awaiting = record.awaiting_turn.clone();
+        let missing = record.delegate == DelegateLink::Missing
+            && record.direct.is_none()
+            && record.stopping.is_none();
+        let db = &self.svc.db;
+        let (rows, requests, awaited, missing_link) = db
             .read(move |tx| {
-                let awaited = match &awaiting {
-                    Some(instruction) => Some(chats::instruction(tx, instruction)?),
-                    None => None,
-                };
+                let awaited = awaiting.map(|id| chats::instruction(tx, &id)).transpose()?;
                 Ok((
                     chats::unfinished(tx, &id)?,
                     chats::open_requests(tx, &id)?,
                     awaited,
+                    missing && delegation(tx, &id)?.is_some_and(|row| row.enabled),
                 ))
             })
             .await
             .internal("read instructions")?;
-        let record = &chat.record;
         Ok(Standing {
+            missing_link,
             generation: chat.generation,
             process: record.process,
             failed: task.state == AgentState::Failed,
@@ -292,18 +294,16 @@ impl Actor {
             requests: !requests.is_empty(),
             // One whose time is not known has waited long.
             awaiting_since: awaited.map(|found| {
-                found.map_or(0, |(_, row)| {
-                    row.stored.map_or(0, |stored| stored.sent_at())
-                })
+                found
+                    .and_then(|(_, row)| row.stored)
+                    .map_or(0, |stored| stored.sent_at())
             }),
             sending_since: rows
                 .iter()
                 .filter(|row| row.state == InstructionState::Sending)
                 .map(|row| row.stored.as_ref().map_or(0, StoredInstruction::sent_at))
                 .min(),
-            unknown: rows
-                .iter()
-                .any(|row| row.state == InstructionState::Unknown),
+            unknown: rows.iter().any(|r| r.state == InstructionState::Unknown),
             stopping: record.stopping,
             asked_since: record.asked.as_ref().map(|asked| asked.at_ms),
             compacting_since: record.compacting,

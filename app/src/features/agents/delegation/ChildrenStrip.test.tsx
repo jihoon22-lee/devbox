@@ -85,6 +85,10 @@ test("stop_all_stops_each_running_child", async () => {
     ),
   );
 });
+test("a disabled grant offers no reconnect", async () => {
+  await mount({ ...group(), enabled: false, link: "missing" });
+  expect(screen.queryByRole("button", { name: "다시 열기" })).toBeNull();
+});
 test("a_missing_connection_is_told", async () => {
   const { feed } = await mount({ ...group(), link: "missing" });
   expect(
