@@ -5,8 +5,10 @@ export interface PairDraft extends PairChoice {
   label?: string;
   note?: string;
   others?: TaskRef[];
-  /** The child step shown at confirmation, also while editing a new task. */
-  step?: Rights;
+  /** The server can require explicit review even when the input itself is unchanged. */
+  problem?: PairProblem;
+  resolved?: string;
+  mustConfirm?: boolean;
 }
 export const supportsDelegation = (support?: ChatSupport) =>
   support?.state === "ready" && support.support.some(([item, value]) => item === "delegation" && value === "yes");
@@ -42,8 +44,8 @@ export function fromSeen({ recheck, cap: _, ...pair }: SeenPair): PairDraft {
   return { ...pair, recheck: recheck ?? undefined, confirm: false };
 }
 /** Only a choice travels to the daemon, never the words shown or the names of other workers. */
-export function choiceFor({ id, name, profile, settings, place, shared, confirm }: PairDraft): PairChoice {
-  return { id, name, profile, settings, place, shared, confirm };
+export function choiceFor({ id, name, profile, settings, place, shared, confirm, step }: PairDraft): PairChoice {
+  return { id, name, profile, settings, place, shared, confirm, ...(confirm && { step }) };
 }
 export function sameTarget(a: PairDraft, b: PairDraft): boolean {
   const x = a.place,

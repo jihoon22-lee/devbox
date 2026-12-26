@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import type { RpcError } from "../../../rpc/client";
 import type { AgentTask, ChatConversation, Delegation, Rights } from "../../../rpc/gen/rpc";
 import { messageText } from "../../../rpc/messages";
@@ -10,7 +10,8 @@ import { shown } from "../chat/unseen";
 import { toolLabel } from "../model";
 import { choiceOf } from "../start/choices";
 import type { StartDraft } from "../start/startDraft";
-import { delegationState } from "./delegationText";
+import { refusedTargets } from "../start/useDraftTargets";
+import { MergeReview } from "./MergeReview";
 import { PairForm } from "./PairForm";
 import { PairList } from "./PairList";
 import { fits, fromSeen, type PairDraft, stepsFor } from "./pairs";
@@ -27,7 +28,7 @@ export function DelegationDialog({ of, onClose }: Props): ReactNode {
   return "task" in of ? <Conversation of={of} onClose={onClose} /> : <NewTask of={of} onClose={onClose} />;
 }
 function Conversation({ of, onClose }: { of: Existing; onClose(): void }) {
-  const { now, save, busy, refusal, dialogs } = useDelegation(of.task, of.chat);
+  const { now, save, busy, refusal, dialogs, refreshed } = useDelegation(of.task, of.chat);
   if (!now)
     return (
       <Dialog
@@ -46,7 +47,7 @@ function Conversation({ of, onClose }: { of: Existing; onClose(): void }) {
   return (
     <>
       <Editor
-        of={of}
+        of={refreshed && refreshed.generation > of.chat.generation ? { ...of, chat: refreshed } : of}
         onClose={onClose}
         now={now}
         step={now.step ?? undefined}
@@ -112,17 +113,31 @@ function Editor({
   const [editedTargets, setEditedTargets] = useState(false);
   const [discard, setDiscard] = useState(false);
   const [reviewed, setReviewed] = useState<RpcError>();
-  const [fixed, setFixed] = useState<RpcError>();
-  const conflict = refusal?.code === "agents.delegation_changed" && refusal !== reviewed;
+  const [base, setBase] = useState(now);
+  const add = useRef<HTMLButtonElement>(null);
+  const trigger = useRef<HTMLElement | null>(null);
+  const conflict =
+    (refusal?.code === "agents.delegation_changed" || refusal?.code === "agents.chat_changed") && refusal !== reviewed;
   const current = conflict ? now?.pairs.map(fromSeen) : undefined;
-  const invalid = refusal?.code === "agents.pair_invalid" && fixed !== refusal;
+  if (refusal?.code === "agents.pair_invalid" && refusal !== reviewed) {
+    setPairs(refusedTargets(pairs, refusal));
+    setReviewed(refusal);
+  }
+  const invalid =
+    pairs.some((pair) => pair.mustConfirm || pair.problem || (draft && (pair.recheck || !fits(pair.step, step)))) ||
+    new Set(pairs.map((p) => p.name)).size !== pairs.length;
+  function openTarget(index: number, recheck: boolean) {
+    trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setEdit({ index, recheck });
+  }
+  function closeTarget() {
+    setEdit(undefined);
+    requestAnimationFrame(() => {
+      (trigger.current?.isConnected && trigger.current !== document.body ? trigger.current : add.current)?.focus();
+    });
+  }
   const blocked =
-    busy ||
-    !tools.data ||
-    !step ||
-    conflict ||
-    !!edit ||
-    (enabled && (!pairs.length || (!task && pairs.some((p) => !fits(p.step, step)))));
+    busy || !tools.data || !step || conflict || !!edit || (enabled && (!pairs.length || pairs.length > 8 || invalid));
   const reopen =
     enabled &&
     !now?.enabled &&
@@ -142,8 +157,7 @@ function Editor({
   const update = (next: PairDraft[]) => {
     setPairs(next);
     setEditedTargets(true);
-    setFixed(refusal);
-    setEdit(undefined);
+    if (edit) closeTarget();
   };
   return (
     <>
@@ -163,7 +177,7 @@ function Editor({
           </>
         }
       >
-        <fieldset className={s.places} disabled={busy}>
+        <fieldset className={s.places} disabled={busy || conflict}>
           {!tools.data ? (
             tools.error ? (
               <p role="alert">{messageText(tools.error.code, tools.error.detail)}</p>
@@ -203,7 +217,8 @@ function Editor({
                 <Button
                   size="sm"
                   disabled={!profiles.length || pairs.length >= 8}
-                  onClick={() => setEdit({ index: pairs.length, recheck: false })}
+                  ref={add}
+                  onClick={() => openTarget(pairs.length, false)}
                 >
                   대상 추가
                 </Button>
@@ -213,9 +228,11 @@ function Editor({
                 profiles={profiles}
                 parent={draft ? step : undefined}
                 current={current}
-                refusal={invalid ? refusal : undefined}
-                onEdit={(index, recheck) => setEdit({ index, recheck })}
-                onRemove={(index) => update(pairs.filter((_, i) => i !== index))}
+                onEdit={openTarget}
+                onRemove={(index) => {
+                  update(pairs.filter((_, i) => i !== index));
+                  add.current?.focus();
+                }}
               />
               <p>
                 폴더는 시작하는 곳입니다. 그 밖의 파일을 막지는 않습니다. 도구가 스스로 만드는 내부 작업은 세지
@@ -231,15 +248,22 @@ function Editor({
           {refusal && refusal.code !== "agents.pair_invalid" && refusal !== reviewed && (
             <p role="alert">{messageText(refusal.code, refusal.detail)}</p>
           )}
-          {conflict && current && (
-            <div>
-              <strong>다른 창에서 바뀜</strong>
-              <p>{delegationState(!!now?.enabled)}</p>
-              <PairList profiles={profiles} pairs={current} />
-              <Button onClick={() => setReviewed(refusal)}>바뀐 설정 확인</Button>
-            </div>
-          )}
         </fieldset>
+        {conflict && base && now && (
+          <MergeReview
+            base={base}
+            now={now}
+            pairs={pairs}
+            enabled={enabled}
+            profiles={profiles}
+            onAccept={(merged, on) => {
+              setBase(now);
+              setPairs(merged);
+              setEnabled(on);
+              setReviewed(refusal);
+            }}
+          />
+        )}
       </Dialog>
       {edit && step && (
         <PairForm
@@ -253,7 +277,7 @@ function Editor({
             next[edit.index] = pair;
             update(next);
           }}
-          onClose={() => setEdit(undefined)}
+          onClose={closeTarget}
         />
       )}
       {discard && (

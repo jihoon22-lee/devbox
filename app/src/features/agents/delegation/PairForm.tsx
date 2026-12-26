@@ -5,6 +5,7 @@ import { useRpcQuery } from "../../../rpc/query";
 import { useRpc } from "../../../rpc/RpcProvider";
 import { Button, ConfirmDialog, Dialog, Select } from "../../../ui";
 import { FolderDialog } from "../../folders/FolderDialog";
+import { useOptionalProjectData } from "../../projects/ProjectData";
 import { absoluteFolder, FolderProblem } from "../../terminal/newTerminal";
 import s from "../Agents.module.css";
 import { numbered, shown } from "../chat/unseen";
@@ -42,6 +43,8 @@ export function PairForm({
 }) {
   const uid = useId();
   const client = useRpc();
+  const projects = useOptionalProjectData()?.data?.items;
+  const projectName = (id: string) => shown(projects?.find((p) => p.id === id)?.name ?? id);
   const [initial] = useState<PairDraft>(
     () =>
       original ?? {
@@ -62,7 +65,7 @@ export function PairForm({
   const tools = profiles.filter((p) => p.hooks !== "none" || p.acp?.length);
   const { name, profile, settings, place } = pair;
   const tool = tools.find((p) => p.id === profile);
-  const capability = useRpcQuery("agents.capabilities", { profile }, { enabled: !!tool });
+  const capability = useRpcQuery("agents.capabilities", { profile, fresh: true }, { enabled: !!tool, staleTime: 0 });
   const support = capability.isError ? undefined : capability.data;
   const permission =
     support?.state === "ready" ? support.permissions.find((p) => p.value === settings.permission) : undefined;
@@ -74,12 +77,21 @@ export function PairForm({
     { enabled: !!path, staleTime: 0 },
   );
   const sharing = !!path && !!step && step !== "reads";
-  const same = sharing && overlaps(path, parent.folder);
+  const resolved =
+    original?.problem === "shared" && original.place.kind === "folder" && original.place.path === path
+      ? original.resolved
+      : undefined;
+  const same = sharing && (!!resolved || overlaps(path, parent.folder));
+  const wrongProject = place.kind === "project" && place.projectId !== parent.projectId;
+  const duplicate = names.includes(name.trim());
   const problem = problemOf(pair, parent.step, support);
   const invalidName = !name.trim() || [...name].length > 60 || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(name);
   const blocked =
+    wrongProject ||
+    duplicate ||
     invalidName ||
     !tool ||
+    capability.isFetching ||
     !!problem ||
     !!gone(settings, support) ||
     (place.kind === "folder" && !path) ||
@@ -91,7 +103,11 @@ export function PairForm({
     if (blocked || !permission) return;
     // A new profile may hide the sharing checkbox. A rename must still keep the old confirmation.
     const trimmed = name.trim();
-    if (original && sameTarget(pair, original) && (!rechecking || trimmed !== original.name)) {
+    if (
+      original &&
+      sameTarget(pair, original) &&
+      (!rechecking || (trimmed !== original.name && !original.mustConfirm))
+    ) {
       onConfirm({ ...original, name: trimmed });
       return;
     }
@@ -100,6 +116,9 @@ export function PairForm({
       name: trimmed,
       shared: sharing && pair.shared,
       confirm: true,
+      problem: undefined,
+      resolved: undefined,
+      mustConfirm: undefined,
       recheck: undefined,
       label: permission.label,
       note: permission.note,
@@ -109,7 +128,7 @@ export function PairForm({
   };
   const submit = async (value: string) => {
     try {
-      const folder = await absoluteFolder(client, value.trim());
+      const folder = await absoluteFolder(client, value);
       changePlace({ kind: "folder", path: folder });
       setChoosing(false);
       requestAnimationFrame(() => chooseButton.current?.focus());
@@ -191,13 +210,13 @@ export function PairForm({
                   type="radio"
                   name={uid}
                   disabled={!parent.projectId}
-                  checked={place.kind === "project"}
+                  checked={place.kind === "project" && !wrongProject}
                   onChange={() =>
                     parent.projectId &&
                     changePlace({ kind: "project", projectId: parent.projectId, baseBranch: parent.baseBranch })
                   }
                 />
-                프로젝트의 새 작업 폴더
+                프로젝트의 새 작업 폴더{parent.projectId && " · " + projectName(parent.projectId)}
               </label>
               <label className={s.check}>
                 <input
@@ -216,9 +235,15 @@ export function PairForm({
             {!parent.folder && <p className={s.muted}>이 대화의 폴더는 시작한 뒤에 선택할 수 있습니다</p>}
             {place.kind === "project" ? (
               <>
+                {wrongProject && (
+                  <p role="alert">
+                    현재 대상의 프로젝트는 {projectName(place.projectId)}입니다. 위치를 다시 선택하세요.
+                  </p>
+                )}
                 <label className={s.field}>
                   기준 브랜치
                   <input
+                    disabled={wrongProject}
                     value={place.baseBranch}
                     placeholder="기준 브랜치를 입력하세요"
                     required
@@ -240,6 +265,7 @@ export function PairForm({
                   />
                   이 폴더에서 다른 작업이 함께 파일을 바꿀 수 있습니다
                 </label>
+                {resolved && <p className={s.said}>실제 폴더 · {numbered(resolved)}</p>}
                 {same && <p>이 대화도 이 폴더에서 작업합니다.</p>}
                 {!!workers.data?.length && (
                   <p role="status" className={s.said}>
@@ -254,6 +280,7 @@ export function PairForm({
             이름
             <input value={name} onChange={(e) => setPair({ ...pair, name: e.target.value })} />
           </label>
+          {duplicate && <p role="alert">이미 쓰는 이름입니다. 다른 이름을 입력하세요.</p>}
           {invalidName && (
             <p role="alert">이름을 1자에서 60자 사이로 입력하세요. 제어 문자와 줄바꿈은 쓸 수 없습니다.</p>
           )}

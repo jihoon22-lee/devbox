@@ -330,3 +330,25 @@ async fn bound_survives(f: &Fixture) {
 
 #[path = "revision_tests.rs"]
 mod revision_tests;
+
+#[tokio::test]
+async fn a_start_refuses_a_different_or_missing_target_step() {
+    let f = Fixture::new();
+    f.svc.chats.connect(&f.svc);
+    probe(&f, Some("1.0.0"));
+    let dir = f.svc.paths.home.join("step");
+    fs::create_dir(&dir).expect("folder");
+    for step in [None, Some(Rights::All)] {
+        let mut target = choice(&dir, "claude", "default");
+        target.step = step;
+        let p = start(&dir, vec![target]);
+        assert!(matches!(
+            f.svc.initial_delegation(&p, None).await,
+            Err(Fail::Domain(AgentsError::PairInvalid {
+                why: PairProblem::Changed,
+                ..
+            }))
+        ));
+    }
+    assert_eq!(count(&f).await, 0);
+}

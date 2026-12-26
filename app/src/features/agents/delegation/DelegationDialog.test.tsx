@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Delegation, Recheck, SeenPair, SetDelegation } from "../../../rpc/gen/rpc";
@@ -122,7 +123,7 @@ test("the_parents_own_folder_needs_a_tick", async () => {
 });
 test("a_folder_with_others_names_them_and_does_not_block", async () => {
   const { wire } = await open({ enabled: true, pairs: [pair] }, ["검사", "작성", "시험", "정리"]);
-  click("고치기");
+  click("고치기 검토");
   await screen.findByText(
     "검사 외 3개 작업도 이 폴더를 씁니다. 체크하지 않으면 그 작업이 실행 중일 때는 시작하지 않습니다.",
   );
@@ -133,7 +134,7 @@ const reasons: Recheck[] = ["profile", "folder", "settings", "project", "permiss
 test.each(reasons)("a_changed_target_is_asked_again (%s)", async (recheck) => {
   const { save, saves } = await open({ enabled: true, pairs: [{ ...pair, recheck }] });
   expect(screen.getByText(recheckText(recheck))).toBeVisible();
-  click("다시 확인");
+  click("다시 확인 검토");
   expect(screen.getByLabelText("이름")).toHaveValue("검토");
   expect(saves()).toHaveLength(0);
   await waitFor(() => expect(button("확인")).toBeEnabled());
@@ -142,7 +143,7 @@ test.each(reasons)("a_changed_target_is_asked_again (%s)", async (recheck) => {
 });
 test("a_rename_alone_is_not_a_confirmation", async () => {
   const { save } = await open({ enabled: true, pairs: [{ ...pair, recheck: "settings" }] });
-  click("고치기");
+  click("고치기 검토");
   fireEvent.change(screen.getByLabelText("이름"), { target: { value: "다른 이름" } });
   await waitFor(() => expect(button("확인")).toBeEnabled());
   click("확인");
@@ -197,7 +198,7 @@ test("another_window_was_first", async () => {
   click("저장");
   await screen.findByText("다른 값");
   expect(screen.getAllByText("다른 창에서 바뀜").length).toBeGreaterThan(0);
-  expect(screen.getByText("검토")).toBeVisible();
+  expect(screen.getByText("다른 값")).toBeVisible();
   expect(saves().map((s) => s.version)).toEqual([2]);
   expect(button("저장")).toBeDisabled();
   click("바뀐 설정 확인");
@@ -209,7 +210,7 @@ test("a_refused_folder_keeps_what_was_typed", async () => {
   const { wire, onClose } = await open({ pairs: [pair] });
   wire.answers["agents.set_delegation"] = () => trust("one");
   fireEvent.click(toggle());
-  click("고치기");
+  click("고치기 검토");
   fireEvent.change(screen.getByLabelText("이름"), { target: { value: "작성 중" } });
   await waitFor(() => expect(button("확인")).toBeEnabled());
   click("확인");
@@ -289,9 +290,200 @@ test("the daemon supplies the budget of a continued conversation", async () => {
 test("a rename keeps prior sharing when a changed profile now reports a read-only step", async () => {
   const original: SeenPair = { ...pair, recheck: "profile", shared: true, settings: { permission: "read-only" } };
   const { save } = await open({ enabled: true, pairs: [original] });
-  click("고치기");
+  click("고치기 검토");
   fireEvent.change(screen.getByLabelText("이름"), { target: { value: "검토 2" } });
   await waitFor(() => expect(button("확인")).toBeEnabled());
   click("확인");
   expect((await save()).pairs[0]).toMatchObject({ confirm: false, shared: true, name: "검토 2" });
+});
+
+async function rename() {
+  click("고치기 검토");
+  fireEvent.change(screen.getByLabelText("이름"), { target: { value: "내 변경" } });
+  await waitFor(() => expect(button("확인")).toBeEnabled());
+  click("확인");
+}
+function compete(wire: StartWire, pairs: SeenPair[]) {
+  wire.answers["agents.set_delegation"] = () => ({
+    error: { code: "agents.delegation_changed", detail: { version: 3 } },
+  });
+  wire.answers["agents.delegation"] = () => ({ result: { ...fresh, enabled: true, version: 3, pairs } });
+  click("저장");
+}
+test("a conflict merges disjoint edits, additions and removals", async () => {
+  const { wire, saves } = await open({
+    enabled: true,
+    pairs: [pair, { ...pair, id: "t2", name: "옛 이름" }, { ...pair, id: "t3", name: "없어질 대상" }],
+  });
+  await rename();
+  compete(wire, [pair, { ...pair, id: "t2", name: "다른 변경" }, { ...pair, id: "t4", name: "새 대상" }]);
+  await screen.findByText("바뀐 설정 확인");
+  click("바뀐 설정 확인");
+  click("저장");
+  await waitFor(() => expect(saves()).toHaveLength(2));
+  expect(saves()[1]?.pairs.map((p) => [p.id, p.name, p.confirm])).toEqual([
+    ["t1", "내 변경", false],
+    ["t2", "다른 변경", false],
+    ["t4", "새 대상", false],
+  ]);
+});
+test("restoring a concurrently deleted target needs a new confirmation and no id", async () => {
+  const { wire, saves } = await open({ enabled: true, pairs: [pair] });
+  await rename();
+  compete(wire, []);
+  await screen.findByText("내 변경 유지");
+  expect(button("저장")).toBeDisabled();
+  click("내 변경 유지");
+  click("바뀐 설정 확인");
+  expect(button("저장")).toBeDisabled();
+  click("다시 확인 내 변경");
+  await waitFor(() => expect(button("확인")).toBeEnabled());
+  click("확인");
+  click("저장");
+  await waitFor(() => expect(saves()).toHaveLength(2));
+  const sent = saves()[1]!.pairs[0]!;
+  expect(sent).not.toHaveProperty("id");
+  expect(sent).toMatchObject({ name: "내 변경", confirm: true, step: "edits" });
+});
+test("a reopened conversation refreshes its generation after review without losing the edit", async () => {
+  const { wire, saves } = await open({ enabled: true, pairs: [pair] });
+  await rename();
+  wire.answers["agents.conversation"] = () => ({ result: conversation("p", { generation: 7 }) });
+  wire.answers["agents.set_delegation"] = () => ({ error: { code: "agents.chat_changed", detail: { generation: 7 } } });
+  click("저장");
+  await screen.findByText(/그 사이 대화가 다시 열렸습니다/);
+  expect(button("저장")).toBeDisabled();
+  click("바뀐 설정 확인");
+  wire.answers["agents.set_delegation"] = () => ({ result: fresh });
+  click("저장");
+  await waitFor(() => expect(saves()).toHaveLength(2));
+  expect(saves()[1]).toMatchObject({ generation: 7, pairs: [{ name: "내 변경" }] });
+});
+test("the selected path keeps trailing spaces and the server explains a shared alias", async () => {
+  const { wire, saves } = await open({ enabled: true, pairs: [pair] });
+  click("고치기 검토");
+  click("다른 폴더…");
+  fireEvent.change(screen.getByLabelText("폴더"), { target: { value: "/alias " } });
+  click("선택");
+  await waitFor(() => expect(wire.requests("agents.folder_workers").at(-1)?.params).toMatchObject({ path: "/alias " }));
+  await waitFor(() => expect(button("확인")).toBeEnabled());
+  click("확인");
+  wire.answers["agents.set_delegation"] = () => ({
+    error: { code: "agents.pair_invalid", detail: { name: "검토", why: "shared", folder: "/fixture/worktree" } },
+  });
+  click("저장");
+  await screen.findByRole("alert");
+  click("고치기 검토");
+  expect(screen.getByText(/실제 폴더.*\/fixture\/worktree/)).toBeVisible();
+  expect(button("확인")).toBeDisabled();
+  fireEvent.click(screen.getByRole("checkbox", { name: /이 폴더에서 다른 작업/ }));
+  await waitFor(() => expect(button("확인")).toBeEnabled());
+  click("확인");
+  click("저장");
+  await waitFor(() => expect(saves()[1]?.pairs[0]).toMatchObject({ place: { path: "/alias " }, shared: true }));
+});
+test("each question names its tool and place and cancelling the second leaves the draft", async () => {
+  const { later } = fakeClock();
+  const { wire, onClose, saves } = await open({
+    enabled: true,
+    pairs: [
+      pair,
+      {
+        ...pair,
+        id: "t2",
+        profile: "claude",
+        name: "두번째",
+        place: { kind: "project", projectId: "a", baseBranch: "main" },
+      },
+    ],
+  });
+  let round = 0;
+  wire.answers["agents.set_delegation"] = () => {
+    const { error } = trust(String(++round));
+    return {
+      error: {
+        ...error,
+        detail: {
+          ...error.detail,
+          folder: "/same",
+          tool: round === 1 ? "Codex" : "Claude Code",
+          location: round === 1 ? "directory" : "worktree",
+        },
+      },
+    };
+  };
+  click("저장");
+  await screen.findByText("Codex · 폴더");
+  expect(screen.queryByText(/이 프로젝트에서 만드는/)).toBeNull();
+  await later();
+  click("이 폴더의 설정을 쓰고 저장");
+  await screen.findByText("Claude Code · 작업 폴더");
+  expect(screen.getByText(/이 프로젝트에서 만드는/)).toBeVisible();
+  click("취소");
+  await waitFor(() => expect(button("저장")).toBeEnabled());
+  expect(onClose).not.toHaveBeenCalled();
+  expect(saves()).toHaveLength(2);
+});
+test("refusals stay with their row and target names are unique", async () => {
+  const { wire } = await open({ enabled: true, pairs: [pair, { ...pair, id: "t2", name: "시험" }] });
+  wire.answers["agents.set_delegation"] = () => ({
+    error: { code: "agents.pair_invalid", detail: { name: "검토", why: "changed" } },
+  });
+  click("저장");
+  await screen.findByRole("alert");
+  click("고치기 시험");
+  fireEvent.change(screen.getByLabelText("이름"), { target: { value: "검토" } });
+  expect(await screen.findByText(/이미 쓰는 이름/)).toBeVisible();
+  expect(button("확인")).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("이름"), { target: { value: "시험 2" } });
+  await waitFor(() => expect(button("확인")).toBeEnabled());
+  click("확인");
+  expect(screen.getByRole("alert")).toHaveTextContent("검토");
+  click("빼기 시험 2");
+  await waitFor(() => expect(button("대상 추가")).toHaveFocus());
+  expect(button("다시 확인 검토")).toBeEnabled();
+});
+
+test("a late save cannot overwrite a newer header state", async () => {
+  const wire = new StartWire({});
+  wire.capabilities = support;
+  wire.answers["agents.profiles"] = () => ({ result: { items: profiles } });
+  wire.answers["agents.delegation"] = () => ({ result: { ...fresh, pairs: [pair] } });
+  const task = chatTask("late");
+  const feed = feedOf(wire.client, task.id);
+  feed.accept(conversation(task.id, { delegates: true }));
+  let cache: ReturnType<typeof useQueryClient> | undefined;
+  function Header() {
+    cache = useQueryClient();
+    return <ChatHeader task={task} feed={feed} />;
+  }
+  render(
+    <RpcProvider client={wire.client}>
+      <Header />
+    </RpcProvider>,
+  );
+  await userEvent.click(await screen.findByRole("button", { name: "작업 위임: 꺼짐" }, { timeout: 8000 }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: "작업 위임 켜기" }));
+  click("저장");
+  await waitFor(() => expect(wire.requests("agents.set_delegation")).toHaveLength(1));
+  const key = ["agents.delegation", { id: task.id }];
+  await act(async () => {
+    cache!.setQueryData(key, { ...fresh, version: 4 });
+    wire.reply("agents.set_delegation", { ...fresh, enabled: true, version: 3 });
+  });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(cache!.getQueryData(key)).toMatchObject({ version: 4, enabled: false });
+});
+
+test("two changes to a target need a choice before acknowledging", async () => {
+  const { wire, saves } = await open({ enabled: true, pairs: [pair] });
+  await rename();
+  compete(wire, [{ ...pair, name: "다른 쪽" }]);
+  await screen.findByText("다른 창의 변경 유지");
+  expect(button("바뀐 설정 확인")).toBeDisabled();
+  click("다른 창의 변경 유지");
+  click("바뀐 설정 확인");
+  wire.answers["agents.set_delegation"] = () => ({ result: fresh });
+  click("저장");
+  await waitFor(() => expect(saves()[1]?.pairs).toMatchObject([{ name: "다른 쪽", confirm: false, id: "t1" }]));
 });

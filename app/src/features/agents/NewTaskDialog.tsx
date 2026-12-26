@@ -114,6 +114,7 @@ function NewTaskForm(props: Props & { opening: Opening; replacing: boolean }) {
   const { mode, choice, support } = way;
   const [editing, setEditing] = useState<string>();
   const { pairs, wrong } = start.delegation;
+  const locked = start.asking || (sending && !!pairs);
   // While the tool is asked, last values are already there to be read.
   const told = mode === "chat" || (!mode && !!(choice.model ?? choice.effort ?? choice.permission));
   const line = [told && settingsLine(choice, support), pairs && "작업 위임 켜짐 · 대상 " + pairs.length + "개"]
@@ -221,6 +222,7 @@ function NewTaskForm(props: Props & { opening: Opening; replacing: boolean }) {
             }
           }}
         >
+          <fieldset className={s.places} disabled={locked} inert={locked}>
           {past ? (
             <FixedPlace draft={draft} start={start} />
           ) : (
@@ -327,18 +329,35 @@ function NewTaskForm(props: Props & { opening: Opening; replacing: boolean }) {
                     onChoose={(patch) => pick({ mode: "chat", ...patch })}
                   />
                   {(supportsDelegation(support) || pairs) && (
-                    <div className={s.choices}>
-                      <span role="status">
-                        {wrong ? "작업 위임: 대상 " + wrong + "개를 다시 선택하세요" : delegationState(!!pairs)}
-                      </span>
-                      {supportsDelegation(support) && (
-                        <Button size="sm" disabled={sending} onClick={() => setEditing(profile.id)}>
-                          설정…
-                        </Button>
-                      )}
-                    </div>
-                  )}
-                </>
+                      <div className={s.choices}>
+                        <span role="status">
+                          {wrong ? "작업 위임: 대상 " + wrong + "개를 다시 선택하세요" : delegationState(!!pairs)}
+                        </span>
+                        {supportsDelegation(support) && (
+                          <Button
+                            size="sm"
+                            aria-label="작업 위임 설정…"
+                            disabled={sending || locked}
+                            onClick={() => setEditing(profile.id)}
+                          >
+                            설정…
+                          </Button>
+                        )}
+                        {!!wrong && (
+                          <Button
+                            size="sm"
+                            disabled={locked}
+                            onClick={() => {
+                              start.forget();
+                              update({ delegation: undefined });
+                            }}
+                          >
+                            작업 위임 빼기
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                  </>
               )
             }
             sending={sending}
@@ -355,6 +374,7 @@ function NewTaskForm(props: Props & { opening: Opening; replacing: boolean }) {
           {(!profiles.data || (rules && !projects.data)) && !queryError && (
             <p role="status">프로젝트와 도구를 불러오는 중…</p>
           )}
+          </fieldset>
           {start.previousStart && <EarlierStart id={start.previousStart} open={started} />}
           {start.notice && <p role="alert">{start.notice}</p>}
           {!folderRefused && failure && <p role="alert">{failure}</p>}
@@ -373,7 +393,11 @@ function NewTaskForm(props: Props & { opening: Opening; replacing: boolean }) {
       {editing && (
         <DelegationDialog
           of={{
-            draft: { ...draft, ...choose(draft, editing, { permission: choice.permission }) },
+            draft: {
+              ...draft,
+              ...choose(draft, editing, { permission: choice.permission }),
+              delegation: pairs ? { tool: editing, pairs } : undefined,
+            },
             tool: editing,
             onChange: (targets) => {
               if (!targets && draft.delegation?.tool !== editing) return;

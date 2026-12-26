@@ -134,7 +134,8 @@ export function useHeldStart(
 ) {
   const { asking, failed, mode, choice, warns } = way;
   const [held, setHeld] = useState<Held>();
-  const values = JSON.stringify(parseSettings(choice));
+  const delegation = mode === "chat" && draft.delegation?.tool === profile ? draft.delegation?.pairs : undefined;
+  const values = JSON.stringify({ ...parseSettings(choice), delegation });
   useEffect(() => {
     if (!held) return;
     const same = held.draft === draft && held.profile === profile && asShown(held, mode, values);

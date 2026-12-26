@@ -297,6 +297,11 @@ impl AgentsService {
 
         // Recheck settings before permission, even when the new files hide that permission.
         let open = ToOpen {
+            location: if base.is_some() {
+                crate::TaskLocation::Worktree
+            } else {
+                crate::TaskLocation::Directory
+            },
             family,
             profile: id,
             acp: profile.acp.as_deref(),

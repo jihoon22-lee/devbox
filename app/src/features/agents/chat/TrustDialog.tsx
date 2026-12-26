@@ -29,6 +29,10 @@ export function TrustDialog({
   onAnswer: (choice: TrustChoice) => void;
   onCancel: () => void;
 }) {
+  const place = { directory: "폴더", managed: "독립 폴더", project: "프로젝트 폴더", worktree: "작업 폴더" }[
+    detail.location
+  ];
+  const inWorktree = detail.location ? detail.location === "worktree" : !!worktree;
   const files = detail.files.slice(0, SHOWN);
   const more = detail.more + detail.files.length - files.length;
   const known = files.length > 0;
@@ -49,9 +53,13 @@ export function TrustDialog({
       busy={busy}
       onCancel={onCancel}
     >
-      {/* Always the project's folder, also for a task that runs in a work folder. */}
+      {detail.tool && (
+        <p className={s.text}>
+          {shown(detail.tool)} · {place}
+        </p>
+      )}
       <p className={s.text}>{numbered(detail.folder)}</p>
-      {worktree?.workdir && <p className={s.text}>이 작업의 작업 폴더: {numbered(worktree.workdir)}</p>}
+      {inWorktree && worktree?.workdir && <p className={s.text}>이 작업의 작업 폴더: {numbered(worktree.workdir)}</p>}
       {known && (
         <ul className={s.text}>
           {files.map((file) => (
@@ -81,7 +89,7 @@ export function TrustDialog({
           </p>
         </>
       )}
-      {worktree && (
+      {inWorktree && (
         <p>
           이 프로젝트에서 만드는 작업 폴더에도 같은 답을 씁니다.
           {known && " 다른 브랜치의 파일은 내용이 다를 수 있습니다."}

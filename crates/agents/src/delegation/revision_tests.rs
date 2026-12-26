@@ -254,6 +254,7 @@ async fn revision_a_conflicting_saved_answer_asks_again() {
         p.trust = Some(answer(error, &mut asked));
     }
     let open = ToOpen {
+        location: crate::model::TaskLocation::Directory,
         family: Family::Synthetic,
         profile: "synth",
         acp: None,

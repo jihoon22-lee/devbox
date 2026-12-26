@@ -28,6 +28,11 @@ pub(super) fn choice(folder: &Path, profile: &str, permission: &str) -> PairChoi
         },
         shared: false,
         confirm: true,
+        step: Some(match permission {
+            "acceptEdits" | "workspace" => Rights::Edits,
+            "unasked" | "accept-edits" => Rights::All,
+            _ => Rights::Reads,
+        }),
     }
 }
 

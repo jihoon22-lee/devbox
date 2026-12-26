@@ -21,6 +21,7 @@ fn invalid(name: &str, why: PairProblem) -> AgentsError {
     AgentsError::PairInvalid {
         name: name.into(),
         why,
+        folder: None,
     }
 }
 
@@ -53,7 +54,7 @@ impl Stored {
                 if chat.record.process != crate::ChatProcess::Off && needs_check(target) {
                     shared(target, Path::new(&chat.record.folder), false)?;
                     if !crate::chat::procs::host_in_folder(chat) {
-                        return Err(invalid(&target.pair.name, PairProblem::Shared));
+                        return Err(shared_error(target));
                     }
                 }
             }
@@ -73,18 +74,25 @@ fn needs_check(target: &StoredPair) -> bool {
     matches!(pair.place, PairPlace::Folder { .. }) && pair.step > Rights::Reads && !pair.shared
 }
 
+fn shared_error(target: &StoredPair) -> AgentsError {
+    AgentsError::PairInvalid {
+        name: target.pair.name.clone(),
+        why: PairProblem::Shared,
+        folder: Some(target.seen.folder.clone()),
+    }
+}
+
 fn shared(
     target: &StoredPair,
     parent: &Path,
     planned: bool,
 ) -> std::result::Result<(), AgentsError> {
-    let pair = &target.pair;
     let path = Path::new(&target.seen.folder);
     if needs_check(target)
         && (!devbox_harness::settings_hash::same_folder(path, &target.seen.folder_id)
             || super::workers::overlap(path, parent, planned))
     {
-        return Err(invalid(&pair.name, PairProblem::Shared));
+        return Err(shared_error(target));
     }
     Ok(())
 }
@@ -147,6 +155,9 @@ impl AgentsService {
                 .look_for(choice, trust.as_deref_mut())
                 .await
                 .map_err(|error| problem(name, error))?;
+            if choice.step != Some(step) {
+                return Err(changed().into());
+            }
             if step > cap {
                 return Err(invalid(name, PairProblem::Wider).into());
             }

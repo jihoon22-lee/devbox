@@ -376,7 +376,7 @@ async fn too_large_is_a_settings_problem() {
         });
     }
     assert!(
-        matches!(refused(&f,p).await,AgentsError::PairInvalid{name,why:PairProblem::Settings} if name=="read")
+        matches!(refused(&f,p).await,AgentsError::PairInvalid{name,why:PairProblem::Settings,..} if name=="read")
     );
     assert_eq!(read(&f).await.version, 0);
 }
@@ -431,3 +431,59 @@ async fn switching_on_names_what_still_runs() {
 
 #[path = "opening_tests.rs"]
 mod opening_tests;
+
+#[tokio::test]
+async fn every_confirmation_is_bound_to_the_displayed_step() {
+    let (f, dir) = parent("wide").await;
+    let mut target = choice(&dir, "claude", "acceptEdits");
+    target.shared = true;
+    let mut p = request(vec![target]);
+    for version in [0, 1] {
+        p.pairs[0].step = Some(Rights::Reads);
+        assert!(matches!(
+            refused(&f, p.clone()).await,
+            AgentsError::PairInvalid {
+                why: PairProblem::Changed,
+                ..
+            }
+        ));
+        assert_eq!(read(&f).await.version, version);
+        p.pairs[0].step = Some(Rights::Edits);
+        let saved = f.svc.set_delegation(p.clone()).await.expect("confirmed");
+        p.version = saved.version;
+        p.pairs[0].id = Some(saved.pairs[0].pair.id.clone());
+    }
+}
+
+#[tokio::test]
+async fn shared_refusal_names_the_real_folder_and_trust_names_its_tool() {
+    let (f, dir) = parent("wide").await;
+    let alias = dir.with_file_name("alias ");
+    std::os::unix::fs::symlink(&dir, &alias).expect("link");
+    let mut p = request(vec![choice(&alias, "claude", "acceptEdits")]);
+    write(&dir, ".claude/settings.json", "{}");
+    let AgentsError::FolderTrust {
+        tool,
+        location,
+        digest,
+        ..
+    } = refused(&f, p.clone()).await
+    else {
+        panic!("trust")
+    };
+    assert_eq!(&*tool, "Claude Code");
+    assert_eq!(location, TaskLocation::Directory);
+    p.trust = Some(TrustAnswer {
+        digest,
+        answer: TrustChoice::Use,
+    });
+    let AgentsError::PairInvalid {
+        why: PairProblem::Shared,
+        folder,
+        ..
+    } = refused(&f, p).await
+    else {
+        panic!("sharing")
+    };
+    assert_eq!(folder.as_deref(), dir.to_str());
+}

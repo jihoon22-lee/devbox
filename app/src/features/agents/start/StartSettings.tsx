@@ -82,7 +82,11 @@ export function StartSettings({
             <span id={id}>{FIELD[key]}</span>
             <SettingMenu
               name={FIELD[key]}
-              view={{ choices, chosen: value ?? null, message: list.message }}
+              view={{
+                choices,
+                chosen: value ?? null,
+                message: parent ? list.message?.replaceAll("고를", "선택할") : list.message,
+              }}
               off={disabled}
               onChoose={(next) => pick(key, next)}
               className={`${s.control} ${s.setting}`}

@@ -100,6 +100,10 @@ pub struct PairChoice {
     pub place: PairPlace,
     pub shared: bool,
     pub confirm: bool,
+    // Required on confirmation. A rename keeps the stored step.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub step: Option<Rights>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

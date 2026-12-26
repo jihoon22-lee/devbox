@@ -82,12 +82,28 @@ impl AgentsService {
             Some(route) => route.take(&digest),
             None => answer,
         };
+        let question = |digest| {
+            let label = crate::profile::resolve(&self.profiles, open.profile)
+                .map_or_else(|| open.profile.to_owned(), |p| p.label);
+                    let mut question = found.question(digest, label, open.location);
+                    question.acp = open.acp.map(Box::from);
+                    if let Some([program, ..]) = open.acp
+                        && Path::new(program)
+                            .file_name()
+                            .is_some_and(|name| name == "npx")
+                    {
+                        question.note.get_or_insert_default().push_str(
+                            " npx로 시작합니다. 작업 폴더에 같은 이름의 프로그램이 있으면 그것이 실행됩니다.",
+                        );
+                    }
+            Trust::Ask(question)
+        };
         let mut given = None;
         let mut once = None;
         let settings = if found.names.is_empty() && !found.files.asks && found.files.unresolved.is_empty() {
             // The last file may have disappeared while a question was open.
             if multiple && answer.is_some_and(|a| a.digest != digest) {
-                return Ok(Trust::Ask(found.question(digest)));
+                return Ok(question(digest));
             }
             FolderSettings::NotAsked
         } else {
@@ -127,18 +143,7 @@ impl AgentsService {
                 Some(TrustChoice::Use) => FolderSettings::Use,
                 Some(TrustChoice::Without) => FolderSettings::Without,
                 None => {
-                    let mut question = found.question(digest);
-                    question.acp = open.acp.map(Box::from);
-                    if let Some([program, ..]) = open.acp
-                        && Path::new(program)
-                            .file_name()
-                            .is_some_and(|name| name == "npx")
-                    {
-                        question.note.get_or_insert_default().push_str(
-                            " npx로 시작합니다. 작업 폴더에 같은 이름의 프로그램이 있으면 그것이 실행됩니다.",
-                        );
-                    }
-                    return Ok(Trust::Ask(question));
+                    return Ok(question(digest));
                 }
             }
         };
@@ -168,7 +173,7 @@ impl AgentsService {
                 .await
                 .internal("store a folder's answer")?;
             if !saved {
-                return Ok(Trust::Ask(found.question(digest)));
+                return Ok(question(digest));
             }
         }
         Ok(Trust::Ready {

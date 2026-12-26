@@ -515,3 +515,23 @@ test("nothing to choose says why, and there is a way back from a value", async (
   await pick("모델", "도구 설정대로");
   expect(startButton()).toBeEnabled();
 });
+
+test("a delegated target uses 선택 even in empty model and locked permission menus", async () => {
+  render(
+    <StartSettings
+      parent="reads"
+      tool="opencode"
+      support={chatReady({ models: null })}
+      choice={{}}
+      disabled={false}
+      onChoose={vi.fn()}
+    />,
+  );
+  for (const key of ["모델", "권한"]) {
+    await userEvent.click(field(key));
+    const menu = await screen.findByRole("menu");
+    expect(menu).toHaveTextContent("선택");
+    expect(menu).not.toHaveTextContent(/고르|고를/);
+    await userEvent.keyboard("{Escape}");
+  }
+});

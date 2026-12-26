@@ -39,7 +39,7 @@ domain_error! {
         DelegationEmpty {} = "agents.delegation_empty",
         DelegationChild {} = "agents.delegation_child",
         DelegationStep {} = "agents.delegation_step",
-        PairInvalid { name: String, why: crate::PairProblem } = "agents.pair_invalid",
+        PairInvalid { name: String, why: crate::PairProblem, folder: Option<String> } = "agents.pair_invalid",
         // A command-line action was asked of a conversation.
         ChatTask {} = "agents.chat_task",
         // The profile cannot be started as a conversation. `tool` is its label.
@@ -85,7 +85,7 @@ domain_error! {
         // `files` names them and `more` counts the rest; `without` is that the tool can be opened
         // without them; `note` is a sentence of the tool's adapter. `acp` carries the registered
         // command for the confirmation, with each argument separate.
-        FolderTrust { folder: String, files: Vec<String>, more: u32, digest: String, without: bool, note: Option<String>, acp: Option<Box<[String]>> } = "agents.folder_trust",
+        FolderTrust { tool: Box<str>, location: crate::TaskLocation, folder: Box<str>, files: Vec<String>, more: u32, digest: String, without: bool, note: Option<String>, acp: Option<Box<[String]>> } = "agents.folder_trust",
         // The value is not one that can be chosen now.
         SettingUnknown { key: devbox_harness::model::SettingKey } = "agents.setting_unknown",
         // Another change came between. `version` is the present one.

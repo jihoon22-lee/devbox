@@ -1,5 +1,4 @@
 import { useQueryClient } from "@tanstack/react-query";
-import type { RpcError } from "../../../rpc/client";
 import type { ChatSupport, Rights, ToolProfile } from "../../../rpc/gen/rpc";
 import { messageText } from "../../../rpc/messages";
 import { Button } from "../../../ui";
@@ -16,7 +15,6 @@ export function PairList({
   profiles,
   onEdit,
   onRemove,
-  refusal,
   current,
   parent,
 }: {
@@ -24,7 +22,6 @@ export function PairList({
   profiles: ToolProfile[];
   onEdit?: (index: number, recheck: boolean) => void;
   onRemove?: (index: number) => void;
-  refusal?: RpcError;
   current?: PairDraft[];
   parent?: Rights;
 }) {
@@ -39,8 +36,7 @@ export function PairList({
         const other = current?.find((p) => p.id === pair.id);
         const changed =
           current && (!other || !sameTarget(pair, other) || name !== other.name || other.recheck !== recheck);
-        const detail = refusal?.detail as { name?: string; why?: string } | undefined;
-        const error = refusal?.code === "agents.pair_invalid" && detail?.name === name;
+        const duplicate = pairs.some((other) => other !== pair && other.name === name);
         const project = place.kind === "project" ? projects?.find((p) => p.id === place.projectId) : undefined;
         return (
           <li key={pair.id ?? index} className={s.said}>
@@ -67,18 +63,20 @@ export function PairList({
             {note && <p>{note}</p>}
             {recheck && <p role="status">{recheckText(recheck)}</p>}
             {parent && !fits(step, parent) && <p role="alert">{wider}</p>}
-            {error && <p role="alert">{messageText(refusal.code, refusal.detail)}</p>}
+            {duplicate && <p role="alert">이미 쓰는 이름입니다. 다른 이름을 입력하세요.</p>}
+            {pair.problem && <p role="alert">{messageText("agents.pair_invalid", { name, why: pair.problem })}</p>}
+            {pair.mustConfirm && <p role="status">사용하려면 이 대상을 다시 확인하세요.</p>}
             {onEdit && onRemove && (
               <div className={s.choices}>
-                {(recheck || (error && detail?.why === "changed")) && (
-                  <Button size="sm" onClick={() => onEdit(index, true)}>
+                {(recheck || pair.problem === "changed" || pair.mustConfirm) && (
+                  <Button size="sm" aria-label={"다시 확인 " + shown(name)} onClick={() => onEdit(index, true)}>
                     다시 확인
                   </Button>
                 )}
-                <Button size="sm" onClick={() => onEdit(index, false)}>
+                <Button size="sm" aria-label={"고치기 " + shown(name)} onClick={() => onEdit(index, false)}>
                   고치기
                 </Button>
-                <Button size="sm" onClick={() => onRemove(index)}>
+                <Button size="sm" aria-label={"빼기 " + shown(name)} onClick={() => onRemove(index)}>
                   빼기
                 </Button>
               </div>

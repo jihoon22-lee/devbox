@@ -53,6 +53,8 @@ pub(crate) enum Trust {
 /// The question, as the user reads it.
 #[derive(Debug, Clone)]
 pub(crate) struct AskTrust {
+    pub tool: String,
+    pub location: TaskLocation,
     pub folder: String,
     pub files: Vec<String>,
     pub more: u32,
@@ -73,7 +75,9 @@ impl Trust {
                 once,
             } => Ok((UsedTrust { settings, shown }, once)),
             Trust::Ask(ask) => Err(AgentsError::FolderTrust {
-                folder: ask.folder,
+                tool: ask.tool.into_boxed_str(),
+                location: ask.location,
+                folder: ask.folder.into_boxed_str(),
                 files: ask.files,
                 more: ask.more,
                 digest: ask.digest,
@@ -101,6 +105,7 @@ pub(crate) use devbox_harness::settings_hash::{FolderId, name};
 /// is the profile's, and `permission` the one the tool would be opened with.
 #[derive(Clone, Copy)]
 pub(crate) struct ToOpen<'a> {
+    pub location: TaskLocation,
     pub family: Family,
     /// The id of the profile, and what it starts in place of `command`.
     pub profile: &'a str,
@@ -223,10 +228,12 @@ impl Found {
         (fits && answer.inode == self.id).then_some(answer.answer)
     }
 
-    fn question(&self, digest: String) -> AskTrust {
+    fn question(&self, digest: String, tool: String, location: TaskLocation) -> AskTrust {
         let count = self.files.unresolved.len() + self.names.len();
         let listed = self.files.unresolved.iter().chain(&self.names);
         AskTrust {
+            tool,
+            location,
             folder: visible(&self.owner),
             more: u32::try_from(count.saturating_sub(NAMED)).unwrap_or(u32::MAX),
             files: listed.take(NAMED).map(|n| visible(n)).collect(),
@@ -372,6 +379,7 @@ impl AgentsService {
             TaskLocation::Directory => self.continued_owner(task, work).await?,
         };
         let open = ToOpen {
+            location: task.location,
             family,
             profile: &profile.id,
             acp: profile.acp.as_deref(),

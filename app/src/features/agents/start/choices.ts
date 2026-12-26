@@ -169,7 +169,15 @@ export function settingsOf(choice: StartChoice): ChosenSettings | undefined {
 export function delegationOf(draft: StartDraft, tool: string, choice: StartChoice, support?: ChatSupport) {
   const pairs = choice.mode === "chat" && draft.delegation?.tool === tool ? draft.delegation.pairs : undefined;
   const parent = stepsFor(support, choice.permission)?.parent;
-  const wrong = pairs?.filter((pair) => !supportsDelegation(support) || !fits(pair.step, parent)).length ?? 0;
+  const wrong =
+    pairs?.filter(
+      (pair) =>
+        !supportsDelegation(support) ||
+        !fits(pair.step, parent) ||
+        pair.recheck ||
+        pair.problem ||
+        (pair.place.kind === "project" && pair.place.projectId !== draft.projectId),
+    ).length ?? 0;
   return { pairs, wrong };
 }
 

@@ -103,6 +103,7 @@ pub(super) fn to_open<'a>(
     command: &'a str,
 ) -> ToOpen<'a> {
     ToOpen {
+        location: crate::TaskLocation::Directory,
         family,
         profile: "mine",
         acp: None,

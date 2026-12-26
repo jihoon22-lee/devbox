@@ -18,6 +18,7 @@ async fn round_two_a_stale_parent_answer_reasks_before_start() {
     };
     let original = answer(first, &mut vec![]);
     let open = ToOpen {
+        location: crate::model::TaskLocation::Directory,
         family: Family::Synthetic,
         profile: "synth",
         acp: None,

@@ -301,17 +301,19 @@ impl AgentsService {
         } else {
             (checked_out(repo).await?, None)
         };
-        let once = self.start_trust(&start, &profile, repo, repo).await?;
+        let location = if is_worktree {
+            TaskLocation::Worktree
+        } else {
+            TaskLocation::Project
+        };
+        let once = self.start_trust(&start, &profile, repo, repo, location)
+            .await?;
         let title = start.title(&profile);
         self.reserve_task(NewTask {
             handover: start.handover,
             seat,
             id: new_id(),
-            location: if is_worktree {
-                TaskLocation::Worktree
-            } else {
-                TaskLocation::Project
-            },
+            location,
             link: Some(project_id),
             project: Some((project, snapshot)),
             folder: None,
@@ -388,19 +390,22 @@ impl AgentsService {
         let once = match &chosen {
             Some(folder) if managed => {
                 let root = self.work_root().await?;
-                self.start_trust(&start, &profile, folder, &root).await?
+                self.start_trust(&start, &profile, folder, &root, TaskLocation::Managed)
+                    .await?
             }
             Some(folder) => {
                 let owner = match &start.carried {
                     Some(from) => self.return_owner(from, folder).await?,
                     None => folder.clone(),
                 };
-                self.start_trust(&start, &profile, folder, &owner).await?;
+                self.start_trust(&start, &profile, folder, &owner, TaskLocation::Directory)
+                    .await?
             }
             // The one folder that may exist before a refusal, empty: its answer is stored for it.
             None if start.chat.is_some() => {
                 let root = self.work_root().await?;
-                self.start_trust(&start, &profile, &root, &root).await?
+                self.start_trust(&start, &profile, &root, &root, TaskLocation::Managed)
+                    .await?
             }
             None => None,
         };
@@ -463,12 +468,14 @@ impl AgentsService {
         profile: &ToolProfile,
         folder: &Path,
         owner: &Path,
+        location: TaskLocation,
     ) -> Result<Option<TrustAnswer>> {
         let (Some(chosen), Some(family)) = (&start.chat, crate::profile::chat_family(profile))
         else {
             return Ok(None);
         };
         let open = ToOpen {
+            location,
             family,
             profile: &profile.id,
             acp: profile.acp.as_deref(),
