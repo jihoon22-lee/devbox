@@ -86,11 +86,20 @@ impl Session {
         if self.0.open.delegate.is_none() {
             return;
         }
-        let tools=TOOLS.map(|t|{
-            let name=format!("devbox_{}",t.name);
-            let properties=t.fields.iter().map(|field| (*field,json!({"type":"string"}))).collect::<BTreeMap<_,_>>();
-            json!({"name":name,"label":name,"description":t.description,"loadMode":"essential",
-                "parameters":{"type":"object","required":t.fields,"properties":properties,"additionalProperties":false}})
+        let tools = TOOLS.map(|tool| {
+            let name = format!("devbox_{}", tool.name);
+            let properties = tool
+                .fields
+                .iter()
+                .map(|field| (*field, json!({"type": "string"})))
+                .collect::<BTreeMap<_, _>>();
+            json!({
+                "name":name, "label":name, "description":tool.description, "loadMode":"essential",
+                "parameters":{
+                    "type":"object", "required":tool.fields, "properties":properties,
+                    "additionalProperties":false
+                }
+            })
         });
         if std::mem::take(&mut self.0.host.active) {
             step.events.push(Event::Delegates(false));

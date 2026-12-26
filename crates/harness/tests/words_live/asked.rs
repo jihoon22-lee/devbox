@@ -78,6 +78,8 @@ fn open(place: &Place) -> (Live, Rc<Seen>) {
             let config = json!({"mcpServers": {NAME: {"command": command, "args": arguments}}});
             extra.push(format!("--mcp-config={config}"));
         }
+        // This test registers ping outside the adapter and has no approval responder.
+        Family::Omp => extra.push("--approval-mode=yolo".into()),
         Family::Pi => {
             let file = place.home.path().join("delegate.js");
             let text = format!(

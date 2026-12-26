@@ -196,10 +196,10 @@ fn a_cancel_uses_the_host_id_and_ends_the_call() {
 #[test]
 fn delegation_is_told_as_it_is() {
     use crate::rights::{Reach, Rights::*, reach};
-    assert_eq!(Omp.delegates(), DelegateWay::No);
+    assert_eq!(Omp.delegates(), DelegateWay::OwnLine);
     assert!(
         Omp.support()
-            .contains(&(SupportItem::Delegation, Support::Unknown))
+            .contains(&(SupportItem::Delegation, Support::Yes))
     );
     for (mode, parent, child) in [
         ("always-ask", Reads, Reads),

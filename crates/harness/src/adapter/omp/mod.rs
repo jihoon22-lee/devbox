@@ -66,7 +66,7 @@ use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 
-const DELEGATION_VERIFIED: bool = false;
+const DELEGATION_VERIFIED: bool = true;
 const VERSION: u32 = 1;
 pub const OMP_MIN_VERSION: &str = "19.8.0";
 /// What omp was seen to do with `OMP_MIN_VERSION`.

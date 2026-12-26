@@ -1,6 +1,8 @@
 //! One real daemon, its hosts and agent-tools, with a scripted conversation.
 #[path = "delegation_tools/callers.rs"]
 mod callers;
+#[path = "delegation_tools/omp.rs"]
+mod omp;
 #[path = "delegation_tools/stopping.rs"]
 mod stopping;
 mod support;

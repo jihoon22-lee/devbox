@@ -115,7 +115,14 @@ class Fake(Kept, Tools):
         if line["type"] == "host_tool_call":
             fields = {"toolCallId": line["toolCallId"], "toolName": line["toolName"]}
             self.host_calls[line["id"]] = fields
-            self.event("tool_execution_start", args=line["arguments"], **fields)
+            name, args = fields["toolName"], line["arguments"]
+            self.started(fields["toolCallId"], name, args)
+            title = f"Allow tool: {name}"
+            if args:
+                title += "\nArguments:\n" + json.dumps(args, ensure_ascii=False, indent=2)
+            if not self.allowed(name, fields["toolCallId"], title):
+                return self.host_answer({"id": line["id"], "isError": True,
+                                         "result": {"content": block("Tool call denied by user: " + name)}})
         elif line["type"] == "host_tool_cancel":
             self.host_calls.pop(line["targetId"], None)
         self.send(line)
