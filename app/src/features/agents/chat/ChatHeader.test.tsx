@@ -373,3 +373,16 @@ test("without a connection nothing can be chosen, and one that was lost is said"
   // Not sent again by itself.
   expect(chat.sent()).toHaveLength(1);
 });
+
+test("the settings line marks only the edges with more to read", async () => {
+  await mount();
+  const line = head().parentElement!;
+  Object.defineProperties(line, { clientWidth: { value: 300 }, scrollWidth: { value: 600 } });
+  fireEvent.scroll(line);
+  expect(line).toHaveAttribute("data-more-right");
+  expect(line).not.toHaveAttribute("data-more-left");
+  line.scrollLeft = 300;
+  fireEvent.scroll(line);
+  expect(line).not.toHaveAttribute("data-more-right");
+  expect(line).toHaveAttribute("data-more-left");
+});

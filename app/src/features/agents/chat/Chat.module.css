@@ -1,3 +1,5 @@
+@import "./settingEdges.css";
+
 .chat,
 .items {
   display: flex;
@@ -338,7 +340,6 @@
 .permission {
   padding: 0 var(--space-3);
 }
-/* The head: the settings, the context and the folder, side by side where there is room. */
 .top {
   display: flex;
   flex: none;
