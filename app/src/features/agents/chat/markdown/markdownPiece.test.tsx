@@ -108,6 +108,24 @@ it("draws the saved chunk immediately and fills a selection before copying", () 
   expect(view.container.querySelectorAll("pre")).toHaveLength(300);
 });
 
+it("keeps a selected paragraph and its saved chunk mounted during a large append", async () => {
+  const head = "read here\n\n```\ncode\n```\n\n";
+  const view = render(<Markdown text={head} open keep="8:answer" />);
+  const saved = view.container.querySelector("[data-chunk]")!;
+  const paragraph = saved.querySelector("p")!.firstChild!;
+  const selection = getSelection()!;
+  selection.setBaseAndExtent(paragraph, 0, paragraph, 4);
+  const text = head + "x".repeat(300000) + "\n\nfinished";
+  view.rerender(<Markdown text={text} open keep="8:answer" />);
+  expect(saved.isConnected).toBe(true);
+  expect(selection.toString()).toBe("read");
+  expect(view.container.textContent).not.toContain("finished");
+  await waitFor(() => expect(view.container.textContent?.endsWith("finished")).toBe(true));
+  expect(view.container.querySelector("[data-chunk]")).toBe(saved);
+  expect(selection.anchorNode).toBe(paragraph);
+  expect(selection.toString()).toBe("read");
+});
+
 it("yields before mounting a long answer that closed while away", async () => {
   const owner = new Map<string, unknown>();
   const text = "x".repeat(300000) + "\n\n" + growing;

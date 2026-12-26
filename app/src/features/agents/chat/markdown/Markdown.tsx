@@ -138,14 +138,19 @@ export function Markdown({
   const press = useCallback((path: string, line?: number) => latest.current?.(path, line), []);
   if (!reading)
     return (
-      <div className={s.waiting} style={{ minHeight: height }}>
+      <div data-reading aria-busy="true" className={s.waiting} style={{ minHeight: height }}>
         긴 답변을 그리는 중…
       </div>
     );
+  const catchingUp = reading.text !== text;
   const { chunks } = reading;
   const last = chunks.length - 1;
   return (
-    <div className={softBreaks ? `${s.markdown} ${s.soft}` : s.markdown}>
+    <div
+      data-reading={catchingUp || undefined}
+      aria-busy={catchingUp || undefined}
+      className={softBreaks ? `${s.markdown} ${s.soft}` : s.markdown}
+    >
       {Array.from({ length: Math.ceil(chunks.length / TOGETHER) }, (_, part) => {
         const from = part * TOGETHER;
         const growing = open && last < from + TOGETHER ? last : undefined;

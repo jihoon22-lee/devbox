@@ -60,5 +60,7 @@ export function useReading(text: string, open: boolean, keep: string): Reading |
     if (slow.done) setSlow({});
     rememberReading(opened, keep, open && text.length >= 64 * 1024 ? reading : undefined);
   }, [reading, open, opened, keep, slow.done, text.length]);
-  return reading;
+  // Keep the committed nodes (and the browser's selection) only for a verified append.
+  const mounted = last.current?.reading;
+  return reading ?? (mounted && text.startsWith(mounted.text) ? mounted : undefined);
 }
