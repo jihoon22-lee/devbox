@@ -33,6 +33,7 @@ pub(crate) enum Refusal {
     InTerminal,
     ChildSettings,
     ChildModel,
+    ChildFolder,
     NotResting,
     Confirm(Recheck),
     Permission,
@@ -66,6 +67,23 @@ pub(crate) struct Body {
     pub generation: u32,
     pub pair: String,
     pub confirmed: StoredPair,
+    /// The path and identity of the checkout, independent of its project root.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<(String, String)>,
+}
+
+impl Body {
+    pub(crate) fn work_id(&self, path: &str) -> Option<&str> {
+        let seen = &self.confirmed.seen;
+        let (folder, id) = match self.confirmed.pair.place {
+            PairPlace::Folder { .. } => (&seen.folder, &seen.folder_id),
+            PairPlace::Project { .. } => {
+                let (work, id) = self.checkout.as_ref()?;
+                (work, id)
+            }
+        };
+        (folder == path).then_some(id)
+    }
 }
 
 fn read_body(row: &rusqlite::Row<'_>) -> rusqlite::Result<Body> {
@@ -80,6 +98,32 @@ pub(crate) fn bound(tx: &Transaction<'_>, task: &str) -> rusqlite::Result<Body> 
         [task],
         read_body,
     )
+}
+
+pub(crate) fn for_opening(
+    tx: &Transaction<'_>,
+    id: &str,
+    first: bool,
+    direct: Option<&str>,
+    resume: bool,
+) -> rusqlite::Result<Option<Body>> {
+    let delegated = if first {
+        true
+    } else if let Some(instruction) = direct {
+        chats::instruction(tx, instruction)?
+            .filter(|(owner, _)| owner == id)
+            .and_then(|(_, row)| row.stored)
+            .ok_or(rusqlite::Error::QueryReturnedNoRows)?
+            .by_parent
+    } else {
+        resume
+            && chats::unfinished(tx, id)?
+                .into_iter()
+                .filter(|row| row.state == crate::InstructionState::Queued)
+                .find_map(|row| row.stored)
+                .is_some_and(|s| s.by_parent)
+    };
+    delegated.then(|| bound(tx, id)).transpose()
 }
 
 /// A confirmed model edit gets a fresh target ID. Keep existing children attached
@@ -234,6 +278,7 @@ pub(crate) fn hold(
         return Ok(Err(No::Busy));
     }
     let body = Body {
+        checkout: None,
         call: from.call.clone(),
         turn: from.turn.clone(),
         generation: from.generation,

@@ -408,6 +408,7 @@ pub(super) fn folder_seat(folder: String) -> seats::Body {
         },
     );
     seats::Body {
+        checkout: None,
         call: "1".into(),
         turn: "turn".into(),
         generation: 1,

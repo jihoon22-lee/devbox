@@ -68,6 +68,7 @@ async fn family(children: &[&str], used: u32) -> Fixture {
     )
     .await;
     let body = serde_json::to_string(&Body {
+        checkout: None,
         call: "one".into(),
         turn: "turn".into(),
         generation: 1,

@@ -129,6 +129,7 @@ struct Host<'a> {
     phase: Phase,
     proc: Option<Proc>,
     checking: Option<Pending>,
+    prepared: bool,
     /// Asked to close or terminate while preparing: the tool is not started.
     cancelled: bool,
     end: Option<u64>,
@@ -182,11 +183,17 @@ pub(super) async fn serve_with_buffer(
         last_write: 0,
         phase: Phase::Preparing,
         proc: None,
-        checking: None,
+        checking: start
+            .check
+            .as_ref()
+            .map(|check| Pending::begin(check.clone(), start.folder.clone())),
+        prepared: false,
         cancelled: false,
         end: None,
     };
-    host.begin();
+    if host.checking.is_none() {
+        host.begin();
+    }
     loop {
         if host.end.is_some_and(|end| host.buffer.acked() >= end) {
             if let Some(conn) = host.conn.take() {
@@ -344,7 +351,7 @@ impl Host<'_> {
             Event::Checked(result) => {
                 self.checking = None;
                 match result {
-                    Ok(()) if !self.cancelled => self.begin_tool(),
+                    Ok(()) if !self.cancelled => self.begin(),
                     Ok(()) => self.finish(None, None),
                     Err(text) => {
                         self.push(Entry::Err, text.into_bytes());
@@ -383,7 +390,7 @@ impl Host<'_> {
     }
 
     fn begin(&mut self) {
-        if self.start.prepare.is_empty() {
+        if self.prepared || self.start.prepare.is_empty() {
             return self.begin_tool();
         }
         match tool::prepare(self.start) {
@@ -443,9 +450,8 @@ impl Host<'_> {
         }
         self.push(Entry::PrepEnd { code, signal }, Vec::new());
         if code == Some(0) && !self.cancelled {
-            if self.generation == 1
-                && let Some(check) = &self.start.check
-            {
+            self.prepared = true;
+            if let Some(check) = &self.start.check {
                 self.checking = Some(Pending::begin(check.clone(), self.start.folder.clone()));
             } else {
                 self.begin_tool();

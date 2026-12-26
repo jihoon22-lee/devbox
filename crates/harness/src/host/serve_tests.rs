@@ -79,6 +79,8 @@ async fn a_peer_of_another_user_gets_no_answer() {
 enum Outcome {
     Started,
     Settings,
+    Replaced,
+    BeforeSetup,
     Launcher,
     Stopped,
     Timeout,
@@ -116,6 +118,10 @@ async fn after_setup(line: &str, outcome: Outcome) {
     let start = StartFile {
         ask: None,
         check: Some(crate::settings_hash::FolderCheck {
+            work: work.clone(),
+            work_id: crate::settings_hash::FolderId::of(&work)
+                .expect("checkout")
+                .to_string(),
             family: crate::adapter::Family::Claude,
             command: launcher.display().to_string(),
             home: dir.path().join("home"),
@@ -139,6 +145,14 @@ async fn after_setup(line: &str, outcome: Outcome) {
     let file = dir.path().join("start.json");
     super::start::write(&file, &start).expect("write");
     let start = super::start::take(&file).expect("read");
+    if outcome == Outcome::BeforeSetup {
+        let old = dir.path().join("old");
+        std::fs::rename(&work, &old).expect("move checkout");
+        std::fs::create_dir(&work).expect("replacement");
+        for file in ["one", "launcher"] {
+            std::fs::rename(old.join(file), work.join(file)).expect("same launcher");
+        }
+    }
     let target = HostTarget {
         socket,
         task: "child".into(),
@@ -184,13 +198,17 @@ async fn after_setup(line: &str, outcome: Outcome) {
         if matches!(outcome, Outcome::Stopped | Outcome::Timeout) {
             std::fs::remove_file(work.join("pause")).expect("release");
         }
-        assert!(work.join("prepared").exists());
+        assert_eq!(
+            work.join("prepared").exists(),
+            outcome != Outcome::BeforeSetup
+        );
         assert_eq!(work.join("tool-ran").exists(), allowed);
         assert_eq!(started, allowed);
         let message = "맡긴 폴더의 도구 설정이 확인한 때와 다릅니다: .claude/settings.json. 시작하지 않았습니다.";
         let expected = match outcome {
             Outcome::Started | Outcome::Stopped => None,
             Outcome::Settings => Some(message),
+            Outcome::Replaced | Outcome::BeforeSetup => Some(crate::settings_hash::CHANGED_WORK),
             Outcome::Launcher => Some("맡긴 도구가 확인한 때와 다릅니다. 시작하지 않았습니다."),
             Outcome::Timeout => {
                 Some("맡긴 폴더의 도구 설정을 확인하지 못했습니다. 시작하지 않았습니다.")
@@ -217,6 +235,19 @@ async fn setup_creating_settings_never_runs_the_child() {
 #[tokio::test]
 async fn setup_leaving_settings_alone_starts_the_child() {
     after_setup("touch prepared", Outcome::Started).await;
+}
+
+#[tokio::test]
+async fn a_worktree_replaced_before_setup_runs_nothing() {
+    after_setup("touch prepared", Outcome::BeforeSetup).await;
+}
+
+#[tokio::test]
+async fn setup_replacing_the_worktree_with_the_same_launcher_starts_nothing() {
+    after_setup(
+        "mv ../worktree ../old && mkdir ../worktree && mv launcher one ../worktree/ && touch ../worktree/prepared",
+        Outcome::Replaced,
+    ).await;
 }
 
 #[tokio::test]

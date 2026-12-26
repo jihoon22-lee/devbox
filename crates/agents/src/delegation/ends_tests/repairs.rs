@@ -77,7 +77,7 @@ async fn a_missing_holder_cannot_leave_a_child_unbound() {
 
 #[tokio::test]
 async fn a_returned_project_child_checks_the_worktree_against_the_project() {
-    for changed in [false, true] {
+    for (changed, replaced) in [(false, false), (true, false), (false, true)] {
         let mut f = Fixture::new();
         let home = f.svc.paths.home.clone();
         let marker = home.join("host.started");
@@ -116,6 +116,12 @@ async fn a_returned_project_child_checks_the_worktree_against_the_project() {
         conversation(&f, "parent", None, AgentState::Idle).await;
         conversation(&f, "a", Some("parent"), AgentState::Idle).await;
         let body = serde_json::to_string(&Body {
+            checkout: Some((
+                work.display().to_string(),
+                crate::chat::trust::FolderId::of(&work)
+                    .expect("checkout")
+                    .to_string(),
+            )),
             call: "one".into(),
             turn: "turn".into(),
             generation: 1,
@@ -148,6 +154,10 @@ async fn a_returned_project_child_checks_the_worktree_against_the_project() {
         if changed {
             write(&work, file, "changed");
         }
+        if replaced {
+            fs::rename(&work, home.join("moved")).expect("move the original");
+            write(&work, file, "{}");
+        }
         let new = continued(&f, request("a")).await;
         assert_eq!(new.location, TaskLocation::Directory);
         assert_eq!(new.worktree_path, None);
@@ -155,12 +165,16 @@ async fn a_returned_project_child_checks_the_worktree_against_the_project() {
         assert_eq!(new.delegated_by.as_deref(), Some("parent"));
         assert_eq!(
             marker.exists(),
-            !changed,
+            !changed && !replaced,
             "must reach the fake host exactly when unchanged"
         );
         if changed {
             let failure = f.row(&new.id).await.record.failure;
             assert!(matches!(failure,Some(crate::ChatFailure::Start{text}) if text.contains(file)));
+        }
+        if replaced {
+            assert!(matches!(f.row(&new.id).await.record.failure,
+                Some(crate::ChatFailure::Start { text }) if text.contains("폴더")));
         }
     }
 }

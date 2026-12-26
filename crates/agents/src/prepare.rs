@@ -285,8 +285,7 @@ impl AgentsService {
                 }
                 return Err(crate::model::git_failure(error).into());
             }
-            self.record_resources(&task.id, crate::tracker::Resources::Owned)
-                .await?;
+            self.record_checkout(task, path).await?;
             self.check_bound_project(task, repo).await?;
             devbox_projects::config::copy_files(repo, Path::new(path), config.copy())
                 .map_err(|error| crate::copy_error::copy_failure(repo, Path::new(path), error))?;

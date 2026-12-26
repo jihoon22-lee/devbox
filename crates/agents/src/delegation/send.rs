@@ -38,7 +38,7 @@ impl AgentsService {
         target: &mut String,
     ) -> Result<(), No> {
         let parent = from.parent.clone();
-        let (task, chat, confirmed, current) = self
+        let (task, chat, seat, current) = self
             .db
             .read(move |tx| {
                 let Some(id) = result::child(tx, &parent, n)? else {
@@ -54,18 +54,14 @@ impl AgentsService {
                     return Ok(Err(No::NotResting));
                 };
                 let body = seats::bound(tx, &id)?;
-                Ok(Ok((
-                    task,
-                    chat,
-                    body.confirmed,
-                    seats::target(tx, &parent, &body.pair)?,
-                )))
+                let current = seats::target(tx, &parent, &body.pair)?;
+                Ok(Ok((task, chat, body, current)))
             })
             .await
             .map_err(|_| failed())??;
-        target.clone_from(&confirmed.pair.id);
+        target.clone_from(&seat.pair);
         let (_, current) = current?;
-        let check = self.send_check(&task, &chat, confirmed, current).await?;
+        let check = self.send_check(&task, &chat, seat, current).await?;
         let request = SubmitInstruction {
             id: task.id,
             generation: chat.generation,
@@ -115,9 +111,21 @@ impl AgentsService {
         &self,
         task: &AgentTask,
         chat: &ChatRow,
-        confirmed: StoredPair,
+        seat: seats::Body,
         current: StoredPair,
     ) -> Result<Arc<Check>, No> {
+        let folder_id = seat
+            .work_id(&task.workdir)
+            .ok_or(No::ChildFolder)?
+            .to_owned();
+        if super::pairs::identity(Path::new(&task.workdir))
+            .await
+            .as_ref()
+            != Some(&folder_id)
+        {
+            return Err(No::ChildFolder);
+        }
+        let confirmed = seat.confirmed;
         let (profile, family) = self
             .chat_profile(task, &chat.record.tool)
             .map_err(|_| No::Confirm(Recheck::Profile))?;
@@ -133,7 +141,6 @@ impl AgentsService {
         {
             return Err(No::Confirm(Recheck::Folder));
         }
-        let folder_id = super::pairs::identity(Path::new(&task.workdir)).await;
         let uses = chat
             .record
             .open
@@ -156,7 +163,7 @@ impl AgentsService {
     /// Only a stored parent instruction needs another inspection. The child's
     /// last turn and the parent's original call may both be over by now.
     pub(crate) async fn inspect_queued(&self, id: String) -> Inspection {
-        let (task, chat, confirmed, current) = self
+        let (task, chat, seat, current) = self
             .db
             .read(move |tx| {
                 let queued = tx
@@ -179,12 +186,12 @@ impl AgentsService {
                 };
                 let seat = seats::bound(tx, &id)?;
                 let current = seats::target(tx, parent, &seat.pair)?;
-                Ok(Ok((task, chat, seat.confirmed, current)))
+                Ok(Ok((task, chat, seat, current)))
             })
             .await
             .map_err(|_| failed())??;
         let (_, current) = current?;
-        self.send_check(&task, &chat, confirmed, current)
+        self.send_check(&task, &chat, seat, current)
             .await?
             .inspect(self)
             .await
@@ -200,7 +207,7 @@ pub(crate) struct Check {
     confirmed: StoredPair,
     generation: u32,
     folder: String,
-    folder_id: Option<String>,
+    folder_id: String,
     uses: FolderSettings,
     command: String,
     family: adapter::Family,
@@ -226,31 +233,28 @@ impl Check {
                 let work = Path::new(&check.folder);
                 let owner = Path::new(&seen.folder);
                 if !settings_hash::same_folder(owner, &seen.folder_id)
-                    || !check
-                        .folder_id
-                        .as_ref()
-                        .is_some_and(|id| settings_hash::same_folder(work, id))
+                    || !settings_hash::same_folder(work, &check.folder_id)
                 {
-                    return false;
+                    return Err(No::ChildFolder);
                 }
                 let tool = adapter::tool(check.family);
                 let Ok(found) = tool.trust_files(&launch::place(work, &home, &check.command))
                 else {
-                    return false;
+                    return Err(No::ChildSettings);
                 };
                 if check.uses == FolderSettings::Without && seen.settings == FolderSettings::Without
                 {
-                    return found.without;
+                    return Ok(found.without);
                 }
                 let Ok(files) = settings_hash::of_worktree(work, owner, &found.files) else {
-                    return false;
+                    return Err(No::ChildSettings);
                 };
-                settings_hash::still(&seen.files, &files).is_ok()
-                    && (work != owner || seen.files.iter().all(|file| files.contains(file)))
+                Ok(settings_hash::still(&seen.files, &files).is_ok()
+                    && (work != owner || seen.files.iter().all(|file| files.contains(file))))
             },
         )
         .await
-        .unwrap_or(false);
+        .map_err(|_| No::ChildSettings)??;
         if !unchanged {
             return Err(No::ChildSettings);
         }
@@ -363,6 +367,13 @@ impl Check {
             Err(no) => return Ok(Err(no)),
         };
         let seat = seats::bound(tx, &task.id)?;
+        let opened = child.record.folder_identity.as_ref();
+        if seat.work_id(&task.workdir) != Some(self.folder_id.as_str())
+            || (child.record.process != crate::ChatProcess::Off
+                && opened.is_some_and(|id| id != &self.folder_id))
+        {
+            return Ok(Err(No::ChildFolder));
+        }
         if current != self.current
             || current.unknown()
             || seat.pair != current.pair.id
@@ -416,6 +427,7 @@ pub(crate) enum NotSent {
     Target,
     Settings,
     Model,
+    Folder,
     Permission,
     Shared,
 }
@@ -423,6 +435,9 @@ pub(crate) enum NotSent {
 impl NotSent {
     pub(super) fn reason(self) -> &'static str {
         match self {
+            Self::Folder => {
+                "The child's work folder changed. The user must restore the original folder or start a new task."
+            }
             Self::Model => {
                 "The instruction was not sent because the child's model or effort changed. The user must restore the settings or confirm the target again in Devbox."
             }
@@ -453,6 +468,10 @@ pub(crate) fn not_sent(
 ) -> rusqlite::Result<()> {
     let at_ms = now_ms();
     let (reason, message) = match no {
+        No::ChildFolder => (
+            NotSent::Folder,
+            "작업 폴더가 바뀌어 지시를 보내지 않았습니다. 원래 폴더를 복원하거나 새 작업을 시작하세요.",
+        ),
         No::ChildModel => (
             NotSent::Model,
             "모델이나 추론 설정이 바뀌어 지시를 보내지 않았습니다. 원래 설정으로 되돌리거나 맡길 대상을 다시 확인하세요.",

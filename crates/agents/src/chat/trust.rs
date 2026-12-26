@@ -394,40 +394,31 @@ impl AgentsService {
         let changed = || LaunchError::Refused {
             text: CHANGED_FOLDER.into(),
         };
-        // A later automatic reopening for a parent instruction still uses
-        // the bound confirmation. The user's own sends follow normal trust.
-        if chat.generation != 1 {
-            let Some(direct) = chat.record.direct.clone() else {
-                return Ok(None);
-            };
-            let child = id.clone();
-            let delegated = self
-                .db
-                .read(move |tx| {
-                    let (_, row) = chats::instruction(tx, &direct)?
-                        .filter(|(owner, _)| owner == &child)
-                        .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
-                    let stored = row.stored.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
-                    Ok(stored.by_parent)
-                })
-                .await
-                .map_err(|_| changed())?;
-            if !delegated {
-                return Ok(None);
-            }
-        }
-        if !matches!(
-            task.location,
-            TaskLocation::Directory | TaskLocation::Worktree
-        ) {
-            return Err(changed());
-        }
-        let confirmed = self
+        // Direct user sends follow normal trust. A resumed parent reservation
+        // must use the same checkout as the first opening.
+        let first = chat.generation == 1;
+        let direct = chat.record.direct.clone();
+        let resume = chat.record.paused.is_none() && chat.record.capacity_pause.is_none();
+        let Some(seat) = self
             .db
-            .read(move |tx| crate::delegation::seats::bound(tx, &id))
+            .read(move |tx| {
+                crate::delegation::seats::for_opening(tx, &id, first, direct.as_deref(), resume)
+            })
             .await
             .map_err(|_| changed())?
-            .confirmed;
+        else {
+            return Ok(None);
+        };
+        use TaskLocation::{Directory, Worktree};
+        if !matches!(task.location, Directory | Worktree) {
+            return Err(changed());
+        }
+        let work_id = seat
+            .work_id(&task.workdir)
+            .filter(|_| task.workdir == chat.record.folder)
+            .ok_or_else(changed)?
+            .to_owned();
+        let confirmed = seat.confirmed;
         let work = Path::new(&chat.record.folder);
         let owner = self
             .target_owner(&confirmed.pair.place, work)
@@ -440,6 +431,8 @@ impl AgentsService {
         Ok(Some(ChildCheck {
             profile: seen.profile,
             folder: FolderCheck {
+                work: work.into(),
+                work_id,
                 programs: vec![],
                 family,
                 command: command.into(),
@@ -453,9 +446,7 @@ impl AgentsService {
         }))
     }
 
-    /// The last look, right before the tool is started: a branch, or the time since the question,
-    /// may have brought other files. Nothing tells of hooks and rules after this one. Answers the
-    /// conversation with how it is opened stored in it.
+    /// Check the files the tool will see and store the decision for this generation.
     pub(super) async fn last_look(
         &self,
         chat: &ChatRow,
@@ -467,6 +458,14 @@ impl AgentsService {
         let identity = FolderId::of(work)
             .map_err(|_| LaunchError::refused())?
             .to_string();
+        if check
+            .as_ref()
+            .is_some_and(|guard| guard.folder.work_id != identity)
+        {
+            return Err(LaunchError::Refused {
+                text: devbox_harness::settings_hash::CHANGED_WORK.into(),
+            });
+        }
         let permission = chat.record.opening.permission.as_deref();
         let failed = |error: Fail<AgentsError>| {
             // The text of either can name a folder.
@@ -570,7 +569,7 @@ impl ChildCheck {
         })
         .await
         .map_err(|_| LaunchError::Refused { text: unreadable })??;
-        Ok((!chat.record.prepare.is_empty()).then_some(guard))
+        Ok(Some(guard))
     }
 
     /// Resolve the same identity as confirmation, using the tool lookup used

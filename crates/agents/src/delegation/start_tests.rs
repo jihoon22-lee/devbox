@@ -198,6 +198,27 @@ async fn ordinary_start_uses_the_branch_over_a_tag() {
 }
 
 #[tokio::test]
+async fn a_replaced_checkout_cannot_receive_a_delegated_instruction() {
+    let f = Fixture::new();
+    let svc = &f.svc;
+    let repo = svc.paths.home.join("repo");
+    fs::create_dir(&repo).expect("repo");
+    let choice = project(svc, &repo).await;
+    parent(&f, "p", confirm(svc, choice, TrustChoice::Use).await).await;
+    let child = start(svc, "p", 1).await.expect("bound");
+    failed(&f, &child.task).await; // No real host in this fixture.
+    let task = svc.get(&child.task).await.expect("task");
+    svc.db
+        .write(|tx| tx.execute("UPDATE agents_instructions SET state='queued'", []))
+        .await
+        .expect("waiting for delivery");
+    assert!(svc.inspect_queued(child.task.clone()).await.is_ok());
+    fs::rename(&task.workdir, svc.paths.home.join("old")).expect("move");
+    fs::create_dir(&task.workdir).expect("replacement");
+    assert!(svc.inspect_queued(child.task).await.is_err());
+}
+
+#[tokio::test]
 async fn a_replaced_project_gets_no_git_writes() {
     let f = Fixture::new();
     let home = &f.svc.paths.home;

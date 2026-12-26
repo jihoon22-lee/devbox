@@ -213,6 +213,8 @@ pub struct FolderCheck {
     pub home: PathBuf,
     pub owner: PathBuf,
     pub folder_id: String,
+    pub work: PathBuf,
+    pub work_id: String,
     pub settings: FolderSettings,
     pub shown: Vec<PathBuf>,
     pub expected: Vec<SeenFile>,
@@ -220,6 +222,8 @@ pub struct FolderCheck {
 }
 
 pub const CHANGED_FOLDER: &str = "맡긴 폴더가 확인한 때와 다릅니다. 시작하지 않았습니다.";
+pub const CHANGED_WORK: &str =
+    "작업 폴더가 바뀌어 시작하지 않았습니다. 원래 폴더를 복원하거나 새 작업을 시작하세요.";
 
 pub fn changed_settings(file: &str) -> String {
     let file = crate::model::text::visible(file);
@@ -237,9 +241,10 @@ impl FolderCheck {
     }
 
     pub fn verify(&self, work: &Path) -> Result<(), String> {
-        if !same_folder(&self.owner, &self.folder_id)
-            || fs::canonicalize(work).ok().as_deref() != Some(work)
-        {
+        if work != self.work || !same_folder(work, &self.work_id) {
+            return Err(CHANGED_WORK.into());
+        }
+        if !same_folder(&self.owner, &self.folder_id) {
             return Err(CHANGED_FOLDER.into());
         }
         self.verify_settings(work)?;
