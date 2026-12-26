@@ -293,6 +293,7 @@ async fn revision_material_edits_retire_the_old_target_id() {
     p.version = 2;
     p.pairs[0].shared = true;
     p.pairs[0].settings.permission = Some("acceptEdits".into());
+    p.pairs[0].step = Some(Rights::Edits);
     let saved = f.svc.set_delegation(p).await.expect("edit");
     let no = f
         .svc

@@ -143,7 +143,7 @@ pub(crate) async fn selected(
     let choice = pairs_tests::choice(folder, "claude", mode);
     let mut stored = f
         .svc
-        .prepare_targets(&[choice], None, Rights::Edits, None, None)
+        .prepare_targets(&[choice], None, Rights::Edits, None, None, None)
         .await
         .expect("selection");
     stored.pairs.remove(0)

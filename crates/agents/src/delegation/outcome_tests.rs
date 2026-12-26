@@ -91,7 +91,10 @@ async fn moving_a_seat_keeps_the_original_result_until_its_own_receipt() {
         f.apply("p", vec![completed("parent")]).await;
         close(&f, "later").await;
         assert_eq!(
-            f.svc.delete_one("later", false).await.expect("delete moved task"),
+            f.svc
+                .delete_one("later", false)
+                .await
+                .expect("delete moved task"),
             Ok(())
         );
         if !taken {
@@ -155,7 +158,10 @@ async fn a_lost_tool_leaves_its_answer_and_the_locked_store_keeps_it() {
         Err(KeptReason::Result)
     );
     told(&f, "unlocked").await;
-    assert_eq!(f.svc.delete_one("b", false).await.expect("released"), Ok(()));
+    assert_eq!(
+        f.svc.delete_one("b", false).await.expect("released"),
+        Ok(())
+    );
 }
 
 #[tokio::test]
@@ -185,7 +191,10 @@ async fn a_requested_exit_records_only_a_remaining_open_turn() {
             Err(KeptReason::Result)
         );
         told(&f, "stopped").await;
-        assert_eq!(f.svc.delete_one("b", false).await.expect("released"), Ok(()));
+        assert_eq!(
+            f.svc.delete_one("b", false).await.expect("released"),
+            Ok(())
+        );
     }
 }
 

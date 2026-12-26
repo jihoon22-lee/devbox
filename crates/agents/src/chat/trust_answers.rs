@@ -69,7 +69,10 @@ impl AgentsService {
     }
 
     /// Prefer suppression. Otherwise check the stored answer again before naming the folder.
-    pub(in crate::chat) async fn read_settings(&self, open: &ToOpen<'_>) -> Result<Option<ReadSettings>> {
+    pub(in crate::chat) async fn read_settings(
+        &self,
+        open: &ToOpen<'_>,
+    ) -> Result<Option<ReadSettings>> {
         let tool = adapter::tool(open.family);
         let found = self.settings_files(tool, open).await?;
         let recheck = !found.files.without;
