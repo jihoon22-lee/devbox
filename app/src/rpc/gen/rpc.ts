@@ -487,7 +487,12 @@ homeDir?: string,
 /**
  * Absent while notes are off.
  */
-notesVault?: string, };
+notesVault?: string, 
+/**
+ * The vault folder with symbolic links followed. Absent while notes are off or when
+ * the folder is not found.
+ */
+notesVaultReal?: string, };
 export type DaemonPerformance = { cpuPercent: number, rssBytes: number, sampleMs: number, };
 export type DailyNote = { path: string, created: boolean, };
 export type DailyParams = { 
@@ -774,11 +779,41 @@ export type Ingested = {
  */
 accepted: number, };
 export type InotifyInfo = { maxUserInstances: number | null, maxUserWatches: number | null, ownedInstances: number, ownedWatches: number, usageComplete: boolean, };
+export type InsertNote = { 
+/**
+ * Echoed from the preview, including after a lost connection.
+ */
+vault: string, 
+/**
+ * An outcome lookup never starts a new write.
+ */
+checkOnly: boolean, target: InsertTarget, 
+/**
+ * The text as `notes.insert_preview` showed it.
+ */
+text: string, 
+/**
+ * 32 lowercase hex digits. A repeated request keeps it, a new insert takes a new one.
+ */
+operationId: string, };
+export type InsertPlace = { "kind": "existing", path: string, } | { "kind": "new", folder: string, title: string, template: string | null, };
+export type InsertPreview = { 
+/**
+ * Identity of the canonical vault directory used for this preview.
+ */
+vault: string, text: string, masked: number, path: string, rev: DiskRev | null, };
+export type InsertSource = { "kind": "task", id: string, label: string, } | { "kind": "run", id: string, label: string, } | { "kind": "log", label: string, };
 export type InsertSummary = { 
 /**
  * `YYYY-MM-DD`; `null` is today (local).
  */
 date: string | null, };
+export type InsertTarget = { "kind": "existing", path: string, 
+/**
+ * The version the user was shown.
+ */
+rev: DiskRev, } | { "kind": "new", folder: string, title: string, template: string | null, };
+export type InsertedNote = { path: string, rev: DiskRev, operationId: string, };
 export type InstallLsp = { projectId: string, language: Language, expectedCommand: string, };
 export type InstallPlan = { "kind": "wsl", command: string, title: string, shellCommand: string, } | { "kind": "windows", package: WindowsPackage, } | { "kind": "manual", text: string, } | { "kind": "none" };
 export type Installed = { terminalId: string, };
@@ -863,9 +898,14 @@ export type NoteContent = { path: string, text: string, rev: DiskRev, };
 export type NoteHit = { path: string, title: string, snippet: string, rangesUtf16: Array<[number, number]>, };
 export type NoteHits = { rev: string, items: Array<NoteHit>, truncated: boolean, };
 export type NotePath = { path: string, };
-export type NoteTree = { rev: string, items: Array<TreeItem>, nextCursor: string | null, truncated: boolean, };
+export type NoteTree = { rev: string, items: Array<TreeItem>, nextCursor: string | null, truncated: boolean, 
+/**
+ * The vault is still being read for the first time, or the last scan could not read a
+ * folder or a note: a note that is not listed may still exist.
+ */
+incomplete: boolean, };
 export type NotesChanged = { rev: string, paths: Array<string>, };
-export type NotesError = { "code": "notes.not_found" } | { "code": "notes.exists" } | { "code": "notes.out_of_vault" } | { "code": "notes.invalid_name" } | { "code": "notes.invalid_template", "detail": { problem: TemplateProblem, } } | { "code": "notes.invalid_image", "detail": { problem: ImageProblem, } } | { "code": "notes.invalid_input" } | { "code": "notes.response_unavailable", "detail": { reason: string, } } | { "code": "notes.response_target_changed" } | { "code": "notes.append_uncertain" } | { "code": "notes.append_operation_mismatch" } | { "code": "notes.busy" } | { "code": "notes.target_unsaved" } | { "code": "notes.link_scan_incomplete" } | { "code": "notes.stale_cursor" } | { "code": "notes.too_large", "detail": { limit: number, } } | { "code": "notes.open_unsaved" } | { "code": "notes.summary_broken" } | { "code": "notes.conflict" } | { "code": "notes.disabled" };
+export type NotesError = { "code": "notes.not_found" } | { "code": "notes.exists" } | { "code": "notes.out_of_vault" } | { "code": "notes.invalid_name" } | { "code": "notes.invalid_template", "detail": { problem: TemplateProblem, } } | { "code": "notes.invalid_image", "detail": { problem: ImageProblem, } } | { "code": "notes.invalid_input" } | { "code": "notes.response_unavailable", "detail": { reason: string, } } | { "code": "notes.response_target_changed" } | { "code": "notes.append_uncertain" } | { "code": "notes.append_operation_mismatch" } | { "code": "notes.busy" } | { "code": "notes.target_unsaved" } | { "code": "notes.link_scan_incomplete" } | { "code": "notes.stale_cursor" } | { "code": "notes.too_large", "detail": { limit: number, } } | { "code": "notes.open_unsaved" } | { "code": "notes.summary_broken" } | { "code": "notes.conflict" } | { "code": "notes.insert_target_changed" } | { "code": "notes.insert_has_secret" } | { "code": "notes.insert_title_has_secret" } | { "code": "notes.insert_vault_changed" } | { "code": "notes.through_link" } | { "code": "notes.not_writable" } | { "code": "secrets_locked" } | { "code": "notes.disabled" };
 export type NotesQuery = { text: string, 
 /**
  * `1..=50`.
@@ -971,6 +1011,7 @@ confirmed?: string, };
 export type Pressure = { some: PressureLine | null, full: PressureLine | null, };
 export type PressureLine = { avg10: number, avg60: number, avg300: number, totalUs: number, };
 export type PreviewFile = { key: DocKey, text?: string, };
+export type PreviewInsert = { place: InsertPlace, text: string, sources: Array<InsertSource>, };
 export type PreviousIdleAttention = "absent" | { "notice": { message: string, atMs: number, seq?: number, } };
 export type PrivacyRules = { 
 /**
@@ -1403,6 +1444,8 @@ export type SupportItem = "approval" | "question" | "interrupt" | "steer" | "res
 export type SystemError = { "code": "system.unavailable" } | { "code": "system.env_refresh_failed" } | { "code": "daemon_restarting" };
 export type SystemInfo = { memoryTotalBytes: number, memoryAvailableBytes: number, swapTotalBytes: number, swapUsedBytes: number, cpuPressure: Pressure | null, memoryPressure: Pressure | null, ioPressure: Pressure | null, homeFilesystem: FilesystemInfo | null, };
 export type TagCount = { tag: string, count: number, };
+export type TaggedNote = { path: string, title: string, };
+export type TaggedNotes = { rev: string, items: Array<TaggedNote>, nextCursor: string | null, };
 export type Tags = { rev: string, items: Array<TagCount>, truncated: boolean, };
 export type Tail = "tail";
 export type TakeDocument = { key: DocKey, windowId: string, 
@@ -1579,6 +1622,15 @@ export type WebhooksError = { "code": "webhooks.invalid_input" } | { "code": "we
 export type WindowsPackage = "dockerDesktop";
 export type WindowsRun = { directory: string, notice: string, };
 export type WireError = { code: string, detail?: unknown, };
+export type WithTag = { 
+/**
+ * The text `notes.tags` gave. Its case is kept.
+ */
+tag: string, 
+/**
+ * `null` starts at the first note; otherwise the previous page's `nextCursor`.
+ */
+cursor: string | null, };
 export type WorkspaceBaseline = { uri: string, diskRev: DiskRev | null, textHash: string, leaseId?: string, version?: number, };
 export type WorkspaceIdentity = { token: string, requestId: string, rootUri: string, generation: string, };
 export type WorkspaceProof = { token: string, requestId: string, rootUri: string, generation: string, targets: Array<WorkspaceBaseline>, };
@@ -1725,6 +1777,8 @@ export interface Methods {
   "notes.create": { kind: "mutation"; confirm: "none"; params: CreateNote; result: CreatedNote; error: NotesError };
   "notes.daily": { kind: "mutation"; confirm: "none"; params: DailyParams; result: DailyNote; error: NotesError };
   "notes.delete": { kind: "mutation"; confirm: "reversible"; params: NotePath; result: Trashed; error: NotesError };
+  "notes.insert": { kind: "mutation"; confirm: "none"; params: InsertNote; result: InsertedNote; error: NotesError };
+  "notes.insert_preview": { kind: "query"; confirm: "none"; params: PreviewInsert; result: InsertPreview; error: NotesError };
   "notes.insert_summary": { kind: "mutation"; confirm: "none"; params: InsertSummary; result: SummaryInserted; error: NotesError };
   "notes.read": { kind: "query"; confirm: "none"; params: NotePath; result: NoteContent; error: NotesError };
   "notes.rename": { kind: "mutation"; confirm: "none"; params: RenameNote; result: RenameStarted; error: NotesError };
@@ -1737,6 +1791,7 @@ export interface Methods {
   "notes.tags": { kind: "query"; confirm: "none"; params: NoParams; result: Tags; error: NotesError };
   "notes.templates": { kind: "query"; confirm: "none"; params: NoParams; result: Templates; error: NotesError };
   "notes.tree": { kind: "query"; confirm: "none"; params: TreeParams; result: NoteTree; error: NotesError };
+  "notes.with_tag": { kind: "query"; confirm: "none"; params: WithTag; result: TaggedNotes; error: NotesError };
   "observe.kill": { kind: "mutation"; confirm: "always"; params: KillProcess; result: KillResult; error: ObserveError };
   "observe.port_list": { kind: "query"; confirm: "none"; params: PortListQuery; result: PortList; error: ObserveError };
   "observe.problems": { kind: "query"; confirm: "none"; params: ProblemsQuery; result: ProblemsResult; error: ObserveError };
@@ -1968,6 +2023,8 @@ export const METHOD_INFO = {
   "notes.create": { kind: "mutation", confirm: "none" },
   "notes.daily": { kind: "mutation", confirm: "none" },
   "notes.delete": { kind: "mutation", confirm: "reversible" },
+  "notes.insert": { kind: "mutation", confirm: "none" },
+  "notes.insert_preview": { kind: "query", confirm: "none" },
   "notes.insert_summary": { kind: "mutation", confirm: "none" },
   "notes.read": { kind: "query", confirm: "none" },
   "notes.rename": { kind: "mutation", confirm: "none" },
@@ -1980,6 +2037,7 @@ export const METHOD_INFO = {
   "notes.tags": { kind: "query", confirm: "none" },
   "notes.templates": { kind: "query", confirm: "none" },
   "notes.tree": { kind: "query", confirm: "none" },
+  "notes.with_tag": { kind: "query", confirm: "none" },
   "observe.kill": { kind: "mutation", confirm: "always" },
   "observe.port_list": { kind: "query", confirm: "none" },
   "observe.problems": { kind: "query", confirm: "none" },
@@ -2251,12 +2309,17 @@ export const RPC_ERROR_CODES = [
   "notes.conflict",
   "notes.disabled",
   "notes.exists",
+  "notes.insert_has_secret",
+  "notes.insert_target_changed",
+  "notes.insert_title_has_secret",
+  "notes.insert_vault_changed",
   "notes.invalid_image",
   "notes.invalid_input",
   "notes.invalid_name",
   "notes.invalid_template",
   "notes.link_scan_incomplete",
   "notes.not_found",
+  "notes.not_writable",
   "notes.open_unsaved",
   "notes.out_of_vault",
   "notes.response_target_changed",
@@ -2264,6 +2327,7 @@ export const RPC_ERROR_CODES = [
   "notes.stale_cursor",
   "notes.summary_broken",
   "notes.target_unsaved",
+  "notes.through_link",
   "notes.too_large",
   "observe.file_outside_roots",
   "observe.invalid_cursor",
