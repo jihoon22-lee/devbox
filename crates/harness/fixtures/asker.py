@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 WORDS = ("call", "calls", "shell", "tools")
 OURS = "devbox_delegate_"
@@ -308,6 +309,13 @@ class Work:
 
     def ask(self, calls):
         """A line for each, in the order their results come; those of no tool that was given come first."""
+        ready = os.getenv("DEVBOX_FAKE_TURN_READY")
+        if ready:
+            deadline = time.monotonic() + 30
+            while not os.path.exists(ready):
+                if self.stopped or time.monotonic() >= deadline:
+                    return "Turn was not observed"
+                time.sleep(0.01)
         names, into, said, out = self.given.names(), queue.Queue(), [], 0
         for name, arguments in calls:
             with self.lock:
