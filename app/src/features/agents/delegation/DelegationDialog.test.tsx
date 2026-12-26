@@ -236,6 +236,41 @@ test("a refused pair is identified in its row and leaving asks first", async () 
   expect(onClose).toHaveBeenCalledOnce();
 });
 
+test.each(["step", "probe", "profiles"])("an enabled grant can be revoked without %s", async (missing) => {
+  const wire = new StartWire({});
+  wire.capabilities = missing === "probe" ? null : support;
+  if (missing === "probe") wire.answers["agents.capabilities"] = () => ({ error: { code: "internal" } });
+  if (missing !== "profiles") wire.answers["agents.profiles"] = () => ({ result: { items: profiles } });
+  wire.answers["agents.delegation"] = () => ({
+    result: {
+      ...fresh,
+      enabled: true,
+      step: missing === "step" ? null : "edits",
+      pairs: [{ ...pair, recheck: "profile" }],
+    },
+  });
+  wire.answers["agents.set_delegation"] = () => ({ result: { ...fresh, version: 3 } });
+  const task = chatTask("revoke");
+  const feed = feedOf(wire.client, task.id);
+  feed.accept(conversation(task.id, { delegates: true, generation: 7 }));
+  render(
+    <RpcProvider client={wire.client}>
+      <ChatHeader task={task} feed={feed} />
+    </RpcProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "작업 위임: 켜짐" }));
+  fireEvent.click(await screen.findByRole("button", { name: "작업 위임 끄기" }));
+  await waitFor(() => expect(wire.requests("agents.set_delegation")).toHaveLength(1));
+  expect(wire.request("agents.set_delegation").params).toMatchObject({
+    id: task.id,
+    generation: 7,
+    version: 2,
+    enabled: false,
+    pairs: [],
+  });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
 test("the header uses enabled, restores focus and omits the button for children", async () => {
   const wire = new StartWire({});
   wire.capabilities = support;

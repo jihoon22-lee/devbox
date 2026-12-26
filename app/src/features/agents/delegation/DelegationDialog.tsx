@@ -17,7 +17,7 @@ import { PairList } from "./PairList";
 import { fits, fromSeen, type PairDraft, stepsFor } from "./pairs";
 import { useDelegation } from "./useDelegation";
 
-type Existing = { task: AgentTask; chat: ChatConversation };
+type Existing = { task: AgentTask; chat: ChatConversation; revokeOnly?: boolean };
 type Draft = { draft: StartDraft; tool: string; onChange(pairs: PairDraft[] | undefined): void };
 interface Props {
   of: Existing | Draft;
@@ -141,8 +141,15 @@ function Editor({
       (trigger.current?.isConnected && trigger.current !== document.body ? trigger.current : add.current)?.focus();
     });
   }
+  const revokeOnly = "task" in of && of.revokeOnly;
   const blocked =
-    busy || !tools.data || !step || conflict || !!edit || (enabled && (!pairs.length || pairs.length > 8 || invalid));
+    busy ||
+    revokeOnly ||
+    !tools.data ||
+    !step ||
+    conflict ||
+    !!edit ||
+    (enabled && (!pairs.length || pairs.length > 8 || invalid));
   const reopen =
     enabled &&
     !now?.enabled &&
@@ -176,14 +183,22 @@ function Editor({
             <Button disabled={busy} onClick={close}>
               취소
             </Button>
-            <Button disabled={blocked} variant="primary" onClick={() => onSave(enabled, pairs)}>
-              저장
-            </Button>
+            {now?.enabled && (revokeOnly || !step || !tools.data) ? (
+              <Button disabled={busy || conflict || !!edit} variant="primary" onClick={() => onSave(false, [])}>
+                작업 위임 끄기
+              </Button>
+            ) : (
+              <Button disabled={blocked} variant="primary" onClick={() => onSave(enabled, enabled ? pairs : [])}>
+                저장
+              </Button>
+            )}
           </>
         }
       >
         <fieldset className={s.places} disabled={busy || conflict}>
-          {!tools.data ? (
+          {revokeOnly ? (
+            <p role="alert">이 도구가 작업 위임을 지원하는지 확인할 수 없습니다. 켜 둔 위임은 끌 수 있습니다.</p>
+          ) : !tools.data ? (
             tools.error ? (
               <p role="alert">{messageText(tools.error.code, tools.error.detail)}</p>
             ) : (

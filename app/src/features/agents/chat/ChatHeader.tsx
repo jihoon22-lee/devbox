@@ -77,15 +77,16 @@ function DelegationButton({ feed, task }: { feed: Feed; task: AgentTask }) {
   const known = useConversation(feed, (chat) => chat.delegates);
   const support = useRpcQuery("agents.capabilities", { profile: task.profile }, { enabled: !child });
   const available = !child && !support.isError && supportsDelegation(support.data);
-  const state = useRpcQuery("agents.delegation", { id: task.id }, { enabled: available && !!known, staleTime: 0 });
+  const state = useRpcQuery("agents.delegation", { id: task.id }, { enabled: !child && !!known, staleTime: 0 });
   const chat = useConversation(feed, (now) => (open ? now : undefined)) ?? feed.conversation();
-  if (!chat || (!open && (!available || (known && !state.data)))) return null;
+  if (!chat || (!open && (child || (!available && !(known && state.data?.enabled)) || (known && !state.data))))
+    return null;
   return (
     <>
       <Button size="sm" aria-live="polite" onClick={() => setOpen(true)}>
         {delegationState(!!state.data?.enabled)}
       </Button>
-      {open && <DelegationDialog of={{ task, chat }} onClose={() => setOpen(false)} />}
+      {open && <DelegationDialog of={{ task, chat, revokeOnly: !available }} onClose={() => setOpen(false)} />}
     </>
   );
 }
