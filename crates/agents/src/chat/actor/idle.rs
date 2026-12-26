@@ -12,6 +12,7 @@ use crate::{
     },
     service::Result,
 };
+use devbox_harness::{adapter::rpc::dialogs::only_draws, client::Received, wire::Entry};
 use devbox_protocol::Internal;
 use futures::FutureExt;
 use std::sync::Arc;
@@ -40,6 +41,18 @@ impl Rest {
             used: now,
             again: now,
             later: Vec::new(),
+        }
+    }
+
+    /// Whatever the tool tells is a use of the conversation, but for what nobody reads here.
+    pub(super) fn told(&mut self, entry: &Received) {
+        let unread = match entry.entry {
+            Entry::Err => true,
+            Entry::Out => only_draws(&entry.body),
+            _ => false,
+        };
+        if !unread {
+            self.used = Instant::now();
         }
     }
 }
@@ -73,29 +86,41 @@ impl Actor {
     pub(super) async fn rest_after(&mut self, scan: impl Future<Output = StillRunning>) {
         let limit = self.svc.idle_limit();
         let svc = self.svc.clone();
-        let Some(link) = &mut self.link else {
-            return;
-        };
-        let running = tokio::select! {
-            biased;
-            _ = svc.stop.cancelled() => return,
-            Some(taken) = self.inbox.next() => return self.take_up(taken).await,
-            entry = link.client.next() => return self.records(entry).await,
-            running = scan => running,
+        let mut scan = std::pin::pin!(scan);
+        let running = loop {
+            let Some(link) = &mut self.link else {
+                return;
+            };
+            let entry = tokio::select! {
+                biased;
+                _ = svc.stop.cancelled() => return,
+                Some(taken) = self.inbox.next() => return self.take_up(taken).await,
+                running = &mut scan => break running,
+                entry = link.client.next() => entry,
+            };
+            if self.used_by(entry).await {
+                return;
+            }
         };
         match self.may_rest(&running, limit).await {
             Ok(true) => {}
             Ok(false) => return,
             Err(error) => return self.log_failure(&error),
         }
-        let Some(link) = &mut self.link else {
-            return;
-        };
         // The store was read meanwhile. A turn that began then would be cut off by the end.
-        if let Some(entry) = link.client.next().now_or_never() {
-            return self.records(entry).await;
+        for look in 0.. {
+            let Some(link) = &mut self.link else {
+                return;
+            };
+            let Some(entry) = link.client.next().now_or_never() else {
+                link.rests = true;
+                break;
+            };
+            // One that never falls silent is looked at again later.
+            if self.used_by(entry).await || look == 3 {
+                return;
+            }
         }
-        link.rests = true;
         tracing::info!(agent = %self.id, "ending the tool of a conversation that nobody uses");
         let ended = self.end_tool().await;
         let later = std::mem::take(&mut self.rest.later);
@@ -108,6 +133,13 @@ impl Actor {
             svc.reached(Fault::IdleStopping);
             self.open_for_waiting().await;
         }
+    }
+
+    /// Takes in what the tool told during the look. Whether that was a use, or its host is gone.
+    async fn used_by(&mut self, entry: Option<Received>) -> bool {
+        let (gone, used) = (entry.is_none(), self.rest.used);
+        self.records(entry).await;
+        gone || self.rest.used != used
     }
 
     async fn may_rest(&mut self, running: &StillRunning, limit: Duration) -> Result<bool> {
