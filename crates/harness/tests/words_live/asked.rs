@@ -1,6 +1,5 @@
 //! The server that Devbox is to inject: every fake starts it as its tool does (who starts it, and
-//! what its standard input is), and the words that use it. No adapter injects it yet, so the test
-//! does it where each tool takes it.
+//! what its standard input is), and the words that use it.
 
 use super::{ALL, Hook, Live, PATIENCE, Place, fixtures};
 use crate::{common, running};
@@ -150,6 +149,7 @@ fn open(place: &Place) -> (Live, Rc<Seen>) {
         extra,
         sent: Some(Box::new(sent)),
         heard: Box::new(heard),
+        ..Hook::default()
     };
     let mut live = Live::hooked(place, "f-1", None, hook);
     live.opened();
@@ -400,4 +400,48 @@ fn malformed_replies_registration_and_cancellation() {
         .status()
         .expect("python3");
     assert!(status.success());
+}
+
+#[test]
+fn a_profile_with_its_own_servers_keeps_them() {
+    let place = Place::new(Family::Claude);
+    place.set_up(json!({"askMcp": true}));
+    let script = fixtures().join("../tests/words_live/ping.py");
+    let log = place.home.path().join("list.jsonl");
+    let profile = [
+        "--strict-mcp-config",
+        r#"--mcp-config={"mcpServers":{"personal":{"command":"user-server"}}}"#,
+    ];
+    let hook = Hook {
+        profile: profile.map(str::to_string).into(),
+        delegate: Some(devbox_harness::delegate::Delegate {
+            server: NAME.into(),
+            program: "python3".into(),
+            arguments: vec![
+                script.display().to_string(),
+                log.display().to_string(),
+                "list_targets".into(),
+            ],
+        }),
+        ..Hook::default()
+    };
+    let mut live = Live::hooked(&place, "f-1", None, hook);
+    live.opened();
+    let record = place.record();
+    let args = record[0]["start"]["args"].as_array().expect("arguments");
+    assert_eq!(args[..2], profile);
+    assert_eq!(
+        args.iter()
+            .filter(|arg| arg.as_str().expect("argument").starts_with("--mcp-config="))
+            .count(),
+        2
+    );
+    assert_eq!(answers(&mut live, "call: list_targets {}"), ["결과: pong"]);
+    assert!(
+        place
+            .record()
+            .iter()
+            .any(|entry| entry["line"]["response"]["response"]
+                == json!({"behavior":"allow", "updatedInput": {}}))
+    );
 }

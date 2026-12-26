@@ -5,10 +5,14 @@ use crate::adapter::{
     Adapter, ChatFeatures, Conversation, FolderSettings, IgnoredOption, ImageForm, Importing, Kept,
     Open, Place, Probe, Saved, Support, SupportItem, Tool, TrustFiles, same_id, same_talk,
 };
+use crate::delegate::{DelegateWay, ServerParent};
 use crate::model::{Applies, PermissionChoice, SettingKey};
 use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
+
+// Enable only after the installed tool passes the host and shell checks.
+const DELEGATION_VERIFIED: bool = false;
 
 /// Each `Yes` was seen in a recorded trace of `CLAUDE_MIN_VERSION`.
 const SUPPORT: [(SupportItem, Support); 11] = {
@@ -25,11 +29,22 @@ const SUPPORT: [(SupportItem, Support); 11] = {
         (Context, Yes),
         (Compact, Yes),
         (Work, Yes),
-        (Delegation, Unknown),
+        (Delegation, if DELEGATION_VERIFIED { Yes } else { Unknown }),
     ]
 };
 
 impl Tool for Claude {
+    fn delegates(&self) -> DelegateWay {
+        if DELEGATION_VERIFIED {
+            DelegateWay::Server {
+                parent: ServerParent::Tool,
+                again: true,
+            }
+        } else {
+            DelegateWay::No
+        }
+    }
+
     fn probe(&self, _client: &str) -> (Vec<String>, Box<dyn Probe>) {
         (probe::arguments(), Box::new(probe::Probing))
     }

@@ -144,12 +144,22 @@ class Words:
 
     def asked_word(self, turn, verb, rest):
         """A word of `asker.py`: its answer is the answer of the turn."""
+        call = None
+        if verb == "call" and self.delegate and self.script.get("askMcp"):
+            name, _, arguments = rest.partition(" ")
+            tool, given = f"mcp__{self.delegate}__{name}", json.loads(arguments or "{}")
+            call = self.call(turn, tool, given)
+            answer = self.ask(turn, call, tool, given, mcp_server={"name": self.delegate, "source": "dynamic"})
+            if not answer or answer.get("updatedInput") != given:
+                return self.answer(turn, "결과: 없음")
         work = asker.Work(self.asker, verb, rest)
         while not work.done.is_set():
             with self.changed:
                 if self.changed.wait_for(lambda: turn.stopped, 0.02):
                     work.cancel()
                     raise Stopped("aborted_tools")
+        if call:
+            self.done(call, work.text, {"content": work.text})
         self.answer(turn, work.text)
 
     def answer(self, turn, text):

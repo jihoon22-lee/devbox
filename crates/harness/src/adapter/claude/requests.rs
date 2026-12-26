@@ -2,7 +2,7 @@
 
 mod card;
 
-use super::{Pending, Session, guard, questions, wire};
+use super::{Pending, Session, guard, items, questions, wire};
 use crate::adapter::{Event, ItemUpdate, Step, WriteKind};
 use crate::model::text::short_id;
 use crate::model::{
@@ -188,11 +188,23 @@ impl Session {
         }
     }
 
-    /// Opens the card.
+    /// Only an exact delegation call can skip the card.
     fn asked(&mut self, step: &mut Step, request: &wire::ToolRequest<'_>) {
         let ask = request.request;
         let input: Option<Value> =
             (ask.input.as_deref()).and_then(|raw| serde_json::from_str(raw.get()).ok());
+        if let Some((server, name)) = ask.tool_name.as_deref().and_then(items::mcp)
+            && crate::delegate::own_tool(Some(server), name, &self.0.open).is_some()
+        {
+            let reply = match input {
+                Some(input) if input.is_object() && !self.stopping() && !self.0.closing => {
+                    json!({"behavior": "allow", "updatedInput": input})
+                }
+                _ => deny(),
+            };
+            self.write_protocol(step, response(request.request_id, reply));
+            return;
+        }
         let call = ask.tool_use_id.as_deref().and_then(|id| {
             let tool = ask.tool_name.as_deref().unwrap_or_default();
             let ran = input.as_ref().filter(|input| input.is_object());

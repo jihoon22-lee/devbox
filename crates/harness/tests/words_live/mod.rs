@@ -142,6 +142,8 @@ type Rewrite = Box<dyn Fn(&mut Value) -> bool>;
 /// What a test puts between the adapter and the tool: more arguments, a change of each line that
 /// is written, and the lines it answers itself in place of the adapter.
 pub struct Hook {
+    pub profile: Vec<String>,
+    pub delegate: Option<devbox_harness::delegate::Delegate>,
     pub extra: Vec<String>,
     pub sent: Option<Rewrite>,
     pub heard: Heard,
@@ -150,6 +152,8 @@ pub struct Hook {
 impl Default for Hook {
     fn default() -> Self {
         Self {
+            profile: Vec::new(),
+            delegate: None,
             extra: Vec::new(),
             sent: None,
             heard: Box::new(|_| None),
@@ -262,10 +266,11 @@ impl Live {
             unsure: false,
             pi_home: None,
             from_terminal: false,
-            delegate: None,
+            delegate: hook.delegate.clone(),
             client: "0.0.0".into(),
         };
         let mut process = program(place);
+        process.args(&hook.profile);
         if matches!(place.family, Family::OpenCode | Family::Antigravity) {
             acp::prepare(&mut process, place, adapter_of, &mut open);
         }

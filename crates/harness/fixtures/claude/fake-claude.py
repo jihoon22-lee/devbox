@@ -21,6 +21,7 @@ import signal
 import sys
 import threading
 import time
+from subprocess import TimeoutExpired
 
 sys.dont_write_bytecode = True  # the folder is a part of the repository
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))  # also under `-I`
@@ -282,7 +283,18 @@ class Fake(Kept, Model):
 
     # The end
 
+    def close_server(self):
+        if self.asker.server:
+            process = self.asker.server.process
+            self.asker.close()
+            try:
+                process.wait(timeout=2)
+            except TimeoutExpired:
+                process.kill()
+                process.wait()
+
     def on_term(self, *_):
+        self.close_server()
         asker.stop_shells()
         self.log(end="SIGTERM")
         with self.changed:
@@ -305,7 +317,9 @@ class Fake(Kept, Model):
         if "--resume" not in self.given and there:
             return f"Error: Session ID {self.session} is already in use."
         self.hold()
-        self.asker.take(servers_of(sys.argv[1:]))
+        servers = servers_of(sys.argv[1:])
+        self.delegate = next((name for name in servers if name.startswith(asker.OURS)), None)
+        self.asker.take(servers)
         worker = threading.Thread(target=self.work, daemon=True)
         worker.start()
         for line in sys.stdin.buffer:
@@ -317,6 +331,7 @@ class Fake(Kept, Model):
             self.changed.notify_all()
         while worker.is_alive():  # with a limit: only then a signal is handled
             worker.join(0.05)
+        self.close_server()
 
 
 class Scripted(Words, Fake):

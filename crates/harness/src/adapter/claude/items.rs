@@ -119,6 +119,10 @@ pub(super) fn files(
     }
 }
 
+pub(super) fn mcp(name: &str) -> Option<(&str, &str)> {
+    name.strip_prefix("mcp__")?.split_once("__")
+}
+
 /// The body of a call that has not run yet. `None` for the calls that are no items.
 pub(super) fn body(tool: &str, input: &Value) -> Option<ChatItemBody> {
     let name = tool;
@@ -155,8 +159,7 @@ pub(super) fn body(tool: &str, input: &Value) -> Option<ChatItemBody> {
             edited(&text(&input.notebook_path), ChatFileChange::Edit, diff)
         }
         _ => {
-            let mcp = name.strip_prefix("mcp__");
-            let (server, name) = match mcp.and_then(|rest| rest.split_once("__")) {
+            let (server, name) = match mcp(name) {
                 Some((server, tool)) => (Some(visible(server)), tool),
                 None => (None, name),
             };
