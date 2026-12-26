@@ -195,6 +195,11 @@ impl Tool for Pi {
         (arguments.map(Into::into).into(), Box::new(probing))
     }
 
+    /// It loads every extension before it answers: 19 to 28 seconds where many were installed.
+    fn probe_limit(&self) -> Duration {
+        Duration::from_secs(60)
+    }
+
     fn action_words(&self) -> &'static [&'static str] {
         &[
             "install",
