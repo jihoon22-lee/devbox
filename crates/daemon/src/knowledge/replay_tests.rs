@@ -8,6 +8,7 @@ struct Fixture {
     home: tempfile::TempDir,
     index: IndexDb,
     db: Db,
+    pause: Option<Arc<tokio::sync::Barrier>>,
 }
 
 impl Fixture {
@@ -25,7 +26,12 @@ impl Fixture {
             "1.0.0",
             devbox_search::MIGRATIONS,
         )?;
-        Ok(Self { home, index, db })
+        Ok(Self {
+            home,
+            index,
+            db,
+            pause: None,
+        })
     }
 
     fn marker(&self) -> PathBuf {
@@ -88,7 +94,10 @@ impl Fixture {
         let sink = SearchSink(search.clone());
         config.sink = match hide {
             Some(rel) => Arc::new(HideAfterScan(sink, base.join("notes").join(rel))),
-            None => Arc::new(sink),
+            None => match &self.pause {
+                Some(pause) => Arc::new(PauseBatch(sink, pause.clone())),
+                None => Arc::new(sink),
+            },
         };
         config.replay_sink = search.rebuilt();
         let notes = Arc::new(NotesService::new(config)?);
@@ -103,11 +112,11 @@ impl Fixture {
 // Hide a file or directory after rescan has read the vault and before replay lists it.
 struct HideAfterScan(SearchSink, PathBuf);
 impl NoteSink for HideAfterScan {
-    fn indexed(&self, notes: Vec<SinkNote>) -> BoxFuture<()> {
+    fn indexed(&self, source: Vec<u8>, notes: Vec<SinkNote>) -> BoxFuture<()> {
         if self.1.exists() {
             fs::rename(&self.1, self.1.with_file_name(".hidden")).expect("hide fixture path");
         }
-        self.0.indexed(notes)
+        self.0.indexed(source, notes)
     }
     fn removed(&self, paths: Vec<String>) -> BoxFuture<()> {
         self.0.removed(paths)
@@ -334,5 +343,85 @@ async fn look_swapped_vault_hides_hits_before_and_after_the_scan() -> anyhow::Re
     b.notes.start().await?;
     assert_eq!(hits(&b.search, Scope::Notes, "삭제API").await, 0);
     assert_eq!(hits(&b.search, Scope::Notes, "새노트API").await, 1);
+    Ok(())
+}
+
+// Stop with the old text in hand, and again after search received it but
+// before notes can notice the swap or start indexing the new vault.
+struct PauseBatch(SearchSink, Arc<tokio::sync::Barrier>);
+impl NoteSink for PauseBatch {
+    fn indexed(&self, source: Vec<u8>, notes: Vec<SinkNote>) -> BoxFuture<()> {
+        let stop = notes.iter().any(|note| note.path == "privateAPI.md");
+        let pause = self.1.clone();
+        let send = self.0.indexed(source, notes);
+        Box::pin(async move {
+            if stop {
+                pause.wait().await;
+                pause.wait().await;
+            }
+            send.await;
+            if stop {
+                pause.wait().await;
+                pause.wait().await;
+            }
+        })
+    }
+    fn removed(&self, paths: Vec<String>) -> BoxFuture<()> {
+        self.0.removed(paths)
+    }
+}
+
+#[tokio::test]
+async fn handoff_in_flight_drops_old_text_and_rescans() -> anyhow::Result<()> {
+    let mut f = Fixture::new()?;
+    let pause = Arc::new(tokio::sync::Barrier::new(2));
+    f.pause = Some(pause.clone());
+    let k = f.services(None, Arc::new(Hub::new()))?;
+    k.notes.rescan().await.expect("first scan");
+    let notes = k.notes.clone();
+    let write = tokio::spawn(async move {
+        notes
+            .create(devbox_notes::CreateNote {
+                folder: String::new(),
+                title: "privateAPI".into(),
+                template: None,
+            })
+            .await
+    });
+    let step = || tokio::time::timeout(Duration::from_secs(10), pause.wait());
+    step().await?;
+    let base = f.home.path();
+    fs::rename(base.join("notes"), base.join("previous"))?;
+    fs::create_dir(base.join("notes"))?;
+    fs::write(base.join("notes/new.md"), "새노트API")?;
+    step().await?;
+    step().await?;
+    let before = hits(&k.search, Scope::Notes, "privateAPI").await;
+    step().await?;
+    let _ = write.await?;
+    assert_eq!(before, 0);
+    assert_eq!(hits(&k.search, Scope::Notes, "새노트API").await, 1);
+    assert_eq!(hits(&k.search, Scope::Notes, "privateAPI").await, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn handoff_to_an_empty_vault_invalidates_mounted_searches() -> anyhow::Result<()> {
+    let f = Fixture::new()?;
+    let hub = Arc::new(Hub::new());
+    let k = f.services(None, hub.clone())?;
+    k.notes.rescan().await.expect("first scan");
+    let mut events = hub.subscribe("search.changed");
+    let rev = k.search.rev();
+    let base = f.home.path();
+    fs::rename(base.join("notes"), base.join("previous"))?;
+    fs::create_dir(base.join("notes"))?;
+    k.notes.rescan().await.expect("empty scan");
+    assert!(k.search.rev() > rev);
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(2), events.recv()).await?,
+        Some(devbox_core::HubMessage::Event { rev: changed, .. }) if changed > rev
+    ));
+    assert_eq!(hits(&k.search, Scope::Notes, "삭제API").await, 0);
     Ok(())
 }

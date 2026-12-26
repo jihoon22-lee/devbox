@@ -58,10 +58,10 @@ afterAll(() => {
   else Reflect.deleteProperty(document, "elementFromPoint");
 });
 const shown = () => ({ id: databaseId, path: pagePath, fieldsRev: "one" });
-const occupant = (item: Row) => ({
+const occupant = (item: Row, revision = "one") => ({
   database: databaseId,
   page: { path: pagePath },
-  definition: { id: databaseId, fieldsRev: "one", fields },
+  definition: { id: databaseId, fieldsRev: revision, fields },
   row: item,
 });
 function refresh() {
@@ -110,6 +110,11 @@ async function show() {
     </RpcProvider>,
   );
   return screen.findByRole("region", { name: "데이터베이스의 보드" });
+}
+async function dropOnDone() {
+  await show();
+  start();
+  fireEvent.pointerUp(window, at(300));
 }
 test("daemon order, counts, empty values, unknown options and a suggested repair", async () => {
   const odd = row("이름", "진행중");
@@ -228,9 +233,7 @@ test("a late save clears an open_unsaved line and a removed choice hides retry",
   wire.handlers["notes.row_update"] = () => {
     throw new RpcError("notes.open_unsaved");
   };
-  await show();
-  start();
-  fireEvent.pointerUp(window, at(300));
+  await dropOnDone();
   await screen.findByText("다시 시도");
   fields = [{ ...field, options: [] }];
   refresh();
@@ -316,9 +319,7 @@ test("the same place gets focus when a filter removes the moved card", async () 
     groups[0] = group("doing", row("나"));
     return { path: "점검.md", row: "점검", value: "done", left: { key: "state", op: "is", value: "doing" } };
   };
-  await show();
-  start();
-  fireEvent.pointerUp(window, at(300));
+  await dropOnDone();
   await waitFor(() => expect(card("나")).toHaveFocus());
   expect(writes()).toHaveLength(1);
 });
@@ -411,9 +412,7 @@ test("a refusal follows a renamed definition, never a replacement at its old pat
   wire.handlers["notes.row_update"] = () => {
     throw new RpcError("notes.busy");
   };
-  await show();
-  start();
-  fireEvent.pointerUp(window, at(300));
+  await dropOnDone();
   await screen.findByText("다시 시도");
   cleanup();
   databaseId = "different";
@@ -432,9 +431,7 @@ test("a removed choice leaves the attempted value in the refusal", async () => {
   wire.handlers["notes.row_update"] = () => {
     throw new RpcError("notes.state_changed", { what: "value", current: null });
   };
-  await show();
-  start();
-  fireEvent.pointerUp(window, at(300));
+  await dropOnDone();
   await screen.findByText("‘완료’으로 바꾸기");
   fields = [{ ...field, options: [] }];
   refresh();
@@ -580,21 +577,22 @@ test.each(["drag", "list"])("anonymous %s never moves a replacement after refres
   expect(Object.values(useRowChanges.getState().changes)[0]).toMatchObject({ state: "unsure", value: "done" });
 });
 
-test("an override waits for a second press when the option was renamed", async () => {
+test.each([false, true])("an override needs consent after a rename (busy first: %s)", async (busy) => {
   wire.handlers["notes.row_update"] = () => {
+    if (busy && writes().length === 2) throw new RpcError("notes.busy");
     throw new RpcError("notes.state_changed", { what: "value", current: null });
   };
-  await show();
-  start();
-  fireEvent.pointerUp(window, at(300));
+  wire.handlers["notes.row"] = () => occupant(row("점검", null), fieldsRev);
+  await dropOnDone();
+  const override = await screen.findByText("‘완료’으로 바꾸기");
+  if (busy) fireEvent.click(override);
+  const retry = busy ? await screen.findByText("다시 시도") : override;
   fields = [{ ...field, options: [{ value: "done", name: "취소" }] }];
   fieldsRev = "two";
-  const answer = occupant(row("점검", null));
-  answer.definition.fieldsRev = fieldsRev;
-  wire.handlers["notes.row"] = () => answer;
-  fireEvent.click(await screen.findByText("‘완료’으로 바꾸기"));
-  await screen.findByText("‘취소’으로 바꾸기");
-  expect(writes()).toHaveLength(1);
-  fireEvent.click(screen.getByText("‘취소’으로 바꾸기"));
-  await waitFor(() => expect(writes()[1]).toMatchObject({ database: { fieldsRev }, change: { value: "done" } }));
+  fireEvent.click(retry);
+  const renamed = await screen.findByText("‘취소’으로 바꾸기");
+  const sent = busy ? 2 : 1;
+  expect(writes()).toHaveLength(sent);
+  fireEvent.click(renamed);
+  await waitFor(() => expect(writes()[sent]).toMatchObject({ database: { fieldsRev }, change: { value: "done" } }));
 });

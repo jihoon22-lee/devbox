@@ -24,6 +24,8 @@ export interface PendingChange {
   newId?: boolean;
   text?: string;
   current?: CellValue | null;
+  /** The definition shown for an override, even when a later refusal replaces the message. */
+  overrideRev?: string;
   evidence?: RowEvidence;
   needsRead?: boolean;
 }
@@ -291,7 +293,7 @@ function refuse(key: string, change: Change, error: unknown) {
   const detail = e.detail as { what?: string; current?: CellValue | null } | undefined;
   if (e.code === "notes.state_changed" && detail?.what === "value" && detail.current !== undefined) {
     confirm(change, detail.current);
-    put(key, { ...change, state: "refused", current: detail.current });
+    put(key, { ...change, state: "refused", current: detail.current, overrideRev: change.database.fieldsRev });
     return;
   }
   const reason = messageFor(e.code, e.detail);
@@ -352,6 +354,7 @@ async function run(
     row: item.row ?? item.evidence?.assigned ?? null,
     evidence: item.evidence,
     newId: item.newId,
+    overrideRev: item.overrideRev,
   };
   let reason = unsure;
   const uncertain = () => put(key, { ...change, state: "unsure", text: reason });
@@ -393,7 +396,7 @@ async function run(
         change.field = definition.fields.find((f) => f.key === field.key)!;
         // A conflict button names a choice from the displayed definition.
         // Show the new label and value before accepting an override under a new revision.
-        const changedMeaning = item.current !== undefined && item.database.fieldsRev !== definition.fieldsRev;
+        const changedMeaning = item.overrideRev !== undefined && item.overrideRev !== definition.fieldsRev;
         if (changedMeaning || !matches({ ...change, value: was }, answer.row)) {
           const cell = answer.row.cells[field.key];
           if ((!changedMeaning && change.row === null) || cell?.issue) return unverified();
@@ -468,7 +471,7 @@ async function run(
     return uncertain();
   if ("done" in result) await saved(key, change, result.done, reread);
   else if ("refused" in result) {
-    // If the definition changed between lookup and write, retain the override guard.
+    // A concurrent definition edit can keep the explicit conflict button.
     const error = result.refused;
     if (error.code === "notes.state_changed" && (error.detail as { what?: string })?.what === "definition")
       change.current = item.current;

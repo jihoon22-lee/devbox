@@ -151,6 +151,22 @@ impl NotesService {
             return Err(NotesError::Scanning.into());
         }
         self.catch_up().await?;
+        // A deletion can free a slot while an omitted note still owns this ID.
+        // Keep the allocation lock through both the refresh and the later ID lookup.
+        let omitted = self.s.omitted.lock().expect("omitted").clone();
+        if !omitted.is_empty() {
+            self.refresh(omitted.into_iter().collect()).await?;
+            if self
+                .s
+                .index
+                .at_capacity()
+                .await
+                .internal("read note index")?
+                || !self.s.omitted.lock().expect("omitted").is_empty()
+            {
+                return Err(NotesError::NoteLimit.into());
+            }
+        }
         Ok(ids)
     }
 

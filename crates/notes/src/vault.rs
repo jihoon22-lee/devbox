@@ -91,7 +91,8 @@ pub fn ensure(vault: &Path) -> std::io::Result<bool> {
 
 pub struct Scan {
     pub files: Vec<String>,
-    pub truncated: bool,
+    /// Visible paths beyond the index limit. Their IDs may already be in use.
+    pub omitted: std::collections::BTreeSet<String>,
     /// A directory or entry could not be examined. The intentional note cap
     /// and excluded names are not enumeration failures.
     pub failed: bool,
@@ -101,7 +102,7 @@ pub struct Scan {
 pub fn scan(vault: &Path) -> Scan {
     let mut out = Vec::new();
     let mut stack = vec![(String::new(), vault.to_path_buf())];
-    let mut truncated = false;
+    let mut omitted = std::collections::BTreeSet::new();
     let mut failed = false;
     while let Some((rel, dir)) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -128,7 +129,7 @@ pub fn scan(vault: &Path) -> Scan {
                 stack.push((child, entry.path()));
             } else if kind.is_file() && is_note(&child) && !hidden(&child) {
                 if out.len() >= MAX_NOTES {
-                    truncated = true;
+                    omitted.insert(child);
                     continue;
                 }
                 out.push(child);
@@ -138,7 +139,7 @@ pub fn scan(vault: &Path) -> Scan {
     out.sort();
     Scan {
         files: out,
-        truncated,
+        omitted,
         failed,
     }
 }

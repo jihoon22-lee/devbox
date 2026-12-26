@@ -100,6 +100,8 @@ pub(crate) struct Inner {
     pub tree: Mutex<crate::tree::Snapshots>,
     /// Paths a refresh could not read or index, until one does.
     pub behind: Mutex<BTreeSet<String>>,
+    /// Unlike failed reads these paths compete for the next free index slot.
+    pub omitted: Mutex<BTreeSet<String>>,
     /// The orders that the pages of database views walk.
     pub pages: Mutex<crate::database_pages::Orders>,
     /// Serializes updates. While a complete scan is outstanding, the guarded
@@ -163,6 +165,7 @@ impl NotesService {
                 scan_error: AtomicBool::new(false),
                 tree: Mutex::default(),
                 behind: Mutex::default(),
+                omitted: Mutex::default(),
                 pages: Mutex::default(),
                 update: tokio::sync::Mutex::new(Some(0)),
                 ids: tokio::sync::Mutex::default(),

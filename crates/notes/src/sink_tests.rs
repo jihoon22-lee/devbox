@@ -12,7 +12,7 @@ enum Seen {
 #[derive(Default)]
 struct Recorder(Mutex<Vec<Seen>>);
 impl NoteSink for Recorder {
-    fn indexed(&self, notes: Vec<SinkNote>) -> BoxFuture<()> {
+    fn indexed(&self, _: Vec<u8>, notes: Vec<SinkNote>) -> BoxFuture<()> {
         let mut seen = self.0.lock().expect("recorder");
         seen.extend(
             notes
@@ -269,7 +269,7 @@ impl PausedSink {
     }
 }
 impl NoteSink for PausedSink {
-    fn indexed(&self, notes: Vec<SinkNote>) -> BoxFuture<()> {
+    fn indexed(&self, source: Vec<u8>, notes: Vec<SinkNote>) -> BoxFuture<()> {
         let pause = self.once.swap(false, std::sync::atomic::Ordering::SeqCst);
         let (seen, reached, release) = (
             self.seen.clone(),
@@ -281,7 +281,7 @@ impl NoteSink for PausedSink {
                 reached.notify_one();
                 release.notified().await;
             }
-            seen.indexed(notes).await;
+            seen.indexed(source, notes).await;
         })
     }
     fn removed(&self, paths: Vec<String>) -> BoxFuture<()> {

@@ -344,7 +344,7 @@ async fn note_results_are_bounded_and_inputs_checked() -> T {
             body: "needle".into(),
         })
         .collect();
-    s.svc.index_notes(notes).await;
+    s.svc.index_notes(Vec::new(), notes).await;
     let hits = s.notes("needle", 50).await?;
     assert_eq!((hits.items.len(), hits.truncated), (50, true));
     let hits = s.notes("needle", 10).await?;

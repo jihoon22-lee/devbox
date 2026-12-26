@@ -83,11 +83,14 @@ impl Sx {
     }
     pub async fn index_note(&self, path: &str, title: &str, body: &str) -> T {
         self.svc
-            .index_notes(vec![IndexedNote {
-                path: path.into(),
-                title: title.into(),
-                body: body.into(),
-            }])
+            .index_notes(
+                Vec::new(),
+                vec![IndexedNote {
+                    path: path.into(),
+                    title: title.into(),
+                    body: body.into(),
+                }],
+            )
             .await;
         Ok(())
     }

@@ -472,7 +472,7 @@ struct Held {
     go: Arc<Semaphore>,
 }
 impl NoteSink for Held {
-    fn indexed(&self, _: Vec<SinkNote>) -> BoxFuture<()> {
+    fn indexed(&self, _: Vec<u8>, _: Vec<SinkNote>) -> BoxFuture<()> {
         let (entered, go) = (self.entered.clone(), self.go.clone());
         Box::pin(async move {
             entered.notify_one();

@@ -21,7 +21,10 @@ pub(super) struct Knowledge {
 /// Note index results go to search (the two crates do not depend on each other).
 struct SearchSink(Arc<SearchService>);
 impl NoteSink for SearchSink {
-    fn indexed(&self, notes: Vec<SinkNote>) -> BoxFuture<()> {
+    fn rebound(&self) {
+        self.0.notes_changed();
+    }
+    fn indexed(&self, source: Vec<u8>, notes: Vec<SinkNote>) -> BoxFuture<()> {
         let search = self.0.clone();
         let notes = notes
             .into_iter()
@@ -31,7 +34,7 @@ impl NoteSink for SearchSink {
                 body: n.body,
             })
             .collect();
-        Box::pin(async move { search.index_notes(notes).await })
+        Box::pin(async move { search.index_notes(source, notes).await })
     }
     fn removed(&self, paths: Vec<String>) -> BoxFuture<()> {
         let search = self.0.clone();

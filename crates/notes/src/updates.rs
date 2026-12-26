@@ -49,6 +49,8 @@ impl NotesService {
         self.s.scan_failed.store(false, Ordering::SeqCst);
         self.s.scan_error.store(false, Ordering::SeqCst);
         self.s.behind.lock().expect("behind").clear();
+        self.s.omitted.lock().expect("omitted").clear();
+        self.s.sink.rebound();
         *self.s.pages.lock().expect("pages") = Default::default();
         *self.s.tree.lock().expect("tree") = Default::default();
         *partial = Some(self.s.docs.commit_revision());
@@ -106,7 +108,13 @@ impl NotesService {
     }
     async fn rescan_locked(&self, partial: &mut Option<u64>, batch: usize) -> R<()> {
         let mut told = Told::default();
-        let result = self.scan_vault(partial, batch, &mut told).await;
+        let mut result = self.scan_vault(partial, batch, &mut told).await;
+        // A sink can be waiting on the search writer when the root changes.
+        // Start the new scan under this same lock. Never publish the old paths for it.
+        if !self.s.index.current().await {
+            told = Told::default();
+            result = self.scan_vault(partial, batch, &mut told).await;
+        }
         // The flags first: whoever hears the notice reads them.
         self.s.scan_error.store(result.is_err(), Ordering::SeqCst);
         let failed = result.is_err() || told.incomplete;
@@ -123,30 +131,34 @@ impl NotesService {
         partial.get_or_insert_with(|| self.s.committed.load(Ordering::SeqCst));
         let revision = self.s.docs.commit_revision();
         let vault = self.vault().to_path_buf();
+        let source = self.s.index.source().await;
         let known = self.s.index.hashes().await.internal("read note index")?;
-        let (fresh, removed, bodies, incomplete) = tokio::task::spawn_blocking(move || {
-            let scan = vault::scan(&vault);
-            let mut incomplete = scan.truncated || scan.failed;
-            let mut seen = std::collections::HashSet::new();
-            let (mut fresh, mut bodies) = (Vec::new(), Vec::new());
-            for rel in scan.files {
-                let Some((hash, text)) = vault::read_note(&vault, &rel) else {
-                    incomplete = true;
-                    continue;
-                };
-                seen.insert(rel.clone());
-                if known.get(&rel) == Some(&hash) {
-                    continue;
+        let (fresh, removed, bodies, incomplete, omitted) =
+            tokio::task::spawn_blocking(move || {
+                let scan = vault::scan(&vault);
+                let mut incomplete = !scan.omitted.is_empty() || scan.failed;
+                let mut seen = std::collections::HashSet::new();
+                let (mut fresh, mut bodies) = (Vec::new(), Vec::new());
+                for rel in scan.files {
+                    let Some((hash, text)) = vault::read_note(&vault, &rel) else {
+                        incomplete = true;
+                        continue;
+                    };
+                    seen.insert(rel.clone());
+                    if known.get(&rel) == Some(&hash) {
+                        continue;
+                    }
+                    let note = analyze(&rel, hash, text.as_deref());
+                    bodies.push(text.unwrap_or_default());
+                    fresh.push(note);
                 }
-                let note = analyze(&rel, hash, text.as_deref());
-                bodies.push(text.unwrap_or_default());
-                fresh.push(note);
-            }
-            let removed: Vec<String> = known.into_keys().filter(|p| !seen.contains(p)).collect();
-            (fresh, removed, bodies, incomplete)
-        })
-        .await
-        .internal("scan note vault")?;
+                let removed: Vec<String> =
+                    known.into_keys().filter(|p| !seen.contains(p)).collect();
+                (fresh, removed, bodies, incomplete, scan.omitted)
+            })
+            .await
+            .internal("scan note vault")?;
+        *self.s.omitted.lock().expect("omitted") = omitted;
         told.incomplete = incomplete;
         // Before any note leaves the index: the tree must not call itself whole without it.
         told.flipped = incomplete && self.mark_tree(|tree| tree.scanned = false);
@@ -173,7 +185,7 @@ impl NotesService {
                 body,
             });
             self.s.index.bound_db().await.internal("check note vault")?;
-            self.s.sink.indexed(sink.collect()).await;
+            self.s.sink.indexed(source.clone(), sink.collect()).await;
             bodies = rest_bodies;
             let paths: Vec<String> = fresh.iter().map(|n| n.path.clone()).collect();
             told.databases |= self
@@ -215,6 +227,14 @@ impl NotesService {
         if self.rebind_locked(&mut partial).await? {
             self.rescan_locked(&mut partial, BATCH).await?;
         }
+        let result = self.replay_locked(&mut partial).await;
+        if !self.s.index.current().await {
+            return self.rescan_locked(&mut partial, BATCH).await;
+        }
+        result
+    }
+    async fn replay_locked(&self, partial: &mut Option<u64>) -> R<()> {
+        let source = self.s.index.source().await;
         // A path can disappear or change between rescan and replay, then
         // return with its old hash. That hash would skip the next rescan.
         let known = self.s.index.hashes().await;
@@ -258,10 +278,11 @@ impl NotesService {
             if !notes.is_empty() {
                 sent.extend(notes.iter().map(|n| n.path.clone()));
                 self.s.index.bound_db().await.internal("check note vault")?;
-                self.s.sink.indexed(notes).await;
+                self.s.sink.indexed(source.clone(), notes).await;
             }
         }
         complete &= known.is_empty();
+        self.s.index.bound_db().await.internal("check note vault")?;
         self.s.sink.retain(sent, complete).await;
         if !complete {
             partial.get_or_insert_with(|| self.s.committed.load(Ordering::SeqCst));
@@ -307,6 +328,9 @@ impl NotesService {
         let mut done = BTreeSet::new();
         let wanted: Vec<String> = paths.iter().filter(|p| !hidden(p)).cloned().collect();
         let result = self.read_again(paths, partial, &mut told, &mut done).await;
+        if !self.s.index.current().await {
+            return self.rescan_locked(partial, BATCH).await;
+        }
         {
             let mut behind = self.s.behind.lock().expect("behind");
             for path in wanted {
@@ -329,6 +353,7 @@ impl NotesService {
         done: &mut BTreeSet<String>,
     ) -> R<()> {
         // Read, or found to be gone: no longer missing for want of reading.
+        let source = self.s.index.source().await;
         let mut settled = Vec::new();
         for path in paths {
             if hidden(&path) {
@@ -359,10 +384,12 @@ impl NotesService {
                         self.s.scan_failed.store(true, Ordering::SeqCst);
                         told.flipped |= self.mark_tree(|tree| tree.scanned = false);
                         partial.get_or_insert_with(|| self.s.committed.load(Ordering::SeqCst));
+                        self.s.omitted.lock().expect("omitted").insert(name.clone());
                         done.insert(name);
                         continue;
                     }
                     if known.as_deref() == Some(hash.as_str()) {
+                        self.s.omitted.lock().expect("omitted").remove(&name);
                         done.insert(name);
                         continue;
                     }
@@ -372,7 +399,7 @@ impl NotesService {
                         title: note.title.clone(),
                         body: text.unwrap_or_default(),
                     };
-                    self.s.sink.indexed(vec![sink]).await;
+                    self.s.sink.indexed(source.clone(), vec![sink]).await;
                     told.databases |= self
                         .s
                         .index
@@ -398,6 +425,7 @@ impl NotesService {
                     told.databases |= databases;
                 }
             }
+            self.s.omitted.lock().expect("omitted").remove(&name);
             // The index has what the file says.
             if readable {
                 done.insert(name);

@@ -200,7 +200,8 @@ impl SearchService {
     pub fn code_files_visited(&self) -> u64 {
         self.s.visited.load(Ordering::SeqCst)
     }
-    fn changed(&self) {
+    /// A vault switch invalidates mounted queries even before any new notes arrive.
+    pub fn notes_changed(&self) {
         let rev = self.s.rev.fetch_add(1, Ordering::SeqCst) + 1;
         self.s.hub.publish::<SearchChangedTopic>(
             rev,
@@ -211,15 +212,15 @@ impl SearchService {
     }
 
     /// Notes the notes index (re)read. Same content changes nothing (R8).
-    pub async fn index_notes(&self, notes: Vec<IndexedNote>) {
-        if let Some(true) = self.write_ok(self.s.notes.upsert(notes)).await {
-            self.changed();
+    pub async fn index_notes(&self, source: Vec<u8>, notes: Vec<IndexedNote>) {
+        if let Some(true) = self.write_ok(self.s.notes.upsert(source, notes)).await {
+            self.notes_changed();
         }
     }
     /// Notes or folders the notes index dropped.
     pub async fn remove_notes(&self, paths: Vec<String>) {
         if let Some(true) = self.write_ok(self.s.notes.remove(paths)).await {
-            self.changed();
+            self.notes_changed();
         }
     }
 
@@ -231,7 +232,7 @@ impl SearchService {
             return;
         };
         if changed {
-            self.changed();
+            self.notes_changed();
         }
         if complete
             && self.s.failures.load(Ordering::SeqCst) == 0

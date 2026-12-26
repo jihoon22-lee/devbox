@@ -402,6 +402,22 @@ async fn look_limit_refuses_both_creates_before_writing() -> T {
         NotesError::NoteLimit
     );
     assert_eq!(files(&n), before);
+    n.write("omitted.md", row("ops/check", ""));
+    refresh(&n, &["omitted.md"]).await.expect("overflow");
+    std::fs::remove_file(n.vault().join("first.md"))?;
+    refresh(&n, &["first.md"]).await.expect("one slot");
+    let before = files(&n);
+    assert_eq!(
+        domain(new_row(&n, &db, "check", "duplicate").await),
+        NotesError::NoteLimit
+    );
+    assert_eq!(files(&n), before);
+    refresh(&n, &["1.md"]).await.expect("another slot");
+    assert_eq!(
+        domain(new_row(&n, &db, "check", "duplicate").await),
+        taken("omitted.md", "check-2")
+    );
+    assert_eq!(files(&n), before);
     mode(&n, "private.md", 0o644);
     Ok(())
 }

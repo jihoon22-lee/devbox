@@ -45,7 +45,10 @@ pub struct SinkNote {
 /// exit in between is repaired by the next scan. Search requests a replay on
 /// the next start if it missed a write.
 pub trait NoteSink: Send + Sync {
-    fn indexed(&self, notes: Vec<SinkNote>) -> BoxFuture<()>;
+    /// The vault bound before the batch was read, even if the path has since changed.
+    fn indexed(&self, source: Vec<u8>, notes: Vec<SinkNote>) -> BoxFuture<()>;
+    /// Invalidate open results even when the new vault has no batches.
+    fn rebound(&self) {}
     /// Paths of notes or folders (everything below them is gone too).
     fn removed(&self, paths: Vec<String>) -> BoxFuture<()>;
     /// Keep only paths actually sent during replay. An incomplete feed must
@@ -56,7 +59,7 @@ pub trait NoteSink: Send + Sync {
 }
 pub struct NoSink;
 impl NoteSink for NoSink {
-    fn indexed(&self, _: Vec<SinkNote>) -> BoxFuture<()> {
+    fn indexed(&self, _: Vec<u8>, _: Vec<SinkNote>) -> BoxFuture<()> {
         Box::pin(async {})
     }
     fn removed(&self, _: Vec<String>) -> BoxFuture<()> {
@@ -164,6 +167,11 @@ impl NoteIndex {
             vault,
             bound: Default::default(),
         })
+    }
+
+    /// Only called under the update lock after binding, before reading any files.
+    pub(crate) async fn source(&self) -> Vec<u8> {
+        self.bound.lock().await.clone().expect("bound note vault")
     }
 
     pub(crate) async fn current(&self) -> bool {

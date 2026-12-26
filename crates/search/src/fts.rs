@@ -316,10 +316,26 @@ impl NoteIndex {
         Ok(&self.db)
     }
     /// `true` when any stored content changed. A leading BOM is not indexed.
-    pub async fn upsert(&self, notes: Vec<IndexedNote>) -> Result<bool, CoreError> {
+    pub async fn upsert(
+        &self,
+        source: Vec<u8>,
+        notes: Vec<IndexedNote>,
+    ) -> Result<bool, CoreError> {
+        let bound = self.vault.is_some();
         self.bound_db()
             .await?
             .write(move |tx| {
+                // A lookup can rebind search while this batch is waiting for its write.
+                // Compare inside the insertion transaction, not against the in-memory ID.
+                if bound
+                    && !tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM search_vault WHERE id=?1)",
+                        [&source],
+                        |row| row.get::<_, bool>(0),
+                    )?
+                {
+                    return Ok(false);
+                }
                 let mut changed = false;
                 for n in notes.iter().filter(|n| indexable(&n.path)) {
                     changed |= upsert_one(tx, n)?;
