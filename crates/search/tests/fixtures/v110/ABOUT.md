@@ -1,7 +1,7 @@
 # Unseen examples for PR16
 
 Generated with Python 3.14.4 in isolated mode and integer seed 71824613.
-Run `python3 -I /home/jihoon/projects/devbox/.git/devbox-verification/v110/pr16/unseen/make.py 71824613` with the supplied input directory in place.
+Run `python3 -I make.py 71824613` with the supplied input directory in place.
 The script reads the supplied lists and screen models, writes UTF-8 data here and checks its counts and references.
 The examples use invented dialogue, titles and tasks. Only the supplied file inventories and exclusion pairs describe real paths.
 
@@ -45,3 +45,4 @@ The 60 single-task sequences have two to six steps. Fifteen resend the same mess
 15 include a stopped turn and 30 cover other sequences. The first report, folder ownership and sampling each
 split 30 to 30. Completed turns should each yield one notification before the next completion.
 A turn stopped with Esc should yield none.
+The generator names the input folder it had on the PC that made the sets. The regression tests read only the files kept here.
