@@ -53,6 +53,23 @@ describe("TableBlock", () => {
     expect(rows(render(answer(table(201), false, opened)).container)).toBe(201);
   });
 
+  it("resolves links in expanded rows with the final definitions after a return", async () => {
+    const opened = new Map<string, unknown>();
+    const prefix = "x".repeat(70000) + "\n\n" + table(200) + "| [go][dest] | x |\n\n[dest]: https://example.org/v1";
+    const first = render(answer(prefix, true, opened));
+    first.unmount();
+    const expandedTarget = async (owner: Map<string, unknown>) => {
+      const view = render(answer(prefix + "2\n", false, owner));
+      fireEvent.click(await screen.findByRole("button", { name: "모두 보기" }));
+      const target = view.container.querySelector("tbody a")?.getAttribute("title");
+      view.unmount();
+      return target;
+    };
+    const fresh = await expandedTarget(new Map());
+    expect(fresh).toBe("https://example.org/v12");
+    expect(await expandedTarget(opened)).toBe(fresh);
+  });
+
   it("updates the omitted count without redrawing the first 200 rows", () => {
     const opened = new Map<string, unknown>();
     const view = render(answer(table(201), true, opened));

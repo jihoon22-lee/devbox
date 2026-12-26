@@ -79,7 +79,8 @@ function part(piece: Piece, held: boolean, content: string, entries: Entry[], tr
     tree,
     entries,
     defines,
-    named: entries.some((found) => found.names.length > 0),
+    // Omitted table rows may use any reference. Their cells are parsed only on expansion.
+    named: entries.some((found) => found.names.length > 0 || found.block.kind === "table"),
   };
 }
 
@@ -302,7 +303,7 @@ function refsOf(parts: Part[], state: State | undefined): Refs {
 }
 
 /**
- * Gives new blocks their map. An older block is new only if a name it looked up reads differently. Only the parts
+ * Gives new blocks their map. Tables may look up names later, when expanded. Only the parts
  * that changed are walked, and those that look names up when the definitions changed.
  */
 function resolve(parts: Part[], refs: Refs, state: State | undefined) {
@@ -314,7 +315,10 @@ function resolve(parts: Part[], refs: Refs, state: State | undefined) {
       if (!("refs" in block)) return;
       // A block made just now has no map yet.
       if (block.refs === NO_REFS) block.refs = refs;
-      else if (found.names.some((key) => block.refs.get(key) !== refs.get(key))) {
+      else if (
+        block.refs !== refs &&
+        (block.kind === "table" || found.names.some((key) => block.refs.get(key) !== refs.get(key)))
+      ) {
         changed ??= now.entries.slice();
         changed[at] = { ...found, block: { ...block, refs } };
       }
