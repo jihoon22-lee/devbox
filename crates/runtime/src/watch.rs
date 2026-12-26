@@ -161,7 +161,21 @@ impl RuntimeService {
         if slot.is_some() {
             return Ok(());
         }
-        self.initialize_runs().await?;
+        // Retry only observation and persistence. Nothing can be submitted by
+        // the schedulers until reconciliation has completed.
+        let reconcile = async {
+            let mut delay = Duration::from_secs(1);
+            while self.initialize_runs().await.is_err() {
+                tracing::warn!(?delay, "startup run reconciliation failed, retrying");
+                tokio::time::sleep(delay).await;
+                delay = (delay * 2).min(WATCHER_RETRY);
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = self.stopping.cancelled() => return Ok(()),
+            _ = reconcile => {}
+        }
         // Start personal scheduling before any project watcher or mount is read.
         if self.execution.is_some() {
             let mut scheduler_slot = self.scheduler.lock().await;

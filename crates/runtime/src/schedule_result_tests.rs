@@ -18,16 +18,9 @@ async fn restore_writes(f: &Fixture) {
         .expect("restore writes");
 }
 
-#[tokio::test]
-async fn startup_write_failure_keeps_both_schedulers_running() {
-    if !in_a_fake_manager(
-        module_path!(),
-        "startup_write_failure_keeps_both_schedulers_running",
-    ) {
-        return;
-    }
+async fn startup_fixture(killed: Killed) -> Fixture {
     let mut f = both_owners(AT_NOON, MissedPolicy::Skip).await;
-    killed_at_noon(&f, &Arc::new(AtomicI64::new(BASE)), Killed::AfterTheExit).await;
+    killed_at_noon(&f, &Arc::new(AtomicI64::new(BASE)), killed).await;
     // Keep the old schedules out of reach of the real clock.
     f.db.write(|tx| {
         tx.execute(
@@ -54,8 +47,20 @@ async fn startup_write_failure_keeps_both_schedulers_running() {
         .await;
     }
     confirm(&f, "annual", 4102444800000).await;
-    reject_results(&f).await;
     f.runs = daemon(&f);
+    f
+}
+
+#[tokio::test]
+async fn startup_write_failure_keeps_both_schedulers_running() {
+    if !in_a_fake_manager(
+        module_path!(),
+        "startup_write_failure_keeps_both_schedulers_running",
+    ) {
+        return;
+    }
+    let f = startup_fixture(Killed::AfterTheExit).await;
+    reject_results(&f).await;
     f.runs
         .initialize()
         .await
@@ -65,6 +70,16 @@ async fn startup_write_failure_keeps_both_schedulers_running() {
         for_both(&f, NOON, ScheduleOutcome::Running)
     );
     restore_writes(&f).await;
+    serve_unrelated_deadlines(&f, "task", RunState::Exited).await;
+    let saved: Vec<_> = claims(&f)
+        .await
+        .into_iter()
+        .filter(|c| c.1 == NOON)
+        .collect();
+    assert_eq!(saved, for_both(&f, NOON, ScheduleOutcome::Succeeded));
+}
+
+async fn serve_unrelated_deadlines(f: &Fixture, prior: &str, state: RunState) {
     f.db.write(|tx| {
         tx.execute(
             "UPDATE runtime_schedule_state SET cursor_ms=0 WHERE id='annual'",
@@ -78,8 +93,7 @@ async fn startup_write_failure_keeps_both_schedulers_running() {
     }
     until("saved exits and unrelated starts", async || {
         tokio::time::sleep(Duration::from_millis(50)).await;
-        states(&f, "task").await == [RunState::Exited; 2]
-            && states(&f, "other").await == [RunState::Running; 2]
+        states(f, prior).await == [state; 2] && states(f, "other").await == [RunState::Running; 2]
     })
     .await;
     f.runs.shutdown().await;
@@ -91,12 +105,71 @@ async fn startup_write_failure_keeps_both_schedulers_running() {
             .count(),
         2
     );
-    let saved: Vec<_> = claims(&f)
+}
+
+async fn failed_earlier_step(stop: bool) {
+    let f = startup_fixture(Killed::AnEarlierStep).await;
+    f.db.write(|tx| {
+        tx.execute_batch(
+            "CREATE TRIGGER reject_result BEFORE UPDATE ON runtime_runs
+         BEGIN SELECT RAISE(ABORT,'run unavailable'); END;",
+        )
+    })
+    .await
+    .expect("reject run updates");
+    let init = f.runs.initialize();
+    tokio::pin!(init);
+    let manager = std::env::var_os(FAKE_MANAGER).expect("manager");
+    let calls = Path::new(&manager).join("calls");
+    tokio::select! {
+        result = &mut init => panic!("startup ended during the outage: {result:?}"),
+        _ = until("retry observation", async || {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            std::fs::read_to_string(&calls).unwrap_or_default().lines().filter(|line| *line == "show").count() >= 2
+        }) => {}
+    }
+    assert!(f.runs.scheduler.lock().await.is_none());
+    assert!(!Path::new(&manager).join("submissions").exists());
+    if stop {
+        f.runs.begin_shutdown();
+        tokio::time::timeout(Duration::from_secs(1), init)
+            .await
+            .expect("cancel startup")
+            .expect("shutdown");
+        assert!(f.runs.scheduler.lock().await.is_none());
+        f.runs.shutdown().await;
+        return;
+    }
+    restore_writes(&f).await;
+    tokio::time::timeout(Duration::from_secs(10), init)
         .await
-        .into_iter()
-        .filter(|c| c.1 == NOON)
-        .collect();
-    assert_eq!(saved, for_both(&f, NOON, ScheduleOutcome::Succeeded));
+        .expect("resume startup")
+        .expect("initialized");
+    assert_eq!(
+        claims(&f).await,
+        for_both(&f, NOON, ScheduleOutcome::Unknown)
+    );
+    serve_unrelated_deadlines(&f, "earlier", RunState::Failed).await;
+}
+
+#[tokio::test]
+async fn startup_run_write_failure_retries_without_resubmission() {
+    if in_a_fake_manager(
+        module_path!(),
+        "startup_run_write_failure_retries_without_resubmission",
+    ) {
+        failed_earlier_step(false).await;
+    }
+}
+
+#[tokio::test]
+async fn startup_run_write_failure_stops_on_shutdown() {
+    if in_a_fake_manager(
+        module_path!(),
+        "startup_run_write_failure_stops_on_shutdown",
+    ) {
+        failed_earlier_step(true).await;
+    }
 }
 
 #[tokio::test]
