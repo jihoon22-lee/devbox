@@ -59,6 +59,13 @@ devbox의 진행 상태를 적는 **유일한 원장**이다. 계획 문서의 �
   - Windows 수용(`accept`, 소스 `ca1dd0f2`): 업데이트 UP1·UP2(`ac6fe041`), 새 설치 A1·A2·W1-AB·W1-G·N1-ACCEPT·C1(`b3288660`), 초안 보호 DRAFT(`3264b6b3`), 정리 A6·A7과 운영 불변 M4 모두 첫 실행에서 PASS. **SC10은 FAIL**(`6e5c7633`, 키 응답 p95 55.1 ms, 한도 25 ms). 같은 실행에서 앱을 거치지 않은 Windows와 WSL 사이의 왕복만 p95 55.8 ms였다: PR07과 같은 이 PC의 부하(`wslhost.exe`)다. 이 PR은 터미널의 입력과 출력 경로를 바꾸지 않는다. 태그 전에 다시 통과해야 한다.
   - PR 검토: 자동 리뷰는 꺼져 있어(NOT_RUN) 별도 맥락의 독립 코드·보안 검토를 한 번 했다. 차단 0건, 중요 9건, 사소 5건을 모두 고쳤다.
   - NOT_RUN: 로그인한 도구와 실제 모델의 대화 전부, OpenCode 2.6.7(기록은 2.6.3), 요금·한도·로그인 오류의 실제 모양. PR17에서 확인한다.
+- PR09(AG-04, Pi·omp·직접 등록한 도구와 대화)는 구현과 과제별 검토를 마쳤다. Windows 수용은 SC10만 FAIL이고 나머지는 PASS다(브랜치 `feat/pi-omp-chats`, [#780](https://github.com/jihoon22-lee/devbox/pull/780)). 이슈 [#775](https://github.com/jihoon22-lee/devbox/issues/775), 과제는 [상세화](superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr09-ag-04.md)다.
+  - Pi와 Oh My Pi(omp)도 같은 대화 화면에서 지시하고 중단하고 이어 간다. Pi는 묻지 않고 실행한다고 시작 전에 알린다. omp는 따로 정하지 않았으면 [실행 전에 묻기]로 연다. 직접 등록한 ACP 도구는 실행 파일과 인자를 보이고 이 폴더에서 쓸지 묻는다.
+  - Pi와 omp가 답을 마치면 같은 대화인지 확인한 뒤 예약한 지시를 보낸다. omp가 답변 중에 새로 생긴 설정을 읽고 실행하는 것은 막을 수 없다. 이 대화가 띄운 `omp daemon`을 함께 쓰면 다른 대화의 서비스도 함께 끝날 수 있다.
+  - 과제별 검토와 별도로 브랜치 전체를 검토했다. 독립 코드·보안 검토에서 차단 1건·중요 17건·사소 5건을 찾았다. 수정 뒤 다시 살펴 중요 4건을 더 찾았다. 그 확인을 고친 뒤 한 번 더 보고 찾은 중요 3건과 사소 2건까지 모두 고쳤다. 자동 리뷰는 꺼져 있다(NOT_RUN).
+  - 검사 · CI [51907030415](https://github.com/jihoon22-lee/devbox/actions/runs/51907030415) 성공, Windows 빌드 [51907021554](https://github.com/jihoon22-lee/devbox/actions/runs/51907021554) 성공(`4575fccc`). 전체 검사는 CI의 것이다. 이 PC에서는 바뀐 곳의 시험을 돌렸다.
+  - Windows 수용(`accept`, 소스 `4575fccc`) 업데이트 UP1·UP2(`4bbb0729`), 새 설치 A1·A2·W1-AB·W1-G·N1-ACCEPT·C1(`75ffb70f`), 초안 보호 DRAFT(`956e071a`), 정리 A6·A7과 운영 불변 M4 모두 첫 실행에서 PASS. **SC10은 FAIL**(`64d841d6`, 키 응답 p95 35.1 ms, 한도 25 ms). 같은 실행에서 앱을 거치지 않은 Windows와 WSL 사이의 왕복만 p95 55.4 ms였다. PR13의 빌드는 같은 PC에서 통과했고(p95 23.0 ms) 이 PR은 터미널의 입력과 출력 경로를 바꾸지 않는다. 태그 전에 다시 통과해야 한다.
+  - NOT_RUN(PR17) · Pi·omp의 실제 로그인과 모델로 하는 대화·다시 열기, 직접 등록한 실제 ACP 도구와의 대화, 19.4.3보다 낮은 omp의 시작 전 확인.
 - PR12(OP-01, 통합 실행 목록)는 2026-12-26에 [#777](https://github.com/jihoon22-lee/devbox/pull/777)로 병합했다(`4979888b`). Windows 수용은 SC10만 FAIL이고 나머지는 PASS다. 이슈 [#764](https://github.com/jihoon22-lee/devbox/issues/764), 과제는 [상세화](superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr12-op-01.md)의 Task 12.1–12.13이다. 대화 도구 PR(08·09)의 수용을 기다리는 동안 먼저 넣었다: 서로 닿는 곳이 없다.
   - 모든 프로젝트의 작업·서비스·예약·컨테이너·사용자 서비스를 한 목록에서 보고 다룬다. 포트에서 주인으로 가기, 비밀을 가린 로그 인용, 도구마다 찾은 자리와 실행되는 것의 표시가 들어갔다. 실행 DB는 스키마 6이다. 옮긴 뒤에는 1.0.5로 열 수 없다.
   - 측정(조용한 PC, 2026-12-25): 1분에 Docker를 묻는 횟수가 터미널 화면 2번·실행 화면 12번(바꾸기 전 19·30번), systemd는 0·6번이다. 실행 화면 열기 p50 53·p95 127 ms(바꾸기 전 40·110 ms). 프로젝트 20개·정의 600개·실행 20만 건의 목록을 데몬이 답하는 시간은 p50 74·p95 113 ms다(개발 빌드, 한도 300 ms. 다른 빌드와 겹친 첫 측정은 120·359 ms로 한도를 넘었다).
@@ -66,7 +73,7 @@ devbox의 진행 상태를 적는 **유일한 원장**이다. 계획 문서의 �
   - 검사: CI [51854972580](https://github.com/jihoon22-lee/devbox/actions/runs/51854972580)·[51857206199](https://github.com/jihoon22-lee/devbox/actions/runs/51857206199) 성공, Windows 빌드 [51854976459](https://github.com/jihoon22-lee/devbox/actions/runs/51854976459) 성공(셋 다 `f69df291`). 전체 검사는 CI의 것이다. 이 PC에서는 바뀐 곳의 시험을 돌렸다.
   - Windows 수용(`accept`, 소스 `f69df291`): 업데이트 UP1·UP2(`59c2d209`), 새 설치 A1·A2·W1-AB·W1-G·N1-ACCEPT·C1(`b9b43052`), 초안 보호 DRAFT(`6b54a081`), 정리 A6·A7과 운영 불변 M4 모두 첫 실행에서 PASS. **SC10은 FAIL**(`405f6f17`, 키 응답 p95 54.8 ms, 한도 25 ms). 같은 실행에서 앱을 거치지 않은 Windows와 WSL 사이의 왕복만 p95 90.9 ms였다: PR07과 같은 이 PC의 부하(`wslhost.exe`)다. 이 PR은 터미널의 입력과 출력 경로를 바꾸지 않는다. 태그 전에 다시 통과해야 한다.
   - NOT_RUN: 실제 Docker, 설치본 화면의 직접 확인, 새 기준의 A8(실제 창의 조회 횟수). PR17에서 한다.
-- PR13(OP-02, 개인 작업과 예약)는 구현과 검토를 마쳤다. Windows 수용은 SC10까지 모두 PASS다(브랜치 `feat/personal-operations`, [#779](https://github.com/jihoon22-lee/devbox/pull/779)). 이슈 [#762](https://github.com/jihoon22-lee/devbox/issues/762), 과제는 [상세화](superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr13-op-02.md)의 Task 13.0–13.10이다.
+- PR13(OP-02, 개인 작업과 예약)는 2026-12-26에 [#779](https://github.com/jihoon22-lee/devbox/pull/779)로 병합했다(`4d64a098`). Windows 수용은 SC10까지 모두 PASS다. 이슈 [#762](https://github.com/jihoon22-lee/devbox/issues/762), 과제는 [상세화](superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr13-op-02.md)의 Task 13.0–13.10이다.
   - 1.0.5에서는 프로젝트가 있어야 작업·서비스·예약을 둘 수 있었다. 이제 이 PC에 개인 작업·서비스·예약을 두고 WSL에서 실행한다. 개인 예약은 [예약 사용]으로 확인한 내용과 실행 폴더가 맞아야 돈다. 개인·프로젝트 예약 모두 실행 여부를 알 수 없으면 그 회차를 자동으로 다시 실행하지 않는다. 실행 DB는 스키마 7이다. 1.0.5로 돌아가려면 바꾸기 전의 백업이 필요하다.
   - 측정 · 실행 200,000건·프로젝트 20곳의 정의 600개에 개인 정의 200개를 더한 목록의 첫 쪽은 p95 265 ms다(100번, 디버그 빌드, 다른 빌드가 도는 PC, 기준 300 ms). 개인 정의가 없으면 조용한 PC에서 p95 71 ms다. 실행 200,000건과 예약 기록 85,000건(211 MiB)을 스키마 7로 옮기며 백업까지 하는 데 17.0초가 걸렸다(릴리스 빌드, 기준 100초). CI에서는 옮기는 시간을 재지 않았다.
   - 과제별 검토와 별도로 브랜치 전체를 검토했다(`637ae7df9`, 차단 2건·중요 16건·사소 5건). 같은 계정의 프로그램을 격리하자는 제안은 범위 밖이고, 한 번에 보이기에는 너무 큰 예약은 크기 오류를 알린다. 나머지는 고쳤다. 자동 리뷰는 꺼져 있어(NOT_RUN) 이 독립 코드·보안 검토로 갈음했다. 고친 것을 다시 본 두 번의 확인에서 나온 중요 12건도 모두 고쳤다.
@@ -178,7 +185,6 @@ devbox의 진행 상태를 적는 **유일한 원장**이다. 계획 문서의 �
 
 | 날짜 | 하네스 | 한 일 | 남긴 상태(브랜치·커밋·다음 단계) |
 |---|---|---|---|
-| 2026-12-24 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR02(TM-01) 프로젝트 독립 터미널 | `feat/project-free-terminal` · `2568d14e` Windows 수용 13/13 PASS(초안 확인 1건은 두 번째 실행), 운영 불변. PR #758 검토의 지적 3건 반영. 필수 검사 뒤 병합하고 PR03(WS-01)을 main 위로 옮긴다. |
 | 2026-12-24 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR03(WS-01) 프로젝트 없는 작업 위치 | `feat/work-locations` · `c56d5bfc` Windows 수용 PASS, 운영 불변. PR #759로 병합(`2bf57232`). |
 | 2026-12-24 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR04(UI-01) 공통 탭과 분할 | `feat/tabs-and-panes` · `115f4d81` Windows 수용 PASS(`0b29505a`·`733b517d`·`d907d50b`·`9fac5f80`), 운영 불변. PR #761로 병합(`8b56f541`). |
 | 2026-12-25 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR05(AG-01) 통합 대화 기반과 Codex | `feat/codex-chats` · `9d5f337a` Windows 수용 PASS(`766ea4c9`·`a71c19fb`·`a583535e`·`73a30577`), 운영 불변. PR #768로 병합(`2aa3289b`). |
@@ -187,4 +193,5 @@ devbox의 진행 상태를 적는 **유일한 원장**이다. 계획 문서의 �
 | 2026-12-26 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR12(OP-01) 모든 프로젝트의 실행 목록 | `feat/operations-list` · `f69df291` Windows 수용 PASS(`59c2d209`·`b9b43052`·`6b54a081`), SC10만 FAIL(`405f6f17`, 이 PC의 부하), 운영 불변. PR #777로 병합(`4979888b`). |
 | 2026-12-26 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR08(AG-03) Antigravity와 OpenCode의 대화 | `feat/acp-chats` · `ca1dd0f2` Windows 수용 PASS(`ac6fe041`·`b3288660`·`3264b6b3`), SC10만 FAIL(`6e5c7633`, 이 PC의 부하), 운영 불변. PR #776으로 병합(`a236bd7f`). |
 | 2026-12-26 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR14(NT-01) 노트 편집기 | `feat/note-editor` · `174254fc` Windows 수용 PASS(`87f522da`·`669a0f7c`·`725b01ff`), SC10 NOT_RUN(`c3f0aa65`, 이 PC의 부하), 운영 불변. PR #778로 병합(`190ee7b1`). |
-| 2026-12-26 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR13(OP-02) 개인 작업과 예약 | `feat/personal-operations` · `e3ccae4b` Windows 수용 PASS(`e193df95`·`3c74a0a3`·`04165aed`·`b40a0ca4`), 운영 불변. PR #779. 필수 검사 뒤 병합하고 PR09(AG-04)와 PR15(DB-01)를 main 위로 옮긴다. |
+| 2026-12-26 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR13(OP-02) 개인 작업과 예약 | `feat/personal-operations` · `e3ccae4b` Windows 수용 PASS(`e193df95`·`3c74a0a3`·`04165aed`·`b40a0ca4`), 운영 불변. PR #779로 병합(`4d64a098`). |
+| 2026-12-26 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR09(AG-04) Pi·omp·직접 등록한 도구의 대화 | `feat/pi-omp-chats` · `4575fccc` Windows 수용 PASS(`4bbb0729`·`75ffb70f`·`956e071a`), SC10만 FAIL(`64d841d6`, 이 PC의 부하), 운영 불변. PR #780. 필수 검사 뒤 병합하고 PR15(DB-01)와 PR10(UX-02)을 main 위로 옮긴다. |
