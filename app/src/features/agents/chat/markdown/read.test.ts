@@ -116,6 +116,34 @@ describe("read", () => {
     expect(grow(now, `${list(10_000)}\n- 끝에 더`, true).made).toHaveLength(1);
   });
 
+  it("parses only the tail of a continuing list and keeps its source offsets", () => {
+    const text = list(5_000) + "\n";
+    const before = read(text, true);
+    const parse = vi.spyOn(parser, "startParse");
+    const after = read(text + "- [끝][ref]\n", true, before);
+    const lengths = parse.mock.calls.map(([input]) => input.length);
+    parse.mockRestore();
+    expect(lengths).toHaveLength(1);
+    expect(lengths[0]).toBeLessThan(2000);
+    expect(after.chunks[0]).toBe(before.chunks[0]);
+    expect(shapes(after)).toEqual(shapes(read(after.text, true)));
+    const { now } = grow(after, after.text + "\n[ref]: https://example.org\n");
+    const tail = now.blocks.at(-2);
+    expect(tail?.kind === "items" && tail.refs.get("ref")).toBe("https://example.org");
+  });
+
+  it("continues ordered groups through nested content and the end of the list", () => {
+    let text = "앞\n\n" + "7. 글\n   - 속\n".repeat(161);
+    let before = read(text, true);
+    for (const more of ["   - [끝](https://example.org)\n", "1. 다음\n".repeat(41), "\n# 끝\n", "글"]) {
+      text += more;
+      const { now } = grow(before, text, true);
+      const numbers = (reading: Reading) => reading.blocks.map((b) => b.kind === "items" && b.start);
+      expect(numbers(now)).toEqual(numbers(read(text, true)));
+      before = now;
+    }
+  });
+
   it("a_saved_row_does_not_start_over", () => {
     const text = `# 제목\n\n${list(100)}\n\n\`\`\`\n코드\n\`\`\`\n| a |\n|---|\n${"| 1 |\n".repeat(250)}\n${"*a".repeat(3000)}`;
     const before = read(text, true);
