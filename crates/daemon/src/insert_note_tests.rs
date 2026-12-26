@@ -398,6 +398,49 @@ async fn review_title_and_filename_are_checked_before_preview_and_before_insert(
 }
 
 #[tokio::test]
+async fn review_rendered_prefix_is_checked_in_preview() {
+    let (home, s) = fixture(&["owned_value"]).await;
+    let vault = home.path().join("notes");
+    let templates = vault.join(&s.notes.settings().templates_folder);
+    std::fs::create_dir_all(&templates).expect("templates");
+    for (name, template) in [
+        ("log", "---\ntitle: owned_{{title}}\n---\n"),
+        ("log", "# owned_{{title}}\n"),
+        ("log", "---\ntitle: \"owned\\u005f{{title}}\"\n---\n"),
+        ("owned_value", "# {{title}}\n"),
+    ] {
+        std::fs::write(templates.join(format!("{name}.md")), template).expect("template");
+        refused(
+            ask(&s, new_place("value", Some(name)), "safe", vec![]).await,
+            NotesError::InsertTitleHasSecret,
+        );
+    }
+    assert!(!vault.join("ops").exists());
+    assert!(!s.paths.data_dir.join("notes-rename/inserts").exists());
+}
+
+#[tokio::test]
+async fn review_rendered_prefix_is_checked_again_after_a_template_change() {
+    let (home, s) = fixture(&["owned_value"]).await;
+    let vault = home.path().join("notes");
+    let templates = vault.join(&s.notes.settings().templates_folder);
+    std::fs::create_dir_all(&templates).expect("templates");
+    let path = templates.join("log.md");
+    std::fs::write(&path, "# {{title}}\n").expect("safe template");
+    let place = new_place("value", Some("log"));
+    let shown = ask(&s, place.clone(), "safe", vec![])
+        .await
+        .expect("preview");
+    std::fs::write(path, "---\ntitle: owned_{{title}}\n---\n").expect("changed template");
+    refused(
+        insert(s.clone(), agreed(place, shown)).await,
+        NotesError::InsertTitleHasSecret,
+    );
+    assert!(!vault.join("ops").exists());
+    assert!(!s.paths.data_dir.join("notes-rename/inserts").exists());
+}
+
+#[tokio::test]
 async fn review_a_preview_does_not_follow_the_daemon_to_another_vault() {
     let (_home, a) = fixture(&[]).await;
     let (home, b) = fixture(&[]).await;

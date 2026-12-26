@@ -3,7 +3,8 @@
 //! kind of the note, counts and result codes are logged.
 use super::state::Services;
 use devbox_notes::{
-    InsertNote, InsertPlace, InsertPreview, InsertTarget, InsertedNote, NotesError, PreviewInsert,
+    InsertCandidate, InsertNote, InsertPlace, InsertPreview, InsertTarget, InsertedNote,
+    NotesError, PreviewInsert,
 };
 use devbox_protocol::{Fail, Internal};
 use devbox_secrets::{SecretsError, mask::Known};
@@ -20,13 +21,27 @@ pub(super) async fn known(s: &Services) -> Result<Known, Fail<NotesError>> {
     })
 }
 
-/// A sanitized filename may join fragments of a value. Never echo any part of
-/// the rejected title, including in the error detail.
-fn check_name(known: &Known, title: &str, path: &str) -> Result<(), NotesError> {
+/// Sanitizing a filename, rendering a template or decoding a title may join fragments of a value.
+fn check_new_note(
+    known: &Known,
+    title: &str,
+    template: Option<&str>,
+    candidate: &InsertCandidate,
+) -> Result<(), NotesError> {
+    let path = candidate.path.as_str();
     let file = path.rsplit('/').next().unwrap_or(path);
-    if [title, title.trim(), file, path]
-        .iter()
-        .any(|value| !known.find(value).is_empty())
+    let displayed = candidate.display_title();
+    if [
+        title,
+        title.trim(),
+        file,
+        path,
+        &candidate.start,
+        &displayed,
+    ]
+    .into_iter()
+    .chain(template)
+    .any(|value| !known.find(value).is_empty())
     {
         return Err(NotesError::InsertTitleHasSecret);
     }
@@ -39,21 +54,25 @@ pub(super) async fn preview(
 ) -> Result<InsertPreview, Fail<NotesError>> {
     let known = known(&s).await?;
     let vault = s.notes.insert_vault().await?;
-    let (path, rev) = s.notes.insert_target(&p.place).await?;
+    let (candidate, rev) = s.notes.insert_target(&p.place).await?;
     if vault != s.notes.insert_vault().await? {
         return Err(NotesError::InsertVaultChanged.into());
-    }
-    if let InsertPlace::New { title, .. } = &p.place {
-        check_name(&known, title, &path)?;
     }
     let at = s.notes.now_minute();
     let (text, sources) = (p.text, p.sources);
     // Searching long texts takes a while, which must not hold up the terminals.
-    let (text, masked) = tokio::task::spawn_blocking(move || {
-        devbox_notes::compose(&text, &sources, &at, |text| {
+    let (path, text, masked) = tokio::task::spawn_blocking(move || {
+        if let InsertPlace::New {
+            title, template, ..
+        } = &p.place
+        {
+            check_new_note(&known, title, template.as_deref(), &candidate)?;
+        }
+        let (text, masked) = devbox_notes::compose(&text, &sources, &at, |text| {
             let masked = known.mask(text);
             (masked.text, masked.count)
-        })
+        })?;
+        Ok::<_, NotesError>((candidate.path, text, masked))
     })
     .await
     .internal("join note insert preview")??;
@@ -71,20 +90,21 @@ pub(super) async fn preview(
 async fn nothing_to_mask(
     s: Arc<Services>,
     text: String,
-    title: Option<String>,
-    path: String,
+    new_note: Option<(String, Option<String>)>,
+    candidate: InsertCandidate,
 ) -> Result<(), Fail<NotesError>> {
     let known = known(&s).await?;
-    if let Some(title) = title {
-        check_name(&known, &title, &path)?;
-    }
-    let same = tokio::task::spawn_blocking(move || known.mask(&text).text == text)
-        .await
-        .internal("join note insert check")?;
-    match same {
-        true => Ok(()),
-        false => Err(NotesError::InsertHasSecret.into()),
-    }
+    tokio::task::spawn_blocking(move || {
+        if let Some((title, template)) = new_note {
+            check_new_note(&known, &title, template.as_deref(), &candidate)?;
+        }
+        if known.mask(&text).text != text {
+            return Err(NotesError::InsertHasSecret.into());
+        }
+        Ok(())
+    })
+    .await
+    .internal("join note insert check")?
 }
 
 pub(super) async fn insert(
@@ -93,13 +113,17 @@ pub(super) async fn insert(
 ) -> Result<InsertedNote, Fail<NotesError>> {
     let kind = p.target.kind();
     let bytes = p.text.len();
-    let title = match &p.target {
-        InsertTarget::New { title, .. } => Some(title.clone()),
+    let new_note = match &p.target {
+        InsertTarget::New {
+            title, template, ..
+        } => Some((title.clone(), template.clone())),
         InsertTarget::Existing { .. } => None,
     };
     let text = p.text.clone();
     let services = s.clone();
-    let allowed = move |path| nothing_to_mask(services.clone(), text.clone(), title.clone(), path);
+    let allowed = move |candidate| {
+        nothing_to_mask(services.clone(), text.clone(), new_note.clone(), candidate)
+    };
     let result = s.notes.insert(p, allowed).await;
     // A domain error displays its code and nothing else.
     let code = match &result {

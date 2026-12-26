@@ -129,13 +129,13 @@ impl DocumentsService {
         let (root, dev, ino) = (vault.0.to_owned(), vault.1, vault.2);
         blocking(move || {
             let bytes = encode_checked(&text, crate::NOTE_LIMIT, None, None, s.max_wire)?;
-            let r = scope
-                .new_note(&key, (&root, dev, ino))
+            let (dir, dir_path, name) = scope
+                .selected_note_parent(&key, (&root, dev, ino), true)
                 .map_err(crate::service::scope_fail)?;
             sys::atomic_replace(
-                &r.dir,
-                &r.dir_path,
-                &r.name,
+                &dir,
+                &dir_path,
+                &name,
                 &bytes,
                 None,
                 &s.ledger,
@@ -191,24 +191,28 @@ impl DocumentsService {
 
     /// Whether the folder `key` goes into really takes `text` now. While that folder does not
     /// exist, the nearest one above it is asked, and nothing is created.
-    pub async fn can_write(&self, key: &DocKey, text: &str) -> R<bool> {
+    pub async fn can_write(
+        &self,
+        key: &DocKey,
+        vault: (&std::path::Path, u64, u64),
+        text: &str,
+    ) -> R<bool> {
         let _namespace = self.s.namespace.read().await;
-        let mut key = key.clone();
-        let folder = loop {
-            let missing = match self.locate(key, false, false).await? {
-                Located::At(folder) => break folder,
-                Located::Missing(missing) => missing,
-            };
-            let above = missing.path.rsplit_once('/');
-            key = DocKey {
-                path: above.ok_or(DocumentsError::NotFound)?.0.into(),
-                root: missing.root,
-            };
-        };
-        let (s, text) = (self.s.clone(), text.to_owned());
+        let scope = self.scope().await?;
+        let (s, key, text) = (self.s.clone(), key.clone(), text.to_owned());
+        let (root, dev, ino) = (vault.0.to_owned(), vault.1, vault.2);
         blocking(move || {
-            let (dir, path, bytes) = (&folder.dir, &folder.dir_path, text.as_bytes());
-            sys::can_write(dir, path, bytes, &s.ledger, &sys::Probe::default()).map_err(sys_fail)
+            let (dir, path, _) = scope
+                .selected_note_parent(&key, (&root, dev, ino), false)
+                .map_err(crate::service::scope_fail)?;
+            sys::can_write(
+                &dir,
+                &path,
+                text.as_bytes(),
+                &s.ledger,
+                &sys::Probe::default(),
+            )
+            .map_err(sys_fail)
         })
         .await
     }

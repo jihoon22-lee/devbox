@@ -35,6 +35,22 @@ pub(crate) fn template_problem(problem: TemplateProblem) -> Fail<NotesError> {
     NotesError::InvalidTemplate { problem }.into()
 }
 
+/// The actual path and rendered prefix, kept together through preview and each collision retry.
+#[derive(Clone)]
+#[cfg_attr(test, derive(Debug))]
+pub struct InsertCandidate {
+    pub path: String,
+    /// Empty for an existing note. Its contents never enter the check for a new note.
+    pub start: String,
+}
+
+impl InsertCandidate {
+    pub fn display_title(&self) -> String {
+        let (meta, _) = crate::frontmatter::parse(&self.start);
+        crate::index::title_of(&meta, &self.path)
+    }
+}
+
 /// A new note whose name, folder and template are checked. Nothing of it is written yet.
 pub(crate) struct NewNote {
     /// The wanted path, before any suffix.
@@ -136,12 +152,21 @@ impl NotesService {
     }
     /// Where a text would go now: an existing note with its version on disk, or the first free
     /// name of a new one, which is not taken by asking.
-    pub async fn insert_target(&self, place: &InsertPlace) -> R<(String, Option<DiskRev>)> {
+    pub async fn insert_target(
+        &self,
+        place: &InsertPlace,
+    ) -> R<(InsertCandidate, Option<DiskRev>)> {
         match place {
             InsertPlace::Existing { path } => {
                 let note = self.read(NotePath { path: path.clone() }).await?;
                 self.at_its_real_place(path).await?;
-                Ok((note.path, Some(note.rev)))
+                Ok((
+                    InsertCandidate {
+                        path: note.path,
+                        start: String::new(),
+                    },
+                    Some(note.rev),
+                ))
             }
             InsertPlace::New {
                 folder,
@@ -149,8 +174,8 @@ impl NotesService {
                 template,
             } => {
                 let new = self.new_note(folder, title, template.as_deref()).await?;
-                let (_, path, _) = self.free_candidate(&new, 1).await?;
-                Ok((path, None))
+                let (_, candidate) = self.free_candidate(&new, 1).await?;
+                Ok((candidate, None))
             }
         }
     }
@@ -175,14 +200,14 @@ impl NotesService {
         &self,
         new: &NewNote,
         from: usize,
-    ) -> R<(usize, String, String)> {
+    ) -> R<(usize, InsertCandidate)> {
         for n in from..=MAX_TRIES {
             let (path, text) = new.candidate(n)?;
             match self.s.docs.stat_entry(&self.key(&path)).await {
                 Ok(_) => continue,
                 Err(Fail::Domain(DocumentsError::NotFound)) => {
                     self.at_its_real_place(&path).await?;
-                    return Ok((n, path, text));
+                    return Ok((n, InsertCandidate { path, start: text }));
                 }
                 Err(e) => return Err(docs_fail(e)),
             }

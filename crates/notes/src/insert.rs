@@ -115,7 +115,7 @@ impl NotesService {
     pub async fn insert<F: Future<Output = R<()>> + Send>(
         &self,
         p: InsertNote,
-        allowed: impl Fn(String) -> F + Send + 'static,
+        allowed: impl Fn(InsertCandidate) -> F + Send + 'static,
     ) -> R<InsertedNote> {
         let target = serde_json::to_string(&p.target).internal("write insert target")?;
         let kind = p.target.kind();
@@ -157,7 +157,7 @@ impl NotesService {
         intent: InsertIntent,
         text: String,
         check_only: bool,
-        allowed: impl Fn(String) -> F + Send + 'static,
+        allowed: impl Fn(InsertCandidate) -> F + Send + 'static,
     ) -> R<ResponseNoteAppended> {
         let slots = self.s.responses.slots.clone();
         let slot = slots
@@ -177,7 +177,7 @@ impl NotesService {
         intent: InsertIntent,
         text: String,
         check_only: bool,
-        allowed: impl Fn(String) -> F + Send,
+        allowed: impl Fn(InsertCandidate) -> F + Send,
     ) -> R<ResponseNoteAppended> {
         let op_lock = self.s.responses.op_lock(&intent.operation_id);
         let _lock = op_lock.lock_owned().await;
@@ -211,7 +211,11 @@ impl NotesService {
         crate::insert_text::check(&text)?;
         let (path, rev) = match &intent.target {
             InsertTarget::Existing { path, .. } => {
-                allowed(path.clone()).await?;
+                allowed(InsertCandidate {
+                    path: path.clone(),
+                    start: String::new(),
+                })
+                .await?;
                 let done = self.insert_existing(&intent, path, &text).await;
                 (path.clone(), done.map_err(moved)?)
             }
@@ -272,14 +276,15 @@ impl NotesService {
         intent: &InsertIntent,
         new: &NewNote,
         text: &str,
-        allowed: impl Fn(String) -> F + Send,
+        allowed: impl Fn(InsertCandidate) -> F + Send,
     ) -> R<(String, DiskRev)> {
         let mut from = 1;
         loop {
-            let (n, path, start) = self.free_candidate(new, from).await?;
-            let path_lock = self.s.responses.path_lock(&path);
+            let (n, candidate) = self.free_candidate(new, from).await?;
+            let path_lock = self.s.responses.path_lock(&candidate.path);
             let _path_lock = path_lock.lock_owned().await;
-            allowed(path.clone()).await?;
+            allowed(candidate.clone()).await?;
+            let InsertCandidate { path, start } = candidate;
             let receipt = self.insert_receipt(intent, &path, None).await?;
             let entry = daily::plain_entry(&format!("{}\n{text}", marker(&receipt)));
             let next = with_entry(&start, &entry);
@@ -340,11 +345,41 @@ impl NotesService {
     /// leave an attempt nobody can confirm.
     async fn admit(&self, receipt: &Receipt<InsertIntent>, next: &str) -> R<()> {
         self.store_receipt(receipt.clone()).await?;
-        let key = self.key(&receipt.target.path);
-        match self.s.docs.can_write(&key, next).await {
+        let target = &receipt.target;
+        let key = self.key(&target.path);
+        let vault = (target.root.as_path(), target.dev, target.ino);
+        match self.s.docs.can_write(&key, vault, next).await {
             Ok(true) => Ok(()),
             Ok(false) => Err(NotesError::NotWritable.into()),
             Err(e) => Err(docs_fail(e)),
         }
     }
+}
+
+#[tokio::test]
+async fn review_probe_refuses_a_vault_replaced_after_preview() {
+    let n = crate::fixture::fixture(&[]).await;
+    let intent = InsertIntent {
+        vault: n.svc.insert_vault().await.expect("preview vault"),
+        target: InsertTarget::New {
+            folder: "ops".into(),
+            title: "log".into(),
+            template: None,
+        },
+        digest: digest(&["fixture"]),
+        operation_id: uuid::Uuid::new_v4().simple().to_string(),
+    };
+    let receipt = n
+        .svc
+        .insert_receipt(&intent, "ops/log.md", None)
+        .await
+        .expect("selection");
+    std::fs::rename(n.vault(), n.home.join("original")).expect("move chosen vault");
+    std::fs::create_dir(n.vault()).expect("replacement vault");
+    let result = n.svc.admit(&receipt, "private note\n").await;
+    assert_eq!(crate::fixture::domain(result), NotesError::OutOfVault);
+    assert_eq!(
+        std::fs::read_dir(n.vault()).expect("replacement").count(),
+        0
+    );
 }
