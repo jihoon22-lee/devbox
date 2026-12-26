@@ -112,6 +112,24 @@ test.each([false, true])("a mask in the goal lookahead is not counted (retained 
   expect(result.text).toContain("(뒤를 줄임)");
   expect(result.count).toBe(Number(retained));
 });
+test("a long secret is masked before cutting and an oversized source is named and omitted", async () => {
+  const secret = "private".repeat(2048);
+  const client = mock((_, { text }) => {
+    expect(new TextEncoder().encode(String(text)).length).toBeLessThanOrEqual(256 * 1024);
+    return { text: String(text).replace(secret, "[REDACTED]"), count: Number(String(text).includes(secret)) };
+  });
+  const result = await maskHandover(
+    client,
+    { answers: [], goal: secret, files: [], filesFrom: "git", checks: [], left: "" },
+    [],
+    "비공개".repeat(30000),
+    () => true,
+  );
+  expect(result.text).not.toMatch(/private|비공개/);
+  expect(result.text).toContain("[REDACTED]");
+  expect(result.text).toMatch(/남은 문제\n.*제외/);
+});
+
 test("omitted answers do not increase the displayed mask count", async () => {
   const answers = Array.from({ length: 7 }, (_, position) => ({
     position,
