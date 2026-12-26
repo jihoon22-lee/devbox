@@ -6,6 +6,46 @@ use std::{
 };
 
 #[tokio::test]
+async fn the_answer_goes_to_the_profile_that_asked() {
+    let mut f = Fixture::new();
+    let mut profile = crate::profile::resolve(&[], "claude").expect("profile");
+    profile.id = "review".into();
+    profile.command = "claude --settings review.json".into();
+    std::sync::Arc::get_mut(&mut f.svc)
+        .expect("service")
+        .profiles
+        .push(profile);
+    f.svc.chats.connect(&f.svc);
+    probe(&f, Some("1.0.0"));
+    let dir = f.svc.paths.home.join("start");
+    write(&dir, "review.json", "{}");
+    let mut review = choice(&dir, "review", "default");
+    review.step = Some(Rights::All);
+    review.shared = true;
+    review.name = "review".into();
+    let mut p = start(&dir, vec![choice(&dir, "claude", "default"), review]);
+    p.settings.as_mut().expect("settings").permission = Some("wide".into());
+    let Err(Fail::Domain(AgentsError::FolderTrust { files, digest, .. })) =
+        f.svc.start(p.clone()).await
+    else {
+        panic!("review question")
+    };
+    assert_eq!(&*files, ["review.json"]);
+    p.trust = Some(TrustAnswer {
+        digest,
+        answer: TrustChoice::Use,
+    });
+    let task = f.svc.start(p).await.expect("one answer is enough");
+    let saved = f
+        .svc
+        .delegation(GetAgent { id: task.id })
+        .await
+        .expect("settings");
+    assert!(saved.enabled && saved.pairs.len() == 2);
+    assert!(saved.pairs.iter().all(|target| target.recheck.is_none()));
+}
+
+#[tokio::test]
 async fn round_two_a_stale_parent_answer_reasks_before_start() {
     let f = Fixture::new();
     f.svc.chats.connect(&f.svc);

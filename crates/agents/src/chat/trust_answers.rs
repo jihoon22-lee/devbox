@@ -1,16 +1,19 @@
 //! A request has one answer to route across all current targets and the parent.
 use super::*;
 
-/// A reply belongs to one tool and folder, even when the files have changed.
-#[derive(Clone)]
+/// A reply belongs to one question, even when the files have changed.
+#[derive(Clone, Default)]
 pub(crate) struct Answers {
     pub(crate) pending: Option<TrustAnswer>,
+    /// Only set while inspecting a target. The parent's own opening has no slot.
+    pub(crate) target: Option<usize>,
 }
 
 impl Answers {
     pub(crate) fn new(answer: TrustAnswer) -> Self {
         Self {
             pending: Some(answer),
+            target: None,
         }
     }
 
@@ -124,7 +127,14 @@ impl AgentsService {
         // A durable answer may have changed since admission. Only replay a one-time answer.
         let answer = answer.filter(|_| !last || found.files.ask_each_time);
         let multiple = route.is_some();
-        let digest = found.digest(&name)?;
+        // Profiles can share a durable folder answer but ask about different files.
+        let digest = if let Some(slot) = route.as_ref().and_then(|r| r.target) {
+            let origin = serde_json::to_string(&(slot, open.profile, &name))
+                .internal("encode the target of a folder question")?;
+            found.digest(&origin)?
+        } else {
+            found.digest(&name)?
+        };
         let answer = match route {
             Some(route) => route.take(&digest),
             None => answer,

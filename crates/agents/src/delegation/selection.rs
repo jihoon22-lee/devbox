@@ -107,7 +107,7 @@ impl AgentsService {
         old: Option<&DelegationRow>,
         cap: Rights,
         parent: Option<&Path>,
-        mut trust: Option<&mut Answers>,
+        trust: Option<&mut Answers>,
         parent_worktree: Option<(&str, &str)>,
     ) -> Result<Stored> {
         if choices.len() > PAIRS {
@@ -126,7 +126,9 @@ impl AgentsService {
         let mut next = old.map_or(1, |row| row.stored.next);
         let mut pairs = Vec::<StoredPair>::new();
         let mut submitted = std::collections::HashSet::new();
-        for choice in choices {
+        let mut empty = Answers::default();
+        let route = trust.unwrap_or(&mut empty);
+        for (slot, choice) in choices.iter().enumerate() {
             let name = &choice.name;
             if name.trim().is_empty()
                 || name.chars().count() > 60
@@ -165,10 +167,12 @@ impl AgentsService {
             {
                 return Err(AgentsError::InvalidInput.into());
             }
-            let (step, seen) = self
-                .look_with_worktrees(choice, trust.as_deref_mut(), &worktrees)
-                .await
-                .map_err(|error| problem(name, error))?;
+            route.target = Some(slot);
+            let inspected = self
+                .look_with_worktrees(choice, Some(route), &worktrees)
+                .await;
+            route.target = None;
+            let (step, seen) = inspected.map_err(|error| problem(name, error))?;
             if choice.step != Some(step) {
                 return Err(changed().into());
             }
