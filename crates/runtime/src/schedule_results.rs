@@ -32,10 +32,29 @@ impl ResultWrite {
 #[derive(Default)]
 pub(crate) struct Results {
     pending: Mutex<HashMap<ScheduleClaim, Arc<ResultWrite>>>,
+    startup: Mutex<Option<Arc<Vec<crate::schedule_store::Open>>>>,
     ready: Notify,
 }
 
 impl Results {
+    pub fn defer_open(&self, snapshot: Arc<Vec<crate::schedule_store::Open>>) {
+        *self.startup.lock().expect("startup claims") = Some(snapshot);
+        self.ready.notify_one();
+    }
+
+    fn has_pending(&self) -> bool {
+        self.startup.lock().expect("startup claims").is_some()
+            || !self.pending.lock().expect("schedule results").is_empty()
+    }
+
+    pub fn queued_exit(&self, value: &crate::run_store::StoredRun) -> bool {
+        let Some(claim) = &value.schedule else {
+            return false;
+        };
+        let pending = self.pending.lock().expect("schedule results");
+        matches!(pending.get(claim).map(Arc::as_ref), Some(ResultWrite::Ended(run, _)) if run.id == value.run.id)
+    }
+
     pub fn defer(&self, claim: ScheduleClaim, write: ResultWrite) {
         let mut pending = self.pending.lock().expect("schedule results");
         // Preserve the first terminal result even if a late worker reports another.
@@ -56,6 +75,14 @@ impl Results {
 
 impl RuntimeService {
     pub(crate) async fn retry_schedule_results(&self) {
+        // Never rescan for orphans once the scheduler can claim new work.
+        let startup = &self.schedule_results.startup;
+        let captured = startup.lock().expect("startup claims").clone();
+        if let Some(snapshot) = captured
+            && self.settle_captured(snapshot).await.is_ok()
+        {
+            *startup.lock().expect("startup claims") = None;
+        }
         let pending = &self.schedule_results.pending;
         let snapshot = pending.lock().expect("schedule results").clone();
         for (claim, write) in snapshot {
@@ -105,13 +132,7 @@ impl RuntimeService {
         loop {
             self.schedule_results.ready.notified().await;
             let mut seconds = 1;
-            while !self
-                .schedule_results
-                .pending
-                .lock()
-                .expect("schedule results")
-                .is_empty()
-            {
+            while self.schedule_results.has_pending() {
                 tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;
                 self.retry_schedule_results().await;
                 seconds = (seconds * 2).min(30);

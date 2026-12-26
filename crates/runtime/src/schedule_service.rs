@@ -124,29 +124,37 @@ impl RuntimeService {
                 captured = Some(std::sync::Arc::new(open));
             }
             let snapshot = captured.clone().expect("startup claims");
-            let settled = self
-                .db
-                .write_checked(move |tx| {
-                    let owners = schedule_store::settle_open(tx, &snapshot)?;
-                    Ok(if owners.is_empty() {
-                        Err(())
-                    } else {
-                        Ok(owners)
-                    })
-                })
-                .await;
-            match settled {
-                Ok(Ok((owners, rev))) => {
-                    for owner in owners {
-                        self.changed(&owner, rev);
-                    }
-                    return;
-                }
-                Ok(Err(())) => return,
-                Err(_) => continue,
+            if self.settle_captured(snapshot).await.is_ok() {
+                return;
             }
         }
+        if let Some(snapshot) = captured {
+            self.schedule_results.defer_open(snapshot);
+        }
         tracing::warn!("open schedule claims are not settled");
+    }
+
+    pub(crate) async fn settle_captured(
+        &self,
+        snapshot: std::sync::Arc<Vec<schedule_store::Open>>,
+    ) -> Result<(), CoreError> {
+        let settled = self
+            .db
+            .write_checked(move |tx| {
+                let owners = schedule_store::settle_open(tx, &snapshot)?;
+                Ok(if owners.is_empty() {
+                    Err(())
+                } else {
+                    Ok(owners)
+                })
+            })
+            .await?;
+        if let Ok((owners, rev)) = settled {
+            for owner in owners {
+                self.changed(&owner, rev);
+            }
+        }
+        Ok(())
     }
 
     /// A read-only view of unresolved skips. No timers, authorization, launch

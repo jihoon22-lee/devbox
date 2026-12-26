@@ -214,6 +214,10 @@ impl RuntimeService {
                 ScheduleOutcome::from_run_state(value.run.state)
             };
             let rev = match self.save_run_as(&value, outcome).await {
+                // Initialization starts the worker that will persist this queued exit.
+                Err(_) if starting && self.schedule_results.queued_exit(&value) => {
+                    return Ok(value.run);
+                }
                 // The scheduled start already has a durable row and claim. A failed write
                 // cannot undo the observation or make the worker finish it as unknown.
                 Err(_) if submission_ambiguous.is_some() && value.schedule.is_some() => {

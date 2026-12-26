@@ -19,6 +19,121 @@ async fn restore_writes(f: &Fixture) {
 }
 
 #[tokio::test]
+async fn startup_write_failure_keeps_both_schedulers_running() {
+    if !in_a_fake_manager(
+        module_path!(),
+        "startup_write_failure_keeps_both_schedulers_running",
+    ) {
+        return;
+    }
+    let mut f = both_owners(AT_NOON, MissedPolicy::Skip).await;
+    killed_at_noon(&f, &Arc::new(AtomicI64::new(BASE)), Killed::AfterTheExit).await;
+    // Keep the old schedules out of reach of the real clock.
+    f.db.write(|tx| {
+        tx.execute(
+            "UPDATE runtime_schedule_state SET cursor_ms=4102444800000",
+            [],
+        )
+    })
+    .await
+    .expect("future cursor");
+    f.define("other", "true", SaveTo::ThisPc).await;
+    save(&f, "other", &folder(&f, "other"), &[]).await;
+    for owner in [RunOwner::Personal, RunOwner::of(Some(&f.project))] {
+        define(
+            &f,
+            owner,
+            RunDef::Schedule(ScheduleDef {
+                id: "annual".into(),
+                task: "other".into(),
+                cron: "0 0 1 1 *".into(),
+                tz: Some("UTC".into()),
+                missed: MissedPolicy::RunOnce,
+            }),
+        )
+        .await;
+    }
+    confirm(&f, "annual", 4102444800000).await;
+    reject_results(&f).await;
+    f.runs = daemon(&f);
+    f.runs
+        .initialize()
+        .await
+        .expect("start with pending writes");
+    assert_eq!(
+        claims(&f).await,
+        for_both(&f, NOON, ScheduleOutcome::Running)
+    );
+    restore_writes(&f).await;
+    f.db.write(|tx| {
+        tx.execute(
+            "UPDATE runtime_schedule_state SET cursor_ms=0 WHERE id='annual'",
+            [],
+        )
+    })
+    .await
+    .expect("make the other deadlines due");
+    for owner in [RunOwner::Personal, RunOwner::of(Some(&f.project))] {
+        f.runs.changed(&owner, f.db.rev());
+    }
+    until("saved exits and unrelated starts", async || {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        states(&f, "task").await == [RunState::Exited; 2]
+            && states(&f, "other").await == [RunState::Running; 2]
+    })
+    .await;
+    f.runs.shutdown().await;
+    let manager = std::env::var_os(FAKE_MANAGER).expect("manager");
+    assert_eq!(
+        std::fs::read_to_string(Path::new(&manager).join("submissions"))
+            .expect("starts")
+            .lines()
+            .count(),
+        2
+    );
+    let saved: Vec<_> = claims(&f)
+        .await
+        .into_iter()
+        .filter(|c| c.1 == NOON)
+        .collect();
+    assert_eq!(saved, for_both(&f, NOON, ScheduleOutcome::Succeeded));
+}
+
+#[tokio::test]
+async fn startup_write_failure_retries_only_the_captured_orphans() {
+    let f = fixture().await;
+    f.db.write(|tx| {
+        tx.execute_batch(
+            r#"
+        INSERT INTO runtime_schedule_claims(owner,schedule_id,task,at_ms,result)
+            VALUES('personal','daily','task',1,'"claimed"');
+        CREATE TRIGGER reject_result BEFORE UPDATE OF result ON runtime_schedule_claims
+            BEGIN SELECT RAISE(ABORT,'unavailable'); END;"#,
+        )
+    })
+    .await
+    .expect("orphan");
+    f.runs.initialize().await.expect("initialize");
+    assert_eq!(outcomes(&f).await, [ScheduleOutcome::Claimed]);
+    f.db.write(|tx| {
+        tx.execute_batch(
+            r#"
+        INSERT INTO runtime_schedule_claims(owner,schedule_id,task,at_ms,result)
+            VALUES('personal','daily','task',2,'"claimed"');"#,
+        )
+    })
+    .await
+    .expect("new work");
+    restore_writes(&f).await;
+    until("orphan settled", async || {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        outcomes(&f).await == [ScheduleOutcome::Unknown, ScheduleOutcome::Claimed]
+    })
+    .await;
+    f.runs.shutdown().await;
+}
+
+#[tokio::test]
 async fn a_worker_retries_only_the_result_of_a_claim() {
     let f = both_owners(AT_NOON, MissedPolicy::RunOnce).await;
     let now = Arc::new(AtomicI64::new(BASE));
