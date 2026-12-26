@@ -5,10 +5,10 @@ use super::{
     model::*,
     queue::chat_queue,
     store::{self as chats, ChatRow, InstructionRow, ReadChat},
-    wire::{ChatApplies, ChatConversation, ChatTurn},
+    wire::{ChatApplies, ChatConversation, ChatTurn, PermissionLock},
 };
 use crate::{
-    model::{AgentsError, GetAgent},
+    model::{AgentTask, AgentsError, GetAgent},
     profile::ToolProfile,
     reserve::named_tool,
     service::{AgentsService, Result},
@@ -85,6 +85,7 @@ struct Around {
     sending: Option<i64>,
     requests: Vec<u64>,
     permissions: Vec<PermissionChoice>,
+    locked_by: Option<PermissionLock>,
 }
 
 fn view(chat: ChatRow, around: Around) -> ChatConversation {
@@ -103,6 +104,7 @@ fn view(chat: ChatRow, around: Around) -> ChatConversation {
         settings_version: record.settings_version,
         applies: applies(&record, &around.permissions),
         permissions: around.permissions,
+        permission_locked_by: around.locked_by,
         features: features_of(&record),
         folder_settings: record.open.as_ref().map(|open| open.trust),
         turn: record.turn.map(|turn| ChatTurn {
@@ -140,10 +142,35 @@ pub(super) fn permissions(offers: &Offers, record: &ChatRecord) -> Vec<Permissio
     adapter::tool(*family).permissions(trust, shown, &profile.command)
 }
 
+/// Why none of them can be chosen.
+fn locked_by(offers: &Offers, permissions: &[PermissionChoice]) -> Option<PermissionLock> {
+    let (profile, family) = offers.as_ref().filter(|_| permissions.is_empty())?;
+    let tool = adapter::tool(*family);
+    let without_files = tool.permissions(FolderSettings::NotAsked, &[], &profile.command);
+    Some(if without_files.is_empty() {
+        PermissionLock::Command
+    } else {
+        PermissionLock::Folder
+    })
+}
+
 impl AgentsService {
+    pub(super) fn chat_profile(
+        &self,
+        task: &AgentTask,
+        original: &str,
+    ) -> Result<(ToolProfile, Family)> {
+        let profile = crate::profile::resolve(&self.profiles, &task.profile).ok_or_else(|| {
+            AgentsError::ProfileNotFound {
+                id: task.profile.clone(),
+            }
+        })?;
+        matching(profile, original)
+    }
+
     pub async fn conversation(&self, p: GetAgent) -> Result<ChatConversation> {
         let task = self.get(&p.id).await?;
-        let offers = self.chat_profile(&task).ok();
+        let profile = crate::profile::resolve(&self.profiles, &task.profile);
         let read = move |tx: &Transaction<'_>| {
             let chat = match chats::read(tx, &p.id)? {
                 ReadChat::Found(chat) => *chat,
@@ -164,15 +191,43 @@ impl AgentsService {
                     return Ok(Some(view(chat, Around::default())));
                 }
             };
+            let offers = profile.and_then(|p| matching(p, &chat.record.tool).ok());
+            let permissions = permissions(&offers, &chat.record);
             let around = Around {
                 queue: chat_queue(tx, &chat)?,
                 sending: sending_since(tx, &chat)?,
                 requests: open_requests(tx, &chat.id)?,
-                permissions: permissions(&offers, &chat.record),
+                locked_by: locked_by(&offers, &permissions),
+                permissions,
             };
             Ok(Some(view(chat, around)))
         };
         let read = self.db.read(read).await.internal("read conversation")?;
         read.ok_or_else(|| AgentsError::NotChat {}.into())
     }
+}
+
+/// Only the family recorded at admission can give this host instructions.
+fn matching(profile: ToolProfile, original: &str) -> Result<(ToolProfile, Family)> {
+    let family = crate::profile::chat_family(&profile);
+    if let Some(family) = family
+        && crate::reserve::tool_name(family) == original
+    {
+        return Ok((profile, family));
+    }
+    let label = |name: &str| match name {
+        "opencode" => "OpenCode".to_owned(),
+        "antigravity" => "Antigravity".to_owned(),
+        "claude" => "Claude Code".to_owned(),
+        "codex" => "Codex".to_owned(),
+        _ => name.to_owned(),
+    };
+    let current = family.map_or(profile.label, |family| {
+        label(&crate::reserve::tool_name(family))
+    });
+    Err(AgentsError::ChatToolChanged {
+        original: label(original),
+        current,
+    }
+    .into())
 }

@@ -298,3 +298,22 @@ it("shows one check in both places of the screen", async () => {
   await answer("system.doctor", { checks: [toolRow("git", { version: "3.0.0" })] });
   for (const one of both()) expect(one).toHaveTextContent("3.0.0");
 });
+
+it.each([
+  ["agy", "antigravity", "Antigravity", "1.6.3"],
+  ["opencode", "opencode", "opencode", "2.6.3"],
+])("shows the conversation version on the existing %s card", async (binary, profile, name, needs) => {
+  const { wire, user, answer } = await showEnv([toolRow(binary, { runs: "interactive" })]);
+  await user.click(press(name, name));
+  expect(wire.requests("agents.capabilities")).toHaveLength(0);
+  await user.click(press(name, "대화 기능 확인"));
+  expect(wire.requests("agents.capabilities")).toHaveLength(1);
+  expect(wire.request("agents.capabilities").params).toEqual({ profile, fresh: true });
+  await answer("agents.capabilities", { state: "old", version: "1.0.0", needs });
+  expect(
+    inCard(name).getByText(`대화에는 ${name} ${needs} 이상이 필요합니다. 지금은 1.0.0입니다.`),
+  ).toBeInTheDocument();
+  await user.click(press(name, "대화 기능 확인"));
+  await act(async () => wire.refuse("agents.capabilities", "agents.tool_unavailable"));
+  expect(inCard(name).getByText(/실행 파일을 확인하지 못했습니다/)).toBeInTheDocument();
+});

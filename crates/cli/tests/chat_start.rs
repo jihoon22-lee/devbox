@@ -26,8 +26,20 @@ async fn a_chat_starts_and_answers() {
     };
     let before = sessions();
     let mut changes = client.subscribe("agents.changed").await.expect("subscribe");
-    let id = chat.start(&client, "hi").await;
-    let mut states: Vec<String> = Vec::new();
+    // agents.changed carries a revision and ID. Hold the reply while the test reads
+    // the task, or the running state can already have been replaced by idle.
+    let gate = chat.daemon.home.path().join("answer");
+    let mut actions = held_turn(&gate);
+    let body = json!({"kind":"answer","text":"echo: $text","questions":[]});
+    actions.push(event(
+        "item",
+        json!({"key":"$turn-answer","turn":"$turn","open":false,"body":body}),
+    ));
+    actions.push(turn_ended());
+    chat.write_script(on("instruct", actions));
+    let started = call(&client, "agents.start", chat.request("hi")).await;
+    let id = started["id"].as_str().expect("task id").to_owned();
+    let mut states = vec![started["state"].as_str().expect("initial state").to_owned()];
     while states.last().is_none_or(|state| state != "idle") {
         let change = tokio::time::timeout(PATIENCE, changes.next_event())
             .await
@@ -35,8 +47,12 @@ async fn a_chat_starts_and_answers() {
             .expect("event");
         let task: Value = serde_json::from_str(&change.payload).expect("JSON");
         if task["id"] == id.as_str() {
-            let state = get_state(&task, &client, &id).await;
+            let current = get(&client, &id).await;
+            let state = current["state"].as_str().expect("state").to_owned();
             if states.last() != Some(&state) {
+                if state == "running" {
+                    std::fs::write(&gate, "").expect("release answer");
+                }
                 states.push(state);
             }
         }
@@ -57,17 +73,6 @@ async fn a_chat_starts_and_answers() {
         0,
         "nothing is written into the work folder"
     );
-}
-
-/// The state an `agents.changed` event carries.
-async fn get_state(change: &Value, client: &Client, id: &str) -> String {
-    match change["state"].as_str() {
-        Some(state) => state.to_owned(),
-        None => get(client, id).await["state"]
-            .as_str()
-            .expect("state")
-            .to_owned(),
-    }
 }
 
 #[tokio::test]

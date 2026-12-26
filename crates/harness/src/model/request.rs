@@ -131,7 +131,7 @@ pub enum FieldKind {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(default, rename_all = "camelCase")]
 pub struct FieldOption {
-    /// Goes back to the tool as it is.
+    /// What an answer names the option by. An adapter may map it to a value of the tool's own.
     pub value: String,
     pub label: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -345,7 +345,7 @@ fn field_fits(field: &ChatField, values: &[String]) -> bool {
 }
 
 /// `YYYY-MM-DD` of a day that exists.
-fn is_date(value: &str) -> bool {
+pub(crate) fn is_date(value: &str) -> bool {
     let shape = value.len() == 10
         && value.bytes().enumerate().all(|(n, b)| {
             if n == 4 || n == 7 {

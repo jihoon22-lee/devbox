@@ -8,13 +8,18 @@
 //! `SettingRefused` only while a `Set` waits. After `Close` it may also end with the tool, and what
 //! was chosen stays chosen.
 
+mod acp;
+pub mod antigravity;
 mod checkout;
 #[cfg(test)]
 mod checkout_tests;
 pub mod claude;
 pub mod codex;
 mod diff;
+mod family;
 mod features;
+mod found;
+pub mod opencode;
 mod probe;
 pub mod synthetic;
 #[cfg(test)]
@@ -22,6 +27,7 @@ pub(crate) mod tests;
 mod writes;
 
 pub use crate::wire::Stream;
+pub use family::*;
 pub use features::{ChatFeatures, ChatWork};
 pub use probe::*;
 pub use writes::*;
@@ -33,22 +39,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use ts_rs::TS;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Family {
-    Codex,
-    Claude,
-    Synthetic,
-}
-
-pub fn tool(family: Family) -> &'static dyn Tool {
-    match family {
-        Family::Codex => &codex::Codex,
-        Family::Claude => &claude::Claude,
-        Family::Synthetic => &synthetic::Synthetic,
-    }
-}
 
 /// Whether `version` is below `needed`, by three numbers. `None` when either cannot be read.
 pub fn older(version: &str, needed: &str) -> Option<bool> {
@@ -92,6 +82,16 @@ pub trait Tool: Sync {
     /// The tool would read files of the folder it is started in although it should not. It is
     /// started in an empty folder of Devbox instead, and `arguments` names the work folder.
     fn start_apart(&self, _trust: FolderSettings) -> bool {
+        false
+    }
+    /// While it runs, this tool reads the files of [`Tool::trust_files`] again and does what they
+    /// say. The daemon looks at them once more before everything it writes that makes the tool
+    /// work.
+    fn reads_folder_again(&self, _open: &Open) -> bool {
+        false
+    }
+    /// Two processes that open a data folder nobody has opened before can end each other.
+    fn opens_alone(&self) -> bool {
         false
     }
     /// Processes the tool keeps for itself: they are not named to the user before a conversation

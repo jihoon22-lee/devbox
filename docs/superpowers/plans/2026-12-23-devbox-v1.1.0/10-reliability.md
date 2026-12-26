@@ -40,7 +40,7 @@ v1.0.5의 [마지막 운영 기록](https://github.com/jihoon22-lee/devbox/blob/
 | 이슈 | 담당과 확인 항목 |
 |---|---|
 | [#657 에이전트](https://github.com/jihoon22-lee/devbox/issues/657) | AG-01~04·UX-01~02. CLI 입력 간격, 대화상자, 전송 판정과 실제 알림 관찰 |
-| [#683 Antigravity](https://github.com/jihoon22-lee/devbox/issues/683) | AG-03. 기존 첫 지시 대기, 긴 붙여넣기, 하위 작업 hook과 ACP 경로 비교 |
+| [#683 Antigravity](https://github.com/jihoon22-lee/devbox/issues/683) | AG-03. 통합 대화(ACP)에는 첫 지시 대기, 붙여넣기, hook이 없다. 작업 폴더를 쓰는 CLI 작업의 첫 지시 대기, 긴 붙여넣기, 하위 작업 hook은 PR08이 고치지 않으므로 이슈에 남긴다 |
 | [#658 폐기와 정리](https://github.com/jihoon22-lee/devbox/issues/658) | WS-01·DE-01. 큰 인덱스, 정리 중 변경, 실패 후 상태, 공유 작업 폴더 |
 | [#659 Windows](https://github.com/jihoon22-lee/devbox/issues/659) | OP-02·RL-01. 실행 시도 식별, 업데이트 중 활성 실행 보호, 종료와 정리 |
 | [#663 문서와 고지](https://github.com/jihoon22-lee/devbox/issues/663) | RL-01. 릴리스 입력과 고지 일치, 확인되지 않은 배포 조건 별도 표시 |

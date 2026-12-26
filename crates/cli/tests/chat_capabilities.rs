@@ -45,7 +45,7 @@ async fn a_terminal_only_tool_starts_nothing() {
     codex.chat.daemon.write_config(&gone);
     codex.chat.daemon.launch();
     let client = codex.chat.daemon.client().await;
-    for profile in ["opencode", "plain"] {
+    for profile in ["pi", "plain"] {
         assert_eq!(ask(&client, profile).await, json!({"state":"unsupported"}));
     }
     assert!(
@@ -508,8 +508,8 @@ async fn a_start_asks_a_silent_login_shell_once_for_its_opening() {
     let client = codex.chat.daemon.client().await;
     let id = start(&client, codex.request("hi")).await;
     state(&client, &id, "idle").await;
-    // Once before anything is created, and once for the opening.
-    assert_eq!(asked(), "codex\ncodex\n");
+    // The host starts with the program that admission already found.
+    assert_eq!(asked(), "codex\n");
 }
 
 #[tokio::test]

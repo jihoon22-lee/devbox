@@ -79,7 +79,7 @@ fn prompt_with_a_leading_dash_quotes_and_dollar_is_passed_verbatim() {
     let tool = root.path().join("opencode");
     devbox_test_support::write_executable(
         &tool,
-        "#!/usr/bin/env python3\nimport json,os,sys,urllib.parse,urllib.request\nconfig=json.loads(os.environ['OPENCODE_CONFIG_CONTENT'])\nurl=urllib.parse.urlparse(config['plugin'][0])\njson.dump({'argv':sys.argv[1:],'scheme':url.scheme,'path':urllib.request.url2pathname(url.path)},open(os.environ['DEVBOX_ARGV_RECEIPT'],'w'))\n",
+        "#!/usr/bin/env python3\nimport json,os,sys,urllib.parse,urllib.request\nif sys.argv[1:]==['--help']: sys.exit()\nconfig=json.loads(os.environ['OPENCODE_CONFIG_CONTENT'])\nurl=urllib.parse.urlparse(config['plugin'][0])\njson.dump({'argv':sys.argv[1:],'scheme':url.scheme,'path':urllib.request.url2pathname(url.path)},open(os.environ['DEVBOX_ARGV_RECEIPT'],'w'))\n",
     );
     let devbox = root.path().join("devbox");
     devbox_test_support::write_executable(&devbox, "#!/bin/sh\nexit 0\n");

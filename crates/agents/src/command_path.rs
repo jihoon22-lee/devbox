@@ -527,6 +527,16 @@ impl LookupCache {
         Some(found)
     }
 
+    /// A failed recheck no longer supports a cached absence. Never discard a
+    /// usable program another check found in the meantime.
+    pub(crate) fn forget_miss(&self, key: &Key) {
+        if let Ok(mut entries) = self.entries.lock()
+            && entries.get(key).is_some_and(|entry| entry.found.is_none())
+        {
+            entries.remove(key);
+        }
+    }
+
     pub(crate) fn remember(&self, key: Key, found: Option<ResolvedCommand>) {
         let now = self.now();
         if let Ok(mut entries) = self.entries.lock() {

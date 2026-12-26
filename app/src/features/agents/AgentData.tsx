@@ -3,7 +3,15 @@ import { createContext, type ReactNode, useContext, useEffect, useState } from "
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { usePageVisible } from "../../shell/visibility";
 import { forgetEnded } from "./chat/forgetEnded";
-import { type AgentTask, attentionCount, groupByUrgency, hookMissing, isChat, type ToolProfile } from "./model";
+import {
+  type AgentTask,
+  attentionCount,
+  groupByUrgency,
+  hookless,
+  hookMissing,
+  isChat,
+  type ToolProfile,
+} from "./model";
 
 export const AGENT_KEYS = [
   ["agents.list", { includeClosedHours: 24 }],
@@ -46,6 +54,7 @@ function nextDeadlineMs(tasks: AgentTask[], profiles: ToolProfile[], nowMs: numb
     }
     if (t.state !== "running" || isChat(t)) continue;
     const kind = hooks.get(t.profile);
+    if (hookless(kind, t)) continue;
     let since: number | undefined;
     if (kind === "pi") {
       if (t.startingSinceMs !== null) since = t.startingSinceMs;

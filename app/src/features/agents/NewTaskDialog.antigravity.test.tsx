@@ -56,12 +56,9 @@ test("the Antigravity tool is offered by its label like the others", async () =>
   expect(offered).toEqual(["Claude Code", "Codex", "Antigravity"]);
 });
 
-const BLOCKED = "Antigravity는 아직 작업 폴더에서만 시작할 수 있습니다.";
-
 test("an Antigravity task in a work folder sends its prompt like any other", async () => {
   const wire = await dialog("antigravity");
   await waitFor(() => expect(screen.getByRole("combobox", { name: "도구" })).toHaveTextContent("Antigravity"));
-  expect(screen.queryByText(BLOCKED)).not.toBeInTheDocument();
   await userEvent.type(screen.getByLabelText("지시문"), "fix it");
   await userEvent.click(screen.getByRole("button", { name: "시작" }));
   await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
@@ -72,23 +69,18 @@ test("an Antigravity task in a work folder sends its prompt like any other", asy
   });
 });
 
-test("another place blocks Antigravity with the reason and stays the user's choice", async () => {
-  const wire = await dialog("claude");
-  const own = screen.getByRole("radio", { name: "프로젝트" });
-  await userEvent.click(own);
-  expect(screen.queryByText(BLOCKED)).not.toBeInTheDocument();
-  await openTools();
-  await userEvent.keyboard("{End}{Enter}");
-  expect(screen.getByText(BLOCKED)).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "시작" })).toBeDisabled();
-  expect(own).toBeChecked();
-  await openTools();
-  await userEvent.keyboard("{Home}{Enter}");
-  expect(screen.queryByText(BLOCKED)).not.toBeInTheDocument();
+test("Antigravity starts in the project's own folder like any other tool", async () => {
+  const wire = await dialog("antigravity");
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "도구" })).toHaveTextContent("Antigravity"));
+  expect(screen.queryByText(/터미널에 직접 입력/)).toBeNull();
+  await userEvent.click(screen.getByRole("radio", { name: "프로젝트" }));
+  expect(await screen.findByText(/터미널에 직접 입력/)).toBeInTheDocument();
+  await userEvent.type(screen.getByLabelText("지시문"), "fix it");
   await userEvent.click(screen.getByRole("button", { name: "시작" }));
   await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
   expect(wire.request("agents.start").params).toMatchObject({
-    profile: "claude",
+    profile: "antigravity",
     target: { kind: "project", projectId: "a" },
+    prompt: "fix it",
   });
 });

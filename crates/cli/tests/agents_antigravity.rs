@@ -108,15 +108,8 @@ async fn call(c: &devbox_cli::client::Client, method: &str, params: Value) -> Va
     serde_json::from_str(&c.raw_call(method, params, None).await.expect(method)).expect("JSON")
 }
 
-#[tokio::test]
-async fn an_antigravity_task_starts_beside_its_hooks_folder_and_follows_its_hooks() {
-    let mut d = TestDaemon::fixture();
-    d.paths.ensure_dirs().expect("owned paths");
-    std::fs::write(
-        d.paths.instance_config_dir.join("tmux.conf"),
-        devbox_terminal::TMUX_CONF,
-    )
-    .expect("owned tmux config");
+/// Makes the profile `agy-fixture` of `d` run a fixture tool in agy's place.
+fn use_fake_agy(d: &TestDaemon) {
     // In agy's place: it notes how it was started and draws agy's prompt box (a rule, `>` and
     // what was typed since the last Enter, a rule) over a status row, drawn again once its
     // terminal has sent nothing for 50 ms, as agy draws a paste in its box. Each line ended with
@@ -150,27 +143,56 @@ done
         "[[agents.profiles]]\nid='agy-fixture'\nlabel='Antigravity fixture'\nhooks='antigravity'\ncommand={}\n",
         serde_json::to_string(&command).expect("command")
     ));
+}
+
+/// Without a work folder there is nowhere to keep hooks: agy opens as the user's own, and devbox
+/// pastes nothing into it and claims nothing about its turns.
+#[tokio::test]
+async fn an_antigravity_task_without_a_work_folder_opens_agy_alone() {
+    let mut d = TestDaemon::fixture();
+    d.paths.ensure_dirs().expect("owned paths");
+    std::fs::write(
+        d.paths.instance_config_dir.join("tmux.conf"),
+        devbox_terminal::TMUX_CONF,
+    )
+    .expect("owned tmux config");
+    use_fake_agy(&d);
     let repo = d.git_repo("projects/agy");
     d.launch();
     let c = d.client().await;
     let project = d.add_project(&c, &repo).await;
     d.approve_project(&c, &project).await;
-    // Without a work folder the start is refused before anything exists.
-    let refused = c
-        .raw_call(
-            "agents.create",
-            json!({"projectId":project,"title":"No folder","profile":"agy-fixture","worktree":false,"prompt":"fix it"}),
-            None,
-        )
-        .await
-        .expect_err("a work folder is required");
-    assert!(
-        format!("{refused:?}").contains("agents.work_folder_required"),
-        "{refused:?}"
-    );
-    assert_eq!(call(&c, "agents.list", json!({})).await["items"], json!([]));
+    let id = d.create_agent(&c, &project, "agy-fixture", false).await;
+    let home = d.home.path();
+    // One empty line: no argument at all.
+    assert_eq!(noted(home, "tool-args", 1).await, "\n");
+    d.wait_for(&c, &id, "running", Duration::from_secs(10))
+        .await;
+    // Longer than the watcher takes to find a still prompt box and paste into it.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let task = call(&c, "agents.get", json!({"id":id})).await;
+    assert_eq!(task["state"], "running");
+    assert_eq!(task["firstInstruction"]["delivery"], "notSent");
+    assert_eq!(task["prompt"], "fix it");
+    assert!(!home.join("tool-input").exists());
     assert!(!Path::new(&format!("{repo}.agy-hooks")).exists());
+}
 
+#[tokio::test]
+async fn an_antigravity_task_starts_beside_its_hooks_folder_and_follows_its_hooks() {
+    let mut d = TestDaemon::fixture();
+    d.paths.ensure_dirs().expect("owned paths");
+    std::fs::write(
+        d.paths.instance_config_dir.join("tmux.conf"),
+        devbox_terminal::TMUX_CONF,
+    )
+    .expect("owned tmux config");
+    use_fake_agy(&d);
+    let repo = d.git_repo("projects/agy");
+    d.launch();
+    let c = d.client().await;
+    let project = d.add_project(&c, &repo).await;
+    d.approve_project(&c, &project).await;
     let id = d.create_agent(&c, &project, "agy-fixture", true).await;
     let running = d
         .wait_for(&c, &id, "running", Duration::from_secs(10))

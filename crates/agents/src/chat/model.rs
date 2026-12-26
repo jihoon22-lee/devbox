@@ -176,6 +176,14 @@ pub struct SubmitInstruction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub trust: Option<TrustAnswer>,
+    /// The user confirmed ending what still runs (`agents.work_running`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub stop_running: bool,
+    /// `state` of the `agents.work_running` the user confirmed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub confirmed: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -207,6 +215,14 @@ pub struct ChangeQueue {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub trust: Option<TrustAnswer>,
+    /// The user confirmed ending what still runs (`agents.work_running`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub stop_running: bool,
+    /// `state` of the `agents.work_running` the user confirmed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub confirmed: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -285,6 +301,10 @@ pub struct ChatRecord {
     /// How this generation was opened with the settings files of its folder. `None` before the
     /// last look at them.
     pub trust: Option<UsedTrust>,
+    /// The files of the folder are others than the open tool was opened with, and the user has
+    /// answered for them: it is opened again before anything else goes out. Not whether they also
+    /// said yes to the end of what still runs, which holds for the moment it was given alone.
+    pub folder_changed: bool,
     /// How the generation before was opened when its tool read settings that nobody could find.
     pub unfound: Option<UsedTrust>,
     /// `failure` was told in place of a `FolderFiles`.
@@ -371,6 +391,13 @@ pub struct UsedTrust {
     pub settings: FolderSettings,
     /// The absolute paths of those that were found, which the user has answered about.
     pub shown: Vec<PathBuf>,
+}
+
+impl UsedTrust {
+    /// Whether the tool that was opened with `open` finds nothing else.
+    pub(super) fn is_of(&self, open: &Open) -> bool {
+        self.settings == open.trust && self.shown.iter().all(|file| open.shown.contains(file))
+    }
 }
 
 /// Why a conversation cannot go on as it is.

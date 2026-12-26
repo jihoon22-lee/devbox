@@ -21,7 +21,7 @@ use crate::{
 };
 use devbox_core::log::place_only;
 use devbox_harness::{
-    adapter::{self, Adapter, Input, Tool, Write},
+    adapter::{Adapter, Input, Tool, Write},
     client::{ConnectError, Hello, HostClient, HostTarget},
     wire::{ToHost, WireError},
 };
@@ -193,9 +193,7 @@ impl Actor {
             .as_ref()
             .ok()
             .and_then(|(_, hello)| process_of(hello.host_pid));
-        let family = crate::profile::resolve(&self.svc.profiles, &task.profile)
-            .and_then(|profile| crate::profile::chat_family(&profile));
-        let tool = family.map(adapter::tool);
+        let tool = crate::reserve::named_tool(&chat.record.tool);
         let loaded = match (tool, &chat.adapter) {
             (Some(tool), Some(saved)) => {
                 let _place = place_only();
@@ -322,6 +320,8 @@ impl Actor {
             sent: chat.record.sent_write,
             held: Vec::new(),
         });
+        // Also after a restart of the daemon.
+        self.has_turn(&chat.record.tool, false);
         self.link = Some(Box::new(link));
         // Where the open items are, for the text that is added to them.
         self.stored().await;
@@ -366,13 +366,17 @@ impl Actor {
             return;
         };
         let held = link.replay.take().map(|replay| replay.held);
-        self.send_writes(held.unwrap_or_default());
+        self.send_writes(held.unwrap_or_default()).await;
+        if self.holds_back() {
+            self.commit(true).await;
+        }
     }
 
-    /// Gives the host what was stored as to be sent. A connection that does not take one is given
-    /// up before anything later goes out, whose number would hide the gap: the next greeting says
-    /// what arrived, and the adapter is told of the rest.
-    pub(super) fn send_writes(&mut self, writes: Vec<Write>) {
+    /// Gives the host what was stored as to be sent and may still go out. A connection that does
+    /// not take one is given up before anything later goes out, whose number would hide the gap:
+    /// the next greeting says what arrived, and the adapter is told of the rest.
+    pub(super) async fn send_writes(&mut self, writes: Vec<Write>) {
+        let writes = self.allowed(writes).await;
         let Some(link) = &self.link else {
             return;
         };

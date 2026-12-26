@@ -1,6 +1,6 @@
-//! The Antigravity family through the service: a start needs a work folder, a first launch writes
-//! the hooks folder, and the reports of agy's hooks. The payloads are real ones of agy 1.5.17,
-//! redacted (`tests/fixtures/antigravity-1.5.17/README.md`).
+//! The Antigravity family through the service: only a start in a work folder gets hooks, a first
+//! launch writes the hooks folder, and the reports of agy's hooks. The payloads are real ones of
+//! agy 1.5.17, redacted (`tests/fixtures/antigravity-1.5.17/README.md`).
 use super::*;
 use crate::{hooks::HookSource, tracker::Binding};
 use devbox_protocol::Topic;
@@ -44,42 +44,34 @@ fn agy_request(f: &Fixture, worktree: bool) -> CreateAgentTask {
 }
 
 #[tokio::test]
-async fn a_start_without_a_work_folder_is_refused_before_anything_exists() {
+async fn a_start_without_a_work_folder_queues_nothing_and_writes_no_hooks() {
     let f = Fixture::new().await;
-    let refused = f.svc.create(agy_request(&f, false)).await;
-    assert!(
-        matches!(
-            &refused,
-            Err(Fail::Domain(AgentsError::WorkFolderRequired { tool })) if tool == "Antigravity"
-        ),
-        "{refused:?}"
-    );
+    // Nothing is pasted for it, so text that would act in agy's box is only the task's record.
+    let request = CreateAgentTask {
+        prompt: "/model".into(),
+        ..agy_request(&f, false)
+    };
+    let task = f.svc.create(request).await.expect("started");
+    // What the user types: shown with the task, never sent, and nothing to wait for.
+    let not_sent = |task: &AgentTask| task.first_instruction.map(|first| first.delivery);
     assert_eq!(
-        devbox_protocol::to_wire(&AgentsError::WorkFolderRequired { tool: "x".into() }).code,
-        "agents.work_folder_required"
+        not_sent(&task),
+        Some(crate::model::InstructionDelivery::NotSent)
     );
+    let key = task.id.clone();
+    let binding = f
+        .svc
+        .db
+        .read(move |tx| crate::store::binding(tx, &key))
+        .await;
+    assert!(!binding.expect("read").expect("binding").resumed_session);
     f.drain().await;
-    // No task, no branch, no folder beside the project, and nothing beside the checkout.
-    assert!(f.svc.all_tasks(None).await.expect("tasks").is_empty());
-    assert_eq!(
-        devbox_git::branches(&f.repo).await.expect("branches"),
-        ["main"]
-    );
     let beside: Vec<_> = fs::read_dir(f.root.path())
         .expect("owned root")
         .map(|entry| entry.expect("entry").file_name())
         .filter(|name| name.to_string_lossy().contains("agy-hooks") || name == "project-agents")
         .collect();
     assert!(beside.is_empty(), "{beside:?}");
-    // The check a composite launch makes for each of its agents before it starts anything.
-    assert!(f.svc.work_folder_required("antigravity", true).is_ok());
-    assert!(matches!(
-        f.svc.work_folder_required("antigravity", false),
-        Err(AgentsError::WorkFolderRequired { .. })
-    ));
-    for other in ["claude", "codex", "opencode", "pi", "no-such-profile"] {
-        assert!(f.svc.work_folder_required(other, false).is_ok(), "{other}");
-    }
 }
 
 /// A task of `profile` as a start reserves it, in the work folder `workdir` (or without one).
@@ -140,18 +132,11 @@ async fn a_launch_loads_the_hooks_folder_beside_the_work_folder() {
         ),
         "{foreign:?}"
     );
-    // A task in the project's own folder has no sibling to put it in, whatever its profile said
-    // when it started.
+    // A task in the project's own folder has no sibling to put them in: agy loads nothing.
     let inline = reserved("a2", "antigravity", &f.repo, false);
     for fresh in [true, false] {
-        let refused = f.svc.connection(&inline, &agy, fresh).await;
-        assert!(
-            matches!(
-                &refused,
-                Err(Fail::Domain(AgentsError::WorkFolderRequired { tool })) if tool == "Antigravity"
-            ),
-            "{refused:?}"
-        );
+        let loaded = f.svc.connection(&inline, &agy, fresh).await;
+        assert_eq!(loaded.expect("no hooks"), None);
     }
     assert!(!f.root.path().join("project.agy-hooks").exists());
     // The other families load their own file, or nothing.
@@ -292,12 +277,18 @@ async fn a_prompt_agy_would_run_as_a_command_is_refused_before_anything_exists()
     // What a composite launch asks for each of its agents before it starts anything.
     assert!(
         f.svc
-            .admits_prompt("antigravity", "fix /src/main.rs")
+            .admits_prompt("antigravity", "fix /src/main.rs", true)
             .is_ok()
     );
-    assert!(f.svc.admits_prompt("antigravity", "/model").is_err());
-    assert!(f.svc.admits_prompt("claude", "/model").is_ok());
-    assert!(f.svc.admits_prompt("no-such-profile", "/model").is_ok());
+    assert!(f.svc.admits_prompt("antigravity", "/model", true).is_err());
+    // Without a work folder devbox pastes nothing.
+    assert!(f.svc.admits_prompt("antigravity", "/model", false).is_ok());
+    assert!(f.svc.admits_prompt("claude", "/model", true).is_ok());
+    assert!(
+        f.svc
+            .admits_prompt("no-such-profile", "/model", true)
+            .is_ok()
+    );
 }
 
 #[tokio::test]

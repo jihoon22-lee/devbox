@@ -9,10 +9,10 @@ use super::{
     write::ChatWrite,
 };
 use crate::{
-    command_path::{ResolvedCommand, end_reaches, program_of, tool_path},
-    model::{AgentTask, AgentsError},
+    command_path::{ResolvedCommand, end_reaches, tool_path},
+    model::AgentTask,
     profile::ToolProfile,
-    reserve::tool_name,
+    reserve::program_name,
     service::{AgentsService, Result, now_ms},
 };
 use devbox_core::{agent_scope::AgentScope, log::place_only};
@@ -103,7 +103,7 @@ pub(super) const CHAINED: &str =
 
 /// The command might run something else or start outside the checked folder.
 pub(crate) fn ends_elsewhere(family: Family, command: &str) -> bool {
-    !end_reaches(command, &tool_name(family))
+    !end_reaches(command, &program_name(family))
 }
 
 /// `found` is the program the lookup gave for the profile's command.
@@ -118,12 +118,10 @@ pub(super) fn tool_line(
         tool.push_str(&crate::plan::sh_quote(argument));
     }
     // A command whose program cannot be told keeps the inherited `PATH`.
-    let path = found
-        .filter(|_| program_of(&profile.command).is_some())
-        .and_then(|found| {
-            let service = std::env::var_os("PATH").unwrap_or_default();
-            tool_path(&found.program, &service).into_string().ok()
-        });
+    let path = found.and_then(|found| {
+        let service = std::env::var_os("PATH").unwrap_or_default();
+        tool_path(&found.program, &service).into_string().ok()
+    });
     ToolLine { tool, path }
 }
 
@@ -206,6 +204,17 @@ impl LaunchError {
         }
     }
 
+    /// Without a variable that narrows its rights the tool would run unlike chosen.
+    pub(super) fn no_variables(kind: io::ErrorKind) -> Self {
+        let text = match kind {
+            io::ErrorKind::InvalidData => {
+                "도구의 설정 파일을 읽지 못해 시작하지 않았습니다. 설정 파일의 형식과 읽기 권한을 확인해 보세요."
+            }
+            _ => "도구에 줄 환경 변수를 만들지 못했습니다.",
+        };
+        Self::Refused { text: text.into() }
+    }
+
     pub(super) fn failure(self) -> ChatFailure {
         let text = match self {
             Self::Refused { text } => text,
@@ -249,6 +258,17 @@ pub(super) fn raise_generation(chat: &mut ChatRow, folder: String, fresh: String
     record.clear_stop();
 }
 
+/// What the tool is started with counts from here on. That its record may hold an instruction
+/// stays known after the user has decided about that one: it is never replaced by a new one.
+pub(super) fn opened_with(record: &mut ChatRecord, open: Open) {
+    if let (Some(stored), Some(recalled)) = (&mut record.conversation, &open.conversation)
+        && stored.id == recalled.id
+    {
+        stored.used |= recalled.used;
+    }
+    record.open = Some(open);
+}
+
 /// Generation 0 ended before a tool was started: nothing can be opened again, so what was to be
 /// sent is taken back. The text stays in the task's prompt.
 pub(crate) fn never_started(tx: &Transaction<'_>, task: &mut AgentTask) -> rusqlite::Result<()> {
@@ -284,25 +304,13 @@ pub(super) fn take_back(tx: &Transaction<'_>, chat: &mut ChatRow) -> rusqlite::R
 }
 
 impl AgentsService {
-    pub(super) fn chat_profile(&self, task: &AgentTask) -> Result<(ToolProfile, Family)> {
-        let profile = crate::profile::resolve(&self.profiles, &task.profile).ok_or_else(|| {
-            AgentsError::ProfileNotFound {
-                id: task.profile.clone(),
-            }
-        })?;
-        let family =
-            crate::profile::chat_family(&profile).ok_or_else(|| AgentsError::ChatUnsupported {
-                tool: profile.label.clone(),
-            })?;
-        Ok((profile, family))
-    }
-
     /// Works out the values of the opening, writes the start file and starts the host.
     pub(super) async fn launch(
         &self,
         chat: &ChatRow,
         task: &AgentTask,
         once: Option<super::wire::TrustAnswer>,
+        admitted: Option<ResolvedCommand>,
     ) -> std::result::Result<HostTarget, LaunchError> {
         let target = HostTarget {
             socket: self.paths.agent_socket(&task.id, chat.generation),
@@ -315,7 +323,9 @@ impl AgentsService {
             return Err(LaunchError::SocketTooLong);
         }
         let until = Instant::now() + self.opening_limit();
-        let start = self.opening(until, chat, task, &target, once).await?;
+        let start = self
+            .opening(until, chat, task, &target, once, admitted)
+            .await?;
         let path = self.paths.host_start_file(&task.id, chat.generation);
         if let Err(error) = start::write(&path, &start) {
             tracing::error!(agent = %task.id, kind = ?error.kind(), "cannot write a start file");
@@ -355,10 +365,11 @@ impl AgentsService {
         task: &AgentTask,
         target: &HostTarget,
         once: Option<super::wire::TrustAnswer>,
+        admitted: Option<ResolvedCommand>,
     ) -> std::result::Result<StartFile, LaunchError> {
         let (id, generation) = (task.id.as_str(), chat.generation);
         let (profile, family) = self
-            .chat_profile(task)
+            .chat_profile(task, &chat.record.tool)
             .map_err(|_| LaunchError::refused())?;
         // The profile may have changed since the start was admitted.
         if ends_elsewhere(family, &profile.command) {
@@ -395,12 +406,15 @@ impl AgentsService {
         }
         let kept = open.clone();
         // Looked up once: a login shell that gives no answer is not asked twice.
-        let found = self.resolve_tool(&profile).await;
+        let found = match admitted {
+            Some(tool) => Ok(Some(tool)),
+            None => self.resolve_tool(&profile).await,
+        };
         let seen = found.as_ref().ok().cloned().flatten();
         let (features, version) = self.starting_tool(id, &profile, seen, family).await;
         let stored = self
             .chat_write(id, generation, move |_, chat, _| {
-                chat.record.open = Some(kept);
+                opened_with(&mut chat.record, kept);
                 chat.record.features = features;
                 // Until the tool says its own.
                 chat.record.version = version;
@@ -424,11 +438,8 @@ impl AgentsService {
         };
         let (variables, arguments, apart) = asked.map_err(late)?;
         let variables = variables.map_err(|error: io::Error| {
-            // Without a variable that narrows its rights the tool would run unlike chosen.
             tracing::warn!(agent = %id, generation, kind = ?error.kind(), "no variables for the tool");
-            LaunchError::Refused {
-                text: "도구에 줄 환경 변수를 만들지 못했습니다.".to_owned(),
-            }
+            LaunchError::no_variables(error.kind())
         })?;
         let found = found.map_err(|_| LaunchError::refused())?;
         let mut line = tool_line(&profile, found, &arguments);

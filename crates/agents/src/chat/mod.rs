@@ -6,6 +6,7 @@
 //! One actor per conversation owns its rows and its connection to the tool's host.
 
 pub(crate) mod actor;
+mod alone;
 mod apart;
 pub mod apply;
 mod capabilities;
@@ -69,6 +70,7 @@ pub(crate) struct Chats {
     actors: Mutex<HashMap<String, mpsc::UnboundedSender<ActorMessage>>>,
     hosts: Hosts,
     probes: capabilities::Probes,
+    firsts: alone::Firsts,
     /// The conversations in which what waits was stopped, or had nothing to stop, since the
     /// daemon started.
     stopped: Mutex<HashSet<String>>,
@@ -242,6 +244,8 @@ mod requests_stop_tests;
 mod requests_tests;
 #[cfg(test)]
 mod restore_tests;
+#[cfg(test)]
+mod settings_folder_tests;
 #[cfg(test)]
 mod settings_tests;
 #[cfg(test)]

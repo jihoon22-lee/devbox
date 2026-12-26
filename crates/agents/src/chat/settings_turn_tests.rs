@@ -27,7 +27,7 @@ use PendingState::{Confirm, Refused, Waiting};
 use SettingKey::{Effort, Model, Permission};
 
 /// One write of the actor: the changes, and then what comes next.
-async fn step(f: &Fixture, changes: Vec<Change>) -> &'static str {
+pub(super) async fn step(f: &Fixture, changes: Vec<Change>) -> &'static str {
     f.write("a", move |tx, chat, task| {
         let mut next = "";
         apply_then(tx, chat, task, changes, |tx, chat, task| {
@@ -53,7 +53,7 @@ async fn step(f: &Fixture, changes: Vec<Change>) -> &'static str {
 }
 
 /// The state, and the number and the words of the notice.
-async fn shown(f: &Fixture) -> (AgentState, Option<(u64, String)>) {
+pub(super) async fn shown(f: &Fixture) -> (AgentState, Option<(u64, String)>) {
     let task = f.task("a").await;
     let told = task.attention.map(|told| {
         assert_eq!((told.kind.as_str(), told.at_ms), ("idle", 7));
@@ -441,12 +441,12 @@ fn an_answer_never_widens_a_later_choice() {
     assert_eq!(rows(&record), []);
 }
 
-async fn paused(f: &Fixture) -> Option<PauseReason> {
+pub(super) async fn paused(f: &Fixture) -> Option<PauseReason> {
     f.write("a", |tx, chat, _| Ok(chat_queue(tx, chat)?.paused))
         .await
 }
 
-const QUESTION: &str = "폴더의 도구 설정을 확인해야 이어 갑니다";
+pub(super) const QUESTION: &str = "폴더의 도구 설정을 확인해야 이어 갑니다";
 
 #[tokio::test]
 async fn a_question_about_the_folder_outlives_a_turn_of_the_tool() {

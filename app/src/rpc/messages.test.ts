@@ -34,24 +34,6 @@ test("agent errors use actual generated file details and terminal codes", () => 
   }
 });
 
-test("a tool that needs a work folder says so and where to turn one on", () => {
-  // The new task window: the choice of place is right there.
-  expect(messageFor("agents.work_folder_required", { tool: "Antigravity" })).toEqual({
-    title: "Antigravity 작업에는 작업 폴더가 필요합니다.",
-    action: "위치를 [작업 폴더]로 바꾸고 다시 시작하세요.",
-  });
-  // A project's start configuration: the entry is in the project's file.
-  expect(messageFor("projects.launch_work_folder_required", { tool: "Antigravity" })).toEqual({
-    title: "시작 구성의 Antigravity 에이전트에는 작업 폴더가 필요합니다.",
-    action: ".devbox/devbox.toml의 [launch] agents에서 그 항목에 worktree = true를 적은 뒤 다시 시작하세요.",
-  });
-  // Without a name in the detail the sentence still reads.
-  expect(messageFor("agents.work_folder_required", {}).title).toBe("이 도구의 작업에는 작업 폴더가 필요합니다.");
-  expect(messageFor("projects.launch_work_folder_required").title).toBe(
-    "시작 구성의 이 도구 에이전트에는 작업 폴더가 필요합니다.",
-  );
-});
-
 test("a first instruction the tool would run as a command says why it is not sent and what to do", () => {
   expect(messageFor("agents.first_instruction_command", { tool: "Antigravity" })).toEqual({
     title:
@@ -350,4 +332,9 @@ test("uncertain tool lookup and damaged service records say what could not be ch
   expect(messageFor("agents.tool_unavailable").title).toContain("확인하지 못했습니다");
   expect(messageFor("runtime.run_unreadable", { id: "damaged" }).title).toContain("damaged");
   expect(messageFor("runtime.run_unreadable").title).not.toContain("undefined");
+});
+
+test("a changed profile names both tools and how to continue", () => {
+  const { title } = messageFor("agents.chat_tool_changed", { original: "Antigravity", current: "OpenCode" });
+  expect(title).toMatch(/Antigravity.*OpenCode.*프로필을 되돌리거나 새 작업/);
 });

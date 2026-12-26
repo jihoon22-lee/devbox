@@ -27,7 +27,10 @@ use crate::{
 use devbox_harness::adapter::ChatContent;
 use devbox_protocol::{Fail, Internal};
 use std::{collections::BTreeSet, sync::Arc};
-use tokio::{sync::oneshot, time::Duration};
+use tokio::{
+    sync::oneshot,
+    time::{Duration, Instant},
+};
 
 pub(super) async fn work_folder(task: &AgentTask) -> Result<String> {
     tokio::fs::canonicalize(&task.workdir)
@@ -90,7 +93,17 @@ impl Actor {
 
     /// (2) to (4): the host of the raised generation and the connection to it.
     pub(super) async fn host(&mut self, chat: ChatRow, task: AgentTask) {
-        match self.svc.launch(&chat, &task, self.once.take()).await {
+        if !self.has_turn(&chat.record.tool, false) {
+            let until = Instant::now() + self.svc.turn_limit();
+            return self.watch_turn(chat.record.tool, until);
+        }
+        // A delayed first turn still uses the program checked before folder consent.
+        let admitted = self.admitted.take().filter(|_| chat.generation == 1);
+        match self
+            .svc
+            .launch(&chat, &task, self.once.take(), admitted)
+            .await
+        {
             // A stopping daemon leaves the host for the next one.
             Ok(_) if self.svc.stop.is_cancelled() => {}
             Ok(target) => self.connect(target).await,
@@ -134,7 +147,7 @@ impl Actor {
             // Before anything is ended.
             Ok(there) => {
                 let trusted = self.trusted(request.trust, request.ask_again).await;
-                trusted.map(|()| there)
+                trusted.map(|_| there)
             }
             Err(error) => Err(error),
         };
@@ -226,6 +239,7 @@ impl Actor {
             let generation = chat.generation;
             return Err(AgentsError::ChatChanged { generation }.into());
         }
+        self.svc.chat_profile(&task, &chat.record.tool)?;
         let standing = self.standing(&chat, &task).await?;
         may_open(why, &standing, now_ms())?;
         work_folder(&task).await?;

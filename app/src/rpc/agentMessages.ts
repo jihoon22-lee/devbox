@@ -7,14 +7,12 @@ import {
   folderInUse,
   folderUseUnknown,
   hooksFolderExists,
-  launchWorkFolderRequired,
   type Message,
   type Messages,
   path,
   promptOption,
   shellQuote,
   toolMissing,
-  workFolderRequired,
 } from "./messageDetail";
 
 export const submoduleDiscardMessage = {
@@ -253,6 +251,10 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     action: "답변과 요청이 끝난 뒤 다시 시도하세요.",
   },
   "agents.chat_unsupported": chatUnsupported,
+  "agents.chat_settings_path": { title: "OpenCode 설정 경로를 확인할 수 없어 터미널에서만 시작할 수 있습니다." },
+  "agents.chat_tool_changed": (d) => ({
+    title: `${field(d, "original")} 작업의 프로필이 지금은 ${field(d, "current")} 도구를 쓰므로 프로필을 되돌리거나 새 작업을 시작하세요.`,
+  }),
   "agents.not_chat": { title: "대화로 시작한 작업이 아닙니다", action: "터미널에서 이어 가세요." },
   "agents.not_in_project": { title: "프로젝트에서 시작한 작업이 아니라 이 동작을 쓸 수 없습니다." },
   "agents.no_base_branch": { title: "기준 브랜치가 없는 작업이라 이 동작을 쓸 수 없습니다." },
@@ -266,7 +268,6 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     action: "셸 환경과 실행 파일이 있는 폴더를 확인한 뒤 다시 시도해 주세요.",
   },
   "agents.tool_missing": toolMissing,
-  "agents.work_folder_required": workFolderRequired,
   "agents.hooks_folder_exists": hooksFolderExists,
   "agents.first_instruction_command": firstInstructionCommand,
   "agents.prompt_option": promptOption,
@@ -454,7 +455,6 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     action: "프로젝트 시작 구성과 도구 프로필을 확인해 주세요.",
   },
   "projects.launch_tool_missing": toolMissing,
-  "projects.launch_work_folder_required": launchWorkFolderRequired,
   "projects.launch_failed": {
     title: "시작 구성을 일부 실행하지 못했습니다.",
     action: "이미 시작한 터미널·에이전트·서비스를 확인한 뒤 다시 시도해 주세요.",

@@ -11,7 +11,9 @@ fn families() -> impl Iterator<Item = Family> {
     std::iter::successors(Some(Family::Codex), |family| match family {
         Family::Codex => Some(Family::Claude),
         Family::Claude => Some(Family::Synthetic),
-        Family::Synthetic => None,
+        Family::Synthetic => Some(Family::Antigravity),
+        Family::Antigravity => Some(Family::OpenCode),
+        Family::OpenCode => None,
     })
 }
 

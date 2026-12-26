@@ -61,7 +61,7 @@ devbox 설정은 아래 네 파일에 있다. 경로는 prod 채널 기준이다
 | `[notes]` | `daily_folder`·`inbox`·`templates_folder` | `"daily"`·`"inbox.md"`·`"templates"` | vault 안의 상대 경로. `/`로 나누며 `\`·`:`·빈 부분·`.`·`..`·`.`으로 시작하는 부분은 쓸 수 없다. `inbox`는 `.md`로 끝나야 한다 |
 | `[search]` | `exclude` | 없음 | 코드·파일 이름 검색에서 뺄 gitignore 형식 glob. 64개까지, 하나에 1–256바이트 |
 | `[activity]` | 아래 "활동 기록" | | |
-| `[conversations]` | `idle_stop_minutes` | `60` | 이 시간(분) 동안 쓰지 않은 대화의 도구를 끝낸다. 0–10080의 정수이고 0이면 끝내지 않는다. 다음 지시를 보내면 같은 대화를 다시 연다. 답변·승인·예약·설정 변경이 남았거나 도구가 시작한 명령이 돌고 있으면 끝내지 않는다. 같은 대화를 다시 여는 것이 확인된 도구에만 적용한다. Codex와 Claude Code는 아직 확인하지 않아 끝내지 않는다 |
+| `[conversations]` | `idle_stop_minutes` | `60` | 이 시간(분) 동안 쓰지 않은 대화의 도구를 끝낸다. 0–10080의 정수이고 0이면 끝내지 않는다. 다음 지시를 보내면 같은 대화를 다시 연다. 답변·승인·예약·설정 변경이 남았거나 도구가 시작한 명령이 돌고 있으면 끝내지 않는다. 같은 대화를 다시 여는 것이 확인된 도구에만 적용한다. Codex, Claude Code, Antigravity, OpenCode는 아직 확인하지 않아 끝내지 않는다 |
 
 **자동 정리와 설정 → 에이전트 → 정리 후보**
 
@@ -116,12 +116,13 @@ idle_stop_minutes = 60
 |---|---|---|---|
 | `claude` | `--settings <devbox hook 설정 파일>` | `-- "<지시문>"` | `--resume <id>` |
 | `codex` | `-c notify=[…devbox agent event --from codex]` | `-- "<지시문>"` | `resume <id>` |
-| `opencode` | `OPENCODE_CONFIG_CONTENT`로 devbox 플러그인 | `--prompt="<지시문>"` | `-s <id>`. id가 없으면 지시 없이 새 대화를 연다 |
+| `opencode` | `OPENCODE_CONFIG_CONTENT`로 devbox 플러그인. `opencode --help`에 `--standalone`이 있으면(2.x) 그것도 | `--prompt="<지시문>"` | `-s <id>`. id가 없으면 지시 없이 새 대화를 연다 |
 | `pi` | `-e <devbox 확장>` | `--session-id <id> -- "<지시문>"` | `--session-id <id>` |
 | `antigravity` | `--add-dir <작업 폴더>.agy-hooks`(devbox가 만든 hook 폴더) | 인자로 넘기지 않는다. agy가 빈 입력창을 보이면 devbox가 한 번 보낸다(아래 "Antigravity") | `--conversation <id>` |
 | `none` | 없음 | 인자로 넘기지 않는다. `promptArg`가 있으면 그 형식으로 넘긴다 | 없음(명령을 다시 실행한다. `promptArg`가 있어도 지시문은 다시 넘기지 않는다) |
 
-- 실행 환경에는 `DEVBOX_PROMPT_FILE`(지시문 파일 경로)·`DEVBOX_AGENT_ID`·`DEVBOX_INSTANCE` 등이 들어간다. `hooks = "none"`인 도구는 지시문을 이 파일에서 읽거나 `promptArg`로 인자로 받을 수 있다. opencode만 예외로, devbox 플러그인이 시작할 때 `DEVBOX_AGENT_ID`와 `DEVBOX_AGENT_LAUNCH`를 opencode의 환경에서 지우므로 opencode가 환경의 복사본으로 시작하는 프로세스(bash 도구로 실행한 명령 등)에는 이 둘이 보이지 않고 `DEVBOX_BIN`·`DEVBOX_INSTANCE`·`DEVBOX_PORT`·`DEVBOX_PROMPT_FILE`은 그대로 보인다(실제 opencode에서는 아직 확인하지 않았다).
+- 실행 환경에는 `DEVBOX_PROMPT_FILE`(지시문 파일 경로)·`DEVBOX_AGENT_ID`·`DEVBOX_INSTANCE` 등이 들어간다. `hooks = "none"`인 도구는 지시문을 이 파일에서 읽거나 `promptArg`로 인자로 받을 수 있다. opencode만 예외로, devbox 플러그인이 시작할 때 `DEVBOX_AGENT_ID`와 `DEVBOX_AGENT_LAUNCH`를 opencode의 환경에서 지우므로 opencode가 환경의 복사본으로 시작하는 프로세스(bash 도구로 실행한 명령 등)에는 이 둘이 보이지 않고(2.x에서는 명령에 빈 값으로 넘긴다) `DEVBOX_BIN`·`DEVBOX_INSTANCE`·`DEVBOX_PORT`·`DEVBOX_PROMPT_FILE`은 그대로 보인다(실제 opencode에서는 아직 확인하지 않았다).
+- opencode의 터미널 작업이 준비에 실패했는데 화면에 까닭이 없으면 데몬 로그를 본다. devbox는 플러그인을 `~/.local/share/devbox/prod/agent-hooks/opencode-plugin-<해시>/`에 놓고, 그 폴더의 내용이 바뀌었으면 쓰지 않는다. 그 폴더를 지우고 다시 시작하면 새로 만든다.
 - devbox는 터미널에 보이는 줄 전부와 그 위로 최대 15줄을 읽는다. `waitingPatterns`는 그 가운데 비어 있지 않은 마지막 6줄을 줄바꿈으로 이어 맞춰 본다. 맞은 화면이 2초 넘게 그대로면 "입력 대기"로 표시한다. 화면이나 MCP에서 보내기를 할 때도 먼저 확인하고, 맞으면 보내지 않는다.
 - 보낼 때 devbox는 도구 입력창에 남아 있는 글 뒤에 붙여 넣고 Enter를 누른다. Codex에서는 약 0.2초 간격으로 입력창을 두 번 확인한다. 입력 줄을 찾을 수 없거나 내용이 달라지면 보내지 않는다. 작성 중인 줄이 `!`·`/`·`@`·`?`로 시작하거나 외부 편집기 대기 안내가 보일 때도 보내지 않는다. 입력창이 여러 줄로 접히거나 가려졌다면 터미널에서 입력을 마치고 다시 보낸다. 마지막 확인 직후에도 입력 상태가 달라질 수 있으므로 보내는 중에는 터미널에 동시에 입력하지 않는다. `!`로 시작해 셸 모드가 된 Codex·opencode·Claude Code·Antigravity 입력창은 아래 기본 패턴이 알아보고 보내지 않는다(Claude Code는 같은 글이 `?` 도움말에도 나오므로 도움말의 화면 배치에 따라 도움말이 열려 있는 동안에도 보내지 않을 수 있다). pi는 셸 모드에서 테두리 색만 바뀌어 알아보지 못한다. 보낸 글 자체가 `!`나 `/`로 시작해도 도구가 그것을 셸 명령이나 도구 명령으로 실행할 수 있다. 앱에서 보낸 그런 글은 쓴 그대로 넘기고, MCP로 보낸 그런 글은 보내지 않는다(아래 MCP 절).
 - `hooks`가 `claude`·`codex`·`opencode`·`pi`·`antigravity`인 프로필에는 `id`와 상관없이 그 도구의 기본 대기 화면 패턴(폴더 신뢰 화면, Codex·Antigravity 승인·선택 화면, 보낸 글이 입력창 대신 들어가는 Codex 입력 상자·설정·목록, 보낸 글이 에이전트에게 지시로 가지 않는 입력창 상태 등)이 늘 붙고, `waitingPatterns`는 거기에 더해진다. 그 입력창 상태는 Codex 입력창 글이 `!`로 시작해 셸 모드(`Shell mode`)가 된 때(Enter가 붙여 넣은 글까지 셸 명령으로 실행한다), Codex에서 하위 에이전트 대화(`Viewing sub-agent — direct input is disabled`)나 `/side` 대화(`Side from main thread`)를 보는 때, opencode 입력창이 셸 모드(`esc exit shell mode`)인 때, Claude Code 입력창이 셸 모드(`! for shell mode`)인 때, Antigravity 입력창 첫 줄이 `!`(셸 모드)나 `/`로 시작하는 때다. 기본 패턴을 끄는 설정은 없다. Codex가 화면 가운데에 띄우는 확인 상자(멈춘 goal을 이어 갈지 묻는 상자 등)와 화면을 덮는 보기(대화 기록 보기 등)는 마지막 6줄이 아니라 읽은 줄 전부에서 찾는다. `hooks = "none"`인 프로필에는 `id`가 `codex`여도 도구 패턴이 하나도 붙지 않고 `waitingPatterns`만 쓴다.
@@ -131,13 +132,16 @@ idle_stop_minutes = 60
 - Antigravity의 폴더 신뢰·승인·목록 패턴(`Yes, I trust this folder`, `1. Yes, …`, `↑/↓ Navigate`)은 그 줄 아래에 입력창의 가로선이 없을 때만 맞는다. agy는 이런 화면을 입력창 자리에 그리기 때문이다. 그래서 답이 그런 줄을 인용해도 그 아래에 빈 입력창이 보이면 보낸다. 입력창이 마지막 6줄 밖으로 밀려난 화면(상태 줄이 긴 때)에서는 인용한 줄에도 맞을 수 있고, 그때는 보내지 않는 쪽으로 틀린다.
 - 기본 도구와 같은 `id`를 쓰면 그 도구의 `label`·`command`·`hooks`는 이 프로필 값을 쓴다. 기본 대기 화면 패턴은 `id`가 아니라 이 프로필의 `hooks`를 따른다. Codex를 감싼 명령을 `hooks = "none"`으로 돌리면 Codex 기본 패턴이 붙지 않으므로, 필요한 패턴을 `waitingPatterns`에 직접 적는다.
 - `id`가 `pi`가 아니고 `hooks = "pi"`인 프로필도 pi 확장이 준비됐다고 알릴 때까지 보내기를 미룬다(도구 시작 뒤 최대 30초). pi 폴더 신뢰 화면 패턴도 함께 붙는다.
-- 대화를 할 수 있는 가장 낮은 버전은 Codex 0.180.0, Claude Code 2.1.357이다. 더 낮으면 시작 창이 필요한 버전을 보인다. 지금 버전은 도구가 알려 주었을 때만 보인다.
+- 대화를 할 수 있는 가장 낮은 버전은 Codex 0.180.0, Claude Code 2.1.357, Antigravity 1.6.3, OpenCode 2.6.3이다. 더 낮으면 시작 창이 필요한 버전을 보인다. 지금 버전은 도구가 알려 주었을 때만 보인다.
 - 대화에서는 작업 폴더를 바꾸는 명령(`cd`, `env -C`, `--worktree` 등)과 상대 경로로 실행하는 프로그램(`./claude`, `bin/claude` 등)을 쓸 수 없다. 명령에서 `PATH`를 정하면 각 항목은 절대 경로, `$PATH`·`${PATH}` 또는 `~`·`$HOME`·`${HOME}` 아래의 경로여야 한다. 빈 항목도 허용하지 않는다. 환경 변수 대입, 선택지 없는 `env`, `exec`, `command`, `nice` 또는 `nice -n 5`를 앞에 붙일 수 있다.
 - `npx`, `npm`, `pnpm`, `pnpx`, `yarn`, `bunx`, `bun`, `deno`, `uvx`, `uv`, `pipx`로 시작하거나 `timeout`이나 셸 등으로 다른 프로그램을 실행하는 명령은 터미널로만 연다. 대화로 열려면 프로필의 `command`에 설치한 도구의 실행 파일을 직접 지정한다. `~/bin/my-claude --model opus`처럼 직접 만든 스크립트도 쓸 수 있다. 스크립트의 인자에 `PATH`·`HOME` 대입이나 도구·셸·다른 실행 프로그램 이름이 있으면 터미널로만 연다. Devbox는 스크립트 안에서 하는 일은 알 수 없다.
 - Codex의 대화에서는 명령의 `-c`·`--config`, `--enable`, `--disable`, `--approve-for-me`만 쓰인다. 다른 선택지는 무시되고 시작 창이 이름을 보여 준다. 모델과 권한은 대화에서 고른다.
 - Claude Code의 시작 전 확인에는 명령에 적은 선택지를 쓰지 않는다. `--settings` 파일에서 로그인 정보를 가져올 수 있으므로 이 선택지가 있으면 로그인 여부는 대화를 열 때 알린다. `--add-dir`의 경로에 공백이 있으면 따옴표로 감싼다. 경로를 확정하지 못하면 설정을 쓸지 열 때마다 묻는다.
 - Claude Code의 대화에서는 명령의 선택지를 거의 그대로 쓴다. `--allowedTools`, `--settings`, `--add-dir`도 그렇다. `--add-dir`로 더한 폴더의 스킬·명령·에이전트와 플러그인을 켜는 설정 파일, 작업 폴더에 있는 `--agents`의 파일은 폴더의 도구 설정과 함께 먼저 묻는다. `--dangerously-skip-permissions`는 대화에서 권한을 고를 때까지 걸린다. 쓰지 않는 것은 `--permission-prompt-tool`, `--permission-mode auto`, 명령에 적은 지시 글이고 시작 창이 이름을 보여 준다. 대화에서 고른 모델·추론·권한은 명령에 적은 것보다 앞선다.
-- 대화를 시작할 때 도구에 물은 결과는 명령의 첫 단어가 도구 실행 파일(`codex`, `claude`)이면 그 파일이 바뀔 때까지 기억한다. `env …`처럼 첫 낱말이 도구가 아니면 뒤의 실행 파일이 바뀐 것을 알 수 없어 5분만 기억하고, 버전을 따로 읽지 않는다. 그 전에 다시 확인하려면 [다시 확인]을 누른다.
+- Antigravity와 OpenCode의 명령에 폴더 경로를 인자로 적거나 `--dir` 등으로 작업 폴더를 바꾸면 터미널로만 연다. Antigravity의 `--add-dir`도 마찬가지다.
+- Antigravity의 대화에서는 명령의 `--agent`, `--sandbox`, `--dangerously-skip-permissions`가 걸린다. `--model`, `--effort`, `--mode` 같은 다른 선택지는 무시되고 시작 창이 이름을 보여 준다. `--dangerously-skip-permissions`가 있으면 대화에서 권한을 고를 수 없다.
+- OpenCode의 대화에서는 명령에 `--log-level`과 `--print-logs`만 적을 수 있다. 다른 선택지가 있으면 도구가 시작되지 않고 까닭이 보인다. `opencode` 앞에는 환경 변수 대입, 선택지 없는 `env`, `exec`, `command`, `nice`(숫자 조정 가능)를 쓸 수 있다. 직접 만든 스크립트로 감싸거나 명령에서 OpenCode의 설정 위치(`OPENCODE_CONFIG` 등)를 바꾸면 [실행 전에 묻기]와 [설정 없이 시작]이 없다. Devbox가 정한 것이 도구에 닿는지 알 수 없어서다.
+- 대화를 시작할 때 도구에 물은 결과는 명령의 첫 단어가 도구 실행 파일(`codex`, `claude`, `agy`, `opencode`)이면 그 파일이 바뀔 때까지 기억한다. `env …`처럼 첫 낱말이 도구가 아니면 뒤의 실행 파일이 바뀐 것을 알 수 없어 5분만 기억하고, 버전을 따로 읽지 않는다. 그 전에 다시 확인하려면 [다시 확인]을 누른다.
 
 #### 지시문 인자
 
@@ -162,7 +166,7 @@ idle_stop_minutes = 60
 
 - 그 자리에 이 작업의 것이 아닌 `<작업 폴더>.agy-hooks`가 이미 있으면(지우지 못하고 남은 폴더, 사용자가 만든 폴더, 같은 이름의 파일이나 심볼릭 링크) 그것을 쓰지 않고 시작을 거절한다(`agents.hooks_folder_exists`, 오류가 그 경로를 알린다. 재개할 때도 같다). 그 폴더를 지우거나 이름을 바꾼 뒤 다시 시도한다.
 - agy에는 hook을 넘기는 인자나 설정 키가 없어서, devbox는 작업 폴더 옆에 `<작업 폴더>.agy-hooks` 폴더를 만들고(`.agents/hooks.json` 하나와 작업 표시 파일 하나, 이 사용자만 읽고 쓴다) `agy --add-dir <그 폴더>`로 시작한다. 사용자의 agy 설정 파일은 고치지 않는다. 이 폴더는 작업이 있는 동안 작업 폴더 옆에 있고, agy의 작업 공간에 하나 더 들어가므로 에이전트가 읽고 쓸 수 있다. 작업 폴더를 지울 때(폐기, 병합·PR 뒤 자동 정리, 정리 후보) 함께 지운다. 다만 그 안에 작업 표시 파일과 `.agents/hooks.json` 말고 다른 것(에이전트가 쓴 파일이나 폴더, 심볼릭 링크)이 있으면 아무것도 지우지 않고 그대로 남기고, 로그에 작업 id와 함께 경고를 남긴다. 남은 폴더는 사용자가 안을 확인한 뒤 직접 지운다. 지울 때도 이름을 하나씩 지우고 링크는 따라가지 않으므로, 그사이에 새로 생긴 것은 지우지 않고 멈춘다.
-- 그래서 Antigravity 작업에는 작업 폴더가 필요하다. 작업 폴더 없이 시작하면 아무것도 만들지 않고 거절한다(`agents.work_folder_required`). `.devbox/devbox.toml`의 `[launch]` `agents`에서는 `worktree = true`를 쓴다(없으면 시작 구성 전체가 시작 전에 거절된다, `projects.launch_work_folder_required`).
+- 그래서 hook은 작업 폴더가 있는 Antigravity 작업에만 붙는다. 작업 폴더 없이 시작하면 아무것도 만들지 않고 `agy`만 연다. devbox는 첫 지시를 넣지 않고(터미널에 직접 입력한다) 턴이 끝난 것을 알 수 없어 작업은 "실행 중"으로 남는다.
 - hook은 `SessionStart`·`PreInvocation`·`Stop` 셋만 등록한다. `PreInvocation`은 실행 중, `Stop`은 턴 종료(다음 지시 대기)다. 사용자가 턴을 멈춘 때, 도구 승인 대기, 폴더 신뢰 대기, 종료는 알리는 이벤트가 없어서 터미널 화면과 프로세스 종료로 안다. 그래서 Esc로 멈춘 턴은 다음 지시를 보낼 때까지 "실행 중"으로 남는다.
 - 폴더 신뢰는 사용자가 정한다. devbox는 agy의 폴더 신뢰 질문에 답하지 않고, 작업 폴더를 미리 신뢰하도록 넘기지도 않는다(저장소의 `.agents/hooks.json`이 사용자 결정 없이 실행되지 않게 하려는 것이다). 사용자가 신뢰 질문에 "Yes"로 답하면 agy가 그 경로를 사용자의 agy 설정(`trustedWorkspaces`)에 직접 적는다. devbox는 그 설정에 경로를 더하지도 빼지도 않는다. 닫거나 폐기한 작업의 기록도 그 브랜치 이름을 계속 차지하므로 한 프로젝트의 새 작업은 늘 새 브랜치 이름과 새 작업 폴더 경로를 받는다. 그래서 새 작업마다 신뢰 화면이 뜨고(그동안 작업은 "입력 대기"다), 사용자가 신뢰할 때마다 agy 설정의 `trustedWorkspaces`에 경로가 하나씩 늘며, devbox는 작업을 지워도 그 항목을 지우지 않는다. 항목을 줄이려면 agy 설정에서 직접 지운다. 전에 신뢰한 경로가 다시 쓰여 신뢰 질문 없이 시작하는 것은 프로젝트를 제거했다가 다시 등록한 뒤에만 봤다.
 - 지시문은 인자로 넘기지 않고, agy가 빈 입력창을 보이면 devbox가 처음 지시로 한 번 보낸다. agy 1.5.17은 아직 신뢰하지 않은 폴더에서 `-i "<지시문>"`으로 시작하면 신뢰 화면이 떠 있는 동안 그 지시문의 턴을 돌리는데, 그 턴의 hook이 알리는 작업 공간은 hook 폴더 하나뿐이고 명령 실행 폴더(`cwd`)도 hook 폴더이며, 신뢰한 뒤의 턴에서도 `cwd`는 hook 폴더로 남는다(실제 도구의 hook 내용으로 확인했고, 그 폴더에서 실제로 명령을 실행시켜 보지는 않았다). 그래서 `-i`는 쓰지 않는다.
@@ -314,7 +318,7 @@ write = false
 
 `copy`의 경로는 저장소 안 상대 경로다. 폴더면 안의 파일을 모두 복사하고, 저장소에 없는 경로는 건너뛴다. 복사할 파일이 작업 폴더에 이미 있거나(Git이 추적하는 파일은 작업 폴더를 만들 때 이미 생긴다) 심볼릭 링크·특수 파일이면 작업 준비가 실패해 도구를 시작하지 않는다. 작업 폴더 없이 시작한 작업에는 복사하지 않는다.
 
-`[launch]`의 `agents`에서 Antigravity 작업(`hooks = "antigravity"`인 도구, 기본 `antigravity`)에는 `worktree = true`가 있어야 한다. 없으면 시작 구성이 아무것도 시작하지 않고 거절된다([에이전트 도구 프로필](#antigravity)). Codex 작업(`hooks = "codex"`인 도구, 기본 `codex`)에는 `worktree = true`를 권장한다. 작업 폴더 없이 시작하면 현재 실행의 완료 보고와 대화 기록이 일치할 때에만 처음 대화를 연결한다. 연결되기 전에 도구를 닫거나 보고가 오지 않으면 [재개]를 할 수 없다. 작업 폴더가 있으면 보고를 받지 못해도 그 폴더에서 실행 이후 시작한 턴이 있는 대화가 하나뿐일 때 찾을 수 있다. Codex 안에서 `/resume`·`/new`로 대화를 바꾸면 같은 경로에서 새 턴을 마치고 현재 실행의 보고와 기록을 확인한 뒤 새 대화를 따른다. 그전까지는 원래 대화를 유지한다([README 알려진 제한](../README.md#알려진-제한)).
+`[launch]`의 `agents`에서 Antigravity 작업(`hooks = "antigravity"`인 도구, 기본 `antigravity`)은 `worktree = true`가 없으면 hook과 첫 지시 없이 `agy`만 연다([에이전트 도구 프로필](#antigravity)). Codex 작업(`hooks = "codex"`인 도구, 기본 `codex`)에는 `worktree = true`를 권장한다. 작업 폴더 없이 시작하면 현재 실행의 완료 보고와 대화 기록이 일치할 때에만 처음 대화를 연결한다. 연결되기 전에 도구를 닫거나 보고가 오지 않으면 [재개]를 할 수 없다. 작업 폴더가 있으면 보고를 받지 못해도 그 폴더에서 실행 이후 시작한 턴이 있는 대화가 하나뿐일 때 찾을 수 있다. Codex 안에서 `/resume`·`/new`로 대화를 바꾸면 같은 경로에서 새 턴을 마치고 현재 실행의 보고와 기록을 확인한 뒤 새 대화를 따른다. 그전까지는 원래 대화를 유지한다([README 알려진 제한](../README.md#알려진-제한)).
 
 `[[task]]`와 `[[service]]`의 키:
 

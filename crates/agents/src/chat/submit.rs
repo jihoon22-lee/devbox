@@ -241,6 +241,7 @@ impl Ask<QueuedInstruction> {
             },
             generation: p.generation,
             trust: p.trust.take(),
+            ends: p.confirmed.take().filter(|_| p.stop_running),
             act: Box::new(move |tx, chat, task, linked| {
                 submit(tx, chat, task, &p, features, linked)
             }),

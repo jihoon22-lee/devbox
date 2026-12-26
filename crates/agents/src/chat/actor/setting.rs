@@ -7,11 +7,11 @@ use crate::{
         conversation::permissions,
         fault::Fault,
         model::{ChatProcess, PauseReason},
-        queue::pause,
+        queue::{pause, stop},
         reopen::ReopenFor,
         settings,
         store::ChatRow,
-        trust::hold_for_trust,
+        trust::{hold_for_trust, tell_question},
         wire::{ConfigureChat, SettingChange},
     },
     model::AgentTask,
@@ -30,7 +30,10 @@ impl Actor {
         held: bool,
     ) -> Result<bool> {
         let (chat, task) = self.row().await?;
-        let offered = permissions(&self.svc.chat_profile(&task).ok(), &chat.record);
+        let offered = permissions(
+            &Some(self.svc.chat_profile(&task, &chat.record.tool)?),
+            &chat.record,
+        );
         let answer = request.trust.take();
         let permission = match &request.change {
             SettingChange::Set {
@@ -50,18 +53,21 @@ impl Actor {
     }
 
     /// The change waited for the end of a turn. Where nobody has answered for the folder the user
-    /// is asked first, and so with anything the tool left running: it was named to nobody. That
-    /// is looked at last, because the tool can begin something while the folder is read.
-    pub(super) async fn open_for_setting(&mut self) {
+    /// is asked first, and so with anything the tool left running: it was named to nobody. `ends`:
+    /// it was, and the user has confirmed its end right now. That is looked at last, because the
+    /// tool can begin something while the folder is read.
+    pub(super) async fn open_for_setting(&mut self, ends: bool) {
         // Continue may just have answered for this change. Check its digest again before
         // ending the old host. A successful check keeps it only for the last look.
         let answer = self.once.take();
         let raised = match self.trusted(answer, false).await {
-            Ok(()) => match self.svc.get(&self.id).await {
-                Ok(task) if !self.svc.still_running(&task).await.none() => {
-                    return self.put_off().await;
+            Ok(_) => match self.row().await {
+                Ok((_, task)) => {
+                    if !ends && !self.svc.still_running(&task).await.none() {
+                        return self.put_off().await;
+                    }
+                    self.reopen_as(ReopenFor::Setting, ends).await
                 }
-                Ok(_) => self.reopen_as(ReopenFor::Setting, false).await,
                 Err(error) => Err(error),
             },
             Err(error) if needs_answer(&error) => return self.ask_first().await,
@@ -83,12 +89,19 @@ impl Actor {
     /// gone meanwhile the reservations stop as after any end of it.
     pub(super) async fn put_off(&mut self) {
         self.wait_for_the_user(|tx, chat, task| {
-            settings::put_off(&mut chat.record, now_ms());
+            let at_ms = now_ms();
+            settings::put_off(&mut chat.record, at_ms);
             if chat.record.process == ChatProcess::Off {
                 pause(tx, chat, PauseReason::Ended).internal("pause instructions")?;
             }
+            let folder = std::mem::take(&mut chat.record.folder_changed);
             // What waited behind the change does not go on.
-            apply(tx, chat, task, Vec::new())
+            apply(tx, chat, task, Vec::new())?;
+            if folder {
+                stop(&mut chat.record, PauseReason::Trust);
+                tell_question(task, at_ms);
+            }
+            Ok(())
         })
         .await;
     }

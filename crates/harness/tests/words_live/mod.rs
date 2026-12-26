@@ -1,5 +1,7 @@
 //! One fake tool as a real process behind its own adapter.
 
+mod acp;
+
 use devbox_harness::adapter::*;
 use devbox_harness::model::*;
 use serde_json::Value;
@@ -16,7 +18,13 @@ pub const PATIENCE: Duration = Duration::from_secs(20);
 /// How long a tool that was asked to end has before it is killed.
 const END: Duration = Duration::from_secs(5);
 pub const BOTH: [Family; 2] = [Family::Synthetic, Family::Codex];
-pub const ALL: [Family; 3] = [Family::Synthetic, Family::Codex, Family::Claude];
+pub const ALL: [Family; 5] = [
+    Family::Synthetic,
+    Family::Codex,
+    Family::Claude,
+    Family::OpenCode,
+    Family::Antigravity,
+];
 
 pub fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures")
@@ -38,7 +46,7 @@ impl Place {
             work: tempfile::tempdir().expect("work"),
         };
         std::fs::write(place.script(), r#"[{"on":"words"}]"#).expect("script");
-        if family == Family::Claude {
+        if !BOTH.contains(&family) {
             place.set_up(serde_json::json!({}));
         }
         place
@@ -48,7 +56,7 @@ impl Place {
         self.home.path().join("script.json")
     }
 
-    /// What Claude Code's fake knows beside the words.
+    /// What the fakes that read `fake.json` for them know beside the words.
     pub fn set_up(&self, mut setup: Value) {
         setup["words"] = Value::Bool(true);
         std::fs::write(self.home.path().join("fake.json"), setup.to_string()).expect("setup");
@@ -63,6 +71,7 @@ impl Place {
         let name = match self.family {
             Family::Synthetic => "script.json.received.jsonl",
             Family::Codex | Family::Claude => "fake-received.jsonl",
+            Family::OpenCode | Family::Antigravity => "received.jsonl",
         };
         std::fs::read_to_string(self.home.path().join(name))
             .expect("record")
@@ -105,7 +114,7 @@ impl Drop for Live {
 impl Live {
     pub fn open(place: &Place, fresh: &str, conversation: Option<Conversation>) -> Self {
         let adapter_of = tool(place.family);
-        let open = Open {
+        let mut open = Open {
             generation: 1,
             folder: place.folder(),
             conversation,
@@ -135,6 +144,10 @@ impl Live {
                 .arg(fixtures().join("claude/fake-claude.py"))
                 .args(adapter_of.arguments(&open))
                 .env("CLAUDE_CONFIG_DIR", place.home.path()),
+            Family::OpenCode | Family::Antigravity => {
+                process = acp::process(place, adapter_of, &mut open);
+                &mut process
+            }
         };
         let mut child = process
             .current_dir(place.folder())

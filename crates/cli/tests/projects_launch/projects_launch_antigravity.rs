@@ -64,15 +64,18 @@ async fn refused(d: &mut TestDaemon, repo: &str) -> (String, Value) {
 }
 
 #[tokio::test]
-async fn launch_with_an_antigravity_agent_without_a_work_folder_starts_nothing_and_names_the_tool()
-{
-    // `worktree` is false unless the entry says otherwise.
-    let (mut d, repo) = fixture(
-        "[launch]\nterminals=[{name='must not start',command='sleep 600'}]\nagents=[{tool='fake',worktree=true},{tool='agy-fixture'}]\n",
-    );
-    let (code, detail) = refused(&mut d, &repo).await;
-    assert_eq!(code, "projects.launch_work_folder_required");
-    assert_eq!(detail["tool"], "Antigravity fixture");
+async fn launch_starts_an_antigravity_agent_without_a_work_folder() {
+    // `worktree` is false unless the entry says otherwise. Its prompt is never pasted, so one agy
+    // would read as a command refuses nothing.
+    let (mut d, repo) = fixture("[launch]\nagents=[{tool='agy-fixture',prompt='/model'}]\n");
+    d.launch();
+    let c = d.client().await;
+    let p = d.add_project(&c, &repo).await;
+    d.approve_project(&c, &p).await;
+    call(&c, "projects.launch", json!({"id":p})).await;
+    let tasks = call(&c, "agents.list", json!({})).await;
+    assert_eq!(tasks["items"][0]["firstInstruction"]["delivery"], "notSent");
+    assert!(!Path::new(&format!("{repo}.agy-hooks")).exists());
 }
 
 #[tokio::test]

@@ -5,6 +5,10 @@ use support::{ChildGuard, TestDaemon, exits};
 
 /// Plays opencode: keeps what the start script handed it and reads instructions line by line.
 const FAKE_OPENCODE: &str = r#"#!/usr/bin/env bash
+if [ "$1" = --help ]; then
+  if [ -f "$HOME/has-standalone" ]; then echo "  --standalone  Run without the shared server"; fi
+  exit 0
+fi
 printf '%s' "$OPENCODE_CONFIG_CONTENT" > "$HOME/opencode-config"
 for arg do printf '%s\n' "$arg"; done > "$HOME/opencode-args.part"
 mv "$HOME/opencode-args.part" "$HOME/opencode-args"
@@ -20,17 +24,31 @@ fn fixture() -> TestDaemon {
         devbox_terminal::TMUX_CONF,
     )
     .expect("tmux config");
-    let tool = d.home.path().join("fake-opencode.sh");
-    std::fs::write(&tool, FAKE_OPENCODE).expect("owned fake tool");
-    let command = format!(
-        "bash {}",
-        devbox_core::sh_quote(tool.to_str().expect("path"))
-    );
+    // The help probe is only for a direct executable, never a shell wrapper.
+    let tool = d.home.path().join("opencode");
+    devbox_test_support::write_executable(&tool, FAKE_OPENCODE);
+    let command = devbox_core::sh_quote(tool.to_str().expect("path"));
     d.write_config(&format!(
         "[[agents.profiles]]\nid='oc'\nlabel='opencode fixture'\ncommand={}\nhooks='opencode'\n",
         serde_json::to_string(&command).expect("TOML quoted string")
     ));
     d
+}
+
+/// The configured plugin is a folder of the private hooks folder, holding devbox's plugin.
+fn assert_plugin_folder(d: &TestDaemon, config: &Value) {
+    let url = config["plugin"][0].as_str().expect("plugin URL");
+    let plugin = std::path::PathBuf::from(url.strip_prefix("file://").expect("file URL"));
+    assert_eq!(
+        plugin.parent(),
+        Some(&*d.paths.data_dir.join("agent-hooks"))
+    );
+    let name = plugin.file_name().and_then(|n| n.to_str()).expect("name");
+    assert!(name.starts_with("opencode-plugin-"), "{name}");
+    assert_eq!(
+        std::fs::read_to_string(plugin.join("index.ts")).expect("plugin file"),
+        include_str!("../../agents/assets/opencode-plugin.ts")
+    );
 }
 
 /// What the devbox opencode plugin runs for one report.
@@ -65,21 +83,7 @@ async fn an_opencode_permission_wait_refuses_sends_until_the_plugin_resolves_it(
         &std::fs::read_to_string(home.join("opencode-config")).expect("plugin config"),
     )
     .expect("config JSON");
-    let url = config["plugin"][0].as_str().expect("plugin URL");
-    let plugin = std::path::PathBuf::from(url.strip_prefix("file://").expect("file URL"));
-    assert_eq!(
-        plugin.parent(),
-        Some(&*d.paths.data_dir.join("agent-hooks"))
-    );
-    let name = plugin.file_name().and_then(|n| n.to_str()).expect("name");
-    assert!(
-        name.starts_with("opencode-plugin-") && name.ends_with(".ts"),
-        "{name}"
-    );
-    assert_eq!(
-        std::fs::read_to_string(&plugin).expect("plugin file"),
-        include_str!("../../agents/assets/opencode-plugin.ts")
-    );
+    assert_plugin_folder(&d, &config);
     assert_eq!(
         std::fs::read_to_string(home.join("opencode-args")).expect("tool arguments"),
         "--prompt=fix it\n"
@@ -201,4 +205,45 @@ async fn opencode_resume_without_a_session_never_replays_the_initial_prompt() {
         }
     })
     .await;
+}
+
+/// opencode 2 names `--standalone` in its help: its start and its resume get it, so the task
+/// has a server of its own, which loads the plugin.
+#[tokio::test]
+async fn an_opencode_with_a_standalone_option_starts_and_resumes_with_it() {
+    let mut d = fixture();
+    let home = d.home.path().to_owned();
+    std::fs::write(home.join("has-standalone"), "").expect("an opencode 2 fixture");
+    let marker = home.join("end-before-session");
+    std::fs::write(&marker, "").expect("stop the fixture before the plugin report");
+    let repo = d.git_repo("projects/app");
+    d.launch();
+    let client = d.client().await;
+    let project = d.add_project(&client, &repo).await;
+    let id = d.create_agent(&client, &project, "oc", false).await;
+    d.wait_for(&client, &id, "review", Duration::from_secs(10))
+        .await;
+    let args = home.join("opencode-args");
+    assert_eq!(
+        std::fs::read_to_string(&args).expect("first launch"),
+        "--standalone\n--prompt=fix it\n"
+    );
+    let config = std::fs::read_to_string(home.join("opencode-config")).expect("plugin config");
+    assert_plugin_folder(&d, &serde_json::from_str(&config).expect("config JSON"));
+    std::fs::remove_file(&args).expect("clear first launch receipt");
+    std::fs::remove_file(marker).expect("allow resumed fixture to stay open");
+    client
+        .raw_call("agents.resume", json!({"id":id}), None)
+        .await
+        .expect("resume");
+    support::bounded(async {
+        while !args.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert_eq!(
+        std::fs::read_to_string(args).expect("resume arguments"),
+        "--standalone\n"
+    );
 }

@@ -4,6 +4,7 @@
 
 mod attach;
 mod end_host;
+mod folder;
 mod hold;
 mod idle;
 #[cfg(test)]
@@ -22,6 +23,7 @@ pub(super) use hold::Inbox;
 pub(super) use records::{Ask, Sends};
 
 use super::{
+    alone::Turn,
     apply::{Change, apply},
     conversation::features_of,
     launch::{LaunchError, TAKE_OVER},
@@ -65,6 +67,7 @@ const END: Duration = Duration::from_secs(10);
 
 pub(crate) enum ActorMessage {
     Launch {
+        tool: Option<crate::command_path::ResolvedCommand>,
         once: Option<super::wire::TrustAnswer>,
         reply: oneshot::Sender<Result<()>>,
     },
@@ -158,6 +161,13 @@ struct Panicked;
 
 /// What a conversation without a connection waits for.
 enum Watch {
+    /// Another conversation opens this tool, which can only be opened alone: nothing is started
+    /// before that is over or `until` has come.
+    Turn {
+        at: Instant,
+        until: Instant,
+        tool: String,
+    },
     /// The host is looked for again.
     Again(Instant),
     /// The store did not answer the first step: it is taken again, with what was found then.
@@ -191,12 +201,16 @@ pub(super) struct Actor {
     inbox: Inbox,
     link: Option<Box<Link>>,
     watch: Option<Watch>,
+    /// Its tool may be started, and no other's before this one has opened.
+    turn: Option<Turn>,
     /// An ask of this actor stored an instruction that a tool which is off has to get.
     open_wanted: bool,
+    admitted: Option<crate::command_path::ResolvedCommand>,
     /// An answer for the last look of this opening only. Never read back from storage.
     once: Option<super::wire::TrustAnswer>,
-    /// The last write found a setting that needs the tool opened again.
-    reopen_wanted: bool,
+    /// The last write found a setting that needs the tool opened again, and whether that write
+    /// came with a yes to the end of what runs.
+    reopen_wanted: Option<bool>,
     /// What waits is not stopped yet after a restart: nothing is done before it is.
     unstopped: bool,
     rest: Rest,
@@ -214,9 +228,11 @@ impl Actor {
             inbox: Inbox::new(messages),
             link: None,
             watch: None,
+            turn: None,
             open_wanted: false,
+            admitted: None,
             once: None,
-            reopen_wanted: false,
+            reopen_wanted: None,
             unstopped: false,
             rest: Rest::new(),
         }
@@ -231,12 +247,15 @@ impl Actor {
             self.log_failure(&error);
         }
         loop {
+            self.pass_turn();
             let wanted = self.link.as_ref().is_some_and(|link| link.open_failed);
             if wanted && let Err(error) = self.end_tool().await {
                 self.log_failure(&error);
             }
-            if std::mem::take(&mut self.reopen_wanted) && !stop.is_cancelled() {
-                self.open_for_setting().await;
+            if let Some(ends) = self.reopen_wanted.take()
+                && !stop.is_cancelled()
+            {
+                self.open_for_setting(ends).await;
             }
             // A one-time answer may cross only the immediate dispatch above. A cancelled
             // or deferred opening must not lend it to a later request.
@@ -244,7 +263,10 @@ impl Actor {
             let rests_at = self.rests_at();
             let Some(link) = &mut self.link else {
                 let at = self.watch.as_ref().map(|watch| match watch {
-                    Watch::Again(at) | Watch::Arrive(at, _) | Watch::Gone { at, .. } => *at,
+                    Watch::Again(at)
+                    | Watch::Arrive(at, _)
+                    | Watch::Gone { at, .. }
+                    | Watch::Turn { at, .. } => *at,
                 });
                 if at.is_some() || self.inbox.held() {
                     tokio::select! {
@@ -280,7 +302,9 @@ impl Actor {
     }
 
     async fn features(&mut self) -> Result<ChatFeatures> {
-        Ok(features_of(&self.row().await?.0.record))
+        let (chat, task) = self.row().await?;
+        self.svc.chat_profile(&task, &chat.record.tool)?;
+        Ok(features_of(&chat.record))
     }
 
     /// A task that closed while its conversation was held takes nothing any more. While a process
@@ -338,7 +362,8 @@ impl Actor {
             return;
         };
         match message {
-            ActorMessage::Launch { reply, once } => {
+            ActorMessage::Launch { reply, once, tool } => {
+                self.admitted = tool;
                 self.once = once;
                 self.start(reply).await;
             }
@@ -388,7 +413,7 @@ impl Actor {
                 let _ = reply.send(self.configure(request, held).await);
             }
             ActorMessage::Compact { request, reply } => {
-                let _ = reply.send(self.asked(Ask::compact(request)).await);
+                let _ = reply.send(self.compact(request).await);
             }
         }
     }
@@ -494,15 +519,13 @@ impl Actor {
                 return self.again();
             }
         };
-        let family = crate::profile::resolve(&self.svc.profiles, &task.profile)
-            .and_then(|profile| crate::profile::chat_family(&profile));
-        let (Some(family), Some(_)) = (family, &chat.record.open) else {
+        let tool = crate::reserve::named_tool(&chat.record.tool);
+        let (Some(tool), Some(_)) = (tool, &chat.record.open) else {
             // Nothing could speak to this host, so the start is taken back.
             return self
                 .start_failed(target.generation, LaunchError::NoAnswer)
                 .await;
         };
-        let tool = adapter::tool(family);
         self.go_on(connected, &hello, chat, &task, tool, None).await;
     }
 

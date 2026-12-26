@@ -71,6 +71,8 @@ async fn paused(f: &Fixture, id: &str) -> Result<ChatQueue> {
         generation: 1,
         change: QueueChange::Pause,
         trust: None,
+        stop_running: false,
+        confirmed: None,
     };
     f.svc.change_queue(request).await
 }
@@ -482,5 +484,22 @@ async fn old_features_keep_current_static_rules_for_new_work() {
         assert_eq!(shown.features.stops_subagents && active, subagent);
         assert!(shown.features.slash_text);
         assert!(!shown.features.steer);
+    }
+}
+
+#[test]
+fn an_old_probe_cannot_turn_on_a_subagent_warning_for_acp() {
+    for tool in ["opencode", "antigravity"] {
+        let record = super::model::ChatRecord {
+            tool: tool.into(),
+            features: Some(devbox_harness::adapter::ChatFeatures {
+                stops_subagents: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let shown = super::conversation::features_of(&record);
+        assert!(!shown.stops_subagents, "{tool}");
+        assert!(shown.slash_text, "{tool}");
     }
 }

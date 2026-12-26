@@ -136,6 +136,37 @@ fn nested(word: &str) -> bool {
     })
 }
 
+/// An ACP tool can take a folder as a positional argument. Only a known
+/// value-taking option consumes the next word. Never consume another option.
+fn acp_changes_folder(program: &str, args: &[String]) -> bool {
+    let mut value = false;
+    for word in args {
+        if !word.starts_with('-') {
+            if !value {
+                return true;
+            }
+            value = false;
+            continue;
+        }
+        let option = word.split('=').next().unwrap_or_default();
+        if matches!(
+            option,
+            "--" | "--add-dir" | "--workspace" | "--workspace-dir" | "--folder"
+        ) {
+            return true;
+        }
+        value = matches!(
+            (program, word.as_str()),
+            ("opencode", "--log-level" | "--model" | "-m" | "--port")
+                | (
+                    "agy",
+                    "--model" | "--mode" | "--effort" | "--agent" | "--ide-mcp-port" | "--log-file"
+                )
+        );
+    }
+    false
+}
+
 /// Admission and reopening check the same words, after the recognized prefixes.
 pub(crate) fn end_reaches(command: &str, program: &str) -> bool {
     let Some(line) = invocation(command, None) else {
@@ -143,7 +174,9 @@ pub(crate) fn end_reaches(command: &str, program: &str) -> bool {
     };
     let name = line.words[0].rsplit('/').next().unwrap_or_default();
     let args = &line.words[1..];
-    if args.iter().any(|word| changes_folder(program, word)) {
+    if args.iter().any(|word| changes_folder(program, word))
+        || matches!(program, "opencode" | "agy") && acp_changes_folder(program, args)
+    {
         return false;
     }
     if name == program {

@@ -62,13 +62,29 @@ pub(crate) fn tool_name(family: Family) -> String {
         Family::Codex => "codex".into(),
         Family::Claude => "claude".into(),
         Family::Synthetic => "synthetic".into(),
+        Family::Antigravity => "antigravity".into(),
+        Family::OpenCode => "opencode".into(),
+    }
+}
+
+/// The file name of the tool's program.
+pub(crate) fn program_name(family: Family) -> String {
+    match family {
+        Family::Antigravity => "agy".into(),
+        family => tool_name(family),
     }
 }
 
 /// The tool that a stored [`tool_name`] stands for.
 pub(crate) fn named_tool(name: &str) -> Option<&'static dyn Tool> {
     // Every family there is.
-    let families = [Family::Codex, Family::Claude, Family::Synthetic];
+    let families = [
+        Family::Codex,
+        Family::Claude,
+        Family::Synthetic,
+        Family::Antigravity,
+        Family::OpenCode,
+    ];
     let family = families.into_iter().find(|of| tool_name(*of) == name)?;
     Some(adapter::tool(family))
 }
@@ -203,8 +219,9 @@ impl AgentsService {
                         }
                         None => (None, None),
                     };
-                    if let Err(e) =
-                        crate::antigravity_service::hooks_folder_free(&profile, worktree.as_deref())
+                    // A conversation gets no folder of hooks.
+                    let beside = worktree.as_deref().filter(|_| cli);
+                    if let Err(e) = crate::antigravity_service::hooks_folder_free(&profile, beside)
                     {
                         return Ok(Err(e));
                     }
@@ -214,9 +231,14 @@ impl AgentsService {
                     };
                     // The mark that a command-line screen got its first instruction; a
                     // conversation keeps it as a queued instruction instead.
-                    let first_instruction = cli
+                    let mut first_instruction = cli
                         .then(|| crate::first_instruction::queued(&profile, &prompt, now))
                         .flatten();
+                    // Without a work folder devbox has no hooks and pastes nothing: the user
+                    // types the instruction the task shows.
+                    if let (None, Some(first)) = (&worktree, &mut first_instruction) {
+                        first.delivery = InstructionDelivery::NotSent;
+                    }
                     let waiting = u32::from(!prompt.is_empty());
                     let task = AgentTask {
                         id,
@@ -277,8 +299,9 @@ impl AgentsService {
                     binding.generation = 1;
                     // agy gets no prompt argument: its first launch waits at its prompt for an
                     // instruction, like a resumed session's (`Binding::resumed_session`).
-                    binding.resumed_session =
-                        cli && profile.hooks == crate::profile::Hooks::Antigravity;
+                    binding.resumed_session = cli
+                        && profile.hooks == crate::profile::Hooks::Antigravity
+                        && task.worktree_path.is_some();
                     store::put_binding(tx, &task.id, &binding)?;
                     if let Some(record) = &record {
                         let first = request
@@ -300,7 +323,7 @@ impl AgentsService {
                         return;
                     };
                     let (task, profile) = new.as_ref();
-                    if task.first_instruction.is_some() {
+                    if crate::first_instruction::is_queued(task) {
                         tracing::info!(agent = %task.id, outcome = "queued", "first instruction");
                     }
                     changed(&hub, task, rev, false);
@@ -347,7 +370,9 @@ mod tests {
             None => Some(Family::Codex),
             Some(Family::Codex) => Some(Family::Claude),
             Some(Family::Claude) => Some(Family::Synthetic),
-            Some(Family::Synthetic) => None,
+            Some(Family::Synthetic) => Some(Family::Antigravity),
+            Some(Family::Antigravity) => Some(Family::OpenCode),
+            Some(Family::OpenCode) => None,
         }
     }
 

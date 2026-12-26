@@ -116,6 +116,9 @@ pub enum Change {
     NotSet { at_ms: i64, key: SettingKey },
     /// The process has ended. `asked`: we told it to.
     Over { at_ms: i64, asked: bool },
+    /// The files of the folder are not those the open tool was opened with, so an instruction was
+    /// held back.
+    FolderChanged { at_ms: i64 },
 }
 
 /// What was being done when the process ended.
@@ -230,6 +233,8 @@ struct Applying<'a, 't> {
     ended: Option<TurnOver>,
     /// A quiet turn ended here.
     quiet_over: bool,
+    /// When an instruction was held back for the files of the folder.
+    held_back: Option<i64>,
     /// Added text that is not written yet, by item.
     texts: Vec<(String, Vec<(u32, String)>)>,
 }
@@ -255,6 +260,7 @@ impl<'a, 't> Applying<'a, 't> {
             asked: vec![],
             ended: untold,
             quiet_over: false,
+            held_back: None,
             texts: vec![],
         }
     }
@@ -300,6 +306,14 @@ impl<'a, 't> Applying<'a, 't> {
                 Change::Over { at_ms, asked } => self.over(at_ms, asked)?,
                 Change::NotSet { at_ms, key } => {
                     settings::not_set(&mut self.chat.record, key, at_ms);
+                }
+                Change::FolderChanged { at_ms } => {
+                    // Nothing went wrong with it, and the question says why it waits.
+                    self.not_sent = None;
+                    queue::stop(&mut self.chat.record, PauseReason::Trust);
+                    // With an answer already, the tool is opened again after its turn.
+                    let answered = self.chat.record.folder_changed;
+                    self.held_back = (!answered).then_some(at_ms);
                 }
                 Change::Text { .. } => {}
             }

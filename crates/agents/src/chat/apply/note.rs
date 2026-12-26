@@ -62,13 +62,15 @@ impl Applying<'_, '_> {
             .collect();
         let goes_on = self.goes_on()?;
         let record = &self.chat.record;
-        // A turn the tool began by itself took the question's alert away, and nobody else brings
-        // it back: it is not tried again while it is asked.
-        let question = self
-            .ended
-            .as_ref()
-            .filter(|over| !over.held_back && settings::asks_trust(record))
-            .map(|over| over.at_ms);
+        // A turn that ran meanwhile took the question's alert away, or there was none yet, and
+        // nobody else brings it back: it is not tried again while it is asked.
+        let stopped = record.paused == Some(PauseReason::Trust) && !record.folder_changed;
+        let waits = settings::asks_trust(record) || stopped;
+        let ended = self.ended.as_ref();
+        let question = ended
+            .filter(|over| !over.held_back && waits)
+            .map(|over| over.at_ms)
+            .or(self.held_back);
         let sending = goes_on
             || record.awaiting_turn.is_some()
             || chats::unfinished(self.tx, &self.chat.id)?

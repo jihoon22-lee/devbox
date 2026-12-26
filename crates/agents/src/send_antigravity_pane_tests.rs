@@ -225,25 +225,23 @@ fn an_antigravity_resume_without_a_conversation_starts_agy_again_and_waits() {
 }
 
 #[test]
-fn an_antigravity_task_in_the_projects_own_folder_is_not_resumed() {
+fn an_antigravity_task_without_a_work_folder_is_resumed_without_hooks() {
     with_fake_tmux(
-        "antigravity_pane::an_antigravity_task_in_the_projects_own_folder_is_not_resumed",
+        "antigravity_pane::an_antigravity_task_without_a_work_folder_is_resumed_without_hooks",
         || async {
             // A task that began under another profile of this id, without a work folder.
             let f = Ended::new("antigravity", Some(CONVERSATION)).await;
-            let before = (f.task().await, f.binding().await);
-            let refused = f.svc.resume("a").await;
+            f.svc.resume("a").await.expect("resume");
+            let script = f.script().await;
             assert!(
-                matches!(
-                    &refused,
-                    Err(devbox_protocol::Fail::Domain(AgentsError::WorkFolderRequired { tool }))
-                        if tool == "Antigravity"
-                ),
-                "{refused:?}"
+                script.contains(&format!("\nagy --conversation '{CONVERSATION}'\n")),
+                "{script}"
             );
-            assert_eq!((f.task().await, f.binding().await), before);
+            // No hook will ever report, so the launch waits for no first instruction.
+            assert!(!f.binding().await.resumed_session);
             // Nothing was put beside the user's own checkout.
             assert!(!f.root.path().join("project.agy-hooks").exists());
+            f.close().await;
         },
     );
 }

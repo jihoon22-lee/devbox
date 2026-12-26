@@ -79,6 +79,16 @@ describe("the quote dialog", () => {
     expect(open).toHaveBeenCalledWith({ kind: "agent", id: "task-one-id" });
   });
 
+  it.each(["opencode", "antigravity"])("pastes only masked text into a %s chat draft", async (profile) => {
+    agents.value = listed([task("chat-id", "대화", { profile, mode: "chat" })]);
+    const { user, wire } = setup();
+    await answered(wire);
+    await user.click(paste());
+    expect(useDrafts.getState().text["chat-id"]).toBe(answer.text);
+    expect(wire.requests("agents.submit")).toHaveLength(0);
+    expect(wire.requests("agents.send")).toHaveLength(0);
+  });
+
   it("puts the log's project first and tells equal titles apart, closed tasks left out", async () => {
     agents.value = listed([
       task("other-project", "남의 것", { projectId: "b" }),

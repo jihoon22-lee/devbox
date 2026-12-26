@@ -10,6 +10,9 @@ use tokio::time::Instant;
 
 /// How long the opening values may take.
 const OPENING: Duration = Duration::from_secs(30);
+/// How long a conversation has the turn to open its tool alone, and waits for it at most. A tool
+/// that starts at once has opened or failed by then.
+const ALONE: Duration = Duration::from_secs(100);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
@@ -75,14 +78,16 @@ impl AgentsService {
         }
     }
 
+    /// The milliseconds a test has set as `name`.
+    fn test_limit(&self, name: &str) -> Option<Duration> {
+        let set = self.test_only().then(|| std::env::var(name).ok());
+        set.flatten()?.parse().ok().map(Duration::from_millis)
+    }
+
     /// Brings the limit for a tool to open closer when a test asks for it.
     pub(super) fn shorten_open(&self, until: &mut Option<Instant>) {
-        let limit: Option<u64> = self
-            .test_only()
-            .then(|| std::env::var("DEVBOX_TEST_OPEN_MS").ok()?.parse().ok())
-            .flatten();
-        if let (Some(limit), Some(until)) = (limit, until) {
-            *until = (*until).min(Instant::now() + Duration::from_millis(limit));
+        if let (Some(limit), Some(until)) = (self.test_limit("DEVBOX_TEST_OPEN_MS"), until) {
+            *until = (*until).min(Instant::now() + limit);
         }
     }
 
@@ -90,18 +95,18 @@ impl AgentsService {
     /// shorten a limit that is there.
     pub(super) fn idle_limit(&self) -> Duration {
         let minutes = u64::from(self.conversations.idle_stop_minutes);
-        let shortened = (self.test_only() && minutes > 0)
-            .then(|| std::env::var("DEVBOX_TEST_IDLE_MS").ok()?.parse().ok())
-            .flatten();
-        shortened.map_or(Duration::from_secs(minutes * 60), Duration::from_millis)
+        let limit = Duration::from_secs(minutes * 60);
+        let shortened = self.test_limit("DEVBOX_TEST_IDLE_MS");
+        shortened.filter(|_| minutes > 0).unwrap_or(limit)
     }
 
     /// The limit on the opening values; a test may shorten it.
     pub(super) fn opening_limit(&self) -> Duration {
-        let shortened = self
-            .test_only()
-            .then(|| std::env::var("DEVBOX_TEST_OPENING_MS").ok()?.parse().ok())
-            .flatten();
-        shortened.map_or(OPENING, Duration::from_millis)
+        self.test_limit("DEVBOX_TEST_OPENING_MS").unwrap_or(OPENING)
+    }
+
+    /// The limit on a turn to open a tool alone and on the wait for it; a test may shorten it.
+    pub(super) fn turn_limit(&self) -> Duration {
+        self.test_limit("DEVBOX_TEST_TURN_MS").unwrap_or(ALONE)
     }
 }

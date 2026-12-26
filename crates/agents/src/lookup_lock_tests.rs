@@ -193,3 +193,50 @@ async fn round2_indeterminate_tool_is_not_missing_at_preparation() {
     };
     assert_eq!(error.to_string(), "agents.tool_unavailable");
 }
+
+#[tokio::test]
+async fn acp_lookup_checks_once_and_keeps_an_inconclusive_answer() {
+    use crate::{chat::wire::GetCapabilities, profile::Hooks};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Unanswered(AtomicUsize);
+    impl ShellProbe for Unanswered {
+        fn command_v<'a>(&'a self, program: &'a str) -> BoxFuture<'a, ShellAnswer> {
+            assert_eq!(program, HELD);
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Box::pin(async { ShellAnswer::NoAnswer })
+        }
+    }
+    for hooks in [Hooks::Antigravity, Hooks::Opencode] {
+        let (mut f, _) = held_fixture().await;
+        let shell = Arc::new(Unanswered(AtomicUsize::new(0)));
+        let svc = Arc::get_mut(&mut f.svc).expect("owned service");
+        svc.profiles[0].hooks = hooks;
+        svc.shell = shell.clone();
+        let query = GetCapabilities {
+            profile: "held".into(),
+            fresh: true,
+        };
+        let result = f.svc.capabilities(query).await;
+        assert!(
+            matches!(result, Err(Fail::Domain(AgentsError::ToolUnavailable))),
+            "{result:?}"
+        );
+        assert_eq!(shell.0.load(Ordering::Relaxed), 1, "{hooks:?}");
+        // An old miss cannot make a failed recheck or the next start report absence.
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        f.svc.lookups.remember((HELD.into(), path), None);
+        for fresh in [true, false] {
+            let query = GetCapabilities {
+                profile: "held".into(),
+                fresh,
+            };
+            let result = f.svc.capabilities(query).await;
+            assert!(
+                matches!(result, Err(Fail::Domain(AgentsError::ToolUnavailable))),
+                "{result:?}"
+            );
+        }
+        assert_eq!(shell.0.load(Ordering::Relaxed), 3, "{hooks:?}");
+    }
+}

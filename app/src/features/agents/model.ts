@@ -105,6 +105,10 @@ export function nextWaiting(groups: ReturnType<typeof groupByUrgency>, current?:
 export function attentionCount(tasks: AgentTask[]) {
   return tasks.filter((t) => t.state === "waiting" || t.state === "idle" || t.state === "failed").length;
 }
+/** An Antigravity task without a work folder: devbox keeps its hooks beside one, so it has none. */
+export function hookless(kind: ToolProfile["hooks"] | undefined, task: AgentTask) {
+  return kind === "antigravity" && task.worktreePath === null;
+}
 /** A task of a profile devbox connects to that reported no session in its first 90 seconds (for
  * Antigravity, in the 90 seconds after its first instruction was delivered), or a pi launch that
  * has not said in its first 90 seconds that it is ready. */
@@ -122,6 +126,7 @@ export function hookMissing(tasks: AgentTask[], profiles: ToolProfile[], nowMs: 
     t.firstInstruction?.delivery === "delivered" ? t.firstInstruction.atMs : t.followUps[0]?.atMs;
   const silent = (t: AgentTask) => {
     const kind = hooks.get(t.profile);
+    if (hookless(kind, t)) return false;
     if (kind === "pi") return t.startingSinceMs !== null && nowMs - t.startingSinceMs > 90_000;
     const since = kind === "antigravity" ? instructed(t) : reports(t) ? t.createdMs : undefined;
     return since !== undefined && !t.sessionId && nowMs - since > 90_000;

@@ -25,7 +25,9 @@ pub(crate) fn chat_family(profile: &ToolProfile) -> Option<Family> {
         Hooks::Claude => Some(Family::Claude),
         Hooks::Codex => Some(Family::Codex),
         Hooks::Synthetic => Some(Family::Synthetic),
-        Hooks::Opencode | Hooks::Pi | Hooks::Antigravity | Hooks::None => None,
+        Hooks::Opencode => Some(Family::OpenCode),
+        Hooks::Antigravity => Some(Family::Antigravity),
+        Hooks::Pi | Hooks::None => None,
     }
 }
 
@@ -43,6 +45,26 @@ pub struct ToolProfile {
     /// Without it the prompt is not passed.
     #[serde(default, alias = "prompt_arg")]
     pub prompt_arg: Option<String>,
+}
+
+impl ToolProfile {
+    /// A literal ACP settings prefix still launches the registered tool. A command
+    /// changing its own PATH or HOME keeps the normal shell-command rules.
+    pub(crate) fn lookup_program(&self) -> Option<String> {
+        if let Some(family @ (Family::OpenCode | Family::Antigravity)) = chat_family(self)
+            && let Some(line) = devbox_harness::profile::invocation(&self.command, None)
+            && !line
+                .assignments
+                .iter()
+                .any(|(key, _)| matches!(key.as_str(), "PATH" | "HOME"))
+            && let Some(program) = line.words.into_iter().next()
+            && (!program.contains('/') || program.starts_with('/'))
+            && program.rsplit('/').next() == Some(crate::reserve::program_name(family).as_str())
+        {
+            return Some(program);
+        }
+        crate::command_path::program_of(&self.command).map(str::to_owned)
+    }
 }
 
 /// 기본 프로필. 입력 대기 화면 패턴은 프로필이 아니라 `hooks`를 따라 붙는다(`family_patterns`).
@@ -157,7 +179,7 @@ fn entry(value: &toml::Value) -> Result<ToolProfile, String> {
 mod tests {
     use super::*;
     #[test]
-    fn three_tools_can_hold_a_conversation() {
+    fn five_tools_can_hold_a_conversation() {
         let family = |hooks| {
             let mut profile = builtin().remove(0);
             profile.hooks = hooks;
@@ -166,7 +188,9 @@ mod tests {
         assert_eq!(family(Hooks::Codex), Some(Family::Codex));
         assert_eq!(family(Hooks::Claude), Some(Family::Claude));
         assert_eq!(family(Hooks::Synthetic), Some(Family::Synthetic));
-        for hooks in [Hooks::Opencode, Hooks::Pi, Hooks::Antigravity, Hooks::None] {
+        assert_eq!(family(Hooks::Opencode), Some(Family::OpenCode));
+        assert_eq!(family(Hooks::Antigravity), Some(Family::Antigravity));
+        for hooks in [Hooks::Pi, Hooks::None] {
             assert_eq!(family(hooks), None, "{hooks:?}");
         }
     }

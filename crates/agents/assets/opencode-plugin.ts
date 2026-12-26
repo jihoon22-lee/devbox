@@ -1,5 +1,6 @@
-// devbox opencode plugin. devbox writes this file and loads it only in its own tasks, through
-// OPENCODE_CONFIG_CONTENT, next to the user's own plugins. It reports the task's session to
+// devbox opencode plugin. devbox writes this file as the `index.ts` of a folder of its own and loads
+// it only in its own tasks, through OPENCODE_CONFIG_CONTENT, next to the user's own plugins:
+// opencode 1 calls `server()`, opencode 2 (which reads no plugin file) calls `setup()`. It reports the task's session to
 // devbox with `devbox agent event --from opencode <report>`, imports nothing but
 // node:child_process, and never throws into opencode. It takes the task id and launch id out of
 // opencode's environment, so a child that opencode starts with a copy of that environment gets no
@@ -140,7 +141,8 @@ export function toDevboxEvent(event: unknown, state: PluginState): DevboxPayload
       const ended = state.busy.delete(session);
       let dropped = false;
       for (const [key, request] of state.pending) {
-        if (belongsTo(state, request.session, session)) {
+        // v2 children run independently, even after their parent's execution ends.
+        if (properties.independent ? request.session === session : belongsTo(state, request.session, session)) {
           state.pending.delete(key);
           dropped = true;
         }
@@ -172,9 +174,16 @@ type DevboxHooks = { event?: (input: { event: unknown }) => Promise<void> };
 /** The task an opencode process reports for, and the launch its reports are bound to. */
 type Task = { bin: string; id: string; launch?: string };
 
-/** The task taken from this process's environment. opencode calls `server()` again in the same
- * process for each folder it opens and after a reload, when the environment no longer has it. */
-let taken: Task | undefined;
+/** What an opencode process keeps across the copies of this module: opencode 2 imports a new one
+ * on `/reload` and when its plugins change, when the environment no longer has the task. */
+type Kept = { task?: Task; state: PluginState; queue: Promise<void> };
+const KEPT: unique symbol = Symbol.for("devbox.opencode") as never;
+
+function kept(): Kept {
+  const global = globalThis as { [KEPT]?: Kept };
+  global[KEPT] ??= { state: newState(), queue: Promise.resolve() };
+  return global[KEPT];
+}
 
 /** The task to report for. Its id and launch are deleted from the environment, so a child that
  * opencode starts with a copy of it (`{ ...process.env }`) gets no task id, and a nested
@@ -185,8 +194,9 @@ function take(env: typeof process.env): Task | undefined {
   const { DEVBOX_BIN: bin, DEVBOX_AGENT_ID: id, DEVBOX_AGENT_LAUNCH: launch } = env;
   delete env.DEVBOX_AGENT_ID;
   delete env.DEVBOX_AGENT_LAUNCH;
-  if (bin && id) taken = launch === undefined ? { bin, id } : { bin, id, launch };
-  return taken;
+  const store = kept();
+  if (bin && id) store.task = launch === undefined ? { bin, id } : { bin, id, launch };
+  return store.task;
 }
 
 /** One report's environment: opencode's own, with the task `devbox agent event` reports for. */
@@ -195,44 +205,135 @@ function reportEnv({ id, launch }: Task): typeof process.env {
   return launch === undefined ? env : { ...env, DEVBOX_AGENT_LAUNCH: launch };
 }
 
+/** Sends each event's report, one at a time, so devbox receives them in opencode's order. */
+function reporter(task: Task): (event: unknown) => void {
+  // Shared by every copy: an event two of them hear is one report.
+  const store = kept();
+  const report = (payload: DevboxPayload) =>
+    new Promise<void>((done) => {
+      try {
+        const child = spawn(task.bin, ["agent", "event", "--from", "opencode", JSON.stringify(payload)], {
+          stdio: "ignore",
+          env: reportEnv(task),
+        });
+        const guard = setTimeout(done, REPORT_WAIT_MS);
+        if (typeof guard === "object") guard.unref();
+        const finish = () => {
+          clearTimeout(guard);
+          done();
+        };
+        child.on("error", finish);
+        child.on("exit", finish);
+        child.unref();
+      } catch {
+        done();
+      }
+    });
+  return (event) => {
+    try {
+      const payload = toDevboxEvent(event, store.state);
+      if (payload) store.queue = store.queue.then(() => report(payload));
+    } catch {
+      // Reporting is best-effort: opencode never sees an error from it.
+    }
+  };
+}
+
+/** An event of opencode 2 as the event of opencode 1 that says the same. */
+export function asV1(event: unknown): unknown {
+  const type = text(fields(event)?.type);
+  const data = fields(fields(event)?.data) ?? {};
+  const status = (value: string) => ({
+    type: "session.status",
+    properties: { sessionID: data.sessionID, status: { type: value }, independent: true },
+  });
+  switch (type) {
+    case "session.created":
+      return { type, properties: { info: { id: data.sessionID, parentID: data.parentID } } };
+    case "session.execution.started":
+      return status("busy");
+    case "session.execution.succeeded":
+    case "session.execution.failed":
+    case "session.execution.interrupted":
+      return status("idle");
+    case "permission.asked":
+      return { type, properties: { ...data, permission: data.action } };
+    case "permission.replied":
+      return { type, properties: data };
+    case "form.created": {
+      const form = fields(data.form) ?? {};
+      const first = Array.isArray(form.fields) ? fields(form.fields[0]) : undefined;
+      const question = text(first?.description) ?? text(first?.title);
+      return {
+        type: "question.asked",
+        properties: { id: form.id, sessionID: form.sessionID, questions: [{ question }] },
+      };
+    }
+    case "form.replied":
+    case "form.cancelled":
+      return { type: "question.replied", properties: { requestID: data.id } };
+    default:
+      return undefined;
+  }
+}
+
+type Context = {
+  event: { subscribe: (input: { types: string[] }) => AsyncIterable<unknown> };
+  shell: {
+    hook: (name: "create.before", change: (input: { env: Record<string, string> }) => void) => Promise<unknown>;
+  };
+};
+
+const V2_TYPES = [
+  "session.created",
+  "session.execution.started",
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "permission.asked",
+  "permission.replied",
+  "form.created",
+  "form.replied",
+  "form.cancelled",
+];
+
 export default {
   id: "devbox",
+  /** opencode 1 */
   async server(): Promise<DevboxHooks> {
     const task = take(process.env);
     // Outside a devbox task there is nothing to report to.
     if (!task) return {};
-    const state = newState();
-    // Reports go one at a time, so devbox receives them in opencode's order.
-    let queue = Promise.resolve();
-    const report = (payload: DevboxPayload) =>
-      new Promise<void>((done) => {
-        try {
-          const child = spawn(task.bin, ["agent", "event", "--from", "opencode", JSON.stringify(payload)], {
-            stdio: "ignore",
-            env: reportEnv(task),
-          });
-          const guard = setTimeout(done, REPORT_WAIT_MS);
-          if (typeof guard === "object") guard.unref();
-          const finish = () => {
-            clearTimeout(guard);
-            done();
-          };
-          child.on("error", finish);
-          child.on("exit", finish);
-          child.unref();
-        } catch {
-          done();
-        }
-      });
+    const send = reporter(task);
     return {
       async event({ event }) {
-        try {
-          const payload = toDevboxEvent(event, state);
-          if (payload) queue = queue.then(() => report(payload));
-        } catch {
-          // Reporting is best-effort: opencode never sees an error from it.
-        }
+        send(event);
       },
     };
+  },
+  /** opencode 2 */
+  async setup(ctx: Context): Promise<void> {
+    const task = take(process.env);
+    if (!task) return;
+    // Commands get their environment from opencode's own copy, where the task's id still is.
+    // Never awaited: opencode 2.6.3 stops at its first instruction when `setup` waits for this.
+    try {
+      void Promise.resolve(
+        ctx.shell.hook("create.before", (input) => {
+          input.env.DEVBOX_AGENT_ID = "";
+          input.env.DEVBOX_AGENT_LAUNCH = "";
+        }),
+      ).catch(() => {});
+    } catch {
+      // Without the hook the reports still go: opencode never sees an error from here.
+    }
+    const send = reporter(task);
+    void (async () => {
+      try {
+        for await (const event of ctx.event.subscribe({ types: V2_TYPES })) send(asV1(event));
+      } catch {
+        // The stream ends with opencode.
+      }
+    })();
   },
 };

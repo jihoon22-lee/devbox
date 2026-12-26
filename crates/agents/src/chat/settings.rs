@@ -87,7 +87,8 @@ fn waits(record: &ChatRecord, row: &PendingRow, how: Applies) -> bool {
         && applies(record, row.key, row.value.as_deref()) == Some(how)
 }
 
-/// What is chosen but not in use yet, for `next_step`.
+/// What is chosen but not in use yet, for `next_step`. The files of the folder are opened with
+/// anew like a setting.
 pub(super) fn setting(record: &ChatRecord) -> Option<PendingSetting> {
     let rows = &record.pending;
     let any = |how| {
@@ -98,7 +99,7 @@ pub(super) fn setting(record: &ChatRecord) -> Option<PendingSetting> {
         Some(PendingSetting::Held)
     } else if record.asked.is_some() {
         Some(PendingSetting::Asked)
-    } else if any(Applies::Reopen) {
+    } else if any(Applies::Reopen) || record.folder_changed {
         Some(PendingSetting::Reopen)
     } else if asks_trust(record) {
         Some(PendingSetting::Held)
@@ -306,9 +307,11 @@ pub(super) fn opened(record: &mut ChatRecord, at_ms: i64) {
     tidy(record);
 }
 
-/// The process has ended, and the next one is opened with all of `chosen`.
+/// The process has ended, and the next one is opened with all of `chosen` and with the files the
+/// folder has then.
 pub(super) fn over(record: &mut ChatRecord) {
     record.asked = None;
+    record.folder_changed = false;
     let refused = |row: &PendingRow| row.shown.state == PendingState::Refused;
     record.pending.retain(refused);
 }
@@ -488,6 +491,7 @@ impl Ask<bool> {
             sends: Sends::Nothing,
             generation: p.generation,
             trust: None,
+            ends: None,
             act: Box::new(move |tx, chat, task, _| {
                 let asked = asks_trust(&chat.record);
                 configure(tx, chat, &p, &offered, held)?;

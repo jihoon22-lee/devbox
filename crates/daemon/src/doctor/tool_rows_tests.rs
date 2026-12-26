@@ -408,6 +408,7 @@ fn review_silent_recheck_reports_and_probes_the_cached_cli_and_miss() {
     assert_eq!(pi.interactive, place(&interactive));
     assert_eq!(pi.version.as_deref(), Some("1.3.0"));
     assert_eq!(tool(&rows, "tool.codex").runs, None);
+    assert_eq!(tool(&rows, "tool.codex").result, ToolResult::Unknown);
     for id in ["tool.pi", "tool.codex"] {
         assert!(row(&rows, id).message.contains("캐시"));
     }

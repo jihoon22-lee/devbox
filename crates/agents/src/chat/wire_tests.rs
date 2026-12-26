@@ -72,6 +72,13 @@ fn the_new_request_fields_read_and_write() {
         "change":{"type":"cancel","key":"effort"},
         "widen":true,"stopRunning":true,"confirmed":"s","trust":trust}));
     same::<CompactChat>(json!({"id":"a","generation":1}));
+    let queue: ChangeQueue = same(json!({"id":"a","generation":1,"change":{"type":"resume"},
+        "stopRunning":true,"confirmed":"s","trust":trust}));
+    assert!(queue.stop_running && queue.confirmed.is_some());
+    let submit: SubmitInstruction = same(json!({"id":"a","requestId":"r","generation":1,
+        "content":{"type":"text","text":"t"},"how":{"type":"send"},
+        "stopRunning":true,"confirmed":"s","trust":trust}));
+    assert!(submit.stop_running && submit.confirmed.is_some());
     assert!(!same::<GetCapabilities>(json!({"profile":"codex"})).fresh);
     assert!(same::<GetCapabilities>(json!({"profile":"codex","fresh":true})).fresh);
 }
@@ -88,7 +95,7 @@ fn a_conversation_reads_and_writes() {
         "pending":[{"key":"model","value":null,"state":"confirm","message":null,"atMs":7}],
         "carried":null,
         "permissions":[{"value":"read-only","label":"l","note":"n"}],
-        "models":null,
+        "permissionLockedBy":null,"models":null,
         "applies":{"model":"withInstruction","effort":"byItself","permission":["reopen"],
             "permissionDefault":"reopen"},
         "features":{"steer":true,"compact":false,"slashText":false,"work":true},
@@ -104,6 +111,9 @@ fn a_conversation_reads_and_writes() {
     );
     for state in ["waiting", "asked", "refused", "confirm"] {
         same::<PendingState>(json!(state));
+    }
+    for lock in ["command", "folder"] {
+        same::<PermissionLock>(json!(lock));
     }
 }
 

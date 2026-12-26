@@ -20,7 +20,10 @@ export function ToolList() {
   const profileOf = (card: ToolCard) => {
     const name = toolName(card);
     const hooks = name === "agy" ? "antigravity" : name;
-    return card.group === "agent" ? profiles?.find((profile) => profile.hooks === hooks) : undefined;
+    if (card.group !== "agent") return undefined;
+    // Custom profiles are listed first and can wrap a different executable.
+    const matching = profiles?.filter((profile) => profile.hooks === hooks);
+    return matching?.find((profile) => profile.id === hooks) ?? matching?.[0];
   };
   const stateOf = (card: ToolCard) => {
     if (busy === "refresh") return "reading";

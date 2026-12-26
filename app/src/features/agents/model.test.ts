@@ -136,6 +136,9 @@ test("counts attention and detects missing hooks of every hooked profile after 9
   expect(hookMissing([instructed], hooked, 590_000)).toBe(false);
   expect(hookMissing([instructed], hooked, 590_001)).toBe(true);
   expect(hookMissing([{ ...instructed, sessionId: "conversation" }], hooked, 590_001)).toBe(false);
+  // Without a work folder there are no hooks: nothing is missing, whatever was sent to the task.
+  const hookless = { ...instructed, worktreePath: null, location: "project" as const };
+  expect(hookMissing([hookless], hooked, 24 * 3600_000)).toBe(false);
   // Only Claude reports a session before a prompt: the others wait for the first one.
   for (const prompt of ["", " \n"]) {
     for (const profile of ["codex", "opencode"]) {

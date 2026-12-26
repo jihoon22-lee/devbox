@@ -38,16 +38,11 @@ export const toolMissing = (d: unknown) => ({
   title: `${command(d)} 명령을 찾을 수 없습니다.`,
   action: "설정 → 앱 진단 → 환경 점검에서 설치 방법을 확인하세요.",
 });
-/** The tool's label from a `work_folder_required` detail. */
+/** The tool's label from a detail that names it. */
 const toolLabel = (d: unknown) => {
   const value = field(d, "tool");
   return typeof value === "string" && value ? value : "이 도구";
 };
-/** A new task of a tool that keeps its connection beside the work folder, started without one. */
-export const workFolderRequired = (d: unknown) => ({
-  title: `${toolLabel(d)}${toolLabel(d) === "이 도구" ? "의" : ""} 작업에는 작업 폴더가 필요합니다.`,
-  action: "위치를 [작업 폴더]로 바꾸고 다시 시작하세요.",
-});
 /** A conversation asked of a tool that only runs in a terminal. */
 export const chatUnsupported = (d: unknown) => ({
   title: `${toolLabel(d)}는 대화로 시작할 수 없습니다`,
@@ -68,11 +63,6 @@ export const promptOption = (d: unknown) => ({
 export const hooksFolderExists = (d: unknown) => ({
   title: `작업 폴더 옆에 이 작업의 것이 아닌 폴더가 이미 있어 시작하지 못했습니다: ${path(d)}`,
   action: "그 폴더를 지우거나 이름을 바꾼 뒤 다시 시도하세요.",
-});
-/** The same for an agent entry of a project's start configuration. */
-export const launchWorkFolderRequired = (d: unknown) => ({
-  title: `시작 구성의 ${toolLabel(d)} 에이전트에는 작업 폴더가 필요합니다.`,
-  action: ".devbox/devbox.toml의 [launch] agents에서 그 항목에 worktree = true를 적은 뒤 다시 시작하세요.",
 });
 export const check = "입력란을 확인해 주세요.";
 export const configFile = (d: unknown) => {

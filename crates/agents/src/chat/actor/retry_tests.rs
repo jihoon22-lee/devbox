@@ -15,7 +15,7 @@ use super::{
     },
     Actor, ActorMessage, After, Sends, Watch, idle_tests,
 };
-use crate::chat::{launch::LaunchError, reopen::ReopenFor};
+use crate::chat::{launch::LaunchError, reopen::ReopenFor, restore::Scopes};
 use crate::{
     model::{AgentsError, TaskLocation},
     service::Result,
@@ -160,7 +160,11 @@ async fn a_launch_is_not_answered_before_the_arrival() {
     let _ = actor.arrive(None).await;
     let (reply, answered) = oneshot::channel();
     actor
-        .handle(ActorMessage::Launch { reply, once: None })
+        .handle(ActorMessage::Launch {
+            reply,
+            once: None,
+            tool: None,
+        })
         .await;
     assert!(answered.await.expect("answer").is_err());
 }
@@ -264,6 +268,7 @@ async fn stopped_for_trust(f: &Fixture) -> tempfile::TempDir {
     f.write("a", |_, chat, task| {
         chat.record.process = ChatProcess::Off;
         chat.record.paused = Some(PauseReason::Trust);
+        chat.record.tool = "synthetic".into();
         task.profile = "synth".into();
         task.location = TaskLocation::Directory;
         Ok(())
@@ -282,6 +287,8 @@ async fn reserve(actor: &mut Actor) -> Result<QueuedInstruction> {
         content: ChatContent::Text { text: "go".into() },
         how: SubmitHow::Queue,
         trust: None,
+        stop_running: false,
+        confirmed: None,
     };
     actor.handle(ActorMessage::Submit { request, reply }).await;
     answered.await.expect("answer")
@@ -296,10 +303,49 @@ fn says_nothing(actor: &Actor) -> tokio::task::JoinHandle<()> {
 }
 
 #[tokio::test]
+async fn a_host_that_says_nothing_has_the_turn_only_so_long() {
+    let f = Fixture::new();
+    f.chat("a", AgentState::Preparing).await;
+    let mut actor = actor(&f);
+    let _left = says_nothing(&actor);
+    let opencode = "opencode";
+    assert!(actor.has_turn(opencode, false));
+    // Its first connection was lost.
+    actor.attach(&Scopes::NotAsked).await;
+    actor.pass_turn();
+    assert!(matches!(actor.watch, Some(Watch::Again(_))), "looked for");
+    let mut other = self::actor(&f);
+    assert!(!other.has_turn(opencode, false));
+    tokio::time::pause();
+    tokio::time::advance(f.svc.turn_limit()).await;
+    assert!(other.has_turn(opencode, false));
+    // It is not taken away from the other by the first one's end.
+    actor.watch = None;
+    actor.pass_turn();
+    assert!(!self::actor(&f).has_turn(opencode, false));
+}
+
+#[tokio::test]
+async fn a_stopping_daemon_still_starts_a_tool_that_has_opened_before() {
+    let f = Fixture::new();
+    let opencode = "opencode";
+    let mut first = actor(&f);
+    assert!(first.has_turn(opencode, false));
+    f.svc.stop.cancel();
+    // It let go of its turn, but its tool goes on opening.
+    first.turn = None;
+    assert!(!actor(&f).has_turn(opencode, false));
+    let turn = f.svc.chats.firsts.turn(opencode, f.svc.turn_limit(), false);
+    turn.expect("nobody has it").over();
+    assert!(actor(&f).has_turn(opencode, false));
+}
+
+#[tokio::test]
 async fn a_change_that_cannot_open_is_still_answered() {
     let f = Fixture::new();
     let _folder = conversation(&f).await;
-    f.write("a", |_, chat, _| {
+    f.write("a", |_, chat, task| {
+        task.profile = "synth".into();
         chat.record = running();
         changed(&mut chat.record, SettingKey::Permission, Some("wide"));
         Ok(())
@@ -398,6 +444,8 @@ async fn what_is_stored_is_answered_when_the_tool_cannot_be_opened() {
         generation: 1,
         change: QueueChange::Resume,
         trust: None,
+        stop_running: false,
+        confirmed: None,
     };
     actor.handle(ActorMessage::Queue { request, reply }).await;
     let ChatQueue { paused, items, .. } = answered.await.expect("answer").expect("it is stored");

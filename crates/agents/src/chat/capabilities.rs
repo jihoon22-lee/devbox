@@ -10,7 +10,7 @@ use crate::{
     command_path::{ResolvedCommand, plain_words, program_of, version},
     model::AgentsError,
     profile::{ToolProfile, chat_family},
-    reserve::tool_name,
+    reserve::{program_name, tool_name},
     service::{AgentsService, Result},
 };
 use devbox_harness::adapter::{
@@ -119,18 +119,17 @@ fn features_with(tool: &dyn Tool, support: &[(SupportItem, Support)]) -> ChatFea
 /// as `env` or `nice` can change without the wrapper's file doing so.
 fn starts_the_tool(family: Family, command: &str) -> bool {
     let name = program_of(command).and_then(|word| Path::new(word).file_name());
-    match family {
-        Family::Codex => name.is_some_and(|name| name == "codex"),
-        Family::Claude => name.is_some_and(|name| name == "claude"),
+    name.is_some_and(|name| match family {
         // The scripted tool is run by an interpreter.
-        Family::Synthetic => name.is_some_and(|name| name != "env"),
-    }
+        Family::Synthetic => name != "env",
+        family => name == program_name(family).as_str(),
+    })
 }
 
 /// What a conversation drops of the profile's command. `None` when it cannot be read as words.
 pub(super) fn ignored(family: Family, command: &str) -> Option<Vec<IgnoredOption>> {
     let words = plain_words(command)?;
-    let name = tool_name(family);
+    let name = program_name(family);
     let tool = |word: &String| word.rsplit('/').next() == Some(name.as_str());
     let tool = words.iter().position(tool);
     // Without the tool's own word those before the first option may name a personal script.
@@ -185,12 +184,24 @@ impl AgentsService {
             let message = CHAINED.to_owned();
             return Ok(ChatSupport::Terminal { message });
         }
-        // A tool installed or updated a moment ago is looked up again.
-        if let (true, Some(program)) = (p.fresh, program_of(&profile.command)) {
-            let path = std::env::var_os("PATH").unwrap_or_default();
-            self.lookups.refresh(program, &path, &self.shell).await;
+        if family == Family::OpenCode {
+            let folder = self.paths.data_dir.join("agent-probe");
+            let home = self.paths.home.clone();
+            let command = profile.command.clone();
+            let until = tokio::time::Instant::now() + self.opening_limit();
+            let checked = super::launch::call_tool(until, move || {
+                let place = super::launch::place(&folder, &home, &command);
+                adapter::opencode::check_locations(&place)
+            })
+            .await;
+            if !matches!(checked, Ok(Ok(()))) {
+                return Ok(ChatSupport::Terminal {
+                    message: "OpenCode 설정 경로를 확인할 수 없어 터미널에서만 시작할 수 있습니다."
+                        .into(),
+                });
+            }
         }
-        let found = match self.resolve_tool(&profile).await {
+        let found = match self.resolve_tool_with(&profile, p.fresh).await {
             Ok(found) => found,
             Err(Fail::Domain(AgentsError::ToolMissing { command })) => {
                 return Ok(ChatSupport::Missing { command });
@@ -249,6 +260,17 @@ impl AgentsService {
         if let Some(probed) = slot.answer(&key, since, fresh) {
             return Ok(probed);
         }
+        let tool = adapter::tool(family);
+        // It is started like for a first opening, and neither may begin while the other runs.
+        let _turn = if tool.opens_alone() {
+            let turn = self.chats.firsts.wait(&key.family, self.turn_limit());
+            tokio::select! {
+                turn = turn => Some(turn),
+                () = self.stop.cancelled() => return Err(stopping()),
+            }
+        } else {
+            None
+        };
         super::locked(&slot.told).answer = None;
         let started = Instant::now();
         let mut line = tool_line(profile, found, &[]);
@@ -267,7 +289,6 @@ impl AgentsService {
                 .any(|arg| arg.split('=').next() == Some("--settings"));
             line.tool = parsed.prefix.to_owned();
         }
-        let tool = adapter::tool(family);
         let (arguments, asking) = tool.probe(env!("CARGO_PKG_VERSION"));
         let folder = self.paths.data_dir.join("agent-probe");
         let limit = tool.probe_limit();
@@ -422,8 +443,8 @@ mod tests {
     #[test]
     fn what_follows_the_tools_own_word_is_looked_at() {
         const PROMPTS: &str = "--permission-prompt-tool";
-        use Family::{Claude, Codex};
-        let cases: [(Family, &str, Option<&[&str]>); 20] = [
+        use Family::{Antigravity, Claude, Codex, OpenCode};
+        let cases: [(Family, &str, Option<&[&str]>); 27] = [
             (Claude, "claude hi", Some(&["hi"])),
             (Claude, "/opt/claude 'fix it' --verbose", Some(&["fix it"])),
             (Claude, "~/.local/bin/claude 'fix it'", Some(&["fix it"])),
@@ -462,6 +483,22 @@ mod tests {
                 Some(&["-y", "--sandbox"]),
             ),
             (Codex, "codex && true", None),
+            (Antigravity, "agy --mode plan", Some(&["--mode"])),
+            (Antigravity, "agy --sandbox --log-file x", Some(&[])),
+            (Antigravity, "nice agy --mode plan", Some(&["--mode"])),
+            (Antigravity, "nice -n 5 agy", Some(&[])),
+            (
+                Antigravity,
+                "env A=1 ~/bin/agy --mode plan",
+                Some(&["--mode"]),
+            ),
+            // The tool's name in the store is no word of its command.
+            (
+                Antigravity,
+                "~/antigravity/run --mode plan",
+                Some(&["--mode"]),
+            ),
+            (OpenCode, "opencode --model x", Some(&[])),
         ];
         for (family, command, expected) in cases {
             let found = ignored(family, command);
@@ -480,6 +517,14 @@ mod tests {
                       --add-dir ~/src/claude --permission-prompt-tool x";
         assert_eq!(rights(hidden), [false]);
         assert_eq!(rights("nice claude --permission-prompt-tool x"), [true]);
+        for (command, said) in [
+            ("agy --mode plan", true),
+            ("agy --mode=plan --sandbox", false),
+        ] {
+            let found = ignored(Antigravity, command).expect("words");
+            assert_eq!(found.len(), 1, "{command}");
+            assert_eq!(found[0].rights, said, "{command}");
+        }
     }
 
     #[tokio::test]
@@ -495,6 +540,10 @@ mod tests {
             (Family::Claude, "npx claude", false),
             (Family::Synthetic, "python3 tool.py", true),
             (Family::Synthetic, "env python3 tool.py", false),
+            (Family::Antigravity, "agy --mode plan", true),
+            (Family::Antigravity, "npx agy", false),
+            (Family::OpenCode, "/usr/bin/opencode", true),
+            (Family::OpenCode, "env opencode", false),
         ];
         for (family, command, told) in cases {
             let profile: ToolProfile = serde_json::from_value(serde_json::json!({

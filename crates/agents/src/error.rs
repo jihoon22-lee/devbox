@@ -22,6 +22,8 @@ domain_error! {
         ChatTask {} = "agents.chat_task",
         // The profile cannot be started as a conversation. `tool` is its label.
         ChatUnsupported { tool: String } = "agents.chat_unsupported",
+        ChatSettingsPath {} = "agents.chat_settings_path",
+        ChatToolChanged { original: String, current: String } = "agents.chat_tool_changed",
         // The conversation was opened again since the window read it.
         ChatChanged { generation: u32 } = "agents.chat_changed",
         // The tool ended and is not connected.
@@ -117,9 +119,6 @@ domain_error! {
         ProjectTrustRequired { id: String } = "agents.project_trust_required",
         ToolUnavailable = "agents.tool_unavailable",
         ToolMissing { command: String } = "agents.tool_missing",
-        // The profile's tool family keeps its connection beside the task's work folder, so a task
-        // without one is refused before anything starts. `tool` is the profile's label.
-        WorkFolderRequired { tool: String } = "agents.work_folder_required",
         // A folder of the hooks folder's name is beside the work folder and is not this task's.
         // `path` is that folder, for the user to remove or rename.
         HooksFolderExists { path: String } = "agents.hooks_folder_exists",
