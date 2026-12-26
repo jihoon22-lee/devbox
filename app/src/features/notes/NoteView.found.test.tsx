@@ -456,3 +456,33 @@ test.each(["missing", "refused"])("a %s note forgets the hit before retry", asyn
   expect(view.state.selection.main.empty).toBe(true);
   unchanged(view);
 });
+
+test("a property hit waits for a delayed row lookup before offering source", async () => {
+  const note = "---\ndevbox-row: ops/a\ntags: 운영\n---\n본문";
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  wire.handlers["notes.row"] = async () => {
+    await pending;
+    return {
+      rev: "1",
+      database: "ops",
+      page: { path: "ops.md", title: "목록" },
+      problem: null,
+      definition: { id: "ops", fieldsRev: "a", fields: [], views: [] },
+      row: { id: "a", path, title: "행", cells: {}, problem: null },
+    };
+  };
+  wire.docs.write(key, note);
+  const atUtf16 = note.indexOf("운영");
+  requestPlace(path, { found: { atUtf16, text: "운영" } });
+  show();
+  const view = await editor();
+  await waitFor(() => expect(wire.requests("notes.row")).toHaveLength(1));
+  expect(usePlaces.getState().places[path]).toBeDefined();
+  await act(async () => release());
+  expect(await screen.findByRole("button", { name: "원문으로 보기" })).toBeEnabled();
+  act(() => view.dispatch({ changes: { from: atUtf16, insert: "x" }, userEvent: "input.type" }));
+  unchanged(view, note);
+});
