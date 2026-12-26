@@ -395,6 +395,7 @@ async fn split_replay_waits_for_the_last_record_and_recovers_after_disconnect() 
         let open = Open {
             generation: 1,
             delegate: Some(Delegate {
+                file: None,
                 server: "mine".into(),
                 program: "fixture".into(),
                 arguments: vec![],

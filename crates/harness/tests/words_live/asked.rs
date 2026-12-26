@@ -437,6 +437,7 @@ fn a_profile_with_its_own_servers_keeps_them() {
     let hook = Hook {
         profile: profile.map(str::to_string).into(),
         delegate: Some(devbox_harness::delegate::Delegate {
+            file: None,
             server: NAME.into(),
             program: "python3".into(),
             arguments: vec![

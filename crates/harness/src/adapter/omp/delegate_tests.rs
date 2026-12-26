@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 fn enabled() -> Open {
     Open {
         delegate: Some(Delegate {
+            file: None,
             server: String::new(),
             program: String::new(),
             arguments: vec![],

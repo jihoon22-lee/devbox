@@ -208,3 +208,68 @@ fn a_conversation_is_stopped_and_opened_again() {
 fn the_words_are_said_in_the_lines_of_the_recorded_tool() {
     say_words(FAKE, Family::Pi, "pi/1.10.0");
 }
+
+fn delegated(sandbox: &Sandbox) -> Open {
+    let pi = tool(Family::Pi);
+    let file = sandbox.path("host.js");
+    let delegate = devbox_harness::delegate::Delegate {
+        file: Some(file.clone()),
+        server: "devbox_delegate_1a2b3c4d".into(),
+        program: "python3".into(),
+        arguments: vec![
+            format!("{}/tests/words_live/ping.py", env!("CARGO_MANIFEST_DIR")),
+            sandbox.path("ping.jsonl").display().to_string(),
+            "list_targets".into(),
+        ],
+    };
+    std::fs::write(&file, pi.delegate_file(&delegate).expect("extension")).expect("fixture");
+    Open {
+        fresh: FRESH.into(),
+        folder: sandbox.path("work"),
+        delegate: Some(delegate),
+        ..Open::default()
+    }
+}
+
+#[test]
+fn without_extensions_it_is_missing() {
+    let sandbox = Sandbox::new();
+    let open = delegated(&sandbox);
+    let mut args = tool(Family::Pi).arguments(&open);
+    args.push("--no-extensions".into());
+    let mut fake = Fake::spawn(FAKE, &sandbox, &args);
+    let mut pi = tool(Family::Pi).open(open);
+    pi.step(Input::Started);
+    let bytes = fake.line();
+    let step = pi.step(Input::Line {
+        stream: Stream::Out,
+        bytes: &bytes,
+    });
+    assert!(step.events.contains(&Event::Delegates(false)));
+    assert!(!sandbox.path("ping.jsonl").exists());
+    assert_eq!(fake.close(), Some(0));
+}
+
+#[test]
+fn nothing_is_written_below_the_users_folder() {
+    let sandbox = Sandbox::new();
+    let entries = || {
+        std::fs::read_dir(sandbox.path("home"))
+            .expect("fake home")
+            .map(|e| e.expect("entry").path())
+            .collect::<Vec<_>>()
+    };
+    let before = entries();
+    std::fs::write(sandbox.path("agent/fake.json"), r#"{"words":true}"#).expect("script");
+    let mut run = Run::start(FAKE, Family::Pi, &sandbox, delegated(&sandbox));
+    run.until(|e| matches!(e, Event::Opened { .. }));
+    run.instruct("i", "call: list_targets {}");
+    let events = run.until(ended);
+    assert!(events.iter().any(|e| match e {
+        Event::Item(i) => matches!(&i.body,ChatItemBody::Answer{text,..} if text.contains("pong")),
+        Event::Append { text, .. } => text.contains("pong"),
+        _ => false,
+    }));
+    assert_eq!(run.end(), Some(0));
+    assert_eq!(entries(), before);
+}

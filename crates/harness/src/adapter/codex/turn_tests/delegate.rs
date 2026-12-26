@@ -11,6 +11,7 @@ const SERVER: &str = "devbox_delegate_1a2b3c4d";
 fn delegated() -> Open {
     let mut open = open_of("/w");
     open.delegate = Some(Delegate {
+        file: None,
         server: SERVER.into(),
         program: "/bin/devbox".into(),
         arguments: vec!["agent-tools".into(), "/run/ask".into()],

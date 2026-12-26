@@ -439,7 +439,7 @@ impl AgentsService {
             None => None,
         };
         Ok(StartFile {
-            ask: self.ask_start(id, &open, way),
+            ask: self.ask_start(id, &open, way, tool),
             check,
             protocol: PROTOCOL,
             socket: target.socket.clone(),

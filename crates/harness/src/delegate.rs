@@ -20,6 +20,8 @@ pub enum ServerParent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Delegate {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<std::path::PathBuf>,
     pub server: String,
     pub program: String,
     pub arguments: Vec<String>,
@@ -102,6 +104,7 @@ mod tests {
         let mut open = Open::default();
         assert_eq!(own_tool(Some(server), "start_child", &open), None);
         open.delegate = Some(Delegate {
+            file: None,
             server: server.into(),
             program: "devbox".into(),
             arguments: vec![],

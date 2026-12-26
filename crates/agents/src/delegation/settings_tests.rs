@@ -506,6 +506,7 @@ async fn a_new_grant_must_hear_from_the_host_before_admitting_buffered_changes()
         chat.record.open = Some(Open {
             generation: 1,
             delegate: Some(Delegate {
+                file: None,
                 server: "mine".into(),
                 program: "fixture".into(),
                 arguments: vec![],

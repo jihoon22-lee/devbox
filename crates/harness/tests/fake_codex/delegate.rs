@@ -8,6 +8,7 @@ fn never_still_calls_ours() {
     let log = place.home.path().join("ping.jsonl");
     let mut open = Open {
         delegate: Some(Delegate {
+            file: None,
             server: "devbox_delegate_1a2b3c4d".into(),
             program: "python3".into(),
             arguments: vec![

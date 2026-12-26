@@ -71,6 +71,11 @@ pub trait Tool: Sync {
         crate::delegate::DelegateWay::No
     }
 
+    /// A private extension created and removed by the host with its socket.
+    fn delegate_file(&self, _delegate: &crate::delegate::Delegate) -> Option<String> {
+        None
+    }
+
     /// What is known before the tool is asked. What only an open tool can tell is false here and
     /// `Unknown` in [`Tool::support`], and comes with `Event::Features`.
     fn features(&self) -> ChatFeatures;

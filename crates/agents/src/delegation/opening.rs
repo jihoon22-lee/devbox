@@ -7,7 +7,7 @@ use crate::{
 use devbox_harness::{
     adapter::{self, Family, Open, Support, SupportItem, older},
     delegate::{Delegate, DelegateWay, new_server_name},
-    host::start::AskStart,
+    host::start::{AskFile, AskStart},
     model::{NoticeCode, PermissionChoice},
     rights::{self, delegates_from},
 };
@@ -59,7 +59,13 @@ impl AgentsService {
         Ok(())
     }
 
-    pub(crate) fn ask_start(&self, id: &str, open: &Open, way: DelegateWay) -> Option<AskStart> {
+    pub(crate) fn ask_start(
+        &self,
+        id: &str,
+        open: &Open,
+        way: DelegateWay,
+        tool: &dyn adapter::Tool,
+    ) -> Option<AskStart> {
         let delegate = open.delegate.as_ref()?;
         let DelegateWay::Server { parent, again } = way else {
             return None;
@@ -69,7 +75,12 @@ impl AgentsService {
             socket: self.paths.agent_ask_socket(id, open.generation),
             parent,
             again,
-            file: None,
+            file: delegate.file.as_ref().and_then(|path| {
+                Some(AskFile {
+                    path: path.clone(),
+                    text: tool.delegate_file(delegate)?,
+                })
+            }),
         })
     }
 
@@ -159,6 +170,7 @@ impl AgentsService {
                 DelegateWay::OwnLine => (String::new(), vec![]),
             };
             Ok(Some(Delegate {
+                file: (family == Family::Pi).then(|| socket.with_extension("js")),
                 server: if way == DelegateWay::OwnLine {
                     String::new()
                 } else {
@@ -238,14 +250,16 @@ mod tests {
             generation: 2,
             ..Open::default()
         };
+        let tool = adapter::tool(Family::Claude);
         for again in [false, true] {
             let way = DelegateWay::Server {
                 parent: ServerParent::Tool,
                 again,
             };
             open.delegate = None;
-            assert!(f.svc.ask_start("p", &open, way).is_none());
+            assert!(f.svc.ask_start("p", &open, way, tool).is_none());
             open.delegate = Some(Delegate {
+                file: None,
                 program: f.svc.devbox_bin.clone(),
                 arguments: vec![
                     "agent-tools".into(),
@@ -253,11 +267,15 @@ mod tests {
                 ],
                 server: "devbox_delegate_1a2b3c4d".into(),
             });
-            let start = f.svc.ask_start("p", &open, way).expect("server");
+            let start = f.svc.ask_start("p", &open, way, tool).expect("server");
             assert_eq!(start.again, again);
             assert_eq!(start.socket, f.svc.paths.agent_ask_socket("p", 2));
             assert_eq!(start.parent, ServerParent::Tool);
-            assert!(f.svc.ask_start("p", &open, DelegateWay::OwnLine).is_none());
+            assert!(
+                f.svc
+                    .ask_start("p", &open, DelegateWay::OwnLine, tool)
+                    .is_none()
+            );
         }
     }
 }

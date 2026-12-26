@@ -240,6 +240,7 @@ mod tests {
             chat.record.open = Some(Open {
                 generation: 1,
                 delegate: Some(Delegate {
+                    file: None,
                     server: "mine".into(),
                     program: String::new(),
                     arguments: vec![],

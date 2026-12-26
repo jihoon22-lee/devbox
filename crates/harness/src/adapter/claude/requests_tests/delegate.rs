@@ -12,6 +12,7 @@ const START: &str = "mcp__devbox_delegate_1a2b3c4d__start_child";
 fn delegated() -> Open {
     let mut open = open_of("/w");
     open.delegate = Some(Delegate {
+        file: None,
         server: SERVER.into(),
         program: "/bin/a b/devbox".into(),
         arguments: vec!["agent-tools".into(), "/run/a b/ask".into()],

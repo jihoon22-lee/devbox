@@ -371,3 +371,37 @@ async fn exchange(socket: UnixStream, send: &mpsc::Sender<Event>) {
         _ = writer => {}
     }
 }
+
+#[tokio::test]
+async fn the_file_goes_with_the_host() {
+    use crate::{delegate::ServerParent, host::start::AskFile};
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("private runtime");
+    let socket = dir.path().join("host/test.ask");
+    let path = socket.with_extension("js");
+    let ask = AskStart {
+        program: "fixture".into(),
+        parent: ServerParent::Tool,
+        again: true,
+        socket: socket.clone(),
+        file: Some(AskFile {
+            path: path.clone(),
+            text: "private extension".into(),
+        }),
+    };
+    let host = Files::open(&ask).expect("open");
+    assert_eq!(
+        fs::read_to_string(&path).expect("extension"),
+        "private extension"
+    );
+    assert_eq!(
+        fs::metadata(&path).expect("mode").permissions().mode() & 0o777,
+        0o600
+    );
+    drop(host);
+    assert!(!path.exists() && !socket.exists());
+    fs::write(&path, "other").expect("foreign file");
+    assert!(Files::open(&ask).is_err());
+    assert_eq!(fs::read_to_string(&path).expect("foreign file"), "other");
+    assert!(!socket.exists());
+}

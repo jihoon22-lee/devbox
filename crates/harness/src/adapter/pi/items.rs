@@ -2,11 +2,27 @@
 
 use crate::adapter::rpc::items::ToolResult;
 use crate::adapter::rpc::wire::odd;
+use crate::adapter::{Event, Open, Step};
 use crate::model::text::{clean, patch};
 use crate::model::{ChatFileChange, ChatItemBody, ChatOutput};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
+
+/// Pi reports one name even for a failed call with no server metadata.
+pub(super) fn delegation(step: &mut Step, open: &Open) {
+    for event in &mut step.events {
+        if let Event::Item(item) = event
+            && let ChatItemBody::Tool { name, server, .. } = &mut item.body
+            && let Some((prefix, tool)) =
+                name.strip_prefix("mcp__").and_then(|s| s.split_once("__"))
+            && let Some(known) = crate::delegate::own_tool(Some(prefix), tool, open)
+        {
+            *server = Some(prefix.into());
+            *name = known.into();
+        }
+    }
+}
 
 /// `structuredContent` of a command.
 #[derive(Default, Deserialize)]

@@ -523,9 +523,14 @@ def serve():
         return fake.terminal()
     # With `--no-extensions` our file loads and nothing connects what it registers.
     servers = {}
-    for path in () if given.no_extensions else given.extensions:
+    for path in given.extensions:
         if os.path.isfile(path):
-            servers.update(asker.from_extension(path))
+            registered = asker.from_extension(path)
+            if given.no_extensions and registered:
+                fake.event("extension_error", extensionPath=path, event="register_mcp_server",
+                           error="No loaded extension connects MCP servers")
+            else:
+                servers.update(registered)
     def terminate(sign, _):
         asker.stop_shells()
         signal.signal(sign, signal.SIG_DFL)
