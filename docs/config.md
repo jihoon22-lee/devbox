@@ -1,6 +1,6 @@
 # 설정 파일
 
-devbox 설정은 아래 네 파일에 있다. 경로는 prod 채널 기준이다. accept 채널은 `~/.config/devbox-accept`와 `%LOCALAPPDATA%\io.github.jihoon22lee.devbox.accept`를 쓴다.
+Devbox 1.1.0의 설정 파일은 아래 네 가지다. 경로는 prod 채널 기준이다. accept 채널은 `~/.config/devbox-accept`와 `%LOCALAPPDATA%\io.github.jihoon22lee.devbox.accept`를 쓴다.
 
 | 파일 | 위치 | 담는 것 |
 |---|---|---|
@@ -8,6 +8,8 @@ devbox 설정은 아래 네 파일에 있다. 경로는 prod 채널 기준이다
 | `config.local.toml` | `~/.config/devbox/config.local.toml` | 이 PC에만 둘 설정. `[windows]`는 이 파일에만 둔다 |
 | `.devbox/devbox.toml` | 각 프로젝트 저장소 | 작업·서비스·예약, 에이전트 작업의 준비·테스트·정리 명령, 시작 구성 |
 | `settings.json` | `%LOCALAPPDATA%\io.github.jihoon22lee.devbox\settings.json` | Windows 앱 설정: 배포판, 전역 단축키, 활동 기록 동의 |
+
+1.0.5에서 올릴 때 기존 설정 파일을 그대로 쓴다. [1.0.5로 돌아가면](guide.md#105로-돌아가기) Devbox는 `[conversations]`를 모르는 영역이라고 알리고 무시한다. 개인 작업·서비스·예약은 이 PC의 `~/.local/share/devbox/prod/devbox.db`에 있어 설정 파일만 복사하면 옮겨지지 않는다.
 
 아래 `toml` 예시의 첫 줄은 그 예시가 들어갈 파일 이름이다. 저장소의 `crates/cli/tests/docs_config_examples.rs`가 이 문서의 `toml` 예시를 모두 devbox가 쓰는 읽기 함수로 읽어 문제가 없는지 확인한다.
 

@@ -6,9 +6,18 @@ Windows 11 + WSL에서 여러 프로젝트를 AI 에이전트와 함께 열고·
 - 이전 소스: [v0.9.0 태그](https://github.com/jihoon22-lee/devbox/tree/v0.9.0). 공개 상태는 GitHub Release에서 확인한다.
 - 설계: [01-design](docs/01-design.md)
 - 진행 원장: [PROGRESS](docs/PROGRESS.md)
-- 다음 버전은 [v1.1.0 설계와 작업 계획](docs/superpowers/plans/2026-12-23-devbox-v1.1.0/00-roadmap.md)에 따라 개발한다. 아직 배포한 기능이 아니다. 현재 배포판의 기능은 아래 사용 안내에서 확인한다.
+- 이 안내는 [1.1.0](docs/superpowers/plans/2026-12-23-devbox-v1.1.0/00-roadmap.md) 기준이다.
 - 사용 안내: [docs/guide.md](docs/guide.md). 문서 전체는 아래 [문서](#문서)에 있다.
 - 라이선스: MIT([LICENSE](LICENSE)). 함께 배포하는 서드파티 소프트웨어의 고지는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에 있다. 두 파일은 설치 폴더에도 들어간다.
+
+## 1.1.0에서 달라진 점
+
+- **업데이트 전 주의** · 1.0.5에서 올리면 첫 실행 때 작업과 실행 기록을 새 형식으로 바꾼다. **1.0.5는 변환된 데이터베이스를 열 수 없다.** 변환 전 백업은 WSL의 `~/.local/share/devbox/prod/backups/devbox-pre-1.1.0.db`다. [1.0.5로 돌아가면](docs/guide.md#105로-돌아가기) 백업 이후의 기록은 복원되지 않고, 이미 실행한 예약이 다시 실행될 수 있다. 노트 검색 색인은 다시 만든다.
+- 프로젝트를 등록하지 않고도 WSL 홈이나 고른 폴더에서 터미널을 열고 에이전트 작업을 시작한다. [탭과 칸](docs/guide.md#탭과-칸)에 대화·셸·코드·노트·로그를 나란히 놓는다.
+- Codex, Claude Code, Antigravity, OpenCode, Pi, Oh My Pi(omp)와 [직접 등록한 ACP 도구](docs/config.md#대화로-쓸-acp-도구)를 같은 대화 화면에서 쓴다. 지난 대화를 찾아 잇거나 [다른 도구로 인계](docs/guide.md#가져오기와-인계)한다. 작업 위임은 대화마다 직접 켠다.
+- [개인 작업·서비스·예약](docs/guide.md#개인-작업과-예약)을 이 PC에 두고 프로젝트의 실행과 한 목록에서 본다. 새 개인 예약은 명령과 폴더를 확인하고 [예약 사용]을 눌러야 실행된다.
+- 서식을 보며 노트를 쓰고 같은 노트를 [데이터베이스](docs/guide.md#데이터베이스)의 표와 보드에서 관리한다. 본문과 속성, 보기 설정은 보관함의 Markdown 파일에 남는다.
+- 터미널의 완료와 입력 대기 판정을 개선했다. 노트 본문 검색 결과를 열면 찾은 자리로 이동한다. 여러 창이 실행 상태를 함께 읽어 Docker와 사용자 서비스에 보내는 조회를 줄였다.
 
 ## 1.0.5에서 달라진 점
 
@@ -151,7 +160,7 @@ accept 채널의 실행 파일은 `~/.local/share/devbox-accept/bin/devbox`이�
 
 v0.9.0 데이터는 자동으로 옮기지 않는다. 순서는 **새 앱 수동 설치 → 정상 동작 확인 → v0.9.0 수동 제거**다.
 
-- v1(`io.github.jihoon22lee.devbox`)과 v0.9.0(`com.devbox.v08.*`, 설치 위치 `%LOCALAPPDATA%\DevboxSuite`)은 식별자가 달라 함께 설치될 수 있다. Windows 설정의 설치된 앱에서 버전 0.9.0 항목만 직접 제거하고 v1(1.0.x) 항목은 남긴다.
+- v1(`io.github.jihoon22lee.devbox`)과 v0.9.0(`com.devbox.v08.*`, 설치 위치 `%LOCALAPPDATA%\DevboxSuite`)은 식별자가 달라 함께 설치될 수 있다. Windows 설정의 설치된 앱에서 버전 0.9.0 항목만 직접 제거하고 v1(1.0.x·1.1.x) 항목은 남긴다.
 - v0.9.0의 업데이트 기능은 v1 설치 파일 이름을 찾지 않으므로 v0.9.0이 v1로 저절로 바뀌지 않는다.
 - v0.9.0 전의 앱(v0.6 무렵)은 v1의 기본 설치 폴더 `%LOCALAPPDATA%\Devbox`에 자기 자료(`catalog.json`·`install-roots\`·`integration\` 등)를 두었을 수 있다. v1의 설치·업데이트·제거는 Devbox가 설치한 파일(`Devbox.exe`·`uninstall.exe`·`devbox-linux`·`devbox-version.txt`·`LICENSE`·`THIRD_PARTY_NOTICES.md`)만 이름으로 다루고, 폴더는 비었을 때만 지운다. 제거 확인 화면의 "Delete the application data"를 켜도 파일로는 앱 데이터 폴더(`%APPDATA%`와 `%LOCALAPPDATA%`의 `io.github.jihoon22lee.devbox`)만 지우고 설치 폴더는 지우지 않는다. 레지스트리의 설치 위치 기억과 설치 언어 값도 지운다(설치 프로그램 템플릿, Tauri CLI 2.12.2에서 읽음). accept 채널에서 설치 폴더에 심은 다른 파일이 앱 안 업데이트와 제거 뒤 바이트 그대로 남는 것을 확인했다. "Delete the application data"를 켠 제거는 Windows에서 확인하지 않았다.
 - v0.9.0 제거가 그 데이터를 어떻게 처리하는지는 v1이 정하지 않는다. 남겨 둘 자료는 제거 전에 직접 백업한다.

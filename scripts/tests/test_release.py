@@ -107,7 +107,7 @@ class Release(unittest.TestCase):
     def test_success_and_retries(self):
         for options in [dict(writes=['POST', 'POST', 'PATCH']), dict(existing='draft', writes=['PATCH']), dict(existing='public'), dict(preflight=True)]:
             with self.subTest(options=options):
-                self.scenario(**options)
+                self.scenario(version='1.1.0', **options)
         for kind in ['PGP SIGNATURE', 'SSH SIGNATURE', 'SIGNED MESSAGE']:  # A signed tag publishes only its message.
             self.scenario(lambda s, r, e, d: s.update(notes=NOTES + f'-----BEGIN {kind}-----\nfixture\n-----END {kind}-----\n'), writes=['POST', 'POST', 'PATCH'])
 
