@@ -408,3 +408,10 @@ test("hook connection banner opens agent settings while shared data and attentio
   expect(wire.sent.filter((message) => message.topic === "agents.attention")).toHaveLength(1);
   expect(wire.requests("agents.list")).toHaveLength(2);
 });
+
+test("the attention count has its own row below the agent icon", async () => {
+  await setup("/notes?renderer=dom");
+  const badge = await screen.findByLabelText("주의가 필요한 에이전트 작업 3개");
+  expect(badge.previousElementSibling).toHaveRole("button");
+  expect(getComputedStyle(badge).position).not.toBe("absolute");
+});

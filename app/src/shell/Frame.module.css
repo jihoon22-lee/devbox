@@ -68,6 +68,14 @@
   background: var(--bg-0);
   border-inline-end: 1px solid var(--border);
 }
+.sectionItem {
+  display: grid;
+  justify-items: center;
+}
+.attention {
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
 .sectionNav button[aria-pressed="true"] {
   position: relative;
 }
