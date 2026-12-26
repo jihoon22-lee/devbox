@@ -59,6 +59,17 @@ test.each<[ChildState, string, string[]]>([
   ).toEqual(buttons);
   if (state === "finished") expect(screen.getByText("첫 줄")).toBeInTheDocument();
 });
+test("repeated targets use their own titles and stop the selected task", async () => {
+  const { wire } = await mount(
+    group(child("running", 1, { title: "파일 A" }), child("running", 2, { name: "검토", title: "파일 B" })),
+  );
+  expand();
+  expect(screen.getByRole("group", { name: "파일 A" })).toHaveTextContent("파일 A");
+  expect(screen.getByRole("group", { name: "파일 B" })).toHaveTextContent("파일 B");
+  fireEvent.click(button("파일 B 중단"));
+  await waitFor(() => expect(wire.request("agents.interrupt").params).toMatchObject({ id: "t2" }));
+});
+
 test("a_seat_without_a_task_has_no_buttons", async () => {
   await mount(group(child("preparing", 1, { task: null, generation: null })));
   expand();
@@ -168,7 +179,7 @@ test("reviewed a direct stop refreshes even without a changed event", async () =
   await act(async () => wire.reply("agents.children", group(child())));
   await screen.findByRole("button", { name: /^맡긴 작업 1/ });
   expand();
-  fireEvent.click(button("중단"));
+  fireEvent.click(button("검토 중단"));
   await waitFor(() => expect(wire.requests("agents.interrupt")).toHaveLength(1));
   await act(async () => wire.reply("agents.interrupt", {}));
   await waitFor(() => expect(wire.requests("agents.children")).toHaveLength(2));

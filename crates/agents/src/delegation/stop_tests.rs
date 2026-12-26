@@ -322,6 +322,11 @@ async fn a_turnless_finish_stops_before_selecting_the_next_reservation() {
 async fn reviewed_children_are_checked_before_any_stop() {
     let f = family().await;
     f.apply("p", vec![started("parent")]).await;
+    f.write("b", |tx, _, task| {
+        task.title = "Review the index".into();
+        tx.execute("UPDATE agents_children SET body=json_set(body,'$.confirmed.pair.name','Review') WHERE task='b'", [])?;
+        Ok(())
+    }).await;
     let interrupt = |children: Vec<&str>| {
         let p: InterruptChat = serde_json::from_value(json!({
             "id": "p",
@@ -341,6 +346,7 @@ async fn reviewed_children_are_checked_before_any_stop() {
     };
     assert_eq!(running.len(), 1);
     assert_eq!(running[0].id, "b");
+    assert_eq!(running[0].title, f.svc.get("b").await.expect("child").title);
     assert_eq!(f.dump("p").await, before);
     assert!(marks(&f).await.is_empty());
     interrupt(vec!["a", "b"]).await.expect("a finished");
@@ -348,6 +354,25 @@ async fn reviewed_children_are_checked_before_any_stop() {
     let old = json!({"id":"p","generation":1,"what":{"type":"turn","turn":"parent"}});
     let legacy: InterruptChat = serde_json::from_value(old.clone()).expect("old stop");
     assert_eq!(serde_json::to_value(legacy).expect("old stop"), old);
+}
+
+#[tokio::test]
+async fn only_colliding_stop_titles_get_their_child_numbers() {
+    let f = family().await;
+    for id in ["a", "b"] {
+        f.write(id, |_, _, task| {
+            task.state = AgentState::Running;
+            task.title = "same".into();
+            Ok(())
+        })
+        .await;
+    }
+    let tasks = f.write("p", |tx, _, _| stops::running(tx, "p")).await;
+    let seats = f.write("p", |tx, _, _| seats::running(tx, "l", None)).await;
+    assert_eq!(seats[0].title, tasks[0].title);
+    assert_eq!(seats[1].title, tasks[1].title);
+    assert_eq!(tasks[0].title, "same · 1번");
+    assert_eq!(tasks[1].title, "same · 2번");
 }
 
 #[tokio::test]

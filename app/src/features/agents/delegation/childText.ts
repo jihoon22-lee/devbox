@@ -33,6 +33,12 @@ export function childState(child: AgentChild, nowMs: number): string {
   }
 }
 
+export function childTitle(child: AgentChild, children: AgentChild[]) {
+  const title = child.title || child.name;
+  const collision = children.some((other) => other.number !== child.number && (other.title || other.name) === title);
+  return collision ? title + " · " + child.number + "번" : title;
+}
+
 export function refusedText({ name, why }: RefusedStart) {
   const reason =
     why.kind === "confirm"

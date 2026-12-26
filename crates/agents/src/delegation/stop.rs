@@ -66,21 +66,20 @@ fn mark(tx: &Transaction<'_>, child: &str, at_ms: i64) -> rusqlite::Result<bool>
 /// Checked in the same transaction as the marks, before even the queue can be changed.
 pub(crate) fn running(tx: &Transaction<'_>, parent: &str) -> rusqlite::Result<Vec<crate::TaskRef>> {
     let mut stmt = tx.prepare(
-        "SELECT task, json_extract(body,'$.confirmed.pair.name') FROM agents_children
+        "SELECT task, number FROM agents_children
         WHERE parent=?1 AND state='bound' AND task IS NOT NULL ORDER BY number",
     )?;
     let mut running = Vec::new();
+    let mut numbers = Vec::new();
     for row in stmt.query_map([parent], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?))
     })? {
-        let (id, name) = row?;
+        let (id, number) = row?;
         if seats::busy(tx, &id)? {
-            let title = match name {
-                Some(name) => name,
-                None => store::get(tx, &id)?
-                    .map(|task| task.title)
-                    .unwrap_or_default(),
-            };
+            let title = store::get(tx, &id)?
+                .map(|task| task.title)
+                .unwrap_or_default();
+            numbers.push(number);
             running.push(crate::TaskRef {
                 id,
                 title,
@@ -88,6 +87,7 @@ pub(crate) fn running(tx: &Transaction<'_>, parent: &str) -> rusqlite::Result<Ve
             });
         }
     }
+    seats::distinguish(numbers, running.iter_mut().map(|t| &mut t.title));
     Ok(running)
 }
 

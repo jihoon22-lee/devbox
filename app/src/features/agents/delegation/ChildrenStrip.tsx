@@ -13,7 +13,7 @@ import { type AgentTask, ownWorktree, toolLabel } from "../model";
 import { ChildButton as Button } from "./ChildButton";
 import s from "./Children.module.css";
 import { addResult, failure, interruptChild, openConversation } from "./childActions";
-import { activeChildren, canStopChild, childState, refusedText } from "./childText";
+import { activeChildren, canStopChild, childState, childTitle, refusedText } from "./childText";
 
 function Missing({ task }: { task: AgentTask }) {
   const feed = feedOf(useRpc(), task.id);
@@ -57,11 +57,13 @@ function Missing({ task }: { task: AgentTask }) {
 
 function ChildLine({
   child,
+  label,
   task,
   stopping,
   stop,
 }: {
   child: AgentChild;
+  label: string;
   task: AgentTask;
   stopping: boolean;
   stop(): void;
@@ -80,9 +82,11 @@ function ChildLine({
   const place = location === "worktree" ? "새 작업 폴더 · " + (branch ?? "") : folder;
   const result = answer && ["finished", "failed", "stopped"].includes(state);
   return (
-    <div className={s.child} role="group" aria-label={shown(child.name)}>
+    <div className={s.child} role="group" aria-label={label}>
       <div className={s.line}>
-        <strong>{shown(child.name)}</strong> · {shown(toolLabel(profiles, child.profile))} ·{" "}
+        <strong>{label}</strong>
+        {child.title && child.title !== child.name && " · " + shown(child.name)} ·{" "}
+        {shown(toolLabel(profiles, child.profile))} ·{" "}
         <span aria-live={state === "running" ? "off" : "polite"}>{childState(child, now)}</span>
         {id && state !== "deleted" && (
           <>
@@ -100,7 +104,7 @@ function ChildLine({
               열기
             </Button>
             {canStopChild(child) && (
-              <Button size="sm" off={stopping} onClick={stop}>
+              <Button size="sm" aria-label={label + " 중단"} off={stopping} onClick={stop}>
                 중단
               </Button>
             )}
@@ -141,7 +145,7 @@ export function ChildrenStrip({
     setError("");
     const results = await Promise.allSettled(rows.map((c) => interruptChild(client, c.task!, c.generation)));
     const failed = results.flatMap((r, i) =>
-      r.status === "rejected" ? [shown(rows[i]!.name) + ": " + failure(r.reason)] : [],
+      r.status === "rejected" ? [shown(childTitle(rows[i]!, children)) + ": " + failure(r.reason)] : [],
     );
     setError(failed.join(" "));
     await qc.invalidateQueries({ queryKey: ["agents.children", { id: task.id }] });
@@ -172,7 +176,14 @@ export function ChildrenStrip({
           </div>
           {fold.open &&
             children.map((child) => (
-              <ChildLine key={child.number} child={child} task={task} stopping={stopping} stop={() => stop([child])} />
+              <ChildLine
+                key={child.number}
+                child={child}
+                label={shown(childTitle(child, children))}
+                task={task}
+                stopping={stopping}
+                stop={() => stop([child])}
+              />
             ))}
         </>
       )}

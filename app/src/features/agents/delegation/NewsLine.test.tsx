@@ -18,7 +18,7 @@ beforeEach(() => {
   localStorage.clear();
   useParts.setState({ parts: {} });
 });
-async function mount(count = 1, running = false, previous?: string, focus = vi.fn()) {
+async function mount(count = 1, running = false, previous?: string, focus = vi.fn(), repeat = false) {
   const wire = new StartWire({});
   wire.answers["agents.child_result"] = ({ number }) => ({ result: { text: "원본" + number, shortenedFrom: null } });
   wire.answers["secrets.mask"] = ({ text }) => ({ result: { text: String(text).replace("원본", "가림"), count: 1 } });
@@ -31,6 +31,13 @@ async function mount(count = 1, running = false, previous?: string, focus = vi.f
     atMs: 1,
     what: "finished",
   }));
+  if (repeat) {
+    for (const child of data.children) {
+      child.name = "검토";
+      child.title = "같은 제목";
+    }
+    data.news.push({ ...data.news[1]!, id: 14 });
+  }
   const feed = feedOf(wire.client, "p");
   const items = ["a", "b"].map((id) => row(id, { state: "queued", content: { type: "text", text: "예약" + id } }));
   feed.accept(
@@ -46,7 +53,15 @@ async function mount(count = 1, running = false, previous?: string, focus = vi.f
   await waitFor(() => expect(wire.client.state).toBe("ready"));
   return { wire, feed };
 }
-const add = () => fireEvent.click(screen.getByRole("button", { name: "지시에 넣기" }));
+const add = () => fireEvent.click(screen.getByRole("button", { name: "검토 지시에 넣기" }));
+test("colliding titles and successive outcomes identify the selected news", async () => {
+  const { wire } = await mount(2, false, undefined, vi.fn(), true);
+  expect(screen.getByText(/같은 제목 · 1번/)).toBeVisible();
+  expect(screen.getByText(/같은 제목 · 2번.*소식 12/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /같은 제목 · 2번.*소식 14.*지시에 넣기/ }));
+  await waitFor(() => expect(wire.request("agents.news_taken").params).toEqual({ id: "p", news: [14] }));
+  expect(wire.request("agents.child_result").params).toEqual({ id: "p", number: 2, news: 14 });
+});
 test("news_goes_into_the_draft_and_starts_nothing", async () => {
   const { wire, feed } = await mount(3);
   expect(screen.getAllByText(/가 끝났습니다\./)).toHaveLength(3);
@@ -67,7 +82,7 @@ test("news_goes_into_the_draft_and_starts_nothing", async () => {
 test("two_windows_add_it_once", async () => {
   const a = await mount();
   const b = await mount();
-  for (const button of screen.getAllByRole("button", { name: "지시에 넣기" })) fireEvent.click(button);
+  for (const button of screen.getAllByRole("button", { name: "검토 지시에 넣기" })) fireEvent.click(button);
   await waitFor(() => expect([a, b].map(({ wire }) => wire.requests("agents.news_taken").length)).toEqual([1, 1]));
   expect(partsOf("p").quotes).toHaveLength(1);
 });
@@ -86,8 +101,8 @@ test("news_waits_while_the_parent_runs", async () => {
 });
 test("closing takes just the news", async () => {
   const { wire } = await mount();
-  fireEvent.click(screen.getByRole("button", { name: "닫기" }));
-  await waitFor(() => expect(screen.queryByRole("button", { name: "닫기" })).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "검토 닫기" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "검토 닫기" })).toBeNull());
   expect(wire.request("agents.news_taken").params).toEqual({ id: "p", news: [11] });
   expect(wire.requests("agents.child_result")).toHaveLength(0);
 });
@@ -111,7 +126,7 @@ test("reviewed news follows the receipt across a continuation", async () => {
     result: { text: news === 11 ? "이전 답" : "새 답", shortenedFrom: null },
   });
   expect(screen.getByText(/‘검토’/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "열기" }));
+  fireEvent.click(screen.getByRole("button", { name: "검토 열기" }));
   expect(open.mock.calls[0]?.[0]).toEqual({ kind: "agent", id: "old" });
   add();
   await waitFor(() => expect(wire.requests("agents.news_taken")).toHaveLength(1));
@@ -149,7 +164,7 @@ test("reviewed news preserves focus until a keyboard dismissal", async () => {
   const focus = vi.fn();
   const { wire } = await mount(1, false, undefined, focus);
   delete wire.answers["agents.news_taken"];
-  const close = screen.getByRole("button", { name: "닫기" });
+  const close = screen.getByRole("button", { name: "검토 닫기" });
   close.focus();
   expect(fireEvent.keyDown(close, { key: "Enter", repeat: true })).toBe(false);
   fireEvent.click(close);
@@ -164,7 +179,7 @@ test("finishing a pending dismissal never moves an active composition", async ()
   const focus = vi.fn();
   const { wire } = await mount(1, false, undefined, focus);
   delete wire.answers["agents.news_taken"];
-  const close = screen.getByRole("button", { name: "닫기" });
+  const close = screen.getByRole("button", { name: "검토 닫기" });
   close.focus();
   fireEvent.click(close);
   await waitFor(() => expect(wire.requests("agents.news_taken")).toHaveLength(1));

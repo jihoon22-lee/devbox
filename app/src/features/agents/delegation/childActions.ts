@@ -35,7 +35,8 @@ export async function addResult(
   news?: number,
 ): Promise<string | undefined> {
   try {
-    const { number, name: title } = child;
+    const { number } = child;
+    const title = child.title || child.name;
     const { text } = await client.call("agents.child_result", { id: task.id, number, news });
     if (!text) return "지시에 넣을 답이 없습니다.";
     const result = await addQuote(client, task, { source: { kind: "child", title, number }, raw: text });

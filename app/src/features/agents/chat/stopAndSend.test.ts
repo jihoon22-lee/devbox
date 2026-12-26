@@ -406,13 +406,22 @@ test("it_names_what_stops_too", async () => {
   sizedList({ width: 800, height: 600, row: 100 });
   const wire = await mountTab({ turn, delegates: true });
   await waitFor(() => expect(wire.requests("agents.children")).toHaveLength(1));
-  await act(async () => wire.reply("agents.children", group(child(), child("waiting", 2), child("inTerminal", 3))));
+  await act(async () =>
+    wire.reply(
+      "agents.children",
+      group(
+        child("running", 1, { title: "같은 제목" }),
+        child("waiting", 2, { name: "검토", title: "같은 제목" }),
+        child("inTerminal", 3),
+      ),
+    ),
+  );
   await screen.findByRole("button", { name: /^맡긴 작업 3/ });
   expect(screen.getByTitle("맡긴 작업 2개도 함께 멈춥니다")).toHaveTextContent("중단");
   act(() => typeText("바꿀 지시"));
   fireEvent.click(screen.getByRole("button", { name: "중단하고 보내기" }));
   const dialog = screen.getByRole("dialog");
-  expect(dialog).toHaveTextContent("맡긴 작업 2개도 함께 멈춥니다: 검토, 시험");
+  expect(dialog).toHaveTextContent("맡긴 작업 2개도 함께 멈춥니다: 같은 제목 · 1번, 같은 제목 · 2번");
   expect(dialog).not.toHaveTextContent("문서");
   fireEvent.click(within(dialog).getByRole("button", { name: "취소" }));
   expect(wire.requests("agents.interrupt")).toHaveLength(0);

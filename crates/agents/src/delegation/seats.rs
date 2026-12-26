@@ -439,16 +439,22 @@ pub(crate) fn running(
     but: Option<&str>,
 ) -> rusqlite::Result<Vec<RunningSeat>> {
     let mut stmt = tx.prepare(
-        "SELECT state,task FROM agents_children WHERE line=?1
+        "SELECT state,task,number FROM agents_children WHERE line=?1
          AND state<>'returned' ORDER BY parent,number",
     )?;
     let rows = stmt.query_map([line], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, Option<String>>(1)?,
+            r.get::<_, u32>(2)?,
+        ))
     })?;
     let mut found = Vec::new();
+    let mut numbers = Vec::new();
     for row in rows {
-        let (state, task) = row?;
+        let (state, task, number) = row?;
         if state == "held" {
+            numbers.push(number);
             found.push(RunningSeat {
                 generation: None,
                 id: String::new(),
@@ -466,6 +472,7 @@ pub(crate) fn running(
                 }
                 Err(e) => return Err(e),
             };
+            numbers.push(number);
             found.push(RunningSeat {
                 generation,
                 id,
@@ -474,5 +481,22 @@ pub(crate) fn running(
             });
         }
     }
+    distinguish(numbers, found.iter_mut().map(|t| &mut t.title));
     Ok(found)
+}
+
+/// A stop confirmation may list several children with the same task title.
+pub(super) fn distinguish<'a>(numbers: Vec<u32>, titles: impl Iterator<Item = &'a mut String>) {
+    let mut groups = std::collections::BTreeMap::<String, Vec<_>>::new();
+    for (number, title) in numbers.into_iter().zip(titles) {
+        groups
+            .entry(title.clone())
+            .or_default()
+            .push((number, title));
+    }
+    for group in groups.into_values().filter(|g| g.len() > 1) {
+        for (number, title) in group {
+            title.push_str(&format!(" · {number}번"));
+        }
+    }
 }

@@ -4,7 +4,7 @@ import { useRpc } from "../../../rpc/RpcProvider";
 import { Button, ConfirmDialog } from "../../../ui";
 import { usePane } from "../../../workbench/pane";
 import { usePreferences } from "../../settings/preferences";
-import { activeChildren } from "../delegation/childText";
+import { activeChildren, childTitle } from "../delegation/childText";
 import { useChildrenQuery } from "../delegation/useChildren";
 import { isModifier, keysText } from "../detail/composeKey";
 import detail from "../detail/Detail.module.css";
@@ -70,7 +70,10 @@ export function Composer({
   const delegates = useConversation(feed, (chat) => chat.delegates);
   const list = useChildrenQuery(id, !!delegates);
   const unknown = delegates && (list.isError || !list.data);
-  const active = activeChildren(delegates ? list.data : undefined).map((c) => ({ id: c.task!, name: c.name }));
+  const active = activeChildren(delegates ? list.data : undefined).map((c) => ({
+    id: c.task!,
+    name: childTitle(c, list.data!.children),
+  }));
   const toolWarning = useConversation(feed, (chat) => stopHint(chat));
   const [suggesting, setSuggesting] = useState<SuggestNow>();
   const outAsText = useDrafts(() => isOutAsText(id));
