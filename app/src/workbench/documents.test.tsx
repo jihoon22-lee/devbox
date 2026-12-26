@@ -7,6 +7,7 @@ import { keyId } from "../features/documents/offlineJournal";
 import { useDocuments } from "../features/documents/store";
 import { useTransitions } from "../features/documents/transition";
 import { noteKey, noteTarget } from "../features/notes/notePaths";
+import { openNoteResult, usePlaces } from "../features/notes/notePlace";
 import { moveToTrash } from "../features/notes/trash";
 import { findPane, LIMITS, openPane } from "./layout";
 import { closeTargets, openTarget } from "./open";
@@ -357,6 +358,33 @@ test("at 64 tabs the preview note closes before it is replaced, and the last pic
   expect(shown()).not.toContain(key("a"));
   expect(shown()).not.toContain(key("b"));
   expect(layout().tabs).toHaveLength(LIMITS.tabs);
+});
+
+test("a preview replacement only takes the last search position and a title hit leaves it there", async () => {
+  await start();
+  await open("a", preview);
+  fillTabs();
+  const release = hold("documents.release");
+  act(() => {
+    for (const path of ["b.md", "c.md"]) openNoteResult({ path, found: { atUtf16: 2, text: "body" } });
+  });
+  await release();
+  await waitFor(() => expect(editorIn("c")).toHaveTextContent("c body"));
+  const view = viewIn("c");
+  await waitFor(() => expect(view.state.selection.main.toJSON()).toEqual({ anchor: 2, head: 6 }));
+  expect(usePlaces.getState().places).toEqual({});
+  act(() => openNoteResult({ path: "c.md" }));
+  expect(view.state.selection.main.toJSON()).toEqual({ anchor: 2, head: 6 });
+});
+
+test("a failed preview replacement at the tab limit leaves no search position for the next open", async () => {
+  await start();
+  await open("a", preview);
+  fillTabs();
+  wire.docs.failing.set("documents.release", "internal");
+  act(() => openNoteResult({ path: "b.md", found: { atUtf16: 2, text: "body" } }));
+  await waitFor(() => expect(titles()).toEqual(["탭을 더 열 수 없습니다"]));
+  expect(usePlaces.getState().places["b.md"]).toBeUndefined();
 });
 
 test("at 64 tabs a preview note that cannot close stays, with one warning", async () => {

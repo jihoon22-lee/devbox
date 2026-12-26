@@ -1,0 +1,51 @@
+import { openSearchPanel, SearchQuery, setSearchQuery } from "@codemirror/search";
+import { EditorSelection, type Text, Transaction } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import type { NoteFound } from "../../rpc/gen/rpc";
+import { enterTableAt } from "./editor/table/keys";
+
+/** Never relocate a stale hit, even if the same text occurs elsewhere. */
+export function foundRange(doc: Text, found: NoteFound): { from: number; to: number } | undefined {
+  const { atUtf16: from, text } = found;
+  const to = from + text.length;
+  if (from < 0 || to > doc.length || doc.sliceString(from, to) !== text) return undefined;
+  return { from, to };
+}
+
+/** The single-line find field interprets backslash escapes. */
+export function findText(text: string): string {
+  return text.replaceAll("\\", "\\\\").replaceAll("\n", "\\n");
+}
+
+export function showFound(view: EditorView, found: NoteFound): void {
+  const range = foundRange(view.state.doc, found);
+  if (!range) {
+    openSearchPanel(view);
+    view.dispatch({
+      selection: { anchor: 0 },
+      annotations: Transaction.addToHistory.of(false),
+      effects: [
+        setSearchQuery.of(new SearchQuery({ search: findText(found.text) })),
+        EditorView.scrollIntoView(0, { y: "start" }),
+      ],
+    });
+    // Flush the scroll target first. The first character sits below the editor's top padding.
+    view.lineBlockAtHeight(0);
+    view.scrollDOM.scrollTop = 0;
+    return;
+  }
+  const { from, to } = range;
+  view.dispatch({
+    selection: { anchor: from, head: to },
+    userEvent: "select.search",
+    annotations: Transaction.addToHistory.of(false),
+    effects: EditorView.scrollIntoView(EditorSelection.range(from, to), { y: "center" }),
+  });
+  view.focus();
+  // EditorHost installs the note language in a microtask on first open.
+  const { doc, selection } = view.state;
+  queueMicrotask(() => {
+    if (view.dom.isConnected && view.state.doc === doc && view.state.selection === selection)
+      enterTableAt(view, from, true);
+  });
+}

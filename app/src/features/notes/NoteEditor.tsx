@@ -18,6 +18,7 @@ import { folds } from "./editor/folds";
 import { noteHost } from "./editor/guard";
 import { held } from "./editor/held";
 import { start } from "./editor/touch";
+import { foundRange, showFound } from "./foundPlace";
 import type { NoteLink } from "./linkTarget";
 import { noteLanguage } from "./markdown/language";
 import { noteKey } from "./notePaths";
@@ -49,6 +50,7 @@ export function NoteEditor({
   onNewDatabase,
   onMenu,
   goTo,
+  goToFound,
   arrived: seen = true,
 }: {
   path: string;
@@ -69,6 +71,7 @@ export function NoteEditor({
   onMenu?(at: { x: number; y: number }, items: MenuItem[], label?: string): void;
   /** Goes to a place of the text in the view that stands before the editor. */
   goTo?(at: number): void;
+  goToFound?(at: number | undefined): void;
   /** Whether what is on the screen can go to a place yet. */
   arrived?: boolean;
 }) {
@@ -113,6 +116,8 @@ export function NoteEditor({
     if (!view) return;
     const doc = useDocuments.getState().find(key);
     if (!doc || activeEditors.get(doc.id) !== view) return;
+    if ("found" in to)
+      return goToFound ? goToFound(foundRange(view.state.doc, to.found)?.from) : showFound(view, to.found);
     let at: number | undefined;
     if ("at" in to) at = Math.min(to.at, view.state.doc.length);
     else {

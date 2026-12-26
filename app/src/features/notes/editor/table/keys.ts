@@ -1,5 +1,12 @@
 import { redo, undo } from "@codemirror/commands";
-import { type EditorState, type Extension, Prec, StateEffect, type TransactionSpec } from "@codemirror/state";
+import {
+  type EditorState,
+  type Extension,
+  Prec,
+  StateEffect,
+  Transaction,
+  type TransactionSpec,
+} from "@codemirror/state";
 import { type EditorView, runScopeHandlers } from "@codemirror/view";
 import { composing, heldSinceComposing } from "../../../documents/composition";
 import { unitAt } from "../../blocks/unit";
@@ -131,17 +138,21 @@ export function cellPlace(view: EditorView): SeenPlace | null {
   };
 }
 
-export function enterTableAt(view: EditorView, pos: number): boolean {
+export function enterTableAt(view: EditorView, pos: number, found = false): boolean {
   const { state } = view;
   // A saved scroll position can point into a grid even when the cursor is elsewhere.
   const { main, ranges } = state.selection;
-  if (ranges.length !== 1 || !main.empty || main.head !== pos) return false;
+  if (ranges.length !== 1 || main.anchor !== pos || (!found && !main.empty)) return false;
   if (state.readOnly || state.field(held, false) === undefined || inSource(state) || composing(view)) return false;
   const unit = unitAt(state, pos);
   if (!unit || unit === "unread" || unit.kind !== "Table" || pos < unit.from || pos > unit.to) return false;
   const table = readTable(state.sliceDoc(unit.from, unit.to));
   if (typeof table === "string" || cellAt(table, pos - unit.from).column === null) return false;
-  view.dispatch({ selection: { anchor: unit.from }, effects: hold.of({ from: unit.from, at: pos }) });
+  view.dispatch({
+    selection: { anchor: unit.from },
+    effects: hold.of({ from: unit.from, at: pos }),
+    annotations: found ? Transaction.addToHistory.of(false) : undefined,
+  });
   return true;
 }
 

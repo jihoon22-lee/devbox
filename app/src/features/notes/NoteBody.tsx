@@ -86,6 +86,9 @@ export function NoteBody({
   const { row, reload } = useRow(path, maybeRow(front));
   const screen = useNoteScreen(path, docId, wanted, failed);
   const { reading, rendering, reader } = screen;
+  const drawn = useDocuments(
+    (docs) => !!rendering.drawing && rendering.drawing.text === docs.find(noteKey(path))?.text,
+  );
   if (placing && (placing.id !== docId || screen.mode !== "edit")) place(undefined);
   const { slot, show, editor } = useDatabaseSlot(path, screen.docId);
   const text = () => useDocuments.getState().find(noteKey(path))?.text ?? "";
@@ -182,7 +185,8 @@ export function NoteBody({
                   onFollow={follow}
                   onMenu={(at, items, label) => blockMenu.current?.open(at, items, label)}
                   goTo={reading ? goTo : undefined}
-                  arrived={!reading || !!rendering.drawing}
+                  goToFound={reading ? (at) => reader.current?.showFound(at) : undefined}
+                  arrived={!reading || drawn}
                 />
               </NoteSelection>
             </div>

@@ -16,6 +16,7 @@ import { NoteTaskButton } from "./NoteTaskButton";
 import { useVaultNotes } from "./noteMemory";
 import { EDIT_FAILED, useNoteMode, whyNotView } from "./noteMode";
 import { noteKey, stem } from "./notePaths";
+import { useForgetFailedPlace } from "./notePlace";
 import s from "./notes.module.css";
 import { type NoteMode, useNoteViews } from "./noteViews";
 import { openNotePopout } from "./openNoteWindow";
@@ -71,6 +72,7 @@ export function NoteView({
   const [outline, setOutline] = useChoice("outline", popout, false);
   const [backlinks, setBacklinks] = useChoice("backlinks", popout, false);
   const { missing, check } = useOpenDocument(key, NOTE);
+  useForgetFailedPlace(path, missing);
   const { vault, favorites } = useVaultNotes();
   const favorite = favorites.includes(path);
   const subPage = useSubPage(path, popout, onOpen);

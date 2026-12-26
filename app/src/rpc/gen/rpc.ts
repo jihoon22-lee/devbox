@@ -1252,7 +1252,24 @@ withdrawn: Array<ChatContent>, carriedPermission?: string, uncarriedPermission?:
 export type Name = { name: string, };
 export type NoParams = Record<symbol, never>;
 export type NoteContent = { path: string, text: string, rev: DiskRev, };
-export type NoteHit = { path: string, title: string, snippet: string, rangesUtf16: Array<[number, number]>, };
+export type NoteFound = { 
+/**
+ * 편집기가 세는 자리. 앞 글의 UTF-16 단위 수이고 `\r\n`은 하나로 센다. BOM은 세지 않고 속성(앞부분)은 센다.
+ */
+atUtf16: number, 
+/**
+ * 그 자리의 글, 많아야 256글자. `\r\n`은 `\n`이다. 앱은 지금 글이 이것과 같을 때만 고른다.
+ */
+text: string, };
+export type NoteHit = { path: string, title: string, snippet: string, rangesUtf16: Array<[number, number]>, 
+/**
+ * `title` 안의 강조. 제목이 맞지 않았으면 비어 있다.
+ */
+titleRangesUtf16?: Array<[number, number]>, 
+/**
+ * 본문에서 처음 맞은 자리. 제목만 맞았으면 없다.
+ */
+found?: NoteFound, };
 export type NoteHits = { rev: string, items: Array<NoteHit>, truncated: boolean, };
 export type NotePath = { path: string, };
 export type NoteTree = { rev: string, items: Array<TreeItem>, nextCursor: string | null, truncated: boolean, 
@@ -1742,13 +1759,25 @@ title: string | null,
  */
 line: number | null, 
 /**
+ * 줄에서 처음 맞은 글자의 자리, 0부터(코드).
+ */
+columnUtf16?: number, 
+/**
  * A single-line excerpt (notes, code) or the path (files).
  */
 snippet: string, 
 /**
  * `[from, to)` UTF-16 offsets into `snippet`.
  */
-rangesUtf16: Array<[number, number]>, };
+rangesUtf16: Array<[number, number]>, 
+/**
+ * `title` 안의 강조. 제목이 맞지 않았으면 비어 있다.
+ */
+titleRangesUtf16?: Array<[number, number]>, 
+/**
+ * 본문에서 처음 맞은 자리. 제목만 맞았으면 없다.
+ */
+found?: NoteFound, };
 export type SearchLogs = { sources: Array<LogSource>, query: string, regex: boolean, before?: SearchCursor, limit: number, };
 export type SearchQuery = { text: string, 
 /**

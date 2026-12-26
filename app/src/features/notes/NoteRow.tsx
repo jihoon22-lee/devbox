@@ -1,12 +1,15 @@
 import { Ellipsis, FileText } from "lucide-react";
 import { type DOMAttributes, useId, useState } from "react";
 import type { RpcClient } from "../../rpc/client";
+import type { NoteHit } from "../../rpc/gen/rpc";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Button, Menu, type MenuItem } from "../../ui";
+import { Marked } from "../../ui/Marked";
 import { openItems, rowOpener } from "../../workbench/menus";
 import { setFavorite } from "./actions";
 import { useVaultNotes } from "./noteMemory";
 import { noteTarget } from "./notePaths";
+import { openNoteResult } from "./notePlace";
 import s from "./notes.module.css";
 import { openNotePopout } from "./openNoteWindow";
 import { RenameDialog } from "./RenameDialog";
@@ -78,6 +81,7 @@ export function NoteRow({
   menuLabel,
   menu,
   snippet,
+  hit,
   gone,
   onForget,
   onChoose,
@@ -91,6 +95,7 @@ export function NoteRow({
   menu?: MenuItem[];
   /** A second line under the title. */
   snippet?: string;
+  hit?: NoteHit;
   /** The file is not there: nothing opens, and no other note stands in for it. */
   gone?: boolean;
   onForget?: () => void;
@@ -102,6 +107,8 @@ export function NoteRow({
   const lost = useId();
   const second = useId();
   const where = folder || "보관함";
+  const open = rowOpener(noteTarget(path));
+  if (hit) open.onClick = () => openNoteResult(hit, "visible");
   return (
     <div
       className={`${s.treeRow} ${s.noteRow}`}
@@ -118,10 +125,12 @@ export function NoteRow({
         aria-describedby={gone ? lost : snippet ? second : undefined}
         title={path}
         data-note={gone || onChoose ? undefined : path}
-        {...(gone ? {} : onChoose ? { onClick: onChoose } : rowOpener(noteTarget(path)))}
+        {...(gone ? {} : onChoose ? { onClick: onChoose } : open)}
       >
         <FileText size={14} aria-hidden="true" />
-        <span className={s.treeLabel}>{title}</span>
+        <span className={s.treeLabel}>
+          <Marked text={title} ranges={hit?.titleRangesUtf16} />
+        </span>
         {gone && (
           <span id={lost} className={s.lost}>
             찾을 수 없음
@@ -130,7 +139,7 @@ export function NoteRow({
         <span className={s.where}>{where}</span>
         {snippet && (
           <span id={second} className={s.snippet}>
-            {snippet}
+            <Marked text={snippet} ranges={hit?.rangesUtf16} />
           </span>
         )}
       </button>
