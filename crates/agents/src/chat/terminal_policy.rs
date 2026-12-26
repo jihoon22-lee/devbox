@@ -27,6 +27,13 @@ pub struct TerminalPlan {
     #[serde(skip)]
     #[ts(skip)]
     pub(crate) base: String,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub(crate) ask_each_time: bool,
+    // Only the permission flags assembled by the adapter. The profile itself stays private.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub(crate) permission_flags: String,
     /// Confirm requires separate consent before submitting this plan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -77,21 +84,28 @@ pub(crate) fn checked_plan(
     home: &Path,
     binding: Option<&Binding>,
 ) -> Result<TerminalPlan> {
-    let mut switched = None;
+    let fresh = binding.is_some()
+        && family == Family::Claude
+        && task.reason.as_deref() == Some(crate::claude_recovery::REASON);
+    let mut replacement = None;
     if let Some(binding) = binding {
-        let session = task.session_id.as_deref().ok_or_else(changed)?;
         let talk = chat
             .record
             .conversation
             .as_ref()
             .filter(|talk| talk.used)
             .ok_or_else(changed)?;
-        if cli_id(&chat.record.tool, &talk.id).as_deref() != Some(session) {
-            if binding.switched_session.as_deref() != Some(session) {
+        let session = task.session_id.as_deref();
+        if session.is_none() && !fresh {
+            return Err(changed().into());
+        }
+        if session.is_some() && cli_id(&chat.record.tool, &talk.id).as_deref() != session {
+            if binding.switched_session.as_deref() != session || blocked(profile) {
                 return Err(changed().into());
             }
-            identity(session)?;
             let mut conversation = talk.clone();
+            let session = session.ok_or_else(changed)?;
+            identity(session)?;
             conversation.id = session.to_owned();
             let mut row = chat.clone();
             row.record = ChatRecord {
@@ -99,19 +113,25 @@ pub(crate) fn checked_plan(
                 conversation: Some(conversation),
                 ..Default::default()
             };
-            switched = Some(row);
+            replacement = Some(row);
         }
     }
-    let current = switched.as_ref().unwrap_or(chat);
+    let current = replacement.as_ref().unwrap_or(chat);
     let mut plan = preview(current, profile, family)?;
-    if switched.is_none()
+    if replacement.is_none()
         && binding
             .and_then(|b| b.terminal_base.as_ref())
             .is_some_and(|base| *base != plan.base)
     {
         return Err(changed().into());
     }
-    let (files, allowed) = super::trust::terminal_files(
+    if fresh {
+        // Check the original command before removing the missing conversation from the launch.
+        let mut empty = current.clone();
+        empty.record.conversation = None;
+        plan = preview(&empty, profile, family)?;
+    }
+    let (files, allowed, ask_each_time) = super::trust::terminal_files(
         Path::new(&task.workdir),
         home,
         family,
@@ -124,18 +144,32 @@ pub(crate) fn checked_plan(
     {
         plan.folder_settings = Some(Confirm);
     }
-    if binding.is_some() {
+    if family == Family::OpenCode {
+        let ask = asks(&current.record);
+        if ask && plan.folder_settings != Some(Exclude) {
+            return Err(changed().into());
+        }
+        if plan.folder_settings == Some(Exclude) {
+            // Refuse before withdrawing instructions if the adapter cannot keep these rights.
+            opencode_environment(profile, Path::new(&task.workdir), home, ask)?;
+        }
+    }
+    plan.ask_each_time = ask_each_time;
+    if binding.is_some() && !fresh {
         plan.session = task.session_id.clone();
     }
     let data = serde_json::to_vec(&(
         &plan.base,
         &files.digest,
+        plan.ask_each_time,
         plan.folder_settings,
         profile_hash(profile),
     ))
     .internal("describe the terminal folder")?;
     plan.plan = format!("{:x}", Sha256::digest(data));
-    plan.needs_confirmation = binding.is_some_and(|b| b.terminal_plan.as_ref() != Some(&plan.plan));
+    plan.needs_confirmation = binding.is_some_and(|b| {
+        fresh || plan.ask_each_time || b.terminal_plan.as_ref() != Some(&plan.plan)
+    });
     if plan.folder_settings == Some(Confirm) {
         plan.folder_files = files.files;
         plan.more_folder_files = (files.more > 0).then_some(files.more);
@@ -269,7 +303,26 @@ pub(crate) fn configure(
     home: &Path,
     command: &mut String,
 ) -> Result<Vec<(&'static str, String)>> {
-    if policy(profile, record) != TerminalFolderSettings::Exclude {
+    apply(
+        profile,
+        policy(profile, record),
+        record.is_some_and(asks),
+        folder,
+        home,
+        command,
+    )
+}
+
+/// A moved task uses the decision made after inspecting the folder and home settings.
+pub(crate) fn apply(
+    profile: &ToolProfile,
+    decision: TerminalFolderSettings,
+    ask: bool,
+    folder: &Path,
+    home: &Path,
+    command: &mut String,
+) -> Result<Vec<(&'static str, String)>> {
+    if decision != TerminalFolderSettings::Exclude {
         return Ok(vec![]);
     }
     if profile.hooks == Hooks::Claude {
@@ -283,12 +336,21 @@ pub(crate) fn configure(
         command.push_str(" --setting-sources=user");
         return Ok(vec![]);
     }
+    opencode_environment(profile, folder, home, ask)
+}
+
+fn opencode_environment(
+    profile: &ToolProfile,
+    folder: &Path,
+    home: &Path,
+    ask: bool,
+) -> Result<Vec<(&'static str, String)>> {
     let mut open = Open {
         folder: folder.to_owned(),
         trust: FolderSettings::Without,
         ..Default::default()
     };
-    if record.is_some_and(asks) {
+    if ask {
         open.settings.permission = Some(adapter::opencode::ASK.into());
     }
     let here = place(folder, home, &profile.command);

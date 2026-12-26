@@ -28,7 +28,8 @@ export const useQueueEdits = create<{
     // An edit begun in another window has no box here until this row is opened.
     const opening = edit && edit.instruction !== before?.instruction;
     const seen = opening ? storedEdits()[task] : before;
-    const next = opening && seen?.instruction === edit?.instruction ? seen : edit;
+    // A second row must never take the only slot from unfinished writing, even after its window closed.
+    const next = opening && seen && (seen.instruction === edit.instruction || isEdited(seen)) ? seen : edit;
     set({ edits: next ? { ...others, [task]: next } : others });
     if (edit) own.add(task);
     else own.delete(task);

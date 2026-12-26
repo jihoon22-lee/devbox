@@ -119,7 +119,17 @@ pub(super) struct Place {
 
 impl Place {
     pub(super) async fn new() -> Self {
-        let f = Fixture::new();
+        Self::with_profile(None).await
+    }
+
+    pub(super) async fn with_profile(profile: Option<crate::profile::ToolProfile>) -> Self {
+        let mut f = Fixture::new();
+        if let Some(profile) = profile {
+            std::sync::Arc::get_mut(&mut f.svc)
+                .expect("own service")
+                .profiles
+                .push(profile);
+        }
         let home = f.svc.paths.home.canonicalize().expect("own home");
         let folder = home.join("work");
         std::fs::create_dir(&folder).expect("work folder");

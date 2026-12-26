@@ -350,3 +350,188 @@ async fn a_moved_pi_terminal_offers_a_fresh_plan_for_the_session_of_its_next_tur
     place.answers(&resumed, "again").await;
     assert!(place.starts(tool).last().expect("command").ends_with(other));
 }
+
+#[tokio::test]
+async fn an_unchanged_unresolved_argument_needs_consent_for_every_launch() {
+    let tool = &TOOLS[1];
+    let mut profile = crate::profile::resolve(&[], tool.id).expect("profile");
+    profile.command = r#"claude --mcp-config "./$CONFIG_FILE""#.into();
+    let place = Place::with_profile(Some(profile)).await;
+    place.chat("a", tool).await;
+    let svc = &place.f.svc;
+    let before = asked(svc, "a").await.expect("plan");
+    let moved = svc.to_terminal(before.clone()).await.expect("move");
+    place.answers(&moved.task, "first").await;
+    place.turn("a", tool).await;
+    place.types(&moved.task, "exit");
+    place.state("a", crate::state::AgentState::Review).await;
+    let next = svc
+        .terminal_plan(GetAgent { id: "a".into() })
+        .await
+        .expect("plan");
+    assert_eq!(next.plan, before.plan);
+    assert!(next.needs_confirmation);
+    assert!(matches!(
+        domain(svc.resume("a").await),
+        AgentsError::StateChanged { .. }
+    ));
+    assert_eq!(place.starts(tool).len(), 1);
+    let second = svc
+        .resume_confirmed("a", Some(next.plan))
+        .await
+        .expect("confirmed");
+    place.answers(&second, "second").await;
+    assert_eq!(place.starts(tool).len(), 2);
+}
+
+#[tokio::test]
+async fn a_switched_session_rejects_a_redirect_before_the_helper_or_tool_can_start() {
+    use crate::{hooks::HookSource, state::AgentState};
+    let place = Place::new().await;
+    let tool = &TOOLS[2];
+    place.chat("a", tool).await;
+    let moved = place.moves("a").await.expect("moved");
+    place.answers(&moved.task, "first").await;
+    let other = "019a2b3c-7d8e-7f00-8000-000000000005";
+    place
+        .hears(
+            "a",
+            HookSource::Opencode,
+            serde_json::json!({"v":1,"event":"working","sessionId":other}),
+        )
+        .await;
+    place.types(&moved.task, "exit");
+    let ended = place.state("a", AgentState::Review).await;
+    assert_eq!(ended.session_id.as_deref(), Some(other));
+    let old = asked(&place.f.svc, "a").await.expect("switch");
+    let log = place.home.join("fake-opencode/starts");
+    let before = std::fs::read(&log).expect("launches including --help");
+    for command in [
+        "env -C /other opencode",
+        "opencode --session=elsewhere",
+        "opencode && opencode",
+    ] {
+        let mut svc = place.f.again();
+        let mut profile = crate::profile::resolve(&[], tool.id).expect("profile");
+        profile.command = command.into();
+        std::sync::Arc::get_mut(&mut svc)
+            .expect("own")
+            .profiles
+            .push(profile);
+        assert!(matches!(
+            domain(asked(&svc, "a").await),
+            AgentsError::StateChanged { .. }
+        ));
+        assert!(matches!(
+            domain(svc.resume_confirmed("a", Some(old.plan.clone())).await),
+            AgentsError::StateChanged { .. }
+        ));
+        assert_eq!(std::fs::read(&log).expect("launches"), before);
+    }
+}
+
+#[tokio::test]
+async fn a_moved_claude_can_start_a_new_conversation_without_the_missing_id() {
+    let place = Place::new().await;
+    let tool = &TOOLS[1];
+    place.chat("a", tool).await;
+    let svc = &place.f.svc;
+    let old = asked(svc, "a").await.expect("plan");
+    svc.leave_chat(&old).await.expect("move");
+    svc.mark_conversation_missing("a", false)
+        .await
+        .expect("missing");
+    let task = svc.get("a").await.expect("task");
+    let fresh = svc
+        .terminal_plan(GetAgent { id: "a".into() })
+        .await
+        .expect("fresh");
+    assert!(fresh.session.is_none());
+    assert_ne!(fresh.plan, old.plan);
+    let request = |plan: &str| {
+        serde_json::from_value(serde_json::json!({
+            "id":"a","action":"startNew","updatedMs":task.updated_ms,"plan":plan
+        }))
+        .expect("request")
+    };
+    assert!(matches!(
+        domain(svc.recover_conversation(request(&old.plan)).await),
+        AgentsError::StateChanged { .. }
+    ));
+    // The chat fixture speaks only --resume. A fresh terminal records its arguments and exits.
+    let log = crate::plan::sh_quote(&place.home.join("fake-claude/starts").display().to_string());
+    devbox_test_support::write_executable(
+        &place.home.join("fixture-bin/claude"),
+        &format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> {log}\necho 'echo: fresh'\n"),
+    );
+    let opened = svc
+        .recover_conversation(request(&fresh.plan))
+        .await
+        .expect("fresh conversation");
+    assert!(opened.session_id.is_none());
+    place.answers(&opened, "fresh").await;
+    let command = &place.starts(tool)[0];
+    assert!(!command.contains(TALK) && !command.contains("--resume"));
+}
+
+#[tokio::test]
+async fn opencode_keeps_the_checked_folder_decision_and_refuses_rights_it_would_lose() {
+    use super::to_terminal::TerminalFolderSettings;
+    let place = Place::new().await;
+    let tool = &TOOLS[2];
+    place.chat("a", tool).await;
+    let svc = &place.f.svc;
+    std::fs::write(place.home.join("opencode.json"), r#"{"mcp":{}}"#).expect("owned home");
+    let ask = || svc.terminal_plan(GetAgent { id: "a".into() });
+    let initial = ask().await.expect("question");
+    assert_eq!(
+        initial.folder_settings,
+        Some(TerminalFolderSettings::Confirm)
+    );
+    place
+        .f
+        .write("a", |_, chat, _| {
+            chat.record.opening.permission = Some("ask".into());
+            Ok(())
+        })
+        .await;
+    assert!(ask().await.is_err());
+    assert!(place.starts(tool).is_empty());
+    place
+        .f
+        .write("a", |_, chat, _| {
+            chat.record.opening.permission = None;
+            Ok(())
+        })
+        .await;
+    let moved = place.moves("a").await.expect("confirmed");
+    place.answers(&moved.task, "hello").await;
+}
+
+#[tokio::test]
+async fn pi_and_omp_need_consent_again_for_the_same_dangling_settings_link() {
+    for (tool, file) in [
+        (&TOOLS[4], ".pi/settings.json"),
+        (&TOOLS[5], ".omp/settings.json"),
+    ] {
+        let place = Place::new().await;
+        place.chat("a", tool).await;
+        let link = place.folder.join(file);
+        std::fs::create_dir_all(link.parent().expect("parent")).expect("owned folder");
+        std::os::unix::fs::symlink("missing", link).expect("dangling settings");
+        let svc = &place.f.svc;
+        let before = asked(svc, "a").await.expect("plan");
+        svc.leave_chat(&before).await.expect("move");
+        let retry = svc
+            .terminal_plan(GetAgent { id: "a".into() })
+            .await
+            .expect("retry");
+        assert_eq!(before.plan, retry.plan);
+        assert!(retry.needs_confirmation, "{}", tool.id);
+        assert!(matches!(
+            domain(svc.resume("a").await),
+            AgentsError::StateChanged { .. }
+        ));
+        assert!(place.starts(tool).is_empty());
+    }
+}

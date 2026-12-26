@@ -117,6 +117,7 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
   const edited = useQueueEdits(({ edits }) => edits[id]?.instruction);
   const { ahead, behind } = useSplit(items, edited);
   const focused = useRef<string>(undefined);
+  const [unfinished, setUnfinished] = useState<string>();
   const { list, passed } = usePassedFocus();
   const visit = useQueueVisit((state) => (state.request?.task === id ? state.request : undefined));
   const section = useRef<HTMLElement>(null);
@@ -187,7 +188,6 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
         return true;
       }),
     edit: ({ id: instruction, content }) => {
-      focused.current = instruction;
       const command = content.type === "command" ? content.name : undefined;
       useQueueEdits.getState().set(id, {
         instruction,
@@ -196,6 +196,9 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
         command,
         images: content.type === "text" ? content.images : undefined,
       });
+      const current = useQueueEdits.getState().edits[id]?.instruction;
+      focused.current = current === instruction ? instruction : undefined;
+      setUnfinished(current !== instruction ? current : undefined);
     },
     focused,
     passed,
@@ -263,6 +266,20 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
                       run={() => change({ type: "pause" })}
                     />
                   )}
+                </div>
+              )}
+              {unfinished && unfinished === edited && (
+                <div role="status" className={s.status}>
+                  <span>고치던 지시를 먼저 저장하거나 취소하세요.</span>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      list.current?.querySelector("textarea")?.focus();
+                      setUnfinished(undefined);
+                    }}
+                  >
+                    고치던 지시로 이동
+                  </Button>
                 </div>
               )}
               {listed && (

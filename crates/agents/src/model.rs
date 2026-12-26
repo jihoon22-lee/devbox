@@ -261,6 +261,9 @@ pub struct RecoverConversation {
     pub id: String,
     pub updated_ms: i64,
     pub action: ConversationAction,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub plan: Option<String>,
 }
 #[derive(Debug, Serialize, Deserialize, TS)]
 pub struct AgentsList {

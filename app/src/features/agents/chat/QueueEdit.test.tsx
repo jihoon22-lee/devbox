@@ -494,6 +494,26 @@ const loaded = async () => {
   return (await import("./queueEditing")).useQueueEdits.getState().edits;
 };
 
+test("trying the next row offers to go to the unfinished edit", async () => {
+  const content: ChatContent = { type: "text", text: "i의 글", images: ["a", "b"] };
+  const items = [row("i", { content }), row("j")];
+  await editing(items);
+  write("고치던 글");
+  fireEvent.click(edited().getAllByText("빼기")[0]!);
+  cleanup();
+  useQueueEdits.setState({ edits: {} });
+  await mountTab(queue(items));
+  press("고치기", rowOf("j의 글"));
+  expect(screen.getByText(/고치던 지시를 먼저 저장하거나 취소하세요/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "고치던 지시로 이동" }));
+  expect(field()).toHaveFocus();
+  expect(field()).toHaveValue("고치던 글");
+  expect(edited().getAllByText("빼기")).toHaveLength(1);
+  press("취소");
+  press("고치기", rowOf("j의 글"));
+  expect(field()).toHaveValue("j의 글");
+});
+
 test("a_half_edited_instruction_is_there_after_a_reload", async () => {
   await editing();
   write("반쯤 고친 글");

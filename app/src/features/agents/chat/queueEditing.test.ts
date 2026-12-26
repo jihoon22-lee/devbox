@@ -183,6 +183,23 @@ describe("an edit that is not finished", () => {
     expect((await anew()).held().a).toEqual(mine);
   });
 
+  test("a second row cannot replace unfinished writing from a closed window", async () => {
+    const a = await anew();
+    const b = await anew();
+    const original = editing("처음", {
+      original: contentKey({ type: "text", text: "처음", images: ["1", "2"] }),
+      images: ["1", "2"],
+    });
+    const mine = { ...original, text: "내가 쓴 글", images: ["2"] };
+    does(a, () => a.set("a", original), b);
+    does(a, () => a.set("a", mine), b);
+    expect(b.held().a).toBeUndefined();
+    // A is closed now. Only storage can tell B which edit to keep.
+    b.set("a", editing("둘째", { instruction: "j", original: contentKey(text("둘째")) }));
+    expect(b.held().a).toEqual(mine);
+    expect((await anew()).held().a).toEqual(mine);
+  });
+
   test("a picture removal alone reaches another window and survives stale writes and closes", async () => {
     const a = await anew();
     const both = { ...edit, images: ["1", "2"] };
@@ -222,6 +239,8 @@ describe("an edit that is not finished", () => {
     here.edits.getState().set("a", edit);
     here.edits.getState().set("c", edit);
     const second = editing("둘째", { instruction: "j" });
+    there.set("a", edit);
+    there.set("a");
     there.edits.getState().set("a", second);
     here.edits.getState().set("a");
     expect((await anew()).held()).toEqual({ a: second, c: edit });
@@ -255,7 +274,14 @@ describe("an edit that is not finished", () => {
   test("goes on to another instruction in a window that only shows it", async () => {
     const [first, second] = await two();
     const other = editing("둘째", { instruction: "j" });
-    does(first, () => first.set("a", other), second);
+    does(
+      first,
+      () => {
+        first.set("a");
+        first.set("a", other);
+      },
+      second,
+    );
     expect(second.held()).toEqual({ a: other });
     // One that is begun later is shown where it was begun.
     does(first, () => first.set("b", edit), second);
@@ -270,7 +296,8 @@ describe("an edit that is not finished", () => {
     expect((await anew()).held()).toEqual({ a: edit });
     const other = editing("둘째", { instruction: "j" });
     does(first, () => first.set("a", other), second);
-    expect([first.held(), second.held()]).toEqual([{ a: other }, { a: edit }]);
+    expect([first.held(), second.held()]).toEqual([{ a: edit }, { a: edit }]);
+    expect((await anew()).held().a).toEqual(edit);
   });
 
   test("keeps what was written here when the other window writes on in a text of its own", async () => {

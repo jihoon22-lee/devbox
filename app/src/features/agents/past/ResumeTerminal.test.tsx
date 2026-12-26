@@ -46,3 +46,44 @@ test("resuming a changed terminal confirms its current session, rights and folde
   expect(wire.request("agents.resume").params).toEqual({ id: "a", plan: "fresh" });
   await act(async () => wire.reply("agents.resume", task("a")));
 });
+
+test("a moved Claude task confirms the plan for a fresh conversation before recovery", async () => {
+  const wire = new ProjectWire({ trustNotRequired: true });
+  const moved = { ...task("a", "review"), wasChat: true, toolExited: true, reason: "claude_conversation_missing" };
+  render(
+    <RpcProvider client={wire.client}>
+      <TooltipProvider>
+        <AgentActions task={moved} sessionAlive={false} />
+      </TooltipProvider>
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.client.state).toBe("ready"));
+  await userEvent.click(screen.getByRole("button", { name: "새 대화로 시작" }));
+  await waitFor(() => expect(wire.requests("agents.terminal_plan")).toHaveLength(1));
+  await act(async () =>
+    wire.reply("agents.terminal_plan", {
+      plan: "blank",
+      needsConfirmation: true,
+      rights: [],
+      rightsKnown: true,
+      generation: 2,
+      settingsVersion: 1,
+      used: false,
+      folderSettings: "confirm",
+    }),
+  );
+  const dialog = await screen.findByRole("dialog", { name: "새 대화로 시작할까요?" });
+  expect(dialog).not.toHaveTextContent("이어서 할 대화 ID");
+  const start = within(dialog).getByRole("button", { name: "새 대화로 시작" });
+  expect(start).toBeDisabled();
+  expect(wire.requests("agents.recover_conversation")).toHaveLength(0);
+  await userEvent.click(within(dialog).getByRole("checkbox", { name: /폴더의 도구 설정/ }));
+  await userEvent.click(start);
+  await waitFor(() => expect(wire.requests("agents.recover_conversation")).toHaveLength(1));
+  expect(wire.request("agents.recover_conversation").params).toEqual({
+    id: "a",
+    action: "startNew",
+    updatedMs: moved.updatedMs,
+    plan: "blank",
+  });
+});

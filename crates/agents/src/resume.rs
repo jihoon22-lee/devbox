@@ -1,8 +1,5 @@
 use crate::{
-    chat::{
-        terminal_policy,
-        to_terminal::{original_chat, terminal_command},
-    },
+    chat::terminal_policy,
     model::*,
     past::free,
     profile::chat_family,
@@ -43,7 +40,8 @@ impl AgentsService {
         id: &str,
         recovery: Option<RecoverConversation>,
     ) -> Result<AgentTask> {
-        self.launch_checked(id, recovery, None).await
+        let confirmed = recovery.as_ref().and_then(|request| request.plan.clone());
+        self.launch_checked(id, recovery, confirmed).await
     }
     async fn launch_checked(
         self: &Arc<Self>,
@@ -186,47 +184,48 @@ impl AgentsService {
             return Err(terminal_policy::changed().into());
         }
         let mut tool_command = profile.command.clone();
-        let mut original = None;
         if let Some((tool, session)) = talk.clone() {
             let own = task.id.clone();
-            let moved = task.was_chat;
-            let checked = self.db.read(move |tx| {
-                if let Err(held) = free(tx, &tool, &session, Some(&own))? {
-                    return Ok(Err(held));
-                }
-                if !moved {
-                    return Ok(Ok(None));
-                }
-                Ok(Ok(original_chat(tx, &own, &tool, &session)?))
-            });
-            original = checked.await.internal("read who has the conversation")??;
-            if let Some(chat) = &original {
-                tool_command = terminal_command(&profile.command, &chat.record).0;
-            }
+            self.db
+                .read(move |tx| free(tx, &tool, &session, Some(&own)))
+                .await
+                .internal("read who has the conversation")??;
         }
-        let approved = if task.was_chat {
+        let mut approved = None;
+        let variables = if task.was_chat {
             let plan = self.terminal_plan(GetAgent { id: id.to_owned() }).await?;
             let expected = confirmed.as_ref().or(binding.terminal_plan.as_ref());
-            if expected != Some(&plan.plan) || plan.session != session_id {
+            if (plan.needs_confirmation && confirmed.is_none())
+                || expected != Some(&plan.plan)
+                || plan.session != session_id
+            {
                 return Err(terminal_policy::changed().into());
             }
-            Some(plan.plan)
-        } else {
-            if confirmed.is_some() {
-                return Err(terminal_policy::changed().into());
-            }
-            None
-        };
-        let variables = if task.was_chat || binding.handover_profile.is_some() {
-            terminal_policy::configure(
+            tool_command.push_str(&plan.permission_flags);
+            approved = Some(plan.plan);
+            terminal_policy::apply(
                 &profile,
-                original.as_ref().map(|row| &row.record),
+                plan.folder_settings.ok_or_else(terminal_policy::changed)?,
+                plan.carried_permission.as_deref() == Some(devbox_harness::adapter::opencode::ASK),
                 Path::new(&task.workdir),
                 &self.paths.home,
                 &mut tool_command,
             )?
         } else {
-            vec![]
+            if confirmed.is_some() {
+                return Err(terminal_policy::changed().into());
+            }
+            if binding.handover_profile.is_some() {
+                terminal_policy::configure(
+                    &profile,
+                    None,
+                    Path::new(&task.workdir),
+                    &self.paths.home,
+                    &mut tool_command,
+                )?
+            } else {
+                vec![]
+            }
         };
         let scope_generation = binding.generation.saturating_add(1);
         let data = self.paths.data_dir.join("agents").join(&task.id);
@@ -322,6 +321,7 @@ impl AgentsService {
                 crate::profile::Hooks::Antigravity => task.worktree_path.is_some(),
                 _ => false,
             };
+        let previous_session = task.session_id.clone();
         let initial_session = session_id.clone();
         let hub = self.hub.clone();
         let approvals = self.approvals.clone();
@@ -357,9 +357,14 @@ impl AgentsService {
                             &home,
                             Some(&binding),
                         );
-                        if current.session_id != initial_session
+                        if current.session_id != previous_session
+                            || recovery
+                                .as_ref()
+                                .is_some_and(|request| request.updated_ms != current.updated_ms)
                             || current.profile != profile.id
-                            || !current_plan.is_ok_and(|plan| plan.plan == approved)
+                            || !current_plan.is_ok_and(|plan| {
+                                plan.plan == approved && plan.session == initial_session
+                            })
                         {
                             return Ok(Err(terminal_policy::changed()));
                         }

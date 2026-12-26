@@ -117,8 +117,8 @@ pub(crate) fn permission_args(record: &ChatRecord) -> Option<Vec<String>> {
 }
 
 /// What will be appended to this profile's command, for both preview and launch.
-pub(crate) fn terminal_command(base: &str, record: &ChatRecord) -> (String, Option<String>) {
-    let mut command = base.to_owned();
+fn permission_flags(record: &ChatRecord) -> (String, Option<String>) {
+    let mut command = String::new();
     let permission = terminal_permission(record).map(|(name, words)| {
         for word in words {
             command.push(' ');
@@ -214,7 +214,8 @@ pub(super) fn preview(
         }
         .into());
     }
-    let (command, carried_permission) = terminal_command(&profile.command, record);
+    let (permission_flags, carried_permission) = permission_flags(record);
+    let command = format!("{}{permission_flags}", profile.command);
     let folder_settings = terminal_policy::policy(profile, Some(record));
     let carried_permission = carried_permission.or_else(|| {
         (folder_settings == TerminalFolderSettings::Exclude && terminal_policy::asks(record))
@@ -260,6 +261,8 @@ pub(super) fn preview(
     let plan = format!("{:x}", Sha256::digest(data));
     Ok(TerminalPlan {
         base: plan.clone(),
+        permission_flags,
+        ask_each_time: false,
         needs_confirmation: false,
         session: None,
         folder_files: Vec::new(),
@@ -298,7 +301,14 @@ impl AgentsService {
         match chat {
             ReadChat::Found(chat) => {
                 let (profile, family) = self.chat_profile(&task, &chat.record.tool)?;
-                checked_plan(&chat, &profile, family, &task, &self.paths.home, binding.as_ref())
+                checked_plan(
+                    &chat,
+                    &profile,
+                    family,
+                    &task,
+                    &self.paths.home,
+                    binding.as_ref(),
+                )
             }
             ReadChat::Unreadable { .. } => Err(AgentsError::ChatUnreadable {}.into()),
             ReadChat::Absent => Err(AgentsError::NotChat {}.into()),
@@ -495,7 +505,7 @@ impl AgentsService {
         let mut moved = self.leave_chat(&p).await?;
         // It has moved, and what was taken back has to reach the window: from here on nothing is a
         // failure. The user opens the terminal of the ended task again.
-        match self.launch_after_exit(&p.id, None).await {
+        match self.resume_confirmed(&p.id, Some(p.plan)).await {
             Ok(task) => moved.task = task,
             Err(error) => {
                 let code = match &error {

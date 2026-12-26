@@ -12,6 +12,7 @@ import type { AgentTask } from "../model";
 interface Question {
   task: AgentTask;
   plan: TerminalPlan;
+  fresh: boolean;
   answer(yes: boolean): void;
 }
 
@@ -37,19 +38,19 @@ export function TerminalSettings({ plan }: { plan: TerminalPlan }) {
   );
 }
 
-function ResumeQuestion({ task, plan, answer }: Question) {
+function ResumeQuestion({ task, plan, fresh, answer }: Question) {
   const [allowed, setAllowed] = useState(false);
   const needs = plan.folderSettings === "confirm";
   return (
     <Dialog
       open
-      title="터미널에서 재개할까요?"
+      title={fresh ? "새 대화로 시작할까요?" : "터미널에서 재개할까요?"}
       onOpenChange={() => answer(false)}
       footer={
         <>
           <Button onClick={() => answer(false)}>취소</Button>
           <Button variant="primary" disabled={needs && !allowed} onClick={() => answer(true)}>
-            재개
+            {fresh ? "새 대화로 시작" : "재개"}
           </Button>
         </>
       }
@@ -74,9 +75,8 @@ function ResumeQuestion({ task, plan, answer }: Question) {
 }
 
 /** A changed conversation or folder needs its own confirmation, including during bulk resume. */
-export function useTerminalResume() {
+export function useTerminalPlan() {
   const client = useRpc();
-  const resume = useRpcMutation("agents.resume");
   const [question, setQuestion] = useState<Question>();
   const [reading, setReading] = useState(false);
   const [failure, setFailure] = useState<RpcError>();
@@ -89,24 +89,23 @@ export function useTerminalResume() {
       cancel.current?.();
     };
   }, []);
-  const run = async (task: AgentTask) => {
+  const confirm = async (task: AgentTask, fresh = false) => {
     const { id } = task;
     setFailure(undefined);
-    if (!task.wasChat) return resume.mutateAsync({ id });
     setReading(true);
     try {
       const plan = await client.call("agents.terminal_plan", { id });
       if (!mounted.current) return;
-      if (plan.needsConfirmation) {
+      if (fresh || plan.needsConfirmation) {
         const ok = await new Promise<boolean>((answer) => {
           cancel.current = () => answer(false);
-          setQuestion({ task, plan, answer });
+          setQuestion({ task, plan, fresh, answer });
         });
         cancel.current = undefined;
         setQuestion(undefined);
         if (!ok || !mounted.current) return;
       }
-      return await resume.mutateAsync({ id, plan: plan.plan });
+      return plan.plan;
     } catch (cause) {
       setFailure(asRpcError(cause));
       throw cause;
@@ -115,9 +114,26 @@ export function useTerminalResume() {
     }
   };
   return {
-    run,
-    error: failure ?? resume.error,
-    isPending: reading || resume.isPending,
+    confirm,
+    error: failure,
+    isPending: reading,
     dialog: question && <ResumeQuestion key={question.plan.plan} {...question} />,
+  };
+}
+
+export function useTerminalResume() {
+  const consent = useTerminalPlan();
+  const resume = useRpcMutation("agents.resume");
+  const run = async (task: AgentTask) => {
+    const { id } = task;
+    if (!task.wasChat) return resume.mutateAsync({ id });
+    const plan = await consent.confirm(task);
+    if (plan) return resume.mutateAsync({ id, plan });
+  };
+  return {
+    run,
+    error: consent.error ?? resume.error,
+    isPending: consent.isPending || resume.isPending,
+    dialog: consent.dialog,
   };
 }

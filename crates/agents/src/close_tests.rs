@@ -524,6 +524,7 @@ async fn a_failed_conversation_resume_keeps_the_task_and_files() {
             id: kept.id,
             updated_ms: kept.updated_ms,
             action: ConversationAction::StartNew,
+            plan: None,
         })
         .await
         .expect("new conversation");
