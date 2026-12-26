@@ -93,6 +93,7 @@ export class FakeBackend implements ApiBackend {
       items: [{ path: "chosen.md", title: "고른 노트", dir: false }],
       nextCursor: null,
       truncated: false,
+      incomplete: false,
     }),
   );
   selectResponseTarget = vi.fn(async (target: ResponseNoteTarget, _clientRequestId: string) => ({

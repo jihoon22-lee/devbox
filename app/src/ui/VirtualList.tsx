@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { type ReactNode, type RefObject, useLayoutEffect, useRef } from "react";
+import { type ReactNode, type RefObject, useCallback, useLayoutEffect, useRef } from "react";
 import s from "./VirtualList.module.css";
 
 export function VirtualList<T>({
@@ -12,6 +12,7 @@ export function VirtualList<T>({
   startAt,
   onTopChange,
   visible,
+  itemKey,
 }: {
   items: T[];
   renderItem: (item: T, index: number) => ReactNode;
@@ -25,14 +26,19 @@ export function VirtualList<T>({
   onTopChange?: (index: number) => void;
   /** Kept at the first and last row on screen now, without the ones drawn ahead. */
   visible?: RefObject<{ start: number; end: number } | null>;
+  /** For a list whose rows move: a row then keeps its element, with the focus and the open menu on it. */
+  itemKey?: (item: T) => string;
 }) {
   const parent = useRef<HTMLDivElement>(null);
+  // The virtualizer measures every row again when this function changes.
+  const getItemKey = useCallback((index: number) => itemKey!(items[index]!), [items, itemKey]);
   const virtual = useVirtualizer({
     count: items.length,
     getScrollElement: () => parent.current,
     estimateSize: () => rowHeight,
     overscan: 8,
     initialRect: { width: 800, height: 320 },
+    ...(itemKey ? { getItemKey } : {}),
   });
   useLayoutEffect(() => {
     if (follow && items.length) virtual.scrollToIndex(items.length - 1, { align: "end" });

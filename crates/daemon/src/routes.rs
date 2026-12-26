@@ -25,6 +25,7 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
                 startup_problems: s.startup.problems(s.activity.records_nothing()),
                 home_dir: Some(s.paths.home.display().to_string()),
                 notes_vault: s.notes_vault().map(|vault| vault.display().to_string()),
+                notes_vault_real: s.notes_vault_real().await,
             })
         })
         .register::<devbox_protocol::system::Performance, _, _>(|_, _, _| async move {

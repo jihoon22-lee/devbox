@@ -3,7 +3,7 @@ import { type Parser, type Tree, TreeFragment } from "@lezer/common";
 import { highlightTree, tagHighlighter, tags } from "@lezer/highlight";
 import type { CSSProperties } from "react";
 import { loadLanguage } from "../../../../ui/code/languages";
-import { codeColors } from "../../../../ui/code/theme";
+import { tokenColors } from "../../../../ui/code/theme";
 import { own } from "./own";
 
 /** The parser gets no more than this: from the first line past a limit on, the code stays without colour. */
@@ -12,7 +12,7 @@ const LINE = 10_000;
 const CHARS = 200_000;
 
 const colors = [
-  ...codeColors,
+  ...tokenColors,
   { name: "inserted", tag: tags.inserted, style: { color: "var(--ok)" } },
   { name: "deleted", tag: tags.deleted, style: { color: "var(--danger)" } },
 ];

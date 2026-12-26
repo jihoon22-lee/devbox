@@ -85,6 +85,19 @@ impl Hub {
         }
     }
 
+    /// Tells every subscriber of the topic to read again, when what changed cannot be
+    /// published one by one.
+    pub fn resync<T: Topic>(&self) {
+        let subs = self.subs.lock().expect("hub lock");
+        for sub in subs.get(T::NAME).into_iter().flat_map(|list| list.iter()) {
+            let mut state = sub.state.lock().expect("subscription lock");
+            state.events.clear();
+            state.lagged = true;
+            drop(state);
+            sub.notify.notify_one();
+        }
+    }
+
     pub fn subscriber_count(&self, topic: &str) -> usize {
         self.subs
             .lock()
@@ -299,6 +312,30 @@ mod tests {
         assert_eq!(hub.subscriber_count("test.ping"), 0);
         drop(hub.subscribe("test.ping"));
         assert_eq!(hub.subscriber_count("test.ping"), 0);
+    }
+
+    #[tokio::test]
+    async fn resync_drops_what_is_pending_and_wakes_every_subscriber_of_the_topic() {
+        let hub = Hub::new();
+        let mut behind = hub.subscribe("test.ping");
+        let waiting = hub.subscribe("test.ping");
+        let mut other = hub.subscribe("test.other");
+        let (ready, registered) = tokio::sync::oneshot::channel();
+        let waiter = tokio::spawn(receive_after_waiting(waiting, ready));
+        registered.await.expect("receiver registered");
+        hub.resync::<PingTopic>();
+        assert_eq!(waiter.await.expect("waiter task"), Some(HubMessage::Resync));
+        // What was pending is dropped; a later publication is covered until it is read.
+        let mut late = hub.subscribe("test.ping");
+        hub.publish::<PingTopic>(1, &Ping { n: 1 });
+        hub.resync::<PingTopic>();
+        assert_eq!(receive(&mut late).await, Some(HubMessage::Resync));
+        assert_eq!(receive(&mut behind).await, Some(HubMessage::Resync));
+        hub.publish::<PingTopic>(2, &Ping { n: 2 });
+        assert_eq!(receive(&mut late).await, event(2));
+        assert_eq!(receive(&mut behind).await, event(2));
+        drop(hub);
+        assert_eq!(receive(&mut other).await, None);
     }
 
     #[tokio::test]

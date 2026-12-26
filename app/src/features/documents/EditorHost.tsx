@@ -1,25 +1,43 @@
-import { Compartment, EditorState, type Extension } from "@codemirror/state";
+import type { LanguageSupport } from "@codemirror/language";
+import { Compartment, EditorState, type Extension, type StateEffect, Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { useCallback, useLayoutEffect, useRef } from "react";
 import type { DocKey } from "../../rpc/gen/rpc";
+import { codeColors } from "../../ui/code/theme";
+import { whenQuiet } from "./composition";
 import {
   documentExtensions,
   editing,
   editingSlot,
+  fromStore,
   languageFor,
   languageSlot,
   placeholderState,
-  replaceText,
 } from "./editorExtensions";
-import { activeEditors, cacheEditor, cacheScroll, editorSaves, editorScrolls, editorStates } from "./editorStates";
+import { documentId, layerFailed, layerSlot, setStateSafely, updateSafely, withLayer } from "./editorLayer";
+import {
+  activeEditors,
+  cacheEditor,
+  cacheScroll,
+  editorSaves,
+  editorScrolls,
+  editorStates,
+  failedLayers,
+  leaveScreen,
+} from "./editorStates";
 import type { DocState } from "./machine";
 import { keyId } from "./offlineJournal";
+import { bringIn, flushOutside, fullText, heldChanges, needsQuiet } from "./outsideText";
 import { useDocuments } from "./store";
 
 export interface EditorHostProps {
   docKey: DocKey;
-  /** A language name or file name; notes default to Markdown. */
+  /** A language name or file name. */
   language?: string;
+  /** A language of its own, in place of `language`. */
+  languageSupport?: () => Promise<LanguageSupport>;
+  /** Where the cursor of a document begins that this window shows for the first time. */
+  start?(doc: Text): number;
   readOnly?: boolean;
   /** Ctrl+S. Defaults to saving the document through the store. */
   onSave?: () => void;
@@ -27,6 +45,12 @@ export interface EditorHostProps {
   /** Extra extensions for every document state (read when a document is first shown; use refs for live data). */
   extensions?: Extension;
   onView?: (view: EditorView | null) => void;
+  /** What the edit view adds to a note: a module constant. Without it the slot stays empty. */
+  layer?: Extension;
+  /** Where the editor scrolls to: once for each new object, in the same transaction as a new `layer`. */
+  place?: StateEffect<unknown>;
+  /** The layer threw and is already off. Once for each document. */
+  onLayerFailed?(error: unknown): void;
 }
 
 const extraSlot = new Compartment();
@@ -39,11 +63,16 @@ export const EDITABLE: ReadonlySet<DocState> = new Set<DocState>(["Clean", "Dirt
 export function EditorHost({
   docKey,
   language,
+  languageSupport,
+  start,
   readOnly = false,
   onSave,
   ariaLabel = "문서 편집기",
   extensions,
   onView,
+  layer,
+  place,
+  onLayerFailed,
 }: EditorHostProps) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -51,7 +80,11 @@ export function EditorHost({
   const active = useRef<string | undefined>(undefined);
   const save = useRef(onSave);
   const extra = useRef(extensions);
+  const first = useRef(start);
   const initialLabel = useRef(ariaLabel);
+  const wantedLayer = useRef(layer);
+  const placed = useRef<StateEffect<unknown>>(undefined);
+  const tellFailed = useRef(onLayerFailed);
   const id = useDocuments((s) => {
     const wanted = keyId(docKey);
     return Object.values(s.docs).find((d) => keyId(d.key) === wanted)?.id;
@@ -61,18 +94,35 @@ export function EditorHost({
   const windowClosing = useDocuments((s) => s.windowClosing);
   const closing = useDocuments((s) => !!(id && s.closingDocs[id]));
   const locked = readOnly || windowClosing || closing || !state || !EDITABLE.has(state);
-  const kind = useDocuments((s) => (id ? s.docs[id]?.policy.kind : undefined)) ?? "note";
+
+  const lockedNow = useRef(locked);
 
   useLayoutEffect(() => {
     save.current = onSave;
     extra.current = extensions;
-  }, [onSave, extensions]);
+    first.current = start;
+    wantedLayer.current = layer;
+    tellFailed.current = onLayerFailed;
+    lockedNow.current = locked;
+  }, [onSave, extensions, start, layer, onLayerFailed, locked]);
+
+  const reportFailure = useCallback((error: unknown) => {
+    const shown = active.current;
+    if (!shown || failedLayers.has(shown)) return;
+    failedLayers.add(shown);
+    tellFailed.current?.(error);
+  }, []);
 
   // A kept scroll is put back at the editor's next measure. Until then the editor is still at the top and
   // must not be read: a remount (StrictMode) or a quick tab switch would keep that instead.
   const restoring = useRef(false);
   const keepScroll = useCallback((id: string, editor: EditorView) => {
-    if (!restoring.current) cacheScroll(id, editor.scrollSnapshot());
+    // A hidden editor is at no place either.
+    if (restoring.current || !editor.scrollDOM.clientHeight) return;
+    const scroll = editor.scrollSnapshot();
+    const held = heldChanges(editor.state);
+    // What is held goes into the kept state, so the place moves with it.
+    cacheScroll(id, (held && scroll.map(held)) || scroll);
   }, []);
 
   useLayoutEffect(() => {
@@ -81,24 +131,41 @@ export function EditorHost({
       parent: host.current,
       state: placeholderState(initialLabel.current),
       dispatchTransactions(transactions, editor) {
-        editor.update(transactions);
+        const shown = active.current;
+        const failures: unknown[] = [];
+        const result = updateSafely(editor, transactions, (error) => failures.push(error));
+        for (const tr of transactions)
+          for (const effect of tr.effects) if (effect.is(layerFailed)) failures.push(effect.value);
+        // A rebuilt editor ran no update listener, so what the user typed goes to the store from here.
+        if (result === "rebuilt" && shown && transactions.some((tr) => tr.docChanged && !tr.annotation(fromStore)))
+          useDocuments.getState().dispatch(shown, { type: "edit", text: fullText(editor.state) });
         if (active.current) cacheEditor(active.current, editor.state);
+        // Last: the screen's callback may throw, and the text is with the store by now.
+        for (const error of failures) reportFailure(error);
       },
     });
     view.current = created;
-    const off = useDocuments.getState().registerEditor((target, text) => {
-      if (target === active.current) {
-        const spec = replaceText(created.state, text);
-        if (spec) created.dispatch(spec);
-        return;
-      }
-      // Inactive states track store text through the session-level state pool.
+    // A hidden editor goes to its kept place only when it is seen, long after the measure that is waited for.
+    const scrolled = () => {
+      restoring.current = false;
+    };
+    created.scrollDOM.addEventListener("scroll", scrolled);
+    const off = useDocuments.getState().registerEditor({
+      apply(target, text, edits) {
+        if (target === active.current) bringIn(created, text, edits);
+      },
+      deferReload(target, text, resume) {
+        if (target !== active.current || !needsQuiet(created, text)) return false;
+        // On a tab switch the inactive state takes the reload through the session pool.
+        whenQuiet(created, resume, resume);
+        return true;
+      },
     });
     return () => {
       off();
       // Keep the active document's state (and history) for a remount (StrictMode runs effects twice).
       if (active.current) {
-        cacheEditor(active.current, created.state);
+        leaveScreen(active.current, created.state);
         // While the editor is still in the page: the scroll is read from it.
         keepScroll(active.current, created);
         if (activeEditors.get(active.current) === created) activeEditors.delete(active.current);
@@ -107,15 +174,14 @@ export function EditorHost({
       view.current = null;
       created.destroy();
     };
-  }, [keepScroll]);
+  }, [keepScroll, reportFailure]);
 
   // Swap the document's own state in (never just its text), creating it on first show.
   useLayoutEffect(() => {
     const current = view.current;
     if (!current) return;
     if (active.current) {
-      cacheEditor(active.current, current.state);
-      keepScroll(active.current, current);
+      leaveScreen(active.current, current.state);
       if (activeEditors.get(active.current) === current) activeEditors.delete(active.current);
     }
     const docs = useDocuments.getState().docs;
@@ -128,7 +194,7 @@ export function EditorHost({
     }
     let next = states.current.get(doc.id);
     if (!next) {
-      next = createState(doc.id, doc.text, ariaLabel, extra.current);
+      next = createState(doc.id, doc.text, ariaLabel, extra.current, first.current);
       states.current.set(doc.id, next);
     }
     active.current = doc.id;
@@ -136,18 +202,53 @@ export function EditorHost({
     editorSaves.set(doc.id, () =>
       save.current ? save.current() : useDocuments.getState().dispatch(doc.id, { type: "save" }),
     );
-    current.setState(next);
+    // A kept state has no layer and the other slots as it left with them: all are matched before it is shown.
+    next = next.update({
+      effects: [
+        extraSlot.reconfigure(extra.current ?? []),
+        editingSlot.reconfigure(editing(lockedNow.current, ariaLabel)),
+      ],
+    }).state;
+    try {
+      next = withLayer(next, failedLayers.has(doc.id) ? undefined : wantedLayer.current);
+    } catch (error) {
+      next = withLayer(next, undefined);
+      console.error("note editor", error);
+      reportFailure(error);
+    }
+    setStateSafely(current, next, reportFailure);
     const scroll = editorScrolls.get(doc.id);
     restoring.current = !!scroll;
-    if (!scroll) return;
-    current.dispatch({ effects: scroll });
-    current.requestMeasure({
-      read: () => current.scrollDOM.clientHeight,
-      write: (height) => {
-        if (height) restoring.current = false;
-      },
-    });
-  }, [id, loaded, ariaLabel, keepScroll]);
+    if (scroll) {
+      current.dispatch({ effects: scroll });
+      current.requestMeasure({
+        read: () => current.scrollDOM.clientHeight,
+        write: (height) => {
+          if (height) restoring.current = false;
+        },
+      });
+    }
+    return () => {
+      // Here and not in the next run: the next document may be one to read, which hides the editor.
+      if (active.current) keepScroll(active.current, current);
+    };
+  }, [id, loaded, ariaLabel, keepScroll, reportFailure]);
+
+  useLayoutEffect(() => {
+    const current = view.current;
+    if (!current || !loaded || !id || active.current !== id) return;
+    const wanted = (failedLayers.has(id) ? undefined : layer) ?? codeColors;
+    const effects: StateEffect<unknown>[] = [];
+    if (layerSlot.get(current.state) !== wanted) effects.push(layerSlot.reconfigure(wanted));
+    if (place && place !== placed.current) {
+      effects.push(place);
+      restoring.current = false;
+    }
+    placed.current = place;
+    if (effects.length) current.dispatch({ effects });
+    // Measured now, so that the first paint is at the place.
+    if (place && effects.includes(place)) current.lineBlockAtHeight(0);
+  }, [id, loaded, layer, place]);
 
   useLayoutEffect(() => {
     const current = view.current;
@@ -160,6 +261,8 @@ export function EditorHost({
   useLayoutEffect(() => {
     const current = view.current;
     if (!current || !loaded || !id || active.current !== id) return;
+    // The lock breaks off a composition, so what waits for its end goes in first.
+    if (locked) flushOutside(current);
     current.dispatch({ effects: editingSlot.reconfigure(editing(locked, ariaLabel)) });
   }, [id, loaded, locked, ariaLabel]);
 
@@ -167,7 +270,7 @@ export function EditorHost({
     const target = id;
     if (!target || !loaded || active.current !== target) return;
     let cancelled = false;
-    void languageFor(language, kind).then(
+    void (languageSupport?.() ?? languageFor(language)).then(
       (support) => {
         if (cancelled) return;
         const spec = { effects: languageSlot.reconfigure(support ?? []) };
@@ -184,12 +287,18 @@ export function EditorHost({
     return () => {
       cancelled = true;
     };
-  }, [id, loaded, language, kind]);
+  }, [id, loaded, language, languageSupport]);
 
   return <div ref={host} data-keyscope="editor" style={{ height: "100%" }} />;
 }
 
-function createState(id: string, text: string, label: string, extensions: Extension = []): EditorState {
+function createState(
+  id: string,
+  text: string,
+  label: string,
+  extensions: Extension = [],
+  start: (doc: Text) => number = () => 0,
+): EditorState {
   const dispatch = useDocuments.getState().dispatch;
   const handlers = {
     edit: (next: string) => dispatch(id, { type: "edit", text: next }),
@@ -200,8 +309,10 @@ function createState(id: string, text: string, label: string, extensions: Extens
     },
   };
   // Starts locked; the editing effect unlocks it for editable states.
+  const doc = Text.of(text.split(/\r\n?|\n/));
   return EditorState.create({
-    doc: text,
-    extensions: [documentExtensions(handlers, true, label), extraSlot.of(extensions)],
+    doc,
+    selection: { anchor: start(doc) },
+    extensions: [documentExtensions(handlers, true, label), extraSlot.of(extensions), documentId.of(id)],
   });
 }

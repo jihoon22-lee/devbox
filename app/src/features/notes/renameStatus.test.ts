@@ -47,3 +47,25 @@ test.each([
     wire.client.stop();
   }
 });
+
+test("a rename that moved the note takes its favourite along", async () => {
+  localStorage.setItem(
+    "devbox.notes",
+    JSON.stringify({ version: 1, vaults: { "/v": { favorites: ["a.md"], recent: [] } } }),
+  );
+  const wire = new NotesWire();
+  wire.handlers["notes.rename"] = () => ({ opId: "1" });
+  wire.handlers["notes.rename_status"] = () => ({ state: "done", failed: [], truncated: false, reason: null });
+  wire.handlers["system.info"] = () => ({ notesVaultReal: "/v" });
+  wire.client.start();
+  try {
+    await vi.waitFor(() => expect(wire.client.state).toBe("ready"));
+    expect(await renameNote(wire.client, "a.md", "b.md")).toBe("moved");
+    await vi.waitFor(() =>
+      expect(JSON.parse(localStorage.getItem("devbox.notes")!).vaults["/v"].favorites).toEqual(["b.md"]),
+    );
+  } finally {
+    wire.client.stop();
+    localStorage.clear();
+  }
+});

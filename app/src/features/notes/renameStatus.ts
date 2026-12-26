@@ -2,6 +2,8 @@ import { type RpcClient, RpcError } from "../../rpc/client";
 import type { IncompleteReason, RenameStatus, RewriteFailure } from "../../rpc/gen/rpc";
 import { useToasts } from "../../ui";
 import { showError } from "./actions";
+import { noteMemory } from "./noteMemory";
+import { noteKey } from "./notePaths";
 
 export const FAILURE_LABEL: Record<RewriteFailure, string> = {
   conflict: "다른 곳에서 바뀌어 덮어쓰지 않음",
@@ -41,8 +43,24 @@ export async function waitRename(client: RpcClient, opId: string): Promise<Renam
 /** Whether the note itself moved: `unknown` when the result could not be read. */
 export type RenameOutcome = "moved" | "kept" | "unknown";
 
+/** Favourites and recent notes follow too, should `documents.moved` not have reached this window. */
+async function remember(client: RpcClient, path: string, newPath: string): Promise<void> {
+  try {
+    const { notesVaultReal } = await client.call("system.info", {});
+    if (notesVaultReal) noteMemory.moved(notesVaultReal, noteKey(path), noteKey(newPath));
+  } catch {
+    // The rename itself succeeded; what did not follow shows as not found.
+  }
+}
+
 /** Starts a rename that rewrites links, waits for it and reports the outcome with toasts. */
 export async function renameNote(client: RpcClient, path: string, newPath: string): Promise<RenameOutcome> {
+  const outcome = await rename(client, path, newPath);
+  if (outcome === "moved") void remember(client, path, newPath);
+  return outcome;
+}
+
+async function rename(client: RpcClient, path: string, newPath: string): Promise<RenameOutcome> {
   let opId: string;
   try {
     ({ opId } = await client.call("notes.rename", { path, newPath, rewriteLinks: true }));

@@ -1,7 +1,13 @@
+use super::vault_real::VaultReal;
 use devbox_core::{Db, Hub, Paths};
 use devbox_projects::ProjectsService;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// How long `system.info` waits for the disk of the vault: new terminals and the startup
+/// check wait for it.
+const VAULT_REAL_WAIT: Duration = Duration::from_secs(1);
 
 pub struct Services {
     pub(super) windows: Arc<super::windows_broker::WindowsBroker>,
@@ -27,6 +33,7 @@ pub struct Services {
     pub secrets: Arc<devbox_secrets::SecretsService>,
     pub documents: Arc<devbox_documents::DocumentsService>,
     pub notes: Arc<devbox_notes::NotesService>,
+    pub(super) vault_real: VaultReal,
     pub search: Arc<devbox_search::SearchService>,
     pub activity: Arc<devbox_activity::ActivityService>,
     pub runs: Arc<devbox_runtime::RuntimeService>,
@@ -42,4 +49,27 @@ impl Services {
     pub(super) fn notes_vault(&self) -> Option<&std::path::Path> {
         (!self.startup.disabled.notes).then(|| self.notes.vault())
     }
+
+    /// [`Self::notes_vault`] with symbolic links followed; `None` when it is not found.
+    pub(super) async fn notes_vault_real(&self) -> Option<String> {
+        let vault = self.notes_vault()?.to_path_buf();
+        let stall = test_stall(&self.paths);
+        let look = move || {
+            while stall.as_deref().is_some_and(Path::exists) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let real = std::fs::canonicalize(vault).ok();
+            real.map(|path| path.display().to_string())
+        };
+        self.vault_real.ask(VAULT_REAL_WAIT, look).await
+    }
+}
+
+/// Debug builds of test instances may keep that look from answering while the file named
+/// by `DEVBOX_TEST_VAULT_REAL_STALL` exists (daemon integration tests).
+fn test_stall(paths: &Paths) -> Option<PathBuf> {
+    if !cfg!(debug_assertions) || !paths.instance.is_test() {
+        return None;
+    }
+    std::env::var_os("DEVBOX_TEST_VAULT_REAL_STALL").map(PathBuf::from)
 }

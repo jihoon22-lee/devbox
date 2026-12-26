@@ -2,10 +2,12 @@ import type { RpcError } from "../../rpc/client";
 import { messageFor } from "../../rpc/messages";
 import { Button, ErrorState } from "../../ui";
 
+const OFF = new Set(["notes.disabled", "search.notes_disabled"]);
+
 /**
  * A notes panel's failed read: its code's message, next action and diagnostic ID. While notes are
- * off, the daemon answers every notes call with `notes.disabled` until it restarts, so that one
- * offers no retry.
+ * off, the daemon answers every notes call with `notes.disabled`, and a note search with
+ * `search.notes_disabled`, until it restarts, so those offer no retry.
  */
 export function NotesErrorState({ error, retry }: { error: RpcError; retry(): void }) {
   const message = messageFor(error.code, error.detail);
@@ -16,7 +18,7 @@ export function NotesErrorState({ error, retry }: { error: RpcError; retry(): vo
       action={
         <>
           {message.action && <span>{message.action}</span>}
-          {error.code !== "notes.disabled" && <Button onClick={retry}>다시 시도</Button>}
+          {!OFF.has(error.code) && <Button onClick={retry}>다시 시도</Button>}
         </>
       }
     />

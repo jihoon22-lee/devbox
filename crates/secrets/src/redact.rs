@@ -142,6 +142,14 @@ impl Matcher {
         ends.collect()
     }
 
+    /// The longest end of `bytes` that a pattern begins with.
+    pub fn begun(&self, bytes: &[u8]) -> Range<usize> {
+        let state = bytes
+            .iter()
+            .fold(0, |state, &byte| self.0.advance(state, byte));
+        bytes.len() - self.0.nodes[state as usize].depth as usize..bytes.len()
+    }
+
     pub fn stream(&self) -> Stream {
         Stream {
             matcher: self.clone(),

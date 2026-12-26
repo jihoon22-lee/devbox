@@ -1,0 +1,63 @@
+/* The callouts of a note that is read. `look.ts` gives them the same colours where they are written. */
+.callouts [data-callout] {
+  --tone: var(--accent);
+  padding: var(--space-1) var(--space-3);
+  border-left-color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 8%, transparent);
+}
+.callouts [data-callout="ok"] {
+  --tone: var(--ok);
+}
+.callouts [data-callout="warn"] {
+  --tone: var(--warn);
+}
+.callouts [data-callout="danger"] {
+  --tone: var(--danger);
+}
+.callouts [data-callout="muted"] {
+  --tone: var(--fg-muted);
+}
+.callouts [data-callout-title] {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.callouts [data-callout-title] > svg {
+  flex: none;
+  margin-top: 0.2em;
+  color: var(--tone);
+}
+.callouts [data-callout-title] > strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.callouts [data-callout-title] > button {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.callouts [data-callout-title] > button:hover {
+  background: var(--bg-2);
+}
+.callouts [data-callout-title] > button svg {
+  display: block;
+  margin: auto;
+}
+.callouts [data-callout-title] > button[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.callouts [data-callout-body][hidden] {
+  display: none;
+}
+.callouts [data-callout-body] > :first-child {
+  margin-top: var(--space-1);
+}
+.callouts [data-callout-body] > :last-child {
+  margin-bottom: 0;
+}

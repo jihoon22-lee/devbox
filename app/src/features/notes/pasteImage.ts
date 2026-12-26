@@ -3,6 +3,10 @@ import { EditorView } from "@codemirror/view";
 import { RpcError } from "../../rpc/client";
 import type { Attached, AttachImage } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
+import { whenQuiet } from "../documents/composition";
+import { held } from "./editor/held";
+import { placed } from "./editor/touch";
+import { linkChange } from "./subPage";
 
 /** The daemon's attachment limit (`notes.attach`); larger images are refused before any call. */
 export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
@@ -33,7 +37,10 @@ function bytesOf(blob: Blob): Promise<Uint8Array> {
   });
 }
 
-/** Saves a pasted image with `notes.attach` and writes its Markdown at the cursor (one user edit). */
+/**
+ * Saves a pasted image with `notes.attach` and writes its Markdown where a link would go, by default at
+ * the cursor (one user edit, after a composition). Selected text stays, with the image behind it.
+ */
 export async function pasteImage(view: EditorView, file: Blob & { name?: string }, deps: PasteDeps): Promise<void> {
   if (file.size > MAX_IMAGE_BYTES) {
     deps.onError("이미지가 2 MiB를 넘어 붙여 넣지 않았습니다.");
@@ -59,21 +66,26 @@ export async function pasteImage(view: EditorView, file: Blob & { name?: string 
     );
     return;
   }
-  if (!editable()) {
-    deps.onError(`이미지는 ${attached.path}에 저장했지만 원래 노트에 링크를 넣지 않았습니다.`);
-    return;
-  }
-  const { from, to } = view.state.selection.main;
-  view.dispatch({
-    changes: { from, to, insert: attached.markdown },
-    selection: { anchor: from + attached.markdown.length },
-    userEvent: "input.paste",
-  });
+  const refuse = () => deps.onError(`이미지는 ${attached.path}에 저장했지만 원래 노트에 링크를 넣지 않았습니다.`);
+  const insert = () => {
+    if (!editable()) return refuse();
+    const { state } = view;
+    const changes = state.changes(linkChange(state, attached.markdown));
+    view.dispatch({
+      changes,
+      // Behind the image when it went in at the cursor. Else the cursor stays where it is.
+      selection: state.field(held, false) ? undefined : { anchor: changes.mapPos(state.selection.main.to, 1) },
+      // Told apart from pasted text, which needs room in front of some blocks.
+      userEvent: "input.paste.picture",
+    });
+  };
+  whenQuiet(view, insert, refuse);
 }
 
 /** Paste handler for the note editor: takes the first image of the clipboard, if any. */
 export function imagePaste(deps: () => PasteDeps | null): Extension {
-  return EditorView.domEventHandlers({
+  // `placed` in every view of the note: with no cursor placed the picture goes to the end.
+  const paste = EditorView.domEventHandlers({
     paste(event, view) {
       const file = [...(event.clipboardData?.files ?? [])].find((item) => item.type.startsWith("image/"));
       const current = deps();
@@ -83,4 +95,5 @@ export function imagePaste(deps: () => PasteDeps | null): Extension {
       return true;
     },
   });
+  return [placed, paste];
 }

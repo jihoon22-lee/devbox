@@ -19,7 +19,8 @@ CREATE INDEX notes_links_src ON notes_links(src);
 CREATE TABLE notes_tags(path TEXT NOT NULL, tag TEXT NOT NULL, PRIMARY KEY(path, tag));";
 /// 2: links in code blocks and HTML comments are no longer indexed (rebuilds older indexes).
 /// 3: a leading BOM is not part of the analyzed text (titles, UTF-16 link offsets).
-const SCHEMA_VERSION: u32 = 3;
+/// 4: Markdown paths have exact, case-sensitive keys separate from wiki names.
+const SCHEMA_VERSION: u32 = 4;
 
 /// A note as the index read it, for search (Task 7). `body` has no BOM.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -281,6 +282,52 @@ impl NoteIndex {
                     "SELECT tag, COUNT(*) FROM notes_tags GROUP BY tag ORDER BY COUNT(*) DESC, tag",
                 )?;
                 st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
+            })
+            .await
+    }
+    /// Read tagged notes in path order, stopping before decoding more titles than fit.
+    pub async fn with_tag(
+        &self,
+        tag: String,
+        after: Option<String>,
+    ) -> Result<(Vec<crate::TaggedNote>, bool), CoreError> {
+        self.db
+            .read(move |tx| {
+                let mut st = tx.prepare(
+                    "SELECT f.path, f.title FROM notes_tags t JOIN notes_files f ON f.path = t.path
+                     WHERE t.tag = ?1 AND (?2 IS NULL OR f.path > ?2) ORDER BY f.path LIMIT ?3",
+                )?;
+                let mut rows =
+                    st.query(params![tag, after, (crate::service::MAX_ROWS + 1) as i64])?;
+                let mut items = Vec::new();
+                let mut bytes = 0;
+                while let Some(row) = rows.next()? {
+                    if items.len() == crate::service::MAX_ROWS {
+                        return Ok((items, true));
+                    }
+                    let mut item = crate::TaggedNote {
+                        path: row.get(0)?,
+                        title: row.get(1)?,
+                    };
+                    let size = item.page_size();
+                    if bytes + size > crate::tree::PAGE_BYTES {
+                        if !items.is_empty() {
+                            return Ok((items, true));
+                        }
+                        // A single imported title can exceed a page. Keep its path
+                        // and shorten only the displayed title to guarantee progress.
+                        item.title.truncate(
+                            item.title
+                                .floor_char_boundary(crate::vault::MAX_TITLE_BYTES),
+                        );
+                        item.title.push('…');
+                        bytes += item.page_size();
+                    } else {
+                        bytes += size;
+                    }
+                    items.push(item);
+                }
+                Ok((items, false))
             })
             .await
     }

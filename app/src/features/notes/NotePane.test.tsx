@@ -2,16 +2,21 @@ import { EditorView } from "@codemirror/view";
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { buildRouter } from "../../shell/router";
 import { activeSource } from "../../shell/startSource";
 import { TooltipProvider, useToasts } from "../../ui";
-import { resetWorkbench } from "../../workbench/store";
+import { activePane, findPane } from "../../workbench/layout";
+import { openTarget } from "../../workbench/open";
+import { resetWorkbench, useWorkbench } from "../../workbench/store";
+import { targetKey } from "../../workbench/target";
 import { useAgentsUi } from "../agents/ui";
 import { keyId, memoryJournal } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { openPopout } from "../terminal/popout";
+import { noteTarget } from "./notePaths";
+import { useNoteViews } from "./noteViews";
 import { PopoutNote } from "./PopoutNote";
 import { NotesSession } from "./session";
 import { showNotes } from "./test-pane";
@@ -424,4 +429,58 @@ test("the folder of the selected note inside the vault is where a new shell star
   await waitFor(() => expect(activeSource()).toEqual({ kind: "folder", path: "/owned/vault/회의 기록/2026" }));
   act(() => noteSelection().select("a.md"));
   await waitFor(() => expect(activeSource()).toEqual({ kind: "folder", path: "/owned/vault" }));
+});
+
+describe("a devbox: link", () => {
+  const run = { kind: "run", id: "r1" } as const;
+  const tabOf = (target: Parameters<typeof targetKey>[0]) =>
+    findPane(useWorkbench.getState().layout, targetKey(target))?.tab;
+  /** The note that was read has a tab of its own by now. */
+  const kept = () => {
+    expect(tabOf(noteTarget("a.md"))).toBeDefined();
+    expect(tabOf(noteTarget("a.md"))?.preview).toBeFalsy();
+  };
+  const active = () => activePane(useWorkbench.getState().layout);
+  let answer: () => Promise<void>;
+
+  /** `a.md` read in the preview tab, `b.md` in a tab of its own, and the link pressed. */
+  async function pressed() {
+    useNoteViews.setState({ modes: { "a.md": "read" } });
+    wire.handlers["notes.render"] = () => ({ html: '<a href="devbox:run/r1">실행</a>', mermaid: [] });
+    const found = new Promise<void>((resolve) => {
+      answer = () =>
+        act(async () => {
+          resolve();
+          await new Promise((done) => setTimeout(done, 20));
+        });
+    });
+    wire.handlers["runtime.get"] = async () => {
+      await found;
+      return { id: "r1" };
+    };
+    show();
+    act(() => void openTarget(noteTarget("b.md")));
+    await userEvent.click(await screen.findByRole("button", { name: "Alpha" }));
+    fireEvent.click(await screen.findByRole("link", { name: "실행" }));
+    await waitFor(() => expect(wire.requests("runtime.get")).toEqual([{ runId: "r1" }]));
+    expect(tabOf(noteTarget("a.md"))).toMatchObject({ preview: true });
+  }
+
+  test("keeps the tab of the note and opens in the preview tab", async () => {
+    await pressed();
+    await answer();
+    kept();
+    expect(tabOf(run)).toMatchObject({ preview: true });
+    expect(active()).toEqual(run);
+  });
+
+  test("leaves the tab the user went to meanwhile", async () => {
+    await pressed();
+    act(() => void openTarget(noteTarget("b.md")));
+    await waitFor(() => expect(document.activeElement?.closest("[data-pane-target]")).not.toBeNull());
+    await answer();
+    expect(active()).toEqual(noteTarget("b.md"));
+    kept();
+    expect(tabOf(run)).toMatchObject({ preview: true });
+  });
 });

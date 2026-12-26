@@ -1,0 +1,182 @@
+/** Where a note is looked at, so that another view of it can show the same line at the same height. */
+import { ChangeSet, type StateEffect, Text } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { outsideChanges } from "../documents/outsideText";
+import { cellPlace, enterTableAt } from "./editor/table/keys";
+import type { ReadBlock } from "./readMarks";
+
+/** The top of the letter at `pos` is `y` screen pixels below the top of the view; negative when above it. */
+export interface SeenPlace {
+  pos: number;
+  y: number;
+}
+
+/** A place of one document in the text it had. */
+export interface KeptPlace {
+  docId: string;
+  text: string;
+  place: SeenPlace;
+}
+
+export const linesOf = (text: string): Text => Text.of(text.split(/\r\n?|\n/));
+
+/** Where a position of the text `from` is in the text `to`. */
+export function movedPos(pos: number, from: string, to: string): number {
+  if (from === to) return pos;
+  return ChangeSet.of(outsideChanges(from, to), from.length).mapPos(Math.min(pos, from.length), 1);
+}
+
+/** The place in the text the document has by now; nothing for another document. */
+export function placeNow(kept: KeptPlace | undefined, docId: string | undefined, text: string): SeenPlace | undefined {
+  if (!kept || kept.docId !== docId) return undefined;
+  return { ...kept.place, pos: movedPos(kept.place.pos, kept.text, text) };
+}
+
+/** A place this close to where it was put has not been moved. Browsers round scroll offsets. */
+const SAME = 1.5;
+
+/** The place a view was last put at: it is given again until the user moves, so that going there and back does not creep. */
+interface Put {
+  place: SeenPlace;
+  /** Where the letter ended up: at the ends of a note the asked height is not reached. */
+  seen: number;
+}
+const inEditor = new WeakMap<EditorView, Put & { doc: Text; head: number }>();
+const inPage = new WeakMap<HTMLElement, Put & { blocks: readonly ReadBlock[] }>();
+
+/** The letter, not its line: a heading has room above it. */
+function topIn(view: EditorView, pos: number): number {
+  const top = view.coordsAtPos(pos)?.top ?? view.lineBlockAt(pos).top + view.documentTop;
+  return top - view.scrollDOM.getBoundingClientRect().top;
+}
+
+/** The cursor when its line is seen whole, else the first line that begins in view. */
+export function editorPlace(view: EditorView): SeenPlace {
+  const cell = cellPlace(view);
+  if (cell) return cell;
+  const { doc, selection } = view.state;
+  const { head } = selection.main;
+  const box = view.scrollDOM.getBoundingClientRect();
+  if (!box.height) return { pos: head, y: 0 };
+  const put = inEditor.get(view);
+  if (put && put.doc === doc && put.head === head && Math.abs(topIn(view, put.place.pos) - put.seen) <= SAME)
+    return put.place;
+  const cursor = view.coordsAtPos(head);
+  if (cursor && cursor.top >= box.top && cursor.bottom <= box.bottom) return { pos: head, y: cursor.top - box.top };
+  const top = view.lineBlockAtHeight(box.top - view.documentTop);
+  const begins = top.top + view.documentTop >= box.top - 1;
+  const pos = begins || top.to >= doc.length ? top.from : top.to + 1;
+  const y = topIn(view, pos);
+  if (y < box.height) return { pos, y };
+  // One line fills the view.
+  const inside = view.posAtCoords({ x: view.contentDOM.getBoundingClientRect().left + 1, y: box.top + 1 }, false);
+  return { pos: inside, y: topIn(view, inside) };
+}
+
+export function placeEffect({ pos, y }: SeenPlace): StateEffect<unknown> {
+  // Screen pixels are right also when the interface is zoomed.
+  return EditorView.scrollIntoView(pos, { y: "start", yMargin: y });
+}
+
+/** The editor was just put at `place`. */
+export function keepPlace(view: EditorView, place: SeenPlace): void {
+  if (enterTableAt(view, place.pos) || !view.scrollDOM.clientHeight) return;
+  const { doc, selection } = view.state;
+  inEditor.set(view, { place, seen: topIn(view, place.pos), doc, head: selection.main.head });
+}
+
+/** One block as it is drawn: screen pixels below the top of the view, and the lines of source in it. */
+interface Drawn {
+  top: number;
+  bottom: number;
+  /** From the top of the block to the top of its first letter. */
+  inset: number;
+  first: number;
+  lines: number;
+}
+
+function insetOf(element: HTMLElement, top: number): number {
+  const { ownerDocument } = element;
+  const texts = ownerDocument.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  while (texts.nextNode()) {
+    const text = texts.currentNode as unknown as globalThis.Text;
+    const begins = text.data.search(/\S/);
+    if (begins < 0) continue;
+    const range = ownerDocument.createRange();
+    range.setStart(text, begins);
+    range.setEnd(text, begins + 1);
+    const letter = range.getClientRects()[0];
+    return letter ? Math.max(0, letter.top - top) : 0;
+  }
+  return 0;
+}
+
+/** Reads the drawn blocks of a page, in the order of the page and by where they begin in the source. */
+function reader(scroller: HTMLElement, blocks: readonly ReadBlock[], doc: Text) {
+  const top = scroller.getBoundingClientRect().top;
+  // In a raw table the marks do not grow in order.
+  const starts = blocks.map(({ at }) => at).sort((a, b) => a - b);
+  const span = (index: number) => {
+    const { element } = blocks[index] as ReadBlock;
+    const rect = element.getBoundingClientRect();
+    const next = blocks[index + 1]?.element;
+    // What a raw HTML block opens can hold the blocks after it: its own part ends where they begin.
+    const inner = next && element.contains(next) ? next.getBoundingClientRect().top : rect.bottom;
+    return { top: rect.top - top, bottom: Math.max(rect.top, Math.min(rect.bottom, inner)) - top };
+  };
+  return {
+    shown: (index: number) => (blocks[index]?.element.getBoundingClientRect().height ?? 0) > 0,
+    bottom: (index: number) => span(index).bottom,
+    draw(index: number): Drawn {
+      const { at, element } = blocks[index] as ReadBlock;
+      const edges = span(index);
+      const first = doc.lineAt(Math.min(at, doc.length)).number;
+      const next = starts.find((start) => start > at);
+      let last = next === undefined ? doc.lines : doc.lineAt(Math.min(next, doc.length)).number - 1;
+      while (last > first && !doc.line(last).text.trim()) last -= 1;
+      return { ...edges, inset: insetOf(element, edges.top + top), first, lines: Math.max(1, last - first + 1) };
+    },
+  };
+}
+
+const lineTop = ({ top, bottom, inset, lines }: Drawn, line: number) => top + ((bottom - top) / lines) * line + inset;
+
+/** Where the letter at `pos` is, by the block that begins last before it. Nothing above the first block. */
+function topOf(scroller: HTMLElement, blocks: readonly ReadBlock[], doc: Text, pos: number): number | undefined {
+  const page = reader(scroller, blocks, doc);
+  const line = doc.lineAt(Math.min(pos, doc.length));
+  let found = -1;
+  for (const [index, { at }] of blocks.entries())
+    if (at <= line.to && (found < 0 || at >= (blocks[found] as ReadBlock).at) && page.shown(index)) found = index;
+  if (found < 0) return undefined;
+  const drawn = page.draw(found);
+  return lineTop(drawn, Math.min(line.number - drawn.first, drawn.lines));
+}
+
+/** The first block that ends in view, and of a long one the line at the top of the view. */
+export function readPlace(scroller: HTMLElement, blocks: readonly ReadBlock[], doc: Text): SeenPlace {
+  const put = inPage.get(scroller);
+  if (put && put.blocks === blocks) {
+    const now = topOf(scroller, blocks, doc, put.place.pos) ?? -scroller.scrollTop;
+    if (Math.abs(now - put.seen) <= SAME) return put.place;
+  }
+  const page = reader(scroller, blocks, doc);
+  const index = blocks.findIndex((_, index) => page.shown(index) && page.bottom(index) > 0);
+  if (index < 0) return { pos: 0, y: 0 };
+  const drawn = page.draw(index);
+  const line = drawn.top < 0 ? Math.floor((-drawn.top * drawn.lines) / (drawn.bottom - drawn.top)) : 0;
+  const at = Math.min((blocks[index] as ReadBlock).at, doc.length);
+  return { pos: line ? doc.line(drawn.first + line).from : at, y: lineTop(drawn, line) };
+}
+
+/** Scrolls so that `place` is where it says. */
+export function showPlace(scroller: HTMLElement, blocks: readonly ReadBlock[], doc: Text, place: SeenPlace): void {
+  const { height } = scroller.getBoundingClientRect();
+  if (!height) return;
+  const now = topOf(scroller, blocks, doc, place.pos);
+  if (now === undefined) scroller.scrollTop = 0;
+  // Offsets are not zoomed, what is measured on the screen is.
+  else scroller.scrollTop += ((now - place.y) * scroller.offsetHeight) / height;
+  const seen = topOf(scroller, blocks, doc, place.pos) ?? -scroller.scrollTop;
+  inPage.set(scroller, { place, blocks, seen });
+}

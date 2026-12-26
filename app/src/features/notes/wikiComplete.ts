@@ -59,7 +59,9 @@ export function wikiSource(items: () => WikiCandidate[], from: () => string | nu
       apply: `${item.label}]]`,
       type: "text",
     }));
-    return { from: open.from + 2, options, filter: false };
+    // `closeBrackets` wrote the `]]` when `[[` was typed: the choice takes its place.
+    const closed = context.state.sliceDoc(context.pos, context.pos + 2) === "]]";
+    return { from: open.from + 2, to: closed ? context.pos + 2 : context.pos, options, filter: false };
   };
 }
 

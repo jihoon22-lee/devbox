@@ -1,11 +1,34 @@
+import type { EditorView } from "@codemirror/view";
 import type { RewriteRequest, TextEdit } from "../../rpc/gen/rpc";
+import { quiet, whenQuiet } from "../documents/composition";
+import { activeEditors } from "../documents/editorStates";
 import type { Doc } from "../documents/machine";
 import { keyId } from "../documents/offlineJournal";
+import { needsQuiet } from "../documents/outsideText";
 import { type DocumentsClient, useDocuments } from "../documents/store";
 
 /** The daemon waits 30 s; answer well before it gives up. */
 const REPLY_WITHIN_MS = 20_000;
 const DAEMON_REPLY_WAIT_MS = 30_000;
+
+/** At the request deadline decline the rewrite. Only the input method can end a composition. */
+function waitForComposition(view: EditorView): Promise<boolean> {
+  return new Promise((resolve) => {
+    const finish = (ready: boolean) => {
+      clearTimeout(timer);
+      resolve(ready);
+    };
+    const timer = setTimeout(() => {
+      cancel();
+      resolve(false);
+    }, REPLY_WITHIN_MS);
+    const cancel = whenQuiet(
+      view,
+      () => finish(true),
+      () => finish(false),
+    );
+  });
+}
 
 /**
  * Applies UTF-16 `edits` (JS string offsets are UTF-16 already) from the end so earlier offsets
@@ -82,10 +105,30 @@ export async function handleRewrite(client: DocumentsClient, request: RewriteReq
   const current = (doc.state === "Dirty" || doc.state === "Saving") && doc.editSeq === request.journalSeq;
   const next = current ? applyEdits(doc.text, request.edits) : null;
   if (next === null || !fitsNoteRewrite(doc, next)) return reply(false, request.leaseId);
-  store.replace(doc.key, next);
+  const view = activeEditors.get(doc.id);
+  const deadline = Date.now() + REPLY_WITHIN_MS;
+  if (view && needsQuiet(view, next, request.edits)) {
+    const ready = await waitForComposition(view);
+    const latest = useDocuments.getState();
+    const fresh = latest.find(request.key);
+    if (
+      !ready ||
+      Date.now() >= deadline ||
+      activeEditors.get(doc.id) !== view ||
+      !quiet(view) ||
+      latest.windowClosing ||
+      latest.closingDocs[doc.id] ||
+      fresh?.id !== doc.id ||
+      fresh.leaseId !== request.leaseId ||
+      fresh.editSeq !== request.journalSeq ||
+      (fresh.state !== "Dirty" && fresh.state !== "Saving")
+    )
+      return reply(false, request.leaseId);
+  }
+  store.replace(doc.key, next, request.edits);
   const seq = useDocuments.getState().docs[doc.id]?.editSeq ?? Number.POSITIVE_INFINITY;
   store.save(doc.key);
-  return reply(await savedThrough(doc.id, seq, REPLY_WITHIN_MS));
+  return reply(await savedThrough(doc.id, seq, deadline - Date.now()));
 }
 
 /** Subscribes this window to rewrite requests; returns the unsubscribe function. */

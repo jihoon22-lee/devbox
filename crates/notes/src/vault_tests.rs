@@ -229,6 +229,30 @@ async fn create_names_from_the_title_renders_templates_and_never_replaces() -> T
 }
 
 #[tokio::test]
+async fn a_long_hangul_title_is_cut_to_a_name_the_disk_takes() -> T {
+    let name = crate::vault::note_file_name(&"가".repeat(200)).ok_or("no name")?;
+    // Room for the longest number a taken name gets.
+    assert!(crate::vault::with_suffix(&name, 100).len() <= 255, "{name}");
+    assert_eq!(name, format!("{}.md", "가".repeat(82)));
+
+    // The longest title the app sends, twice: the second one gets a number.
+    let n = fixture(&[]).await;
+    let create = || CreateNote {
+        folder: "".into(),
+        title: "가".repeat(85),
+        template: None,
+    };
+    for _ in 0..2 {
+        n.svc.create(create()).await.map_err(|e| format!("{e:?}"))?;
+    }
+    assert!(
+        n.read(&format!("{} 2.md", "가".repeat(82)))
+            .contains(&"가".repeat(85))
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn restore_takes_only_a_trashed_note_file() -> T {
     let n = fixture(&[]).await;
     n.write(".trash/2026-10-22/a.md", "a\n");

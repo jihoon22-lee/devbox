@@ -2,6 +2,7 @@
 //! image attachments, sanitized rendering and the `index.db` `notes` domain.
 //! Every write goes through `devbox-documents`. Note text, titles and paths are
 //! never written to logs or error details.
+mod append_once;
 pub mod attachments;
 mod code_spans;
 mod daily;
@@ -12,9 +13,15 @@ mod response_model;
 pub use response_model::*;
 pub mod frontmatter;
 mod index;
+mod insert;
+mod insert_model;
+mod insert_text;
 pub mod links;
 mod model;
+mod nesting;
 mod ops;
+mod pace;
+mod reading;
 mod rename;
 mod rename_edits;
 mod rename_journal;
@@ -22,6 +29,7 @@ mod rename_resume;
 pub mod render;
 mod service;
 mod settings;
+mod tagged;
 pub mod templates;
 mod tree;
 mod updates;
@@ -30,10 +38,14 @@ mod vault;
 pub use daily::{SUMMARY_END, replace_summary, summary_start};
 use devbox_protocol::{Done, Exporter, method, topic};
 pub use index::{NOTES_SCHEMA, NoSink, NoteSink, SinkNote};
+pub use insert_model::*;
+pub use insert_text::{DevboxLink, compose, devbox_link, masked_label};
 pub use model::*;
+pub use ops::InsertCandidate;
 pub use rename::StopAt;
 pub use service::{Clock, NotesConfig, NotesService, PcName, Today};
 pub use settings::{NotesSettings, SettingsError};
+pub use tagged::{TaggedNote, TaggedNotes, WithTag};
 
 method!(pub NotesRead = "notes.read", query, NotePath => NoteContent, NotesError);
 method!(pub NotesTree = "notes.tree", query, TreeParams => NoteTree, NotesError);
@@ -41,6 +53,7 @@ method!(pub NotesCreate = "notes.create", mutation, CreateNote => CreatedNote, N
 method!(pub NotesDelete = "notes.delete", mutation(reversible), NotePath => Trashed, NotesError);
 method!(pub NotesRestore = "notes.restore", mutation, RestoreNote => Done, NotesError);
 method!(pub NotesTags = "notes.tags", query, NoParams => Tags, NotesError);
+method!(pub NotesWithTag = "notes.with_tag", query, WithTag => TaggedNotes, NotesError);
 method!(pub NotesBacklinks = "notes.backlinks", query, NotePath => Backlinks, NotesError);
 method!(pub NotesResolve = "notes.resolve", query, ResolveLink => ResolvedLink, NotesError);
 method!(pub NotesRender = "notes.render", query, RenderNote => RenderedNote, NotesError);
@@ -54,6 +67,8 @@ method!(pub NotesAppend = "notes.append", mutation, AppendNote => Appended, Note
 method!(pub NotesInsertSummary = "notes.insert_summary", mutation, InsertSummary => SummaryInserted, NotesError);
 method!(pub NotesSelectResponseTarget = "notes.select_response_target", mutation, SelectResponseNote => ResponseNoteSelection, NotesError);
 method!(pub NotesAppendResponse = "notes.append_response", mutation, AppendResponseNote => ResponseNoteAppended, NotesError);
+method!(pub NotesInsertPreview = "notes.insert_preview", query, PreviewInsert => InsertPreview, NotesError);
+method!(pub NotesInsert = "notes.insert", mutation, InsertNote => InsertedNote, NotesError);
 topic!(pub NotesChangedTopic = "notes.changed", NotesChanged);
 topic!(pub NotesRewriteRequestTopic = "notes.rewrite_request", RewriteRequest);
 topic!(pub NotesRenameIncompleteTopic = "notes.rename_incomplete", RenameIncomplete);
@@ -67,6 +82,7 @@ pub fn export<X: Exporter>(x: &mut X) {
     x.method::<NotesDelete>();
     x.method::<NotesRestore>();
     x.method::<NotesTags>();
+    x.method::<NotesWithTag>();
     x.method::<NotesBacklinks>();
     x.method::<NotesResolve>();
     x.method::<NotesRender>();
@@ -78,6 +94,8 @@ pub fn export<X: Exporter>(x: &mut X) {
     x.method::<NotesDaily>();
     x.method::<NotesAppend>();
     x.method::<NotesInsertSummary>();
+    x.method::<NotesInsertPreview>();
+    x.method::<NotesInsert>();
     x.topic::<NotesChangedTopic>();
     x.topic::<NotesRewriteRequestTopic>();
     x.topic::<NotesRenameIncompleteTopic>();
@@ -102,6 +120,8 @@ mod render_tests;
 #[cfg(test)]
 mod sink_tests;
 #[cfg(test)]
+mod tagged_tests;
+#[cfg(test)]
 mod vault_tests;
 
 #[cfg(test)]
@@ -115,3 +135,12 @@ mod response_append_recovery_tests;
 
 #[cfg(test)]
 mod response_append_dirty_tests;
+
+#[cfg(test)]
+mod insert_tests;
+
+#[cfg(test)]
+mod reading_tests;
+
+#[cfg(test)]
+mod reading_guard_tests;

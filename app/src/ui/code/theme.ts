@@ -1,9 +1,10 @@
-import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { HighlightStyle, syntaxHighlighting, type TagStyle } from "@codemirror/language";
+import type { Extension } from "@codemirror/state";
 import { EditorView, tooltips } from "@codemirror/view";
 import { type Tag, tags } from "@lezer/highlight";
 
-/** The colours of code, for the editor and for the code in an answer. */
-export const codeColors: readonly { name: string; tag: Tag | readonly Tag[]; style: Record<string, string> }[] = [
+type TokenColor = { name: string; tag: Tag | readonly Tag[]; style: Record<string, string> };
+const CODE: readonly TokenColor[] = [
   { name: "comment", tag: tags.comment, style: { color: "var(--fg-muted)", fontStyle: "italic" } },
   { name: "keyword", tag: [tags.keyword, tags.operator, tags.modifier], style: { color: "var(--term-magenta)" } },
   { name: "string", tag: [tags.string, tags.special(tags.string), tags.regexp], style: { color: "var(--term-green)" } },
@@ -16,16 +17,21 @@ export const codeColors: readonly { name: string; tag: Tag | readonly Tag[]; sty
   { name: "type", tag: [tags.typeName, tags.className, tags.namespace], style: { color: "var(--term-yellow)" } },
   { name: "property", tag: [tags.propertyName, tags.attributeName], style: { color: "var(--term-cyan)" } },
   { name: "tag", tag: tags.tagName, style: { color: "var(--term-red)" } },
+  { name: "invalid", tag: tags.invalid, style: { color: "var(--term-red)", textDecoration: "underline" } },
+];
+const PROSE: readonly TokenColor[] = [
   { name: "heading", tag: tags.heading, style: { color: "var(--term-blue)", fontWeight: "bold" } },
   { name: "link", tag: tags.link, style: { color: "var(--term-cyan)", textDecoration: "underline" } },
   { name: "emphasis", tag: tags.emphasis, style: { fontStyle: "italic" } },
   { name: "strong", tag: tags.strong, style: { fontWeight: "bold" } },
-  { name: "invalid", tag: tags.invalid, style: { color: "var(--term-red)", textDecoration: "underline" } },
 ];
+
+/** The colours of code, for the editor and for the code in an answer. */
+export const tokenColors = [...CODE, ...PROSE];
 
 // CSS variables remain live when the app switches between dark and light themes.
 // Keep every editor color in this file, sharing the existing terminal and UI tokens.
-export const codeTheme = [
+export const codeLook: Extension = [
   // "fixed" popups are misplaced by the UI zoom. "absolute" ones are not, but a pane cuts them off at
   // its edge, so they are laid out inside the editor's own box.
   tooltips({ position: "absolute", tooltipSpace: (view) => view.scrollDOM.getBoundingClientRect() }),
@@ -72,5 +78,14 @@ export const codeTheme = [
       backgroundColor: "var(--selection)",
     },
   }),
-  syntaxHighlighting(HighlightStyle.define(codeColors.map(({ tag, style }) => ({ tag, ...style })))),
 ];
+
+const tagStyle = ({ tag, style }: TokenColor): TagStyle => ({ tag, ...style });
+export const codeStyle = HighlightStyle.define(tokenColors.map(tagStyle));
+/** For the code inside a note whose own text has another look. */
+export const fenceStyle = HighlightStyle.define(CODE.map(tagStyle));
+
+// Apart from the look: a note's edit view puts its extensions where these stand.
+export const codeColors: Extension = syntaxHighlighting(codeStyle);
+
+export const codeTheme = [codeLook, codeColors];

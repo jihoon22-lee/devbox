@@ -3,8 +3,10 @@
 //! tree paging in `tree.rs`.
 use crate::R;
 use crate::index::{NoteIndex, NoteSink};
+use crate::insert::InsertIntent;
 use crate::links::{markdown_note_target, normalize_link_key, path_key, pick};
 use crate::model::*;
+use crate::response_journal::{self, MAX_COMMITTED_RECEIPTS, RECEIPT_TTL};
 use crate::settings::NotesSettings;
 use crate::vault;
 use devbox_core::{CoreError, Hub, HubMessage, IndexDb};
@@ -237,13 +239,11 @@ impl NotesService {
             // Renames cut short by an earlier exit continue in the background.
             let resume = svc.clone();
             tokio::spawn(async move {
-                let dir = resume.response_dir();
+                let (responses, inserts) = (resume.response_dir(), resume.insert_dir());
                 let _ = tokio::task::spawn_blocking(move || {
-                    crate::response_journal::prune(
-                        &dir,
-                        crate::response_journal::MAX_COMMITTED_RECEIPTS,
-                        crate::response_journal::RECEIPT_TTL,
-                    )
+                    let (keep, age) = (MAX_COMMITTED_RECEIPTS, RECEIPT_TTL);
+                    response_journal::prune(&responses, keep, age);
+                    response_journal::prune_as::<InsertIntent>(&inserts, keep, age);
                 })
                 .await;
                 if resume.resume().await.is_err() {

@@ -167,6 +167,126 @@ async fn an_empty_value_and_a_name_without_one_are_passed_over() {
 }
 
 #[tokio::test]
+async fn a_log_ellipsis_does_not_turn_a_prefix_into_a_stored_value() {
+    let store = store(&["owned stored value", "left[REDACTED]right"]).await;
+    let known = store.open.known().await.expect("stored values");
+    let text = "left[REDACTED]right owned st…";
+    assert_eq!(known.find(text).as_slice(), std::slice::from_ref(&(0..19)));
+    let masked = known.mask(text);
+    assert_eq!(masked.text, "[REDACTED] owned st…");
+    assert_eq!(masked.count, 1);
+    assert_eq!(known.with_cut_titles().find(text), [0..19, 20..28]);
+}
+
+#[tokio::test]
+async fn a_value_cut_in_its_middle_is_masked_before_the_sign_of_the_cut() {
+    let store = store(&["owned stored value", "k\"ey of/the vault\nsecond line"]).await;
+    let known = store
+        .open
+        .known()
+        .await
+        .expect("stored values")
+        .with_cut_titles();
+    for (text, expected) in [
+        ("log in with owned stored v…", "log in with [REDACTED]…"),
+        ("log in with owned st…", "log in with [REDACTED]…"),
+        ("owned stored value…", "[REDACTED]…"),
+        // Escaped, and a line of a longer value.
+        ("?q=owned%20stored%20v…", "?q=[REDACTED]…"),
+        (r#"{"t":"k\"ey of\/the…"#, r#"{"t":"[REDACTED]…"#),
+        ("then second li…", "then [REDACTED]…"),
+    ] {
+        let masked = known.mask(text);
+        assert_eq!((masked.text, masked.count), (expected.into(), 1));
+        let again = known.mask(expected);
+        assert_eq!((again.text, again.count), (expected.into(), 0));
+    }
+}
+
+#[tokio::test]
+async fn a_value_cut_inside_an_escape_is_masked_up_to_the_sign_of_the_cut() {
+    let store = store(&["pass \"word\"/한🔑 end"]).await;
+    let known = store
+        .open
+        .known()
+        .await
+        .expect("stored values")
+        .with_cut_titles();
+    // Letter by letter, as three writers escape the value.
+    for letters in [
+        r#"p a s s \u0020 \" w o r d \" \/ \ud55c \ud83d\udd11 \u0020 e \u006e d"#,
+        "p a %73 s %20 %22 w o r d %22 %2F %ED%95%9C %F0%9F%94%91 %20 e %6e d",
+        r#"p \u0061 s %73 + \" w %6F r d %22 \/ 한 \uD83D\uDD11 + e n %64"#,
+    ] {
+        let letters: Vec<&str> = letters.split(' ').collect();
+        let written = letters.concat();
+        // The first eight are one byte each: as much as is worth hiding.
+        let enough = letters[..8].concat().len();
+        for (at, _) in written.char_indices().chain([(written.len(), ' ')]) {
+            let text = format!("log in with {}…", &written[..at]);
+            let expected = match at >= enough {
+                true => format!("log in with {MASK}…"),
+                false => text.clone(),
+            };
+            assert_eq!(known.mask(&text).text, expected, "{text}");
+            assert_eq!(known.mask(&expected).text, expected, "{text}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_ordinary_cut_text_stays_as_it_is() {
+    let store = store(&["owned stored value", "hunter2"]).await;
+    let known = store
+        .open
+        .known()
+        .await
+        .expect("stored values")
+        .with_cut_titles();
+    for text in [
+        "fix the storage of the vault that is owned by the other te…",
+        // Seven letters and fewer are too often an ordinary word.
+        "log in with owned s…",
+        "log in with hunt…",
+        // Not cut there.
+        "log in with owned stored v",
+        "log in with owned stored v… and more",
+        "…",
+    ] {
+        let masked = known.mask(text);
+        assert_eq!((masked.text, masked.count), (text.into(), 0));
+    }
+}
+
+#[tokio::test]
+async fn a_short_value_counts_in_a_name_only_as_a_whole_part_of_it() {
+    // In a name: `hunter2`, `pass-12`, `ab-1`, `ab1` and `a`.
+    let store = store(&["Hunter2", "Pass_12!", "Ab+1", "Ab1", "비밀 A!"]).await;
+    let known = store.open.known().await.expect("stored values");
+    for (name, held) in [
+        ("agent/log-in-with-hunter2-now", true),
+        ("agent/hunter2", true),
+        ("agent/hunter2-2", true),
+        ("hunter2/fix", true),
+        ("hunter2", true),
+        ("agent/log-in-with-pass-12", true),
+        ("agent/ab-1-again", true),
+        ("agent/chunter2x", false),
+        ("agent/log-in-with-hunter22", false),
+        ("agent/my-xhunter2", false),
+        ("agent/bypass-12", false),
+        ("agent/pass/12", false),
+        // Not the whole value.
+        ("agent/log-in-with-hunter", false),
+        // Three letters and fewer.
+        ("agent/ab1", false),
+        ("agent/a-plan", false),
+    ] {
+        assert_eq!(known.in_name(name), held, "{name}");
+    }
+}
+
+#[tokio::test]
 async fn a_masked_text_stays_as_it_is() {
     let jwt = "aaaaaaaaaa.bbbbbbbbbb.cccccccccc";
     // Parts of the mask itself, one that ends at its edge, and values that touch or cut a token.

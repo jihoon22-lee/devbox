@@ -1,11 +1,14 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ChatAsk, ChatItemBody, ItemStatus, RequestState, TimelineItem } from "../../../rpc/gen/rpc";
+import { SendToNote } from "../../notes/SendToNoteDialog";
+import { useSendToNote } from "../../notes/sendToNote";
+import { ProjectWire } from "../../projects/test-wire";
 import * as words from "./chatText";
 import { openedOf } from "./opened";
-import { answerRow, mountList, openRow, requestRow, row, sizedList, timelinePage } from "./testing";
+import { answerRow, mountList, openRow, requestRow, row, rpcWrapper, sizedList, timelinePage } from "./testing";
 
 vi.mock("./chatText", async (original) => {
   const actual = await original<typeof words>();
@@ -18,6 +21,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  useSendToNote.setState({ parcel: undefined });
   localStorage.clear();
 });
 
@@ -31,6 +35,31 @@ test("a user's instruction is named 나", async () => {
   await shown({ kind: "user", text: "고쳐 줘\n지금" });
   expect(screen.getByText("나")).toBeInTheDocument();
   expect(text()).toContain("고쳐 줘\n지금");
+});
+
+test("only a finished answer sends its Markdown and its task to the note preview", async () => {
+  const chat = await mount(openRow(1, "앞", 1));
+  const action = () => screen.queryByRole("button", { name: "노트로 보내기" });
+  expect(action()).toBeNull();
+  const text = "앞 **강조**\n\n- 항목";
+  await chat.push(row(1, { kind: "answer", text, questions: [] }));
+  expect(action()).toBeInTheDocument();
+  const wire = new ProjectWire();
+  render(<SendToNote />, { wrapper: rpcWrapper(wire) });
+  fireEvent.click(action()!);
+  // The name is masked separately, before it becomes a title.
+  const preview = "notes.insert_preview";
+  await waitFor(() => expect(wire.request(preview).params).toMatchObject({ text: "작업 a", sources: [] }));
+  await act(async () => wire.reply(preview, { text: "작업 a", masked: 0, path: "노트.md", rev: null }));
+  await waitFor(() =>
+    expect(wire.request(preview, 1).params).toMatchObject({
+      text,
+      sources: [{ kind: "task", id: "a", label: "작업 a" }],
+      place: { kind: "new", title: "작업 a" },
+    }),
+  );
+  expect(screen.getByRole("textbox", { name: "넣을 글" })).toHaveValue("");
+  expect(wire.requests("notes.insert")).toHaveLength(0);
 });
 
 test("an answer lists the choices of its questions as text", async () => {

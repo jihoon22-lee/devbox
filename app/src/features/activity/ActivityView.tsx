@@ -7,6 +7,7 @@ import { Button, Tabs } from "../../ui";
 import { startedHere } from "../../workbench/input";
 import { openTarget } from "../../workbench/open";
 import { noteTarget } from "../notes/notePaths";
+import { useNoteViews } from "../notes/noteViews";
 import { ActivityDay } from "./ActivityDay";
 import { ActivityWeek } from "./ActivityWeek";
 import { ActivityControls } from "./Consent";
@@ -44,6 +45,7 @@ export function ActivityView() {
         kind === "daily"
           ? await client.call("notes.daily", { date })
           : await client.call("notes.insert_summary", { date });
+      if ("created" in result && result.created) useNoteViews.getState().settle(result.path, true);
       if (mountedRef.current) openTarget(noteTarget(result.path), stayed() ? {} : { show: "behind" });
     } catch (failure) {
       if (mountedRef.current) {

@@ -436,3 +436,59 @@ async fn selected_note_keeps_the_requested_vault_with_an_overlapping_project_roo
         .expect("same selected path");
     assert_eq!(fx.read("daily/a.md"), "keep\nresponse\n");
 }
+
+fn selected_vault(fx: &Fx) -> (&std::path::Path, u64, u64) {
+    use std::os::unix::fs::MetadataExt;
+    let meta = fx.vault.metadata().expect("vault metadata");
+    (&fx.vault, meta.dev(), meta.ino())
+}
+
+#[tokio::test]
+async fn scope_probe_never_follows_a_link_to_another_parent() -> T {
+    let fx = Fx::new();
+    fx.write("real/a.md", "a\n");
+    std::os::unix::fs::symlink("real", fx.vault.join("ops"))?;
+    let answer = fx
+        .svc
+        .can_write(&key("ops/new.md"), selected_vault(&fx), "private\n")
+        .await;
+    assert_eq!(domain(answer), DocumentsError::OutOfScope);
+    assert!(fx.ledger().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn can_write_tries_the_nearest_folder_and_leaves_nothing_there() -> T {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let fx = Fx::new();
+    fx.write("ops/a.md", "a\n");
+    let ops = fx.vault.join("ops");
+    let asked = async |path: &str| {
+        let answer = fx
+            .svc
+            .can_write(&key(path), selected_vault(&fx), "next text\n")
+            .await;
+        assert_eq!(files(&ops), [ops.join("a.md")], "{path}");
+        assert_eq!(files(&fx.vault), std::slice::from_ref(&ops), "{path}");
+        assert!(fx.ledger().is_empty(), "{path}");
+        answer
+    };
+    let inside = ["ops/a.md", "ops/new.md", "ops/b/c/new.md"];
+    for path in inside.into_iter().chain(["b/c/new.md", "new.md"]) {
+        assert!(asked(path).await.map_err(|e| format!("{e:?}"))?, "{path}");
+    }
+    assert_eq!(domain(asked("../a.md").await), DocumentsError::OutOfScope);
+    if fs::metadata(&ops)?.uid() == 0 {
+        return Ok(()); // Nothing is refused to root.
+    }
+    fs::set_permissions(&ops, fs::Permissions::from_mode(0o555))?;
+    let mut refused = Vec::new();
+    for path in inside {
+        refused.push(asked(path).await.map_err(|e| format!("{e:?}")));
+    }
+    let above = asked("new.md").await;
+    fs::set_permissions(&ops, fs::Permissions::from_mode(0o755))?;
+    assert_eq!(refused, [Ok(false), Ok(false), Ok(false)]);
+    assert!(above.map_err(|e| format!("{e:?}"))?);
+    Ok(())
+}

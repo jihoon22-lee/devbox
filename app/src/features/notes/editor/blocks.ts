@@ -1,0 +1,521 @@
+/**
+ * The one field that draws whole blocks: in place of their text, or line by line. Every kind of block that is
+ * drawn has its `Drawer`; the front matter is one of them. What is folded is hidden here as well.
+ */
+import { syntaxTree } from "@codemirror/language";
+import {
+  type ChangeDesc,
+  EditorSelection,
+  type EditorState,
+  type Extension,
+  MapMode,
+  Prec,
+  type Range,
+  RangeSet,
+  RangeValue,
+  type Text,
+  type Transaction,
+} from "@codemirror/state";
+import { Decoration, type DecorationSet, type EditorView } from "@codemirror/view";
+import { span } from "../blocks/unit";
+import { noteParser, type SyntaxNode } from "../markdown/language";
+import { callout } from "./drawn/callout";
+import { code } from "./drawn/code";
+import { database } from "./drawn/database";
+import { diagram } from "./drawn/diagram";
+import { picture } from "./drawn/picture";
+import { front as properties } from "./drawn/properties";
+import { type Fold, foldOf, folds, holds, setFold } from "./folds";
+import { front } from "./front";
+import { atoms, drawn, field, keys } from "./guard";
+import { held } from "./held";
+import { asks } from "./marks";
+import { attached, table } from "./table/grid";
+import { enterTable } from "./table/keys";
+import { entered, placed } from "./touch";
+
+/**
+ * A top-level block. `from` and `to` are whole lines, and `text` is theirs, made when it is first read. A place
+ * of `node` less `shift` is one in `text`. The front matter is named "FrontMatter" and has the node of the note.
+ */
+export interface Seen {
+  name: string;
+  from: number;
+  to: number;
+  readonly text: string;
+  node: SyntaxNode;
+  shift: number;
+}
+
+/** Draws one kind of block. Null for any other kind, and for a block that is to be seen as it is written. */
+export interface Drawer {
+  draw(state: EditorState, seen: Seen): readonly Range<Decoration>[] | null;
+}
+
+/** They are asked in order, and the first answer is taken. */
+export const drawers: readonly Drawer[] = [properties, callout, picture, diagram, database, code, table];
+
+class Block implements Seen {
+  private made?: string;
+  constructor(
+    private readonly doc: Text,
+    readonly name: string,
+    readonly from: number,
+    readonly to: number,
+    readonly node: SyntaxNode,
+    readonly shift: number,
+  ) {}
+  get text(): string {
+    return (this.made ??= this.doc.sliceString(this.from, this.to));
+  }
+}
+
+/** The place of a block that is drawn. What is typed at an end of it belongs to it. */
+class Part extends RangeValue {
+  override startSide = -1;
+  override endSide = 1;
+}
+const part = new Part();
+
+interface Span {
+  from: number;
+  to: number;
+}
+
+interface Screen {
+  drawn: DecorationSet;
+  /** Those of `drawn` that stand in place of a block. */
+  whole: DecorationSet;
+  /** Where the drawn blocks are. */
+  parts: RangeSet<Part>;
+  /**
+   * All that is folded, also with nothing to hide, and of it what is hidden now: not what the cursor is in, nor
+   * what is in another one.
+   */
+  closed: readonly Fold[];
+  hidden: readonly Fold[];
+  /** Closed folds kept visible by the current selection, including nested ones. */
+  revealed: readonly Fold[];
+  search: boolean;
+  folded: DecorationSet;
+  /** What it was made from: the tree, the start of the last block that may be cut, the end of the front matter. */
+  tree: ReturnType<typeof syntaxTree> | null;
+  known: number;
+  body: number;
+  selection: EditorSelection;
+}
+const EMPTY: Screen = {
+  drawn: Decoration.none,
+  whole: Decoration.none,
+  parts: RangeSet.empty,
+  closed: [],
+  hidden: [],
+  revealed: [],
+  search: false,
+  folded: Decoration.none,
+  tree: null,
+  known: 0,
+  body: 0,
+  selection: EditorSelection.single(0),
+};
+
+const ALL = Number.POSITIVE_INFINITY;
+/** The longest block that is read apart from the note, in letters. */
+const APART = 32 * 1024;
+const hide = Decoration.replace({});
+const replaces = ({ value, from, to }: Range<Decoration>) => !!value.spec.block && value.point && from < to;
+
+/** What is drawn anew: the decorations of the blocks that begin in `cuts`. */
+class Fresh {
+  readonly drawn: Range<Decoration>[] = [];
+  readonly parts: Range<Part>[] = [];
+  readonly closed = new Map<number, Fold>();
+  readonly cuts: Span[] = [];
+  constructor(
+    private readonly state: EditorState,
+    private readonly checkFolds = true,
+  ) {}
+
+  block(name: string, { from, to }: Span, node: SyntaxNode, shift: number) {
+    const seen = new Block(this.state.doc, name, from, to, node, shift);
+    for (const drawer of drawers) {
+      const found = drawer.draw(this.state, seen);
+      if (!found) continue;
+      this.drawn.push(...found);
+      this.parts.push(part.range(from, to));
+      return;
+    }
+  }
+  /** A block of the note's own tree. */
+  node(node: SyntaxNode) {
+    const lines = span(this.state.doc, node);
+    this.block(node.name, lines, node, lines.from);
+    if (this.checkFolds) this.fold(node);
+  }
+  fold(node: SyntaxNode) {
+    const fold = foldOf(this.state, node, true);
+    if (fold) this.closed.set(fold.at, fold);
+  }
+  has(at: number, through = at) {
+    const cut = this.cuts[firstEndingAt(this.cuts, at + 1)];
+    return !!cut && cut.from <= through;
+  }
+}
+
+/** The end of the last line of the front matter; -1 without one. */
+const frontTo = (doc: Text, body: number) => (body && doc.sliceString(body - 1, body) === "\n" ? body - 1 : body || -1);
+
+function knownTo(doc: Text, tree: ReturnType<typeof syntaxTree>, body: number): number {
+  if (tree.length >= doc.length) return ALL;
+  const last = tree.topNode.lastChild;
+  return last && last.from >= body ? doc.lineAt(last.from).from : body;
+}
+
+/**
+ * The first block to draw again for a change at `at`: the one in front of the block that is nearest to it. Null
+ * when that is the first one of the note, or none.
+ */
+function before(doc: Text, top: SyntaxNode, at: number, body: number): SyntaxNode | null {
+  const above = top.childBefore(doc.lineAt(at).to + 1)?.prevSibling;
+  return above && above.from >= body ? above : null;
+}
+function firstOf(top: SyntaxNode, body: number): SyntaxNode | null {
+  let node = top.childAfter(body);
+  while (node && node.from < body) node = node.nextSibling;
+  return node;
+}
+
+/** Sorted, and those that meet as one. */
+function merged(spans: Span[]): Span[] {
+  const found: Span[] = [];
+  for (const { from, to } of spans.sort((a, b) => a.from - b.from)) {
+    const last = found.at(-1);
+    if (last && from <= last.to) last.to = Math.max(last.to, to);
+    else found.push({ from, to });
+  }
+  return found;
+}
+
+/**
+ * Draws the blocks at `spans` again, and on until one comes that is the same as before. `same`: whether the
+ * block that begins at a place was there before, with the same name and length.
+ */
+function draw(fresh: Fresh, state: EditorState, made: Screen, spans: Span[], same: (node: SyntaxNode) => boolean) {
+  const { doc } = state;
+  const { known, body } = made;
+  const top = (made.tree as ReturnType<typeof syntaxTree>).topNode;
+  const end = frontTo(doc, body);
+  if (spans.some(({ from }) => from <= end)) {
+    fresh.cuts.push({ from: 0, to: body || 1 });
+    fresh.block("FrontMatter", { from: 0, to: end }, top, 0);
+  }
+  /** Where the last cut ended, and the block there. */
+  let done = body;
+  let next: SyntaxNode | null = firstOf(top, body);
+  for (const { from, to } of spans) {
+    // A change of the front matter may be one of the blocks behind it: to the parser it is text as well.
+    // One behind what is parsed may have cut the last block that is whole.
+    let node = before(doc, top, Math.max(Math.min(from, known), body), body);
+    let start = node ? doc.lineAt(node.from).from : done;
+    if (!node || start < done) [node, start] = [next, done];
+    let stop = known;
+    for (; node; node = node.nextSibling) {
+      const at = doc.lineAt(node.from).from;
+      if (at >= known) break;
+      if (at > to && same(node)) {
+        stop = at;
+        break;
+      }
+      fresh.node(node);
+    }
+    fresh.cuts.push({ from: start, to: stop });
+    if (stop === known) return;
+    [done, next] = [stop, node];
+  }
+}
+
+/** First interval ending at or after pos. Hidden folds and redraw spans are disjoint and in order. */
+export function firstEndingAt(intervals: readonly Span[], pos: number): number {
+  let low = 0;
+  let high = intervals.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (intervals[mid]!.to < pos) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+/** For folds in order only the first selection ending past the visible line can open each fold. */
+function heldBy({ selection: { ranges }, search }: Screen) {
+  let next = 0;
+  return (fold: Fold) => {
+    while (next < ranges.length && ranges[next]!.to <= fold.from) next++;
+    return next < ranges.length && holds(fold, ranges[next]!, search);
+  };
+}
+
+function visibility(closed: readonly Fold[], made: Screen, before?: Screen) {
+  const held = heldBy(made);
+  if (before && before.closed === closed && before.revealed.every(held)) {
+    const { hidden, revealed, folded } = before;
+    const enters = made.selection.ranges.some((range) => {
+      // A search opens everything it crosses. Other selections open only at their ends.
+      const first = hidden[firstEndingAt(hidden, range.from + (range.empty ? 0 : 1))];
+      if (first && holds(first, range, made.search)) return true;
+      if (range.empty || made.search) return false;
+      const last = hidden[firstEndingAt(hidden, range.to)];
+      return last && holds(last, range);
+    });
+    if (!enters) return { hidden, revealed, folded };
+  }
+  const opens = heldBy(made);
+  const hidden: Fold[] = [];
+  const revealed: Fold[] = [];
+  let until = -1;
+  for (const fold of closed) {
+    if (fold.to === fold.from || fold.at <= until) continue;
+    if (opens(fold)) revealed.push(fold);
+    else {
+      hidden.push(fold);
+      until = fold.to;
+    }
+  }
+  const folded = Decoration.set(hidden.map(({ from, to }) => hide.range(from, to)));
+  return { hidden, revealed, folded };
+}
+
+/** What a state is drawn from. */
+function basis(state: EditorState): Screen {
+  const tree = syntaxTree(state);
+  const body = state.field(front);
+  return { ...EMPTY, tree, body, known: knownTo(state.doc, tree, body), selection: state.selection };
+}
+
+function create(state: EditorState): Screen {
+  const made = basis(state);
+  const fresh = new Fresh(state);
+  draw(fresh, state, made, [{ from: 0, to: state.doc.length }], () => false);
+  const closed = [...fresh.closed.values()];
+  return {
+    ...made,
+    drawn: Decoration.set(fresh.drawn, true),
+    whole: Decoration.set(fresh.drawn.filter(replaces), true),
+    parts: RangeSet.of(fresh.parts, true),
+    closed,
+    ...visibility(closed, made),
+  };
+}
+
+/** Behind what the parser has come to only the drawn blocks whose text has changed are read, each by itself. */
+function readApart(fresh: Fresh, state: EditorState, parts: RangeSet<Part>, known: number, changed: readonly Span[]) {
+  const { doc } = state;
+  const found: Span[] = [];
+  for (const { from, to } of changed)
+    parts.between(Math.max(from, known), Math.max(to, known), (from, to) => {
+      if (from >= known) found.push({ from: doc.lineAt(from).from, to: doc.lineAt(to).to });
+    });
+  for (const { from, to } of merged(found)) {
+    if (to - from > APART) continue;
+    const top = noteParser.parse(doc.sliceString(from, to)).topNode;
+    fresh.cuts.push({ from, to: to + 1 });
+    for (let node = top.firstChild; node; node = node.nextSibling) {
+      const lines = { from: doc.lineAt(from + node.from).from, to: Math.min(to, span(doc, moved(node, from)).to) };
+      fresh.block(node.name, lines, node, lines.from - from);
+    }
+  }
+}
+/** A node of a piece that begins at `by`, as far as `span` asks. */
+const moved = ({ name, from, to }: SyntaxNode, by: number) => ({ name, from: from + by, to: to + by }) as SyntaxNode;
+
+/** The folds that are closed after a change. Those with nothing drawn again in them and right below stay. */
+function closedAfter(value: Screen, made: Screen, tr: Transaction, fresh: Fresh): Fold[] {
+  const { state, changes } = tr;
+  const { doc } = state;
+  const { closed } = fresh;
+  const opened = new Set(
+    tr.effects.filter((effect) => effect.is(setFold) && !effect.value.closed).map(({ value }) => value.at),
+  );
+  for (const fold of value.closed) {
+    const at = tr.docChanged ? changes.mapPos(fold.at, 1, MapMode.TrackAfter) : fold.at;
+    if (at === null || opened.has(at)) continue;
+    let is = fold;
+    if (tr.docChanged) {
+      const line = doc.lineAt(at);
+      if (line.from !== at) continue;
+      is = { ...fold, at, from: line.to, to: doc.lineAt(changes.mapPos(fold.to, 1)).to };
+    }
+    if (at < made.known) {
+      const own = closed.get(at);
+      if (!own && !fresh.has(at)) {
+        // One that ends where the parser has come to may end elsewhere by now, and one with nothing to hide
+        // tells no end.
+        const touched = is.to === is.from || is.to + 1 >= made.known || fresh.has(at, is.to + 1);
+        const node = touched ? made.tree?.topNode.childAfter(at) : null;
+        if (node) fresh.fold(node);
+        else closed.set(at, is);
+      }
+      // The next heading may come where the parser has not been yet.
+      const now = closed.get(at);
+      if (now && now.to >= made.known && now.to < is.to) closed.set(at, { ...now, to: is.to });
+    } else closed.set(at, is);
+  }
+  return [...closed.values()].sort((a, b) => a.at - b.at);
+}
+
+function update(value: Screen, tr: Transaction): Screen {
+  // While a button is down what is drawn stays, or the text would move away under the pointer. The marks ask
+  // for it with the release.
+  if (tr.isUserEvent("select.pointer") && !tr.docChanged && !asks(tr)) return value;
+  const { state, startState, changes } = tr;
+  if (state.readOnly !== startState.readOnly) return create(state);
+  const made = basis(state);
+  const { known, body, selection } = made;
+  const set = tr.effects.filter((effect) => effect.is(setFold));
+  made.search = tr.selection
+    ? tr.isUserEvent("select.search")
+    : !tr.docChanged && !set.length && value.search && selection.eq(value.selection);
+  const checkFolds = tr.docChanged || !!set.length || made.tree !== value.tree;
+  const focus = state.field(held, false),
+    prior = startState.field(held, false);
+  const same = focus === prior && !checkFolds && made.search === value.search && selection.eq(value.selection);
+  if (same && state.field(placed) === startState.field(placed, false)) return value;
+
+  const changed: Span[] = [];
+  changes.iterChangedRanges((_from, _to, from, to) => changed.push({ from, to }));
+  const at = (pos: number): Span => ({ from: pos, to: pos });
+  const cursors = selection.ranges.flatMap(({ from, to }) => [at(from), at(to)]);
+  const former = value.selection.ranges.flatMap(({ from, to }) => [at(changes.mapPos(from)), at(changes.mapPos(to))]);
+  const spans = [...changed, ...cursors, ...former, ...set.map((effect) => at(effect.value.at))];
+  if (focus) spans.push(at(focus.from));
+  if (prior) spans.push(at(changes.mapPos(prior.from, 1)));
+  const was = value.known === ALL ? ALL : changes.mapPos(value.known, -1);
+  if (was < known) spans.push({ from: was, to: Math.min(known, state.doc.length) });
+  const end = changes.mapPos(value.body, -1);
+  if (body !== end) spans.push({ from: 0, to: Math.max(body, end) });
+
+  const fresh = new Fresh(state, checkFolds);
+  let back: ChangeDesc | undefined;
+  draw(fresh, state, made, merged(spans), (node) => {
+    const from = tr.docChanged ? (back ??= changes.invertedDesc).mapPos(node.from, 1) : node.from;
+    if (from < value.body || from >= value.known) return false;
+    const old = value.tree?.topNode.childAfter(from);
+    // A table's text may be identical while a list or quote now ends immediately above it.
+    if (
+      node.name === "Table" &&
+      old &&
+      attached(old, startState.doc.lineAt(old.from).from) !== attached(node, state.doc.lineAt(node.from).from)
+    )
+      return false;
+    return old?.from === from && old.name === node.name && old.to - old.from === node.to - node.from;
+  });
+
+  const carried = value.parts.map(changes);
+  const whole = value.whole.map(changes);
+  /** A picture replaces one line. Its paragraph can start much earlier. */
+  const opened = new Set<number>();
+  if (known < ALL) {
+    readApart(fresh, state, carried, known, merged(changed));
+    for (const { from } of cursors)
+      if (from >= known)
+        whole.between(from, from, (from, to) => {
+          if (from >= known && entered(state, from, to)) opened.add(from);
+        });
+  }
+  const bounds = { filterFrom: ALL, filterTo: 0 };
+  for (const { from, to } of [...fresh.cuts, ...[...opened].map(at)]) {
+    bounds.filterFrom = Math.min(bounds.filterFrom, from);
+    bounds.filterTo = Math.max(bounds.filterTo, Math.min(to, state.doc.length));
+  }
+  const stays = (from: number, to: number, value: Decoration) =>
+    !fresh.has(from) && !(opened.has(from) && replaces({ from, to, value } as Range<Decoration>));
+  const closed =
+    checkFolds && (value.closed.length || fresh.closed.size) ? closedAfter(value, made, tr, fresh) : value.closed;
+  return {
+    ...made,
+    drawn: value.drawn.map(changes).update({ ...bounds, filter: stays, add: fresh.drawn, sort: true }),
+    whole: whole.update({ ...bounds, filter: stays, add: fresh.drawn.filter(replaces), sort: true }),
+    parts: carried.update({ ...bounds, filter: (from) => !fresh.has(from), add: fresh.parts, sort: true }),
+    closed,
+    ...visibility(closed, made, value),
+  };
+}
+
+/** Without anything drawn the note is as it is written. */
+const screen = field<Screen>({
+  create,
+  update,
+  empty: EMPTY,
+  moved: () => EMPTY,
+  provide: (own) => [drawn(own, (value) => value.drawn), drawn(own, (value) => value.folded)],
+});
+
+/** The folds that hide something now, none of them in another one. */
+export const hiddenFolds = (state: EditorState): readonly Fold[] => state.field(screen, false)?.hidden ?? [];
+
+/** The hidden interval at a position, including its visible heading or callout title. */
+export function hiddenAt(state: EditorState, pos: number): Fold | undefined {
+  const hidden = hiddenFolds(state);
+  const fold = hidden[firstEndingAt(hidden, pos)];
+  return fold && fold.at <= pos ? fold : undefined;
+}
+
+/** What has to be unfolded for the line that begins at `at` to be seen, and to show what is under it. */
+export const foldsOver = (state: EditorState, at: number): Fold[] =>
+  (state.field(screen, false)?.closed ?? []).filter((fold) => fold.at === at || (fold.from < at && at <= fold.to));
+
+/** The block at `pos` that something else stands for now. */
+export function drawnAt(state: EditorState, pos: number): Span | null {
+  let found: Span | null = null;
+  state.field(screen, false)?.whole.between(pos, pos, (from, to) => {
+    found = { from, to };
+    return false;
+  });
+  const at = found as Span | null;
+  const fold = at && hiddenAt(state, at.from);
+  return at && fold && fold.from < at.from && at.to <= fold.to ? null : at;
+}
+
+/** Whether the cursor is in the last row of its line, or the first one, up to `end`. */
+export function atEdge(view: EditorView, head: number, end: number, forward: boolean): boolean {
+  const is = view.coordsAtPos(head, forward ? 1 : -1);
+  const edge = view.coordsAtPos(end, forward ? -1 : 1);
+  return !is || !edge || (forward ? is.bottom > edge.top : is.top < edge.bottom);
+}
+
+/** Puts the cursor into the text of the drawn block at `pos`. CodeMirror goes over what something stands for. */
+export function enterAt(view: EditorView, pos: number, forward: boolean): boolean {
+  const { state } = view;
+  const block = state.readOnly || pos < 0 || pos > state.doc.length ? null : drawnAt(state, pos);
+  if (!block) return false;
+  if (syntaxTree(state).topNode.childAfter(block.from)?.name === "Table" && state.field(held, false) !== undefined) {
+    view.dispatch(enterTable(block.from, { row: forward ? 0 : Infinity, column: 0 }));
+    return true;
+  }
+  const anchor = forward ? block.from : state.doc.lineAt(block.to).from;
+  view.dispatch({ selection: { anchor }, scrollIntoView: true, userEvent: "select" });
+  return true;
+}
+const enter = (forward: boolean) => (view: EditorView) => {
+  const { doc, selection } = view.state;
+  const { empty, head } = selection.main;
+  if (!empty || selection.ranges.length > 1) return false;
+  const line = doc.lineAt(head);
+  const end = forward ? line.to : line.from;
+  return atEdge(view, head, end, forward) && enterAt(view, forward ? end + 1 : end - 1, forward);
+};
+
+export const blocks: Extension = [
+  placed,
+  front,
+  folds,
+  screen,
+  atoms((view) => view.state.field(screen, false)?.whole ?? RangeSet.empty),
+  atoms((view) => view.state.field(screen, false)?.folded ?? RangeSet.empty),
+  Prec.high(
+    keys([
+      { key: "ArrowDown", run: enter(true) },
+      { key: "ArrowUp", run: enter(false) },
+    ]),
+  ),
+];

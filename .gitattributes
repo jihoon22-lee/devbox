@@ -5,3 +5,4 @@
 Cargo.lock merge=lockfile
 pnpm-lock.yaml merge=lockfile
 app/src/rpc/gen/rpc.ts merge=lockfile
+crates/notes/tests/fixtures/awkward/** -text

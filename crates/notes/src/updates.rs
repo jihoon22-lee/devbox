@@ -2,6 +2,7 @@
 use crate::index::{SinkNote, analyze};
 use crate::model::{NotesChanged, NotesError};
 use crate::service::{NotesService, VAULT};
+use crate::tree::Snapshots;
 use crate::vault::{self, hidden, is_note};
 use crate::{NotesChangedTopic, R};
 use devbox_protocol::{Fail, Internal};
@@ -78,6 +79,8 @@ impl NotesService {
         .await
         .internal("scan note vault")?;
         let mut changed: Vec<String> = fresh.iter().map(|n| n.path.clone()).collect();
+        // Before any note leaves the index: the tree must not call itself whole without it.
+        let mut flipped = incomplete && self.mark_tree(|tree| tree.scanned = false);
         let mut fresh = fresh;
         let mut bodies = bodies;
         while !fresh.is_empty() {
@@ -107,7 +110,13 @@ impl NotesService {
             .await
             .internal("write note index")?;
         changed.extend(gone);
-        self.changed(changed);
+        if !incomplete {
+            flipped = self.mark_tree(|tree| {
+                tree.scanned = true;
+                tree.unread.clear();
+            });
+        }
+        self.changed(changed, flipped);
         if incomplete {
             *partial = Some(revision);
         } else {
@@ -182,6 +191,9 @@ impl NotesService {
     }
     async fn refresh_locked(&self, paths: Vec<String>, partial: &mut Option<u64>) -> R<()> {
         let mut changed = Vec::new();
+        let mut flipped = false;
+        // Read, or found to be gone: no longer missing for want of reading.
+        let mut settled = Vec::new();
         for path in paths {
             if hidden(&path) {
                 continue;
@@ -190,6 +202,9 @@ impl NotesService {
             let read = tokio::task::spawn_blocking(move || vault::read_checked(&root, &rel))
                 .await
                 .internal("read note")?;
+            if !matches!(&read, Err(e) if e.kind() != std::io::ErrorKind::NotFound) {
+                settled.push(path.clone());
+            }
             match read {
                 Ok((hash, text)) if is_note(&path) => {
                     let known = self.s.index.hash_of(path.clone()).await;
@@ -216,6 +231,9 @@ impl NotesService {
                     // that its references disappeared with the index entry.
                     if error.kind() != std::io::ErrorKind::NotFound {
                         partial.get_or_insert_with(|| self.s.committed.load(Ordering::SeqCst));
+                        flipped |= self.mark_tree(|tree| {
+                            tree.unread.insert(path.clone());
+                        });
                     }
                     self.s.sink.removed(vec![path.clone()]).await;
                     let gone = self.s.index.remove(vec![path]).await;
@@ -223,11 +241,21 @@ impl NotesService {
                 }
             }
         }
-        self.changed(changed);
+        flipped |= self.mark_tree(|tree| {
+            for path in &settled {
+                tree.unread.remove(path);
+            }
+        });
+        self.changed(changed, flipped);
         Ok(())
     }
-    fn changed(&self, mut paths: Vec<String>) {
-        if paths.is_empty() {
+    fn mark_tree(&self, change: impl FnOnce(&mut Snapshots)) -> bool {
+        self.s.tree.lock().expect("tree").mark(change)
+    }
+    /// Screens read again on a new `rev`, so a flip of the tree's completeness is told
+    /// even when no note changed.
+    fn changed(&self, mut paths: Vec<String>, flipped: bool) {
+        if paths.is_empty() && !flipped {
             return;
         }
         paths.truncate(CHANGED_PATHS);

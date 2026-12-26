@@ -42,6 +42,7 @@ zeroize = { version = "1", features = ["derive"] }
 data-encoding = "2"
 anyhow = "1"
 ammonia = "4"
+html5ever = "0.40"
 axum = { version = "0.8", features = ["ws"] }
 bytes = "1"
 clap = { version = "4", features = ["derive"] }
@@ -54,7 +55,7 @@ libc = "0.2"
 mimalloc = "0.1"
 regex-syntax = "0.8"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
-rustix = { version = "1.1", features = ["fs"] }
+rustix = { version = "1.1", features = ["fs", "time"] }
 rusqlite = { version = "0.32", features = ["bundled", "backup"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }

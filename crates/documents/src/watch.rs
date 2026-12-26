@@ -10,18 +10,20 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 use tokio::sync::mpsc;
 
-const BATCH: Duration = Duration::from_millis(300);
+#[path = "watch_feed.rs"]
+mod feed;
+use feed::{ARRIVED, Batch, GONE};
+
 const EVENT_CHANNEL_CAP: usize = 256;
-const MAX_BATCH_PATHS: usize = 2_048;
 const MAX_KNOWN_PATHS: usize = 8_192;
 const MAX_WATCHED_DIRS: usize = 256;
+/// Notes looked at below the folders of one batch: the cap of the notes' own first scan.
+const MAX_FOLDER_NOTES: usize = 20_000;
 
 #[derive(Default)]
 struct State {
-    watcher: Option<RecommendedWatcher>,
     vault: Option<(String, PathBuf)>,
     dirs: HashMap<PathBuf, usize>,
     watched_dirs: HashSet<PathBuf>,
@@ -47,70 +49,69 @@ impl State {
 }
 
 pub struct Watch {
+    /// Its own lock, because watching the vault walks all of it. Taken before `state`,
+    /// never while `state` is held.
+    watcher: Mutex<Option<RecommendedWatcher>>,
     state: Mutex<State>,
     hub: Arc<Hub>,
     rev: Arc<AtomicU64>,
+    #[cfg(test)]
+    feed: Mutex<Option<(mpsc::Sender<feed::Message>, Arc<feed::Signals>)>>,
 }
 
 impl Watch {
     pub fn new(hub: Arc<Hub>, rev: Arc<AtomicU64>) -> Self {
         Self {
+            watcher: Mutex::default(),
             state: Mutex::default(),
             hub,
             rev,
+            #[cfg(test)]
+            feed: Mutex::default(),
         }
+    }
+    /// What the kernel sends when its queue overflowed.
+    #[cfg(test)]
+    fn overflow(&self) {
+        let (tx, signals) = self.feed.lock().expect("feed").clone().expect("started");
+        let event = notify::Event::new(notify::EventKind::Other);
+        feed::forward(
+            &tx,
+            &signals,
+            Ok(event.set_flag(notify::event::Flag::Rescan)),
+        );
     }
     /// Creates the inotify watcher and its batching task (needs a tokio runtime).
     pub fn start(self: &Arc<Self>) {
-        let mut st = self.state.lock().expect("watch");
-        if st.watcher.is_some() {
+        let mut slot = self.watcher.lock().expect("watcher");
+        if slot.is_some() {
             return;
         }
-        let (tx, mut rx) = mpsc::channel::<Vec<PathBuf>>(EVENT_CHANNEL_CAP);
-        let handler = move |event: notify::Result<notify::Event>| {
-            // Our own hash reads raise open/close-nowrite events; only changes matter.
-            if let Ok(event) = event
-                && !matches!(event.kind, notify::EventKind::Access(_))
-                && let Err(mpsc::error::TrySendError::Full(_)) = tx.try_send(event.paths)
-            {
-                tracing::debug!("document watch event queue full; dropping burst");
-            }
-        };
+        let (tx, rx) = mpsc::channel(EVENT_CHANNEL_CAP);
+        let signals = Arc::new(feed::Signals::default());
+        #[cfg(test)]
+        {
+            *self.feed.lock().expect("feed") = Some((tx.clone(), signals.clone()));
+        }
+        let seen = signals.clone();
+        let handler = move |event| feed::forward(&tx, &seen, event);
         let config = notify::Config::default().with_follow_symlinks(false);
         match RecommendedWatcher::new(handler, config) {
-            Ok(watcher) => st.watcher = Some(watcher),
+            Ok(watcher) => *slot = Some(watcher),
             Err(_) => {
                 tracing::warn!("document watcher unavailable");
                 return;
             }
         }
-        let watch = Arc::downgrade(self);
-        tokio::spawn(async move {
-            while let Some(first) = rx.recv().await {
-                let mut batch = HashSet::new();
-                extend_capped(&mut batch, first, MAX_BATCH_PATHS);
-                let deadline = tokio::time::sleep(BATCH);
-                tokio::pin!(deadline);
-                while batch.len() < MAX_BATCH_PATHS {
-                    tokio::select! {
-                        _ = &mut deadline => break,
-                        more = rx.recv() => match more {
-                            Some(paths) => extend_capped(&mut batch, paths, MAX_BATCH_PATHS),
-                            None => break,
-                        },
-                    }
-                }
-                let Some(watch) = watch.upgrade() else { break };
-                let _ = tokio::task::spawn_blocking(move || watch.check(batch)).await;
-            }
-        });
+        tokio::spawn(feed::run(rx, signals, Arc::downgrade(self)));
     }
     pub fn watch_vault(&self, id: &str, root: &Path) {
-        let mut st = self.state.lock().expect("watch");
-        let Some(watcher) = st.watcher.as_mut() else {
+        let mut slot = self.watcher.lock().expect("watcher");
+        let Some(watcher) = slot.as_mut() else {
             return;
         };
         if watcher.watch(root, RecursiveMode::Recursive).is_ok() {
+            let mut st = self.state.lock().expect("watch");
             st.watched_dirs.retain(|d| !d.starts_with(root));
             st.vault = Some((id.into(), root.into()));
         } else {
@@ -133,22 +134,32 @@ impl Watch {
         let count = st.dirs.entry(dir.clone()).or_default();
         *count += 1;
         let first = *count == 1;
-        if first && !Self::in_vault(&st, &dir) {
-            if st.watched_dirs.len() >= MAX_WATCHED_DIRS {
-                tracing::debug!(
-                    limit = MAX_WATCHED_DIRS,
-                    "document folder watch limit reached"
-                );
-            } else if let Some(watcher) = st.watcher.as_mut() {
-                if watcher.watch(&dir, RecursiveMode::NonRecursive).is_ok() {
-                    st.watched_dirs.insert(dir);
-                } else {
-                    tracing::debug!("document folder watch unavailable");
-                }
-            }
-        }
+        let outside = first && !Self::in_vault(&st, &dir);
         st.docs.insert(abs.clone(), key.clone());
         st.paths.insert(key.clone(), abs);
+        drop(st);
+        if outside {
+            self.watch_folder(dir);
+        }
+    }
+    fn watch_folder(&self, dir: PathBuf) {
+        let mut slot = self.watcher.lock().expect("watcher");
+        let mut st = self.state.lock().expect("watch");
+        if !st.dirs.contains_key(&dir) || st.watched_dirs.contains(&dir) {
+            return;
+        }
+        if st.watched_dirs.len() >= MAX_WATCHED_DIRS {
+            tracing::debug!(
+                limit = MAX_WATCHED_DIRS,
+                "document folder watch limit reached"
+            );
+        } else if let Some(watcher) = slot.as_mut() {
+            if watcher.watch(&dir, RecursiveMode::NonRecursive).is_ok() {
+                st.watched_dirs.insert(dir);
+            } else {
+                tracing::debug!("document folder watch unavailable");
+            }
+        }
     }
     pub fn remove(&self, key: &DocKey) {
         let mut st = self.state.lock().expect("watch");
@@ -167,14 +178,23 @@ impl Watch {
             }
             None => false,
         };
-        if last {
-            st.dirs.remove(&dir);
-            if st.watched_dirs.remove(&dir)
-                && !Self::in_vault(&st, &dir)
-                && let Some(watcher) = st.watcher.as_mut()
-            {
-                let _ = watcher.unwatch(&dir);
-            }
+        if !last {
+            return;
+        }
+        st.dirs.remove(&dir);
+        let watched = st.watched_dirs.contains(&dir);
+        drop(st);
+        if !watched {
+            return;
+        }
+        let mut slot = self.watcher.lock().expect("watcher");
+        let mut st = self.state.lock().expect("watch");
+        if !st.dirs.contains_key(&dir)
+            && st.watched_dirs.remove(&dir)
+            && !Self::in_vault(&st, &dir)
+            && let Some(watcher) = slot.as_mut()
+        {
+            let _ = watcher.unwatch(&dir);
         }
     }
     #[cfg(test)]
@@ -213,8 +233,75 @@ impl Watch {
             path: rel.into(),
         })
     }
-    fn check(&self, batch: HashSet<PathBuf>) {
-        for path in batch {
+    /// What a batch stands for, and whether that cannot tell all of it. A vault folder
+    /// may have got notes before it got its watch, and a path that is gone may have been
+    /// a folder with open documents.
+    fn expand(&self, batch: &Batch) -> (HashSet<PathBuf>, bool) {
+        let root = self.state.lock().expect("watch").vault.clone();
+        let root = root.map(|(_, root)| root);
+        let mut out: HashSet<PathBuf> = batch.keys().cloned().collect();
+        let (mut budget, mut reread) = (MAX_FOLDER_NOTES, false);
+        for (path, how) in batch {
+            match std::fs::symlink_metadata(path) {
+                Ok(meta) if meta.is_dir() && how & (ARRIVED | GONE) != 0 => {
+                    let Some(root) = root.as_deref() else {
+                        continue;
+                    };
+                    let visible = path
+                        .strip_prefix(root)
+                        .is_ok_and(|rel| !rel.as_os_str().is_empty() && !rel.iter().any(hidden));
+                    if !visible {
+                        continue;
+                    }
+                    // Another folder under the same name: the old one's notes are gone,
+                    // and only reading everything again finds which those were.
+                    if how & GONE != 0 {
+                        self.forget_below(path, &mut out);
+                        reread = true;
+                    }
+                    if how & ARRIVED == 0 {
+                        continue;
+                    }
+                    // A folder that itself arrived walks what is below it.
+                    let mut above = path.ancestors().skip(1);
+                    if above
+                        .any(|a| a != root && batch.get(a).is_some_and(|how| how & ARRIVED != 0))
+                    {
+                        continue;
+                    }
+                    let (folders, whole) = notes_below(path, &mut out, &mut budget);
+                    if !whole {
+                        tracing::warn!("a vault folder was not read completely");
+                        reread = true;
+                    }
+                    // Told as gone once: that must not hide the next time it goes.
+                    let mut st = self.state.lock().expect("watch");
+                    for folder in folders {
+                        st.known.remove(&folder);
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    self.forget_below(path, &mut out);
+                }
+                _ => {}
+            }
+        }
+        (out, reread)
+    }
+    /// The folder's own event takes its notes along; forget them, so that the same bytes
+    /// coming back are told again. Open documents there are looked at.
+    fn forget_below(&self, path: &Path, out: &mut HashSet<PathBuf>) {
+        let mut st = self.state.lock().expect("watch");
+        let State { docs, known, .. } = &mut *st;
+        known.retain(|p, _| p == path || docs.contains_key(p) || !p.starts_with(path));
+        out.extend(docs.keys().filter(|p| p.starts_with(path)).cloned());
+    }
+}
+
+impl feed::Look for Watch {
+    fn check(&self, batch: Batch) -> bool {
+        let (paths, reread) = self.expand(&batch);
+        for path in paths {
             let Some(key) = Self::key_for(&self.state.lock().expect("watch"), &path) else {
                 continue;
             };
@@ -234,7 +321,80 @@ impl Watch {
             self.hub
                 .publish::<crate::DocumentsChanged>(rev_no, &DocumentChanged { key, rev });
         }
+        reread
     }
+    /// The kernel dropped events, and folders may have missed their watch.
+    fn watch_again(&self) {
+        let mut slot = self.watcher.lock().expect("watcher");
+        let vault = self.state.lock().expect("watch").vault.clone();
+        if let (Some(watcher), Some((_, root))) = (slot.as_mut(), vault)
+            && watcher.watch(&root, RecursiveMode::Recursive).is_err()
+        {
+            tracing::warn!("vault watch unavailable");
+        }
+    }
+    /// What was told is unknown, so every reader is told to read again.
+    fn look_again(&self) {
+        let open: Batch = {
+            let mut st = self.state.lock().expect("watch");
+            let State { docs, known, .. } = &mut *st;
+            known.retain(|p, _| docs.contains_key(p));
+            docs.keys().map(|path| (path.clone(), 0)).collect()
+        };
+        self.hub.resync::<crate::DocumentsChanged>();
+        self.check(open);
+    }
+}
+
+fn hidden(name: &std::ffi::OsStr) -> bool {
+    name.as_encoded_bytes().starts_with(b".")
+}
+
+/// Adds the notes below `dir`, following no link and entering no hidden folder. Returns
+/// the folders walked, and `false` if something could not be read or was cut.
+fn notes_below(
+    dir: &Path,
+    notes: &mut HashSet<PathBuf>,
+    budget: &mut usize,
+) -> (Vec<PathBuf>, bool) {
+    let (mut stack, mut folders) = (vec![dir.to_path_buf()], Vec::new());
+    let mut whole = true;
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            whole = false;
+            continue;
+        };
+        for entry in entries {
+            let Ok(entry) = entry else {
+                whole = false;
+                continue;
+            };
+            if hidden(&entry.file_name()) {
+                continue;
+            }
+            let Ok(kind) = entry.file_type() else {
+                whole = false;
+                continue;
+            };
+            let path = entry.path();
+            if kind.is_dir() {
+                stack.push(path);
+            } else if kind.is_file()
+                && path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+            {
+                if *budget > 0 {
+                    *budget -= 1;
+                    notes.insert(path);
+                } else {
+                    whole = false;
+                }
+            }
+        }
+        folders.push(dir);
+    }
+    (folders, whole)
 }
 
 /// `Some(None)` = absent, `None` = not a readable regular file (skip).
@@ -248,15 +408,6 @@ fn disk_rev(path: &Path) -> Option<Option<DiskRev>> {
     match read_at(&dir, name, 0) {
         Ok(file) => Some(file.map(|f| f.rev)),
         Err(_) => None,
-    }
-}
-
-fn extend_capped(batch: &mut HashSet<PathBuf>, paths: Vec<PathBuf>, cap: usize) {
-    for path in paths {
-        if batch.len() >= cap {
-            break;
-        }
-        batch.insert(path);
     }
 }
 
@@ -281,14 +432,6 @@ mod tests {
         }
         assert!(st.known.len() <= MAX_KNOWN_PATHS);
         assert_eq!(st.known.get(&claimed), Some(&Some("h-open".into())));
-    }
-
-    #[test]
-    fn extend_capped_bounds_batch_size() {
-        let mut batch = HashSet::new();
-        let paths = (0..10).map(|i| PathBuf::from(format!("/p/{i}"))).collect();
-        extend_capped(&mut batch, paths, 4);
-        assert_eq!(batch.len(), 4);
     }
 
     #[tokio::test]
@@ -318,3 +461,6 @@ mod tests {
         assert!(watch.state.lock().expect("watch").watched_dirs.is_empty());
     }
 }
+#[cfg(test)]
+#[path = "watch_tests.rs"]
+mod watch_tests;

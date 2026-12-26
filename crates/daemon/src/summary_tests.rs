@@ -1,7 +1,8 @@
-//! Task 6 "오늘 한 일" composition with injected sources, and the real `git log`
-//! filter over an owned fixture repository.
+//! Task 6 "오늘 한 일" composition with injected sources.
 use super::*;
+use crate::summary_sources::records_of;
 use chrono::FixedOffset;
+use devbox_runtime::{Run, RunState};
 use std::sync::Mutex;
 
 fn kst() -> FixedOffset {
@@ -15,8 +16,9 @@ fn at(text: &str) -> i64 {
 fn day(date: &str) -> Day {
     Day::new(parse_date(date).expect("fixture date"), &kst()).expect("fixture day")
 }
-fn task(title: &str, how: CloseHow, pr: Option<&str>, closed: &str) -> ClosedTask {
+fn task(id: &str, title: &str, how: CloseHow, pr: Option<&str>, closed: &str) -> ClosedTask {
     ClosedTask {
+        id: id.into(),
         title: title.into(),
         how: Some(how),
         pr_url: pr.map(Into::into),
@@ -37,6 +39,8 @@ struct Fake {
     open_tasks: Vec<OpenTask>,
     commits: Commits,
     failures: Vec<Failure>,
+    ended: Vec<EndedRun>,
+    since_ms: Option<i64>,
     hours: Mutex<Option<u32>>,
 }
 impl SummarySources for Fake {
@@ -53,8 +57,12 @@ impl SummarySources for Fake {
     async fn commits(&self, _: &Day) -> R<Commits> {
         Ok(self.commits.clone())
     }
-    async fn failures(&self) -> R<Vec<Failure>> {
-        Ok(self.failures.clone())
+    async fn records(&self) -> R<Records> {
+        Ok(Records {
+            failures: self.failures.clone(),
+            ended: self.ended.clone(),
+            since_ms: self.since_ms,
+        })
     }
 }
 
@@ -63,24 +71,28 @@ async fn summary_lists_closed_agent_tasks_and_commits_of_the_day() {
     let fake = Fake {
         tasks: vec![
             task(
+                "a0",
                 "어제 일",
                 CloseHow::Merged,
                 None,
                 "2026-10-20T22:00:00+09:00",
             ),
             task(
+                "a1",
                 "로그인 고치기",
                 CloseHow::PullRequest,
                 Some("https://github.com/o/r/pull/7"),
                 "2026-10-21T15:00:00+09:00",
             ),
             task(
+                "a2",
                 "실험",
                 CloseHow::Discarded,
                 None,
                 "2026-10-21T16:00:00+09:00",
             ),
             task(
+                "a3",
                 "정리한 글",
                 CloseHow::Ended,
                 None,
@@ -104,11 +116,14 @@ async fn summary_lists_closed_agent_tasks_and_commits_of_the_day() {
     assert!(out.starts_with("### 오늘 한 일\n"), "{out}");
     assert!(out.contains("  - devbox: abc123 fix x\n"), "{out}");
     assert!(
-        out.contains("  - 로그인 고치기 · PR · https://github.com/o/r/pull/7\n"),
+        out.contains("  - [로그인 고치기](devbox:task/a1) · PR · https://github.com/o/r/pull/7\n"),
         "{out}"
     );
-    assert!(out.contains("  - 실험 · 폐기\n"), "{out}");
-    assert!(out.contains("  - 정리한 글 · 끝냄\n"), "{out}");
+    assert!(out.contains("  - [실험](devbox:task/a2) · 폐기\n"), "{out}");
+    assert!(
+        out.contains("  - [정리한 글](devbox:task/a3) · 끝냄\n"),
+        "{out}"
+    );
     assert!(
         !out.contains("어제 일"),
         "yesterday's task is left out: {out}"
@@ -127,15 +142,29 @@ async fn past_date_summary_uses_that_calendar_day() {
     );
     let fake = Fake {
         tasks: vec![
-            task("in", CloseHow::Merged, None, "2026-10-19T23:30:00+09:00"),
-            task("after", CloseHow::Merged, None, "2026-10-20T00:10:00+09:00"),
             task(
+                "b1",
+                "in",
+                CloseHow::Merged,
+                None,
+                "2026-10-19T23:30:00+09:00",
+            ),
+            task(
+                "b2",
+                "after",
+                CloseHow::Merged,
+                None,
+                "2026-10-20T00:10:00+09:00",
+            ),
+            task(
+                "b3",
                 "before",
                 CloseHow::Merged,
                 None,
                 "2026-10-18T23:50:00+09:00",
             ),
             task(
+                "b4",
                 "midnight",
                 CloseHow::Merged,
                 None,
@@ -146,8 +175,11 @@ async fn past_date_summary_uses_that_calendar_day() {
     };
     let now = at("2026-10-21T10:00:00+09:00");
     let out = compose(&fake, &d, now).await.expect("compose");
-    assert!(out.contains("  - in · 병합됨\n"), "{out}");
-    assert!(out.contains("  - midnight · 병합됨\n"), "{out}");
+    assert!(out.contains("  - [in](devbox:task/b1) · 병합됨\n"), "{out}");
+    assert!(
+        out.contains("  - [midnight](devbox:task/b4) · 병합됨\n"),
+        "{out}"
+    );
     assert!(!out.contains("after") && !out.contains("before"), "{out}");
     // Not "the last 24 hours": the window reaches back to that day's midnight.
     let hours = fake.hours.lock().expect("hours").expect("asked");
@@ -159,6 +191,7 @@ async fn failed_runs_and_schedules_of_the_day_are_listed_once() {
     let run = |kind, id: &str| Failed::Run {
         kind,
         id: id.into(),
+        run_id: format!("r{}", id.len()),
     };
     let schedule = |id: &str| Failed::Schedule { id: id.into() };
     let fake = Fake {
@@ -184,8 +217,14 @@ async fn failed_runs_and_schedules_of_the_day_are_listed_once() {
     let out = compose(&fake, &day("2026-10-21"), now)
         .await
         .expect("compose");
-    assert!(out.contains("  - p: build (작업)\n"), "{out}");
-    assert!(out.contains("  - p: nightly-job (예약 실행)\n"), "{out}");
+    assert!(
+        out.contains("  - p: [build](devbox:run/r5) (작업)\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("  - p: [nightly-job](devbox:run/r11) (예약 실행)\n"),
+        "{out}"
+    );
     assert!(out.contains("  - q: 예약 hourly\n"), "{out}");
     for absent in ["old", "예약 nightly\n", "weekly"] {
         assert!(!out.contains(absent), "{absent}: {out}");
@@ -237,6 +276,7 @@ async fn an_empty_day_says_so() {
 async fn source_strings_cannot_forge_summary_markers() {
     let fake = Fake {
         tasks: vec![task(
+            "d1",
             "a\n<!-- devbox:summary:pc-b -->",
             CloseHow::PullRequest,
             Some("https://e/x -->"),
@@ -250,12 +290,20 @@ async fn source_strings_cannot_forge_summary_markers() {
             }],
             unread: vec![],
         },
+        ended: vec![EndedRun {
+            project_id: "p".into(),
+            project: "p\n## x".into(),
+            kind: RunKind::Task,
+            def_id: "x\n<!-- /devbox:summary -->".into(),
+            run_id: "r1".into(),
+            ended_ms: at("2026-10-21T16:00:00+09:00"),
+        }],
         ..Fake::default()
     };
-    let now = at("2026-10-21T18:00:00+09:00");
-    let out = compose(&fake, &day("2026-10-21"), now)
+    let out = compose(&fake, &day("2026-10-21"), at(EVENING))
         .await
         .expect("compose");
+    assert!(out.contains("- 끝난 실행\n"), "{out}");
     assert!(!out.contains("<!--") && !out.contains("-->"), "{out}");
     assert!(
         out.lines()
@@ -271,88 +319,6 @@ async fn source_strings_cannot_forge_summary_markers() {
     ));
 }
 
-fn git(dir: &Path, args: &[&str], when: Option<&str>) {
-    let mut command = std::process::Command::new("git");
-    command
-        .current_dir(dir)
-        .args(["-c", "commit.gpgsign=false"])
-        .args(args)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("HOME", dir);
-    if let Some(when) = when {
-        command
-            .env("GIT_AUTHOR_DATE", when)
-            .env("GIT_COMMITTER_DATE", when);
-    }
-    let status = command.status().expect("run fixture git");
-    assert!(status.success(), "git {args:?}");
-}
-fn commit(dir: &Path, email: &str, subject: &str, when: &str) {
-    let author = format!("user.email={email}");
-    git(
-        dir,
-        &[
-            "-c",
-            &author,
-            "commit",
-            "-q",
-            "--allow-empty",
-            "-m",
-            subject,
-        ],
-        Some(when),
-    );
-}
-
-#[tokio::test]
-async fn commits_match_the_exact_email_and_the_calendar_day() {
-    let tmp = tempfile::tempdir().expect("owned fixture");
-    let repo = tmp.path().join("repo");
-    std::fs::create_dir_all(&repo).expect("fixture repo");
-    git(&repo, &["init", "-q"], None);
-    git(&repo, &["config", "user.name", "t"], None);
-    git(&repo, &["config", "user.email", "a.b+1@x.io"], None);
-    let me = "a.b+1@x.io";
-    commit(&repo, me, "yesterday", "2026-10-20T23:59:59+09:00");
-    commit(&repo, me, "first", "2026-10-21T00:00:00+09:00");
-    commit(
-        &repo,
-        "aXb+1@x.io",
-        "regex lookalike",
-        "2026-10-21T10:00:00+09:00",
-    );
-    commit(
-        &repo,
-        "za.b+1@x.io",
-        "longer address",
-        "2026-10-21T11:00:00+09:00",
-    );
-    commit(&repo, me, "fix x", "2026-10-21T12:00:00+09:00");
-    commit(&repo, me, "tomorrow", "2026-10-22T00:00:00+09:00");
-    let found = project_commits(&repo, &day("2026-10-21"))
-        .await
-        .expect("git log");
-    let subjects: Vec<String> = found
-        .expect("email configured")
-        .into_iter()
-        .map(|(hash, subject)| {
-            assert!(!hash.is_empty() && hash.len() <= 40);
-            subject
-        })
-        .collect();
-    assert_eq!(subjects, ["fix x", "first"]);
-    // Without an email the project lists nobody's commits.
-    git(&repo, &["config", "user.email", ""], None);
-    let found = project_commits(&repo, &day("2026-10-21"))
-        .await
-        .expect("git");
-    assert_eq!(found, None);
-    let args = log_args(&day("2026-10-21"), me);
-    for flag in ["--fixed-strings", "--no-show-signature"] {
-        assert!(args.contains(&flag.to_string()), "{flag}");
-    }
-}
-
 #[tokio::test]
 async fn sections_are_capped_and_only_https_pr_links_are_kept() {
     let commits = (0..105)
@@ -365,18 +331,21 @@ async fn sections_are_capped_and_only_https_pr_links_are_kept() {
     let fake = Fake {
         tasks: vec![
             task(
+                "c1",
                 "js",
                 CloseHow::PullRequest,
                 Some("javascript:alert(1)"),
                 "2026-10-21T15:00:00+09:00",
             ),
             task(
+                "c2",
                 "plain",
                 CloseHow::PullRequest,
                 Some("http://e/pr/1"),
                 "2026-10-21T15:01:00+09:00",
             ),
             task(
+                "c3",
                 "ok",
                 CloseHow::PullRequest,
                 Some("https://e/pr/2"),
@@ -398,9 +367,12 @@ async fn sections_are_capped_and_only_https_pr_links_are_kept() {
         "{out}"
     );
     assert!(out.contains("  - 외 5개\n"), "{out}");
-    assert!(out.contains("  - js · PR\n"), "{out}");
-    assert!(out.contains("  - plain · PR\n"), "{out}");
-    assert!(out.contains("  - ok · PR · https://e/pr/2\n"), "{out}");
+    assert!(out.contains("  - [js](devbox:task/c1) · PR\n"), "{out}");
+    assert!(out.contains("  - [plain](devbox:task/c2) · PR\n"), "{out}");
+    assert!(
+        out.contains("  - [ok](devbox:task/c3) · PR · https://e/pr/2\n"),
+        "{out}"
+    );
     assert!(
         !out.contains("javascript:") && !out.contains("http://"),
         "{out}"
@@ -412,6 +384,7 @@ async fn summary_lists_open_agent_tasks_only_for_today() {
     let fake = Fake {
         open_tasks: vec![
             OpenTask {
+                id: "e1".into(),
                 title: "진행 중 작업".into(),
                 state: AgentState::Running,
                 project: Some("devbox".into()),
@@ -419,6 +392,7 @@ async fn summary_lists_open_agent_tasks_only_for_today() {
                 updated_ms: 20,
             },
             OpenTask {
+                id: "e2".into(),
                 title: "승인 대기 작업".into(),
                 state: AgentState::Waiting,
                 project: Some("devbox".into()),
@@ -434,11 +408,11 @@ async fn summary_lists_open_agent_tasks_only_for_today() {
         .expect("today");
     assert!(today.contains("- 열린 에이전트 작업\n"), "{today}");
     assert!(
-        today.contains("  - 승인 대기 작업 · 입력 대기 · devbox\n"),
+        today.contains("  - [승인 대기 작업](devbox:task/e2) · 입력 대기 · devbox\n"),
         "{today}"
     );
     assert!(
-        today.contains("  - 진행 중 작업 · 실행 중 · devbox (feat/a)\n"),
+        today.contains("  - [진행 중 작업](devbox:task/e1) · 실행 중 · devbox (feat/a)\n"),
         "{today}"
     );
     let waiting_pos = today.find("승인 대기 작업").expect("waiting");
@@ -456,6 +430,7 @@ async fn summary_lists_open_agent_tasks_only_for_today() {
 async fn an_open_task_without_a_project_names_only_its_state() {
     let fake = Fake {
         open_tasks: vec![OpenTask {
+            id: "f1".into(),
             title: "제목".into(),
             state: AgentState::Running,
             project: None,
@@ -468,7 +443,10 @@ async fn an_open_task_without_a_project_names_only_its_state() {
     let out = compose(&fake, &day("2026-10-21"), now)
         .await
         .expect("today");
-    assert!(out.contains("  - 제목 · 실행 중\n"), "{out}");
+    assert!(
+        out.contains("  - [제목](devbox:task/f1) · 실행 중\n"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -479,4 +457,141 @@ fn only_a_task_with_a_work_folder_is_called_discarded() {
     assert_eq!(shown(TaskLocation::Project), "끝냄");
     let merged = closed_as(Some(CloseHow::Merged), TaskLocation::Project);
     assert_eq!(how(merged), "병합됨");
+}
+
+fn run(project: &str, def: &str, id: &str, state: RunState, ended: Option<&str>) -> Run {
+    Run {
+        id: id.into(),
+        project_id: project.into(),
+        def_id: def.into(),
+        kind: RunKind::Task,
+        state,
+        exit: None,
+        started_ms: at("2026-10-21T01:00:00+09:00") as u64,
+        ended_ms: ended.map(|t| at(t) as u64),
+        restarts: 0,
+        unit: "u".into(),
+        ready: false,
+        pid: None,
+        port: None,
+        attempt_id: None,
+        agent_id: None,
+        windows: None,
+    }
+}
+const EVENING: &str = "2026-10-21T18:00:00+09:00";
+async fn composed(records: Records) -> String {
+    let fake = Fake {
+        failures: records.failures,
+        ended: records.ended,
+        since_ms: records.since_ms,
+        ..Fake::default()
+    };
+    compose(&fake, &day("2026-10-21"), at(EVENING))
+        .await
+        .expect("compose")
+}
+
+#[tokio::test]
+async fn runs_that_ended_are_counted_per_definition() {
+    use RunState::{Exited, Failed, Running, Stopped};
+    let on = |time: &str| format!("2026-10-21T{time}:00+09:00");
+    let (t9, t10, t11, t12) = (on("09:00"), on("10:00"), on("11:00"), on("12:00"));
+    let runs = vec![
+        run("p1", "build", "live", Running, None),
+        run("p1", "build", "bad", Failed, Some(&t12)),
+        run("p1", "build", "one", Exited, Some(&t9)),
+        run("p1", "build", "three", Stopped, Some(&t11)),
+        run("p1", "build", "two", Exited, Some(&t10)),
+        // Another project of the same name, with a definition of the same name.
+        run("p2", "build", "other", Exited, Some(&t10)),
+        run(
+            "p1",
+            "build",
+            "old",
+            Exited,
+            Some("2026-10-20T23:00:00+09:00"),
+        ),
+    ];
+    let out = composed(records_of(runs, |_| "devbox".into())).await;
+    assert_eq!(
+        out,
+        "### 오늘 한 일\n\
+         - 끝난 실행\n\
+         \x20 - devbox: [build](devbox:run/other) (작업) · 1회\n\
+         \x20 - devbox: [build](devbox:run/three) (작업) · 3회\n\
+         - 실패한 실행·예약\n\
+         \x20 - devbox: [build](devbox:run/bad) (작업)\n"
+    );
+}
+
+#[tokio::test]
+async fn links_carry_only_a_kind_and_an_id() {
+    let home = tempfile::tempdir().expect("owned home");
+    let s = crate::build_services_for_test(home.path());
+    for title in ["a](https://x) [b", "`x", "<!-- devbox:summary:pc-b -->"] {
+        let fake = Fake {
+            tasks: vec![task(
+                "a1",
+                title,
+                CloseHow::Merged,
+                None,
+                "2026-10-21T15:00:00+09:00",
+            )],
+            ..Fake::default()
+        };
+        let out = compose(&fake, &day("2026-10-21"), at(EVENING))
+            .await
+            .expect("compose");
+        // Read back as the daemon reads notes (pulldown-cmark).
+        let read = devbox_notes::RenderNote {
+            path: None,
+            text: Some(out.clone()),
+        };
+        let html = s.notes.render(read).await.expect("render").html;
+        assert_eq!(html.matches("<a ").count(), 1, "{out}\n{html}");
+        assert!(html.contains(r#"href="devbox:task/a1""#), "{out}\n{html}");
+    }
+}
+
+#[tokio::test]
+async fn a_full_list_says_what_it_left_out() {
+    let full = |count: usize, earliest: &str| {
+        let mut runs: Vec<Run> = (0..count)
+            .map(|i| run("p", "serve", &format!("r{i}"), RunState::Running, None))
+            .collect();
+        runs.last_mut().expect("runs").started_ms = at(earliest) as u64;
+        records_of(runs, |id| id.into())
+    };
+    let today = "2026-10-21T00:00:01+09:00";
+    assert_eq!(
+        composed(full(256, today)).await,
+        "### 오늘 한 일\n- 실행이 많아 최근 256개만 보았습니다.\n"
+    );
+    let nothing = "### 오늘 한 일\n- 기록된 일이 없습니다.\n";
+    assert_eq!(composed(full(255, today)).await, nothing);
+    let yesterday = "2026-10-20T23:59:59+09:00";
+    assert_eq!(composed(full(256, yesterday)).await, nothing);
+}
+
+#[tokio::test]
+async fn a_request_before_midnight_stays_in_its_day() {
+    let home = tempfile::tempdir().expect("owned home");
+    let s = crate::build_services_for_test(home.path());
+    std::fs::create_dir_all(s.notes.vault()).expect("fixture vault");
+    // Long past by the clock every source reads, as after a slow answer.
+    let now = chrono::NaiveDate::from_ymd_opt(2026, 10, 21)
+        .and_then(|date| date.and_hms_opt(23, 59, 59))
+        .and_then(|time| time.and_local_timezone(chrono::Local).earliest())
+        .expect("local time");
+    let inserted = insert_at(s.clone(), InsertSummary { date: None }, now)
+        .await
+        .expect("insert");
+    let daily = s.notes.vault().join("daily");
+    let written: Vec<String> = std::fs::read_dir(&daily)
+        .expect("daily folder")
+        .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(written, ["2026-10-21.md"]);
+    assert_eq!(inserted.path, "daily/2026-10-21.md");
 }

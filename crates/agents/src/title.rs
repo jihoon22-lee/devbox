@@ -2,7 +2,10 @@
 //! changes only the title: the branch, folder and terminal keep their names.
 use crate::{AgentTask, AgentsError, AgentsService, service::changed, store};
 use devbox_protocol::{Fail, Internal};
-use devbox_secrets::{patterns::mask_known_tokens, redact::MASK};
+use devbox_secrets::{
+    mask::{CUT, MASK},
+    patterns::mask_known_tokens,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -43,7 +46,8 @@ pub(crate) fn auto_title(prompt: &str, tool_label: &str, now: chrono::NaiveDateT
         return title;
     }
     let mut cut: String = title.chars().take(AUTO_TITLE_CHARS - 1).collect();
-    cut.push('…');
+    // The masking of stored values looks for one that was cut here.
+    cut.push(CUT);
     cut
 }
 

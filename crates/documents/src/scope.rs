@@ -215,6 +215,47 @@ impl WriteScope {
         }
         Err(ScopeError::OutOfScope)
     }
+    /// Pin the selected root before probing or creating. A probe stops at the nearest
+    /// existing parent. Neither operation follows links or opens the final name.
+    pub(crate) fn selected_note_parent(
+        &self,
+        key: &DocKey,
+        selected: (&Path, u64, u64),
+        create: bool,
+    ) -> Result<(OwnedFd, PathBuf, String), ScopeError> {
+        validate(key)?;
+        let root = self.root(&key.root).ok_or(ScopeError::OutOfScope)?;
+        let abs = root.join(&key.path);
+        if root != selected.0
+            || is_internal(&key.path)
+            || self
+                .private
+                .iter()
+                .any(|p| abs.starts_with(p) || p.starts_with(&abs))
+        {
+            return Err(ScopeError::OutOfScope);
+        }
+        let mut fd = open_chain(root, &[], false)?;
+        let stat = rustix::fs::fstat(&fd).map_err(ScopeError::Io)?;
+        if (stat.st_dev, stat.st_ino) != (selected.1, selected.2) {
+            return Err(ScopeError::OutOfScope);
+        }
+        let mut parts = key.path.split('/');
+        let name = parts.next_back().ok_or(ScopeError::Invalid)?;
+        let mut dir_path = root.to_owned();
+        for part in parts {
+            fd = match open_parent(&fd, part, create) {
+                Ok(next) => next,
+                Err(ScopeError::NoFolder) if !create => break,
+                // O_DIRECTORY | O_NOFOLLOW reports a linked parent as ENOTDIR.
+                Err(ScopeError::Invalid) => return Err(ScopeError::OutOfScope),
+                Err(error) => return Err(error),
+            };
+            dir_path.push(part);
+        }
+        Ok((fd, dir_path, name.to_owned()))
+    }
+
     /// Canonicalizes the existing part of the parent and picks the containing root.
     fn place(
         &self,
@@ -275,17 +316,21 @@ pub(crate) fn open_chain(
 ) -> Result<OwnedFd, ScopeError> {
     let mut fd = openat(CWD, root, dir_flags(), Mode::empty()).map_err(opened)?;
     for part in parents {
-        fd = match openat(&fd, part.as_str(), dir_flags(), Mode::empty()) {
-            Ok(next) => next,
-            Err(Errno::NOENT) if create => {
-                match mkdirat(&fd, part.as_str(), Mode::from_raw_mode(0o755)) {
-                    Ok(()) | Err(Errno::EXIST) => {}
-                    Err(e) => return Err(ScopeError::Io(e)),
-                }
-                openat(&fd, part.as_str(), dir_flags(), Mode::empty()).map_err(opened)?
-            }
-            Err(e) => return Err(opened(e)),
-        };
+        fd = open_parent(&fd, part, create)?;
     }
     Ok(fd)
+}
+
+fn open_parent(fd: &OwnedFd, part: &str, create: bool) -> Result<OwnedFd, ScopeError> {
+    match openat(fd, part, dir_flags(), Mode::empty()) {
+        Ok(next) => Ok(next),
+        Err(Errno::NOENT) if create => {
+            match mkdirat(fd, part, Mode::from_raw_mode(0o755)) {
+                Ok(()) | Err(Errno::EXIST) => {}
+                Err(e) => return Err(ScopeError::Io(e)),
+            }
+            openat(fd, part, dir_flags(), Mode::empty()).map_err(opened)
+        }
+        Err(e) => Err(opened(e)),
+    }
 }

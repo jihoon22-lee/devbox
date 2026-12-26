@@ -5,8 +5,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vi
 import type { RewriteRequest } from "../../rpc/gen/rpc";
 import { EditorHost } from "../documents/EditorHost";
 import { keyId, memoryJournal } from "../documents/offlineJournal";
+import { fullText } from "../documents/outsideText";
 import { useDocuments } from "../documents/store";
 import { FakeDocumentsDaemon } from "../documents/test-daemon";
+import { editLayer } from "./editor";
+import { noteLanguage } from "./markdown/language";
 import { openNotePopout } from "./openNoteWindow";
 import { applyEdits, listenRewrites } from "./rewrite";
 
@@ -111,6 +114,74 @@ test("a buffer that moved past the journaled seq answers not applied and keeps t
   expect(doc()?.text).toBe("see [[a]] draft 2");
   expect(daemon.count("documents.save")).toBe(0);
 });
+
+test("a rewrite keeps the exact insertion point among repeated lines during composition", async () => {
+  const before = "가\n가\n가\n[[Old]]";
+  await dirtyJournaled(before);
+  render(<EditorHost docKey={key} layer={editLayer} languageSupport={noteLanguage} />);
+  await act(() => advance(0));
+  const view = EditorView.findFromDOM(screen.getByRole("textbox", { name: "문서 편집기" }))!;
+  act(() => {
+    view.dispatch({ selection: { anchor: 3 } });
+    view.contentDOM.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    daemon.emit(
+      "notes.rewrite_request",
+      request({
+        edits: [
+          { fromUtf16: 0, toUtf16: 0, text: "가\n" },
+          { fromUtf16: 8, toUtf16: 11, text: "New" },
+        ],
+      }),
+    );
+    view.dispatch({
+      changes: { from: 2, to: 3, insert: "각" },
+      selection: { anchor: 3 },
+      userEvent: "input.type.compose",
+    });
+  });
+  const after = "가\n가\n각\n가\n[[New]]";
+  expect(fullText(view.state)).toBe(after);
+  expect(doc()?.text).toBe(after);
+  act(() => {
+    view.contentDOM.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+  });
+  await act(() => advance(1500));
+  expect(view.state.doc.toString()).toBe(after);
+  expect(disk()).toBe(after);
+});
+
+test.each([false, true])(
+  "an ambiguous rewrite waits and rechecks the journal after composition (typed: %s)",
+  async (typed) => {
+    const side = "가\n".repeat(4100);
+    const left = "[[Old]]\n" + side;
+    const before = left + "가\n" + side + "[[Old]]";
+    const next = "가\n" + before.replaceAll("Old", "New");
+    await dirtyJournaled(before);
+    render(<EditorHost docKey={key} layer={editLayer} languageSupport={noteLanguage} />);
+    await act(() => advance(0));
+    const view = EditorView.findFromDOM(screen.getByRole("textbox", { name: "문서 편집기" }))!;
+    act(() => {
+      view.dispatch({ selection: { anchor: left.length + 1 } });
+      view.contentDOM.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      daemon.emit("notes.rewrite_request", request({ edits: [{ fromUtf16: 0, toUtf16: before.length, text: next }] }));
+    });
+    expect(doc()?.text === before).toBe(true);
+    expect(daemon.count("documents.save")).toBe(0);
+    act(() => {
+      if (typed)
+        view.dispatch({
+          changes: { from: left.length, to: left.length + 1, insert: "각" },
+          userEvent: "input.type.compose",
+        });
+      view.contentDOM.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    });
+    await act(() => advance(1500));
+    const wanted = typed ? left + "각\n" + side + "[[Old]]" : next;
+    expect(replies()).toMatchObject([{ applied: !typed }]);
+    expect(view.state.doc.toString() === wanted && disk() === wanted).toBe(true);
+  },
+);
 
 test("another window's lease gets no reply from this window", async () => {
   await dirtyJournaled("see [[a]] draft");

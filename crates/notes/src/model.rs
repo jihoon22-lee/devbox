@@ -29,6 +29,10 @@ pub struct NoteTree {
     pub items: Vec<TreeItem>,
     pub next_cursor: Option<String>,
     pub truncated: bool,
+    /// The vault is still being read for the first time, or the last scan could not read a
+    /// folder or a note: a note that is not listed may still exist.
+    #[serde(default)]
+    pub incomplete: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -170,7 +174,8 @@ pub struct Templates {
     pub items: Vec<TemplateItem>,
 }
 
-/// Published only when the index actually changed (memory counter rev).
+/// Published when the index changed or the tree's completeness flipped, then with empty `paths`
+/// if nothing else did. `rev` is a memory counter.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct NotesChanged {
     pub rev: String,
@@ -220,6 +225,16 @@ domain_error! {
         OpenUnsaved = "notes.open_unsaved",
         SummaryBroken = "notes.summary_broken",
         Conflict = "notes.conflict",
+        InsertTargetChanged = "notes.insert_target_changed",
+        InsertHasSecret = "notes.insert_has_secret",
+        InsertTitleHasSecret = "notes.insert_title_has_secret",
+        InsertVaultChanged = "notes.insert_vault_changed",
+        // A symbolic link is on the way to the note, so its place may change under a write.
+        ThroughLink = "notes.through_link",
+        // The folder refused a trial write, so nothing was tried on the note itself.
+        NotWritable = "notes.not_writable",
+        // Stored values cannot be read, so a text cannot be searched for them.
+        SecretsLocked = "secrets_locked",
         // `[notes]` did not load, so there is no vault (no default is assumed).
         Disabled = "notes.disabled",
     }

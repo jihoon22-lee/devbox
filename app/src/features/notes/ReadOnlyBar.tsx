@@ -5,13 +5,7 @@ import { Banner, Button } from "../../ui";
 import { keyId } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { saveFailed } from "./saveLabel";
-
-const REASONS = {
-  leased_elsewhere: "다른 창에서 편집 중입니다.",
-  binary: "텍스트가 아닌 파일이라 읽기 전용으로 엽니다.",
-  encoding: "UTF-8이 아닌 파일이라 읽기 전용으로 엽니다.",
-  too_large: "노트가 2 MiB를 넘어 읽기 전용으로 엽니다.",
-} as const;
+import { CLAIM_FAILED, READ_ONLY, READ_ONLY_REASONS } from "./whyLocked";
 
 /** Read-only notes say why; one held by another window can be taken over ([여기로 가져오기] = `documents.take`). */
 export function ReadOnlyBar({ docKey }: { docKey: DocKey }) {
@@ -34,7 +28,7 @@ export function ReadOnlyBar({ docKey }: { docKey: DocKey }) {
           </Button>
         }
       >
-        편집권을 확인하지 못해 읽기 전용으로 열어 두었습니다. 다시 시도하거나 Ctrl+S를 눌러 주세요.
+        {CLAIM_FAILED}
       </Banner>
     );
   }
@@ -55,8 +49,8 @@ export function ReadOnlyBar({ docKey }: { docKey: DocKey }) {
       {reason === "too_large" && doc.policy.kind === "code"
         ? "파일이 5 MiB를 넘어 읽기 전용으로 엽니다."
         : reason
-          ? REASONS[reason]
-          : "읽기 전용으로 열었습니다."}
+          ? READ_ONLY_REASONS[reason]
+          : READ_ONLY}
     </Banner>
   );
 }

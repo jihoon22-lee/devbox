@@ -119,6 +119,8 @@
 }
 /* On the line above the row, so that it covers no button and hardly any text. */
 .copy {
+  display: flex;
+  gap: var(--space-1);
   position: absolute;
   top: calc(var(--control-sm) / -2);
   right: 0;

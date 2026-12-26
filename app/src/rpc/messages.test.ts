@@ -338,3 +338,11 @@ test("a changed profile names both tools and how to continue", () => {
   const { title } = messageFor("agents.chat_tool_changed", { original: "Antigravity", current: "OpenCode" });
   expect(title).toMatch(/Antigravity.*OpenCode.*프로필을 되돌리거나 새 작업/);
 });
+
+// The daemon refuses a note for its size, its depth and its time with one code.
+test("a refused note is not told that it is over a size alone", () => {
+  const { title, action } = messageFor("notes.too_large", { limit: 12582912 });
+  expect(title).toContain("복잡");
+  expect(title).not.toContain("허용 크기");
+  expect(action).toContain("나눈 뒤");
+});

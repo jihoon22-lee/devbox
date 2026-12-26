@@ -8,6 +8,8 @@ export interface WholeTree {
   rev: string;
   items: TreeItem[];
   truncated: boolean;
+  /** A note that is not listed may still exist. */
+  incomplete: boolean;
 }
 
 async function readOnce(client: RpcClient, signal: AbortSignal): Promise<WholeTree> {
@@ -19,7 +21,7 @@ async function readOnce(client: RpcClient, signal: AbortSignal): Promise<WholeTr
     page = await client.call("notes.tree", { cursor: page.nextCursor }, { signal });
     items.push(...page.items);
   }
-  return { rev: page.rev, items, truncated: page.truncated };
+  return { rev: page.rev, items, truncated: page.truncated, incomplete: page.incomplete };
 }
 
 /** Every page of `notes.tree`. An expired snapshot starts over once; a second expiry is an error. */

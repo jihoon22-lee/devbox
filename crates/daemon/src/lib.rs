@@ -7,6 +7,7 @@ pub mod env_file;
 mod exe;
 mod folders;
 mod hostname;
+mod insert_note;
 mod knowledge;
 mod knowledge_routes;
 mod launch;
@@ -31,10 +32,12 @@ mod startup;
 pub mod state;
 pub mod streams;
 mod summary;
+mod summary_sources;
 mod support_bundle;
 mod system;
 mod tools_routes;
 mod trust;
+mod vault_real;
 mod windows_broker;
 pub mod windows_observation;
 mod windows_observe;
@@ -263,6 +266,7 @@ fn build_services_with_runtime(
         deps,
         documents: knowledge.documents,
         notes: knowledge.notes,
+        vault_real: Default::default(),
         search: knowledge.search,
         activity,
     }))
@@ -336,6 +340,9 @@ pub async fn run(paths: Paths, foreground: bool) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod quote_tests;
+
+#[cfg(test)]
+mod insert_note_tests;
 
 #[cfg(test)]
 mod response_note_tests;

@@ -4,9 +4,19 @@
 //! raw HTML `src="http…"` is dropped (01 §6.4, CSP `img-src 'self' data:`).
 //! Image loading is injected, so this module stays pure.
 
+use crate::nesting;
+use crate::pace::{self, RENDER_TIME, Until};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd, html};
 use std::borrow::Cow;
 use std::collections::HashSet;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+/// The Markdown extensions every reader of a note body turns on.
+pub(crate) const OPTIONS: Options = Options::ENABLE_TABLES
+    .union(Options::ENABLE_STRIKETHROUGH)
+    .union(Options::ENABLE_TASKLISTS)
+    .union(Options::ENABLE_FOOTNOTES);
 
 /// Result of loading one image `src`. Each failure has its own notice so the
 /// user can tell why an image is missing.
@@ -29,34 +39,99 @@ pub enum ImageResult {
 /// `<div class="mermaid-block" data-idx="N"></div>` and its source is pushed in order.
 /// `load_image` gets the image `src` as written; a failure only replaces that image.
 pub fn render(body: &str, load_image: &dyn Fn(&str) -> ImageResult) -> (String, Vec<String>) {
-    let mut mermaid_blocks: Vec<String> = Vec::new();
-
-    let options = Options::ENABLE_TABLES
-        | Options::ENABLE_STRIKETHROUGH
-        | Options::ENABLE_TASKLISTS
-        | Options::ENABLE_FOOTNOTES;
-    let parser = Parser::new_ext(body, options);
-
-    let events = rewrite_events(parser, &mut mermaid_blocks, load_image);
-
+    let parser = Parser::new_ext(body, OPTIONS);
+    let (events, mermaid_blocks) = events_of(parser, load_image);
     let mut raw_html = String::new();
     html::push_html(&mut raw_html, events.into_iter());
+    (clean(&raw_html), mermaid_blocks)
+}
 
-    let clean_html = sanitize(&raw_html);
-    (clean_html, mermaid_blocks)
+/// The events of a body as they are written, and its mermaid sources.
+fn events_of<'a>(
+    parsed: impl Iterator<Item = Event<'a>>,
+    load_image: &dyn Fn(&str) -> ImageResult,
+) -> (Vec<Event<'a>>, Vec<String>) {
+    let mut mermaid_blocks: Vec<String> = Vec::new();
+    let events = rewrite_events(parsed, &mut mermaid_blocks, load_image);
+    (events, mermaid_blocks)
+}
+
+/// Writes the events and sanitizes them with `builder`: [`OverBudget`] when the HTML nests
+/// too deep, builds too much, grows past `max` bytes or `until` passes.
+pub(crate) fn drawn(
+    events: Vec<Event>,
+    builder: &ammonia::Builder,
+    max: usize,
+    until: Until,
+) -> Result<String, OverBudget> {
+    let mut raw_html = String::new();
+    html::push_html(&mut raw_html, until.paced(events.into_iter()));
+    until.check()?;
+    nesting::check(&raw_html, until)?;
+    pace::sanitize(builder, &raw_html, max, until)
+}
+
+fn clean(raw_html: &str) -> String {
+    let mut builder = sanitizer();
+    builder.attribute_filter(filter_attribute);
+    builder.clean(raw_html).to_string()
+}
+
+/// The pictures of one rendering. Their data never goes through the HTML parser or the
+/// sanitizer: the HTML those read holds a one-time placeholder in each place, which no note
+/// can know, and the picture comes back only as the whole `src` of an `img`, and only once.
+pub(crate) struct Pictures {
+    nonce: String,
+    held: Mutex<Vec<Option<String>>>,
+}
+
+impl Pictures {
+    fn new() -> Self {
+        Self {
+            nonce: uuid::Uuid::new_v4().simple().to_string(),
+            held: Mutex::default(),
+        }
+    }
+
+    fn hold(&self, uri: String) -> String {
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        held.push(Some(uri));
+        format!("data:{}:{}", self.nonce, held.len() - 1)
+    }
+
+    /// [`filter_attribute`], with the picture put where its placeholder is.
+    pub(crate) fn filter<'a>(
+        &self,
+        element: &str,
+        attribute: &str,
+        value: &'a str,
+    ) -> Option<Cow<'a, str>> {
+        let number = (element == "img" && attribute == "src")
+            .then(|| value.strip_prefix("data:")?.strip_prefix(&self.nonce))
+            .flatten()
+            .and_then(|rest| rest.strip_prefix(':')?.parse::<usize>().ok());
+        let Some(number) = number else {
+            return filter_attribute(element, attribute, value);
+        };
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        let uri = held.get_mut(number)?.take()?;
+        // The loader only supplies raster data URIs. Check their exact syntax here.
+        // Ammonia parses the returned URL again, which is costly for megabytes of base64.
+        is_safe_inline_raster(&uri).then_some(Cow::Owned(uri))
+    }
 }
 
 /// Replaces mermaid code blocks and images in the event stream.
-fn rewrite_events<'a>(
-    parser: Parser<'a>,
-    mermaid_blocks: &mut Vec<String>,
+pub(crate) fn rewrite_events<'a>(
+    events: impl Iterator<Item = Event<'a>>,
+    mermaid: &mut Vec<String>,
     load_image: &dyn Fn(&str) -> ImageResult,
 ) -> Vec<Event<'a>> {
     let mut out: Vec<Event<'a>> = Vec::new();
     let mut in_mermaid = false;
     let mut mermaid_buf = String::new();
 
-    let mut iter = parser.into_iter();
+    let mut iter = events;
     while let Some(event) = iter.next() {
         match event {
             Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(ref lang)))
@@ -70,8 +145,8 @@ fn rewrite_events<'a>(
             }
             Event::End(TagEnd::CodeBlock) if in_mermaid => {
                 in_mermaid = false;
-                let idx = mermaid_blocks.len();
-                mermaid_blocks.push(std::mem::take(&mut mermaid_buf));
+                let idx = mermaid.len();
+                mermaid.push(std::mem::take(&mut mermaid_buf));
                 out.push(Event::Html(
                     format!(r#"<div class="mermaid-block" data-idx="{idx}"></div>"#).into(),
                 ));
@@ -146,7 +221,7 @@ fn rewrite_events<'a>(
     out
 }
 
-fn html_escape(s: &str) -> String {
+pub(crate) fn html_escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -218,17 +293,45 @@ fn filter_url_attribute<'a>(
 }
 
 /// ammonia sanitizing: http(s) links and relative URLs pass; `data:` survives only
-/// as a verified raster `img[src]`; remote `src` is removed.
-fn sanitize(raw_html: &str) -> String {
+/// as a verified raster `img[src]`; remote `src` is removed. The caller sets the one
+/// attribute filter, which ends in [`filter_attribute`].
+pub(crate) fn sanitizer() -> ammonia::Builder<'static> {
     let mut builder = ammonia::Builder::default();
     builder
         .add_generic_attributes(["class", "data-idx", "data-reason"])
         .add_tag_attributes("img", ["data-idx"])
         .url_schemes(HashSet::from(["http", "https", "data"]))
-        .attribute_filter(filter_url_attribute)
         .url_relative(ammonia::UrlRelative::PassThrough);
-    builder.clean(raw_html).to_string()
+    builder
 }
+
+/// The class names the renderer writes itself. The app's safeHtml.ts keeps the same list.
+pub(crate) fn own_class(name: &str) -> bool {
+    matches!(name, "mermaid-block" | "md-image-missing")
+        || name.starts_with("language-")
+        || name.starts_with("footnote-")
+}
+
+/// Any other class would let a note borrow the app's CSS and draw over the whole window.
+pub(crate) fn filter_attribute<'a>(
+    element: &str,
+    attribute: &str,
+    value: &'a str,
+) -> Option<Cow<'a, str>> {
+    if attribute != "class" {
+        return filter_url_attribute(element, attribute, value);
+    }
+    let names = value.split_ascii_whitespace();
+    if names.clone().all(own_class) {
+        return Some(Cow::Borrowed(value));
+    }
+    let kept: Vec<&str> = names.filter(|name| own_class(name)).collect();
+    (!kept.is_empty()).then(|| Cow::Owned(kept.join(" ")))
+}
+
+/// Elements nested deeper than this, as the HTML parser nests them, are not rendered: the
+/// sanitizer's time grows with the square of the depth.
+pub(crate) const MAX_NESTING: usize = 200;
 
 /// Inline image base64 allowed in one render response.
 pub const IMAGE_BUDGET: usize = 8 * 1024 * 1024;
@@ -241,17 +344,21 @@ const _: () = assert!(RESPONSE_BUDGET == devbox_documents::MAX_WIRE_TEXT);
 pub struct Budget {
     pub images: usize,
     pub total: usize,
+    /// Processor time for the whole rendering.
+    pub time: Duration,
 }
 impl Default for Budget {
     fn default() -> Self {
         Self {
             images: IMAGE_BUDGET,
             total: RESPONSE_BUDGET,
+            time: RENDER_TIME,
         }
     }
 }
 
-/// The rendered html alone exceeds the response budget.
+/// The rendered html alone exceeds the response budget, nests beyond [`MAX_NESTING`], would
+/// have too much built, or took more than the budget's time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OverBudget;
 
@@ -269,12 +376,37 @@ pub fn escaped_len(s: &str) -> usize {
 /// [`render`] within `budget`: once the inline images reach `budget.images`, this and
 /// every later image becomes a `budget` notice; when html + mermaid sources exceed
 /// `budget.total`, mermaid sources are emptied from the last block backwards and
-/// their placeholders get `data-reason="budget"`. [`OverBudget`] when the html alone is too big.
+/// their placeholders get `data-reason="budget"`. [`OverBudget`] when the html alone is
+/// too big or too costly to draw.
 pub fn render_bounded(
     body: &str,
     load_image: &dyn Fn(&str) -> ImageResult,
     budget: Budget,
 ) -> Result<(String, Vec<String>), OverBudget> {
+    let until = Until::within(budget.time);
+    within_budget(load_image, budget, until, |load, pictures| {
+        let parser = Parser::new_ext(body, OPTIONS);
+        let (events, mermaid) = events_of(until.paced(parser), load);
+        let mut builder = sanitizer();
+        builder.attribute_filter(move |element, attribute, value| {
+            pictures.filter(element, attribute, value)
+        });
+        Ok((drawn(events, &builder, budget.total, until)?, mermaid))
+    })
+}
+
+/// Runs `render` with the image budget, then fits its output into the response budget, all
+/// before `until` passes.
+pub(crate) fn within_budget(
+    load_image: &dyn Fn(&str) -> ImageResult,
+    budget: Budget,
+    until: Until,
+    render: impl FnOnce(
+        &dyn Fn(&str) -> ImageResult,
+        Arc<Pictures>,
+    ) -> Result<(String, Vec<String>), OverBudget>,
+) -> Result<(String, Vec<String>), OverBudget> {
+    let pictures = Arc::new(Pictures::new());
     let used = std::cell::Cell::new(0_usize);
     let full = std::cell::Cell::new(false);
     let bounded = |src: &str| match load_image(src) {
@@ -287,18 +419,19 @@ pub fn render_bounded(
                 ImageResult::Budget
             } else {
                 used.set(used.get() + cost);
-                ImageResult::Inlined(uri)
+                ImageResult::Inlined(pictures.hold(uri))
             }
         }
         other => other,
     };
-    let (mut html, mut mermaid) = render(body, &bounded);
+    let (mut html, mut mermaid) = render(&bounded, pictures.clone())?;
     let item = |s: &String| escaped_len(s) + 3;
     let mut size = escaped_len(&html) + mermaid.iter().map(item).sum::<usize>();
     for idx in (0..mermaid.len()).rev() {
         if size <= budget.total {
             break;
         }
+        until.check()?;
         size -= escaped_len(&mermaid[idx]);
         mermaid[idx].clear();
         let from = format!(r#"<div class="mermaid-block" data-idx="{idx}"></div>"#);

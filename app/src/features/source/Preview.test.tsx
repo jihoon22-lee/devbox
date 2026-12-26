@@ -30,21 +30,28 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 test("dirty markdown is sent to project preview; old responses cannot replace the current buffer preview", async () => {
-  let old: (result: unknown) => void = () => {};
-  rpc.call
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          old = resolve;
-        }),
-    )
-    .mockResolvedValue({ kind: "markdown", rendered: { html: "<strong>new buffer</strong>", mermaid: [] } });
+  const answers: ((html: string) => Promise<void>)[] = [];
+  rpc.call.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        answers.push((html) => act(async () => resolve({ kind: "markdown", rendered: { html, mermaid: [] } })));
+      }),
+  );
+  const asked = () => rpc.call.mock.calls.map(([, params]) => params.text);
+  const rest = () => act(() => new Promise((done) => setTimeout(done, 400)));
   const shown = render(<Preview docKey={key} text="old buffer" />);
   await waitFor(() => expect(rpc.call).toHaveBeenCalledWith("files.preview", { key, text: "old buffer" }));
+  // The next request waits for the answer of the last one and is about the newest text.
+  shown.rerender(<Preview docKey={key} text="newer buffer" />);
+  await rest();
   shown.rerender(<Preview docKey={key} text="new buffer" />);
-  await screen.findByText("new buffer");
-  await act(async () => old({ kind: "markdown", rendered: { html: "old buffer", mermaid: [] } }));
+  await rest();
+  expect(asked()).toEqual(["old buffer"]);
+  await answers[0]?.("old buffer");
   expect(screen.queryByText("old buffer")).not.toBeInTheDocument();
+  expect(asked()).toEqual(["old buffer", "new buffer"]);
+  await answers[1]?.("<strong>new buffer</strong>");
+  expect(screen.getByText("new buffer")).toBeInTheDocument();
 });
 test("malicious SVG becomes only a sanitized blob image and old URLs are revoked", async () => {
   const bad =

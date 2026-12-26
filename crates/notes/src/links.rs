@@ -79,12 +79,12 @@ fn parse_line(
     line_utf16_offset: usize,
     links: &mut Vec<ParsedWikilink>,
 ) {
-    let bytes = line.as_bytes();
+    let (bytes, end) = (line.as_bytes(), line.rfind("]]").unwrap_or(0)); // the last `]]`
     let mut cursor = 0;
     let mut cursor_utf16 = 0;
     let mut inline_code_ticks: Option<usize> = None;
 
-    while cursor < bytes.len() && links.len() < MAX_WIKILINKS_PER_DOC {
+    while cursor < end && links.len() < MAX_WIKILINKS_PER_DOC {
         if bytes[cursor] == b'`' {
             let run = ascii_run(bytes, cursor, b'`');
             match inline_code_ticks {
@@ -234,6 +234,7 @@ pub fn note_link_target(path: &str) -> String {
 
 pub fn note_link_keys(path: &str, title: &str) -> Vec<String> {
     let mut keys = BTreeSet::new();
+    keys.extend(path_key(path));
     if let Some(key) = normalize_link_key(path) {
         keys.insert(key);
     }
@@ -378,7 +379,7 @@ pub fn parse_markdown_links(content: &str, from: Option<&str>) -> Vec<ParsedMdLi
         let (_, to_utf16) = positions.at(content, base + range.end);
         links.push(ParsedMdLink {
             raw: bounded_text(&dest_url, MAX_WIKILINK_TARGET_BYTES),
-            target_key: normalize_link_key(&path),
+            target_key: path_key(&path),
             heading,
             line,
             from_utf16,
@@ -392,9 +393,10 @@ pub fn parse_markdown_links(content: &str, from: Option<&str>) -> Vec<ParsedMdLi
     links
 }
 
-/// The key a note's own path produces (`Notes/Rust.md` → `notes/rust`).
+/// A Markdown destination is the exact vault path, including case and extension.
+/// The colon keeps this namespace out of the valid wiki identifiers.
 pub fn path_key(path: &str) -> Option<String> {
-    normalize_link_key(path)
+    crate::vault::valid_note_path(path).then(|| format!("md:{path}"))
 }
 
 fn folder(path: &str) -> &str {
@@ -426,7 +428,7 @@ pub fn pick(key: &str, from: Option<&str>, mut candidates: Vec<String>) -> Resol
     };
     let exact: Vec<&String> = candidates
         .iter()
-        .filter(|p| path_key(p).as_deref() == Some(key))
+        .filter(|p| normalize_link_key(p).as_deref() == Some(key))
         .collect();
     if let [only] = exact.as_slice() {
         return one(only);
@@ -518,7 +520,7 @@ mod tests {
     fn note_keys_include_path_stem_filename_and_title_without_duplicates() {
         assert_eq!(
             note_link_keys("Notes/Rust.md", "Rust"),
-            vec!["notes/rust".to_string(), "rust".to_string()]
+            vec!["md:Notes/Rust.md", "notes/rust", "rust"]
         );
         assert_eq!(note_link_target("Notes/Rust.MD"), "Notes/Rust");
     }
@@ -538,10 +540,10 @@ mod tests {
         let content = "---\ntitle: t\n---\n[a](../b.md#Part) [w](https://e/x.md) [i](img.png)\r\n[c](sub/my%20c.md)";
         let links = parse_markdown_links(content, Some("dir/note.md"));
         assert_eq!(links.len(), 2);
-        assert_eq!(links[0].target_key.as_deref(), Some("b"));
+        assert_eq!(links[0].target_key.as_deref(), Some("md:b.md"));
         assert_eq!(links[0].heading.as_deref(), Some("Part"));
         assert_eq!((links[0].line, links[0].from_utf16), (4, 17));
-        assert_eq!(links[1].target_key.as_deref(), Some("dir/sub/my c"));
+        assert_eq!(links[1].target_key.as_deref(), Some("md:dir/sub/my c.md"));
         assert_eq!(links[1].line, 5);
         assert!(parse_markdown_links("[x](../../out.md)", Some("a.md")).is_empty());
     }

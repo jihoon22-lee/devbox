@@ -1,14 +1,29 @@
-import type { Extension } from "@codemirror/state";
-import type { EditorView } from "@codemirror/view";
-import { useEffect, useMemo, useRef, useState } from "react";
+import type { Extension, StateEffect, Text } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRpcSession } from "../../rpc/RpcProvider";
-import { useToasts } from "../../ui";
+import { openExternal } from "../../shell/external";
+import { type MenuItem, useToasts } from "../../ui";
 import { usePane } from "../../workbench/pane";
 import { EDITABLE, EditorHost } from "../documents/EditorHost";
 import { activeEditors } from "../documents/editorStates";
 import { useDocuments } from "../documents/store";
+import { devboxHref } from "./devboxLinks";
+import { hiddenAt } from "./editor/blocks";
+import { folds } from "./editor/folds";
+import { noteHost } from "./editor/guard";
+import { held } from "./editor/held";
+import { start } from "./editor/touch";
+import type { NoteLink } from "./linkTarget";
+import { noteLanguage } from "./markdown/language";
 import { noteKey } from "./notePaths";
+import { type Place, usePlace, usePlaces } from "./notePlace";
+import { takeMade, useNoteViews } from "./noteViews";
+import { findHeading } from "./outline";
 import { imagePaste } from "./pasteImage";
+import { liftMarks } from "./readMarks";
+import { sanitizePreview } from "./safeHtml";
+import { headingNow, textArrived, useOutline } from "./useOutline";
 import { type WikiCandidate, wikiCompletion } from "./wikiComplete";
 
 /**
@@ -16,22 +31,129 @@ import { type WikiCandidate, wikiCompletion } from "./wikiComplete";
  * `[[` completion from the vault list and image paste (`notes.attach`). `NoteView` opens the
  * note; its undo history lives as long as its session.
  */
-export function NoteEditor({ path, candidates }: { path: string; candidates: WikiCandidate[] }) {
+export function NoteEditor({
+  path,
+  candidates,
+  hidden = false,
+  layer,
+  place: placed,
+  onLayerFailed,
+  onFollow,
+  onMenu,
+  goTo,
+  arrived: seen = true,
+}: {
+  path: string;
+  candidates: WikiCandidate[];
+  /** The note is read: the editor only holds its text. */
+  hidden?: boolean;
+  layer?: Extension;
+  /** Where the editor goes together with `layer`. */
+  place?: StateEffect<unknown>;
+  onLayerFailed?(error: unknown): void;
+  /** A link of the text is opened that does not lead to the web. */
+  onFollow?(link: NoteLink): void;
+  /** The menu of a block is opened at a point of the screen. */
+  onMenu?(at: { x: number; y: number }, items: MenuItem[], label?: string): void;
+  /** Goes to a place of the text in the view that stands before the editor. */
+  goTo?(at: number): void;
+  /** Whether what is on the screen can go to a place yet. */
+  arrived?: boolean;
+}) {
   const { client } = useRpcSession();
   const key = useMemo(() => noteKey(path), [path]);
   const current = useRef(path);
   const items = useRef(candidates);
-  useEffect(() => {
+  const followed = useRef(onFollow);
+  const opened = useRef(onMenu);
+  useLayoutEffect(() => {
     current.current = path;
     items.current = candidates;
+    followed.current = onFollow;
+    opened.current = onMenu;
   });
+  const said = useRef<number>(undefined);
   const { focusRequest, holdsFocus } = usePane();
   const [view, setView] = useState<EditorView | null>(null);
   useEffect(() => {
-    if (view && focusRequest !== undefined && holdsFocus()) view.focus();
-  }, [view, focusRequest, holdsFocus]);
+    if (view && !hidden && focusRequest !== undefined && holdsFocus()) view.focus();
+  }, [view, hidden, focusRequest, holdsFocus]);
+  const place = usePlaces((state) => state.places[path]);
+  const named = !!place && "heading" in place;
+  const outline = useOutline(path, named);
+  const arrived = useDocuments((state) => textArrived(state.find(key)));
+  // After the view shows this note, and so after the scroll a pane puts back.
+  const go = (to: Place) => {
+    if (!view) return;
+    const doc = useDocuments.getState().find(key);
+    if (!doc || activeEditors.get(doc.id) !== view) return;
+    let at: number | undefined;
+    if ("at" in to) at = Math.min(to.at, view.state.doc.length);
+    else {
+      const heading = outline && findHeading(outline, to.heading);
+      if (outline && heading) at = headingNow(view.state, outline, outline.indexOf(heading))?.at;
+      if (at === undefined)
+        useToasts.getState().push({ tone: "warn", title: `‘${to.heading}’ 제목을 찾지 못했습니다.` });
+    }
+    if (at === undefined) return;
+    if (goTo) return goTo(at);
+    // The cursor stays unless the target needs it to open a fold.
+    const fold = hiddenAt(view.state, at);
+    const hidden = fold && fold.from < at;
+    view.dispatch({
+      selection: hidden ? { anchor: at } : undefined,
+      userEvent: hidden ? "select.place" : undefined,
+      effects: EditorView.scrollIntoView(at, { y: "start" }),
+    });
+  };
+  usePlace(path, !!view && arrived && seen && (!named || !!outline), go, view);
   const extensions = useMemo<Extension>(
     () => [
+      // Here, so that the source view does not unfold the note.
+      folds,
+      // Inactive tabs shed the edit layer. Keep the cell position in the document state.
+      held,
+      noteHost.of({
+        docId: () => useDocuments.getState().find(noteKey(current.current))?.id,
+        async render(text, signal) {
+          const path = current.current;
+          const id = this.docId();
+          const { html } = await client.call("notes.render", { path, text }, { signal });
+          signal?.throwIfAborted();
+          if (!id || id !== this.docId() || path !== current.current) throw new Error("Note changed");
+          const fragment = sanitizePreview(html);
+          liftMarks(fragment);
+          return fragment;
+        },
+        copy(text) {
+          void Promise.resolve()
+            .then(() => navigator.clipboard.writeText(text))
+            .then(
+              () => useToasts.getState().push({ tone: "ok", title: "코드를 복사했습니다" }),
+              () => useToasts.getState().push({ tone: "warn", title: "클립보드에 복사하지 못했습니다" }),
+            );
+        },
+        // `EditorHost` tells of the failure.
+        leave() {},
+        follow(link) {
+          if (link.kind === "web") void openExternal(link.href);
+          else followed.current?.(link.kind === "devbox" ? { kind: "md", href: devboxHref(link.link) } : link);
+        },
+        menu: (at, items, label) => opened.current?.(at, items, label),
+        say(title, toSource) {
+          const { push, dismiss } = useToasts.getState();
+          const over = () => said.current !== undefined && dismiss(said.current);
+          // A key that is held down says it many times.
+          over();
+          // The editor may show another note when the button is pressed.
+          const at = current.current;
+          const run = () => {
+            over();
+            useNoteViews.getState().choose(at, "source");
+          };
+          said.current = push({ tone: "warn", title, action: toSource ? { label: "원문으로 보기", run } : undefined });
+        },
+      }),
       wikiCompletion(
         () => items.current,
         () => current.current,
@@ -65,5 +187,18 @@ export function NoteEditor({ path, candidates }: { path: string; candidates: Wik
     ],
     [client],
   );
-  return <EditorHost docKey={key} ariaLabel="노트 편집기" extensions={extensions} onView={setView} />;
+  const first = useCallback((doc: Text) => (takeMade(path) ? doc.length : start(doc)), [path]);
+  return (
+    <EditorHost
+      docKey={key}
+      languageSupport={noteLanguage}
+      start={first}
+      ariaLabel="노트 편집기"
+      extensions={extensions}
+      onView={setView}
+      layer={layer}
+      place={placed}
+      onLayerFailed={onLayerFailed}
+    />
+  );
 }

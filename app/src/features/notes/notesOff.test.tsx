@@ -11,7 +11,11 @@ afterEach(cleanup);
 
 /** Each panel with the notes call it reads. */
 const PANELS = [
-  { name: "backlinks", method: "notes.backlinks", panel: <Backlinks path="a.md" onOpen={() => {}} /> },
+  {
+    name: "backlinks",
+    method: "notes.backlinks",
+    panel: <Backlinks path="a.md" onOpen={() => {}} narrow={false} open onToggle={() => {}} />,
+  },
   { name: "tags", method: "notes.tags", panel: <TagList /> },
 ] as const;
 

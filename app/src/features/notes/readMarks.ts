@@ -1,0 +1,119 @@
+/** What `notes.render` says about the blocks of a note, taken out of the page and handed on. */
+import type { Text as Doc } from "@codemirror/state";
+
+/** A top-level block of the note: where its source begins and what shows it. */
+export interface ReadBlock {
+  at: number;
+  element: HTMLElement;
+}
+
+const NAME_CHARS = 80;
+/** What begins below the first line of an item. */
+const BLOCKS = "br, ul, ol, p, pre, table, blockquote, div, hr, h1, h2, h3, h4, h5, h6, details";
+
+/** The first line of the item after its box, as it reads. */
+function firstLine(mark: Element): string {
+  let text = "";
+  const read = (node: Node): boolean => {
+    if (node instanceof Element && node.matches(BLOCKS)) return false;
+    if (node instanceof Text) text += node.data;
+    return [...node.childNodes].every(read);
+  };
+  for (let node = mark.nextSibling; node && read(node); node = node.nextSibling);
+  return [...text.replace(/\s+/g, " ").trim()].slice(0, NAME_CHARS).join("");
+}
+
+function box(mark: HTMLElement): HTMLInputElement {
+  const [at = "", done] = (mark.dataset.task ?? "").split(":");
+  const input = mark.ownerDocument.createElement("input");
+  input.type = "checkbox";
+  input.defaultChecked = done === "1";
+  input.dataset.task = at;
+  input.setAttribute("aria-label", firstLine(mark) || "할 일");
+  return input;
+}
+
+/** A wide table scrolls by itself. */
+function wrapTable(table: HTMLTableElement): void {
+  const around = table.ownerDocument.createElement("div");
+  around.dataset.wide = "";
+  table.replaceWith(around);
+  around.append(table);
+}
+
+/**
+ * Takes the marks out of a sanitized fragment and makes the check boxes. The blocks come in the order of
+ * the page: in a raw `<table>` the marks were moved ahead of it, so `at` does not grow with them. HTML
+ * without marks, a project file, stays as it is.
+ */
+export function liftMarks(root: DocumentFragment): ReadBlock[] {
+  const blocks: ReadBlock[] = [];
+  let at: number | undefined;
+  for (const element of root.querySelectorAll<HTMLElement>("*")) {
+    if (element.matches("span[data-at]")) {
+      at = Number(element.dataset.at);
+      // The renderer writes a line end after each.
+      const { nextSibling } = element;
+      if (nextSibling instanceof Text && nextSibling.data.startsWith("\n")) nextSibling.deleteData(0, 1);
+      element.remove();
+    } else if (at !== undefined && !element.matches("span[data-task]")) {
+      blocks.push({ at, element });
+      at = undefined;
+    }
+  }
+  for (const mark of root.querySelectorAll<HTMLElement>("span[data-task]")) mark.replaceWith(box(mark));
+  if (blocks.length)
+    for (const table of root.querySelectorAll("table")) if (!table.parentElement?.closest("table")) wrapTable(table);
+  return blocks;
+}
+
+/** Whether a letter of `node` is inside `range`. An end before its first letter takes none. */
+function picked(node: Node, range: Range): boolean {
+  if (!range.intersectsNode(node)) return false;
+  if (!(node instanceof Text)) return true;
+  const from = node === range.startContainer ? range.startOffset : 0;
+  const to = node === range.endContainer ? range.endOffset : node.length;
+  return !!node.data.slice(from, to).trim();
+}
+
+/**
+ * The source of the blocks that hold what is selected in `root`, from the first to the last of them;
+ * `doc` is the text that was drawn. Empty when nothing is. HTML without marks gives no places: then the
+ * selected text as it reads.
+ */
+export function pickedBlocks(root: HTMLElement, blocks: readonly ReadBlock[], doc: Doc): string {
+  const selection = root.ownerDocument.getSelection();
+  if (!selection || selection.isCollapsed || !selection.rangeCount) return "";
+  const range = selection.getRangeAt(0);
+  if (!range.intersectsNode(root)) return "";
+  if (!blocks.length) {
+    const inside = range.cloneRange();
+    if (!root.contains(range.startContainer)) inside.setStart(root, 0);
+    if (!root.contains(range.endContainer)) inside.setEnd(root, root.childNodes.length);
+    // The selection sets blocks and cells apart, the range has only the letters of the page.
+    const text = root.contains(range.commonAncestorContainer) ? selection.toString() : inside.toString();
+    return text.trim() ? text : "";
+  }
+  const starts = new Map(blocks.map(({ at, element }) => [element as Node, at]));
+  const nodes = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, (node) =>
+    node instanceof Text || node instanceof HTMLImageElement ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP,
+  );
+  let from = Number.POSITIVE_INFINITY;
+  let last = -1;
+  while (nodes.nextNode()) {
+    if (!picked(nodes.currentNode, range)) continue;
+    let node: Node | null = nodes.currentNode;
+    while (node && !starts.has(node)) node = node.parentNode;
+    if (!node) continue;
+    const at = starts.get(node)!;
+    from = Math.min(from, at);
+    last = Math.max(last, at);
+  }
+  if (last < 0) return "";
+  // In a raw table the marks do not come in the order of the text.
+  const end = Math.min(doc.length, ...blocks.map(({ at }) => at).filter((at) => at > last));
+  const source = doc.sliceString(from, end);
+  // Without the blank lines behind the last block. Spaces at the end of its last line are the note's.
+  const below = source.indexOf("\n", source.trimEnd().length);
+  return below < 0 ? source : source.slice(0, below);
+}

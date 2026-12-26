@@ -1,0 +1,146 @@
+import { type CSSProperties, type Ref, useCallback, useImperativeHandle, useLayoutEffect, useRef } from "react";
+import { SplitPane, useToasts } from "../../ui";
+import { useNarrow } from "../../ui/useNarrow";
+import type { Target } from "../../workbench/target";
+import { activeEditors } from "../documents/editorStates";
+import { useDocuments } from "../documents/store";
+import { BlockMenu, type BlockMenuRef } from "./BlockMenu";
+import { editLayer } from "./editor";
+import { NoteEditor } from "./NoteEditor";
+import { noteKey } from "./notePaths";
+import s from "./notes.module.css";
+import { type NoteMode, useNoteViews } from "./noteViews";
+import { Preview } from "./Preview";
+import { ReadView } from "./ReadView";
+import { SidePanel } from "./SidePanel";
+import { useNoteLinks } from "./useNoteLinks";
+import { useNoteScreen } from "./useNoteScreen";
+import type { WikiCandidate } from "./wikiComplete";
+
+const NO_HEADINGS = "읽기 보기에서는 이 노트의 제목 자리를 알 수 없습니다. 편집이나 원문 보기에서 눌러 주세요.";
+
+/**
+ * The note in the chosen view, a preview split beside the editor, and the side panel, which goes under
+ * them in a narrow pane. The editor stays mounted in the reading view: it holds the text and its undo.
+ */
+export function NoteBody({
+  selected,
+  path,
+  candidates,
+  mode: wanted,
+  failed,
+  preview,
+  ratio,
+  onRatio,
+  outline,
+  backlinks,
+  onOpen,
+  onOpenTarget,
+}: {
+  /** Reads the source of what is selected in the view on the screen; empty when nothing is. */
+  selected?: Ref<() => string>;
+  path: string;
+  candidates: WikiCandidate[];
+  /** The view that is chosen. It is on the screen once it can be. */
+  mode: NoteMode;
+  /** The edit view of this note threw. */
+  failed: boolean;
+  preview: boolean;
+  ratio: number;
+  onRatio(ratio: number): void;
+  outline: boolean;
+  backlinks: boolean;
+  onOpen(path: string, show?: "behind"): void;
+  onOpenTarget?(target: Target, show?: "behind"): void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const narrow = useNarrow(box, 640);
+  const wide = useNoteViews((views) => views.wide);
+  const docId = useDocuments((docs) => docs.find(noteKey(path))?.id);
+  const screen = useNoteScreen(path, docId, wanted, failed);
+  const { reading, rendering, reader } = screen;
+  const split = preview && !reading;
+  useImperativeHandle(selected, () => () => {
+    if (reading) return reader.current?.picked() ?? "";
+    const state = screen.docId ? activeEditors.get(screen.docId)?.state : undefined;
+    const ranges = state?.selection.ranges.filter((range) => !range.empty) ?? [];
+    return ranges.map(({ from, to }) => state?.sliceDoc(from, to)).join("\n");
+  });
+  const { follow, choice } = useNoteLinks(path, onOpen, onOpenTarget);
+  const blockMenu = useRef<BlockMenuRef>(null);
+  const onLayerFailed = useCallback(() => {
+    if (docId) useNoteViews.getState().fail(docId);
+  }, [docId]);
+  // The editor sees only its box change, and its text has another width inside it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `wide` is what changes that width
+  useLayoutEffect(() => {
+    if (docId) activeEditors.get(docId)?.requestMeasure();
+  }, [docId, wide]);
+  /** The line at `at` of the text as it is now, in what is read. */
+  const goTo = (at: number) => {
+    if (!rendering.drawing && rendering.error === undefined) return;
+    const text = useDocuments.getState().find(noteKey(path))?.text ?? "";
+    if (!reader.current?.show(at, text)) useToasts.getState().push({ tone: "warn", title: NO_HEADINGS });
+  };
+  return (
+    <div
+      ref={box}
+      className={s.workspace}
+      style={wide ? ({ "--note-width": "none" } as CSSProperties) : undefined}
+      data-preview={split ? "on" : "off"}
+      data-narrow={narrow || undefined}
+    >
+      <SplitPane dir="row" ratio={split ? ratio : 1} min={split ? 0.15 : 0} onRatio={onRatio} label="미리보기 너비">
+        <div ref={screen.area} className={s.views}>
+          <div className={s.views} style={reading ? { display: "none" } : undefined}>
+            <NoteEditor
+              path={path}
+              candidates={candidates}
+              hidden={reading}
+              layer={screen.mode === "edit" ? editLayer : undefined}
+              place={screen.place}
+              onLayerFailed={onLayerFailed}
+              onFollow={follow}
+              onMenu={(at, items, label) => blockMenu.current?.open(at, items, label)}
+              goTo={reading ? goTo : undefined}
+              arrived={!reading || !!rendering.drawing}
+            />
+          </div>
+          {reading && (
+            <ReadView
+              key={screen.docId}
+              ref={reader}
+              path={path}
+              rendering={rendering}
+              kept={screen.kept}
+              staying={wanted === "read"}
+              onOpen={onOpen}
+              onOpenTarget={onOpenTarget}
+            />
+          )}
+        </div>
+        {/* Its own for each note: a popout must not keep showing the former one. */}
+        {split ? <Preview key={path} path={path} onOpenNote={onOpen} onOpenTarget={onOpenTarget} /> : null}
+      </SplitPane>
+      {(outline || backlinks) && (
+        <SidePanel
+          path={path}
+          outline={outline}
+          backlinks={backlinks}
+          narrow={narrow}
+          onOpen={onOpen}
+          onGo={
+            reading
+              ? (at) => {
+                  goTo(at);
+                  reader.current?.focus();
+                }
+              : undefined
+          }
+        />
+      )}
+      {choice}
+      <BlockMenu ref={blockMenu} path={path} view={() => (docId ? activeEditors.get(docId) : undefined)} />
+    </div>
+  );
+}

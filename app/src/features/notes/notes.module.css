@@ -9,6 +9,73 @@
   min-height: 0;
   overflow: hidden;
 }
+.find {
+  padding: var(--space-2) var(--space-2) var(--space-1);
+}
+.find input {
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--control-md);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-0);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+.scroll {
+  height: 100%;
+  overflow: auto;
+}
+.results {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.results .treeRow {
+  min-height: var(--row-md);
+  padding-left: var(--space-2);
+}
+/* Icon, title and folder; a snippet takes the line under them. */
+.results .treeButton {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) fit-content(40%);
+  align-content: center;
+  /* The snippet stays with its title, and rows stand apart. */
+  row-gap: 0;
+  min-height: var(--row-md);
+  padding-block: var(--space-1);
+}
+/* The column bounds the title here, not the share `.noteRow` gives it. */
+.results .noteRow .treeLabel {
+  max-width: none;
+}
+.results .where {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.snippet {
+  grid-column: 2 / -1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tagHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 var(--space-2);
+}
+.tagHead h3 {
+  overflow: hidden;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .route {
   display: flex;
   flex-direction: column;
@@ -64,9 +131,51 @@
   box-shadow: var(--focus-ring);
 }
 .treeLabel {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.groupHead {
+  padding-left: var(--space-2);
+  color: var(--fg-muted);
+  font-weight: 600;
+}
+/* A virtual row grows with its text: this one takes the width of the list, and title and path are cut. */
+.noteRow {
+  width: 0;
+  min-width: 100%;
+}
+.noteRow svg {
+  flex-shrink: 0;
+}
+/* A short title stays whole; a long one leaves the path a part of the row. */
+.noteRow .treeLabel {
+  flex-shrink: 0;
+  max-width: 60%;
+}
+/* Beside [목록에서 빼기] there is less room: the title gives way too. */
+.noteRow[data-gone] .treeLabel {
+  flex-shrink: 1;
+}
+.where {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-left: var(--space-2);
+  overflow: hidden;
+  text-align: right;
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lost {
+  flex-shrink: 0;
+  font-size: var(--text-xs);
+}
+.treeRow[data-gone] .treeButton {
+  color: var(--fg-muted);
+  cursor: default;
 }
 .rowMenu {
   opacity: 0;
@@ -90,7 +199,7 @@
 }
 .tags,
 .failures,
-.backlinks ul {
+.sectionBody ul {
   margin: 0;
   padding: var(--space-2);
   list-style: none;
@@ -103,7 +212,6 @@
   font-size: var(--text-sm);
 }
 .note {
-  container-type: inline-size;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -131,6 +239,11 @@
 }
 .spacer {
   flex: 1;
+}
+.viewSwitch {
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--space-1);
 }
 .saveStatus {
   color: var(--fg-muted);
@@ -170,22 +283,111 @@
 .workspace[data-preview="off"] > :first-child > [role="separator"] {
   visibility: hidden;
 }
+/* The editor and what is read stand in one place, one of them at a time. */
+.views {
+  height: 100%;
+}
 .preview {
   height: 100%;
   overflow: auto;
   border-left: 1px solid var(--border);
 }
+.preview:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.read {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.read .preview {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+  border-left: 0;
+}
+.read .previewBody {
+  max-width: var(--note-width, 76ch);
+  margin-inline: auto;
+  padding: var(--space-3) 24px var(--space-3) 48px;
+}
+.readError {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  color: var(--danger);
+  font-size: var(--text-sm);
+}
+/* The type of the edit view: `editor/look.ts` has the same values. */
 .previewBody {
   padding: var(--space-3) var(--space-4);
-  line-height: var(--leading-body);
+  font-size: var(--text-md);
+  line-height: 1.6;
 }
-.previewBody a[data-href] {
+.previewBody :is(h1, h2, h3, h4, h5, h6) {
+  margin: 0;
+  padding-top: 8px;
+  font-size: var(--text-md);
+  font-weight: 700;
+}
+.previewBody h1 {
+  padding-top: 16px;
+  font-size: var(--text-2xl);
+}
+.previewBody h2 {
+  padding-top: 14px;
+  font-size: var(--text-xl);
+}
+.previewBody h3 {
+  padding-top: 10px;
+  font-size: var(--text-lg);
+}
+.previewBody :is(h5, h6) {
+  color: var(--fg-muted);
+}
+.previewBody :is(code, pre) {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+.previewBody code {
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  border-radius: 3px;
+}
+.previewBody pre {
+  padding: var(--space-2) var(--space-3);
+  background: var(--bg-2);
+}
+.previewBody pre code {
+  background: none;
+}
+.previewBody blockquote {
+  margin-inline: 0;
+  padding-left: var(--space-3);
+  border-left: 3px solid var(--fg-subtle);
+}
+.previewBody hr {
+  height: 1px;
+  border: 0;
+  background: var(--fg-subtle);
+}
+.previewBody a[data-href],
+.previewBody a[data-wiki] {
   color: var(--accent);
   text-decoration: underline;
   cursor: pointer;
 }
 .previewBody img {
   max-width: 100%;
+}
+.previewBody pre,
+.previewBody [data-wide] {
+  overflow-x: auto;
+}
+.previewBody li:has(> input, > p > input) {
+  list-style: none;
 }
 .previewBody :global(.md-image-missing) {
   color: var(--fg-muted);
@@ -200,27 +402,111 @@
   color: var(--danger);
   font-size: var(--text-sm);
 }
-.backlinks {
+.side {
+  display: flex;
+  flex-direction: column;
   width: 220px;
+  min-height: 0;
   flex-shrink: 0;
-  overflow: auto;
   border-left: 1px solid var(--border);
   background: var(--bg-1);
 }
-/* In a narrow pane the backlinks go under the editor. */
-@container (max-width: 639px) {
-  .workspace {
-    flex-direction: column;
-  }
-  .workspace > :first-child {
-    min-height: 0;
-  }
-  .backlinks {
-    width: auto;
-    max-height: 30%;
-    border-top: 1px solid var(--border);
-    border-left: 0;
-  }
+.section {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+}
+.section + .section {
+  border-top: 1px solid var(--border);
+}
+.sectionBody {
+  min-height: 0;
+  overflow: auto;
+}
+.sectionHead {
+  width: 100%;
+  min-height: var(--control-md);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sectionHead:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.outline {
+  flex: 1 1 0;
+  min-height: 0;
+}
+/* The list's own floor would hang over what is under it. */
+.outline > [role="log"] {
+  min-height: 0;
+}
+/* In a narrow pane the side panel goes under the editor, as head lines; one opens at a time. */
+.workspace[data-narrow] {
+  flex-direction: column;
+}
+.workspace[data-narrow] > :first-child {
+  min-height: 0;
+}
+.workspace[data-narrow] .side {
+  width: auto;
+  max-height: 30%;
+  border-top: 1px solid var(--border);
+  border-left: 0;
+}
+.workspace[data-narrow] .section {
+  flex: none;
+}
+.workspace[data-narrow] .section[data-open] {
+  flex: 0 1 auto;
+}
+.workspace[data-narrow] .panelTitle {
+  margin-block: 0;
+}
+/* The rows ask for their height and give way to the 30%. */
+.workspace[data-narrow] .outline {
+  flex: 0 1 var(--rows);
+}
+.pathLine {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: 0 var(--space-3);
+  overflow: hidden;
+  border-bottom: 1px solid var(--border);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+/* Whole, nothing gives way: what does not fit shows in its scroll width. */
+.pathLine[data-whole] > * {
+  flex-shrink: 0;
+}
+/* The whole line was asked for: it takes more lines. */
+.pathLine[data-wrap] {
+  flex-wrap: wrap;
+}
+.pathTitle {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg);
+  text-overflow: ellipsis;
+}
+/* Its own width: the titles give way first. */
+.pathEnd {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+.pathEnd + button {
+  flex-shrink: 0;
 }
 .panelTitle {
   margin: var(--space-2) var(--space-3) 0;
@@ -246,7 +532,8 @@
   gap: var(--space-1);
   font-size: var(--text-sm);
 }
-.field input {
+.field input,
+.field select {
   height: var(--control-md);
   padding: 0 var(--space-2);
   border: 1px solid var(--border-strong);
@@ -254,6 +541,54 @@
   background: var(--bg-0);
   color: var(--fg);
   font: inherit;
+}
+.newNote {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+/* Only for its `disabled`: the fields stay rows of the form. */
+.lock {
+  display: contents;
+}
+.problem {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+.choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-height: 160px;
+  overflow: auto;
+  font-size: var(--text-sm);
+}
+.picker {
+  max-height: 160px;
+  overflow: auto;
+}
+.end {
+  max-height: 160px;
+  margin: 0;
+  padding: var(--space-2);
+  overflow: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.reason {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+.choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 .popout {
   height: 100%;

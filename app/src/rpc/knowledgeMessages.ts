@@ -48,7 +48,10 @@ export const KNOWLEDGE_MESSAGES: Messages<Domain> = {
     action: "파일과 폴더의 읽기 권한, 노트 수(최대 20,000개)를 확인한 뒤 다시 시도해 주세요.",
   },
   "notes.stale_cursor": { title: "노트 목록이 바뀌었습니다.", action: "목록을 처음부터 다시 불러와 주세요." },
-  "notes.too_large": { title: "노트가 허용 크기를 넘었습니다.", action: "내용을 줄인 뒤 다시 시도해 주세요." },
+  "notes.too_large": {
+    title: "노트가 너무 크거나 복잡해 처리하지 못했습니다.",
+    action: "내용을 줄이거나 나눈 뒤 다시 시도해 주세요.",
+  },
   "notes.open_unsaved": {
     title: "노트에 저장하지 않은 편집이 있어 쓰지 않았습니다.",
     action: "그 노트를 저장하거나 버린 뒤 다시 시도해 주세요.",
@@ -67,8 +70,32 @@ export const KNOWLEDGE_MESSAGES: Messages<Domain> = {
     action: "노트 창의 저장 상태를 확인한 뒤 같은 작업을 다시 확인하세요. 같은 작업을 다시 붙이지 않습니다.",
   },
   "notes.append_operation_mismatch": {
-    title: "노트 추가 작업의 대상이나 응답이 일치하지 않습니다.",
-    action: "원래 응답에서 대상을 다시 선택해 주세요.",
+    title: "노트 추가 작업의 대상이나 글이 처음과 다릅니다.",
+    action: "대상을 다시 선택해 주세요.",
+  },
+  "notes.insert_target_changed": {
+    title: "넣을 노트가 그사이 바뀌었습니다.",
+    action: "지금 내용을 확인하고 다시 넣어 주세요.",
+  },
+  "notes.insert_title_has_secret": {
+    title: "제목이나 파일 이름에 비밀 값이 있어 제목을 가렸습니다.",
+    action: "다른 제목을 입력해 주세요.",
+  },
+  "notes.insert_vault_changed": {
+    title: "노트 보관함을 다시 확인해야 합니다.",
+    action: "넣을 곳을 다시 선택해 주세요.",
+  },
+  "notes.insert_has_secret": {
+    title: "넣을 글에 비밀 값이 있어 쓰지 않았습니다.",
+    action: "가린 글을 확인하고 다시 넣어 주세요.",
+  },
+  "notes.through_link": {
+    title: "심볼릭 링크를 거치는 곳에는 글을 넣을 수 없습니다.",
+    action: "링크가 가리키는 실제 위치에서 노트나 폴더를 골라 주세요.",
+  },
+  "notes.not_writable": {
+    title: "노트 폴더에 쓸 수 없습니다.",
+    action: "폴더의 권한과 남은 공간을 확인해 주세요.",
   },
   "notes.conflict": { title: "노트가 계속 바뀌고 있어 쓰지 못했습니다.", action: "잠시 뒤 다시 시도해 주세요." },
   "notes.disabled": {

@@ -134,6 +134,12 @@ async fn invalid_notes_and_search_settings_turn_those_features_off() {
     .expect("system.info JSON");
     // With notes off no vault is named, not even the default one.
     assert_eq!(info.get("notesVault"), None, "{info}");
+    assert_eq!(info.get("notesVaultReal"), None, "{info}");
+    let tagged = serde_json::json!({ "tag": "a", "cursor": null });
+    assert_eq!(
+        refused(client.raw_call("notes.with_tag", &tagged, None).await),
+        "notes.disabled"
+    );
     assert_eq!(
         info["homeDir"],
         d.home.path().display().to_string().as_str()
@@ -213,6 +219,62 @@ async fn a_valid_local_notes_section_does_not_rescue_an_invalid_shared_one() {
         "{problems:?}"
     );
     assert!(!d.home.path().join("n").exists());
+}
+
+/// The app files its favorites under the vault's real folder, however the settings spell it.
+#[tokio::test]
+async fn system_info_names_the_real_folder_of_the_vault() {
+    let mut d = with_config("[notes]\nvault = \"~/link\"\n");
+    let home = d.home.path().to_path_buf();
+    let (link, real) = (home.join("link"), home.join("real"));
+    std::fs::create_dir(&real).expect("fixture vault");
+    std::os::unix::fs::symlink(&real, &link).expect("fixture link");
+    // Test hook: `canonicalize` does not answer while this file exists.
+    let stall = home.join("stall");
+    d.extra_env.push((
+        "DEVBOX_TEST_VAULT_REAL_STALL".into(),
+        stall.display().to_string(),
+    ));
+    d.launch();
+    let client = d.client().await;
+    let info = || async {
+        let answer = support::bounded(client.raw_call("system.info", serde_json::json!({}), None))
+            .await
+            .expect("system.info");
+        serde_json::from_str::<serde_json::Value>(&answer).expect("system.info JSON")
+    };
+    let real = real.canonicalize().expect("real vault");
+    let real_text = real.display().to_string();
+
+    let first = info().await;
+    assert_eq!(first["notesVault"], link.display().to_string().as_str());
+    assert_eq!(first["notesVaultReal"], real_text.as_str());
+
+    std::fs::write(&stall, "").expect("stall");
+    let asked = Instant::now();
+    let stalled = info().await;
+    let waited = asked.elapsed();
+    std::fs::remove_file(&stall).expect("release");
+    assert_eq!(stalled["notesVaultReal"], real_text.as_str(), "{stalled}");
+    // One second in the daemon, and room for a loaded machine.
+    assert!(
+        (Duration::from_millis(900)..Duration::from_secs(4)).contains(&waited),
+        "{waited:?}"
+    );
+
+    std::fs::remove_dir_all(&real).expect("remove the fixture vault");
+    // The released look may still be on its way, with the folder it saw.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let gone = loop {
+        let answer = info().await;
+        if answer.get("notesVaultReal").is_none() {
+            break answer;
+        }
+        assert!(Instant::now() < deadline, "{answer}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(gone["notesVault"], link.display().to_string().as_str());
+    d.stop();
 }
 
 /// AR-D01 through the real daemon: it stops right after moving the note (test hook,
@@ -342,4 +404,42 @@ async fn daily_and_append_round_trip() {
     );
     assert!(text.ends_with("<!-- /devbox:summary -->\n"), "{text}");
     d.stop();
+}
+
+#[tokio::test]
+async fn markdown_subpage_of_a_hash_name_resolves_and_links_back_over_rpc() {
+    use devbox_notes::{LinkKind, NotesResolve, ResolveLink};
+    let mut d = TestDaemon::fixture();
+    let vault = d.home.path().join("notes");
+    std::fs::create_dir_all(vault.join("C#")).expect("fixture vault");
+    std::fs::write(vault.join("C#.md"), "[Plan](C%23/Plan.md)").expect("parent");
+    std::fs::write(vault.join("C#/Plan.md"), "child").expect("child");
+    d.launch();
+    let client = d.client().await;
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let result = support::bounded(client.call::<NotesResolve>(&ResolveLink {
+            from: Some("C#.md".into()),
+            target: "C%23/Plan.md".into(),
+            kind: LinkKind::Md,
+        }))
+        .await
+        .expect("notes.resolve");
+        let back = support::bounded(client.call::<NotesBacklinks>(&NotePath {
+            path: "C#/Plan.md".into(),
+        }))
+        .await
+        .expect("notes.backlinks");
+        if !result.paths.is_empty() && !back.items.is_empty() {
+            assert_eq!(result.paths, ["C#/Plan.md"]);
+            assert_eq!(back.items.len(), 1);
+            assert_eq!(back.items[0].src, "C#.md");
+            break;
+        }
+        assert!(
+            Instant::now() < until,
+            "first scan did not resolve the child and parent"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }

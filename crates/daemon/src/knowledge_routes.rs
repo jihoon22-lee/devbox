@@ -95,6 +95,10 @@ pub(super) fn register(router: Router<Services>) -> Router<Services> {
             notes_on(&s)?;
             s.notes.tags(p).await
         })
+        .register::<notes::NotesWithTag, _, _>(|s, _, p| async move {
+            notes_on(&s)?;
+            s.notes.with_tag(p).await
+        })
         .register::<notes::NotesBacklinks, _, _>(|s, _, p| async move {
             notes_on(&s)?;
             s.notes.backlinks(p).await
@@ -146,6 +150,14 @@ pub(super) fn register(router: Router<Services>) -> Router<Services> {
         .register::<notes::NotesInsertSummary, _, _>(|s, _, p| async move {
             notes_on(&s)?;
             super::summary::insert(s, p).await
+        })
+        .register::<notes::NotesInsertPreview, _, _>(|s, _, p| async move {
+            notes_on(&s)?;
+            super::insert_note::preview(s, p).await
+        })
+        .register::<notes::NotesInsert, _, _>(|s, _, p| async move {
+            notes_on(&s)?;
+            super::insert_note::insert(s, p).await
         })
         .register::<search::SearchQueryStream, _, _>(|s, ctx, p| async move {
             search_on(&s)?;

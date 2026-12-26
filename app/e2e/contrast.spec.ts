@@ -1,41 +1,23 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
-import { each, hex, mostCommon, near, pixelsOf, type Rgba } from "./pixels";
+import { each, hex, mostCommon, near, pixelsOf } from "./pixels";
 import { expect, test } from "./support";
 import {
   at,
   backdrop,
   contrast,
   expectReadable,
+  expectVisibleMark,
   type Look,
   look,
   over,
   parse,
+  resolve,
   showTheme,
   THEMES,
   textContrast,
 } from "./themes";
-
-/** A token or system colour as the browser computes it, for exact comparison with computed styles. */
-function resolve(page: Page, color: string) {
-  return page.evaluate((value) => {
-    const probe = document.createElement("span");
-    probe.style.color = value.startsWith("--") ? `var(${value})` : value;
-    document.body.append(probe);
-    const computed = getComputedStyle(probe).color;
-    probe.remove();
-    return computed;
-  }, color);
-}
-
-/** A mark (border, underline, inset outline) drawn on its element's fill, against the colours on both sides. */
-function expectVisibleMark(mark: string, inside: Rgba, outside: Rgba, label: string) {
-  // A translucent mark is seen over the fill it is painted on.
-  const seen = over(parse(mark), inside);
-  expect(contrast(seen, inside), `${label} against its own fill`).toBeGreaterThanOrEqual(3);
-  expect(contrast(seen, outside), `${label} against the surrounding background`).toBeGreaterThanOrEqual(3);
-}
 
 /**
  * A label paints its glyphs: inside its box most pixels are the row's own fill and some stand apart from it.

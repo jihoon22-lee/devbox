@@ -147,7 +147,7 @@ impl NotesService {
     #[doc(hidden)]
     pub async fn rename_with(&self, p: RenameNote, stop: Option<StopAt>) -> R<RenameStarted> {
         let valid_target = valid_note_path(&p.new_path)
-            && crate::links::path_key(&p.new_path).is_some()
+            && crate::links::normalize_link_key(&p.new_path).is_some()
             && p.new_path != p.path;
         if !valid_note_path(&p.path) || !valid_target {
             return invalid();

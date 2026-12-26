@@ -24,6 +24,8 @@ pub(crate) const APP_ONLY: &[&str] = &[
     "folders.tree",
     // A client that may ask for one can try values until its own text comes back masked.
     "logs.quote",
+    "notes.insert",
+    "notes.insert_preview",
 ];
 
 /// Topics whose events carry the text of a conversation.
@@ -102,8 +104,9 @@ mod tests {
             let listed = APP_ONLY.iter().chain(SHARED).filter(|m| *m == method);
             assert_eq!(listed.count(), 1, "decide who may call {method}");
         }
+        let all = crate::routes::declared().methods;
         for method in APP_ONLY.iter().chain(SHARED) {
-            assert!(declared.contains(method), "{method} is no longer declared");
+            assert!(all.contains(method), "{method} is no longer declared");
         }
     }
 

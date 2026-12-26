@@ -1,13 +1,18 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcError } from "../../rpc/client";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { Preview } from "./Preview";
-import { NotesWire } from "./test-wire";
+import { RenderedPreview } from "./RenderedPreview";
+import { holdNote, NotesWire } from "./test-wire";
 
 const mermaid = vi.hoisted(() => ({
   initialize: vi.fn(),
-  render: vi.fn(async (id: string, source: string) => ({ svg: `<svg data-id="${id}"><text>${source}</text></svg>` })),
+  render: vi.fn(
+    async (id: string, source: string): Promise<{ svg: string }> => ({
+      svg: `<svg data-id="${id}"><text>${source}</text></svg>`,
+    }),
+  ),
 }));
 vi.mock("mermaid", () => ({ default: mermaid }));
 const external = vi.hoisted(() => ({ openExternal: vi.fn(async () => {}) }));
@@ -24,6 +29,7 @@ const HOSTILE = [
   '<a href="//evil.example/x.md">sneaky note</a>',
   '<a href="https://example.invalid/page" target="_blank">web</a>',
   '<a href="sub/b.md#top">note b</a>',
+  '<div class="_overlay_133ad_1"></div><div class="_content_133ad_8"><h2>비밀 저장소가 잠겼습니다</h2><a href="https://example.invalid/again">다시 열기</a></div>',
   '<div class="mermaid-block" data-idx="0"></div>',
   '<div class="mermaid-block" data-idx="1" data-reason="budget"></div>',
 ].join("");
@@ -35,6 +41,7 @@ beforeEach(() => {
   wire = new NotesWire();
   wire.handlers["notes.render"] = () => ({ html: HOSTILE, mermaid: ["graph TD; A-->B", ""] });
   wire.handlers["notes.resolve"] = () => ({ paths: ["sub/b.md"], ambiguous: false });
+  holdNote("sub/a.md", "# a");
 });
 afterEach(() => {
   cleanup();
@@ -46,7 +53,7 @@ afterEach(() => {
 async function shown() {
   const view = render(
     <RpcProvider client={wire.client}>
-      <Preview path="sub/a.md" text="# a" onOpenNote={opened} />
+      <Preview path="sub/a.md" onOpenNote={opened} />
     </RpcProvider>,
   );
   await screen.findByText("hello");
@@ -58,6 +65,30 @@ test("the render request carries the note path so relative images resolve from i
   expect(wire.requests("notes.render")).toEqual([{ path: "sub/a.md", text: "# a" }]);
 });
 
+test("while an answer is on its way nothing more is asked, then the newest text", async () => {
+  const answers: ((value: unknown) => void)[] = [];
+  wire.handlers["notes.render"] = () => new Promise((resolve) => answers.push(resolve));
+  const asked = () => wire.requests("notes.render").map(({ text }) => text);
+  const type = async (text: string) => {
+    act(() => holdNote("sub/a.md", text));
+    await act(() => new Promise((done) => setTimeout(done, 400)));
+  };
+  render(
+    <RpcProvider client={wire.client}>
+      <Preview path="sub/a.md" onOpenNote={opened} />
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(asked()).toEqual(["# a"]));
+  await type("# ab");
+  await type("# abc");
+  expect(asked()).toEqual(["# a"]);
+  answers[0]?.({ html: "<h1>a</h1>", mermaid: [] });
+  await waitFor(() => expect(asked()).toEqual(["# a", "# abc"]));
+  answers[1]?.({ html: "<h1>abc</h1>", mermaid: [] });
+  expect(await screen.findByRole("heading", { name: "abc" })).toBeInTheDocument();
+  expect(asked()).toHaveLength(2);
+});
+
 test("remote images never reach the page; inline data images stay; scripts and handlers are dropped", async () => {
   const host = await shown();
   const sources = [...host.querySelectorAll("img")].map((img) => img.getAttribute("src"));
@@ -67,6 +98,47 @@ test("remote images never reach the page; inline data images stay; scripts and h
   expect(host.innerHTML).not.toContain("example.invalid/x.png");
   expect(host.innerHTML).not.toContain("onclick");
   expect((window as { __owned?: number }).__owned).toBeUndefined();
+});
+
+test("a note cannot borrow the app's classes to draw over the window", async () => {
+  const host = await shown();
+  const heading = screen.getByRole("heading", { name: "비밀 저장소가 잠겼습니다" });
+  expect(heading.parentElement).not.toHaveAttribute("class");
+  expect(host.querySelector('[class*="_overlay"]')).toBeNull();
+  expect(host.querySelectorAll(".mermaid-block")).toHaveLength(2);
+});
+
+test("a callout folds as its button says, and as the file says in the next drawing", async () => {
+  const callout = (text: string) =>
+    `<p>hello</p><blockquote><p>[!TIP]- 접는 안내<br>${text}</p><div class="mermaid-block" data-idx="0"></div></blockquote>`;
+  wire.handlers["notes.render"] = () => ({ html: callout("숨은 글"), mermaid: ["graph TD; A-->B"] });
+  const host = await shown();
+  expect(host).not.toHaveTextContent("[!TIP]");
+  expect(screen.getByText("숨은 글")).not.toBeVisible();
+  // What is hidden is drawn as well.
+  await waitFor(() => expect(host.querySelector(".mermaid-block svg")).not.toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "펴기" }));
+  expect(screen.getByText("숨은 글")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "접기" }));
+  expect(screen.getByText("숨은 글")).not.toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "펴기" }));
+  wire.handlers["notes.render"] = () => ({ html: callout("다른 글"), mermaid: [""] });
+  act(() => holdNote("sub/a.md", "# b"));
+  expect(await screen.findByText("다른 글")).not.toBeVisible();
+});
+
+test("without callouts a quote stays as it is", () => {
+  render(<RenderedPreview result={{ html: "<blockquote><p>[!TIP]- 글<br>둘</p></blockquote>", mermaid: [] }} />);
+  expect(screen.getByRole("region", { name: "미리보기" })).toHaveTextContent("[!TIP]- 글");
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
+test("a link with several candidates asks which note", async () => {
+  wire.handlers["notes.resolve"] = () => ({ paths: ["x/b.md", "y/b.md"], ambiguous: true });
+  await shown();
+  fireEvent.click(screen.getByRole("link", { name: "note b" }));
+  expect(await screen.findByRole("dialog", { name: "어느 노트를 열까요?" })).toBeInTheDocument();
+  expect(opened).not.toHaveBeenCalled();
 });
 
 test("mermaid renders in strict mode, skips budget placeholders and replaces only its own block", async () => {
@@ -87,6 +159,24 @@ test("mermaid renders in strict mode, skips budget placeholders and replaces onl
   expect(mermaid.render.mock.calls[0]?.[1]).toBe("graph TD; A-->B");
   expect(host.querySelector('[data-idx="0"] svg')).not.toBeNull();
   expect(host.querySelector('[data-idx="1"] svg')).toBeNull();
+});
+
+test("a diagram is measured where it cannot make the page longer, and nothing of it stays there", async () => {
+  const places: { style: string; there: boolean; place: HTMLElement }[] = [];
+  mermaid.render.mockImplementationOnce(async (...args: unknown[]) => {
+    const place = args[2] as HTMLElement;
+    places.push({ style: `${place.style.position} ${place.style.overflow}`, there: place.isConnected, place });
+    // What mermaid leaves behind when it fails.
+    place.append("rest");
+    throw new Error("syntax");
+  });
+  const before = document.body.childElementCount;
+  await shown();
+  expect(await screen.findByText("다이어그램을 그리지 못했습니다. 문법을 확인해 주세요.")).toBeInTheDocument();
+  expect(places).toEqual([{ style: "fixed hidden", there: true, place: expect.any(HTMLElement) }]);
+  await waitFor(() => expect(places[0]?.place.isConnected).toBe(false));
+  // The container of the test itself.
+  expect(document.body.childElementCount).toBe(before + 1);
 });
 
 test("links cannot navigate the app: no href survives; web links open outside, note links open the note", async () => {
@@ -117,9 +207,10 @@ test.each([
   "flowchart TD\nclassDef image fill:url(https://example.invalid/x)",
 ])("resource-capable Mermaid input is rejected before rendering: %s", async (source) => {
   wire.handlers["notes.render"] = () => ({ html: '<div class="mermaid-block" data-idx="0"></div>', mermaid: [source] });
+  holdNote("a.md", "diagram");
   render(
     <RpcProvider client={wire.client}>
-      <Preview path="a.md" text="diagram" onOpenNote={opened} />
+      <Preview path="a.md" onOpenNote={opened} />
     </RpcProvider>,
   );
   await screen.findByText("외부 리소스 차단을 위해 이 다이어그램 종류나 문법은 표시하지 않습니다.");
@@ -132,10 +223,23 @@ test("a preview refused because notes are off says how to turn them back on", as
   };
   render(
     <RpcProvider client={wire.client}>
-      <Preview path="sub/a.md" text="# a" onOpenNote={opened} />
+      <Preview path="sub/a.md" onOpenNote={opened} />
     </RpcProvider>,
   );
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent("노트 설정을 읽지 못해 노트를 껐습니다.");
   expect(alert).toHaveTextContent("설정 → 앱 진단 → [다시 설정]을 눌러 주세요.");
+});
+
+test("review: undo to the cached preview clears the failure without another render", async () => {
+  await shown();
+  wire.handlers["notes.render"] = () => {
+    throw new RpcError("notes.too_large");
+  };
+  act(() => holdNote("sub/a.md", "B"));
+  expect(await screen.findByRole("alert", {}, { timeout: 5000 })).toBeVisible();
+  act(() => holdNote("sub/a.md", "# a"));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull(), { timeout: 5000 });
+  expect(screen.getByText("hello")).toBeVisible();
+  expect(wire.requests("notes.render")).toHaveLength(2);
 });

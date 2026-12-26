@@ -2,7 +2,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { Preview } from "./Preview";
-import { NotesWire } from "./test-wire";
+import { holdNote, NotesWire } from "./test-wire";
 
 const fetchAttempt = vi.fn();
 const imageUrls: string[] = [];
@@ -44,9 +44,10 @@ test.each([
     html: '<div class="mermaid-block" data-idx="0"></div>',
     mermaid: [source],
   });
+  holdNote("a.md", "diagram");
   render(
     <RpcProvider client={wire.client}>
-      <Preview path="a.md" text="diagram" onOpenNote={() => {}} />
+      <Preview path="a.md" onOpenNote={() => {}} />
     </RpcProvider>,
   );
   await screen.findByText("외부 리소스 차단을 위해 이 다이어그램 종류나 문법은 표시하지 않습니다.");
@@ -69,9 +70,10 @@ test.each(["flowchart TD; A-->B", "sequenceDiagram\nparticipant A\nA->>A: hi"])(
         html: '<div class="mermaid-block" data-idx="0"></div>',
         mermaid: [source],
       });
+      holdNote("a.md", "diagram");
       const view = render(
         <RpcProvider client={wire.client}>
-          <Preview path="a.md" text="diagram" onOpenNote={() => {}} />
+          <Preview path="a.md" onOpenNote={() => {}} />
         </RpcProvider>,
       );
       await waitFor(() => expect(view.container.querySelector("svg")).not.toBeNull());

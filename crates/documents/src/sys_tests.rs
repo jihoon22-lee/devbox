@@ -547,3 +547,24 @@ fn selected_exchange_undo_keeps_a_second_writers_identical_file() -> T {
     }
     Ok(())
 }
+
+#[test]
+fn a_trial_file_left_by_a_crash_is_for_its_owner_only() -> T {
+    let root = tempfile::tempdir()?;
+    let ledger = TmpLedger::new(root.path().join("ledger"));
+    let notes = root.path().join("notes");
+    fs::create_dir(&notes)?;
+    let crash = Probe {
+        stop_after_tmp: true,
+        ..Probe::default()
+    };
+    let asked = can_write(&open_dir(&notes)?, &notes, b"private", &ledger, &crash);
+    assert!(matches!(asked, Err(SysError::Interrupted)));
+    let left = files(&notes);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(fs::read(&left[0])?, b"private");
+    let mode = fs::metadata(&left[0])?.permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "{mode:o}");
+    assert_eq!(files(&root.path().join("ledger")).len(), 1);
+    Ok(())
+}

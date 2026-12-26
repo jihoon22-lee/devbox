@@ -148,4 +148,22 @@ body"##;
         assert!(meta.tags.is_empty());
         assert_eq!(body, "# just body");
     }
+
+    /// Where the body starts, in UTF-16 units of the file. The app's tests use the same numbers.
+    #[test]
+    fn awkward_front_matter_ends_where_listed() {
+        const FRONT: usize = 34;
+        const FRONT_OPEN: usize = 0;
+        for (content, expected) in [
+            (include_str!("../tests/fixtures/awkward/front.md"), FRONT),
+            (
+                include_str!("../tests/fixtures/awkward/front-open.md"),
+                FRONT_OPEN,
+            ),
+        ] {
+            let (_, body) = parse(content);
+            let front = &content[..content.len() - body.len()];
+            assert_eq!(front.encode_utf16().count(), expected);
+        }
+    }
 }

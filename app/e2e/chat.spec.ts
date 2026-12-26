@@ -37,6 +37,8 @@ const expectStill = (seen: { by: number; gone: number }) => {
 };
 
 test("long: a reader keeps the place in a long conversation", async ({ page, context, stack }) => {
+  // The same 400 rows must survive reloads, a daemon restart and a second window before the zoom check.
+  test.slow();
   const tool = CHAT_TOOLS.find(({ name }) => name === "synthetic")!;
   const folder = join(stack.home, "one");
   // Of the headless browser: the clipboard of the user is another one.

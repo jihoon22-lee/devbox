@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import type { StartSource } from "../../../shell/startSource";
+import type { NoteTaskInfo } from "../../notes/noteTask";
 import { useCurrentProject } from "../../projects/store";
 import { projects } from "../../projects/test-wire";
 import { trustPreview } from "../../projects/trust-fixtures";
@@ -328,6 +329,78 @@ test("a filled opener asks before replacing a written draft", async () => {
   expect(prompt()).toHaveValue("theirs");
   expect(stored()).toMatchObject({ prompt: "theirs" });
   expect(stored().requestId).not.toBe(mine.requestId);
+});
+
+const CUT = { line: 871, lines: 1204 };
+const ENDS = "지시문은 64 KiB까지라 1,204줄 가운데 871번째 줄에서 끝납니다.";
+test.each<[NoteTaskInfo, string]>([
+  [{ title: "장애 기록", whole: true }, "고른 글이 없어 ‘장애 기록’ 전체를 넣었습니다."],
+  [{ title: "장애 기록", whole: true, cut: CUT }, `고른 글이 없어 ‘장애 기록’을 처음부터 넣었습니다. ${ENDS}`],
+  [{ title: "메모", whole: true, cut: CUT }, `고른 글이 없어 ‘메모’를 처음부터 넣었습니다. ${ENDS}`],
+  [{ title: "장애 기록", whole: false, cut: CUT }, `고른 글이 길어 다 넣지 못했습니다. ${ENDS}`],
+])("a draft from a note says which part of it is there (%o)", async (note, said) => {
+  const { wire } = await open({ filled: { prompt: "첫 줄\n끝 줄", truncated: !!note.cut, note } });
+  expect(screen.getByText(said)).toBeVisible();
+  const end = screen.queryByRole("button", { name: "끝난 곳 보기" });
+  if (!note.cut) expect(end).toBeNull();
+  else {
+    (prompt() as HTMLTextAreaElement).setSelectionRange(0, 0);
+    vi.spyOn(prompt(), "scrollHeight", "get").mockReturnValue(9000);
+    await userEvent.click(end!);
+    expect(prompt()).toHaveFocus();
+    expect(prompt().scrollTop).toBe(9000);
+    expect((prompt() as HTMLTextAreaElement).selectionStart).toBe("첫 줄\n끝 줄".length);
+  }
+  expect(wire.requests("agents.start")).toHaveLength(0);
+});
+
+test("a selected part of a note that went in whole says nothing", async () => {
+  await open({ filled: { prompt: "고른 글", truncated: false, note: { title: "장애 기록", whole: false } } });
+  expect(prompt()).toHaveValue("고른 글");
+  expect(screen.queryByText(/고른 글이/)).toBeNull();
+});
+
+test("a template in place of the note's text takes away what was said of the note", async () => {
+  const note = { title: "장애 기록", whole: true, cut: CUT };
+  await open({
+    filled: { prompt: "본문", truncated: true, note, kind: "project", projectId: "a" },
+    answers: { "projects.prompts": () => ({ result: { items: [{ name: "bugfix", body: "버그 고치기" }] } }) },
+  });
+  expect(screen.getByText(/고른 글이 없어/)).toBeVisible();
+  await userEvent.click(await screen.findByRole("button", { name: "템플릿: bugfix" }));
+  expect(prompt()).toHaveValue("버그 고치기");
+  expect(screen.queryByText(/64 KiB/)).toBeNull();
+});
+
+test("what a draft says of its note is there after a reload, and goes with the text", async () => {
+  const note = { title: "장애 기록", whole: true };
+  const before = await open({ filled: { prompt: "본문", truncated: false, note } });
+  await userEvent.type(prompt(), " 고침");
+  before.view.unmount();
+  const saved = localStorage.getItem(STORAGE)!;
+  const reload = async (value: string) => {
+    useStartDraft.setState({ draft: undefined });
+    localStorage.setItem(STORAGE, value);
+    await act(async () => useStartDraft.persist.rehydrate());
+    return open();
+  };
+  const { view } = await reload(saved);
+  expect(prompt()).toHaveValue("본문 고침");
+  expect(screen.getByText("고른 글이 없어 ‘장애 기록’ 전체를 넣었습니다.")).toBeVisible();
+  view.unmount();
+
+  // One stored by an older app, or damaged, opens with its text.
+  for (const other of [undefined, { title: 3 }, { title: "장애 기록", whole: true, cut: { line: "x" } }]) {
+    const parsed = JSON.parse(saved);
+    parsed.state.draft.note = other;
+    const next = await reload(JSON.stringify(parsed));
+    expect(prompt()).toHaveValue("본문 고침");
+    expect(screen.queryByText(/고른 글이 없어/)).toBeNull();
+    next.view.unmount();
+  }
+  await reload(saved);
+  await userEvent.click(screen.getByRole("button", { name: "비우기" }));
+  expect(screen.queryByText(/고른 글이 없어/)).toBeNull();
 });
 
 test("Antigravity starts in a folder of its own like the other tools", async () => {

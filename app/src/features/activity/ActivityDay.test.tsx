@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { resetWorkbench } from "../../workbench/store";
+import { useNoteViews } from "../notes/noteViews";
 import { noteSelection } from "../notes/test-selection";
 import { NotesWire } from "../notes/test-wire";
 import { ActivityView } from "./ActivityView";
@@ -120,6 +121,7 @@ test("late_day_response_does_not_override_tracking_status", async () => {
 
 test("activity view opens selected date daily note and inserts selected date summary", async () => {
   resetWorkbench();
+  useNoteViews.setState({ modes: {}, last: "read" });
   const wire = new NotesWire();
   wire.handlers["activity.status"] = () => ({ rev: "1", state: "ok", pending: 0, dropped: 0, lastError: null });
   wire.handlers["activity.day"] = () => ({
@@ -133,7 +135,7 @@ test("activity view opens selected date daily note and inserts selected date sum
   });
   wire.handlers["notes.daily"] = (params) => ({
     path: `daily/${(params as { date: string }).date}.md`,
-    created: false,
+    created: true,
   });
   wire.handlers["notes.insert_summary"] = (params) => ({
     path: `daily/${(params as { date: string }).date}.md`,
@@ -151,6 +153,8 @@ test("activity view opens selected date daily note and inserts selected date sum
   await userEvent.click(screen.getByRole("button", { name: "이 날짜 기록 열기" }));
   expect(wire.requests("notes.daily")).toEqual([{ date: "2026-10-24" }]);
   expect(noteSelection().path).toBe("daily/2026-10-24.md");
+  // It was just made: it opens to be written.
+  expect(useNoteViews.getState().modes["daily/2026-10-24.md"]).toBe("edit");
   await userEvent.click(screen.getByRole("button", { name: "이 날짜 요약 넣기" }));
   expect(wire.requests("notes.insert_summary")).toEqual([{ date: "2026-10-24" }]);
 });
