@@ -483,6 +483,10 @@ class Guards(unittest.TestCase):
         c = self.chat
         c.number = step
         report = self.root / f'report-{id(c)}'
+        if step == 4:
+            config = self.root / 'config/devbox/config.toml'
+            config.parent.mkdir(parents=True)
+            config.touch()
         commands = (['next'] if step == 4 else []) + [f'claude {step}', 'finish']
         journey = use.Journey
         with patch.object(use, 'new_box', return_value=self.box), patch('sys.stdout'), \

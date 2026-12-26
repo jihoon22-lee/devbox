@@ -1,11 +1,12 @@
 """WSL conversation checklist. See conversation_use.md. Explicit interactive use only."""
 from collections import Counter
-from contextlib import contextmanager, suppress
+from contextlib import suppress
 import argparse, base64, hashlib, json, os
 from pathlib import Path
 import re, secrets, signal
 import sys, time, uuid
 
+from conversation_rest import configure_rest, poll_deadline, rest
 from conversation_box import Box, LIMIT, REPO, Stop, ledger, require, units, until, work_folder
 
 PERMISSION = dict(zip(LIMIT, ('read-only', 'plan', 'ask', 'plan', 'unasked', 'always-ask')))
@@ -36,31 +37,6 @@ def turn_replies(rows, instruction=None, active=None):
     return answers
 
 
-@contextmanager
-def poll_deadline():
-    # WSL, single interactive thread. Interrupt even a blocked RPC (normally up to 120 s).
-    def expired(*_):
-        raise Stop('timeout')
-
-    start = time.monotonic()
-
-    def checkpoint(renew=False):
-        nonlocal start
-        now = time.monotonic()
-        require(now - start < 5, 'timeout')
-        if renew:
-            start = now
-            signal.setitimer(signal.ITIMER_REAL, 5)
-
-    previous = signal.signal(signal.SIGALRM, expired)
-    try:
-        checkpoint(renew=True)
-        yield checkpoint
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, previous)
-
-
 class Journey:
     def __init__(self, box, tool, counts, sync=lambda: None):
         self.sync, self.calls, self.changing = sync, [], False
@@ -84,12 +60,22 @@ class Journey:
         self.sync()
         return True
 
-    def step(self, number, *settings):
-        require(not self.failed and self.number == number and number in range(1, 7), 'duplicate')
+    def step(self, number, *settings, after_next=False):
+        resting = number == 'rest'
+        if resting:
+            require(after_next and self.number == 4 and not settings and 'rest' not in self.sent, 'duplicate')
+        else:
+            require(self.number == number and number in range(1, 7), 'duplicate')
+        require(not self.failed, 'duplicate')
+        times = dict(openMs=None, answerMs=None) if resting else {}
         before, start = self.counts.copy(), time.monotonic()
         try:
-            action = (self.first, self.picture, self.resume, self.delegate, self.terminal, self.take)[number-1]
-            reason = action(*settings) or 'ok'
+            if resting:
+                rest(self, times)
+                reason = 'ok'
+            else:
+                action = (self.first, self.picture, self.resume, self.delegate, self.terminal, self.take)[number-1]
+                reason = action(*settings) or 'ok'
             require(reason in REASONS, 'failure')
             verdict = 'PASS' if reason == 'ok' else 'NOT_RUN'
         except (KeyboardInterrupt, SystemExit, EOFError):
@@ -99,7 +85,8 @@ class Journey:
             self.failed = True
             verdict = 'FAIL'
             reason = str(error) if isinstance(error, Stop) and str(error) in REASONS else 'failure'
-        self.number += 1
+        if not resting:
+            self.number += 1
         peak = None
         if isinstance(self.box, Box) and self.box.runner and self.box.runner.poll() is None:
             with suppress(OSError, TypeError):
@@ -108,7 +95,7 @@ class Journey:
         return dict(source=self.box.sha, sourceVerified=False, tool=self.tool, version=self.version, connection=METHOD[self.tool],
                     step=number, counts=dict(self.counts - before), modelCalls=None,
                     childrenStarted=self.started if number == 4 else None,
-                    verdict=verdict, reason=reason, daemonPeakKiB=peak, ms=round((time.monotonic() - start) * 1000))
+                    verdict=verdict, reason=reason, daemonPeakKiB=peak, ms=round((time.monotonic() - start) * 1000), **times)
 
     def call(self, method, **params):
         return self.box.rpc(method, id=self.task, **params)
@@ -120,16 +107,17 @@ class Journey:
         require(task['id'] == self.task, 'session')
         return task
 
-    def snapshot(self, ready=True):
+    def snapshot(self, ready=True, allow_off=False):
         chat = self.call('conversation')
         require(chat['tool'] == self.tool and chat['id'] == self.task, 'tool')
         why = (chat['failure'] or {}).get('why', {}).get('type')
         require(why != 'signIn', 'login')
         require(why != 'folderFiles' and chat['queue']['paused'] != 'trust', 'trust')
-        require(not chat['failure'] and chat['process'] in ('starting', 'on'), 'failure')
+        off = allow_off and chat['process'] == 'off'
+        require(not chat['failure'] and (off or chat['process'] in ('starting', 'on')), 'failure')
         require(not chat['requests'], 'question')
         require(not any(p['state'] in ('refused', 'confirm') for p in chat['pending']), 'settings')
-        if chat['process'] != 'on':
+        if chat['process'] == 'starting':
             return None
         chosen, reported = chat['chosen'], chat['reported']
         permission = self.settings['permission']
@@ -148,7 +136,7 @@ class Journey:
                     require(reported.get(key) == chosen[key] == chat['carried'].get(key), 'settings')
         return chat
 
-    def verify(self):
+    def verify(self, resting=False):
         task = self.check_task(self.call('get'))
         require(task['state'] not in ('waiting', 'failed', 'closed'), 'question')
         cid, sent, rows = self.box.stored(self.task)
@@ -156,7 +144,7 @@ class Journey:
         if cid and self.cid is None:
             self.cid = cid
         require(cid == self.cid and (cid or not self.expected), 'session')
-        require(self.box.scopes(self.task), 'running')
+        require(bool(self.box.scopes(self.task)) != resting, 'running')
 
     def items(self, child_task=None, importing=False):
         page = (self.box.rpc('timeline', id=child_task, limit=100) if child_task else self.call('timeline', limit=100))
@@ -245,14 +233,20 @@ class Journey:
         require(self.check_task(self.call('close', stopRunning=False))['state'] == 'closed', 'running')
         until(lambda: not self.box.scopes(self.task))
 
-    def send(self, action, text, images=None, watch=None):
-        chat = until(self.snapshot)
-        self.verify()
+    def send(self, action, text, images=None, watch=None, wake=None):
+        if wake is None:
+            chat = until(self.snapshot)
+            self.verify()
+        else:
+            chat = self.snapshot(allow_off=True)
+            require(chat and chat['process'] == 'off', 'running')
+            self.verify(resting=True)
         self.verify_timeline()
         if watch:
             require(action == 'delegate' and action in self.sent and not self.expected, 'duplicate')
         else:
             self.reserve(action)
+        submitted, opened = time.monotonic(), None
         response = self.call('submit', generation=chat['generation'], requestId=uuid.uuid4().hex,
                              how=dict(type='send'), content=dict(type='text', text=text, images=images or []))
         require(response['state'] in ('queued', 'sending', 'accepted') and response.get('id'), 'delivery')
@@ -261,10 +255,16 @@ class Journey:
         interrupted, active = False, None
 
         def done():
-            nonlocal interrupted, active
+            nonlocal interrupted, active, opened
             if watch:
                 watch()
-            now = self.snapshot(False)
+            now = self.snapshot(False, allow_off=wake is not None and opened is None)
+            if wake is not None and now:
+                if now['process'] == 'off':
+                    now = None
+                elif opened is None:
+                    opened = time.monotonic()
+                    wake['openMs'] = round((opened - submitted) * 1000)
             items = self.items()
             require(items[:len(self.visible)] == self.visible, 'delivery')
             if not now:
@@ -282,6 +282,8 @@ class Journey:
                         interrupted = None
             if turn or now['sending'] is not None or now['queue']['items']:
                 return False
+            if wake is not None:
+                wake['answerMs'] = round((time.monotonic() - opened) * 1000)
             self.verify()
             rows = items[len(self.visible):]
             answers = turn_replies(rows, response['id'], active)
@@ -543,12 +545,13 @@ def run(binary, output, watch, path):
                     require(not later, 'duplicate')
                     later = True
                     box.stop()
+                    configure_rest(box)
                     box.start(binary, watch)
                     continue
-                require(len(words) >= 2 and words[0] in LIMIT and words[1] in list('123456'), 'duplicate')
-                journey, number = journeys[words[0]], int(words[1])
-                require(later == (number > 3) and len(words) <= {2: 4, 4: 3}.get(number, 2), 'settings')
-                record(journey.step(number, *words[2:]))
+                require(len(words) >= 2 and words[0] in LIMIT and words[1] in [*'123456', 'rest'], 'duplicate')
+                journey, number = journeys[words[0]], 'rest' if words[1] == 'rest' else int(words[1])
+                require(later == (number == 'rest' or number > 3) and len(words) <= {2: 4, 4: 3}.get(number, 2), 'settings')
+                record(journey.step(number, *words[2:], after_next=later))
                 if journey.failed:
                     break
         finally:
