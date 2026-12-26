@@ -49,6 +49,7 @@ struct NewValue<'a> {
 
 impl NotesService {
     pub async fn row_update(&self, p: UpdateRow) -> R<RowUpdated> {
+        self.ensure_vault().await?;
         if !vault::valid_note_path(&p.path) {
             return Err(NotesError::OutOfVault.into());
         }

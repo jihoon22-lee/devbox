@@ -140,3 +140,22 @@ test("a board refresh respects the separate depth and order of its groups", asyn
   expect(result.current.loaded?.groups.map((g) => g.rows.map((r) => r.id))).toEqual([["a", "b"], ["rest"]]);
   expect(result.current.loaded?.answer.groups[0]?.rows).toHaveLength(1);
 });
+
+test("a limit on the next page is shown without retrying a cursor", async () => {
+  const wire = new NotesWire();
+  wire.handlers[method] = ({ cursor }) =>
+    cursor
+      ? {
+          ...page("B"),
+          groups: [],
+          definition: null,
+          view: null,
+          problem: { kind: "limit" },
+        }
+      : page("A", "next");
+  const { result } = show(wire);
+  await waitFor(() => expect(result.current.loaded).toBeDefined());
+  act(() => result.current.more(null));
+  await waitFor(() => expect(result.current.loaded?.answer.problem?.kind).toBe("limit"));
+  expect(wire.requests(method)).toHaveLength(2);
+});

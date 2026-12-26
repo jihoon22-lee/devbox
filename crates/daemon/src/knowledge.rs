@@ -228,7 +228,7 @@ pub(super) fn build(
     };
     let mut documents_config = DocumentsConfig::new(
         paths.data_dir.clone(),
-        roots(vault, projects.clone()),
+        roots(vault.clone(), projects.clone()),
         hub.clone(),
     );
     documents_config.hooks.before_lease_insert = test_gate(paths);
@@ -244,6 +244,7 @@ pub(super) fn build(
     search_config.private = paths.private_dirs();
     search_config.replay_marker = Some(paths.data_dir.join("search-reindex"));
     search_config.notes_enabled = notes_enabled;
+    search_config.vault = vault;
     let search = Arc::new(SearchService::new(search_config)?);
     let mut notes_config = NotesConfig::new(
         settings,

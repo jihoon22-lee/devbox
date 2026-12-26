@@ -37,6 +37,8 @@ pub struct SearchConfig {
     /// Present while the index may lack writes that failed: the next start feeds
     /// every note again (`<data>/search-reindex`).
     pub replay_marker: Option<PathBuf>,
+    /// Configured note root, shared with the service that feeds this index.
+    pub vault: Option<PathBuf>,
     /// `false` while `[notes]` did not load, so stale note index rows are not served.
     pub notes_enabled: bool,
 }
@@ -58,6 +60,7 @@ impl SearchConfig {
             git: GitConfig::default(),
             replay_marker: None,
             notes_enabled: true,
+            vault: None,
         }
     }
 }
@@ -163,7 +166,7 @@ impl Chunks {
 impl SearchService {
     /// Synchronous: prepares the `search` index domain once.
     pub fn new(c: SearchConfig) -> Result<Self, CoreError> {
-        let (notes, rebuilt) = NoteIndex::open(c.index, crate::fts::SCHEMA_VERSION)?;
+        let (notes, rebuilt) = NoteIndex::open(c.index, crate::fts::SCHEMA_VERSION, c.vault)?;
         // A previous write may also have failed outside a schema rebuild.
         let rebuilt = rebuilt || c.replay_marker.as_ref().is_some_and(|m| m.exists());
         Ok(Self {

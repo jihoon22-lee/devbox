@@ -59,8 +59,9 @@ impl Fixture {
             Arc::new(|| Box::pin(async { Vec::new() })),
         );
         config.replay_marker = Some(self.marker());
-        let search = Arc::new(SearchService::new(config)?);
         let settings = NotesSettings::from_table(&Default::default(), base)?;
+        config.vault = Some(settings.vault.clone());
+        let search = Arc::new(SearchService::new(config)?);
         let vault = settings.vault.clone();
         let roots: Roots = Arc::new(move || {
             let path = vault.clone();
@@ -313,5 +314,25 @@ async fn lag_and_an_unreadable_folder_do_not_block_search_or_simple_moves() -> a
         "유지API"
     );
     assert_eq!(hits(&k.search, Scope::Files, "moved").await, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn look_swapped_vault_hides_hits_before_and_after_the_scan() -> anyhow::Result<()> {
+    let f = Fixture::new()?;
+    let a = f.start(None).await?;
+    assert_eq!(hits(&a.search, Scope::Notes, "삭제API").await, 1);
+    assert!(!f.pending().await?);
+    drop(a);
+    let base = f.home.path();
+    fs::rename(base.join("notes"), base.join("previous"))?;
+    fs::create_dir(base.join("notes"))?;
+    fs::write(base.join("notes/new.md"), "새노트API")?;
+    let b = f.services(None, Arc::new(Hub::new()))?;
+    assert!(!b.search.rebuilt());
+    assert_eq!(hits(&b.search, Scope::Notes, "삭제API").await, 0);
+    b.notes.start().await?;
+    assert_eq!(hits(&b.search, Scope::Notes, "삭제API").await, 0);
+    assert_eq!(hits(&b.search, Scope::Notes, "새노트API").await, 1);
     Ok(())
 }

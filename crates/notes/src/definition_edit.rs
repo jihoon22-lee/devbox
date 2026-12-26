@@ -20,6 +20,7 @@ const IN_FIELD: Lists = &[("options", &["value"])];
 
 impl NotesService {
     pub async fn database_update(&self, p: UpdateDatabase) -> R<DatabaseUpdated> {
+        self.ensure_vault().await?;
         if !vault::valid_note_path(&p.path) {
             return Err(NotesError::OutOfVault.into());
         }

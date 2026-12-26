@@ -375,3 +375,22 @@ async fn review_an_occupied_name_needs_no_read_permission() -> T {
     assert_eq!(n.read("secret.md"), "other");
     Ok(())
 }
+
+#[tokio::test]
+async fn look_vault_is_rechecked_after_waiting_to_allocate_an_id() -> T {
+    let n = fixture(&[("db.md", &ops())]).await;
+    let held = n.svc.s.ids.lock().await;
+    let waiting = n.svc.choosing();
+    tokio::pin!(waiting);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(10), &mut waiting)
+            .await
+            .is_err()
+    );
+    std::fs::rename(n.vault(), n.home.join("previous"))?;
+    n.write("db.md", ops());
+    n.write("other.md", row("ops/taken", ""));
+    drop(held);
+    assert_eq!(domain(waiting.await), NotesError::Scanning);
+    Ok(())
+}

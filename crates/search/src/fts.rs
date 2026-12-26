@@ -16,13 +16,14 @@ use tokio_util::sync::CancellationToken;
 /// contentless FTS index sees synthetic word breaks and Hangul bigrams.
 /// Commit the pending feed with the schema, before any note can be sent.
 pub const SEARCH_SCHEMA: &str = "
+CREATE TABLE search_vault(id BLOB NOT NULL);
 CREATE TABLE search_replay(id INTEGER PRIMARY KEY CHECK(id = 1));
 INSERT INTO search_replay VALUES (1);
 CREATE TABLE search_docs(id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, hash TEXT NOT NULL,
                          title TEXT NOT NULL, body TEXT NOT NULL);
 CREATE VIRTUAL TABLE search_notes USING fts5(title, body, grams, tokenize='unicode61',
                                              content='', contentless_delete=1);";
-pub(crate) const SCHEMA_VERSION: u32 = 2;
+pub(crate) const SCHEMA_VERSION: u32 = 3;
 /// Note excerpt characters, and characters shown before the first match.
 const NOTE_SNIPPET: usize = 160;
 const NOTE_LEAD: usize = 40;
@@ -263,20 +264,61 @@ fn hit(path: String, title: String, body: &str, found: &[Range<usize>]) -> NoteH
 #[derive(Clone)]
 pub(crate) struct NoteIndex {
     db: IndexDb,
+    vault: Option<std::path::PathBuf>,
+    bound: std::sync::Arc<tokio::sync::Mutex<Option<Vec<u8>>>>,
 }
 impl NoteIndex {
     /// New and interrupted rebuilds both need a full feed.
-    pub fn open(db: IndexDb, version: u32) -> Result<(Self, bool), CoreError> {
+    pub fn open(
+        db: IndexDb,
+        version: u32,
+        vault: Option<std::path::PathBuf>,
+    ) -> Result<(Self, bool), CoreError> {
         let rebuilt = db.ensure_domain_with_replay("search", version, SEARCH_SCHEMA, |tx| {
             tx.query_row("SELECT EXISTS(SELECT 1 FROM search_replay)", [], |r| {
                 r.get(0)
             })
         })?;
-        Ok((Self { db }, rebuilt))
+        Ok((
+            Self {
+                db,
+                vault,
+                bound: Default::default(),
+            },
+            rebuilt,
+        ))
+    }
+
+    /// Search can answer before notes starts its first scan. Do not depend on
+    /// receiving removals for paths the new vault's index has already forgotten.
+    async fn bound_db(&self) -> Result<&IndexDb, CoreError> {
+        let Some(vault) = &self.vault else {
+            return Ok(&self.db);
+        };
+        let mut bound = self.bound.lock().await;
+        let id = devbox_documents::vault_identity(vault);
+        if bound.as_ref() != Some(&id) {
+            let current = self.db.write(move |tx| {
+                let same: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM search_vault WHERE id=?1)", [&id], |row| row.get(0)
+                )?;
+                if !same {
+                    tx.execute_batch(
+                        "DELETE FROM search_notes; DELETE FROM search_docs; DELETE FROM search_vault;
+                         INSERT OR IGNORE INTO search_replay VALUES (1);"
+                    )?;
+                    tx.execute("INSERT INTO search_vault(id) VALUES (?1)", [&id])?;
+                }
+                Ok(id)
+            }).await?;
+            *bound = Some(current);
+        }
+        Ok(&self.db)
     }
     /// `true` when any stored content changed. A leading BOM is not indexed.
     pub async fn upsert(&self, notes: Vec<IndexedNote>) -> Result<bool, CoreError> {
-        self.db
+        self.bound_db()
+            .await?
             .write(move |tx| {
                 let mut changed = false;
                 for n in notes.iter().filter(|n| indexable(&n.path)) {
@@ -288,7 +330,7 @@ impl NoteIndex {
     }
     /// Removes the notes at `paths` and below them; `true` when any existed.
     pub async fn remove(&self, paths: Vec<String>) -> Result<bool, CoreError> {
-        self.db
+        self.bound_db().await?
             .write(move |tx| {
                 let mut changed = false;
                 for path in &paths {
@@ -311,7 +353,8 @@ impl NoteIndex {
     /// Prune and persist the feed status in one transaction. Only changes
     /// to notes count towards the search revision.
     pub async fn retain(&self, paths: Vec<String>, complete: bool) -> Result<bool, CoreError> {
-        self.db
+        self.bound_db()
+            .await?
             .write(move |tx| {
                 let mut keep: std::collections::HashSet<String> =
                     paths.into_iter().filter(|p| indexable(p)).collect();
@@ -350,7 +393,7 @@ impl NoteIndex {
         limit: usize,
         cancel: CancellationToken,
     ) -> Result<(Vec<NoteHit>, bool), CoreError> {
-        self.db
+        self.bound_db().await?
             .read(move |tx| {
                 let mut out = Vec::new();
                 match mode {
@@ -397,7 +440,8 @@ impl NoteIndex {
     }
     /// Every indexed vault path.
     pub async fn paths(&self) -> Result<Vec<String>, CoreError> {
-        self.db
+        self.bound_db()
+            .await?
             .read(|tx| {
                 let mut st = tx.prepare("SELECT path FROM search_docs ORDER BY path")?;
                 st.query_map([], |r| r.get(0))?.collect()

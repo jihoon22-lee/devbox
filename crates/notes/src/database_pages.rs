@@ -207,8 +207,8 @@ impl NotesService {
             more |= taken < all;
             after.push((option, unfit, rows));
         }
-        if size(answer) > PAGE_BYTES {
-            too_large(answer);
+        finish(answer);
+        if answer.problem.is_some() {
             return Ok(());
         }
         if more {
@@ -306,18 +306,31 @@ impl NotesService {
         let group = &mut answer.groups[0];
         group.rows = rows;
         group.next_cursor = (taken < paths.len()).then(|| text(taken));
-        if size(answer) > PAGE_BYTES {
-            too_large(answer);
-        }
+        finish(answer);
         Ok(())
     }
 }
 
 /// A header with its groups and even one row must fit in the response.
+pub(crate) fn finish(answer: &mut DatabaseView) {
+    if size(answer) > PAGE_BYTES {
+        too_large(answer);
+    }
+}
+
 fn too_large(answer: &mut DatabaseView) {
     answer.definition = None;
     answer.view = None;
     answer.groups.clear();
     answer.count = 0;
     answer.problem = Some(crate::definition::page_limit(None));
+    // Titles come from handwritten front matter, not the bounded file name.
+    if answer.title.len() > crate::vault::MAX_TITLE_BYTES {
+        answer.title.truncate(
+            answer
+                .title
+                .floor_char_boundary(crate::vault::MAX_TITLE_BYTES),
+        );
+        answer.title.push('…');
+    }
 }

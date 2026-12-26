@@ -32,6 +32,19 @@ pub use model::*;
 pub use scope::{Root, WriteScope, in_trash, is_internal};
 pub use service::{Clock, DocumentsConfig, DocumentsService, Hook, Hooks, Roots};
 
+/// Cache identity for the notes and search domains. The same configured path
+/// can acquire a new directory while the daemon is running.
+pub fn vault_identity(root: &std::path::Path) -> Vec<u8> {
+    use std::os::unix::fs::MetadataExt;
+    let mut id = root.as_os_str().as_encoded_bytes().to_vec();
+    if let Ok(metadata) = root.metadata() {
+        id.push(0);
+        id.extend(metadata.dev().to_le_bytes());
+        id.extend(metadata.ino().to_le_bytes());
+    }
+    id
+}
+
 /// Note body limit in bytes on disk.
 pub const NOTE_LIMIT: u64 = 2 * 1024 * 1024;
 /// Code file limit in bytes on disk.

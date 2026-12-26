@@ -99,10 +99,11 @@ impl NotesService {
     /// earlier request wrote, also one before a restart. A note that cannot be read stops
     /// nobody.
     pub(crate) async fn choosing(&self) -> R<MutexGuard<'_, ()>> {
+        let ids = self.s.ids.lock().await;
+        self.ensure_vault().await?;
         if !self.s.first_scan_ended.load(Ordering::SeqCst) {
             return Err(NotesError::Scanning.into());
         }
-        let ids = self.s.ids.lock().await;
         if self.s.scan_error.load(Ordering::SeqCst) && self.rescan().await.is_err() {
             tracing::warn!("note index scan failed");
             return Err(NotesError::Scanning.into());

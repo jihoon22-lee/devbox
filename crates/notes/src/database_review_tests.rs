@@ -152,3 +152,56 @@ async fn next_page_skips_other_rows_but_knows_their_ids() -> T {
     ));
     Ok(())
 }
+
+#[tokio::test]
+async fn look_live_swap_invalidates_rows_and_rescans() -> T {
+    let n = fixture(&[("db.md", &ops()), ("old.md", &row("ops/a", "s: a\n"))]).await;
+    let old = view(&n, "db.md", None).await;
+    assert_eq!(old.total, 1);
+    std::fs::rename(n.vault(), n.home.join("previous"))?;
+    n.write("db.md", ops());
+    n.write("new.md", row("ops/b", "s: b\n"));
+    let first = view(&n, "db.md", None).await;
+    assert_ne!(first.rev, old.rev);
+    assert!(first.incomplete.expect("pending").scanning);
+    assert!(
+        first
+            .groups
+            .iter()
+            .flat_map(|g| &g.rows)
+            .all(|r| r.path != "old.md")
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let next = view(&n, "db.md", None).await;
+            if next.incomplete.is_none() {
+                assert_eq!(next.total, 1);
+                assert_eq!(next.groups[0].rows[0].path, "new.md");
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn look_viewless_and_fallback_pages_bound_the_title() -> T {
+    let options: Vec<_> = (0..180)
+        .map(|i| serde_json::json!({"value": format!("i{i}"), "name": "a".repeat(190)}))
+        .collect();
+    let fields: Vec<_> = (0..20)
+        .map(|i| serde_json::json!({"key": format!("k{i}"), "type": "select", "name": "N", "options": options}))
+        .collect();
+    let body = page("ops", &serde_json::to_string(&fields)?, "[]");
+    for length in [16 * 1024, crate::tree::PAGE_BYTES + 1] {
+        let text = format!("---\ntitle: {}\n---\n{body}", "z".repeat(length));
+        let n = fixture(&[("db.md", &text)]).await;
+        let answer = view(&n, "db.md", None).await;
+        assert!(serde_json::to_vec(&answer)?.len() <= crate::tree::PAGE_BYTES);
+        assert_eq!(answer.problem.expect("limit").kind, ProblemKind::Limit);
+        assert!(answer.title.ends_with('…'));
+    }
+    Ok(())
+}

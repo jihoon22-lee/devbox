@@ -303,6 +303,7 @@ impl NotesService {
     }
 
     pub async fn resolve(&self, p: ResolveLink) -> R<ResolvedLink> {
+        self.ensure_vault().await?;
         let from = match p.from.as_deref() {
             Some(from) if !vault::valid_note_path(from) => return invalid(),
             from => from,
@@ -360,6 +361,7 @@ impl NotesService {
     }
 
     pub async fn backlinks(&self, p: NotePath) -> R<Backlinks> {
+        self.ensure_vault().await?;
         if !vault::valid_note_path(&p.path) {
             return invalid();
         }
@@ -393,6 +395,7 @@ impl NotesService {
         })
     }
     pub async fn tags(&self, _: NoParams) -> R<Tags> {
+        self.ensure_vault().await?;
         let rev = self.rev().to_string();
         let mut all = self.s.index.tags().await.internal("read note index")?;
         let truncated = all.len() > MAX_ROWS;
@@ -407,6 +410,7 @@ impl NotesService {
         })
     }
     pub async fn templates(&self, _: NoParams) -> R<Templates> {
+        self.ensure_vault().await?;
         let prefix = format!("{}/", self.s.settings.templates_folder);
         let list = self.s.index.list().await.internal("read note index")?;
         let items = list
@@ -422,6 +426,7 @@ impl NotesService {
     }
     /// Index title of a note (tests and later tasks).
     pub async fn title(&self, path: &str) -> R<Option<String>> {
+        self.ensure_vault().await?;
         self.s
             .index
             .title(path.into())

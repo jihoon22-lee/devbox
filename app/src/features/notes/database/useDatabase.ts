@@ -66,6 +66,7 @@ async function read(
         while (next.cursor && next.pages < wanted) {
           const stamp = readStamp();
           const page = await ask(next.cursor);
+          if (page.problem) return { answer: page, groups: [] };
           const part = page.groups[0];
           if (!part || part.option !== next.option || page.view !== answer.view || page.rev !== answer.rev)
             throw new RpcError("notes.stale_cursor");

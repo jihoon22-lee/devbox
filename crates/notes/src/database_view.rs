@@ -49,6 +49,7 @@ struct Read {
 
 impl NotesService {
     pub async fn database_view(&self, p: ViewParams) -> R<DatabaseView> {
+        self.ensure_vault().await?;
         // Before any look into the index: a scan that ends in between must not turn what
         // it had not reached into "not found".
         let scanned = self.s.first_scan_ended.load(Ordering::SeqCst);
@@ -120,6 +121,7 @@ impl NotesService {
                         answer.count = answer.total;
                     }
                 }
+                crate::database_pages::finish(&mut answer);
             }
         }
         // The rows were read: they are of this version only if it still is the one.
@@ -130,6 +132,7 @@ impl NotesService {
     }
 
     pub async fn row(&self, p: RowParams) -> R<RowOfNote> {
+        self.ensure_vault().await?;
         let scanned = self.s.first_scan_ended.load(Ordering::SeqCst);
         if matches!(p.at, RowAt::Id { .. }) {
             self.indexed_all().await?;
@@ -276,6 +279,7 @@ impl NotesService {
 
     /// The definition the screen showed, as its page says now. Other views do not matter.
     pub(crate) async fn shown_definition(&self, shown: &ShownDatabase) -> R<Definition> {
+        self.ensure_vault().await?;
         let found = match self.page_at(shown.path.clone()).await {
             Ok(read) => read.record.found.ok(),
             // No page there, or none that is read.

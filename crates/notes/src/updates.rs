@@ -24,11 +24,49 @@ struct Told {
 }
 
 impl NotesService {
+    /// Do not wait for an ordinary scan. Only a different root needs the update
+    /// lock and a new scan, with the usual partial answers until it finishes.
+    pub(crate) async fn ensure_vault(&self) -> R<()> {
+        if !self.s.index.current().await {
+            let mut partial = self.s.update.lock().await;
+            if self.rebind_locked(&mut partial).await? {
+                let service = self.clone();
+                tokio::spawn(async move {
+                    if service.rescan().await.is_err() {
+                        tracing::warn!("note index scan failed");
+                    }
+                });
+            }
+        }
+        Ok(())
+    }
+
+    async fn rebind_locked(&self, partial: &mut Option<u64>) -> R<bool> {
+        if !self.s.index.bind(true).await.internal("bind note index")? {
+            return Ok(false);
+        }
+        self.s.first_scan_ended.store(false, Ordering::SeqCst);
+        self.s.scan_failed.store(false, Ordering::SeqCst);
+        self.s.scan_error.store(false, Ordering::SeqCst);
+        self.s.behind.lock().expect("behind").clear();
+        *self.s.pages.lock().expect("pages") = Default::default();
+        *self.s.tree.lock().expect("tree") = Default::default();
+        *partial = Some(self.s.docs.commit_revision());
+        self.changed(&mut Told {
+            databases: true,
+            ..Default::default()
+        });
+        Ok(true)
+    }
+
     /// Catch up to a snapshot taken before IO. An incomplete scan still
     /// consumes saves for readable files. Only rewrites need to retry the
     /// whole scan before planning links.
     pub(crate) async fn sync_committed(&self, require_links: bool) -> R<()> {
         let mut partial = self.s.update.lock().await;
+        if self.rebind_locked(&mut partial).await? {
+            self.rescan_locked(&mut partial, BATCH).await?;
+        }
         let cursor = partial.unwrap_or_else(|| self.s.committed.load(Ordering::SeqCst));
         let changes = self.s.docs.committed_since(cursor);
         if let Some(paths) = changes.paths
@@ -78,6 +116,9 @@ impl NotesService {
         result
     }
     async fn scan_vault(&self, partial: &mut Option<u64>, batch: usize, told: &mut Told) -> R<()> {
+        // Binding is part of the scan. Its errors must also finish the first
+        // scan and publish an incomplete result.
+        self.rebind_locked(partial).await?;
         // A failed scan must not make later link planning trust an old index.
         partial.get_or_insert_with(|| self.s.committed.load(Ordering::SeqCst));
         let revision = self.s.docs.commit_revision();
@@ -131,6 +172,7 @@ impl NotesService {
                 title: n.title.clone(),
                 body,
             });
+            self.s.index.bound_db().await.internal("check note vault")?;
             self.s.sink.indexed(sink.collect()).await;
             bodies = rest_bodies;
             let paths: Vec<String> = fresh.iter().map(|n| n.path.clone()).collect();
@@ -170,6 +212,9 @@ impl NotesService {
     /// Holds the update lock, so no newer refresh is overtaken.
     pub(crate) async fn replay(&self) -> R<()> {
         let mut partial = self.s.update.lock().await;
+        if self.rebind_locked(&mut partial).await? {
+            self.rescan_locked(&mut partial, BATCH).await?;
+        }
         // A path can disappear or change between rescan and replay, then
         // return with its old hash. That hash would skip the next rescan.
         let known = self.s.index.hashes().await;
@@ -212,6 +257,7 @@ impl NotesService {
             }
             if !notes.is_empty() {
                 sent.extend(notes.iter().map(|n| n.path.clone()));
+                self.s.index.bound_db().await.internal("check note vault")?;
                 self.s.sink.indexed(notes).await;
             }
         }
@@ -248,7 +294,14 @@ impl NotesService {
         let mut partial = self.s.update.lock().await;
         self.refresh_locked(paths, &mut partial).await
     }
-    async fn refresh_locked(&self, paths: Vec<String>, partial: &mut Option<u64>) -> R<()> {
+    pub(crate) async fn refresh_locked(
+        &self,
+        paths: Vec<String>,
+        partial: &mut Option<u64>,
+    ) -> R<()> {
+        if self.rebind_locked(partial).await? {
+            return self.rescan_locked(partial, BATCH).await;
+        }
         let mut told = Told::default();
         let missed = self.missed();
         let mut done = BTreeSet::new();

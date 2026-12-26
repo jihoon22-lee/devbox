@@ -153,7 +153,7 @@ pub type LinkHit = (String, String, String, u32, u32, u32);
 pub struct NoteIndex {
     db: IndexDb,
     vault: std::path::PathBuf,
-    bound: std::sync::Arc<tokio::sync::OnceCell<()>>,
+    bound: std::sync::Arc<tokio::sync::Mutex<Option<Vec<u8>>>>,
 }
 impl NoteIndex {
     /// Synchronous; call once at service creation (a version change empties the domain).
@@ -166,39 +166,49 @@ impl NoteIndex {
         })
     }
 
-    /// All readers, even those racing the first scan, wait for this one transaction.
-    /// The daemon instance keeps its index when the configured vault changes.
-    pub(crate) async fn bound_db(&self) -> Result<&IndexDb, CoreError> {
+    pub(crate) async fn current(&self) -> bool {
         self.bound
-            .get_or_try_init(|| async {
-                let vault = self.vault.clone();
-                self.db
-                    .write(move |tx| {
-                        use std::os::unix::fs::MetadataExt;
-                        let mut id = vault.as_os_str().as_encoded_bytes().to_vec();
-                        if let Ok(metadata) = vault.metadata() {
-                            id.push(0);
-                            id.extend(metadata.dev().to_le_bytes());
-                            id.extend(metadata.ino().to_le_bytes());
-                        }
-                        let same: bool = tx.query_row(
-                            "SELECT EXISTS(SELECT 1 FROM notes_vault WHERE id=?1)",
-                            [&id],
-                            |row| row.get(0),
-                        )?;
-                        if !same {
-                            tx.execute_batch(
-                                "DELETE FROM notes_rows; DELETE FROM notes_databases;
-                        DELETE FROM notes_keys; DELETE FROM notes_links; DELETE FROM notes_tags;
-                        DELETE FROM notes_files; DELETE FROM notes_vault;",
-                            )?;
-                            tx.execute("INSERT INTO notes_vault(id) VALUES (?1)", [&id])?;
-                        }
-                        Ok(())
-                    })
-                    .await
+            .lock()
+            .await
+            .as_ref()
+            .is_none_or(|id| *id == devbox_documents::vault_identity(&self.vault))
+    }
+
+    /// Only the service holding the update lock can switch a live index.
+    /// Readers that race a swap never bind an old scan to the new directory.
+    pub(crate) async fn bind(&self, switch: bool) -> Result<bool, CoreError> {
+        let mut bound = self.bound.lock().await;
+        let id = devbox_documents::vault_identity(&self.vault);
+        if bound.as_ref() == Some(&id) {
+            return Ok(false);
+        }
+        if bound.is_some() && !switch {
+            return Err(CoreError::DbInput("note vault changed".into()));
+        }
+        let id = self
+            .db
+            .write(move |tx| {
+                let same: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM notes_vault WHERE id=?1)",
+                    [&id],
+                    |row| row.get(0),
+                )?;
+                if !same {
+                    tx.execute_batch(
+                        "DELETE FROM notes_rows; DELETE FROM notes_databases;
+                     DELETE FROM notes_keys; DELETE FROM notes_links; DELETE FROM notes_tags;
+                     DELETE FROM notes_files; DELETE FROM notes_vault;",
+                    )?;
+                    tx.execute("INSERT INTO notes_vault(id) VALUES (?1)", [&id])?;
+                }
+                Ok(id)
             })
             .await?;
+        Ok(bound.replace(id).is_some())
+    }
+
+    pub(crate) async fn bound_db(&self) -> Result<&IndexDb, CoreError> {
+        self.bind(false).await?;
         Ok(&self.db)
     }
     pub async fn hashes(&self) -> Result<HashMap<String, String>, CoreError> {
