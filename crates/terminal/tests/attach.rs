@@ -313,10 +313,18 @@ async fn only_writable_attachments_query_the_running_server_for_extended_keys() 
         &wrapper,
         &format!(
             r#"#!/bin/sh
-case "$5" in
-    list-sessions|has-session|display-message)
-        echo "$5" >> "$DEVBOX_TEST_TERMINAL_SERVER_VERSION/checks" ;;
-esac
+echo "$5" >> "$DEVBOX_TEST_TERMINAL_SERVER_VERSION/processes"
+# On the first attachment, withhold the client check until the buffer reader has started.
+marker="$DEVBOX_TEST_TERMINAL_SERVER_VERSION/reading"
+if [ "$5" = save-buffer ]; then touch "$marker"; fi
+if [ "$5" = list-clients ]; then
+    tries=0
+    while [ ! -e "$marker" ]; do
+        tries=$((tries+1))
+        if [ "$tries" = 100 ]; then echo 'buffer reader blocked' >&2; exit 1; fi
+        sleep 0.02
+    done
+fi
 for arg in "$@"; do
     case "$arg" in
         -V) exec cat "$DEVBOX_TEST_TERMINAL_SERVER_VERSION/client-version" ;;
@@ -381,8 +389,8 @@ async fn server_version_child(dir: std::path::PathBuf) {
     ] {
         std::fs::write(dir.join("client-version"), format!("{client}\n")).expect("version");
         std::fs::write(dir.join("server-version"), format!("{server}\n")).expect("version");
-        let checks = dir.join("checks");
-        std::fs::write(&checks, "").expect("reset checks");
+        let processes = dir.join("processes");
+        std::fs::write(&processes, "").expect("reset processes");
         let closed = CancellationToken::new();
         let (_input, input) = tokio::sync::mpsc::channel(4);
         let ctx = devbox_protocol::Ctx {
@@ -422,11 +430,29 @@ async fn server_version_child(dir: std::path::PathBuf) {
             attached.extended_keys, expected,
             "tmux -V {client:?}, server {server:?}"
         );
-        let probes = std::fs::read_to_string(checks).expect("attach checks");
+        let calls = std::fs::read_to_string(processes).expect("attach processes");
+        let probes = calls
+            .lines()
+            .filter(|op| matches!(*op, "display-message" | "has-session" | "list-sessions"));
         if server != "fail" {
-            assert_eq!(probes.lines().count(), 1, "attach preflight: {probes}");
+            assert_eq!(probes.count(), 1, "attach preflight: {calls}");
         }
-        assert!(!probes.contains("list-sessions"), "{probes}");
+        assert!(!calls.contains("list-sessions"), "{calls}");
+        // Only the first attach has no concurrent cleanup of an earlier stream.
+        if server == "3.4" {
+            let mut commands = calls.lines().collect::<Vec<_>>();
+            commands.sort_unstable();
+            assert_eq!(
+                commands,
+                [
+                    "-C",
+                    "display-message",
+                    "if-shell",
+                    "list-clients",
+                    "save-buffer"
+                ]
+            );
+        }
         closed.cancel();
     }
     h.terminal

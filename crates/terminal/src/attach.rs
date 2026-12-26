@@ -285,7 +285,7 @@ async fn initialize(
     let bytes = tokio::select! {
         biased;
         _ = startup_closed.cancelled() => Err(TerminalError::StreamUnavailable {}.into()),
-        result = guard.history.as_ref().expect("history boundary").read(pid) => result,
+        result = guard.history.as_ref().expect("history boundary").read(pid, &io) => result,
     };
     let bytes = match bytes {
         Ok(bytes) => bytes,
@@ -294,12 +294,8 @@ async fn initialize(
             return Err(error);
         }
     };
-    guard
-        .history
-        .as_ref()
-        .expect("history boundary")
-        .remove()
-        .await;
+    // A successful save also deleted the buffer. On error the guard still owns cleanup.
+    guard.history = None;
     if let Some(mut helper) = guard.resize_helper.take() {
         helper.stop().await;
     }
