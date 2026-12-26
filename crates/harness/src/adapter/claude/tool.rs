@@ -11,8 +11,8 @@ use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 
-// Enable only after the installed tool passes the host and shell checks.
-const DELEGATION_VERIFIED: bool = false;
+// Verified with Claude 2.1.358 through the daemon, host and agent-tools.
+const DELEGATION_VERIFIED: bool = true;
 
 /// Each `Yes` was seen in a recorded trace of `CLAUDE_MIN_VERSION`.
 const SUPPORT: [(SupportItem, Support); 11] = {

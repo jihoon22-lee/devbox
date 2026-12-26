@@ -405,7 +405,6 @@ fn malformed_replies_registration_and_cancellation() {
 #[test]
 fn a_profile_with_its_own_servers_keeps_them() {
     let place = Place::new(Family::Claude);
-    place.set_up(json!({"askMcp": true}));
     let script = fixtures().join("../tests/words_live/ping.py");
     let log = place.home.path().join("list.jsonl");
     let profile = [

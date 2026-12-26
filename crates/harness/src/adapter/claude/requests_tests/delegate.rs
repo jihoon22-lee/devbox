@@ -150,18 +150,17 @@ fn a_subagent_uses_the_same_server() {
 
 #[test]
 fn delegation_is_told_as_it_is() {
-    let support = match Claude.delegates() {
+    assert_eq!(
+        Claude.delegates(),
         DelegateWay::Server {
             parent: ServerParent::Tool,
-            again: true,
-        } => Support::Yes,
-        DelegateWay::No => Support::Unknown,
-        other => panic!("unexpected delegation route {other:?}"),
-    };
+            again: true
+        }
+    );
     assert!(
         Claude
             .support()
-            .contains(&(SupportItem::Delegation, support))
+            .contains(&(SupportItem::Delegation, Support::Yes))
     );
 }
 

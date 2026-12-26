@@ -145,13 +145,19 @@ class Words:
     def asked_word(self, turn, verb, rest):
         """A word of `asker.py`: its answer is the answer of the turn."""
         call = None
-        if verb == "call" and self.delegate and self.script.get("askMcp"):
+        # The separate ping fixture has no permission protocol. A real
+        # delegation call asks by default, including in plan mode.
+        names = ("list_targets", "start_child", "child_status", "send_child", "stop_child")
+        if verb == "call" and self.delegate and rest.partition(" ")[0] in names:
             name, _, arguments = rest.partition(" ")
             tool, given = f"mcp__{self.delegate}__{name}", json.loads(arguments or "{}")
             call = self.call(turn, tool, given)
-            answer = self.ask(turn, call, tool, given, mcp_server={"name": self.delegate, "source": "dynamic"})
-            if not answer or answer.get("updatedInput") != given:
-                return self.answer(turn, "결과: 없음")
+            allowed = self.given.get("--allowedTools") in (tool, f"mcp__{self.delegate}")
+            if self.mode != "bypassPermissions" and (not allowed or self.mode == "plan"):
+                info = {"name": self.delegate, "source": "dynamic"}
+                answer = self.ask(turn, call, tool, given, mcp_server=info)
+                if not answer or answer.get("updatedInput") != given:
+                    return self.answer(turn, "결과: 없음")
         work = asker.Work(self.asker, verb, rest)
         while not work.done.is_set():
             with self.changed:
