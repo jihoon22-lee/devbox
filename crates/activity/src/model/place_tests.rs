@@ -282,3 +282,18 @@ const FOREIGN: &[(&str, &str)] = &[
     ("ssh operator@railhost: ~/x · devbox", "-"),
     ("Select operator@railhost: /opt/northlight/cedar", "-"),
 ];
+
+#[test]
+fn bracketed_ipv6_prompts_keep_foreign_paths_out_of_local_projects() {
+    for title in [
+        "ops@[2001:db8::7]: /opt/x",
+        "ops@[::1] /opt/x",
+        "ops@[fe80::7%eth0]: /opt/x",
+    ] {
+        assert!(!matches(title, &here()));
+    }
+    assert!(matches(
+        "scp ops@[2001:db8::7]:/tmp operator@workbox:/opt/x",
+        &here()
+    ));
+}

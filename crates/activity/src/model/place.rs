@@ -77,8 +77,15 @@ fn version(host: &str) -> bool {
 
 /// The match starts just after '@'. The host may contain the mask substituted by Matcher.
 fn prompt(tail: &str) -> Option<(&str, &str)> {
-    let end = tail.find(|c: char| !(c.is_ascii_alphanumeric() || ".-_\0".contains(c)))?;
-    let (host, after) = tail.split_at(end);
+    let (host, after) = if let Some(rest) = tail.strip_prefix('[') {
+        let (host, after) = rest.split_once(']')?;
+        let address = host.split_once('%').map_or(host, |(ip, _)| ip);
+        address.parse::<std::net::Ipv6Addr>().ok()?;
+        (host, after)
+    } else {
+        let end = tail.find(|c: char| !(c.is_ascii_alphanumeric() || ".-_\0".contains(c)))?;
+        tail.split_at(end)
+    };
     if host.is_empty() {
         return None;
     }
