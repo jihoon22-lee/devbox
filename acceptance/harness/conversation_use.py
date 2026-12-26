@@ -1,19 +1,24 @@
 """WSL conversation checklist. See conversation_use.md. Explicit interactive use only."""
 from collections import Counter
 from contextlib import contextmanager, suppress
-import base64, hashlib, json, os
+import argparse, base64, hashlib, json, os
 from pathlib import Path
 import re, secrets, signal
 import sys, time, uuid
 
-from conversation_box import Box, LIMIT, REPO, Stop, require, units, until, work_folder
+from conversation_box import Box, LIMIT, REPO, Stop, ledger, require, units, until, work_folder
 
 PERMISSION = dict(zip(LIMIT, ('read-only', 'plan', 'ask', 'plan', 'unasked', 'always-ask')))
 CHILD = dict(codex='claude', claude='codex', pi='omp')
+CONSENT = ('codex', 'antigravity', 'pi', 'omp')
 METHOD = dict(zip(LIMIT, ('app-server', 'stream-json', 'acp', 'acp', 'rpc', 'rpc')))
 REASONS = set(('ok budget duplicate login trust permission question settings folder tool session '
                'running existing delivery marker image timeout rpc failure child-count unsupported '
-               'ended skipped aborted cleanup version retry').split())
+               'consent ended skipped aborted cleanup version retry').split())
+
+def body(row):
+    return {key: value for key, value in row.items() if key not in ('turn', 'open')}
+
 
 def replies(rows):
     return [r['text'].strip() for r in rows if r['kind'] == 'answer']
@@ -57,7 +62,8 @@ def poll_deadline():
 
 
 class Journey:
-    def __init__(self, box, tool, counts):
+    def __init__(self, box, tool, counts, sync=lambda: None):
+        self.sync, self.calls, self.changing = sync, [], False
         self.box, self.tool, self.counts = box, tool, counts
         self.work = work_folder(box.root, tool)
         self.answers, self.visible = [], []
@@ -75,6 +81,7 @@ class Journey:
             return False
         self.sent.add(action)
         self.counts.update(cost)
+        self.sync()
         return True
 
     def step(self, number, *settings):
@@ -94,9 +101,9 @@ class Journey:
             reason = str(error) if isinstance(error, Stop) and str(error) in REASONS else 'failure'
         self.number += 1
         peak = None
-        if isinstance(self.box, Box) and self.box.children and self.box.daemon.poll() is None:
+        if isinstance(self.box, Box) and self.box.runner and self.box.runner.poll() is None:
             with suppress(OSError, TypeError):
-                status = Path(f'/proc/{self.box.daemon.pid}/status').read_text()
+                status = Path(f'/proc/{self.box.pid}/status').read_text()
                 peak = int(re.search(r'VmHWM:\s+(\d+)', status)[1])
         return dict(source=self.box.sha, sourceVerified=False, tool=self.tool, version=self.version, connection=METHOD[self.tool],
                     step=number, counts=dict(self.counts - before), modelCalls=None,
@@ -134,10 +141,11 @@ class Journey:
         if ready and (chat['turn'] or chat['sending'] is not None or chat['queue']['items']):
             return None
         require(chosen == self.settings, 'settings')
-        if not chat['pending'] and not chat['turn']:
+        if not self.changing and not (chat['pending'] or chat['turn'] or chat['queue']['items']
+                                      or chat['sending'] is not None):
             for key in ('model', 'effort'):
                 if key in chosen:
-                    require(reported.get(key, chosen[key]) == chosen[key], 'settings')
+                    require(reported.get(key) == chosen[key] == chat['carried'].get(key), 'settings')
         return chat
 
     def verify(self):
@@ -150,7 +158,7 @@ class Journey:
         require(cid == self.cid and (cid or not self.expected), 'session')
         require(self.box.scopes(self.task), 'running')
 
-    def items(self, child_task=None):
+    def items(self, child_task=None, importing=False):
         page = (self.box.rpc('timeline', id=child_task, limit=100) if child_task else self.call('timeline', limit=100))
         require(not page['more'], 'delivery')
         rows = []
@@ -161,11 +169,12 @@ class Journey:
                 receiver = CHILD.get(self.tool, self.tool) if child_task else self.tool
                 attempt = re.search(r'\((\d{1,10})/\d+\)$', item['text']) if receiver == 'claude' else None
                 self.counts[receiver] += max(1, int(attempt[1]) if attempt else 1)
+                self.sync()
                 raise Stop('retry')
             require(not item.get('questions') and kind != 'request', 'question')
             if kind == 'tool':
                 require(item['name'] not in ('send_child', 'devbox_send_child'), 'child-count')
-                require(not child_task and 'delegate' in self.sent and row.get('own') and
+                require(not child_task and 'delegate' in self.sent and (importing or row.get('own')) and
                         item['name'] in ('list_targets', 'start_child', 'child_status'), 'delivery')
             else:
                 require(kind in ('answer', 'user', 'thinking', 'notice'), 'delivery')
@@ -178,7 +187,7 @@ class Journey:
         return rows
 
     def check_history(self, importing=False):
-        rows = self.items()
+        rows = self.items(importing=importing)
         if not rows and not importing:
             return False
         answers = replies(rows)
@@ -188,6 +197,11 @@ class Journey:
         # Some tools replay only answers. Where user rows exist, check their order too.
         dialogue = [r for r in rows if r['kind'] in ('user', 'answer')]
         if importing:
+            calls = [r for r in rows if r['kind'] == 'tool']
+            if calls:
+                expected_calls = self.calls[-len(calls):] if cut else self.calls
+                require([body(r) for r in calls] == expected_calls, 'delivery')
+        if importing and self.tool not in CONSENT:
             require(dialogue and len(dialogue) > len(self.stop_answers), 'marker')
             last = dialogue[-1-len(self.stop_answers)]
             require(last['kind'] == 'user' and last['text'] == self.stop_text, 'marker')
@@ -222,7 +236,7 @@ class Journey:
         self.task, self.expected = task['id'], 0
         self.check_task(task)
         until(self.snapshot)
-        version = until(lambda: self.box.opened_version(self.task), timeout=3, why='version')
+        version = until(lambda: self.box.opened_version(self.task), timeout=7, why='version')
         require(version == self.version, 'version')
         self.verify()
         self.visible = []
@@ -242,6 +256,7 @@ class Journey:
         response = self.call('submit', generation=chat['generation'], requestId=uuid.uuid4().hex,
                              how=dict(type='send'), content=dict(type='text', text=text, images=images or []))
         require(response['state'] in ('queued', 'sending', 'accepted') and response.get('id'), 'delivery')
+        self.changing = False
         self.expected += 1
         interrupted, active = False, None
 
@@ -257,15 +272,22 @@ class Journey:
             if turn := now['turn']:
                 require(turn['by'] == 'user' and active in (None, turn['id']), 'delivery')
                 active = turn['id']
-                if action == 'stop' and not interrupted:
-                    self.call('interrupt', generation=now['generation'], what=dict(type='turn', turn=active))
-                    interrupted = True
+                if action == 'stop' and interrupted is False:
+                    try:
+                        self.call('interrupt', generation=now['generation'], what=dict(type='turn', turn=active))
+                        interrupted = True
+                    except Stop as error:
+                        if str(error) != 'turn_over':
+                            raise
+                        interrupted = None
             if turn or now['sending'] is not None or now['queue']['items']:
                 return False
             self.verify()
             rows = items[len(self.visible):]
             answers = turn_replies(rows, response['id'], active)
             require(not now['pending'], 'delivery')
+            if action == 'delegate':
+                self.calls = [body(r) for r in rows if r['kind'] == 'tool']
             self.visible = items
             self.answers.extend(answers)
             if action == 'stop':
@@ -298,6 +320,7 @@ class Journey:
             offered = next((m for m in chat['models'] or [] if m['value'] == model), None)
             require(offered and model != chat['reported'].get('model') and
                     (not effort or effort in offered['efforts']), 'settings')
+            self.changing = self.tool == 'codex'
             for key, value in [('model', model), ('effort', effort)]:
                 if value:
                     self.call('configure', generation=chat['generation'], version=chat['settingsVersion'],
@@ -400,8 +423,16 @@ class Journey:
         require(self.box.rpc('get', id=task)['delegatedBy'] == self.task, 'session')
         require(self.box.rpc('close', id=task, stopRunning=False)['state'] == 'closed', 'running')
         self.counts[child] -= 2
+        self.sync()
 
     def terminal(self):
+        if self.tool in CONSENT:
+            if 'delegate' in self.sent:
+                until(self.snapshot)
+                self.verify()
+                self.verify_timeline()
+                self.close()
+            return 'consent'
         if 'delegate' not in self.sent:
             self.open(True)
             self.check_history()
@@ -418,7 +449,7 @@ class Journey:
                 'permission')
         result = self.call('to_terminal', generation=plan['generation'], plan=plan['plan'], stopRunning=False)
         task = self.check_task(result['task'], 'cli')
-        session = json.loads(self.cid)['id'] if self.tool in ('pi', 'omp') else self.cid
+        session = self.cid
         require(task['sessionId'] == session and not result['withdrawn'], 'session')
         require(result.get('carriedPermission') == perm and 'uncarriedPermission' not in result, 'permission')
         require(input('같은 대화·권한·빈 입력칸 확인 후 ready > ') == 'ready', 'question')
@@ -479,7 +510,7 @@ class Journey:
                 require([i['task'] for i in found['items'] if i['id'] == self.cid] == [None], 'existing')
                 return found['alone']
             alone = listed()
-            require(not alone or not units(original.name), 'running')
+            require(not alone or units(original.name) == [original.scope], 'running')
             self.check_import(self.box.rpc('import_session', **params, projectId=None,
                                            requestId=uuid.uuid4().hex, conversation=self.cid, alone=alone))
             if self.tool != 'claude':
@@ -492,12 +523,12 @@ class Journey:
             other.finish()
 
 def new_box():
-    return Box(Path('/tmp') / ('test-' + secrets.token_hex(6)))
+    return Box(Path('/var/tmp') / ('test-' + secrets.token_hex(6)))
 
-def run(binary, output, watch):
-    box, counts = new_box(), Counter()
-    journeys = {name: Journey(box, name, counts) for name in LIMIT}
-    with open(output, 'x', encoding='utf-8') as log:
+def run(binary, output, watch, path):
+    box = new_box()
+    with ledger(path) as (counts, sync), open(output, 'x', encoding='utf-8') as log:
+        journeys = {name: Journey(box, name, counts, sync) for name in LIMIT}
         def record(row):
             print(json.dumps(row), file=log, flush=True)
             print(row['tool'], row['step'], row['verdict'], row['reason'], flush=True)
@@ -505,6 +536,7 @@ def run(binary, output, watch):
             box.prepare()
             box.start(binary, watch)
             print('OpenCode 키 만료와 Pi 모델 사용 불가 이력이 있습니다. 질문이 나오면 중단하세요.')
+            print('터미널 이동은 별도 동의가 필요해 NOT_RUN:', ', '.join(CONSENT))
             later = False
             while True:
                 words = input('도구와 단계 또는 next / finish > ').split()
@@ -530,11 +562,21 @@ def run(binary, output, watch):
                     record(dict(tool=j.tool, version=j.version, source=box.sha, sourceVerified=False, step=n, counts={}, modelCalls=None,
                                 connection=METHOD[j.tool], verdict='NOT_RUN', reason='aborted', ms=0))
 
+def main(args):
+    parser = argparse.ArgumentParser()
+    parser.add_argument('command', choices=['prepare'])
+    parser.add_argument('binary', type=Path)
+    parser.add_argument('output')
+    parser.add_argument('--ledger', required=True)
+    parser.add_argument('--watch', action='store_true')
+    opts = parser.parse_args(args)
+    run(opts.binary.resolve(strict=True), opts.output, opts.watch, opts.ledger)
+
+
 if __name__ == '__main__':
     os.umask(0o077)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     try:
-        require(len(sys.argv) in (4, 5) and sys.argv[1] == 'prepare', 'failure')
-        run(Path(sys.argv[2]).resolve(strict=True), sys.argv[3], sys.argv[4:] == ['--watch'])
+        main(sys.argv[1:])
     except (Exception, KeyboardInterrupt):
         sys.exit('중단됨. 실행 기록과 정리 여부를 확인하세요.')

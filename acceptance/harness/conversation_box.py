@@ -1,16 +1,68 @@
 """Private daemon, RPC and cleanup for conversation_use."""
-from contextlib import closing
-import json, os
+from collections import Counter
+from contextlib import closing, contextmanager
+import fcntl, json, os
 from pathlib import Path
-import re, shutil
+import re, secrets, select, shutil, signal, sys
 import socket, sqlite3, struct
 import subprocess as sp
 import time, zlib
 
-from common import process_start
+RUNTIME = Path(f'/run/user/{os.getuid()}')
+STATE = ('.codex', '.claude', '.config/opencode', '.local/share/opencode', '.gemini', '.pi', '.omp')
+
+
+def environment():
+    allowed = ('HOME', 'USER', 'LOGNAME', 'PATH', 'SHELL', 'LANG', 'TERM')
+    return {k: v for k, v in os.environ.items() if k in allowed or k.startswith('LC_')} | dict(
+        XDG_RUNTIME_DIR=str(RUNTIME), DBUS_SESSION_BUS_ADDRESS=f'unix:path={RUNTIME}/bus')
+
+
+@contextmanager
+def defer_interrupt():
+    # Don't pass a blocked signal mask to the scope.
+    pending = []
+    old = {sig: signal.signal(sig, lambda n, _: pending.append(n)) for sig in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        yield
+    finally:
+        for sig, handler in old.items():
+            signal.signal(sig, handler)
+        if pending:
+            signal.raise_signal(pending[0])
+
 
 REPO = Path(__file__).resolve().parents[2]
 LIMIT = dict(codex=10, claude=10, opencode=8, antigravity=8, pi=8, omp=9)
+
+@contextmanager
+def ledger(path):
+    # Append snapshots under one lock. Never truncate a reservation on a crash.
+    fd = os.open(path, os.O_CREAT | os.O_APPEND | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'a+', encoding='ascii') as journal:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        journal.seek(0)
+        counts = Counter()
+        for line in journal:
+            state = json.loads(line)
+            require(line.endswith('\n') and isinstance(state, dict) and all(
+                k in LIMIT and type(n) is int and n >= 0 for k, n in state.items()), 'budget')
+            counts = Counter(state)
+
+        def sync():
+            journal.write(json.dumps(counts) + '\n')
+            journal.flush()
+            os.fsync(fd)
+
+        if not journal.tell():
+            sync()
+        directory = os.open(Path(path).parent, os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+        yield counts, sync
+
 
 def work_folder(root, tool):
     return root / tool / ('작업' if tool == 'claude' else 'work')
@@ -39,7 +91,7 @@ def red_png():
 
 def systemctl(*args):
     return sp.check_output(['systemctl', '--user', *args], text=True, stdin=sp.DEVNULL,
-                           timeout=20, stderr=sp.DEVNULL)
+                           timeout=20, stderr=sp.DEVNULL, env=environment())
 
 def units(name):
     listing = systemctl('list-units', '--all', '--plain', '--no-legend',
@@ -71,7 +123,7 @@ def rpc(endpoint, instance, version, pid, method, params):
             if 'error' in reply:
                 code = reply['error']['code'].removeprefix('agents.')
                 raise Stop({'folder_trust': 'trust', 'setting_widens': 'permission', 'awaiting_input': 'question',
-                            'image_refused': 'image', 'images_unsupported': 'image'}.get(code, 'rpc'))
+                            'turn_over': 'turn_over', 'image_refused': 'image', 'images_unsupported': 'image'}.get(code, 'rpc'))
             return reply['result']
 
 class Box:
@@ -81,28 +133,27 @@ class Box:
         require(re.fullmatch(r'test-[a-f0-9]{8,16}', self.name), 'folder')
         self.socket = root / 'run' / f'devbox-{self.name}.sock'
         self.db = root / 'data' / 'devbox' / self.name / 'devbox.db'
-        self.server = Path(f'/tmp/tmux-{os.getuid()}/devbox-{self.name}')
-        self.children = []
-        self.owned = self.server_stat = self.sha = None
+        self.scope = f'devbox-{self.name}-box.scope'
+        self.runner = self.owned = self.sha = self.pid = None
 
+    @defer_interrupt()
     def prepare(self):
         name, root = self.name, self.root
-        runtime = Path(os.getenv('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}'))
         require(not units(name) and not any(os.path.lexists(p) for p in (
-            self.server, *(runtime / f'devbox-{name}{suffix}' for suffix in ('.lock', '.sock', '-agents')),
-            Path.home() / f'devbox-{name}-work', Path(f'/run/user/{os.getuid()}/devbox-{name}.sock'),
+            Path(f'/tmp/tmux-{os.getuid()}/devbox-{name}'),
+            *(RUNTIME / f'devbox-{name}{suffix}' for suffix in ('.lock', '.sock', '-agents')),
+            Path.home() / f'devbox-{name}-work',
             *(Path.home() / d / 'devbox' / name for d in ('.config', '.local/share', '.local/state')))), 'running')
         root.mkdir(mode=0o700)
         self.owned = root.lstat()
-        self.env = {k: v for k, v in os.environ.items()
-                    if not k.startswith(('DEVBOX_', 'GIT_', 'TMUX', 'VITE_'))}
-        self.env.update(DEVBOX_INSTANCE=name, DBUS_SESSION_BUS_ADDRESS=f'unix:path=/run/user/{os.getuid()}/bus')
+        self.env = environment() | dict(DEVBOX_INSTANCE=name)
+        (root / 'tmp').mkdir(mode=0o700)
         for var, folder in zip(('RUNTIME_DIR', 'CONFIG_HOME', 'DATA_HOME', 'STATE_HOME', 'CACHE_HOME'),
                                ('run', 'config', 'data', 'state', 'cache')):
             (root / folder).mkdir(mode=0o700)
             self.env['XDG_' + var] = str(root / folder)
         (root / 'run/systemd').mkdir()
-        (root / 'run/systemd/private').symlink_to(f'/run/user/{os.getuid()}/systemd/private')
+        (root / 'run/systemd/private').symlink_to(RUNTIME / 'systemd/private')
         (root / 'notes').mkdir(mode=0o700)
         config = root / 'config/devbox'
         (config / name).mkdir(parents=True)
@@ -114,39 +165,36 @@ class Box:
             work.mkdir(parents=True)
             work.with_name('child').mkdir()
 
-    def launch(self, *args, cwd=None, **env):
-        child = sp.Popen(args, cwd=cwd or self.root, env=self.env | env, stdin=sp.DEVNULL,
-                         stdout=sp.DEVNULL, stderr=sp.DEVNULL, start_new_session=True)
-        self.children.append((child, process_start(child.pid)))
-        return child
-
+    @defer_interrupt()
     def start(self, binary, watch=False):
         self.binary = binary
-        self.sha = sp.check_output(['git', 'rev-parse', 'HEAD'], cwd=REPO, text=True, stderr=sp.DEVNULL).strip()
+        self.sha = sp.check_output(['git', 'rev-parse', 'HEAD'], cwd=REPO, text=True, env=environment(),
+                                   stdin=sp.DEVNULL, stderr=sp.DEVNULL).strip()
         require(re.fullmatch('[a-f0-9]{40}', self.sha), 'version')
         self.version = json.loads((REPO / 'app/package.json').read_text())['version']
-        require(not os.path.lexists(self.server) and not units(self.name), 'running')
-        self.tmux = self.launch('tmux', '-D', '-L', 'devbox-' + self.name, '-f',
-                                self.root / 'config/devbox' / self.name / 'tmux.conf')
-        until(lambda: self.server.is_socket() and self.tmux.poll() is None)
-        with socket.socket(socket.AF_UNIX) as peer:
-            peer.connect(str(self.server))
-            require(struct.unpack('3i', peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[0]
-                    == self.tmux.pid, 'running')
-            self.server_stat = self.server.lstat()
-        self.daemon = self.launch(binary, 'daemon', '--foreground')
-        until(lambda: self.daemon.poll() is None and self.socket.is_socket())
-        if watch:
-            token = secrets.token_hex(24)
-            self.launch(binary, 'dev-gateway', '--port', '1451', '--token', token, '--origin', 'http://127.0.0.1:1450')
-            self.launch('node', 'node_modules/vite/bin/vite.js', '--config', 'e2e/vite.config.ts',
-                        '--host', '127.0.0.1', cwd=REPO / 'app', VITE_DEVBOX_INSTANCE=self.name,
-                        VITE_DEVBOX_WS='ws://127.0.0.1:1451/ws?token=' + token,
-                        DEVBOX_E2E_VITE_CACHE=str(self.root / 'cache/vite'))
+        require(not self.runner and not units(self.name), 'running')
+        root = self.root
+        args = ['systemd-run', '--user', '--scope', '--quiet', '--collect', '--unit', self.scope,
+                '-p', 'TimeoutStopSec=5s', '--', 'bwrap', '--ro-bind', '/', '/', '--dev', '/dev',
+                '--bind', root, root, '--bind', root / 'tmp', '/tmp']
+        # Import uses the original box's private data directory.
+        data = Path(self.env['XDG_DATA_HOME'])
+        if data != root / 'data':
+            args.extend(['--bind', data, data])
+        for folder in STATE:
+            path = Path(self.env['HOME']) / folder
+            args.extend(['--bind-try', path, path])
+        args.extend(['--', sys.executable, '-B', Path(__file__).resolve(), binary, str(int(watch))])
+        self.runner = sp.Popen(args, cwd=root, env=self.env, stdin=sp.DEVNULL, stdout=sp.PIPE,
+                               stderr=sp.DEVNULL, start_new_session=True)
+        require(select.select([self.runner.stdout], [], [], 30)[0], 'timeout')
+        line = self.runner.stdout.readline().strip()
+        require(line.isdigit() and self.scope in units(self.name), 'running')
+        self.pid = int(line)
 
     def rpc(self, method, **params):
-        require(all(c.poll() is None for c, _ in self.children), 'running')
-        return rpc(self.socket, self.name, self.version, self.daemon.pid, method, params)
+        require(self.runner.poll() is None, 'running')
+        return rpc(self.socket, self.name, self.version, self.pid, method, params)
 
     def stored(self, task):
         # RPC has the Devbox task ID. Only the private DB also has the tool's ID and send count.
@@ -181,36 +229,80 @@ class Box:
         return [unit for unit in units(self.name) if re.fullmatch(
             rf'devbox-{self.name}-agent-{re.escape(task)}-[1-9]\d*\.scope', unit)]
 
+    @defer_interrupt()
     def stop(self):
         errors = []
-        for child, start in reversed(self.children):
+        try:
+            listing = units(self.name)
+        except Exception:
+            errors.append('list')
+            listing = [self.scope]
+        tools = [unit for unit in listing if re.fullmatch(
+            rf'devbox-{self.name}-agent-a[0-9a-f]{{32}}-[1-9]\d*\.scope', unit)]
+        for unit in tools + ([self.scope] if self.scope in listing else []):
             try:
-                if child.poll() is None:
-                    require(process_start(child.pid) == start, 'cleanup')
-                    child.terminate()
-                    try:
-                        child.wait(12)
-                    except sp.TimeoutExpired:
-                        require(process_start(child.pid) == start, 'cleanup')
-                        child.kill()
-                        child.wait(5)
+                systemctl('stop', unit)
             except Exception:
-                errors.append('process')
-        if self.db.exists() and units(self.name):
-            with closing(sqlite3.connect(self.db.as_uri() + '?mode=ro', uri=True)) as db:
-                for task, in db.execute('SELECT id FROM agents_tasks'):
-                    for unit in self.scopes(task):
-                        systemctl('stop', unit)
-        if self.server_stat and self.tmux.poll() is not None and os.path.lexists(self.server):
-            require(os.path.samestat(self.server.lstat(), self.server_stat), 'cleanup')
-            self.server.unlink()
-        require(not errors and not units(self.name) and not os.path.lexists(self.server), 'cleanup')
-        self.children.clear()
+                errors.append(unit)
+        try:
+            self.runner.wait(timeout=8)
+            self.runner.stdout.close()
+        except Exception:
+            errors.append('runner')
+        require(not units(self.name) and not errors, 'cleanup')
+        self.runner = self.pid = None
 
+    @defer_interrupt()
     def finish(self):
+        if self.runner:
+            self.stop()
         if self.owned:
             require(os.path.samestat(self.root.lstat(), self.owned), 'cleanup')
-            if self.children:
-                self.stop()
             shutil.rmtree(self.root)
             self.owned = None
+
+
+def serve(binary, watch):
+    # Only this supervisor and its descendants run inside the mount namespace.
+    root = Path.cwd()
+    box = Box(root)
+
+    def launch(*args, cwd=root, **env):
+        return sp.Popen(args, cwd=cwd, env=os.environ | env, stdin=sp.DEVNULL,
+                        stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+
+    tmux = launch('tmux', '-D', '-L', 'devbox-' + box.name, '-f', root / 'config/devbox' / box.name / 'tmux.conf')
+    server = Path(f'/tmp/tmux-{os.getuid()}/devbox-{box.name}')
+    def ready(child, endpoint):
+        require(child.poll() is None, 'running')
+        if not endpoint.is_socket():
+            return False
+        with socket.socket(socket.AF_UNIX) as peer:
+            if peer.connect_ex(str(endpoint)):
+                return False  # next may still see the previous socket before bind
+            require(struct.unpack('3i', peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[0]
+                    == child.pid, 'running')
+        return True
+    until(lambda: ready(tmux, server), timeout=10)
+    daemon = launch(binary, 'daemon', '--foreground')
+    until(lambda: ready(daemon, box.socket), timeout=10)
+    services = [tmux, daemon]
+    if watch:
+        token = secrets.token_hex(24)
+        services.append(launch(binary, 'dev-gateway', '--port', '1451', '--token', token,
+                               '--origin', 'http://127.0.0.1:1450'))
+        services.append(launch('node', 'node_modules/vite/bin/vite.js', '--config', 'e2e/vite.config.ts',
+                               '--configLoader', 'runner', '--host', '127.0.0.1', cwd=REPO / 'app',
+                               VITE_DEVBOX_INSTANCE=box.name, VITE_DEVBOX_WS='ws://127.0.0.1:1451/ws?token=' + token,
+                               DEVBOX_E2E_VITE_CACHE=str(root / 'cache/vite')))
+        def listening(port):
+            require(all(p.poll() is None for p in services), 'running')
+            with socket.socket() as sock:
+                return sock.connect_ex(('127.0.0.1', port)) == 0
+        until(lambda: listening(1450) and listening(1451), timeout=10)
+    print(daemon.pid, flush=True)
+    os.wait()
+
+
+if __name__ == '__main__':
+    serve(sys.argv[1], int(sys.argv[2]))

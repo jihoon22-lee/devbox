@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 import conversation_box as boxes
 import conversation_use as use
-from conversation_fixtures import ScriptedClaude, ScriptedDelegation
+from conversation_fixtures import ScriptedClaude, ScriptedDelegation, Isolation, Checklist, ScriptedRun
 
 
 class Checks(unittest.TestCase):
@@ -252,7 +252,7 @@ class Checks(unittest.TestCase):
                 patch.object(box, 'start'), patch.object(use.Journey, 'first', abort), \
                 patch('builtins.input', return_value='pi 1'), patch('builtins.print', wraps=print), \
                 patch('sys.stdout'):
-            use.run(None, report, False)
+            use.run(None, report, False, self.root / 'ledger')
         self.assertFalse(box.root.exists())
         rows = list(map(json.loads, report.read_text().splitlines()))
         self.assertEqual(len(rows), 36)
@@ -285,19 +285,11 @@ class Checks(unittest.TestCase):
                 chat.terminal()
         self.assertEqual(self.counts['claude'], 10)
 
-    def test_only_own_task_scopes_and_matching_process_start(self):
+    def test_only_own_task_scopes(self):
         box = use.Box(self.root / 'test-12345678')
         name = f'devbox-{box.name}-agent-task-1.scope'
         with patch.object(boxes, 'units', return_value=[name, name + '.other', name.replace('task', 'different')]):
             self.assertEqual(box.scopes('task'), [name])
-        process = Mock(pid=1234)
-        process.poll.return_value = None
-        box.children.append((process, 'original'))
-        with patch.object(boxes, 'units', return_value=[]), patch.object(boxes, 'process_start', return_value='reused'), \
-                self.assertRaisesRegex(use.Stop, 'cleanup'):
-            box.stop()
-        process.terminate.assert_not_called()
-        process.kill.assert_not_called()
 
     def test_protect_other_resources(self):
         with patch.object(boxes, 'units', return_value=[]):
@@ -494,9 +486,9 @@ class Guards(unittest.TestCase):
         commands = (['next'] if step == 4 else []) + [f'claude {step}', 'finish']
         journey = use.Journey
         with patch.object(use, 'new_box', return_value=self.box), patch('sys.stdout'), \
-             patch.object(use, 'Journey', side_effect=lambda b, k, n: c if k == c.tool else journey(b, k, n)), \
+             patch.object(use, 'Journey', side_effect=lambda b, k, n, sync: c if k == c.tool else journey(b, k, n, sync)), \
              patch('builtins.input', side_effect=commands) as read:
-            use.run(None, report, False)
+            use.run(None, report, False, self.root / 'ledger')
         self.box.finish.assert_called_once()
         rows = list(map(json.loads, report.read_text().splitlines()))
         self.assertEqual(rows[0]['verdict'], 'FAIL', rows[0])
