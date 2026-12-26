@@ -20,15 +20,64 @@ pub(crate) fn origin_key(origin: &Option<RequestOrigin>) -> Option<String> {
     origin.as_ref().and_then(|o| serde_json::to_string(o).ok())
 }
 
-pub(crate) fn insert(tx: &Transaction<'_>, e: &HistoryEntry, day: &str) -> rusqlite::Result<()> {
+// Match only the fields used by the index. Serde skips snapshots, headers and inline bodies.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Row {
+    pub(super) id: String,
+    sent_at_ms: i64,
+    method: String,
+    url: String,
+    response: Option<Response>,
+    outcome: HistoryOutcome,
+    run_id: Option<String>,
+    origin: Option<RequestOrigin>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Response {
+    status: u16,
+    elapsed_ms: i64,
+    size_bytes: i64,
+}
+
+impl Row {
+    pub(super) fn decode(bytes: &[u8]) -> Option<Self> {
+        let mut row: Self = serde_json::from_slice(bytes).ok()?;
+        row.url = clip(&row.url);
+        Some(row)
+    }
+}
+
+impl From<&HistoryEntry> for Row {
+    fn from(e: &HistoryEntry) -> Self {
+        Self {
+            id: e.id.clone(),
+            sent_at_ms: e.sent_at_ms,
+            method: e.method.clone(),
+            url: clip(&e.url),
+            response: e.response.as_ref().map(|r| Response {
+                status: r.status,
+                elapsed_ms: r.elapsed_ms,
+                size_bytes: r.size_bytes,
+            }),
+            outcome: e.outcome,
+            run_id: e.run_id.clone(),
+            origin: e.origin.clone(),
+        }
+    }
+}
+
+pub(super) fn insert(tx: &Transaction<'_>, e: &Row) -> rusqlite::Result<()> {
     tx.execute(
         "INSERT OR REPLACE INTO api_history(id,sent_ms,day,method,url,status,elapsed_ms,size,outcome,run_id,origin) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
         params![
             e.id,
             e.sent_at_ms,
-            day,
+            super::day(e.sent_at_ms),
             e.method,
-            clip(&e.url),
+            e.url,
             e.response.as_ref().map(|r| r.status),
             e.response.as_ref().map(|r| r.elapsed_ms).unwrap_or(0),
             e.response.as_ref().map(|r| r.size_bytes).unwrap_or(0),

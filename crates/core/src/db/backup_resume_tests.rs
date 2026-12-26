@@ -165,6 +165,47 @@ fn unfinished_upgrade_keeps_its_original_across_releases() -> Result<(), CoreErr
     Ok(())
 }
 
+#[tokio::test]
+async fn write_during_unfinished_upgrade_keeps_both_snapshots() -> Result<(), CoreError> {
+    for retry in ["A", "B"] {
+        let root = tempfile::tempdir().expect("fixture");
+        let backups = root.path().join("backups");
+        drop(open(&root, "old", &[V1])?);
+        let failed = Migration {
+            sql: "INVALID SQL",
+            ..V3
+        };
+        assert!(open(&root, "A", &[V1, V2, failed]).is_err());
+        let intermediate = open(&root, "intermediate", &[V1, V2])?;
+        intermediate
+            .write(|tx| tx.execute("INSERT INTO t_items(name) VALUES('since')", []))
+            .await?;
+        drop(intermediate);
+
+        drop(open(&root, retry, &[V1, V2, V3])?);
+        let latest = backups.join(format!("devbox-pre-{retry}.db"));
+        assert!(latest.is_file());
+        assert_eq!(items(&latest), ["since"]);
+        let files = names(&backups);
+        assert_eq!(files.len(), 3);
+        let original = if retry == "A" {
+            backups.join(
+                files
+                    .iter()
+                    .find(|name| name.starts_with("devbox-earlier-"))
+                    .expect("archive"),
+            )
+        } else {
+            backups.join("devbox-pre-A.db")
+        };
+        assert!(original.is_file());
+        assert!(items(&original).is_empty());
+        Db::open(&original, &backups, "old", &[V1])?;
+        Db::open(&latest, &backups, "intermediate", &[V1, V2])?;
+    }
+    Ok(())
+}
+
 #[test]
 fn orphan_wal_survives_a_partial_restore() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempfile::tempdir()?;

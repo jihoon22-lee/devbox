@@ -172,12 +172,17 @@ fn backup_at(
     }
     // The ticket belongs to the unfinished upgrade, even across releases.
     let source = Source::read(conn)?;
+    let mut retire = previous.as_ref();
     if let Some(old) = &previous
         && let Some(prior) = &old.source
-        && source.resumes(conn, prior)?
+        && source.matches_ticket(conn, prior)?
         && dir.join(&old.name).is_file()
     {
-        return Ok(prior.ticket);
+        if source.rev == prior.rev {
+            return Ok(prior.ticket);
+        }
+        // An intermediate release wrote to the migrated prefix. Keep both rollback points.
+        retire = None;
     }
     if previous.as_ref().is_none_or(|r| r.name != name) {
         publication::discard_publication(dir, &name)?;
@@ -192,7 +197,7 @@ fn backup_at(
         name: name.clone(),
         batch,
         source: Some(source),
-        cleanup: (!owned_target).then(|| Cleanup::new(dir, temporary, previous.as_ref(), source)),
+        cleanup: (!owned_target).then(|| Cleanup::new(dir, temporary, retire, source)),
     };
     let reserved =
         crate::permissions::reserve(temporary).map_err(crate::io_err("reserve backup"))?;

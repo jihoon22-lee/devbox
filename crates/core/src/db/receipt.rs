@@ -4,7 +4,7 @@ use super::*;
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(super) struct Source {
     pub(super) id: i64,
-    rev: u64,
+    pub(super) rev: u64,
     pub(super) ticket: i64,
 }
 
@@ -26,7 +26,7 @@ impl Source {
         })
     }
 
-    pub(super) fn resumes(&self, conn: &Connection, prior: &Self) -> rusqlite::Result<bool> {
+    pub(super) fn matches_ticket(&self, conn: &Connection, prior: &Self) -> rusqlite::Result<bool> {
         let pending: Option<i64> = conn
             .query_row(
                 "SELECT value FROM core_meta WHERE key='migration_ticket'",

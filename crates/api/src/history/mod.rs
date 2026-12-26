@@ -22,6 +22,8 @@ pub(crate) struct History {
     root: PathBuf,
     index: IndexDb,
     clock: Clock,
+    #[cfg(test)]
+    peak_replay_entries: std::sync::atomic::AtomicUsize,
 }
 
 fn cursor(text: &str) -> Result<(i64, String), ApiError> {
@@ -48,7 +50,16 @@ impl History {
             index.ensure_domain_with_replay("api", API_INDEX_VERSION, index::SQL, |tx| {
                 tx.query_row("SELECT EXISTS(SELECT 1 FROM api_replay)", [], |r| r.get(0))
             })?;
-        Ok((Self { root, index, clock }, rebuild))
+        Ok((
+            Self {
+                root,
+                index,
+                clock,
+                #[cfg(test)]
+                peak_replay_entries: Default::default(),
+            },
+            rebuild,
+        ))
     }
 
     pub(crate) fn now(&self) -> i64 {
@@ -61,13 +72,12 @@ impl History {
         body: Vec<u8>,
     ) -> std::io::Result<Receipt> {
         let root = self.root.clone();
-        let stored = entry.clone();
-        let receipt = tokio::task::spawn_blocking(move || files::write(&root, stored, &body))
+        let row = index::Row::from(&entry);
+        let receipt = tokio::task::spawn_blocking(move || files::write(&root, entry, &body))
             .await
             .map_err(std::io::Error::other)??;
-        let day = files::day(entry.sent_at_ms);
         self.index
-            .write(move |tx| index::insert(tx, &entry, &day))
+            .write(move |tx| index::insert(tx, &row))
             .await
             .map_err(std::io::Error::other)?;
         Ok(receipt)
@@ -147,15 +157,28 @@ impl History {
     /// 기록 파일을 다시 읽어 색인을 채운다(완료 전 `api.history`는 있는 행만 보여 준다).
     pub(crate) async fn rebuild(&self) -> Result<(), devbox_core::CoreError> {
         let root = self.root.clone();
-        let entries = tokio::task::spawn_blocking(move || files::scan(&root))
+        let mut scan = tokio::task::spawn_blocking(move || files::scan(root))
             .await
             .map_err(|_| devbox_core::CoreError::DbClosed)?;
-        for chunk in entries.chunks(256) {
-            let chunk = chunk.to_vec();
+        loop {
+            // Wait for the writer before reading the next batch.
+            let (rest, entries) = tokio::task::spawn_blocking(move || {
+                let entries = scan.by_ref().take(256).collect::<Vec<_>>();
+                (scan, entries)
+            })
+            .await
+            .map_err(|_| devbox_core::CoreError::DbClosed)?;
+            scan = rest;
+            if entries.is_empty() {
+                break;
+            }
+            #[cfg(test)]
+            self.peak_replay_entries
+                .fetch_max(entries.len(), std::sync::atomic::Ordering::Relaxed);
             self.index
                 .write(move |tx| {
-                    for entry in &chunk {
-                        index::insert(tx, entry, &files::day(entry.sent_at_ms))?;
+                    for entry in &entries {
+                        index::insert(tx, entry)?;
                     }
                     Ok(())
                 })
@@ -186,15 +209,24 @@ async fn interrupted_history_replay_restarts_after_a_committed_chunk()
             id: format!("{i:032x}"),
             sent_at_ms: 0,
             method: "GET".into(),
-            url: String::new(),
+            url: format!("https://example.test/{i}"),
             snapshot: crate::template_tests::snapshot(),
             tls_verify: true,
             run_id: None,
             origin: None,
             outcome: crate::HistoryOutcome::Ok,
             error: None,
-            response: None,
-            body_base64: String::new(),
+            response: Some(crate::HistoryResponse {
+                status: 200,
+                reason: "OK".into(),
+                http_version: "HTTP/1.1".into(),
+                headers: vec![],
+                redirects: vec![],
+                elapsed_ms: i,
+                size_bytes: 6144,
+                binary: false,
+            }),
+            body_base64: "YWJj".repeat(2048),
             body_truncated: false,
         };
         std::fs::write(
@@ -210,6 +242,12 @@ async fn interrupted_history_replay_restarts_after_a_committed_chunk()
     history.index.write(|tx| tx.execute_batch("CREATE TRIGGER stop BEFORE INSERT ON api_history WHEN (SELECT count(*) FROM api_history)=256 BEGIN SELECT RAISE(ABORT, 'stop'); END;")).await?;
     assert!(history.rebuild().await.is_err());
     assert_eq!(history.index.read(count).await?, 256);
+    assert_eq!(
+        history
+            .peak_replay_entries
+            .load(std::sync::atomic::Ordering::Relaxed),
+        256
+    );
     history
         .index
         .write(|tx| tx.execute_batch("DROP TRIGGER stop"))
@@ -219,6 +257,25 @@ async fn interrupted_history_replay_restarts_after_a_committed_chunk()
     assert!(pending);
     retry.rebuild().await?;
     assert_eq!(retry.index.read(count).await?, 257);
+    assert_eq!(
+        retry
+            .peak_replay_entries
+            .load(std::sync::atomic::Ordering::Relaxed),
+        256
+    );
+    let rows = retry
+        .index
+        .read(|tx| index::page(tx, None, None, 256))
+        .await?;
+    assert_eq!(rows.len(), 257);
+    for (i, row) in (0..257).zip(rows.into_iter().rev()) {
+        assert_eq!(row.id, format!("{i:032x}"));
+        assert_eq!(row.url, format!("https://example.test/{i}"));
+        assert_eq!(
+            (row.status, row.elapsed_ms, row.size_bytes),
+            (Some(200), i, 6144)
+        );
+    }
     assert!(!open()?.1);
     Ok(())
 }

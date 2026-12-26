@@ -119,29 +119,25 @@ pub(crate) fn days(root: &Path) -> Vec<String> {
     out
 }
 
-/// 색인을 다시 만들 때 읽는 기록 전체(깨진 파일은 건너뛴다).
-pub(crate) fn scan(root: &Path) -> Vec<HistoryEntry> {
-    let mut out = vec![];
-    for day in days(root) {
-        for file in std::fs::read_dir(root.join(&day))
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            let name = file.file_name().to_string_lossy().into_owned();
-            let Some(id) = name.strip_suffix(".json").filter(|id| valid_id(id)) else {
-                continue;
-            };
-            if let Ok(entry) = std::fs::read(file.path())
-                .map_err(drop)
-                .and_then(|b| serde_json::from_slice::<HistoryEntry>(&b).map_err(drop))
-                && entry.id == id
-            {
-                out.push(entry);
-            }
-        }
-    }
-    out
+/// 기록을 한 파일씩 읽고 색인에 쓸 값만 남긴다. 깨진 파일은 건너뛴다.
+pub(super) fn scan(root: PathBuf) -> impl Iterator<Item = super::index::Row> {
+    days(&root)
+        .into_iter()
+        .flat_map(move |day| {
+            std::fs::read_dir(root.join(day))
+                .into_iter()
+                .flatten()
+                .flatten()
+        })
+        .filter_map(|file| {
+            let name = file.file_name();
+            let id = name
+                .to_str()?
+                .strip_suffix(".json")
+                .filter(|id| valid_id(id))?;
+            let row = super::index::Row::decode(&std::fs::read(file.path()).ok()?)?;
+            (row.id == id).then_some(row)
+        })
 }
 
 /// `cutoff_day`보다 앞선 날짜 폴더를 지운다.
