@@ -201,7 +201,7 @@ fn read_block(text: &str, lines: Vec<Line>, close: usize) -> Block<'_> {
         let key = key_line(content);
         head_is_key = key.is_some();
         if (key.is_none() && content.starts_with(['?', '&', '*', '!']))
-            || content.starts_with("<<:")
+            || (content.starts_with("<<") && key.as_ref().is_some_and(|(name, _)| name == "<<"))
         {
             uncertain_key.get_or_insert(index);
             foreign.get_or_insert(index);

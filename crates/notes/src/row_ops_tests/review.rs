@@ -36,7 +36,13 @@ async fn review_uncertain_marker_reports_its_path() -> T {
 
 #[tokio::test]
 async fn review_alternate_key_is_read_only() -> T {
-    for alternate in ["? devbox-row\n: ops/b", "!!str s: doing", "&key s: other"] {
+    for alternate in [
+        "? devbox-row\n: ops/b",
+        "!!str s: doing",
+        "&key s: other",
+        "<<: {s: doing}",
+        "<< : {s: doing}",
+    ] {
         let body = row("ops/r1", &format!("s: todo\nextra: x\n{alternate}\n"));
         let n = fixture(&[("db.md", &ops()), ("r.md", &body)]).await;
         assert!(
@@ -186,5 +192,22 @@ async fn a_redirect_cannot_send_a_rewrite_to_the_target_window() -> T {
             .is_err()
     );
     assert_eq!(n.read("base.md"), ROW);
+    Ok(())
+}
+
+#[tokio::test]
+async fn look_nested_flow_key_does_not_expose_a_sentence() -> T {
+    let body = row(
+        "ops/r1",
+        "metadata:\n  people: !!pairs\n    - [Ada, Lin]: \"review\ns: todo\nextra: before release\"\n",
+    );
+    let n = fixture(&[("db.md", &ops()), ("r.md", &body)]).await;
+    assert!(all(&n).await.groups[0].rows[0].cells["s"].issue.is_some());
+    assert!(
+        change(&n, set("s", text("todo"), text("done")))
+            .await
+            .is_err()
+    );
+    assert_eq!(n.read("r.md"), body);
     Ok(())
 }

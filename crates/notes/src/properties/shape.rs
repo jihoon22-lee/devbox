@@ -25,7 +25,7 @@
 //!
 //! Lines under no key are certain when none of them leaves anything open.
 
-use super::open::{Open, leaves_open};
+use super::open::{Open, complete_item, leaves_open};
 
 /// `value` is the text after the colon of `key_line`, without its spaces, and
 /// `body` the lines that belong to the key.
@@ -223,11 +223,11 @@ fn nested_mapping(lines: &[&str]) -> bool {
         };
         if let Some((_, after)) = key_line(text) {
             let value = text[after..].trim_start_matches(' ');
-            if value.starts_with('\t') || leaves_open(value).is_some() {
+            if value.starts_with('\t') || !complete_item(value) {
                 return false;
             }
             mapping = true;
-        } else if !mapping || !is_item(item) || leaves_open(text).is_some() {
+        } else if !mapping || !is_item(item) || !complete_item(text) {
             return false;
         }
     }

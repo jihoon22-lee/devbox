@@ -376,3 +376,19 @@ async fn an_attachment_that_overflows_the_encoded_front_is_refused() -> T {
     assert_eq!(n.read("r.md"), body);
     Ok(())
 }
+
+#[tokio::test]
+async fn look_plain_merge_is_ambiguous_even_with_spaces() -> T {
+    for name in ["<<", "<< ", "'<<' ", "\"<<\""] {
+        let body = format!("---\n{name}: {{devbox-row: ops/original, s: todo}}\n---\n");
+        let n = fixture(&[("db.md", &ops()), ("a.md", &body)]).await;
+        let result = attach(&n, &shown(&n, "db.md").await, "a.md", "new", &[]).await;
+        if name.starts_with('<') {
+            assert!(result.is_err(), "{name}");
+            assert_eq!(n.read("a.md"), body);
+        } else {
+            result.expect("literal name");
+        }
+    }
+    Ok(())
+}

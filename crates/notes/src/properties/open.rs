@@ -118,6 +118,16 @@ impl Open {
 /// places where YAML starts a node: after indent, `- `, `? `, an anchor, a tag,
 /// an alias and a colon.
 pub(super) fn leaves_open(line: &str) -> Option<Open> {
+    unfinished(line, false)
+}
+
+/// Nested values must end on this line. In particular a closed flow key
+/// followed by a colon can introduce another, still open, node.
+pub(super) fn complete_item(line: &str) -> bool {
+    unfinished(line, true).is_none()
+}
+
+fn unfinished(line: &str, nested: bool) -> Option<Open> {
     let mut rest = line;
     loop {
         rest = rest.trim_start_matches([' ', '\t']);
@@ -128,11 +138,16 @@ pub(super) fn leaves_open(line: &str) -> Option<Open> {
                 let Some(length) = open.feed(rest) else {
                     return Some(open);
                 };
+                let suffix = &rest[length..];
+                let after = suffix.trim_start_matches([' ', '\t']);
+                if nested {
+                    let comment = after.len() < suffix.len() && after.starts_with('#');
+                    return (!after.is_empty() && !comment).then_some(open);
+                }
                 if matches!(first, '[' | '{') {
                     return None;
                 }
                 // A quoted name: its value comes after the colon.
-                let after = rest[length..].trim_start_matches([' ', '\t']);
                 rest = after.strip_prefix(':')?;
             }
             '&' | '!' | '*' => rest = &rest[rest.find([' ', '\t'])?..],
