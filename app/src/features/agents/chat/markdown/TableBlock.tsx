@@ -93,6 +93,42 @@ const More = memo(function More({
   );
 });
 
+/** Appended rows change the caption while the parsed head and the visible rows stay the same. */
+const FirstRows = memo(function FirstRows({
+  node,
+  rows,
+  aligns,
+  text,
+  refs,
+  onPath,
+}: Pick<Draw, "text" | "refs" | "onPath"> & { node: SyntaxNode; rows: SyntaxNode[]; aligns: Align[] }) {
+  const draw: Draw = { text, refs, onPath, table: true };
+  const head = node.getChild("TableHeader");
+  const headCells = head ? cellsOf(head) : [];
+  const groups: SyntaxNode[][] = [];
+  for (let at = 0; at < rows.length; at += GROUP) groups.push(rows.slice(at, at + GROUP));
+  return (
+    <>
+      {" "}
+      <thead>
+        <tr>
+          {aligns.map((align, column) => {
+            const cell = headCells[column];
+            return (
+              <th key={column} scope="col" style={{ textAlign: align }}>
+                {cell && inline(cell, draw, 0)}
+              </th>
+            );
+          })}
+        </tr>
+      </thead>
+      {groups.map((group, index) => (
+        <Rows key={index} rows={group} aligns={aligns} draw={draw} />
+      ))}
+    </>
+  );
+});
+
 export function TableBlock({
   block,
   open,
@@ -107,14 +143,15 @@ export function TableBlock({
 }) {
   const { node, text, refs, rest } = block;
   const delimiter = node.getChild("TableDelimiter");
-  const head = node.getChild("TableHeader");
   const headText = text.slice(node.from, delimiter?.to ?? node.from);
   const delimiterText = delimiter ? text.slice(delimiter.from, delimiter.to) : "";
   const aligns = useMemo(() => alignments(delimiterText), [delimiterText]);
-  const draw: Draw = { text, refs, onPath, table: true };
-  const rows = node.getChildren("TableRow");
-  const lines = useMemo(() => rest?.text.replace(/\n$/, "").split("\n") ?? [], [rest?.text]);
+  const rows = useMemo(() => node.getChildren("TableRow"), [node]);
   const [pressed, setShown] = useOpened(keep, 0);
+  const lines = useMemo(
+    () => (pressed ? (rest?.text.replace(/\n$/, "").split("\n") ?? []) : []),
+    [pressed, rest?.text],
+  );
   const shown = Math.min(pressed, lines.length);
   const remaining = (rest?.count ?? 0) - shown;
   // How many rows may be drawn as cells, the head counted off.
@@ -123,9 +160,6 @@ export function TableBlock({
     return <div className={s.text}>{text.slice(node.from, node.to) + (rest ? `\n${rest.text}` : "")}</div>;
   const drawn = Math.min(shown, room - rows.length);
   const asText = lines.slice(drawn, shown).join("\n");
-  const headCells = head ? cellsOf(head) : [];
-  const groups: SyntaxNode[][] = [];
-  for (let at = 0; at < rows.length; at += GROUP) groups.push(rows.slice(at, at + GROUP));
   const more: string[] = [];
   for (let at = 0; at < drawn; at += GROUP)
     more.push(`${headText}\n${lines.slice(at, Math.min(drawn, at + GROUP)).join("\n")}`);
@@ -133,21 +167,7 @@ export function TableBlock({
     <div className={s.block}>
       <div className={s.scroll}>
         <table className={s.table}>
-          <thead>
-            <tr>
-              {aligns.map((align, column) => {
-                const cell = headCells[column];
-                return (
-                  <th key={column} scope="col" style={{ textAlign: align }}>
-                    {cell && inline(cell, draw, 0)}
-                  </th>
-                );
-              })}
-            </tr>
-          </thead>
-          {groups.map((group, index) => (
-            <Rows key={index} rows={group} aligns={aligns} draw={draw} />
-          ))}
+          <FirstRows node={node} rows={rows} aligns={aligns} text={text} refs={refs} onPath={onPath} />
           {more.map((source, index) => (
             <More key={`more${index}`} source={source} aligns={aligns} refs={refs} onPath={onPath} />
           ))}
