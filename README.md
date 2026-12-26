@@ -75,7 +75,7 @@ prod 채널 기준 WSL 쪽 데이터는 `~/.local/share/devbox/prod`, 설정은 
 | Claude Code | 작업마다 붙이는 hook(`--settings`). 승인 대기는 도구 이름과 입력으로 짝지어, 같은 호출의 완료·실패·거절이 와야 끝난다. hook이 알리지 않는 폴더 신뢰 대화와 입력창의 셸 모드(`!`로 시작하는 초안)는 터미널 화면으로 알아본다 | `claude --resume <Claude 세션 id>` | `~/.claude/projects`의 그 세션 기록 |
 | Antigravity(`agy`) | 작업 폴더 옆에 만드는 hook 폴더(`agy --add-dir <작업 폴더>.agy-hooks`). hook은 턴의 시작(`PreInvocation`)과 끝(`Stop`)만 알린다. 폴더 신뢰·도구 승인·선택 목록과 입력창의 셸 모드(`!`)·`/` 초안, 대기 중인 지시는 터미널 마지막 줄로 알아보고, 이런 화면이 보이는 동안에는 보내지 않는다. 지시문은 인자로 넘기지 않고, agy가 빈 입력창을 보이면 devbox가 처음 지시로 한 번 붙여 넣은 뒤 입력창이 그 글로 시작할 때만(큰 글은 agy가 그 자리에 보이는 `[Pasted text #…]` 자리표시의 줄 수·글자 수가 맞을 때만) Enter를 누른다 | `agy --conversation <agy 대화 id>` | hook이 알려 준, 작업이 지금 따르는 대화의 기록 파일(`~/.gemini/antigravity-cli` 아래). 모델 호출마다의 값을 더한다 |
 | opencode | `OPENCODE_CONFIG_CONTENT`에 이미 있는 값에 devbox 플러그인을 더한다. 권한 요청과 질문도 알린다. 입력창의 셸 모드는 터미널 화면으로 알아본다 | `opencode -s <opencode 세션 id>` | `opencode export`. 하위 에이전트 토큰은 빠진다. 2.x에는 이 명령이 없어 합계를 보이지 않는다 |
-| pi | 작업마다 붙이는 devbox 확장(`-e`). 확장이 준비됐다고 알릴 때까지 보내기를 미루고, 알림이 없으면 도구 시작 30초 뒤부터 보낸다. 폴더 신뢰 질문도 알아본다. 입력창의 셸 모드(`!`)는 알아보지 못한다 | `pi --session-id <pi 세션 id>` | pi 세션 파일(기본 `~/.pi/agent/sessions` 아래). pi 설정의 `sessionDir`은 읽지 않는다 |
+| pi | 작업마다 붙이는 devbox 확장(`-e`). 확장이 준비됐다고 알릴 때까지 보내기를 미루고, 알림이 없으면 도구 시작 30초 뒤부터 보낸다. 폴더 신뢰 질문도 알아본다. 입력창의 셸 모드(`!`)는 알아보지 못한다 | `pi --session-id <pi 세션 id>` | pi 세션 파일(기본 `~/.pi/agent/sessions` 아래). pi 설정의 `sessionDir`과 `PI_CODING_AGENT_SESSION_DIR`을 따른다 |
 | omp | 알지 못한다. 대화로 하면 안다 | 명령을 다시 실행한다. 앞 대화는 omp에서 직접 고른다 | 보이지 않는다 |
 
 - 토큰 합계는 입력·출력·캐시 읽기·캐시 쓰기 토큰이다. 비용은 어느 도구도 더하지 않는다.

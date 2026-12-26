@@ -65,9 +65,33 @@ fn expanded(home: &Path, workdir: &str, value: &OsStr) -> PathBuf {
     }
 }
 
-/// The folder pi 1.3.0 keeps `workdir`'s sessions in: `PI_CODING_AGENT_SESSION_DIR`, which holds
-/// every project's sessions, or else `sessions/--<workdir>--` in `PI_CODING_AGENT_DIR` or in
-/// `~/.pi/agent`. pi reads an empty variable as unset.
+fn session_setting(path: &Path) -> Option<String> {
+    const MAX: u64 = 1024 * 1024;
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(nix::libc::O_NONBLOCK);
+    }
+    let file = options.open(path).ok()?;
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > MAX {
+        return None;
+    }
+    let mut data = Vec::new();
+    file.take(MAX + 1).read_to_end(&mut data).ok()?;
+    if data.len() as u64 > MAX {
+        return None;
+    }
+    let settings: std::collections::BTreeMap<String, Box<RawValue>> =
+        serde_json::from_slice(&data).ok()?;
+    let dir: String = serde_json::from_str(settings.get("sessionDir")?.get()).ok()?;
+    (!dir.is_empty()).then_some(dir)
+}
+
+/// pi reads the project's sessionDir even before asking about trust. Only the default
+/// session directory gets a subfolder for each working folder.
 pub(crate) fn pi_session_dir(
     home: &Path,
     agent_dir: Option<&OsStr>,
@@ -81,6 +105,11 @@ pub(crate) fn pi_session_dir(
         Some(dir) => expanded(home, workdir, dir),
         None => home.join(".pi/agent"),
     };
+    if let Some(dir) = session_setting(&Path::new(workdir).join(".pi/settings.json"))
+        .or_else(|| session_setting(&agent.join("settings.json")))
+    {
+        return expanded(home, workdir, OsStr::new(&dir));
+    }
     let project = workdir
         .strip_prefix(['/', '\\'])
         .unwrap_or(workdir)
