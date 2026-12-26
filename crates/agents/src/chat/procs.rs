@@ -252,6 +252,10 @@ pub(crate) fn host_in_folder(chat: &super::store::ChatRow) -> bool {
     inspect().unwrap_or(false)
 }
 
+/// What a server starts this soon after itself is a part of it: five seconds, in the clock ticks
+/// of `/proc`.
+const WITH_ITS_SERVER: u64 = 500;
+
 /// What the processes below one are.
 #[derive(Clone, Copy)]
 enum Below<'a> {
@@ -264,6 +268,8 @@ enum Below<'a> {
     Helper(Option<&'static str>),
     /// The program that a launcher of packages starts, first perhaps through a shell.
     Launched,
+    /// What a server of the tool's settings starts. It began at this time.
+    Server(u64),
     Work,
 }
 
@@ -293,16 +299,22 @@ pub(crate) fn work<'p>(procs: &'p [Proc], own: &Own<'_>) -> Vec<&'p Proc> {
                 _ if Some(proc.id()) == own.tool => (Below::Any, true),
                 _ if host_generation(proc, own.instance, own.task).is_some() => (Below::Host, true),
                 // A server of the tool's settings: its program starts seconds after the launcher.
-                // What that program starts itself is looked at like that of any other server.
                 Below::Launched if launches_package(proc) || is_shell(proc) => {
                     (Below::Launched, true)
                 }
-                Below::Launched => (Below::Any, true),
+                Below::Launched => (Below::Server(proc.started), true),
+                // A helper of its own. What it starts later may be what the model asked it for.
+                Below::Server(since) if proc.started <= since + WITH_ITS_SERVER => {
+                    (Below::Server(proc.started), true)
+                }
                 _ if own.baseline.contains(&proc.id()) && launches_package(proc) => {
                     (Below::Launched, true)
                 }
                 _ => match own.helpers.iter().find(|of| of.name == proc.name) {
                     Some(helper) if helper.children => (Below::Helper(helper.work), true),
+                    None if own.baseline.contains(&proc.id()) => {
+                        (Below::Server(proc.started), true)
+                    }
                     helper => (Below::Any, helper.is_some()),
                 },
             };
