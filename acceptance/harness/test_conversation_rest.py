@@ -125,6 +125,13 @@ class Rest(unittest.TestCase):
             self.assertTrue(all(key not in r for r in rows if r['step'] != 'rest'))
         self.assertEqual(self.config.read_text().count('[conversations]\nidle_stop_minutes = 1'), 1)
 
+    def test_finish_after_six_only_adds_the_remaining_stop(self):
+        with patch.object(use.Journey, 'take', return_value=None):
+            rows = self.play(['next', 'codex rest', 'codex 4', 'codex 5', 'codex 6', 'finish'])
+        own = [r for r in rows if r['tool'] == 'codex']
+        self.assertEqual([r['step'] for r in own], [1, 2, 3, 'rest', 4, 5, 6, 7])
+        self.assertEqual((own[-1]['verdict'], own[-1]['reason']), ('NOT_RUN', 'aborted'))
+
     def test_only_once(self):
         with self.assertRaisesRegex(use.Stop, 'duplicate'):
             self.play(['next', 'codex rest', 'codex rest'])

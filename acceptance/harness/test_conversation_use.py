@@ -136,9 +136,23 @@ class Checks(unittest.TestCase):
             use.run(None, report, False, self.root / 'ledger')
         self.assertFalse(box.root.exists())
         rows = list(map(json.loads, report.read_text().splitlines()))
-        self.assertEqual(len(rows), 36)
+        for tool in use.LIMIT:
+            expected = [1, 2, 3, 'rest', 4, 5, 6] + ([7] if tool in use.CONSENT else [])
+            self.assertEqual([r['step'] for r in rows if r['tool'] == tool], expected)
+        self.assertEqual({r['reason'] for r in rows if r['step'] == 4}, {'single-child-unenforced'})
         self.assertEqual((rows[0]['verdict'], rows[0]['counts']), ('FAIL', {'pi': 1}))
         self.assertTrue(all(row['verdict'] == 'NOT_RUN' for row in rows[1:]))
+
+    def test_cleanup_failure_still_records_every_step_once(self):
+        self.box.finish.side_effect = use.Stop('cleanup')
+        report = self.root / 'report'
+        with patch.object(use, 'new_box', return_value=self.box), patch('sys.stdout'), \
+             patch('builtins.input', return_value='finish'), self.assertRaisesRegex(use.Stop, 'cleanup'):
+            use.run(None, report, False, self.root / 'ledger')
+        rows = list(map(json.loads, report.read_text().splitlines()))
+        self.assertEqual(len(rows), 46)
+        self.assertEqual(len({(r['tool'], r['step']) for r in rows}), 46)
+        self.assertTrue(all(r['verdict'] == 'NOT_RUN' for r in rows))
 
     def test_terminal_never_sends_on_a_question_or_an_exhausted_budget(self):
         chat = self.chat

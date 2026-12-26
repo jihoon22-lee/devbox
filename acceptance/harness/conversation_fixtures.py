@@ -350,10 +350,11 @@ class ScriptedRun(unittest.TestCase):
             report, journal = Path(folder) / 'out', Path(folder) / 'ledger'
             use.main(['prepare', os.environ['CONVERSATION_TEST_BIN'], str(report), '--watch', '--ledger', str(journal)])
             rows = list(map(json.loads, report.read_text().splitlines()))
-            self.assertEqual(len(rows), 36)
+            self.assertEqual(len(rows), 46)
             for row in rows:
                 step, tool = row['step'], row['tool']
-                reason = ('single-child-unenforced' if step == 4 else
+                reason = ('aborted' if step in ('rest', 7) else
+                          'single-child-unenforced' if step == 4 else
                           'consent' if step == 5 and tool in ('codex', 'antigravity', 'pi', 'omp') else
                           'unsupported' if step == 6 and tool in ('pi', 'omp') else 'ok')
                 self.assertEqual((row['reason'], row['verdict']), (reason, 'PASS' if reason == 'ok' else 'NOT_RUN'), row)

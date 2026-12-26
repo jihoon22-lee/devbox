@@ -7,14 +7,15 @@ import sys, time, uuid
 
 from conversation_rest import configure_rest, rest
 from conversation_words import of_the_tool, replies, turn_replies
-from conversation_box import Box, LIMIT, REPO, Stop, ledger, require, units, until, work_folder
+from conversation_box import Box, LIMIT, REPO, Stop, defer_interrupt, ledger, require, units, until, work_folder
 
 PERMISSION = dict(zip(LIMIT, ('read-only', 'plan', 'ask', 'plan', 'unasked', 'always-ask')))
 CONSENT = ('codex', 'antigravity', 'pi', 'omp')
 METHOD = dict(zip(LIMIT, ('app-server', 'stream-json', 'acp', 'acp', 'rpc', 'rpc')))
+NO_DELEGATION = 'single-child-unenforced'
 REASONS = set(('ok budget duplicate login trust permission question settings folder tool session '
-               'running existing delivery marker image timeout rpc failure single-child-unenforced unsupported '
-               'consent ended skipped aborted cleanup version retry').split())
+               'running existing delivery marker image timeout rpc failure unsupported '
+               'consent ended skipped aborted cleanup version retry').split()) | {NO_DELEGATION}
 
 class Journey:
     def __init__(self, box, tool, counts, sync=lambda: None):
@@ -28,6 +29,7 @@ class Journey:
         self.sent, self.number, self.expected = set(), 1, 0
         self.version = self.task = self.cid = None
         self.failed = False
+        self.steps = (1, 2, 3, 'rest', 4, 5, 6) + ((7,) if tool in CONSENT else ())
 
     def reserve(self, action):
         require(action not in self.sent, 'duplicate')
@@ -41,7 +43,7 @@ class Journey:
         if resting:
             require(after_next and self.number == 4 and not settings and 'rest' not in self.sent, 'duplicate')
         else:
-            require(self.number == number and number in range(1, 8 if self.tool in CONSENT else 7), 'duplicate')
+            require(self.number == number and number in self.steps, 'duplicate')
         require(not self.failed, 'duplicate')
         times = dict(openMs=None, answerMs=None) if resting else {}
         before, start = self.counts.copy(), time.monotonic()
@@ -51,7 +53,7 @@ class Journey:
                 reason = 'ok'
             elif number == 4:
                 # A grant allows three starts. Polling cannot enforce just one.
-                reason = 'single-child-unenforced'
+                reason = NO_DELEGATION
             else:
                 action = {1: self.first, 2: self.picture, 3: self.resume, 5: self.terminal, 6: self.take, 7: self.halt}[number]
                 reason = action(*settings) or 'ok'
@@ -465,8 +467,12 @@ def run(binary, output, watch, path):
     box = new_box()
     with ledger(path) as (counts, sync), open(output, 'x', encoding='utf-8') as log:
         journeys = {name: Journey(box, name, counts, sync) for name in LIMIT}
+        recorded = set()
+
+        @defer_interrupt()
         def record(row):
             print(json.dumps(row), file=log, flush=True)
+            recorded.add((row['tool'], row['step']))
             print(row['tool'], row['step'], row['verdict'], row['reason'], flush=True)
         try:
             box.prepare()
@@ -493,11 +499,15 @@ def run(binary, output, watch, path):
                 if journey.failed:
                     break
         finally:
-            box.finish()
-            for j in journeys.values():
-                for n in range(j.number, 7):
-                    record(dict(tool=j.tool, version=j.version, source=box.sha, sourceVerified=False, step=n, counts={}, modelCalls=None,
-                                connection=METHOD[j.tool], verdict='NOT_RUN', reason='aborted', ms=0))
+            try:
+                box.finish()
+            finally:
+                for j in journeys.values():
+                    for n in j.steps:
+                        if (j.tool, n) not in recorded:
+                            record(dict(tool=j.tool, version=j.version, source=box.sha, sourceVerified=False,
+                                        step=n, counts={}, modelCalls=None, connection=METHOD[j.tool],
+                                        verdict='NOT_RUN', reason=NO_DELEGATION if n == 4 else 'aborted', ms=0))
 
 def main(args):
     parser = argparse.ArgumentParser()
