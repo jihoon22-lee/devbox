@@ -1,7 +1,7 @@
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { OpenedContext } from "../opened";
-import { drawSelection, ReadingPlace } from "./deferredParts";
+import { ReadingPlace } from "./deferredParts";
 import { Markdown } from "./Markdown";
 
 /** How many elements were given to React, drawn or not. */
@@ -85,18 +85,18 @@ const growing = Array.from(
   (_, i) => `## ${i}\n\n${"word ".repeat(44)}\n\n\`\`\`\nx = ${i};\n\`\`\`\n\n`,
 ).join("");
 
-it("draws the tail of a large open answer before distant blocks", async () => {
+it("formats the tail first while keeping distant code searchable", async () => {
   const view = render(<Markdown text={growing} open keep="4:answer" />);
-  expect(view.container.textContent).not.toContain("x = 0;");
+  expect(view.container.textContent).toContain("x = 0;");
   expect(view.container.textContent).toContain("x = 299;");
-  expect(view.container.querySelectorAll("[data-chunk]").length).toBeLessThanOrEqual(100);
+  expect(view.container.querySelectorAll("pre").length).toBeLessThanOrEqual(50);
   await waitFor(() => expect(view.container.querySelectorAll("pre")).toHaveLength(300), { timeout: 20000 });
   expect([...view.container.querySelectorAll("pre")].map((node) => node.textContent)).toEqual(
     Array.from({ length: 300 }, (_, i) => `x = ${i};`),
   );
 });
 
-it("draws the saved chunk immediately and fills a selection before copying", () => {
+it("formats the saved chunk immediately", () => {
   const view = render(
     <ReadingPlace.Provider value={{ position: 4, chunk: 259, offset: 2, last: 4, atMs: 42 }}>
       <Markdown text={growing} open keep="4:answer" />
@@ -104,8 +104,7 @@ it("draws the saved chunk immediately and fills a selection before copying", () 
   );
   expect(view.container.querySelector('[data-chunk="259"]')).toHaveTextContent("x = 129;");
   expect(view.container.querySelector("[data-pending-part]")).not.toBeNull();
-  act(() => drawSelection(view.container));
-  expect(view.container.querySelectorAll("pre")).toHaveLength(300);
+  expect(view.container.querySelector('[data-chunk="259"] pre')).toHaveTextContent("x = 129;");
 });
 
 it("keeps a selected paragraph and its saved chunk mounted during a large append", async () => {
@@ -148,4 +147,23 @@ it("yields before mounting a long answer that closed while away", async () => {
   await act(() => tick);
   expect(ready).toBe(false);
   await waitFor(() => expect(view.container.textContent?.endsWith("finished")).toBe(true));
+});
+
+it("keeps all headings, links and searchable text in order before presentation finishes", () => {
+  const text =
+    growing
+      .replace("## 1\n", "## 1\n\n[first](https://one.example)\n")
+      .replace("## 149\n", "## 149\n\n| cell |\n|---|\n| [second](https://two.example) |\n") +
+    "[third](https://three.example)";
+  const view = render(<Markdown text={text} open keep="10:answer" />);
+  expect(view.container.querySelector("[data-pending-part]")).not.toBeNull();
+  expect([...view.container.querySelectorAll("h4")].map((node) => node.textContent)).toEqual(
+    Array.from({ length: 300 }, (_, i) => String(i)),
+  );
+  expect([...view.container.querySelectorAll("a")].map((link) => link.title)).toEqual([
+    "https://one.example",
+    "https://two.example",
+    "https://three.example",
+  ]);
+  expect(view.container.textContent).toContain("x = 149;");
 });

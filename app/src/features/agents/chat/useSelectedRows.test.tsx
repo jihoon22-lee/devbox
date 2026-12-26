@@ -397,7 +397,7 @@ test.each(["first read", "deferred parts"])(
     const text = stage === "first read" ? "x".repeat(300000) : ("```\n" + "x".repeat(300) + "\n```\n\n").repeat(300);
     const chat = await mountList(page([row(1, { kind: "answer", text, questions: [] }, { open: true })], 1));
     const box = rowOf(chat, 1)!;
-    const count = () => box.querySelectorAll("[data-chunk]").length;
+    const count = () => box.querySelectorAll("pre").length;
     const before = count();
     expect(before).toBeLessThan(300);
     fireEvent.keyDown(box, { key: "a", code: "KeyA", ctrlKey: true });

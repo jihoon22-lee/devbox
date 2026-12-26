@@ -64,6 +64,14 @@ const samePart = (before: Part, after: Part) => {
   );
 };
 
+/** The plain form is searchable. Keep the usual nodes for headings, links, paths and expandable rows. */
+function plain([block]: readonly Block[]): string | undefined {
+  if (block?.kind === "code") return block.code;
+  if (block?.kind !== "table" || block.rest) return;
+  const text = block.text.slice(block.node.from, block.node.to);
+  if (!/[\[<.:@&\\]/.test(text)) return text;
+}
+
 /**
  * A long answer has thousands of chunks: each piece of its text would have React and the browser go through all of
  * them. A part that takes no more chunks is one box that the browser leaves out as a whole while it is not on screen.
@@ -87,10 +95,17 @@ const Chunks = memo(({ chunks, from, growing, open, keep, onPath, defer }: Part)
       data-full={full || undefined}
       ref={pending ? queue : undefined}
       data-pending-part={pending || undefined}
-      style={full ? { containIntrinsicSize: `auto ${height}px`, height: pending ? height : undefined } : undefined}
+      style={full ? { containIntrinsicSize: `auto ${height}px` } : undefined}
     >
-      {!pending &&
-        own.map((chunk, at) => (
+      {own.map((chunk, at) => {
+        const text = pending ? plain(chunk) : undefined;
+        if (text !== undefined)
+          return (
+            <div key={from + at} data-chunk={from + at} className={s.text}>
+              {text}
+            </div>
+          );
+        return (
           <GrowingContext.Provider key={from + at} value={open && (from + at === growing || leavesOut(chunk))}>
             <Chunk
               chunk={chunk}
@@ -100,7 +115,8 @@ const Chunks = memo(({ chunks, from, growing, open, keep, onPath, defer }: Part)
               onPath={onPath}
             />
           </GrowingContext.Provider>
-        ))}
+        );
+      })}
     </div>
   );
 }, samePart);
