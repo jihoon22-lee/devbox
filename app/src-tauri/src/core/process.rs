@@ -177,7 +177,6 @@ use tokio_util::sync::CancellationToken;
 pub enum ShellError {
     #[error("작업을 취소했습니다")]
     Cancelled,
-    #[cfg(windows)]
     #[error("WSL PID 1이 systemd가 아닙니다")]
     SystemdOff,
     #[error("WSL 응답 시간이 초과되었습니다")]

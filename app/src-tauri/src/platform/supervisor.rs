@@ -98,37 +98,28 @@ pub async fn run(
         return;
     }
     start_phase(StartPhase::Distro);
-    if let Err(e) = wsl::systemd(&distro, cancel.clone()).await {
-        if !cancel.is_cancelled() {
-            conn.gate(
-                app,
-                generation,
-                if matches!(e, ShellError::SystemdOff) {
-                    "systemdOff"
-                } else {
-                    "setupFailed"
-                },
-                Some(if matches!(e, ShellError::SystemdOff) {
-                    distro.clone()
-                } else {
-                    e.to_string()
-                }),
-                None,
-            );
-        }
-        return;
-    }
-    conn.gate(app, generation, "deploying", None, None);
-    let setup = async {
-        let _guard = deploy::maintenance_wait(cancel.clone()).await?;
-        let binary = deploy::bundled_binary(app)?;
-        start_phase(StartPhase::BundleRead);
-        deploy::apply(&distro, INSTANCE, binary, trigger, cancel.clone()).await
-    }
+    let setup = crate::core::supervision::prepare_wsl(
+        trigger,
+        &cancel,
+        || async { wsl::systemd(&distro, cancel.clone()).await },
+        || conn.gate(app, generation, "reconnectingWsl", None, Some(list)),
+        tokio::time::sleep,
+        async {
+            conn.gate(app, generation, "deploying", None, None);
+            let _guard = deploy::maintenance_wait(cancel.clone()).await?;
+            let binary = deploy::bundled_binary(app)?;
+            start_phase(StartPhase::BundleRead);
+            deploy::apply(&distro, INSTANCE, binary, trigger, cancel.clone()).await
+        },
+    )
     .await;
     if let Err(e) = setup {
         if !cancel.is_cancelled() {
-            conn.gate(app, generation, "setupFailed", Some(e.to_string()), None);
+            let (state, detail) = match e {
+                ShellError::SystemdOff => ("systemdOff", distro),
+                _ => ("setupFailed", e.to_string()),
+            };
+            conn.gate(app, generation, state, Some(detail), None);
         }
         return;
     }

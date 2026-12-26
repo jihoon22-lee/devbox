@@ -10,6 +10,7 @@ export interface GateStatus {
   revision: string;
   state:
     | "checking"
+    | "reconnectingWsl"
     | "noWsl"
     | "chooseDistro"
     | "wsl1"
@@ -26,7 +27,7 @@ export interface GateStatus {
   file?: string | null;
 }
 
-function CompactGate({ title, body, action }: { title: string; body?: string; action?: ReactNode }) {
+function CompactGate({ title, body, action }: { title: ReactNode; body?: string; action?: ReactNode }) {
   return (
     <Banner tone="warn" actions={action}>
       <strong>{title}</strong>
@@ -66,10 +67,34 @@ export function GateView({
       {retry}
     </div>
   );
+  const choices = (withRetry: boolean) => (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, justifyContent: "center" }}>
+      {withRetry && retry}
+      {status.distros?.map((d) => (
+        <Button
+          key={d.name}
+          disabled={busy}
+          variant={!withRetry && d.default ? "primary" : "secondary"}
+          onClick={() => onRetry(d.name)}
+        >
+          {d.name} 사용
+        </Button>
+      ))}
+    </div>
+  );
   switch (status.state) {
+    case "chooseDistro":
+      return <View title="devbox가 쓸 WSL 배포판을 고르세요" action={choices(false)} />;
     case "checking":
     case "connecting":
-      return <View title="WSL의 devbox에 연결하고 있습니다" />;
+    case "reconnectingWsl": {
+      const reconnecting = status.state === "reconnectingWsl";
+      const title = reconnecting ? "WSL에 다시 연결하는 중" : "WSL의 devbox에 연결하고 있습니다";
+      // Keep the live region mounted through the probe. The compact banner already has one.
+      return (
+        <View title={compact ? title : <span role="status">{title}</span>} action={reconnecting && choices(true)} />
+      );
+    }
     case "deploying":
       return (
         <View
@@ -99,26 +124,6 @@ export function GateView({
           title="WSL에서 systemd를 켜야 합니다"
           body={`${status.detail ?? "배포판"}의 /etc/wsl.conf 에 [boot] systemd=true 를 넣고, PowerShell에서 wsl --shutdown 을 실행하세요. 실행 중인 WSL 프로그램이 모두 종료됩니다.`}
           action={retry}
-        />
-      );
-    case "chooseDistro":
-      return (
-        <View
-          title="devbox가 쓸 WSL 배포판을 고르세요"
-          action={
-            <div style={{ display: "flex", gap: 8, justifyContent: "center" }}>
-              {status.distros?.map((d) => (
-                <Button
-                  key={d.name}
-                  disabled={busy}
-                  variant={d.default ? "primary" : "secondary"}
-                  onClick={() => onRetry(d.name)}
-                >
-                  {d.name} 사용
-                </Button>
-              ))}
-            </div>
-          }
         />
       );
     case "setupFailed":
