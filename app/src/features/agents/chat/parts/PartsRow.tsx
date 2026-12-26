@@ -120,7 +120,9 @@ export function PartsRow({ task, disabled, tool }: { tool?: string; task: AgentT
         ))}
       {conflict && (
         <div role="alert">
-          저장하지 못한 첨부 내용이 다른 창에서 바뀌었습니다.
+          {conflict === "again"
+            ? "그 사이 다른 창에서 첨부 내용이 또 바뀌었습니다. 다시 선택하세요."
+            : "저장하지 못한 첨부 내용이 다른 창에서 바뀌었습니다."}
           <Button size="sm" onClick={() => useParts.getState().resolve(id, true)}>
             이 창의 변경 유지
           </Button>

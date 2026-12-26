@@ -204,6 +204,15 @@ test("an unsaved comment survives a competing edit without overwriting it", asyn
   expect(partsOf("conflict").quotes[0]?.note).toBe("여기");
   expect(stored().conflict.quotes[0].note).toBe("저기");
   expect(useParts.getState().conflicts.conflict).toBe(true);
+
+  const another = { ...quote("another"), note: "새 의견" };
+  other.useParts.getState().change("conflict", (now) => ({ ...now, quotes: [...now.quotes, another] }));
+  useParts.getState().resolve("conflict", true);
+  expect(useParts.getState().conflicts.conflict).toBe("again");
+  expect(stored().conflict.quotes).toEqual([{ ...quote("q"), note: "저기", edit: "저기" }, another]);
+  useParts.getState().resolve("conflict", true);
+  expect(useParts.getState().conflicts.conflict).toBe(false);
+  expect(stored().conflict.quotes).toEqual([{ ...quote("q"), note: "여기", edit: "여기" }, another]);
 });
 
 test("a validation read retries an unsaved comment and removal", () => {

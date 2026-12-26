@@ -260,7 +260,7 @@ export const storedEdits = () => stored()?.edits ?? {};
 export function storeEdit(task: string, edit: QueueEditing | undefined, before?: QueueEditing) {
   const { text, marks } = useDrafts.getState();
   const { edits = {}, ...others } = stored() ?? { text, marks };
-  if ((!edit || (before && edit.instruction === before.instruction)) && !sameEdit(edits[task], before)) return;
+  if (!sameEdit(edits[task], before)) return;
   const state: Stored = { ...others, edits: edit ? { ...edits, [task]: edit } : without(edits, task) };
   void kept.setItem(NAME, { state, version: 0 });
 }

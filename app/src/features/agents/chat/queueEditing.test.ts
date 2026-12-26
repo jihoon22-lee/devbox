@@ -169,6 +169,20 @@ describe("an edit that is not finished", () => {
   const longer = editing("고친 글을 더 길게");
   beforeEach(() => localStorage.clear());
 
+  test("opening a row in a window that predates the edit adopts the shared text and pictures", async () => {
+    const a = await anew();
+    const b = await anew();
+    const original = { ...editing("처음"), images: ["1", "2"] };
+    const mine = { ...original, text: "내가 쓴 글", images: ["2"] };
+    does(a, () => a.set("a", original), b);
+    does(a, () => a.set("a", mine), b);
+    expect(b.held().a).toBeUndefined();
+    does(b, () => b.set("a", original), a);
+    expect(b.held().a).toEqual(mine);
+    expect(a.held().a).toEqual(mine);
+    expect((await anew()).held().a).toEqual(mine);
+  });
+
   test("a picture removal alone reaches another window and survives stale writes and closes", async () => {
     const a = await anew();
     const both = { ...edit, images: ["1", "2"] };

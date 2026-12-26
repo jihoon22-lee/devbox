@@ -202,7 +202,7 @@ export function AgentDetail({
         behind={data.stats.get(id)?.behind}
         popout={popout}
       />
-      {task.wasChat && task.mode === "cli" && <RecoverQuotes key={id} id={id} />}
+      {task.wasChat && task.mode === "cli" && <RecoverQuotes key={id} id={id} closed={task.state === "closed"} />}
       <QueryError query={detail} />
       <QueryError query={sessions} />
       <AgentActions

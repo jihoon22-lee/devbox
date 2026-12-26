@@ -25,10 +25,14 @@ export const useQueueEdits = create<{
   edits: storedEdits(),
   set: (task, edit) => {
     const { [task]: before, ...others } = get().edits;
-    set({ edits: edit ? { ...others, [task]: edit } : others });
+    // An edit begun in another window has no box here until this row is opened.
+    const opening = edit && edit.instruction !== before?.instruction;
+    const seen = opening ? storedEdits()[task] : before;
+    const next = opening && seen?.instruction === edit?.instruction ? seen : edit;
+    set({ edits: next ? { ...others, [task]: next } : others });
     if (edit) own.add(task);
     else own.delete(task);
-    if (edit || before) storeEdit(task, edit, before);
+    if (!sameEdit(next, seen)) storeEdit(task, next, seen);
   },
 }));
 

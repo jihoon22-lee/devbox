@@ -86,6 +86,31 @@ test("a moved task can recover local quotes after losing the reply exactly once"
   expect(screen.queryByRole("button", { name: "인용을 터미널 초안에 넣기" })).toBeNull();
 });
 
+test("a closed moved task keeps its quotes readable across reopening until copied", async () => {
+  const each = moved("closed");
+  useParts.getState().change(each.id, (now) => ({
+    ...now,
+    quotes: [
+      { id: "q", source: { kind: "terminal", title: "셸" }, text: "남은 인용", masked: 0, atMs: 1, note: "내 의견" },
+    ],
+  }));
+  const { view } = await mount(each, []);
+  const recovered = () => screen.getByRole("group", { name: "남은 인용" });
+  expect(screen.queryByRole("button", { name: "인용을 터미널 초안에 넣기" })).toBeNull();
+  expect(recovered()).toHaveTextContent(/남은 인용.*내 의견/);
+  const writeText = vi.fn().mockRejectedValueOnce(new Error("busy")).mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  await userEvent.click(within(recovered()).getByRole("button", { name: "복사" }));
+  expect(await within(recovered()).findByRole("alert")).toBeVisible();
+  view.unmount();
+  await mount(each, []);
+  expect(recovered()).toHaveTextContent(/남은 인용.*내 의견/);
+  await userEvent.click(within(recovered()).getByRole("button", { name: "복사" }));
+  expect(writeText).toHaveBeenLastCalledWith(expect.stringMatching(/남은 인용[\s\S]*내 의견/));
+  expect(useParts.getState().parts.m?.quotes).toBeUndefined();
+  expect(useDrafts.getState().text.m).toBeUndefined();
+});
+
 test("a_moved_task_says_what_is_missing", async () => {
   const { wire } = await mount(moved());
   expect(tabNames().slice(0, 2)).toEqual(["터미널", PAST]);

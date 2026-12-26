@@ -9,7 +9,7 @@ import { dropUploads, uploadsOf } from "../chat/parts/upload";
 import { codeOf, HIDDEN } from "../chat/unseen";
 import { appendLast, draftStored, latestDraft, useDrafts } from "../detail/drafts";
 import { checkQuotes } from "../quotes/checkQuotes";
-import { canChange, instructionOf } from "../quotes/quote";
+import { canChange, instructionOf, type Quote } from "../quotes/quote";
 import { moreWriting } from "./moveWriting";
 import s from "./Past.module.css";
 import { permissionName } from "./terminalRights";
@@ -69,20 +69,62 @@ export async function receiveMove(
     }));
 }
 
+function quoteText(quotes: Quote[]) {
+  const current = quotes.map((q) => (canChange(q.source) && !q.changed ? { ...q, changed: "unknown" as const } : q));
+  return instructionOf("", current, "terminal");
+}
+
+/** Once the task is closed there is no terminal composer to recover into. */
+function ClosedQuotes({ id, quotes }: { id: string; quotes: Quote[] }) {
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
+  const text = quoteText(quotes);
+  const dismiss = () => {
+    // Another window can add or edit a quote while the clipboard is busy.
+    const seen = new Set(quotes.map((q) => JSON.stringify(q)));
+    const unseen = (q: Quote) => !seen.has(JSON.stringify(q));
+    useParts.getState().change(id, (now) => ({ ...now, quotes: now.quotes.filter(unseen) }), true);
+    if (!partsOf(id).quotes.every(unseen)) setProblem("남은 인용을 지우지 못했습니다.");
+  };
+  const copy = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await navigator.clipboard.writeText(text);
+      dismiss();
+    } catch {
+      setProblem("글을 복사하지 못했습니다. 인용은 그대로 두었습니다.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div role="group" aria-label="남은 인용" className={s.recovery}>
+      <p>터미널로 옮길 때 남은 인용입니다.</p>
+      <pre>{text.replace(HIDDEN, (char) => codeOf(char.codePointAt(0)!))}</pre>
+      <Button size="sm" disabled={busy} onClick={() => void copy()}>
+        복사
+      </Button>
+      <Button size="sm" disabled={busy} onClick={dismiss}>
+        남은 인용 지우기
+      </Button>
+      {problem && <p role="alert">{problem}</p>}
+    </div>
+  );
+}
+
 /** A move can have committed even though its reply never reached this window. */
-export function RecoverQuotes({ id }: { id: string }) {
+export function RecoverQuotes({ id, closed }: { id: string; closed: boolean }) {
   const quotes = useParts((state) => state.parts[id]?.quotes);
   const [failed, setFailed] = useState(false);
   if (!quotes?.length) return null;
+  if (closed) return <ClosedQuotes id={id} quotes={quotes} />;
   const recover = () => {
     useParts.getState().change(
       id,
       (now) => {
         if (!now.quotes.length) return now;
-        const current = now.quotes.map((q) =>
-          canChange(q.source) && !q.changed ? { ...q, changed: "unknown" as const } : q,
-        );
-        const words = appendLast(latestDraft(id), instructionOf("", current, "terminal"));
+        const words = appendLast(latestDraft(id), quoteText(now.quotes));
         useDrafts.getState().set(id, words, true);
         if (!draftStored(id, words)) return now;
         return { ...now, quotes: [] };

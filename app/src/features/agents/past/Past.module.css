@@ -29,6 +29,12 @@
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-1);
 }
+.recovery {
+  max-height: 30vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.recovery pre,
 .moves pre {
   white-space: pre-wrap;
   user-select: text;

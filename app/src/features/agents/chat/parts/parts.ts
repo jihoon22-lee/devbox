@@ -16,7 +16,7 @@ type Parts = Record<string, DraftParts>;
 const KEY = "devbox.agentParts";
 const NONE: DraftParts = { images: [], pending: [], quotes: [] };
 /** Shared state at the last failed write. Apply local edits only over their original version. */
-const unsaved = new Map<string, DraftParts>();
+const unsaved = new Map<string, { base: DraftParts; asked?: DraftParts }>();
 
 export { wasDeleted };
 
@@ -142,7 +142,7 @@ const without = (parts: Parts, tasks: ReadonlySet<string>): Parts =>
 
 export const useParts = create<{
   parts: Parts;
-  conflicts: Record<string, boolean>;
+  conflicts: Record<string, boolean | "again">;
   resolve(task: string, keep: boolean): void;
   /** `now` is what is stored now, also by another window. */
   change(task: string, change: (now: DraftParts) => DraftParts, requireStorage?: boolean): void;
@@ -155,31 +155,43 @@ export const useParts = create<{
   conflicts: {},
   resolve: (task, keep) => {
     const all = stored();
-    if (!all) return;
-    if (keep) unsaved.set(task, all[task] ?? NONE);
-    else unsaved.delete(task);
-    get().change(task, (now) => now);
+    const local = unsaved.get(task);
+    if (!all || !local?.asked || wasDeleted(task)) return;
+    const shared = all[task] ?? NONE;
+    if (!same(shared, local.asked)) {
+      local.asked = shared;
+      set({ conflicts: { ...get().conflicts, [task]: "again" } });
+      return;
+    }
+    const next = keep ? recovered(shared, local.base, get().parts[task]) : shared;
+    if (!same(shared, next) && !store(withOwn(all, task, next))) return;
+    unsaved.delete(task);
+    set({ parts: withOwn(get().parts, task, next), conflicts: { ...get().conflicts, [task]: false } });
   },
   change: (task, change, requireStorage) => {
     if (wasDeleted(task)) return;
     const held = get().parts;
     const all = stored();
-    const base = unsaved.get(task);
+    const local = unsaved.get(task);
     const shared = (all ?? held)[task] ?? NONE;
-    let conflict = false;
-    const now =
-      all && base
-        ? recovered(shared, base, held[task], () => {
-            conflict = true;
-          })
-        : shared;
+    // Keep the original base and this window's changes separate from the other
+    // window's additions while the question is open.
+    let now = shared;
+    if (all && local && !local.asked) {
+      now = recovered(shared, local.base, held[task], () => {
+        local.asked = shared;
+      });
+    }
+    if (local?.asked) {
+      now = held[task] ?? NONE;
+      if (!get().conflicts[task]) set({ conflicts: { ...get().conflicts, [task]: true } });
+    }
     const { images, pending, quotes } = change(now);
     const next = { images, pending, quotes };
-    if (conflict !== !!get().conflicts[task]) set({ conflicts: { ...get().conflicts, [task]: conflict } });
-    if (!same(next, now) || base) {
-      if (!conflict && all && (same(next, shared) || store(withOwn(all, task, next)))) unsaved.delete(task);
+    if (!same(next, now) || local) {
+      if (!local?.asked && all && (same(next, shared) || store(withOwn(all, task, next)))) unsaved.delete(task);
       else if (requireStorage) return;
-      else if (!conflict) unsaved.set(task, all ? shared : (base ?? shared));
+      else if (!local?.asked) unsaved.set(task, { base: all ? shared : (local?.base ?? shared) });
     }
     if (!same(next, held[task])) set({ parts: withOwn(held, task, next) });
   },
@@ -221,9 +233,9 @@ export function reserveImage(task: string, id: string, name: string): boolean {
 export function storedParts(task: string): DraftParts | undefined {
   const all = stored();
   if (!all) return;
-  const base = unsaved.get(task);
+  const local = unsaved.get(task);
   const shared = all[task] ?? NONE;
-  return base ? recovered(shared, base, partsOf(task)) : shared;
+  return local ? recovered(shared, local.base, partsOf(task)) : shared;
 }
 
 /** The tasks something is kept for here or in the storage. */
