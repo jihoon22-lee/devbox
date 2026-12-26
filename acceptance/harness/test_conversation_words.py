@@ -53,3 +53,33 @@ class Words(unittest.TestCase):
             else:
                 with self.assertRaises(Stop):
                     chat.step(7)
+
+    def test_only_what_extensions_tell_at_opening_may_come_between_instructions(self):
+        said = dict(kind='notice', text='loaded', turn=None, open=False)
+        known = [said, dict(kind='answer', text='one', turn='t1', open=False)]
+        for more, ok in (([], True), ([said], True), ([said | dict(turn='t2')], False),
+                         ([dict(kind='answer', text='two', turn=None, open=False)], False)):
+            c = Mock(visible=known, items=Mock(return_value=known + more))
+            with self.subTest(more=more):
+                if ok:
+                    use.Journey.verify_timeline(c)
+                    self.assertEqual(c.visible, known + more)
+                else:
+                    self.assertRaisesRegex(use.Stop, 'delivery', use.Journey.verify_timeline, c)
+        c = Mock(visible=known, items=Mock(return_value=[said]))
+        self.assertRaisesRegex(use.Stop, 'delivery', use.Journey.verify_timeline, c)
+        # A resumed conversation that shows nothing but that was not replayed: it is asked.
+        self.assertFalse(use.Journey.check_history(c))
+
+    def test_the_first_step_takes_only_a_model_the_tool_offers(self):
+        cap = dict(state='ready', version='1.2.3', permissions=[dict(value='ask')], models=[dict(value='a/B C')])
+        for words, ok in ((('a/B', 'C'), True), ((), True), (('a/B',), False)):
+            c = Mock(settings=dict(permission='ask'), marker='m', send=Mock(return_value='m'))
+            c.work.iterdir.return_value, c.box.rpc.return_value = [], cap
+            with self.subTest(words=words):
+                if ok:
+                    use.Journey.first(c, *words)
+                    self.assertEqual(c.settings, dict(permission='ask') | (dict(model='a/B C') if words else {}))
+                else:
+                    self.assertRaisesRegex(use.Stop, 'settings', use.Journey.first, c, *words)
+                    c.open.assert_not_called()

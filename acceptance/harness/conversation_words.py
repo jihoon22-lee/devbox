@@ -25,6 +25,11 @@ def turn_replies(rows, instruction=None, active=None, many=False):
     return answers
 
 
+def of_the_tool(row):
+    """What extensions of a tool tell while it opens. `items` has refused errors and questions."""
+    return row['kind'] == 'notice' and not row['turn']
+
+
 def says_five(text):
     return re.findall(r'\d+|다섯', text or '')[-1:] in (['5'], ['다섯'])
 

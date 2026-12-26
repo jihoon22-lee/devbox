@@ -7,7 +7,7 @@ import re, secrets, signal
 import sys, time, uuid
 
 from conversation_rest import configure_rest, poll_deadline, rest
-from conversation_words import body, delegation_call, replies, says_five, shape, turn_replies
+from conversation_words import body, delegation_call, of_the_tool, replies, says_five, shape, turn_replies
 from conversation_box import Box, LIMIT, REPO, Stop, ledger, require, units, until, work_folder
 
 PERMISSION = dict(zip(LIMIT, ('read-only', 'plan', 'ask', 'plan', 'unasked', 'always-ask')))
@@ -162,7 +162,7 @@ class Journey:
 
     def check_history(self, importing=False):
         rows = self.items(importing=importing)
-        if not rows and not importing:
+        if not importing and all(of_the_tool(r) for r in rows):
             return False
         answers = replies(rows)
         cut = rows and rows[0].get('code') == 'importCut'
@@ -190,7 +190,9 @@ class Journey:
         return True
 
     def verify_timeline(self):
-        require(self.items() == self.visible, 'delivery')
+        items, seen = self.items(), len(self.visible)
+        require(items[:seen] == self.visible and all(of_the_tool(r) for r in items[seen:]), 'delivery')
+        self.visible = items
 
     def open(self, past=False, **options):
         target = dict(kind='directory', path=str(self.work), projectId=None)
@@ -288,7 +290,7 @@ class Journey:
             return answers[-1]
         return until(done, .03 if watch else .15)
 
-    def first(self):
+    def first(self, *model):
         require(not any(self.work.iterdir()), 'folder')
         cap = self.box.rpc('capabilities', profile=self.tool, fresh=True)
         require(cap['state'] != 'signIn', 'login')
@@ -297,6 +299,10 @@ class Journey:
         require(re.fullmatch(r'\d{1,5}\.\d{1,5}\.\d{1,5}', version), 'version')
         self.version = version
         require(any(p['value'] == self.settings['permission'] for p in cap['permissions']), 'permission')
+        # Another model the tool offers, where the login of its usual one has run out.
+        if model := ' '.join(model):
+            require(any(m['value'] == model for m in cap['models'] or []), 'settings')
+            self.settings['model'] = model
         self.open()
         answer = self.send('first', f'아무 작업도 하지 말고 표식 {self.marker}만 기억하고 한 줄로 그대로 답하세요.')
         require(answer.strip() == self.marker, 'marker')
@@ -557,7 +563,7 @@ def run(binary, output, watch, path):
                     continue
                 require(len(words) >= 2 and words[0] in LIMIT and words[1] in [*'1234567', 'rest'], 'duplicate')
                 journey, number = journeys[words[0]], 'rest' if words[1] == 'rest' else int(words[1])
-                require(later == (number == 'rest' or number > 3) and len(words) <= {2: 4, 3: 3, 4: 3}.get(number, 2), 'settings')
+                require(later == (number == 'rest' or number > 3) and len(words) <= {1: 4, 2: 4, 3: 3, 4: 3}.get(number, 2), 'settings')
                 record(journey.step(number, *words[2:], after_next=later))
                 if journey.failed:
                     break
