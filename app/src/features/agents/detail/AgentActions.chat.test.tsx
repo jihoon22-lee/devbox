@@ -8,7 +8,7 @@ import { useQueueEdits } from "../chat/queueEditing";
 import { returning } from "../chat/submission";
 import { fakeClock } from "../chat/test-layout";
 import type { AgentTask } from "../model";
-import { chatTask, task } from "../test-fixtures";
+import { chatTask, conversation, task } from "../test-fixtures";
 import { AgentActions } from "./AgentActions";
 import { useDrafts } from "./drafts";
 
@@ -114,6 +114,9 @@ test("ending a conversation sends no confirmation first", async () => {
   expect(confirm).toHaveAccessibleDescription(
     "이 대화를 끝냅니다. 답변 중이거나 도구가 실행해 둔 프로그램이 남아 있으면 먼저 보여 주고 다시 묻습니다. 끝낸 뒤에는 이 대화에 지시할 수 없습니다. 폴더와 파일은 그대로 남습니다: /fixture/worktree",
   );
+  await sent(wire, "agents.conversation", 1);
+  await act(async () => wire.reply("agents.conversation", conversation("a1")));
+  await waitFor(() => expect(within(confirm).getByRole("button", { name: "세션 끝내기" })).toBeEnabled());
   await userEvent.click(within(confirm).getByRole("button", { name: "세션 끝내기" }));
   expect(await sent(wire, "agents.close", 1)).toEqual({ id: "a1", stopRunning: false });
   await refuse(wire, "agents.close", "agents.work_running", busy);

@@ -1,5 +1,5 @@
 import { createElement, type ReactNode, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
-import type { ChatQueue } from "../../../rpc/gen/rpc";
+import type { ChatQueue, TaskRef } from "../../../rpc/gen/rpc";
 import { useRpc } from "../../../rpc/RpcProvider";
 import { useKept } from "../../../workbench/kept";
 import { SeatsDialog } from "../delegation/SeatsDialog";
@@ -77,7 +77,7 @@ export function useSend(
 ): {
   send(how: SendHow): void;
   /** [중단하고 보내기], once the user has agreed. */
-  stopFirst(turn: string): void;
+  stopFirst(turn: string, children: string[], changed: (running: TaskRef[]) => void): void;
   busy: boolean;
   review: ReturnType<typeof useQuoteCheck>;
   /** Of `busy`: which way was pressed. */
@@ -109,10 +109,10 @@ export function useSend(
     forgetMessage(id);
   };
   const review = useQuoteCheck(feed, uncertain);
-  const stopFirst = (turn: string) =>
+  const stopFirst = (turn: string, children: string[], changed: (running: TaskRef[]) => void) =>
     review.check({ stop: turn }, async (draft, _, recheck) => {
       begin();
-      await stopAndSend(client, feed, turn, draft, recheck);
+      await stopAndSend(client, feed, turn, draft, recheck, { children, changed });
       if (lastRun(id).sent && shown.current === id) list.toEnd();
     });
   const send = (how: SendHow) =>
@@ -158,7 +158,7 @@ export function useSend(
     });
   return {
     send,
-    stopFirst: (turn) => void stopFirst(turn),
+    stopFirst,
     busy: busy || review.reading || !!review.question,
     review,
     sending,

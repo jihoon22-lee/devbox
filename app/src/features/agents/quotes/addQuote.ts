@@ -2,17 +2,18 @@
 import { create } from "zustand";
 import { type RpcClient, RpcError } from "../../../rpc/client";
 import type { MaskedText } from "../../../rpc/gen/rpc";
-import { useParts, wasDeleted } from "../chat/parts/parts";
+import { sameChildAnswer, savedChildAnswer, useParts, wasDeleted } from "../chat/parts/parts";
 import { appended, draftOf, useDrafts } from "../detail/drafts";
 import { INPUT_BYTES, MASK_BYTES, QUOTES } from "../limits";
 import { type AgentTask, isChat } from "../model";
 import { bytesOf, canChange, hashOf, type Quote, type QuoteSource, sameFile, terminalText } from "./quote";
 
-export type QuoteAnswer = "added" | "closed" | "tooLong" | "full" | "locked" | "path" | "failed";
+export type QuoteAnswer = "added" | "closed" | "tooLong" | "storage" | "full" | "locked" | "path" | "failed";
 
 /** What the caller shows for an answer. After `failed` it can be tried again. */
 export const QUOTE_REFUSED: Record<Exclude<QuoteAnswer, "added" | "closed">, string> = {
   tooLong: "글과 인용을 합쳐 64 KiB까지 보낼 수 있습니다.",
+  storage: "공유 초안에 인용을 저장하지 못했습니다. 저장 공간을 확인한 뒤 다시 하세요.",
   full: "인용은 20개까지 넣을 수 있습니다.",
   locked: "비밀 저장소가 잠겨 있어 인용하지 않았습니다. 설정의 [비밀]에서 잠금을 푼 뒤 다시 하세요.",
   path: "파일이나 폴더의 경로에 가려야 할 내용이 있어 인용하지 않았습니다.",
@@ -180,24 +181,26 @@ export function putQuote(task: AgentTask, quote: Quote, replaceId?: string): Quo
   const draft = draftOf(task.id).text;
   // Nobody is asked for a task whose record was deleted meanwhile.
   let answer: QuoteAnswer = "closed";
-  useParts.getState().change(task.id, (now) => {
-    const source = quote.source;
-    if (
-      source.kind === "child" &&
-      now.quotes.some((q) => q.source.kind === "child" && q.source.number === source.number && q.text === quote.text)
-    ) {
-      answer = "added";
-      return now;
-    }
-    const replace = now.quotes.find((q) => q.id === replaceId && sameFile(q.source, quote.source));
-    if (replaceId !== undefined && !replace) return now;
-    const quotes = replace
-      ? now.quotes.map((q) => (q === replace ? { ...quote, note: q.note } : q))
-      : [...now.quotes, quote];
-    if (quotes.length > QUOTES) answer = "full";
-    else if (bytesOf(draft, quotes) > INPUT_BYTES) answer = "tooLong";
-    else answer = "added";
-    return answer === "added" ? { ...now, quotes } : now;
-  });
+  useParts.getState().change(
+    task.id,
+    (now) => {
+      if (now.quotes.some((q) => sameChildAnswer(q, quote))) {
+        answer = "added";
+        return now;
+      }
+      const replace = now.quotes.find((q) => q.id === replaceId && sameFile(q.source, quote.source));
+      if (replaceId !== undefined && !replace) return now;
+      const quotes = replace
+        ? now.quotes.map((q) => (q === replace ? { ...quote, note: q.note } : q))
+        : [...now.quotes, quote];
+      if (quotes.length > QUOTES) answer = "full";
+      else if (bytesOf(draft, quotes) > INPUT_BYTES) answer = "tooLong";
+      else answer = "added";
+      return answer === "added" ? { ...now, quotes } : now;
+    },
+    quote.source.kind === "child",
+  );
+  if (quote.source.kind === "child" && (answer as QuoteAnswer) === "added" && !savedChildAnswer(task.id, quote))
+    return "storage";
   return answer;
 }

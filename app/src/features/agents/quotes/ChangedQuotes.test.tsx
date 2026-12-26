@@ -1,5 +1,5 @@
 import { EditorView } from "@codemirror/view";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { Composer } from "../chat/Composer";
 import { feedOf } from "../chat/feed";
@@ -127,7 +127,7 @@ test.each([
   const chat = await mount({ state: { turn, features } }, wire);
   const before = partsOf("c");
   fireEvent.click(button(/^중단하고 보내기/));
-  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "중단하고 보내기" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
   await waitFor(() => expect(wire.requests("agents.interrupt")).toHaveLength(1));
   chat.type(edit);
   await act(async () => wire.reply("agents.interrupt", {}));
@@ -160,7 +160,7 @@ test.each(["work", "interrupt"])("recheck after waiting for %s", async (way) => 
     fireEvent.click(button(/^모두 끝내고 보내기/));
   } else {
     fireEvent.click(button(/^중단하고 보내기/));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "중단하고 보내기" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(wire.requests("agents.interrupt")).toHaveLength(1));
     wire.handlers["folders.read"] = () => ({ text: changed });
     await act(async () => wire.reply("agents.interrupt", {}));
@@ -329,7 +329,7 @@ test.each(["queue", "steer", "stop"])("check before %s, even before interrupting
   else if (how === "steer") fireEvent.click(button(/^지금 개입/));
   else {
     fireEvent.click(button(/^중단하고 보내기/));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "중단하고 보내기" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
   }
   await screen.findByRole("dialog", { name: title });
   expect(chat.wire.requests("agents.submit")).toHaveLength(0);
@@ -357,7 +357,16 @@ test("a reselected Korean note sends only the highlighted columns", async () => 
 });
 
 test("a replacement quote withdraws the interrupt question", async () => {
-  const chat = await mount({ state: { turn, features } }, wireFor(old));
+  const chat = await mount(
+    {
+      state: {
+        turn,
+        features: { ...features, stopsSubagents: true },
+        work: [{ id: "a", command: "research", process: false, subagent: true }],
+      },
+    },
+    wireFor(old),
+  );
   fireEvent.click(button(/^중단하고 보내기/));
   expect(screen.getByRole("dialog")).toBeVisible();
   act(() => useParts.getState().change("c", (now) => ({ ...now, quotes: [{ ...now.quotes[0]!, id: "new" }] })));

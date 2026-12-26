@@ -1,15 +1,16 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import type { AgentChild, AgentChildren } from "../../../rpc/gen/rpc";
 import { useRpcMutation, useRpcQuery } from "../../../rpc/query";
 import { useRpc } from "../../../rpc/RpcProvider";
 import { useVisibleClock } from "../../../shell/visibility";
-import { Button } from "../../../ui";
 import { feedOf } from "../chat/feed";
 import { shown } from "../chat/unseen";
 import { useAskFirst } from "../chat/useAskFirst";
 import { useConversation } from "../chat/useFeed";
 import { useAgentResult } from "../detail/data";
 import { type AgentTask, ownWorktree, toolLabel } from "../model";
+import { ChildButton as Button } from "./ChildButton";
 import s from "./Children.module.css";
 import { addResult, failure, interruptChild, openConversation } from "./childActions";
 import { activeChildren, canStopChild, childState, refusedText } from "./childText";
@@ -43,7 +44,7 @@ function Missing({ task }: { task: AgentTask }) {
       <div className={s.line}>
         <span role="status">위임 도구가 연결되지 않았습니다. 이 대화의 도구가 작업을 맡기지 못합니다.</span>
         {generation !== undefined && (
-          <Button size="sm" disabled={reopen.isPending || ask.asking} onClick={connect}>
+          <Button size="sm" off={reopen.isPending || ask.asking} onClick={connect}>
             다시 열기
           </Button>
         )}
@@ -91,7 +92,7 @@ function ChildLine({
               </Button>
             )}
             {result && (
-              <Button size="sm" disabled={busy} onClick={add}>
+              <Button size="sm" off={busy} onClick={add}>
                 결과를 지시에 넣기
               </Button>
             )}
@@ -99,7 +100,7 @@ function ChildLine({
               열기
             </Button>
             {canStopChild(child) && (
-              <Button size="sm" disabled={stopping} onClick={stop}>
+              <Button size="sm" off={stopping} onClick={stop}>
                 중단
               </Button>
             )}
@@ -127,6 +128,7 @@ export function ChildrenStrip({
 }): ReactNode {
   const client = useRpc();
   const { children, link, refused } = data;
+  const qc = useQueryClient();
   const active = activeChildren(data);
   const waiting = children.filter((c) => c.state === "waiting");
   const key = waiting.map((c) => c.number + "-" + c.request).join(",");
@@ -138,8 +140,11 @@ export function ChildrenStrip({
     setStopping(true);
     setError("");
     const results = await Promise.allSettled(rows.map((c) => interruptChild(client, c.task!, c.generation)));
-    const failed = results.find((r) => r.status === "rejected");
-    if (failed) setError(failure(failed.reason));
+    const failed = results.flatMap((r, i) =>
+      r.status === "rejected" ? [shown(rows[i]!.name) + ": " + failure(r.reason)] : [],
+    );
+    setError(failed.join(" "));
+    await qc.invalidateQueries({ queryKey: ["agents.children", { id: task.id }] });
     setStopping(false);
   };
   if (!children.length && link !== "missing" && !refused) return null;
@@ -159,7 +164,7 @@ export function ChildrenStrip({
               {waiting.length > 0 && " · 답을 기다림 " + waiting.length}
             </Button>
             {active.length > 0 && (
-              <Button size="sm" disabled={stopping} onClick={() => stop(active)}>
+              <Button size="sm" off={stopping} onClick={() => stop(active)}>
                 모두 중단
               </Button>
             )}

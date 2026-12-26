@@ -160,8 +160,16 @@ test("closing_a_parent_says_that_children_go_on", async () => {
   });
   const dialog = await openEnd();
   expect(dialog).not.toHaveTextContent("계속 실행됩니다");
+  expect(within(dialog).getByRole("button", { name: "세션 끝내기" })).toBeDisabled();
+  expect(within(dialog).getByRole("button", { name: "취소" })).toBeEnabled();
+  await confirm(dialog);
+  expect(sent(wire)).toHaveLength(0);
   await wire.answer("agents.conversation", conversation("a1", { delegates: true }));
-  await wire.answer("agents.children", group(child(), child("waiting", 2), child("inTerminal", 3)));
+  await confirm(dialog);
+  expect(sent(wire)).toHaveLength(0);
+  await wire.refuse("agents.children", "internal");
+  await userEvent.click(await within(dialog).findByRole("button", { name: "다시 확인" }));
+  await wire.answer("agents.children", group(child(), child("waiting", 2), child("inTerminal", 3)), 2);
   await waitFor(() =>
     expect(dialog).toHaveTextContent("맡긴 작업 2개는 계속 실행됩니다. 멈추려면 먼저 [모두 중단]을 누르세요."),
   );

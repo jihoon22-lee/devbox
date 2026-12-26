@@ -263,3 +263,17 @@ test("an unsaved addition survives alongside new shared parts, without reviving 
     }),
   );
 });
+
+test("reviewed recovery merges a child result once even with different quote IDs", async () => {
+  const other = await otherWindow();
+  const q = quote("mine", { kind: "child", number: 1, title: "검토" });
+  const fail = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new Error("quota");
+  });
+  useParts.getState().change("recover", () => parts({ quotes: [q] }));
+  fail.mockRestore();
+  const saved = { ...q, id: "theirs", note: "메모" };
+  other.useParts.getState().change("recover", () => parts({ quotes: [saved] }));
+  useParts.getState().change("recover", (now) => now);
+  expect(partsOf("recover").quotes).toEqual([saved]);
+});

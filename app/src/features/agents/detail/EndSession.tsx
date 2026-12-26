@@ -3,13 +3,13 @@ import { RpcError } from "../../../rpc/client";
 import { messageText } from "../../../rpc/messages";
 import { useRpcMutation, useRpcQuery } from "../../../rpc/query";
 import { useRpc } from "../../../rpc/RpcProvider";
-import { ConfirmDialog } from "../../../ui";
+import { Button, ConfirmDialog } from "../../../ui";
 import { closingNote } from "../chat/closingNote";
 import { feedOf } from "../chat/feed";
 import { useAskFirst } from "../chat/useAskFirst";
 import { useConversation } from "../chat/useFeed";
 import { activeChildren } from "../delegation/childText";
-import { useChildren } from "../delegation/useChildren";
+import { useChildrenQuery } from "../delegation/useChildren";
 import { type AgentTask, isChat } from "../model";
 import { useAgentResult } from "./data";
 
@@ -29,7 +29,16 @@ export function EndSession({ task, running, onClose }: { task: AgentTask; runnin
     { id: task.id },
     { enabled: isChat(task) && known === undefined, staleTime: 0 },
   );
-  const count = activeChildren(useChildren(task.id, isChat(task) && !!(known ?? chat.data?.delegates))).length;
+  const readChat = isChat(task) && known === undefined;
+  const delegates = isChat(task) && !!(known ?? chat.data?.delegates);
+  const list = useChildrenQuery(task.id, delegates);
+  const required =
+    readChat && (chat.isError || chat.isFetching || !chat.data)
+      ? chat
+      : delegates && (list.isError || list.isFetching || !list.data)
+        ? list
+        : undefined;
+  const count = delegates ? activeChildren(list.data).length : 0;
   const children = count ? " 맡긴 작업 " + count + "개는 계속 실행됩니다. 멈추려면 먼저 [모두 중단]을 누르세요." : "";
   const ask = useAskFirst();
   // What the dialog said is what is sent: only the daemon's refusal changes it.
@@ -38,6 +47,7 @@ export function EndSession({ task, running, onClose }: { task: AgentTask; runnin
   // How often the daemon answered that the tool runs after all.
   const [askedAgain, setAskedAgain] = useState(0);
   const end = async () => {
+    if (required) return;
     setError("");
     try {
       // A conversation is first sent without a confirmation: the daemon lists what still runs.
@@ -66,13 +76,24 @@ export function EndSession({ task, running, onClose }: { task: AgentTask; runnin
         title={`세션 끝내기 · ${task.title}`}
         body={`${ends} 폴더와 파일은 그대로 남습니다: ${task.workdir}`}
         confirmLabel="세션 끝내기"
-        disabled={close.isPending || ask.asking}
+        disabled={!!required || close.isPending || ask.asking}
         onConfirm={() => void end()}
         // The request is already sent: closing now would hide its answer.
         onCancel={() => !close.isPending && onClose()}
         cancelDisabled={close.isPending}
         focusCancel={askedAgain}
       >
+        {required &&
+          (required.isError ? (
+            <p role="alert">
+              맡긴 작업을 확인하지 못했습니다.{" "}
+              <Button size="sm" onClick={() => void required.refetch()}>
+                다시 확인
+              </Button>
+            </p>
+          ) : (
+            <p role="status">맡긴 작업을 확인하는 중…</p>
+          ))}
         {/* A changed description is not read out by itself. */}
         {askedAgain > 0 && !error && <p role="alert">{messageText("agents.tool_running")}</p>}
         {error && <p role="alert">{error}</p>}

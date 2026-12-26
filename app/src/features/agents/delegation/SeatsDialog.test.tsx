@@ -5,7 +5,7 @@ import { answerMask, mount } from "../chat/test-composer";
 import { useDrafts, useSending } from "../detail/drafts";
 import { conversation } from "../test-fixtures";
 
-const running = ["시험", "문서"].map((title, i) => ({ id: "t" + i, title, closed: false }));
+const running = ["시험", "문서"].map((title, i) => ({ id: "t" + i, title, closed: false, generation: 8 }));
 beforeEach(() => {
   localStorage.clear();
   forgetWindow();
@@ -90,5 +90,27 @@ test("a reserved seat without a task cannot be interrupted", async () => {
   expect(screen.getAllByRole("button", { name: /중단$/ })).toHaveLength(1);
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "취소" })));
   expect(wire.requests("agents.interrupt")).toHaveLength(0);
+  kept();
+});
+
+test.each(["reopened", "idle"])("reviewed seat cannot stop a %s child", async (state) => {
+  const { wire, kept } = await refused("agents.seats_full", { limit: 2, running });
+  const stop = await screen.findByRole("button", { name: "시험 중단" });
+  stop.focus();
+  fireEvent.click(stop);
+  await waitFor(() => expect(wire.requests("agents.conversation")).toHaveLength(1));
+  await act(async () =>
+    wire.reply(
+      "agents.conversation",
+      conversation("t0", {
+        generation: state === "idle" ? 8 : 9,
+        delegatedBy: { id: "p", title: "부모", closed: false },
+        turn: state === "idle" ? null : { id: "new", by: "user", startedMs: 1 },
+      }),
+    ),
+  );
+  expect(wire.requests("agents.interrupt")).toHaveLength(0);
+  expect(await screen.findByRole("alert")).toHaveTextContent(/바뀌/);
+  expect(stop).toHaveAttribute("aria-disabled", "true");
   kept();
 });

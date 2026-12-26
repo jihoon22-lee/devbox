@@ -1,5 +1,6 @@
 import { create } from "zustand";
-import type { RpcClient } from "../../../rpc/client";
+import { type RpcClient, RpcError } from "../../../rpc/client";
+import type { AgentsError, TaskRef } from "../../../rpc/gen/rpc";
 import type { Seats } from "../delegation/SeatsDialog";
 import { markSending, useSending } from "../detail/drafts";
 import { contentKey } from "./content";
@@ -65,6 +66,7 @@ export async function stopAndSend(
   turn: string,
   draft = outgoing(feed.id),
   recheck?: () => Promise<Outgoing | undefined>,
+  confirmation?: { children: string[]; changed(running: TaskRef[]): void },
 ): Promise<void> {
   const task = feed.id;
   if (useSending.getState().keys[task]) return;
@@ -79,7 +81,12 @@ export async function stopAndSend(
   const release = feed.retain();
   let last: Run = { running: false, message: UNCONFIRMED };
   try {
-    await client.call("agents.interrupt", { id: task, generation, what: { type: "turn", turn } });
+    await client.call("agents.interrupt", {
+      id: task,
+      generation,
+      children: confirmation?.children ?? [],
+      what: { type: "turn", turn },
+    });
     if (await over(feed, generation, turn)) {
       last = { running: false, message: NOT_SENT };
       const checked = recheck ? await recheck() : draft;
@@ -96,8 +103,13 @@ export async function stopAndSend(
             : { running: false, message: unsentText(notice), requestId: notice.requestId };
       } else last = { running: false, sent: !!done && done.how !== "queue" };
     }
-  } catch {
-    // The stop was refused or its answer was lost.
+  } catch (error) {
+    if (confirmation && error instanceof RpcError && error.code === "agents.children_changed") {
+      const { running } = error.detail as Extract<AgentsError, { code: "agents.children_changed" }>["detail"];
+      last = IDLE;
+      confirmation.changed(running);
+    }
+    // Otherwise the stop was refused or its answer was lost.
   } finally {
     if (last.message === UNCONFIRMED || last.message === NOT_SENT) {
       const key = contentKey(draft.content);

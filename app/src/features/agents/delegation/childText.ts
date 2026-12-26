@@ -55,23 +55,28 @@ const titles = new Map([
 ]);
 /** Tool arguments are untrusted and may still be arriving in pieces. */
 export function ownCall(item: TimelineItem, children?: AgentChildren, pairs?: SeenPair[]): string | undefined {
-  if (!item.own || item.body.kind !== "tool") return;
+  return titleFor(item)(children, pairs);
+}
+export function titleFor(item: TimelineItem): (children?: AgentChildren, pairs?: SeenPair[]) => string | undefined {
+  if (!item.own || item.body.kind !== "tool") return () => undefined;
   const { name, input } = item.body;
   const title = titles.get(name);
-  if (!title || name === "list_targets") return title;
+  if (!title || name === "list_targets") return () => title;
   try {
     const args = JSON.parse(input);
     const number = typeof args?.child === "string" ? /^child-([1-9]\d*)$/.exec(args.child)?.[1] : undefined;
     const started = /^Started child-(\d+)\b/.exec(item.body.output.text)?.[1];
-    const child = children?.children.find((c) => c.number === Number(name === "start_child" ? started : number));
-    const label =
-      child?.name ??
-      (name === "start_child"
-        ? (pairs?.find((p) => p.id === args?.target)?.name ??
-          children?.children.find((c) => c.name === args?.target)?.name)
-        : undefined);
-    return typeof label === "string" && label ? title + " · " + shown(label) : title;
+    return (children, pairs) => {
+      const child = children?.children.find((c) => c.number === Number(name === "start_child" ? started : number));
+      const label =
+        child?.name ??
+        (name === "start_child"
+          ? (pairs?.find((p) => p.id === args?.target)?.name ??
+            children?.children.find((c) => c.name === args?.target)?.name)
+          : undefined);
+      return typeof label === "string" && label ? title + " · " + shown(label) : title;
+    };
   } catch {
-    return title;
+    return () => title;
   }
 }

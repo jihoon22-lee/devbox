@@ -5,6 +5,8 @@ import * as tabs from "../../../workbench/open";
 import { feedOf } from "../chat/feed";
 import * as requested from "../chat/requested";
 import { turn } from "../chat/test-composer";
+import { mountTab } from "../chat/test-tab";
+import { sizedList } from "../chat/testing";
 import { StartWire } from "../start/start-wire";
 import { chatTask, conversation, profiles } from "../test-fixtures";
 import { ChildrenStrip } from "./ChildrenStrip";
@@ -148,9 +150,32 @@ test("a dismissed answer can still be added from the strip", async () => {
   wire.answers["secrets.mask"] = ({ text }) => ({ result: { text, count: 0 } });
   expand();
   fireEvent.click(button("결과를 지시에 넣기"));
-  await waitFor(() => expect(button("결과를 지시에 넣기")).toBeEnabled());
+  await waitFor(() => expect(button("결과를 지시에 넣기")).not.toHaveAttribute("aria-disabled"));
   expect(wire.request("agents.child_result").params).toEqual({ id: "p", number: 1 });
   expect(wire.requests("secrets.mask")).toHaveLength(1);
   expect(wire.requests("agents.news_taken")).toHaveLength(0);
   expect(wire.requests("agents.submit")).toHaveLength(0);
+});
+
+test("reviewed a direct stop refreshes even without a changed event", async () => {
+  sizedList({ width: 800, height: 600, row: 100 });
+  const wire = await mountTab({ delegates: true });
+  await waitFor(() => expect(wire.requests("agents.children")).toHaveLength(1));
+  await act(async () => wire.reply("agents.children", group(child())));
+  await screen.findByRole("button", { name: /^맡긴 작업 1/ });
+  expand();
+  fireEvent.click(button("중단"));
+  await waitFor(() => expect(wire.requests("agents.interrupt")).toHaveLength(1));
+  await act(async () => wire.reply("agents.interrupt", {}));
+  await waitFor(() => expect(wire.requests("agents.children")).toHaveLength(2));
+  await act(async () => wire.reply("agents.children", group(child("stopping", 1, { sinceMs: Date.now() }))));
+  expect(await screen.findByText("중단 확인 중")).toBeInTheDocument();
+});
+test("reviewed each failed stop has a name", async () => {
+  const { wire } = await mount(group(child(), child("running", 2)));
+  wire.answers["agents.interrupt"] = () => ({ error: { code: "internal" } });
+  fireEvent.click(button("모두 중단"));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("검토");
+  expect(alert).toHaveTextContent("시험");
 });

@@ -1,11 +1,11 @@
 import { type ReactNode, useState } from "react";
 import type { AgentChildren, ChildNews } from "../../../rpc/gen/rpc";
 import { useRpc } from "../../../rpc/RpcProvider";
-import { Button } from "../../../ui";
 import { feedOf } from "../chat/feed";
 import { shown } from "../chat/unseen";
 import { useConversation } from "../chat/useFeed";
 import type { AgentTask } from "../model";
+import { ChildButton as Button } from "./ChildButton";
 import s from "./Children.module.css";
 import { addResult, failure, openConversation } from "./childActions";
 
@@ -17,7 +17,7 @@ export function NewsLine({ task, children: data }: { task: AgentTask; children: 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const news = data.news.filter((n) => !taken.includes(n.id));
-  const childOf = (n: ChildNews) => data.children.find((c) => c.number === n.number && c.task === n.task);
+  const childOf = (n: ChildNews) => data.children.find((c) => c.number === n.number);
   if (running !== false || !news.length) return null;
   const take = async (items: ChildNews[], dismiss = false) => {
     setBusy(true);
@@ -54,19 +54,19 @@ export function NewsLine({ task, children: data }: { task: AgentTask; children: 
           <span aria-live="polite">
             ‘{shown(childOf(n)?.name ?? "맡긴 작업")}’{endings[n.what]}
           </span>
-          <Button size="sm" disabled={busy} onClick={() => take([n])}>
+          <Button size="sm" off={busy} onClick={() => take([n])}>
             지시에 넣기
           </Button>
           <Button size="sm" onClick={() => openConversation(n.task)}>
             열기
           </Button>
-          <Button size="sm" disabled={busy} onClick={() => take([n], true)}>
+          <Button size="sm" off={busy} onClick={() => take([n], true)}>
             닫기
           </Button>
         </div>
       ))}
       {news.length > 1 && (
-        <Button size="sm" disabled={busy} onClick={() => take(news)}>
+        <Button size="sm" off={busy} onClick={() => take(news)}>
           모두 지시에 넣기
         </Button>
       )}

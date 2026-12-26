@@ -1,11 +1,10 @@
 import { type ReactNode, useContext } from "react";
 import type { ChatItemBody, TimelineItem } from "../../../../rpc/gen/rpc";
-import { useRpcQuery } from "../../../../rpc/query";
 import { mainWindow } from "../../../../shell/mainWindow";
 import { Button } from "../../../../ui";
 import { openTarget } from "../../../../workbench/open";
 import { ownCall } from "../../delegation/childText";
-import { useChildren } from "../../delegation/useChildren";
+import { useChildTitle } from "../../delegation/useChildren";
 import s from "../Chat.module.css";
 import type { Feed } from "../feed";
 import { Markdown } from "../markdown/Markdown";
@@ -40,23 +39,21 @@ function Said({ item: { position, open }, output }: { item: TimelineItem; output
 
 function OwnTitle({ feed, item }: { feed: Feed; item: TimelineItem }) {
   const delegates = !!useConversation(feed, (chat) => chat.delegates);
-  const children = useChildren(feed.id, delegates);
-  const start = item.body.kind === "tool" && item.body.name === "start_child";
-  const pairs = useRpcQuery("agents.delegation", { id: feed.id }, { enabled: delegates && start }).data?.pairs;
-  return <span className={s.main}>{ownCall(item, children, pairs)}</span>;
+  const title = useChildTitle(item, feed.id, delegates);
+  return <span className={s.main}>{title ?? (item.body.kind === "tool" && toolName(item.body))}</span>;
 }
 export function ToolRow({ item, body }: { item: TimelineItem; body: Tool }): ReactNode {
   const { name, input, output, status } = body;
   const run = runOf(body);
   const chat = useContext(AnsweringContext);
-  const own = ownCall(item);
+  const own = chat ? undefined : ownCall(item);
   return (
     <Fold
       keep={`${item.position}:tool`}
       first={startsOpen(body)}
       head={
         <>
-          {own && chat ? (
+          {item.own && chat ? (
             <OwnTitle item={item} feed={chat.feed} />
           ) : (
             <>

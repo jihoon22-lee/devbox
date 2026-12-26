@@ -1,4 +1,4 @@
-import type { AgentChild, ChatConversation } from "../../../rpc/gen/rpc";
+import type { ChatConversation } from "../../../rpc/gen/rpc";
 import { inRegion } from "../../../workbench/regions";
 import { shown } from "./unseen";
 
@@ -22,7 +22,7 @@ export function stopHere(): boolean {
 }
 
 /** What else a stop will end, only while the tool says such work is running. */
-function childStopHint(active: AgentChild[], names = false) {
+function childStopHint(active: { name: string }[], names = false) {
   if (!active.length) return;
   return (
     "맡긴 작업 " +
@@ -34,7 +34,7 @@ function childStopHint(active: AgentChild[], names = false) {
 
 export function stopHint(
   chat: ChatConversation | undefined,
-  active: AgentChild[] = [],
+  active: { name: string }[] = [],
   names = false,
 ): string | undefined {
   const children = childStopHint(active, names);

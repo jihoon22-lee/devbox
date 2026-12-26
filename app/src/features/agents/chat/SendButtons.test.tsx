@@ -133,7 +133,7 @@ describe.each(["review", "My Skill"])("the command /%s, picked from the list", (
   const byKey = async (chat: Chat) => chat.press();
   const stopFirst = async (chat: Chat) => {
     fireEvent.click(instead()!);
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "중단하고 보내기" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
     await act(async () => chat.wire.reply("agents.interrupt", {}));
     chat.show({ state: told });
   };
@@ -448,8 +448,10 @@ describe("[중단하고 보내기]", () => {
     fireEvent.click(instead()!);
     return dialog();
   };
-  const confirm = async () =>
-    act(async () => fireEvent.click(within(dialog()).getByRole("button", { name: "중단하고 보내기" })));
+  const replace = async () => {
+    await act(async () => fireEvent.click(instead()!));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  };
 
   test("stop and send warns when this tool ends running subagents", async () => {
     const work = [{ id: "a", command: "research", process: false, subagent: true }];
@@ -460,8 +462,14 @@ describe("[중단하고 보내기]", () => {
     );
   });
 
-  test("asks first, and a cancelled one changes nothing", async () => {
-    const chat = await mount({ state: answering });
+  test("asks first for tool subagents, and a cancelled one changes nothing", async () => {
+    const chat = await mount({
+      state: {
+        turn,
+        work: [{ id: "a", command: "research", process: false, subagent: true }],
+        features: { ...features, stopsSubagents: true },
+      },
+    });
     chat.type("대신 할 일");
     expect(await ask()).toHaveTextContent(
       "지금 답변을 중단하고, 끝난 것을 확인한 뒤 이 지시 하나를 보냅니다. 예약한 지시는 멈춘 채로 남습니다.",
@@ -476,8 +484,7 @@ describe("[중단하고 보내기]", () => {
   test("locks the buttons until it is sent, and the text can be changed", async () => {
     const chat = await mount({ state: answering });
     chat.type("대신 할 일");
-    await ask();
-    await confirm();
+    await replace();
     expect(labels()).toEqual(["파일 넣기", "중단하고 보내는 중…"]);
     expect(button(/^중단하고 보내는 중…$/)).toBeDisabled();
     chat.press();
@@ -499,8 +506,7 @@ describe("[중단하고 보내기]", () => {
     const chat = await mount({ state: answering });
     act(() => useDrafts.getState().set("d", "d의 글"));
     chat.type("대신 할 일");
-    await ask();
-    await confirm();
+    await replace();
     // Another task, and then no conversation at all.
     chat.show({ task: chatTask("d") });
     expect(button(/^보내기/)).toBeEnabled();
@@ -517,8 +523,7 @@ describe("[중단하고 보내기]", () => {
   test("a stop that is not confirmed sends nothing and says so until the next press", async () => {
     const chat = await mount({ state: answering });
     chat.type("대신 할 일");
-    await ask();
-    await confirm();
+    await replace();
     chat.show({});
     await chat.refuse("agents.turn_over", "agents.interrupt");
     expect(screen.getByRole("alert").textContent).toBe(
@@ -541,8 +546,7 @@ describe("[중단하고 보내기]", () => {
       expect(screen.getByRole("alert")).toHaveTextContent("지금은 개입할 수 없습니다");
     };
     await refusedSteer(1);
-    await ask();
-    await confirm();
+    await replace();
     expect(screen.queryByRole("alert")).toBeNull();
     await chat.refuse("agents.turn_over", "agents.interrupt");
     expect(screen.getByRole("alert").textContent).toBe(
@@ -550,8 +554,7 @@ describe("[중단하고 보내기]", () => {
     );
     // The other way round as well.
     await refusedSteer(2);
-    await ask();
-    await confirm();
+    await replace();
     await act(async () => chat.wire.reply("agents.interrupt", {}));
     chat.show({});
     await chat.sent(3);
@@ -563,8 +566,7 @@ describe("[중단하고 보내기]", () => {
   test("an answer lost after it was sent says nothing once the instruction was seen", async () => {
     const chat = await mount({ state: answering });
     chat.type("대신 할 일");
-    await ask();
-    await confirm();
+    await replace();
     await act(async () => chat.wire.reply("agents.interrupt", {}));
     chat.show({});
     await chat.sent(1);

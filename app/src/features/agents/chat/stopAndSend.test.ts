@@ -8,7 +8,7 @@ import { feedOf } from "./feed";
 import { partsOf, useParts } from "./parts/parts";
 import { forgetMessage, lastRun, stopAndSend } from "./stopAndSend";
 import { forgetWindow, intoDraft, returned, returns, submission } from "./submission";
-import { row, turn } from "./test-composer";
+import { answerMask, mount, row, turn } from "./test-composer";
 import { mountTab } from "./test-tab";
 import { rpcWrapper, sizedList, typeText } from "./testing";
 import { useFeed } from "./useFeed";
@@ -110,6 +110,7 @@ test("the answer is stopped, and once it is over the instruction goes, each once
     id: "c",
     generation: 1,
     what: { type: "turn", turn: "t1" },
+    children: [],
   });
   await chat.stopped();
   await chat.become({ turn, stopping: Date.now(), interrupting: true });
@@ -426,4 +427,100 @@ test("it_names_what_stops_too", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
   await waitFor(() => expect(wire.requests("agents.interrupt")).toHaveLength(1));
   await act(async () => wire.fail("agents.interrupt"));
+});
+
+test("reviewed an unavailable list offers a retry without a generic confirmation", async () => {
+  const chat = await mount({ state: { turn, delegates: true } });
+  chat.type("지시");
+  await waitFor(() => expect(chat.wire.requests("agents.children")).toHaveLength(1));
+  fireEvent.click(screen.getByRole("button", { name: "중단하고 보내기" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(chat.wire.requests("agents.interrupt")).toHaveLength(0);
+  await act(async () => chat.wire.fail("agents.children"));
+  fireEvent.click(await screen.findByRole("button", { name: "맡긴 작업 다시 확인" }));
+  await waitFor(() => expect(chat.wire.requests("agents.children")).toHaveLength(2));
+  expect(chat.wire.requests("agents.interrupt")).toHaveLength(0);
+});
+test("reviewed a late child causes a fresh question even across quote review", async () => {
+  sizedList({ width: 800, height: 600, row: 100 });
+  const wire = await mountTab({ turn, delegates: true });
+  act(() => typeText("지시"));
+  await waitFor(() => expect(wire.requests("agents.children")).toHaveLength(1));
+  await act(async () => wire.reply("agents.children", group(child())));
+  await screen.findByRole("button", { name: /^맡긴 작업 1/ });
+  act(() =>
+    useParts.getState().change("c", (now) => ({
+      ...now,
+      quotes: [
+        { id: "q", source: { kind: "child", title: "옛 답", number: 3 }, text: "이전", masked: 0, note: "", atMs: 1 },
+      ],
+    })),
+  );
+  const click = () => fireEvent.click(screen.getByRole("button", { name: "중단하고 보내기" }));
+  click();
+  expect(screen.getByRole("dialog")).toHaveTextContent("검토");
+  click();
+  await waitFor(() => expect(wire.requests("secrets.mask")).toHaveLength(1));
+  const { text } = wire.request("secrets.mask").params as { text: string };
+  await act(async () => wire.reply("secrets.mask", { text: text.replace("이전", "가림"), count: 1 }));
+  const approve = await screen.findByRole("button", { name: "그때 내용으로 보내기" });
+  fireEvent.click(approve);
+  await answerMask(wire, 2);
+  await waitFor(() => expect(wire.requests("agents.interrupt")).toHaveLength(1));
+  expect(wire.request("agents.interrupt").params).toMatchObject({ children: ["t1"] });
+  await act(async () =>
+    wire.deliver({
+      type: "response",
+      id: wire.request("agents.interrupt").id,
+      error: {
+        code: "agents.children_changed",
+        detail: {
+          running: [
+            { id: "t1", title: "검토", closed: false },
+            { id: "t2", title: "시험", closed: false },
+          ],
+        },
+      },
+    }),
+  );
+  expect(await screen.findByRole("dialog")).toHaveTextContent("검토, 시험");
+  expect(wire.requests("agents.submit")).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: "취소" }));
+  expect(wire.requests("agents.interrupt")).toHaveLength(1);
+});
+test("reviewed no child and no subagent stops without asking", async () => {
+  const chat = await mount({ state: { turn } });
+  chat.type("지시");
+  fireEvent.click(screen.getByRole("button", { name: "중단하고 보내기" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await waitFor(() => expect(chat.wire.request("agents.interrupt").params).toMatchObject({ children: [] }));
+  await act(async () => chat.wire.fail("agents.interrupt"));
+});
+
+test("an empty cached group cannot silently stop a newly running child", async () => {
+  sizedList({ width: 800, height: 600, row: 100 });
+  const wire = await mountTab({ turn, delegates: true });
+  act(() => typeText("지시"));
+  await waitFor(() => expect(wire.requests("agents.children")).toHaveLength(1));
+  await act(async () => wire.reply("agents.children", group()));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "맡긴 작업 다시 확인" })).toBeNull());
+  act(() => {
+    for (const sub of wire.sent.filter((m) => m.topic === "agents.changed"))
+      wire.deliver({ type: "event", subId: sub.id, rev: "2", payload: { id: "c", rev: "2" } });
+  });
+  fireEvent.click(screen.getByRole("button", { name: "중단하고 보내기" }));
+  await waitFor(() => expect(wire.request("agents.interrupt").params).toMatchObject({ children: [] }));
+  await act(async () =>
+    wire.deliver({
+      type: "response",
+      id: wire.request("agents.interrupt").id,
+      error: { code: "agents.children_changed", detail: { running: [{ id: "t2", title: "시험", closed: false }] } },
+    }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog).toHaveTextContent("맡긴 작업 1개도 함께 멈춥니다: 시험");
+  fireEvent.click(within(dialog).getByRole("button", { name: "중단하고 보내기" }));
+  await waitFor(() => expect(wire.request("agents.interrupt", -1).params).toMatchObject({ children: ["t2"] }));
+  await act(async () => wire.fail("agents.interrupt"));
+  expect(wire.requests("agents.submit")).toHaveLength(0);
 });

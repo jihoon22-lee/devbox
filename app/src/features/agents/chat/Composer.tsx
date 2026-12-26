@@ -1,11 +1,11 @@
 import { type MouseEvent, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { RpcClient } from "../../../rpc/client";
 import { useRpc } from "../../../rpc/RpcProvider";
-import { ConfirmDialog } from "../../../ui";
+import { Button, ConfirmDialog } from "../../../ui";
 import { usePane } from "../../../workbench/pane";
 import { usePreferences } from "../../settings/preferences";
 import { activeChildren } from "../delegation/childText";
-import { useChildren } from "../delegation/useChildren";
+import { useChildrenQuery } from "../delegation/useChildren";
 import { isModifier, keysText } from "../detail/composeKey";
 import detail from "../detail/Detail.module.css";
 import { useDrafts } from "../detail/drafts";
@@ -68,10 +68,10 @@ export function Composer({
   const { names, suggest } = useCommands(feed, client, id);
   const tool = useConversation(feed, (now) => now.tool) ?? "";
   const delegates = useConversation(feed, (chat) => chat.delegates);
-  const children = useChildren(id, !!delegates);
-  const active = activeChildren(children);
-  const stops = JSON.stringify(active.map((c) => [c.task, c.generation, c.name]));
-  const stopNote = useConversation(feed, (chat) => stopHint(chat, active, true));
+  const list = useChildrenQuery(id, !!delegates);
+  const unknown = delegates && (list.isError || !list.data);
+  const active = activeChildren(delegates ? list.data : undefined).map((c) => ({ id: c.task!, name: c.name }));
+  const toolWarning = useConversation(feed, (chat) => stopHint(chat));
   const [suggesting, setSuggesting] = useState<SuggestNow>();
   const outAsText = useDrafts(() => isOutAsText(id));
   const editor = useRef<ChatEditorHandle>(null);
@@ -129,7 +129,8 @@ export function Composer({
   const picks = usePicks(id);
   const question = (turn: string) => ({
     task: id,
-    stops,
+    stops: active,
+    toolWarning,
     turn,
     generation: feed.conversation()?.generation,
     revision: useDrafts.getState().revisions[id],
@@ -141,7 +142,8 @@ export function Composer({
   if (
     asked &&
     (asked.task !== id ||
-      asked.stops !== stops ||
+      unknown ||
+      asked.toolWarning !== toolWarning ||
       asked.generation !== generation ||
       asked.turn !== turnId ||
       asked.revision !== revision ||
@@ -150,10 +152,18 @@ export function Composer({
       asked.picks !== picks)
   )
     setAsked(undefined);
-  const agreed = (turn: string) => {
+  const stopNote = useConversation(feed, (chat) => stopHint(chat, asked?.stops, true));
+  const agreed = (checked: ReturnType<typeof question>) => {
     setAsked(undefined);
     toComposer();
-    stopFirst(turn);
+    // The original names and IDs survive quote review. The daemon checks them in the stop transaction.
+    stopFirst(
+      checked.turn,
+      checked.stops.map((c) => c.id),
+      (running) => {
+        setAsked({ ...checked, stops: running.map(({ id, title }) => ({ id, name: title })) });
+      },
+    );
   };
   return (
     <>
@@ -205,11 +215,25 @@ export function Composer({
           onSteer={(turn) => pressSend(() => sendAs({ steer: turn }))}
           onInstead={(turn) =>
             press(() => {
-              if (children && !active.length) agreed(turn);
-              else setAsked(question(turn));
+              if (unknown) return;
+              const checked = question(turn);
+              if (!active.length && !toolWarning) agreed(checked);
+              else setAsked(checked);
             })
           }
         />
+        {unknown && (
+          <p role="status">
+            {list.isError ? "맡긴 작업을 확인하지 못했습니다." : "맡긴 작업을 확인하는 중…"}{" "}
+            <Button
+              size="sm"
+              aria-disabled={list.isFetching || undefined}
+              onClick={() => !list.isFetching && void list.refetch()}
+            >
+              맡긴 작업 다시 확인
+            </Button>
+          </p>
+        )}
         {compose.reason && <p>{compose.reason}</p>}
         {uncertain && (
           <p role="alert">
@@ -224,7 +248,7 @@ export function Composer({
         title="중단하고 보낼까요?"
         body={`지금 답변을 중단하고, 끝난 것을 확인한 뒤 이 지시 하나를 보냅니다. 예약한 지시는 멈춘 채로 남습니다.${stopNote ? ` ${stopNote}` : ""}`}
         confirmLabel="중단하고 보내기"
-        onConfirm={() => asked && agreed(asked.turn)}
+        onConfirm={() => asked && agreed(asked)}
         onCancel={() => setAsked(undefined)}
       />
       {review.question && (

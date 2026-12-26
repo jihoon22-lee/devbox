@@ -3,6 +3,7 @@ import type { AgentsError } from "../../../rpc/gen/rpc";
 import { useRpc } from "../../../rpc/RpcProvider";
 import { Button, Dialog } from "../../../ui";
 import { shown } from "../chat/unseen";
+import { ignoreHeld } from "../chat/useHeadSaid";
 import { failure, interruptChild } from "./childActions";
 
 export type Seats = Extract<AgentsError, { code: "agents.seats_full" }>["detail"];
@@ -12,11 +13,28 @@ export function SeatsDialog({ detail: { limit, running }, onClose }: { detail: S
   const cancel = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const stop = async (id: string) => {
+  const [withdrawn, setWithdrawn] = useState<string[]>([]);
+  const off = (id: string) => busy || withdrawn.includes(id);
+  const stop = async ({ id, generation }: Seats["running"][number]) => {
+    if (off(id)) return;
     setBusy(true);
     setError("");
     try {
-      await interruptChild(client, id, null);
+      const chat = await client.call("agents.conversation", { id });
+      const active =
+        chat.turn ||
+        chat.sending !== null ||
+        chat.process === "starting" ||
+        chat.requests.length ||
+        chat.queue.direct ||
+        chat.compacting !== null;
+      if (!chat.delegatedBy || chat.generation !== generation || !active || chat.stopping !== null) {
+        setWithdrawn((old) => [...old, id]);
+        setError("실행 중인 맡긴 작업이 바뀌었습니다. 창을 닫고 다시 확인하세요.");
+        setBusy(false);
+        return;
+      }
+      await interruptChild(client, id, generation);
       onClose();
     } catch (e) {
       setError(failure(e));
@@ -39,7 +57,12 @@ export function SeatsDialog({ detail: { limit, running }, onClose }: { detail: S
         cancel.current?.focus();
       }}
       footer={
-        <Button ref={cancel} disabled={busy} onClick={onClose}>
+        <Button
+          ref={cancel}
+          aria-disabled={busy || undefined}
+          onKeyDown={ignoreHeld}
+          onClick={() => !busy && onClose()}
+        >
           취소
         </Button>
       }
@@ -47,7 +70,7 @@ export function SeatsDialog({ detail: { limit, running }, onClose }: { detail: S
       {running
         .filter((t) => t.id)
         .map((t) => (
-          <Button key={t.id} disabled={busy} onClick={() => stop(t.id)}>
+          <Button key={t.id} aria-disabled={off(t.id) || undefined} onKeyDown={ignoreHeld} onClick={() => stop(t)}>
             {shown(t.title)} 중단
           </Button>
         ))}
