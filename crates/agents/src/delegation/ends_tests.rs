@@ -117,7 +117,13 @@ async fn close(f: &Fixture, id: &str, how: CloseHow) {
 }
 
 async fn moved(f: &Fixture, id: &str) {
+    let plan = f
+        .svc
+        .terminal_plan(GetAgent { id: id.into() })
+        .await
+        .expect("terminal plan");
     let p = ToTerminal {
+        plan: plan.plan,
         id: id.into(),
         generation: 1,
         stop_running: false,
@@ -130,6 +136,8 @@ async fn moved(f: &Fixture, id: &str) {
 
 fn request(before: &str) -> StartAgentTask {
     StartAgentTask {
+        handover: false,
+        confirm_folder_settings: false,
         request_id: crate::create::new_id(),
         target: StartTarget::Past {
             task: before.into(),
@@ -264,7 +272,7 @@ async fn a_continued_parent_has_no_more_starts() {
     let next = continued(&f, again).await;
     rest_child(&f).await;
     f.svc
-        .delete_one("parent")
+        .delete_one("parent", false)
         .await
         .expect("delete")
         .expect("closed");
@@ -480,7 +488,7 @@ async fn deleting_a_child_leaves_its_number_and_cost() {
         .await;
     close(&f, "a", CloseHow::Ended).await;
     f.svc
-        .delete_one("a")
+        .delete_one("a", false)
         .await
         .expect("delete")
         .expect("closed");
@@ -492,7 +500,7 @@ async fn deleting_a_child_leaves_its_number_and_cost() {
     rest_child(&f).await;
     close(&f, "parent", CloseHow::Ended).await;
     f.svc
-        .delete_one("parent")
+        .delete_one("parent", false)
         .await
         .expect("delete")
         .expect("parent");

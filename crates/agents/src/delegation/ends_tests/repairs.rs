@@ -1,7 +1,8 @@
 //! Repeated transfers, project worktrees and the surviving views of a deletion.
 use super::*;
 use crate::{
-    AgentsChangedTopic, AgentsTimelineChangedTopic, DeleteHistory, SetKeep, TimelineChanged,
+    AgentsChangedTopic, AgentsTimelineChangedTopic, DeleteHistory, GetKeep, SetKeep,
+    TimelineChanged,
     delegation::{
         PairPlace,
         pairs_tests::{project, write},
@@ -190,7 +191,13 @@ async fn deleting_history_refreshes_each_surviving_conversation_once() {
             .await;
             let mut changes = f.svc.hub.subscribe(AgentsChangedTopic::NAME);
             let mut timelines = f.svc.hub.subscribe(AgentsTimelineChangedTopic::NAME);
-            assert!(f.svc.delete_one(remove).await.expect("refused").is_err());
+            assert!(
+                f.svc
+                    .delete_one(remove, false)
+                    .await
+                    .expect("refused")
+                    .is_err()
+            );
             assert!(events(&mut changes).is_empty() && events(&mut timelines).is_empty());
             close(&f, remove, CloseHow::Ended).await;
             let now = now_ms();
@@ -207,8 +214,14 @@ async fn deleting_history_refreshes_each_surviving_conversation_once() {
             events(&mut changes);
             events(&mut timelines);
             if automatic {
+                let days = Some(90);
+                let preview = f.svc.history_keep(GetKeep { days }).await.expect("preview");
                 f.svc
-                    .set_history_keep(SetKeep { days: Some(90) })
+                    .set_history_keep(SetKeep {
+                        days,
+                        expect: preview.days,
+                        count: Some(preview.count),
+                    })
                     .await
                     .expect("retention");
                 f.svc.hourly(now).await.expect("daily");
@@ -217,6 +230,7 @@ async fn deleting_history_refreshes_each_surviving_conversation_once() {
                     .svc
                     .delete_history(DeleteHistory {
                         ids: vec![remove.into()],
+                        confirmed_cleanup: vec![],
                     })
                     .await
                     .expect("delete");
@@ -249,7 +263,7 @@ async fn deleting_history_refreshes_each_surviving_conversation_once() {
                 assert_eq!(f.svc.get(survivor).await.expect("child").delegated_by, None);
             }
             f.svc
-                .delete_one(remove)
+                .delete_one(remove, false)
                 .await
                 .expect("repeat")
                 .expect("deleted");

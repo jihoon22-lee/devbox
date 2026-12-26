@@ -12,10 +12,10 @@ use crate::{
     chat::{
         again_tests::{family, send},
         apply_fixture::{approval, said, started},
-        folder_turn_tests::held_back,
         model::*,
         queue_tests::{asked, queue},
         requests_tests::request,
+        settings_folder_tests::held_back,
         test_fixture::Fixture,
         wire::{CompactChat, TrustAnswer, TrustChoice},
     },

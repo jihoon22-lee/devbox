@@ -102,6 +102,8 @@ async fn a_second_windows_explicit_answer_wins() {
         let task = f
             .svc
             .start(StartAgentTask {
+                handover: false,
+                confirm_folder_settings: false,
                 request_id: request_id.into(),
                 target: StartTarget::Directory {
                     path: dir.display().to_string(),

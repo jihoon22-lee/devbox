@@ -20,20 +20,8 @@ use std::{
 use tokio::sync::Mutex;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 pub(crate) type Result<T> = std::result::Result<T, Fail<AgentsError>>;
-pub type Mask =
-    Arc<dyn Fn(String) -> futures::future::BoxFuture<'static, Option<String>> + Send + Sync>;
-pub struct AgentRuntime {
-    pub mask: Mask,
-    pub devbox_bin: String,
-    pub use_scope: bool,
-    pub cleanup_after_close: bool,
-    /// Finds agent CLIs the way the user's terminal does.
-    pub shell: Arc<dyn crate::command_path::ShellProbe>,
-    /// Where those lookups are kept. The daemon passes the shared cache, which its environment
-    /// check refreshes.
-    pub lookups: Arc<crate::command_path::LookupCache>,
-    pub conversations: crate::ConversationSettings,
-}
+mod runtime;
+pub use runtime::{AgentRuntime, Mask};
 type ImportLocks = Mutex<HashMap<(String, String), std::sync::Weak<Mutex<()>>>>;
 
 pub struct AgentsService {

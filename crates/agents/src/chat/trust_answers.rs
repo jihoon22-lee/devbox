@@ -33,6 +33,33 @@ impl Answers {
 }
 
 impl AgentsService {
+    async fn stored_answer(&self, name: &str, found: &Found) -> Result<Option<FolderAnswer>> {
+        let (name, owner) = (name.to_owned(), found.owner.clone());
+        self.db
+            .read(move |tx| chats::folder_answer(tx, &name, &owner))
+            .await
+            .internal("read a folder's answer")
+    }
+
+    /// Use the same coverage check as a chat start. A removed file needs no new approval.
+    /// A reader never asks for or saves a new answer.
+    pub(super) async fn approved_read(
+        &self,
+        open: &ToOpen<'_>,
+        found: &Found,
+    ) -> Result<Option<FolderSettings>> {
+        if found.files.ask_each_time || !found.files.unresolved.is_empty() {
+            return Ok(None);
+        }
+        if found.names.is_empty() && !found.files.asks {
+            return Ok(Some(FolderSettings::NotAsked));
+        }
+        let name = answer_key(open.family, open.profile, open.acp)?;
+        let answer = self.stored_answer(&name, found).await?;
+        let approved = answer.and_then(|answer| found.stored(answer)) == Some(TrustChoice::Use);
+        Ok(approved.then_some(FolderSettings::Use))
+    }
+
     pub(crate) async fn trust_or_ask(
         &self,
         open: ToOpen<'_>,
@@ -60,7 +87,8 @@ impl AgentsService {
         answer: Option<TrustAnswer>,
         ask_again: bool,
     ) -> Result<Trust> {
-        self.resolve_trust(open, answer, ask_again, None, false).await
+        self.resolve_trust(open, answer, ask_again, None, false)
+            .await
     }
 
     pub(super) async fn resolve_trust(
@@ -85,22 +113,25 @@ impl AgentsService {
         let question = |digest| {
             let label = crate::profile::resolve(&self.profiles, open.profile)
                 .map_or_else(|| open.profile.to_owned(), |p| p.label);
-                    let mut question = found.question(digest, label, open.location);
-                    question.acp = open.acp.map(Box::from);
-                    if let Some([program, ..]) = open.acp
-                        && Path::new(program)
-                            .file_name()
-                            .is_some_and(|name| name == "npx")
-                    {
-                        question.note.get_or_insert_default().push_str(
+            let mut question = found.question(digest, label, open.location);
+            question.acp = open.acp.map(Box::from);
+            if let Some([program, ..]) = open.acp
+                && Path::new(program)
+                    .file_name()
+                    .is_some_and(|name| name == "npx")
+            {
+                question.note.get_or_insert_default().push_str(
                             " npx로 시작합니다. 작업 폴더에 같은 이름의 프로그램이 있으면 그것이 실행됩니다.",
                         );
-                    }
+            }
             Trust::Ask(question)
         };
         let mut given = None;
         let mut once = None;
-        let settings = if found.names.is_empty() && !found.files.asks && found.files.unresolved.is_empty() {
+        let settings = if found.names.is_empty()
+            && !found.files.asks
+            && found.files.unresolved.is_empty()
+        {
             // The last file may have disappeared while a question was open.
             if multiple && answer.is_some_and(|a| a.digest != digest) {
                 return Ok(question(digest));

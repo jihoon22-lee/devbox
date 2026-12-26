@@ -110,12 +110,12 @@ pub(crate) fn blocked(
         Some(KeptReason::Ending)
     } else if folder_left && task.cleanup_error.is_some() {
         Some(KeptReason::Cleaning)
+    } else if cleanup_unconfirmed {
+        Some(KeptReason::CleanupUnconfirmed)
     } else if crate::delegation::news::busy_child(tx, &task.id)? {
         Some(KeptReason::Children)
     } else if crate::delegation::news::keeps_result(tx, &task.id)? {
         Some(KeptReason::Result)
-    } else if cleanup_unconfirmed {
-        Some(KeptReason::CleanupUnconfirmed)
     } else {
         None
     })

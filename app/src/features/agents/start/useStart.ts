@@ -314,6 +314,7 @@ export function useStart(
     /** The refusal says nothing about what the form holds now. */
     forget: create.reset,
     /** Drops a trust check. */
+    canCancelPreview: !!delegation.pairs && trust.pending && !draft.handover && !draft.past,
     cancel: trust.cancel,
   };
 }

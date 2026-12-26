@@ -74,8 +74,73 @@ fn migrations() -> Vec<devbox_core::Migration> {
     .concat()
 }
 
+#[cfg(test)]
+async fn delegation_stores() -> (
+    devbox_agents::service::Mask,
+    devbox_agents::service::Mask,
+    tempfile::TempDir,
+) {
+    let home = tempfile::tempdir().expect("test home");
+    let services = build_services_for_test(home.path());
+    let store = devbox_secrets::SecretsService::with_key(
+        services.db.clone(),
+        services.paths.clone(),
+        devbox_secrets::crypto::Key::random(),
+    )
+    .await
+    .expect("unlocked store");
+    store
+        .set(devbox_secrets::SetSecret {
+            name: "DELEGATE_TEST".into(),
+            value: "stored-sparrow".into(),
+        })
+        .await
+        .expect("save secret");
+    (
+        delegate_mask(Arc::new(store)),
+        delegate_mask(services.secrets.clone()),
+        home,
+    )
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn delegation_masks_nothing_and_withholds_the_answer_when_locked() {
+    let (_unlocked, locked, _home) = delegation_stores().await;
+    assert!(locked("before stored-sparrow after".into()).await.is_none());
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn delegation_masks_an_answer_only_with_an_unlocked_store() {
+    let (unlocked, _locked, _home) = delegation_stores().await;
+    assert!(unlocked("stored-\0sparrow".into()).await.is_none());
+    let masked = unlocked("before stored-sparrow after".into()).await;
+    assert_eq!(masked.as_deref(), Some("before [REDACTED] after"));
+}
+
 pub fn build_services(paths: Paths) -> anyhow::Result<Arc<Services>> {
     build_services_with_runtime(paths, system::Runtime::new(false))
+}
+
+fn delegate_mask(secrets: Arc<devbox_secrets::SecretsService>) -> devbox_agents::service::Mask {
+    Arc::new(move |text| {
+        let secrets = secrets.clone();
+        Box::pin(async move {
+            // Control sequences can hide a stored value from the matcher.
+            if text
+                .chars()
+                .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+            {
+                return None;
+            }
+            secrets
+                .mask_known(&text)
+                .await
+                .ok()
+                .map(|masked| masked.text)
+        })
+    })
 }
 
 fn build_services_with_runtime(
@@ -151,6 +216,10 @@ fn build_services_with_runtime(
         .ok_or_else(|| anyhow::anyhow!("executable path is not UTF-8"))?
         .to_owned();
     let use_scope = std::env::var_os("DEVBOX_NO_SCOPE").is_none();
+    let secrets = Arc::new(devbox_secrets::SecretsService::new(
+        db.clone(),
+        paths.clone(),
+    ));
     let agents = Arc::new(devbox_agents::AgentsService::new(
         db.clone(),
         hub.clone(),
@@ -159,8 +228,7 @@ fn build_services_with_runtime(
         terminal.clone(),
         profiles,
         devbox_agents::AgentRuntime {
-            // Until the secret store can mask a complete answer, keep it in Devbox.
-            mask: Arc::new(|_| Box::pin(async { None })),
+            mask: delegate_mask(secrets.clone()),
             devbox_bin,
             use_scope,
             cleanup_after_close: config.agents.cleanup_after_close.unwrap_or(true),
@@ -196,10 +264,6 @@ fn build_services_with_runtime(
                 })
         })
     }));
-    let secrets = Arc::new(devbox_secrets::SecretsService::new(
-        db.clone(),
-        paths.clone(),
-    ));
     let index = devbox_core::IndexDb::open(&paths.index_db_path)?;
     let webhooks = Arc::new(devbox_webhooks::WebhooksService::new(
         db.clone(),

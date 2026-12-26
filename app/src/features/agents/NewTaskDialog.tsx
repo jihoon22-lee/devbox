@@ -86,7 +86,7 @@ function NewTaskForm(props: Props & { opening: Opening; replacing: boolean }) {
   const [writing, setWriting] = useState(false);
   const { chat: prior } = start.earlier;
   const previous = prior?.chosen.permission && permissionName(prior, prior.chosen.permission);
-  const { options, excluded } = start;
+  const { options } = start;
   const prompts = useRpcQuery("projects.prompts", { id: project?.id ?? "" }, { enabled: rules && !!project });
   const keys = useComposeKeys(`${kind}:${draft.projectId}`, start.start);
   const enterSends = usePreferences((preferences) => preferences.enterSends);
@@ -136,8 +136,9 @@ function NewTaskForm(props: Props & { opening: Opening; replacing: boolean }) {
     kind === "directory" &&
     (refusal?.code === "agents.folder_invalid" || refusal?.code === "agents.folder_private");
   // [닫기], Esc and a click outside: ignored while the request is in flight, else they also drop a trust check.
+  const canClose = !sending || start.canCancelPreview;
   const close = (value: boolean) => {
-    if (!sending && !(guarded && (ime.current || composing()))) {
+    if (canClose && !(guarded && (ime.current || composing()))) {
       if (handover) cancelHandover();
       start.cancel();
       onOpenChange(value);
@@ -172,8 +173,8 @@ function NewTaskForm(props: Props & { opening: Opening; replacing: boolean }) {
                 비우기
               </Button>
               <Button
-                disabled={!past && sending}
-                aria-disabled={(past && sending) || undefined}
+                disabled={!past && !canClose}
+                aria-disabled={(past && !canClose) || undefined}
                 onClick={() => close(false)}
               >
                 닫기
@@ -223,157 +224,76 @@ function NewTaskForm(props: Props & { opening: Opening; replacing: boolean }) {
           }}
         >
           <fieldset className={s.places} disabled={locked} inert={locked}>
-          {past ? (
-            <FixedPlace draft={draft} start={start} />
-          ) : (
-            <>
-              <div className={s.tool}>
-                <div className={`${s.field} ${s.half}`}>
-                  <label htmlFor={`${uid}-tool`}>도구</label>
-                  <Select
-                    id={`${uid}-tool`}
-                    className={s.control}
-                    label="도구"
-                    value={profile?.id ?? ""}
-                    onChange={(id) => {
-                      start.forget();
-                      // The way a task filled is that of its own tool.
-                      update({ profile: id, mode: undefined });
-                    }}
-                    disabled={sending}
-                    options={options.map((p) => ({ value: p.id, label: shown(p.label) }))}
-                  />
-                </div>
-                {profiles.data && (
-                  <PresetMenu
-                    profiles={options}
-                    values={profile && mode && { profile: profile.id, mode, settings: way.settings ?? {} }}
-                    disabled={sending}
-                    onPick={(preset) => pick({ ...EMPTY, ...preset.settings, mode: preset.mode }, preset.profile)}
+            {past ? (
+              <FixedPlace draft={draft} start={start} />
+            ) : (
+              <>
+                <StartTool start={start} uid={uid} update={update} pick={pick} />
+                <LocationField
+                  draft={draft}
+                  onChange={change}
+                  disabled={sending}
+                  problem={problem}
+                  refused={folderRefused ? (failure ?? undefined) : undefined}
+                  draftProject={opening.stored?.projectId ?? opening.filled?.projectId ?? null}
+                  onFolderChosen={focusInstruction}
+                />
+                {rules && (
+                  <TemplateButtons
+                    templates={prompts.data?.items ?? []}
+                    disabled={!project || sending}
+                    title={title}
+                    baseBranch={kind === "worktree" ? draft.baseBranch : ""}
+                    branch={branch.send}
+                    project={project?.name ?? ""}
+                    onFill={(next) => update({ prompt: next, truncated: undefined, note: undefined })}
                   />
                 )}
-              </div>
-              {!!excluded.length && <BlockedReceivers profiles={excluded} />}
-              {profile && (
-                <ModeField
-                  state={way}
-                  terminalUnavailable={start.terminalUnavailable}
-                  profile={profile}
-                  disabled={sending}
-                  onPick={(mode) => pick({ mode })}
-                />
-              )}
-              {profiles.data?.items.length === 0 && (
-                <p>사용할 도구가 없습니다. 설정에서 에이전트 도구를 확인해 주세요.</p>
-              )}
-              <LocationField
-                draft={draft}
-                onChange={change}
-                disabled={sending}
-                problem={problem}
-                refused={folderRefused ? (failure ?? undefined) : undefined}
-                draftProject={opening.stored?.projectId ?? opening.filled?.projectId ?? null}
-                onFolderChosen={focusInstruction}
-              />
-              {rules && (
-                <TemplateButtons
-                  templates={prompts.data?.items ?? []}
-                  disabled={!project || sending}
-                  title={title}
-                  baseBranch={kind === "worktree" ? draft.baseBranch : ""}
-                  branch={branch.send}
-                  project={project?.name ?? ""}
-                  onFill={(next) => update({ prompt: next, truncated: undefined, note: undefined })}
-                />
-              )}
-            </>
-          )}
-          <NoteNotice draft={draft} onShowEnd={showEnd} />
-          <div className={s.field}>
-            <label htmlFor={`${uid}-prompt`}>지시문</label>
-            <TextArea
-              {...keys.field}
-              ref={instruction}
-              id={`${uid}-prompt`}
-              className={s.control}
-              aria-describedby={`${uid}-prompt-help`}
-              readOnly={sending}
-              value={prompt}
-              onChange={(event) => update({ prompt: event.target.value })}
-              maxRows={10}
-            />
-            <p id={`${uid}-prompt-help`} className={s.muted}>
-              {enterSends ? "Enter로 시작, Shift+Enter 줄바꿈" : "Ctrl+Enter로 시작"}
-            </p>
-            {profile?.hooks === "antigravity" && way.mode === "cli" && kind !== "worktree" && (
-              <p role="status">이 작업에는 작업 폴더가 없어 첫 지시를 보내지 않습니다. 터미널에 직접 입력해 주세요.</p>
+              </>
             )}
-          </div>
-          <MoreFields
-            draft={draft}
-            onChange={update}
-            titleProblem={badTitle}
-            branch={branch}
-            refusal={refusal ?? null}
-            line={line}
-            settings={
-              mode === "chat" &&
-              profile && (
-                <>
-                  <StartSettings
-                    tool={profile.hooks === "none" ? `registered:${profile.id}` : profile.hooks}
-                    support={support}
-                    choice={choice}
-                    disabled={sending}
-                    // A value goes with its way: without it, it is lost when the tool cannot be asked.
-                    onChoose={(patch) => pick({ mode: "chat", ...patch })}
-                  />
-                  {(supportsDelegation(support) || pairs) && (
-                      <div className={s.choices}>
-                        <span role="status">
-                          {wrong ? "작업 위임: 대상 " + wrong + "개를 다시 선택하세요" : delegationState(!!pairs)}
-                        </span>
-                        {supportsDelegation(support) && (
-                          <Button
-                            size="sm"
-                            aria-label="작업 위임 설정…"
-                            disabled={sending || locked}
-                            onClick={() => setEditing(profile.id)}
-                          >
-                            설정…
-                          </Button>
-                        )}
-                        {!!wrong && (
-                          <Button
-                            size="sm"
-                            disabled={locked}
-                            onClick={() => {
-                              start.forget();
-                              update({ delegation: undefined });
-                            }}
-                          >
-                            작업 위임 빼기
-                          </Button>
-                        )}
-                      </div>
-                    )}
-                  </>
-              )
-            }
-            sending={sending}
-            missing={!!way.missing || !!wrong}
-          />
-          {handover && (
-            <ConfirmReceiver
-              receiver={start.receiver}
-              disabled={sending || start.asking || way.asking || way.blocked || !prompt.trim()}
-              offline={start.offline}
+            <NoteNotice draft={draft} onShowEnd={showEnd} />
+            <div className={s.field}>
+              <label htmlFor={`${uid}-prompt`}>지시문</label>
+              <TextArea
+                {...keys.field}
+                ref={instruction}
+                id={`${uid}-prompt`}
+                className={s.control}
+                aria-describedby={`${uid}-prompt-help`}
+                readOnly={sending}
+                value={prompt}
+                onChange={(event) => update({ prompt: event.target.value })}
+                maxRows={10}
+              />
+              <p id={`${uid}-prompt-help`} className={s.muted}>
+                {enterSends ? "Enter로 시작, Shift+Enter 줄바꿈" : "Ctrl+Enter로 시작"}
+              </p>
+              {profile?.hooks === "antigravity" && way.mode === "cli" && kind !== "worktree" && (
+                <p role="status">이 작업에는 작업 폴더가 없어 첫 지시를 보내지 않습니다. 터미널에 직접 입력해 주세요.</p>
+              )}
+            </div>
+            <MoreFields
+              draft={draft}
+              onChange={update}
+              titleProblem={badTitle}
+              branch={branch}
+              refusal={refusal ?? null}
+              line={line}
+              settings={<ChatOptions start={start} pick={pick} update={update} locked={locked} edit={setEditing} />}
+              sending={sending}
+              missing={!!way.missing || !!wrong}
             />
-          )}
-          {past && previous && <p>앞의 대화에서는 {previous}이었습니다.</p>}
-          {(!profiles.data || (rules && !projects.data)) && !queryError && (
-            <p role="status">프로젝트와 도구를 불러오는 중…</p>
-          )}
+            {handover && (
+              <ConfirmReceiver
+                receiver={start.receiver}
+                disabled={sending || start.asking || way.asking || way.blocked || !prompt.trim()}
+                offline={start.offline}
+              />
+            )}
+            {past && previous && <p>앞의 대화에서는 {previous}이었습니다.</p>}
+            {(!profiles.data || (rules && !projects.data)) && !queryError && (
+              <p role="status">프로젝트와 도구를 불러오는 중…</p>
+            )}
           </fieldset>
           {start.previousStart && <EarlierStart id={start.previousStart} open={started} />}
           {start.notice && <p role="alert">{start.notice}</p>}
@@ -450,5 +370,107 @@ function HandoverButtons({
         확인 후 보내기
       </Button>
     </>
+  );
+}
+
+interface ToolProps {
+  start: ReturnType<typeof useStart>;
+  update: ReturnType<typeof useStartForm>["update"];
+  pick(patch: Partial<StartChoice>, tool?: string): void;
+}
+
+function StartTool({ start, uid, update, pick }: ToolProps & { uid: string }) {
+  const { options, excluded, profile, profiles, way, sending } = start;
+  const { mode } = way;
+  return (
+    <>
+      <div className={s.tool}>
+        <div className={`${s.field} ${s.half}`}>
+          <label htmlFor={`${uid}-tool`}>도구</label>
+          <Select
+            id={`${uid}-tool`}
+            className={s.control}
+            label="도구"
+            value={profile?.id ?? ""}
+            onChange={(id) => {
+              start.forget();
+              // The way a task filled is that of its own tool.
+              update({ profile: id, mode: undefined });
+            }}
+            disabled={sending}
+            options={options.map((p) => ({ value: p.id, label: shown(p.label) }))}
+          />
+        </div>
+        {profiles.data && (
+          <PresetMenu
+            profiles={options}
+            values={profile && mode && { profile: profile.id, mode, settings: way.settings ?? {} }}
+            disabled={sending}
+            onPick={(preset) => pick({ ...EMPTY, ...preset.settings, mode: preset.mode }, preset.profile)}
+          />
+        )}
+      </div>
+      {!!excluded.length && <BlockedReceivers profiles={excluded} />}
+      {profile && (
+        <ModeField
+          state={way}
+          terminalUnavailable={start.terminalUnavailable}
+          profile={profile}
+          disabled={sending}
+          onPick={(mode) => pick({ mode })}
+        />
+      )}
+      {profiles.data?.items.length === 0 && <p>사용할 도구가 없습니다. 설정에서 에이전트 도구를 확인해 주세요.</p>}
+    </>
+  );
+}
+
+function ChatOptions({ start, pick, update, locked, edit }: ToolProps & { locked: boolean; edit(tool: string): void }) {
+  const { profile, way, sending } = start;
+  const { mode, choice, support } = way;
+  const { pairs, wrong } = start.delegation;
+  return (
+    mode === "chat" &&
+    profile && (
+      <>
+        <StartSettings
+          tool={profile.hooks === "none" ? `registered:${profile.id}` : profile.hooks}
+          support={support}
+          choice={choice}
+          disabled={sending}
+          // A value goes with its way: without it, it is lost when the tool cannot be asked.
+          onChoose={(patch) => pick({ mode: "chat", ...patch })}
+        />
+        {(supportsDelegation(support) || pairs) && (
+          <div className={s.choices}>
+            <span role="status">
+              {wrong ? "작업 위임: 대상 " + wrong + "개를 다시 선택하세요" : delegationState(!!pairs)}
+            </span>
+            {supportsDelegation(support) && (
+              <Button
+                size="sm"
+                aria-label="작업 위임 설정…"
+                disabled={sending || locked}
+                onClick={() => edit(profile.id)}
+              >
+                설정…
+              </Button>
+            )}
+            {!!wrong && (
+              <Button
+                size="sm"
+                disabled={locked}
+                onClick={() => {
+                  start.forget();
+                  update({ delegation: undefined });
+                }}
+              >
+                작업 위임 빼기
+              </Button>
+            )}
+          </div>
+        )}
+      </>
+    )
   );
 }

@@ -164,6 +164,7 @@ fn shown(title: &str) -> String {
 /// The end of a history that is kept, with a notice in front of it when there was more.
 fn history(items: Vec<PastItem>, mut cut: bool, now: i64) -> Vec<StoredItem> {
     let stored = |at_ms, turn, item| StoredItem {
+        by_parent: false,
         at_ms,
         generation: 0,
         turn,
@@ -526,6 +527,7 @@ fn taken(
     let workdir = folder.to_str().map(str::to_owned);
     let workdir = workdir.ok_or_else(|| Fail::Internal("an imported task has no folder".into()))?;
     let task = AgentTask {
+        delegated_by: None,
         id: new_id(),
         project_id,
         title,

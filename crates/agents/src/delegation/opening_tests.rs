@@ -20,6 +20,8 @@ fn probe(f: &Fixture, version: Option<&str>) {
 
 fn start(dir: &Path, pairs: Vec<PairChoice>) -> StartAgentTask {
     StartAgentTask {
+        handover: false,
+        confirm_folder_settings: false,
         request_id: "start".into(),
         profile: "synth".into(),
         mode: AgentMode::Chat,

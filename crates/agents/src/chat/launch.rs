@@ -19,7 +19,7 @@ use crate::{
 };
 use devbox_core::{agent_scope::AgentScope, log::place_only};
 use devbox_harness::{
-    adapter::{self, Family, Open, OpenFailure, Place, Tool},
+    adapter::{self, Family, Open, Place, Tool},
     client::HostTarget,
     host::start::{self, StartFile, ToolCommand},
     model::text::clean,
@@ -172,51 +172,8 @@ pub(super) async fn recalled(
     }
 }
 
-#[derive(Debug)]
-pub(super) enum LaunchError {
-    SocketTooLong,
-    /// Nothing was started. `text` is the sentence for the screen.
-    Refused {
-        text: String,
-    },
-    Failed {
-        output: String,
-    },
-    NoAnswer,
-    /// The tool was not started: opened, it would not do what the user agreed to.
-    Open {
-        why: OpenFailure,
-    },
-}
-
-impl LaunchError {
-    pub(super) fn refused() -> Self {
-        Self::Refused {
-            text: String::new(),
-        }
-    }
-
-    /// Without a variable that narrows its rights the tool would run unlike chosen.
-    pub(super) fn no_variables(kind: io::ErrorKind) -> Self {
-        let text = match kind {
-            io::ErrorKind::InvalidData => {
-                "도구의 설정 파일을 읽지 못해 시작하지 않았습니다. 설정 파일의 형식과 읽기 권한을 확인해 보세요."
-            }
-            _ => "도구에 줄 환경 변수를 만들지 못했습니다.",
-        };
-        Self::Refused { text: text.into() }
-    }
-
-    pub(super) fn failure(self) -> ChatFailure {
-        let text = match self {
-            Self::Refused { text } => text,
-            Self::Failed { output } => output,
-            Self::SocketTooLong | Self::NoAnswer => String::new(),
-            Self::Open { why } => return ChatFailure::Open { why },
-        };
-        ChatFailure::Start { text }
-    }
-}
+mod error;
+pub(super) use error::LaunchError;
 
 /// Raises the generation. Every value that means something for one generation only is emptied
 /// here: left over, a permission the new tool never said would be shown as its own.

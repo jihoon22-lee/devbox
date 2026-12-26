@@ -382,22 +382,26 @@ impl Save {
         svc: &AgentsService,
         task: &AgentTask,
         chat: &ChatRow,
-    ) -> Result<()> {
+    ) -> Result<Option<TrustAnswer>> {
         let folder = tokio::fs::canonicalize(&task.workdir).await.map_err(|_| {
             AgentsError::FolderInvalid {
                 path: task.workdir.clone(),
             }
         })?;
         let mut answers = self.answers.clone();
-        svc.task_answer(
-            (task, &chat.record.tool),
-            &folder,
-            chat.record.chosen.permission.as_deref(),
-            Reply::Multiple(answers.as_mut()),
-        )
-        .await?
-        .used()?;
-        answers.as_ref().map_or(Ok(()), Answers::finish)
+        let (_, once) = svc
+            .task_answer(
+                (task, &chat.record.tool),
+                &folder,
+                chat.record.chosen.permission.as_deref(),
+                Reply::Multiple(answers.as_mut()),
+            )
+            .await?
+            .used()?;
+        if let Some(answers) = answers {
+            answers.finish()?;
+        }
+        Ok(once)
     }
 }
 

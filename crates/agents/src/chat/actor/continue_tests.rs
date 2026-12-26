@@ -87,6 +87,7 @@ async fn retry(folder: bool) {
                 command: "test".into(),
                 turn: None,
                 process: false,
+                subagent: false,
             }]);
             Ok(())
         })

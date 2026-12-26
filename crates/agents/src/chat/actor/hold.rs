@@ -303,10 +303,13 @@ impl Actor {
         let result = async {
             self.flush_host().await?;
             let (chat, task) = self.row().await?;
-            if save.reopens(&chat) {
-                save.trust(&self.svc, &task, &chat).await?;
+            let once = if save.reopens(&chat) {
+                let once = save.trust(&self.svc, &task, &chat).await?;
                 self.check_held().await?;
-            }
+                once
+            } else {
+                None
+            };
             let Some(version) = self.svc.store_delegation(save, true).await? else {
                 return Ok(None);
             };
@@ -317,6 +320,7 @@ impl Actor {
             if chat.record.process == crate::ChatProcess::Off {
                 return Ok(None);
             }
+            self.once = once;
             self.reopen_as(ReopenFor::Delegation(version), stop_running)
                 .await
                 .map(Some)

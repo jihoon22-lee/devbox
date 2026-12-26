@@ -180,13 +180,13 @@ async fn a_held_back_answer_is_still_news() {
     assert!(status(&f, "2").await.contains("the answer"));
     close(&f, "b").await;
     assert_eq!(
-        f.svc.delete_one("b").await.expect("blocked"),
+        f.svc.delete_one("b", false).await.expect("blocked"),
         Err(KeptReason::Result)
     );
     told(&f, "2").await;
     f.apply("p", vec![completed("retry")]).await;
     assert!(news(&f).await.is_empty());
-    assert_eq!(f.svc.delete_one("b").await.expect("delete"), Ok(()));
+    assert_eq!(f.svc.delete_one("b", false).await.expect("delete"), Ok(()));
 }
 
 fn announcements(events: &mut devbox_core::HubReceiver) -> usize {
@@ -245,7 +245,7 @@ async fn a_result_nobody_took_keeps_its_record() {
         }
         close(&f, "b").await;
         assert_eq!(
-            f.svc.delete_one("b").await.expect("blocked"),
+            f.svc.delete_one("b", false).await.expect("blocked"),
             Err(KeptReason::Result)
         );
         match how {
@@ -265,7 +265,7 @@ async fn a_result_nobody_took_keeps_its_record() {
                 .as_deref(),
             Some("the answer")
         );
-        assert_eq!(f.svc.delete_one("b").await.expect("delete"), Ok(()));
+        assert_eq!(f.svc.delete_one("b", false).await.expect("delete"), Ok(()));
     }
 }
 
@@ -274,11 +274,11 @@ async fn a_parent_with_a_running_child_is_kept() {
     let f = family().await;
     close(&f, "p").await;
     assert_eq!(
-        f.svc.delete_one("p").await.expect("blocked"),
+        f.svc.delete_one("p", false).await.expect("blocked"),
         Err(KeptReason::Children)
     );
     finish(&f, "b", "one").await;
-    assert_eq!(f.svc.delete_one("p").await.expect("delete"), Ok(()));
+    assert_eq!(f.svc.delete_one("p", false).await.expect("delete"), Ok(()));
 }
 
 #[tokio::test]

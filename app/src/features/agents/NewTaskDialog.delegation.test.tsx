@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { trustPreview } from "../projects/trust-fixtures";
 import { emptyForm, openStart, pickProject, pickTool, startButton } from "./start/start-chat";
-import { useStartDraft } from "./start/startDraft";
+import { readStart, useStartDraft } from "./start/startDraft";
 import { chatReady, chatTask } from "./test-fixtures";
 import { useAgentsUi } from "./ui";
 
@@ -275,6 +275,7 @@ test("a draft retries a repaired settings file with the same target", async () =
   await waitFor(() => expect(startButton()).toBeEnabled());
   fireEvent.click(startButton());
   await screen.findByText(/도구 설정 파일이 너무 크거나/);
+  expect(readStart()?.delegation?.pairs[0]?.problem).toBe("settings");
   expect(startButton()).toBeDisabled();
   await userEvent.click(button(/작업 위임 설정/));
   fireEvent.click(button("다시 확인 Codex"));

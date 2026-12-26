@@ -74,7 +74,30 @@ function readDelegation(saved: StartDraft["delegation"]): StartDraft["delegation
     if (place?.kind === "project") {
       if (typeof place.projectId !== "string" || typeof place.baseBranch !== "string") return;
     } else if (place?.kind !== "folder" || typeof place.path !== "string") return;
-    pairs.push({ name, profile, settings, step, label, note, place, shared, confirm: true });
+    // The saved rejection belongs to this draft. Dropping it would also make this window
+    // mistake its own write for another window's edit when the target is reviewed.
+    const { problem, resolved, recheck } = pair;
+    if (
+      (problem !== undefined &&
+        !["wider", "permission", "shared", "changed", "profile", "project", "settings"].includes(problem)) ||
+      (resolved !== undefined && typeof resolved !== "string") ||
+      (recheck !== undefined && !["profile", "folder", "settings", "project", "permission"].includes(recheck))
+    )
+      return;
+    pairs.push({
+      name,
+      profile,
+      settings,
+      step,
+      label,
+      note,
+      place,
+      shared,
+      confirm: true,
+      problem,
+      resolved,
+      recheck,
+    });
   }
   return { tool: saved.tool, pairs };
 }

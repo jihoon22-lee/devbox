@@ -305,14 +305,6 @@ pub(super) struct ChildCheck {
 }
 
 impl AgentsService {
-    async fn stored_answer(&self, name: &str, found: &Found) -> Result<Option<FolderAnswer>> {
-        let (name, owner) = (name.to_owned(), found.owner.clone());
-        self.db
-            .read(move |tx| chats::folder_answer(tx, &name, &owner))
-            .await
-            .internal("read a folder's answer")
-    }
-
     async fn settings_files(&self, tool: &'static dyn Tool, open: &ToOpen<'_>) -> Result<Found> {
         let (work, owner) = (open.work.to_owned(), open.owner.to_owned());
         let (home, command) = (self.paths.home.clone(), open.command.to_owned());
@@ -391,7 +383,9 @@ impl AgentsService {
             permission,
         };
         match reply {
-            Reply::Single(answer, again, last) => self.resolve_trust(open, answer, again, None, last).await,
+            Reply::Single(answer, again, last) => {
+                self.resolve_trust(open, answer, again, None, last).await
+            }
             Reply::Multiple(route) => self.trust_or_ask(open, route).await,
         }
     }
@@ -487,9 +481,10 @@ impl AgentsService {
         if let Some(check) = check {
             let check = &mut check.folder;
             match &trust {
-                Ok(Trust::Ready { settings, shown, .. })
-                    if *settings == check.settings
-                        || (*settings == FolderSettings::NotAsked && check.owner != work) =>
+                Ok(Trust::Ready {
+                    settings, shown, ..
+                }) if *settings == check.settings
+                    || (*settings == FolderSettings::NotAsked && check.owner != work) =>
                 {
                     check.settings = *settings;
                     check.shown = shown.clone();

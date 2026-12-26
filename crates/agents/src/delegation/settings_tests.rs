@@ -407,6 +407,7 @@ async fn switching_on_names_what_still_runs() {
             command: "test build".into(),
             turn: None,
             process: false,
+            subagent: false,
         }]);
         Ok(())
     })

@@ -306,7 +306,8 @@ impl AgentsService {
         } else {
             TaskLocation::Project
         };
-        let once = self.start_trust(&start, &profile, repo, repo, location)
+        let once = self
+            .start_trust(&start, &profile, repo, repo, location)
             .await?;
         let title = start.title(&profile);
         self.reserve_task(NewTask {
@@ -494,7 +495,9 @@ impl AgentsService {
             }
             Ok(once)
         } else {
-            let trust = self.folder_trust(open, answers.and_then(|a| a.pending), false).await?;
+            let trust = self
+                .folder_trust(open, answers.and_then(|a| a.pending), false)
+                .await?;
             Ok(trust.used()?.1)
         }
     }

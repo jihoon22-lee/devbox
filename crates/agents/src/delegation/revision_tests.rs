@@ -18,6 +18,7 @@ fn job(id: &str) -> ChatWork {
         command: "build".into(),
         turn: None,
         process: false,
+        subagent: false,
     }
 }
 

@@ -417,6 +417,7 @@ impl AgentsService {
             };
             let stop = service.stop.cancelled();
             let open = ToOpen {
+                location: crate::TaskLocation::Directory,
                 family,
                 profile: &profile.id,
                 acp: profile.acp.as_deref(),

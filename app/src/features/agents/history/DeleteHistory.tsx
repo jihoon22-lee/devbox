@@ -45,6 +45,8 @@ const WHY: Record<Exclude<KeptReason, "missing">, string> = {
   ending: "도구를 끝내는 중입니다. 잠시 뒤 다시 하세요.",
   cleaning: "작업 폴더 정리가 끝나지 않았습니다.",
   cleanupUnconfirmed: "작업 폴더나 브랜치 정리가 남아 지우지 않았습니다. 다시 확인해 주세요.",
+  children: "실행 중인 맡긴 작업이 있습니다.",
+  result: "맡긴 대화가 아직 결과를 받지 않았습니다.",
 };
 /** What a question about a task that was deleted meanwhile, as in another window, is answered with. */
 const GONE = ["agents.task_deleted", "agents.not_found"];
