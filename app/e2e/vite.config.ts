@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { defineConfig } from "vite";
 import config from "../vite.config";
 
@@ -8,5 +9,12 @@ if (!cacheDir || !instance) throw new Error("Missing E2E Vite fixture");
 export default defineConfig({
   ...config,
   cacheDir,
+  ...(process.env.DEVBOX_MEASURE === "1" && {
+    build: {
+      outDir: join(process.env.DEVBOX_MEASURE_BUILD || cacheDir, "site"),
+      rollupOptions: { input: ["index.html", "e2e/commands.html"] },
+    },
+    preview: { headers: { "X-Devbox-E2E-Instance": instance } },
+  }),
   server: { ...config.server, headers: { "X-Devbox-E2E-Instance": instance } },
 });

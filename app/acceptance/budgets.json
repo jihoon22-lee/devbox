@@ -1,0 +1,159 @@
+{
+  "unit": "ms",
+  "sets": 3,
+  "runs": 30,
+  "statistic": "median of set p95",
+  "limits": {
+    "tab-shell": 100,
+    "tab-agent": 100,
+    "tab-note": 100,
+    "tab-log": 100,
+    "tab-chat": 100,
+    "tab-blocks": 100,
+    "tab-database": 100,
+    "chat-return-100KiB": 100,
+    "chat-return-1MiB": 100,
+    "suggest-commands": 100,
+    "suggest-files": 100,
+    "new-shell": 1000,
+    "new-shell-ready": null,
+    "runs-open": null,
+    "commands-1000": null,
+    "open-10000": null,
+    "commands-500": 3,
+    "request-shown-card": 2000,
+    "request-shown-bell": 2000,
+    "request-shown-row": 2000,
+    "type-while-4-stream-latin": 50,
+    "type-while-4-stream-hangul": 50,
+    "history-rare": 300,
+    "history-common": 300,
+    "history-two-words": 300,
+    "history-english": 300,
+    "stream-mixed-100KiB-received": 100,
+    "stream-mixed-100KiB-total": null,
+    "stream-table-100KiB-received": 100,
+    "stream-table-100KiB-total": null,
+    "stream-list-100KiB-received": 100,
+    "stream-list-100KiB-total": null,
+    "stream-code-100KiB-received": 100,
+    "stream-code-100KiB-total": null,
+    "stream-paragraph-100KiB-received": 100,
+    "stream-paragraph-100KiB-total": null,
+    "stream-mixed-1MiB-received": 100,
+    "stream-mixed-1MiB-total": null,
+    "stream-table-1MiB-received": 100,
+    "stream-table-1MiB-total": null,
+    "stream-list-1MiB-received": 100,
+    "stream-list-1MiB-total": null,
+    "stream-code-1MiB-received": 100,
+    "stream-code-1MiB-total": null,
+    "stream-paragraph-1MiB-received": 100,
+    "stream-paragraph-1MiB-total": null,
+    "note-32-source-latin": 50,
+    "note-32-source-hangul": 50,
+    "note-32-edit-latin": 50,
+    "note-32-edit-hangul": 50,
+    "note-32-edit-cell": 50,
+    "note-32-view-0": null,
+    "note-32-view-1": null,
+    "note-32-view-2": null,
+    "note-32-view-3": null,
+    "note-256-source-latin": 50,
+    "note-256-source-hangul": 50,
+    "note-256-edit-latin": 50,
+    "note-256-edit-hangul": 50,
+    "note-256-edit-cell": 50,
+    "note-256-view-0": null,
+    "note-256-view-1": null,
+    "note-256-view-2": null,
+    "note-256-view-3": null,
+    "note-2047-source-latin": null,
+    "note-2047-source-hangul": null,
+    "note-2047-edit-latin": null,
+    "note-2047-edit-hangul": null,
+    "note-2047-view-0": null,
+    "note-2047-view-1": null,
+    "note-2047-view-2": null,
+    "note-2047-view-3": null,
+    "note-database-latin": 50,
+    "note-database-hangul": 50,
+    "database-1000-fresh-board": 300,
+    "database-1000-fresh-table": 300,
+    "database-1000-reuse-board": 300,
+    "database-1000-reuse-table": 300,
+    "database-5000-fresh-board": null,
+    "database-5000-fresh-table": null,
+    "database-5000-reuse-board": null,
+    "database-5000-reuse-table": null
+  },
+  "singleSet": {
+    "suggest-files-first": {
+      "runs": 10,
+      "limit": null
+    },
+    "daemon-output": {
+      "runs": 30,
+      "limit": 100
+    },
+    "first-view": {
+      "runs": 20,
+      "limit": 2200
+    },
+    "sc2-first": {
+      "runs": 20,
+      "limit": 3000
+    },
+    "sc2-stopped": {
+      "runs": 1,
+      "limit": 10000
+    },
+    "sc2-palette": {
+      "runs": 1,
+      "limit": 300
+    },
+    "sc10-echo": {
+      "runs": 200,
+      "limit": 25,
+      "p50": 10
+    },
+    "sc10-ping": {
+      "runs": 20,
+      "limit": 100
+    },
+    "sc10-recovery": {
+      "runs": 1,
+      "limit": 1000
+    },
+    "idle-cpu": {
+      "unit": "%",
+      "runs": 1,
+      "limit": 0.5
+    },
+    "idle-rss": {
+      "unit": "MB",
+      "runs": 1,
+      "limit": 60
+    },
+    "idle-processes": {
+      "unit": "count",
+      "runs": 1,
+      "limit": 0
+    },
+    "check": {
+      "unit": "s",
+      "runs": 1,
+      "limit": 600
+    },
+    "ci": {
+      "unit": "s",
+      "runs": 1,
+      "limit": 900
+    },
+    "release": {
+      "unit": "s",
+      "runs": 1,
+      "limit": 2400
+    }
+  }
+}

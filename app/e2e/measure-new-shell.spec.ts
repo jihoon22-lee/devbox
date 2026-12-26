@@ -1,8 +1,8 @@
-import { attachJson, livePane, outputShown, PANE, percentile, RUNS, sampleSets } from "./measure";
+import { attachJson, livePane, outputShown, PANE, sampleSets, summarize } from "./measure";
 import { expect, test } from "./support";
 
 // Compares builds, so it checks no limit and the normal E2E run skips it. Set DEVBOX_MEASURE=1 to run it.
-test.skip(!process.env.DEVBOX_MEASURE, "측정할 때만 실행한다");
+test.skip(process.env.DEVBOX_MEASURE !== "1", "측정할 때만 실행한다");
 
 declare global {
   interface Window {
@@ -49,21 +49,9 @@ test("time from Ctrl+Shift+T to the first output of a new shell", async ({ page,
     await expect(page.locator(`${PANE}[data-terminal-session="${session}"]`)).toHaveCount(0);
     return { ready: readyAt - pressedAt, output: outputAt - pressedAt };
   };
-  const sets = (await sampleSets(measure)).map((samples) => {
-    const outputs = samples.map((sample) => sample.output);
-    return { p50: percentile(outputs, 0.5), p95: percentile(outputs, 0.95), samples };
+  const sets = await sampleSets(measure);
+  await attachJson(info, "new-shell", {
+    "new-shell": summarize(sets, (s) => s.output),
+    "new-shell-ready": summarize(sets, (s) => s.ready),
   });
-  const summary = {
-    runsPerSet: RUNS,
-    medianP50: percentile(
-      sets.map((set) => set.p50),
-      0.5,
-    ),
-    medianP95: percentile(
-      sets.map((set) => set.p95),
-      0.5,
-    ),
-    sets,
-  };
-  await attachJson(info, "new-shell", summary);
 });

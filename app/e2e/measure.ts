@@ -1,10 +1,12 @@
 /** What the measuring specs share. They compare builds, so they check no limit. */
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
-import type { Page, TestInfo } from "@playwright/test";
+import { loadavg } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { chromium, type Page, type TestInfo } from "@playwright/test";
 import type { Stack } from "./support";
 
-/** A run that alternates two builds takes one set at a time. */
+/** Shorter runs prove the fixture only. */
 export const SETS = Number(process.env.DEVBOX_MEASURE_SETS) || 3;
 /** Fewer rounds only show that a spec works; a run of record leaves the variable unset. */
 export const RUNS = Number(process.env.DEVBOX_MEASURE_RUNS) || 30;
@@ -17,21 +19,95 @@ export const PANE = ":is([data-terminal-page], [data-workbench]) [data-terminal-
 export const percentile = (values: number[], share: number) =>
   values.toSorted((a, b) => a - b)[Math.ceil(values.length * share) - 1] ?? Number.NaN;
 
-/** Warms up, then returns the samples of each set. */
-export async function sampleSets<T>(measure: () => Promise<T>, count = SETS) {
+export function beginSet() {
+  const started = new Date().toISOString();
+  const before = loadavg()[0];
+  return <T>(samples: T[]) => ({ started, ended: new Date().toISOString(), load: [before, loadavg()[0]], samples });
+}
+export type Batch<T> = { started: string; ended: string; load: (number | undefined)[]; samples: T[] };
+type Summary = {
+  sets: (Batch<{ index: number; ms: number | null }> & {
+    set: number;
+    missing: number;
+    p50: number | null;
+    p95: number | null;
+  })[];
+  medianP50: number | null;
+  medianP95: number | null;
+  deferredSets: number;
+};
+
+/** Warm up once. A busy set still counts. */
+export async function sampleSets<T>(measure: () => Promise<T>) {
   for (let run = 0; run < WARMUP; run++) await measure();
-  const sets: T[][] = [];
-  for (let set = 0; set < count; set++) {
+  const sets: Batch<T>[] = [];
+  for (let set = 0; set < SETS; set++) {
+    const finish = beginSet();
     const samples: T[] = [];
     for (let run = 0; run < RUNS; run++) samples.push(await measure());
-    sets.push(samples);
+    sets.push(finish(samples));
   }
   return sets;
 }
 
-export async function attachJson(info: TestInfo, name: string, value: unknown) {
-  const path = info.outputPath(`${name}.json`);
-  writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
+export const isSample = (value: number | null): value is number =>
+  value !== null && value >= 0 && Number.isFinite(value);
+
+export function summarize<T extends number | null>(batches: Batch<T>[]): Summary;
+export function summarize<T>(batches: Batch<T>[], select: (sample: T) => number | null): Summary;
+export function summarize<T>(
+  batches: Batch<T>[],
+  select: (sample: T) => number | null = (sample) => sample as number | null,
+) {
+  const sets = batches.map(({ samples, ...context }, set) => {
+    const values = samples.map(select);
+    const valid = values.filter(isSample);
+    const missing = values.length - valid.length;
+    return {
+      ...context,
+      set,
+      missing,
+      p50: missing ? null : percentile(valid, 0.5),
+      p95: missing ? null : percentile(valid, 0.95),
+      samples: values.map((ms, index) => ({ index, ms })),
+    };
+  });
+  const middle = (key: "p50" | "p95") =>
+    sets.some((s) => s.missing)
+      ? null
+      : percentile(
+          sets.map((s) => s[key]!),
+          0.5,
+        );
+  return {
+    sets,
+    medianP50: middle("p50"),
+    medianP95: middle("p95"),
+    deferredSets: sets.filter((s) => s.missing).length,
+  };
+}
+
+export async function attachJson(
+  info: TestInfo,
+  name: string,
+  summary: Summary | Record<string, Summary>,
+  details: object = {},
+) {
+  const dir = process.env.DEVBOX_MEASURE_DIR;
+  if (!dir) throw new Error("Missing measurement run");
+  const path = join(dir, `${name}.json`);
+  const rows = "sets" in summary ? { [name]: summary } : summary;
+  const data = {
+    sha: basename(dirname(dir)),
+    run: basename(dir),
+    node: process.version,
+    browser: chromium.executablePath().split("/").at(-3),
+    warmup: WARMUP,
+    testId: info.testId,
+    rows,
+    details,
+  };
+  writeFileSync(path, JSON.stringify(data) + "\n", { flag: "wx" });
   await info.attach(name, { path, contentType: "application/json" });
 }
 
@@ -91,28 +167,4 @@ export async function startChat(stack: Stack, folder: string, title: string, pro
   const target = { kind: "directory" as const, path: folder, projectId: null };
   const params = { requestId: randomUUID(), target, title, profile, prompt, mode: "chat" as const };
   return (await stack.rpc("agents.start", params)).id;
-}
-
-/** Below zero a clock was set back in between. */
-export const isSample = (value: number | null): value is number => value !== null && value >= 0 && value <= WAIT_MS;
-
-/** A set in which something did not appear in time is put off: it must not pass for a fast one. */
-export function summarize(sets: (number | null)[][]) {
-  const each = sets.map((set) => {
-    const seen = set.filter(isSample);
-    if (!set.length || seen.length < set.length) return { deferred: true, missing: set.length - seen.length };
-    return { deferred: false, p50: percentile(seen, 0.5), p95: percentile(seen, 0.95) };
-  });
-  const whole = each.filter((set) => !set.deferred);
-  const middle = (key: "p50" | "p95") => {
-    const values = whole.map((set) => set[key] as number);
-    return values.length ? percentile(values, 0.5) : null;
-  };
-  return {
-    deferredSets: each.length - whole.length,
-    medianP50: middle("p50"),
-    medianP95: middle("p95"),
-    sets: each,
-    samples: sets,
-  };
 }

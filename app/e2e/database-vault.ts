@@ -1,10 +1,9 @@
 /** Identical input for switching views, typing below the grid and switching tabs. */
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { loadavg } from "node:os";
+
 import { join } from "node:path";
 import type { Field, View } from "../src/rpc/gen/rpc";
-import { percentile, RUNS, SETS, WARMUP } from "./measure";
 
 const seed = 1516;
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -108,58 +107,5 @@ export function databaseVault(vault: string, count: 1000 | 5000) {
       writeFileSync(first, firstText.replace("memo: v-0000000", "memo: " + token()));
       return token();
     },
-  };
-}
-
-export const busyLoad = 6;
-export async function recordSets(
-  measure: () => Promise<number>,
-  runs = RUNS,
-  count = SETS,
-  warmup = WARMUP,
-  load = () => loadavg()[0]!,
-) {
-  for (let i = 0; i < warmup; i++) await measure();
-  const sample = async () => {
-    const started = new Date().toISOString();
-    const before = load();
-    const samples: number[] = [];
-    for (let i = 0; i < runs; i++) {
-      const ms = await measure();
-      if (!Number.isFinite(ms) || ms <= 0) throw new Error("Invalid measurement");
-      samples.push(ms);
-    }
-    return { started, load: [before, load()], samples, p50: percentile(samples, 0.5), p95: percentile(samples, 0.95) };
-  };
-  const sets = [];
-  for (let i = 0; i < count; i++) {
-    const discarded = [];
-    for (let attempt = 0; ; attempt++) {
-      const round = await sample();
-      const busy = round.load.some((value) => value >= busyLoad);
-      if (busy && attempt < 3) {
-        discarded.push(round);
-        continue;
-      }
-      sets.push({ ...round, ...(busy && { invalid: "무효" }), discarded });
-      break;
-    }
-  }
-  const valid = sets.filter((set) => !set.invalid);
-  const median = (key: "p50" | "p95") =>
-    valid.length
-      ? percentile(
-          valid.map((set) => set[key]),
-          0.5,
-        )
-      : null;
-  return {
-    runsPerSet: runs,
-    warmup,
-    busyLoad,
-    sets,
-    invalidSets: sets.length - valid.length,
-    medianP50: median("p50"),
-    medianP95: median("p95"),
   };
 }

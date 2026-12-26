@@ -15,6 +15,8 @@ mod idle;
 pub(crate) mod idle_tests;
 mod instruct;
 mod link;
+#[cfg(test)]
+mod measure_tests;
 mod records;
 mod reopen;
 #[cfg(test)]

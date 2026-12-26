@@ -1,26 +1,14 @@
 import { mkdirSync, writeFileSync } from "node:fs";
-import { loadavg } from "node:os";
 import { dirname, join } from "node:path";
 import type { Page } from "@playwright/test";
 import { bigNote, PICTURE } from "./big-note";
-import { databaseVault, recordSets } from "./database-vault";
-import {
-  attachJson,
-  livePane,
-  outputShown,
-  percentile,
-  RUNS,
-  SETS,
-  sampleSets,
-  startChat,
-  useWords,
-  WAIT_MS,
-  WARMUP,
-} from "./measure";
+import { databaseVault } from "./database-vault";
+import { attachJson, livePane, outputShown, sampleSets, startChat, summarize, useWords, WAIT_MS } from "./measure";
+import { tabProjects } from "./measure-fixtures";
 import { expect, test } from "./support";
 
 // Compares builds, so it checks no limit and the normal E2E run skips it. Set DEVBOX_MEASURE=1 to run it.
-test.skip(!process.env.DEVBOX_MEASURE, "측정할 때만 실행한다");
+test.skip(process.env.DEVBOX_MEASURE !== "1", "측정할 때만 실행한다");
 test.use({ runtimeEnabled: true });
 
 const TARGETS = ["shell", "agent", "note", "log", "chat", "blocks", "database"] as const;
@@ -130,7 +118,7 @@ const timesAfterClick = (page: Page, shown: Shown, withFocus: boolean) =>
           if (!root) return;
           if (shown.terminal && root.querySelector('[role="status"]')) return;
           if (shown.editable && root.getAttribute("contenteditable") !== "true") return;
-          if (shown.composer && document.querySelector(shown.composer)?.matches(":disabled") !== false) return;
+          if (shown.composer && !document.querySelector<HTMLElement>(shown.composer)?.isContentEditable) return;
           const wantsFocus = withFocus && !seen.focused && root.contains(document.activeElement);
           if ((seen.drawn && !wantsFocus) || !inSight(root)) return;
           if (!seen.drawn) record("drawn");
@@ -150,7 +138,7 @@ const timesAfterClick = (page: Page, shown: Shown, withFocus: boolean) =>
 
 test("time from the last press to an open target being shown again", async ({ page, stack }, info) => {
   test.setTimeout(40 * 60_000);
-  const projectId = await stack.gammaProjectId();
+  const projectId = await tabProjects(stack);
 
   // 200 KiB in 5,000 lines of 41 bytes.
   const vault = join(stack.home, "notes");
@@ -296,17 +284,11 @@ test("time from the last press to an open target being shown again", async ({ pa
     await page.locator('button[title="blocks.md"]').click();
     await ready("blocks");
     shown.database = { root: '[data-database-host] [role="grid"]', text: data.token() };
-    await page.evaluate(
-      async ([module, path]) => {
-        const { openTarget } = (await import(/* @vite-ignore */ module)) as typeof import("../src/workbench/open");
-        openTarget({ kind: "document", root: "vault", path });
-      },
-      ["/src/workbench/open.ts", data.name] as const,
-    );
+    await page.locator(`button[title="${data.name}"]`).click();
     await expect(page.locator(shown.database.root)).toHaveAttribute("aria-rowcount", "1001", { timeout: 60_000 });
     await ready("database");
   }
-  const targetNames = TARGETS.filter((name) => name !== "database" && (workbench || name !== "blocks"));
+  const targetNames = TARGETS.filter((name) => workbench || (name !== "database" && name !== "blocks"));
 
   const select = async (name: Name) => {
     const tabId = tabIds.get(name);
@@ -341,71 +323,12 @@ test("time from the last press to an open target being shown again", async ({ pa
     }
     return times;
   };
-  // The load and the time of every round, to note beside each set how busy the machine was.
-  const rounds: { at: string; before: number; after: number }[] = [];
-  const noted = async () => {
-    const round = { at: new Date().toISOString(), before: loadavg()[0] as number, after: 0 };
-    const times = await measure();
-    rounds.push({ ...round, after: loadavg()[0] as number });
-    return times;
-  };
-  // Database rounds are separate so a busy set repeats only this target.
-  const database = workbench ? await recordSets(async () => (await measure(["database"])).database.drawn) : undefined;
-  if (process.env.DEVBOX_MEASURE_DATABASE) {
-    if (!database) throw new Error("The database benchmark requires workbench tabs");
-    await attachJson(info, "tab-switch", {
-      environment: "WSL Chromium",
-      screen: "tabs",
-      fixture: data.fixture,
-      runsPerSet: RUNS,
-      warmup: WARMUP,
-      targets: { database: { measured: ["drawn"], targetP95Ms: 100, drawn: database } },
-    });
-    return;
-  }
-  const sets = await sampleSets(noted);
-  const setLoads = Array.from({ length: SETS }, (_, set) => {
-    const own = rounds.slice(WARMUP + set * RUNS, WARMUP + (set + 1) * RUNS);
-    return { started: own[0]?.at, load: [own[0]?.before, own.at(-1)?.after] };
-  });
-  const load = { before: rounds[0]?.before, after: rounds.at(-1)?.after };
-
-  const summarize = (values: number[][]) => {
-    const each = values.map((set) => ({ p50: percentile(set, 0.5), p95: percentile(set, 0.95) }));
-    return {
-      medianP50: percentile(
-        each.map((set) => set.p50),
-        0.5,
-      ),
-      medianP95: percentile(
-        each.map((set) => set.p95),
-        0.5,
-      ),
-      sets: each,
-    };
-  };
-  const targets = Object.fromEntries(
-    targetNames.map((name) => [
-      name,
-      {
-        measured: focuses[name] ? ["drawn", "focused"] : ["drawn"],
-        drawn: summarize(sets.map((set) => set.map((sample) => sample[name].drawn))),
-        ...(focuses[name] && {
-          focused: summarize(sets.map((set) => set.map((sample) => sample[name].focused as number))),
-        }),
-        samples: sets.map((set) => set.map((sample) => sample[name])),
-      },
-    ]),
+  const only = process.env.DEVBOX_MEASURE_DATABASE ? ["database"] : process.env.DEVBOX_MEASURE_TABS?.split(",");
+  const names = targetNames.filter((name) => !only || only.includes(name));
+  if (!names.length || (only && names.length !== only.length)) throw Error("Unknown tab target");
+  const sets = await sampleSets(() => measure(names));
+  const rows = Object.fromEntries(
+    names.map((name) => ["tab-" + name, summarize(sets, (s) => Math.max(s[name].drawn, s[name].focused ?? 0))]),
   );
-  await attachJson(info, "tab-switch", {
-    screen: workbench ? "tabs" : "sections",
-    tabs: [...tabIds.keys()],
-    runsPerSet: RUNS,
-    warmup: WARMUP,
-    startedAt: rounds[0]?.at,
-    load,
-    setLoads,
-    ...(database && { fixture: data.fixture }),
-    targets: { ...targets, ...(database && { database: { measured: ["drawn"], targetP95Ms: 100, drawn: database } }) },
-  });
+  await attachJson(info, "tab-switch", rows, { tabs: [...tabIds.keys()], fixture: data.fixture, sets });
 });
