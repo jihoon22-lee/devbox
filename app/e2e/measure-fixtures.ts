@@ -90,7 +90,7 @@ export function recordOutcome(info: TestInfo, cleaned: boolean) {
     testId: info.testId,
     rows: {},
     failures: Number(info.status === "failed" || !cleaned),
-    interruptions: Number(info.status === "interrupted" || info.status === "timedOut"),
+    interruptions: Number(info.status !== "passed" && info.status !== "failed"),
   };
   writeFileSync(join(dir, "outcome-" + info.testId + ".json"), JSON.stringify(outcome) + "\n", { flag: "wx" });
 }

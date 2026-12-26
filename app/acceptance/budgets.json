@@ -16,7 +16,7 @@
     "suggest-commands": 100,
     "suggest-files": 100,
     "new-shell": 1000,
-    "new-shell-ready": null,
+    "new-shell-pane-ready": null,
     "runs-open": null,
     "commands-1000": null,
     "open-10000": null,
@@ -113,16 +113,16 @@
       "limit": 300
     },
     "sc10-echo": {
-      "runs": 200,
+      "sc10": "p95",
       "limit": 25,
       "p50": 10
     },
     "sc10-ping": {
-      "runs": 20,
+      "sc10": "pingP95",
       "limit": 100
     },
     "sc10-recovery": {
-      "runs": 1,
+      "sc10": "recoveryMs",
       "limit": 1000
     },
     "idle-cpu": {

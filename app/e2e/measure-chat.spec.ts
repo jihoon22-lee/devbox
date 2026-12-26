@@ -11,6 +11,7 @@ import {
   SETS,
   sampleSets,
   startChat,
+  streamAnswer,
   summarize,
   useWords,
   WAIT_MS,
@@ -51,8 +52,7 @@ interface Marks {
   received: Map<string, number>;
   /** The first screen update after it was in the DOM. */
   drawn: Map<string, number>;
-  /** Already on its way to `drawn`. */
-  seen: Set<string>;
+  log?: string;
   headRows?: number;
 }
 
@@ -66,7 +66,7 @@ declare global {
 
 /** Runs in the page before the app does. */
 function watchMarks() {
-  const marks: Marks = { received: new Map(), drawn: new Map(), seen: new Set() };
+  const marks: Marks = { received: new Map(), drawn: new Map() };
   window.marks = marks;
   window.chatPressedAt = 0;
   addEventListener(
@@ -97,61 +97,32 @@ function watchMarks() {
         if (!(data instanceof ArrayBuffer) || data.byteLength <= 9) return;
         const at = now();
         // Behind the header of the frame.
-        for (const mark of newOnes(decoder.decode(new Uint8Array(data, 9)), (mark) => marks.received.has(mark)))
+        for (const mark of newOnes(decoder.decode(new Uint8Array(data, 9)), (mark) => marks.received.has(mark))) {
           marks.received.set(mark, at);
+          if (!marks.log) continue;
+          const selector = marks.log;
+          const index = Number(mark.split(":")[0]);
+          void window
+            .seen(() => {
+              const root = document.querySelector(selector);
+              if (!root || marks.received.get(mark) !== at) return;
+              if (!marks.headRows) return { root, text: "⟦" + mark + "⟧" };
+              // Count only received markers acknowledged by the visible table counter.
+              const match = /처음 ([\d,]+)줄.*?나머지 ([\d,]+)줄/.exec(root.textContent ?? "");
+              if (!match) return;
+              const rows = Number(match[1]!.replaceAll(",", "")) + Number(match[2]!.replaceAll(",", ""));
+              if (rows > marks.headRows + index) return { root, text: "나머지 " + match[2] + "줄" };
+            })
+            .then((drawn) => {
+              if (drawn !== null && marks.received.get(mark) === at) marks.drawn.set(mark, drawn);
+            });
+        }
       });
     }
   };
-  const draw = (found: string[], node: Node) => {
-    if (!found.length) return;
-    for (const mark of found) marks.seen.add(mark);
-    requestAnimationFrame(() => {
-      if (!node.isConnected) return;
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      const box = range.getBoundingClientRect();
-      const log = node.parentElement?.closest('[role="log"]')?.getBoundingClientRect();
-      if (
-        !log ||
-        box.height === 0 ||
-        box.top >= Math.min(innerHeight, log.bottom) ||
-        box.bottom <= Math.max(0, log.top)
-      ) {
-        for (const mark of found) marks.seen.delete(mark);
-        return;
-      }
-      const at = now();
-      for (const mark of found) marks.drawn.set(mark, at);
-    });
-  };
-  new MutationObserver((records) => {
-    for (const record of records) {
-      const nodes = record.type === "characterData" ? [record.target] : record.addedNodes;
-      for (const node of nodes) {
-        if (!node.parentElement?.closest('[role="log"]')) continue;
-        const text = node.textContent ?? "";
-        draw(
-          newOnes(text, (mark) => marks.seen.has(mark)),
-          node,
-        );
-        // One complete line per marker. A coalesced update only covers the
-        // number of extra rows the visible counter actually acknowledges.
-        if (!marks.headRows) continue;
-        const caption = node.parentElement.textContent ?? "";
-        const match = /처음 ([\d,]+)줄.*?나머지 ([\d,]+)줄/.exec(caption);
-        if (!match) continue;
-        const count = Number(match[1]!.replaceAll(",", "")) + Number(match[2]!.replaceAll(",", "")) - marks.headRows;
-        draw(
-          [...marks.received.keys()].filter((mark) => !marks.seen.has(mark) && Number(mark.split(":")[0]) < count),
-          node,
-        );
-      }
-    }
-  }).observe(document, { childList: true, characterData: true, subtree: true });
 }
 
-// The head of "1MiB" leaves room for the pieces: above 1 MiB the daemon cuts the middle out.
-const ALL = { "100KiB": 100 * 1024, "1MiB": 1000 * 1024 };
+const ALL = { "100KiB": 100 * 1024, "1MiB": 1024 * 1024 };
 const SIZES = process.env.DEVBOX_MEASURE_SMALL ? { "100KiB": ALL["100KiB"] } : ALL;
 
 test("streamed text reaches the screen", async ({ page, stack }, info) => {
@@ -167,24 +138,29 @@ test("streamed text reaches the screen", async ({ page, stack }, info) => {
     for (const [size, bytes] of Object.entries(SIZES)) {
       const name = `stream-${shape}-${size}`;
       names.push(name);
+      const answers = [];
       const total: Batch<number | null>[] = [];
       const received: Batch<number | null>[] = [];
       for (let set = 0; set < SETS; set++) {
         const title = `${name}-${set}`;
         const id = await startChat(stack, folder, title, "hello");
         const marked = Array.from({ length: RUNS }, (_, n) => piece(`⟦${n}:$now⟧`));
-        const tail = [...lead(bytes), ...marked, ...TRAIL];
-        const prefix = head(bytes);
+        const prefix = head(Math.min(bytes, 1000 * 1024));
         const first = shape === "table" ? prefix.slice(0, prefix.lastIndexOf("\n") + 1) : prefix;
+        // $now expands to 13 decimal digits. Keep the final marker inside the daemon's 1 MiB limit.
+        const remaining = bytes - Buffer.byteLength((first + marked.join("")).replaceAll("$now", "0".repeat(13)));
+        if (remaining > 0) marked[RUNS - 1] = marked[RUNS - 1]!.replace("⟧", "⟧" + " ".repeat(remaining));
+        const tail = [...lead(bytes), ...marked, ...TRAIL];
         writeFileSync(join(folder, `${name}.json`), JSON.stringify({ head: first, tail, every: 20 }));
         await idle(stack, id);
         await show(page, id, title, "echo: hello");
         await page.evaluate(
-          (headRows) => {
+          ({ headRows, id }) => {
+            window.marks.log = `[data-pane-target="agent:${id}"] [role="log"]`;
             window.marks.headRows = headRows;
-            for (const times of [window.marks.received, window.marks.drawn, window.marks.seen]) times.clear();
+            for (const times of [window.marks.received, window.marks.drawn]) times.clear();
           },
-          shape === "table" ? first.split("\n").length - 3 : 0,
+          { id, headRows: shape === "table" ? first.split("\n").length - 3 : 0 },
         );
         const finish = beginSet();
         await submit(stack, id, `say: ${name}.json`);
@@ -192,6 +168,17 @@ test("streamed text reaches the screen", async ({ page, stack }, info) => {
         await page
           .waitForFunction((count) => window.marks.drawn.size >= count, RUNS, { timeout: WAIT_MS + tail.length * 20 })
           .catch(() => {});
+        await idle(stack, id, WAIT_MS + tail.length * 20);
+        // The synthetic echo after a 1 MiB answer occupies a separate timeline page.
+        const { items } = await stack.rpc("agents.timeline", { id, limit: 1 });
+        const echo = items[0];
+        if (echo?.body.kind !== "answer" || echo.body.text !== `echo: say: ${name}.json`)
+          throw Error("Missing final echo");
+        const [answer] = (await stack.rpc("agents.timeline", { id, before: echo.position, limit: 1 })).items;
+        const text =
+          answer?.body.kind === "answer" && !answer.open && answer.turn === echo.turn ? answer.body.text : "";
+        const evidence = streamAnswer(text, first + marked.join(""), RUNS);
+        answers.push(evidence);
         const samples = await page.evaluate(() =>
           [...window.marks.drawn].map(([mark, drawn]) => ({
             index: Number(mark.split(":")[0]),
@@ -202,18 +189,21 @@ test("streamed text reaches the screen", async ({ page, stack }, info) => {
         const whole = (key: "total" | "received") =>
           Array.from({ length: RUNS }, (_, n) => {
             const matches = samples.filter((s) => s.index === n);
-            const value = matches.length === 1 ? matches[0]?.[key] : undefined;
-            return value === undefined || Number.isNaN(value) ? null : value;
+            const value =
+              evidence.valid && evidence.bytes >= bytes && matches.length === 1 ? matches[0]?.[key] : undefined;
+            return value === undefined || !Number.isFinite(value) || value < 0 ? null : value;
           });
         total.push(finish(whole("total")));
         received.push(finish(whole("received")));
-        // The last marker is on screen before the quiet pieces end, and a running turn is not closed.
-        await idle(stack, id, WAIT_MS + tail.length * 20);
         await stack.rpc("agents.close", { id, stopRunning: true });
       }
       const summary = { total: summarize(total), received: summarize(received) };
-      await attachJson(info, name, { [name + "-total"]: summary.total, [name + "-received"]: summary.received });
-      measured(`${name} total`, summary.total);
+      await attachJson(
+        info,
+        name,
+        { [name + "-total"]: summary.total, [name + "-received"]: summary.received },
+        { answers },
+      );
       measured(`${name} received`, summary.received);
     }
   }
@@ -248,39 +238,28 @@ test("a conversation of 10,000 items opens", async ({ page, stack }, info) => {
  */
 const requestShown = (page: Page, number: number, title: string) =>
   page.evaluate(
-    ({ number, title, wait }) =>
-      new Promise<Record<"card" | "row" | "bell", number | null> & { asked: number | null }>((resolve) => {
-        const marked = new RegExp(`⟦${number}:(\\d+)⟧`);
-        const unread = () =>
-          Number(document.querySelector('button[aria-label^="알림 "]')?.getAttribute("aria-label")?.match(/\d+/)?.[0]);
-        const before = unread();
-        const times = { card: null, row: null, bell: null } as Record<"card" | "row" | "bell", number | null>;
-        const found = new Set<string>();
-        const done = () => {
-          observer.disconnect();
-          clearTimeout(timer);
-          const mark = [...window.marks.received.keys()].find((mark) => mark.startsWith(`${number}:`));
-          resolve({ ...times, asked: mark ? Number(mark.split(":")[1]) : null });
-        };
-        const record = (name: keyof typeof times) => {
-          found.add(name);
-          requestAnimationFrame(() => {
-            times[name] = Date.now();
-            if (Object.values(times).every((time) => time !== null)) done();
-          });
-        };
-        const holds = (selector: string, test: (text: string) => boolean) =>
-          [...document.querySelectorAll(selector)].some((element) => test(element.textContent ?? ""));
-        const check = () => {
-          if (!found.has("card") && holds("[data-card], [data-request]", (text) => marked.test(text))) record("card");
-          const waiting = '[aria-label="목록"] [data-state="waiting"]';
-          if (!found.has("row") && holds(waiting, (text) => text.includes(title))) record("row");
-          if (!found.has("bell") && unread() > before) record("bell");
-        };
-        const observer = new MutationObserver(check);
-        const timer = setTimeout(done, wait);
-        observer.observe(document, { childList: true, characterData: true, attributes: true, subtree: true });
-      }),
+    async ({ number, title, wait }) => {
+      const bellButton = () => document.querySelector('button[aria-label^="알림 "]');
+      const unread = () => Number(bellButton()?.getAttribute("aria-label")?.match(/\d+/)?.[0]);
+      const before = unread();
+      const marked = new RegExp(`⟦${number}:\\d+⟧`);
+      const [card, row, bell] = await Promise.all([
+        window.seen(() => {
+          for (const root of document.querySelectorAll("[data-card], [data-request]")) {
+            const text = root.textContent?.match(marked)?.[0];
+            if (text) return { root, text };
+          }
+        }, wait),
+        window.seen(() => {
+          const rows = document.querySelectorAll('[aria-label="목록"] [data-state="waiting"]');
+          return { root: [...rows].find((r) => r.textContent?.includes(title)) ?? null, text: title };
+        }, wait),
+        window.seen(() => (unread() > before ? { root: bellButton() } : undefined), wait),
+      ]);
+      const mark = [...window.marks.received.keys()].find((mark) => mark.startsWith(`${number}:`));
+      const unix = (at: number | null) => (at === null ? null : performance.timeOrigin + at);
+      return { card: unix(card), row: unix(row), bell: unix(bell), asked: mark ? Number(mark.split(":")[1]) : null };
+    },
     { number, title, wait: WAIT_MS },
   );
 
@@ -333,28 +312,20 @@ test("an approval request is shown", async ({ page, stack }, info) => {
  * `window.chatTyped` is when the next letter in `box` was painted, on the Unix clock. Awaited before the press: in
  * a busy page a key is handled ahead of a script that was sent before it.
  */
-const listenForLetter = (page: Page, box: string) =>
+const listenForLetter = (page: Page, box: string, text: string) =>
   page.evaluate(
-    ({ box, wait }) => {
-      window.chatTyped = new Promise((resolve) => {
-        const input = document.querySelector(box) as HTMLElement;
-        const done = (value: number | null) => {
-          clearTimeout(timer);
-          input.removeEventListener("input", drawn);
-          resolve(value);
-        };
-        // A frame calls its functions before it lays out and paints: a message sent from one comes after that.
-        const drawn = () =>
-          requestAnimationFrame(() => {
-            const { port1, port2 } = new MessageChannel();
-            port1.onmessage = () => done(Date.now());
-            port2.postMessage(null);
-          });
-        input.addEventListener("input", drawn, { once: true });
-        const timer = setTimeout(() => done(null), wait);
-      });
+    ({ box, text, wait }) => {
+      const input = document.querySelector<HTMLElement>(box);
+      window.chatTyped = window
+        .seen(() => {
+          const root = input?.querySelector(".cm-line");
+          if (!input?.isContentEditable || !input.contains(document.activeElement) || root?.textContent !== text)
+            return;
+          return { root, text, control: input };
+        }, wait)
+        .then((at) => (at === null ? null : performance.timeOrigin + at));
     },
-    { box, wait: WAIT_MS },
+    { box, text, wait: WAIT_MS },
   );
 
 /** The composer is a text box without a value: only an empty one shows what can be written. */
@@ -368,8 +339,8 @@ async function clear(input: Locator) {
  * From the press itself, not from the time its event names: an event of a composition is made only once the page
  * has time for it, and the wait before that is what a user feels.
  */
-async function typed(page: Page, box: string, press: () => Promise<unknown>) {
-  await listenForLetter(page, box);
+async function typed(page: Page, box: string, text: string, press: () => Promise<unknown>) {
+  await listenForLetter(page, box, text);
   const pressed = Date.now();
   await press();
   const painted = await page.evaluate(() => window.chatTyped);
@@ -410,16 +381,24 @@ test("typing while four answers stream", async ({ page, stack }, info) => {
     ime.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
   const measure = async () => {
     await input.focus();
-    const latin = await typed(page, box, () => page.keyboard.press("a"));
+    const latin = await typed(page, box, "a", () => page.keyboard.press("a"));
     await clear(input);
     // One step of a composition: from "하" to "한". No input method of the system takes part.
     await compose("하");
-    const hangul = await typed(page, box, () => compose("한"));
+    const hangul = await typed(page, box, "한", () => compose("한"));
     await ime.send("Input.insertText", { text: "한" });
     await clear(input);
     return { latin, hangul };
   };
-  const turns = () => Promise.all(ids.map(async (id) => (await stack.rpc("agents.conversation", { id })).turn?.id));
+  const turns = () =>
+    Promise.all(
+      ids.map(async (id) => {
+        const turn = (await stack.rpc("agents.conversation", { id })).turn?.id;
+        const { items } = await stack.rpc("agents.timeline", { id });
+        const answer = items.findLast((item) => item.turn === turn && item.open && item.body.kind === "answer");
+        return { turn, length: answer?.body.kind === "answer" ? answer.body.text.length : 0 };
+      }),
+    );
   const sets: Batch<Awaited<ReturnType<typeof measure>>>[] = [];
   const streamed: boolean[] = [];
   for (let set = 0; set < SETS; set++) {
@@ -431,14 +410,19 @@ test("typing while four answers stream", async ({ page, stack }, info) => {
     for (const id of ids) await submit(stack, id, "say: say.json");
     for (const id of ids) await expect(log(page, id)).toContainText(begun, { timeout: WAIT_MS });
     if (set === 0) for (let run = 0; run < WARMUP; run++) await measure();
+    const before = await turns();
     const finish = beginSet();
     const samples = [];
     for (let run = 0; run < RUNS; run++) samples.push(await measure());
     sets.push(finish(samples));
     const running = await turns();
-    // All four were still streaming at the end.
-    streamed.push(running.every((turn) => turn !== undefined && turn !== null));
-    for (const [at, turn] of running.entries()) {
+    streamed.push(
+      running.every(
+        ({ turn, length }, i) =>
+          !!turn && turn === before[i]?.turn && before[i]!.length > 0 && length > before[i]!.length,
+      ),
+    );
+    for (const [at, { turn }] of running.entries()) {
       const id = ids[at] as string;
       const { generation } = await stack.rpc("agents.conversation", { id });
       if (turn) await stack.rpc("agents.interrupt", { id, generation, what: { type: "turn", turn } });

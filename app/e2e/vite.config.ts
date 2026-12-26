@@ -10,6 +10,7 @@ export default defineConfig({
   ...config,
   cacheDir,
   ...(process.env.DEVBOX_MEASURE === "1" && {
+    define: { ...config.define, __DEVBOX_MEASURE__: true },
     build: {
       outDir: join(process.env.DEVBOX_MEASURE_BUILD || cacheDir, "site"),
       rollupOptions: { input: ["index.html", "e2e/commands.html"] },

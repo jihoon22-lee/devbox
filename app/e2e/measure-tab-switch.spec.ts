@@ -3,7 +3,17 @@ import { dirname, join } from "node:path";
 import type { Page } from "@playwright/test";
 import { bigNote, PICTURE } from "./big-note";
 import { databaseVault } from "./database-vault";
-import { attachJson, livePane, outputShown, sampleSets, startChat, summarize, useWords, WAIT_MS } from "./measure";
+import {
+  attachJson,
+  installSeen,
+  livePane,
+  outputShown,
+  sampleSets,
+  startChat,
+  summarize,
+  useWords,
+  WAIT_MS,
+} from "./measure";
 import { tabProjects } from "./measure-fixtures";
 import { expect, test } from "./support";
 
@@ -21,6 +31,7 @@ interface Shown {
   text: string;
   /** A terminal is not drawn while its overlay says it is attaching. */
   terminal?: boolean;
+  grid?: boolean;
   editable?: boolean;
   /** A box that has to take text as well. */
   composer?: string;
@@ -80,61 +91,55 @@ async function keepTab(page: Page) {
  */
 const timesAfterClick = (page: Page, shown: Shown, withFocus: boolean) =>
   page.evaluate(
-    ({ shown, withFocus, wait }) =>
-      new Promise<Times>((resolve, reject) => {
-        window.targetPressedAt = 0;
-        const times: Partial<Times> = {};
-        const seen = { drawn: false, focused: false };
-        const inSight = (root: Element) => {
-          const lines = shown.lines ? root.querySelector(shown.lines) : root;
-          if (!lines?.textContent?.includes(shown.text)) return false;
-          const holds = (element: Element) => element.textContent?.includes(shown.text) ?? false;
-          const leaf = [lines, ...lines.querySelectorAll("*")].find(
-            (element) => holds(element) && ![...element.children].some(holds),
-          );
-          if (!leaf) return false;
-          const at = leaf.getBoundingClientRect();
-          const box = root.getBoundingClientRect();
-          return at.height > 0 && at.bottom > Math.max(box.top, 0) && at.top < Math.min(box.bottom, innerHeight);
-        };
-        const stop = () => {
-          observer.disconnect();
-          clearTimeout(timer);
-          removeEventListener("focusin", check, true);
-          removeEventListener("scroll", check, true);
-        };
-        const record = (key: keyof Times) => {
-          seen[key] = true;
-          requestAnimationFrame(() => {
-            times[key] = performance.now() - window.targetPressedAt;
-            if (times.drawn === undefined || (withFocus && times.focused === undefined)) return;
-            stop();
-            resolve(times as Times);
-          });
-        };
-        const check = () => {
+    async ({ shown, withFocus, wait }) => {
+      window.targetPressedAt = 0;
+      const time = async (focus: boolean) => {
+        const at = await window.seen(() => {
           if (!window.targetPressedAt) return;
-          const root = document.querySelector(shown.root);
-          if (!root) return;
+          const root = document.querySelector<HTMLElement>(shown.root);
+          if (!root || (focus && !root.contains(document.activeElement))) return;
           if (shown.terminal && root.querySelector('[role="status"]')) return;
-          if (shown.editable && root.getAttribute("contenteditable") !== "true") return;
-          if (shown.composer && !document.querySelector<HTMLElement>(shown.composer)?.isContentEditable) return;
-          const wantsFocus = withFocus && !seen.focused && root.contains(document.activeElement);
-          if ((seen.drawn && !wantsFocus) || !inSight(root)) return;
-          if (!seen.drawn) record("drawn");
-          if (wantsFocus) record("focused");
-        };
-        const observer = new MutationObserver(check);
-        const timer = setTimeout(() => {
-          stop();
-          reject(new Error(`${shown.root} was not ready: drawn ${seen.drawn}, focused ${seen.focused}`));
+          const input = shown.composer ? document.querySelector<HTMLElement>(shown.composer) : root;
+          if ((shown.editable || shown.composer) && !input?.isContentEditable) return;
+          const control = shown.grid
+            ? root.querySelector('[role="gridcell"][aria-selected="true"][tabindex="0"]')
+            : input;
+          return { root: shown.lines ? root.querySelector(shown.lines) : root, text: shown.text, control };
         }, wait);
-        observer.observe(document, { childList: true, characterData: true, attributes: true, subtree: true });
-        addEventListener("focusin", check, true);
-        addEventListener("scroll", check, true);
-      }),
+        if (at === null) throw Error(shown.root + " did not become ready");
+        return at - window.targetPressedAt;
+      };
+      const [drawn, focused] = await Promise.all([time(false), withFocus ? time(true) : undefined]);
+      return { drawn, focused };
+    },
     { shown, withFocus, wait: WAIT_MS },
   );
+
+test("a hidden, clipped or reverted edit waits for the painted marker", async ({ page }) => {
+  await page.evaluate(installSeen);
+  await page.setContent(
+    '<div style="overflow:hidden;height:44px;line-height:20px;visibility:hidden">before<br>marker</div>',
+  );
+  const result = await page.evaluate(async () => {
+    const root = document.querySelector("div")!;
+    const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    const painted = window.seen(() => ({ root, text: "marker" }));
+    for (let i = 0; i < 3; i++) await frame();
+    root.style.height = "22px";
+    root.style.visibility = "visible";
+    await frame();
+    await frame();
+    root.textContent = "marker";
+    await frame();
+    root.textContent = "before";
+    await frame();
+    const shown = performance.now();
+    root.textContent = "marker";
+    const at = await painted;
+    return { deferred: at !== null && at >= shown, missing: await window.seen(() => ({ root, text: "absent" }), 80) };
+  });
+  expect(result).toEqual({ deferred: true, missing: null });
+});
 
 test("time from the last press to an open target being shown again", async ({ page, stack }, info) => {
   test.setTimeout(40 * 60_000);
@@ -200,6 +205,7 @@ test("time from the last press to an open target being shown again", async ({ pa
   const said = async () => JSON.stringify(await stack.rpc("agents.timeline", { id: chat }));
   await expect.poll(said, { timeout: WAIT_MS }).toContain("echo: say: big.json");
 
+  await page.addInitScript(installSeen);
   await page.addInitScript((id) => {
     localStorage.setItem("devbox.currentProject", JSON.stringify({ state: { id }, version: 0 }));
     window.targetPressedAt = 0;
@@ -289,7 +295,7 @@ test("time from the last press to an open target being shown again", async ({ pa
     await present("blocks");
     await note("blocks.md").click();
     await ready("blocks");
-    shown.database = { root: '[data-database-host] [role="grid"]', text: data.token() };
+    shown.database = { root: '[data-database-host] [role="grid"]', grid: true, text: data.token() };
     await note(data.name).click();
     await expect(page.locator(shown.database.root)).toHaveAttribute("aria-rowcount", "1001", { timeout: 60_000 });
     await ready("database");

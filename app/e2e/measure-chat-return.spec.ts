@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { attachJson, sampleSets, startChat, summarize, useWords, WAIT_MS } from "./measure";
-import { idle, log, open, openedAfterClick, SHAPES, show, submit } from "./measure-chat-fixtures";
+import { attachJson, RUNS, SETS, sampleSets, startChat, summarize, useWords, WAIT_MS, WARMUP } from "./measure";
+import { idle, log, open, openedAfterClick, SHAPES, show } from "./measure-chat-fixtures";
 import { expect, test } from "./support";
 
 test.skip(process.env.DEVBOX_MEASURE !== "1", "측정할 때만 실행한다");
@@ -20,10 +20,39 @@ for (const [size, bytes] of [
     test.setTimeout(20 * 60_000);
     useWords(stack);
     const folder = join(stack.home, "return");
-    const id = await startChat(stack, folder, "Growing", "hello");
     const other = await startChat(stack, join(stack.home, "other"), "Other", "hello");
-    await idle(stack, id);
     await idle(stack, other);
+
+    // Gate each append on the previous tab having gone away. The final visit reaches the byte limit.
+    const pieces = Array.from(
+      { length: WARMUP + RUNS * SETS },
+      (_, i) => "\n\nreturn-" + size + "-" + String(i).padStart(4, "0") + "!",
+    );
+    const initial = bytes - Buffer.byteLength(pieces.join(""));
+    const mixed = SHAPES.mixed!.head(initial);
+    const prefix = mixed.slice(0, mixed.lastIndexOf("## 제목"));
+    const head = prefix + "x".repeat(initial - Buffer.byteLength(prefix));
+    const gate = (i: number) => join(folder, "visit-" + i);
+    const event = (type: string, value: object) => ({ event: { type, value } });
+    const turn = "$turn",
+      key = "growing";
+    const item = (key: string, text: string, open: boolean) =>
+      event("item", { key, turn, open, body: { kind: "answer", questions: [], text } });
+    const append = (text: string) => event("append", { key, text });
+    const actions = [
+      event("accepted", { instruction: "$id" }),
+      event("turnStarted", { turn, by: "user", quiet: false }),
+      item("greeting", "echo: hello", false),
+      { waitFor: gate(-1) },
+      item(key, "", true),
+      ...head.match(/[\s\S]{1,16384}/gu)!.map(append),
+      ...pieces.flatMap((piece, i) => [{ waitFor: gate(i) }, append(piece)]),
+      { waitFor: gate(pieces.length) },
+      event("closed", { key, status: "done" }),
+      event("turnEnded", { turn, end: { type: "completed" } }),
+    ];
+    writeFileSync(stack.chatScript, JSON.stringify([{ on: "words" }, { on: "instruct", do: actions }]));
+    const id = await startChat(stack, folder, "Growing", "hello");
     await page.addInitScript(() => {
       addEventListener(
         "click",
@@ -51,24 +80,23 @@ for (const [size, bytes] of [
     const anchor = await keep();
     await expect(log(page, id)).toHaveCount(0);
 
-    // Grow off screen to the exact size once. Empty pieces keep the same
-    // answer open, without changing the amount to render on successive visits.
-    const marker = "return-end-" + size;
-    const last = "\n\n" + marker;
-    const mixed = SHAPES.mixed!.head(bytes - Buffer.byteLength(last));
-    const prefix = mixed.slice(0, mixed.lastIndexOf("## 제목"));
-    const head = prefix + "x".repeat(bytes - Buffer.byteLength(prefix + last)) + last;
-    writeFileSync(join(folder, "answer.json"), JSON.stringify({ head, tail: Array(1200).fill(""), every: 1000 }));
-    await submit(stack, id, "say: answer.json");
+    let expected = head;
+    let visit = 0;
     const complete = async () => {
       const { items } = await stack.rpc("agents.timeline", { id });
-      return items.some((item) => item.open && item.body.kind === "answer" && item.body.text === head);
+      return items.some((item) => item.open && item.body.kind === "answer" && item.body.text === expected);
     };
+    writeFileSync(gate(-1), "");
     await expect.poll(complete, { timeout: WAIT_MS }).toBe(true);
     const sets = await sampleSets(async () => {
       await anchor.click();
       await expect(log(page, other)).toBeVisible();
       await expect(log(page, id)).toHaveCount(0);
+      const piece = pieces[visit]!;
+      expected += piece;
+      writeFileSync(gate(visit++), "");
+      await expect.poll(complete, { timeout: WAIT_MS, intervals: [30, 80, 180] }).toBe(true);
+      const marker = piece.trim();
       const [ms] = await Promise.all([openedAfterClick(page, id, marker), target.click()]);
       if (ms === null) throw Error("The last line and editable composer did not appear");
       const longest = await page.evaluate(() =>
@@ -80,14 +108,17 @@ for (const [size, bytes] of [
             .map((e) => e.duration),
         ),
       );
-      return { ms, longest };
+      return { ms, longest, marker, bytes: Buffer.byteLength(expected) };
     });
     expect(await complete()).toBe(true);
+    expect(Buffer.byteLength(expected)).toBe(bytes);
+    writeFileSync(gate(pieces.length), "");
+    await idle(stack, id);
     await attachJson(
       info,
       "chat-return-" + size,
       summarize(sets, (s) => s.ms),
-      { bytes, sets },
+      { bytes, intact: true, sets },
     );
   });
 }

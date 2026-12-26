@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
-import { WAIT_MS } from "./measure";
+import { installSeen, WAIT_MS } from "./measure";
 import { expect, type Stack } from "./support";
 
 const COMPOSER = '[aria-label="에이전트에게 보낼 지시"]';
@@ -15,6 +15,7 @@ const log = (page: Page, id: string) => page.locator(`[data-pane-target="agent:$
 const composer = (page: Page, id: string) => page.locator(`[data-pane-target="agent:${id}"] ${COMPOSER}`);
 
 async function open(page: Page, stack: Stack) {
+  await page.addInitScript(installSeen);
   await page.goto(`/agents?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom`);
   await expect(page.getByText("데몬 연결됨")).toBeVisible();
 }
@@ -67,35 +68,16 @@ function filled(bytes: number, block: (n: number) => string) {
 /** The time from the click until the last row is in sight and the composer takes text. */
 const openedAfterClick = (page: Page, id: string, text: string) =>
   page.evaluate(
-    ({ pane, box, text, wait }) =>
-      new Promise<number | null>((resolve) => {
-        window.chatPressedAt = 0;
-        const done = (value: number | null) => {
-          observer.disconnect();
-          clearTimeout(timer);
-          removeEventListener("scroll", check, true);
-          resolve(value);
-        };
-        let found = false;
-        const check = () => {
-          if (found || !window.chatPressedAt) return;
-          const root = document.querySelector(`${pane} [role="log"]`);
-          const input = document.querySelector<HTMLElement>(`${pane} ${box}`);
-          if (!root || !input?.isContentEditable || !root.textContent?.includes(text)) return;
-          const leaf = [...root.querySelectorAll("*")].findLast(
-            (element) => !element.children.length && element.textContent === text,
-          );
-          const at = leaf?.getBoundingClientRect();
-          const frame = root.getBoundingClientRect();
-          if (!at?.height || at.bottom <= frame.top || at.top >= Math.min(frame.bottom, innerHeight)) return;
-          found = true;
-          requestAnimationFrame(() => done(performance.now() - window.chatPressedAt));
-        };
-        const observer = new MutationObserver(check);
-        const timer = setTimeout(() => done(null), wait);
-        observer.observe(document, { childList: true, characterData: true, attributes: true, subtree: true });
-        addEventListener("scroll", check, true);
-      }),
+    async ({ pane, box, text, wait }) => {
+      window.chatPressedAt = 0;
+      const at = await window.seen(() => {
+        if (!window.chatPressedAt) return;
+        const control = document.querySelector<HTMLElement>(pane + " " + box);
+        if (!control?.isContentEditable) return;
+        return { root: document.querySelector(pane + ' [role="log"]'), text, control };
+      }, wait);
+      return at === null ? null : at - window.chatPressedAt;
+    },
     { pane: `[data-pane-target="agent:${id}"]`, box: COMPOSER, text, wait: WAIT_MS },
   );
 

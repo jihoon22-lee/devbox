@@ -52,6 +52,6 @@ test("time from Ctrl+Shift+T to the first output of a new shell", async ({ page,
   const sets = await sampleSets(measure);
   await attachJson(info, "new-shell", {
     "new-shell": summarize(sets, (s) => s.output),
-    "new-shell-ready": summarize(sets, (s) => s.ready),
+    "new-shell-pane-ready": summarize(sets, (s) => s.ready),
   });
 });

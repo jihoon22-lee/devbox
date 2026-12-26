@@ -5,8 +5,9 @@ import { dirname, join } from "node:path";
 import type { Page } from "@playwright/test";
 import { bigNote, PICTURE, typingPlace } from "./big-note";
 import { databaseVault } from "./database-vault";
+import { hangulSteps } from "./hangul";
 import { Ime } from "./ime";
-import { attachJson, beginSet, RUNS, SETS, sampleSets, summarize, WAIT_MS, WARMUP } from "./measure";
+import { attachJson, beginSet, installSeen, RUNS, SETS, sampleSets, summarize, WAIT_MS, WARMUP } from "./measure";
 import { expect, test } from "./support";
 
 // Compares builds, so it checks no limit and the normal E2E run skips it. Set DEVBOX_MEASURE=1 to run it.
@@ -19,32 +20,47 @@ type Kind = (typeof KINDS)[number];
 
 declare global {
   interface Window {
-    noteKeys: { kind?: Kind | "move"; starts: number[]; ends: number[] };
+    noteKeys: {
+      kind?: Kind | "move";
+      expected: string[];
+      before: string;
+      after: string;
+      pending?: Promise<number | null>;
+    };
   }
 }
 
-/** Times a key from its event to the first moment after the next screen is drawn. */
+/** An IME commit and new composition may belong to the same key. Start on its first event. */
 function watchKeys() {
-  window.noteKeys = { starts: [], ends: [] };
+  window.noteKeys = { expected: [], before: "", after: "" };
   const started = (at: number) => {
     const keys = window.noteKeys;
-    keys.starts.push(at);
-    requestAnimationFrame(() => {
-      // Delivered after that frame's style, layout and paint.
-      const channel = new MessageChannel();
-      channel.port1.onmessage = () => {
-        keys.ends.push(performance.now());
-        channel.port1.close();
-      };
-      channel.port2.postMessage(0);
-    });
+    if (keys.pending || !keys.expected.length) return;
+    const edit = keys.expected.shift()!;
+    keys.pending = window
+      .seen(() => {
+        const cell = keys.kind === "표의 칸";
+        const control = document.querySelector<HTMLElement>(
+          cell ? '[aria-label="100행 5열"]' : '[aria-label="노트 편집기"]',
+        );
+        if (!control?.isContentEditable || !control.contains(document.activeElement)) return;
+        const root = cell ? control : document.getSelection()?.focusNode?.parentElement?.closest(".cm-line");
+        if (!root || !control.contains(root)) return;
+        if (keys.kind === "move") {
+          if (!root.previousElementSibling?.textContent?.includes("513xxx") || !root.textContent?.includes(edit))
+            return;
+        } else if (root.textContent !== keys.before + edit + keys.after) return;
+        if (keys.kind === "move") return { root, control, text: edit };
+        return { root, control, text: edit.at(-1), offset: keys.before.length + edit.length - 1 };
+      })
+      .then((end) => (end === null ? null : end - at));
   };
   addEventListener(
     "keydown",
     (event) => {
-      if (window.noteKeys.kind === "move" && event.altKey && event.key === "ArrowDown") started(event.timeStamp);
-      if ((window.noteKeys.kind === "latin" || window.noteKeys.kind === "표의 칸") && event.key.length === 1)
-        started(event.timeStamp);
+      const kind = window.noteKeys.kind;
+      if (kind === "move" && event.altKey && event.key === "ArrowDown") started(event.timeStamp);
+      if ((kind === "latin" || kind === "표의 칸") && event.key.length === 1) started(event.timeStamp);
     },
     true,
   );
@@ -57,25 +73,17 @@ function watchKeys() {
   );
 }
 
-/**
- * The time of the one key just typed. A jamo that moves on commits first, which is an event of its own, so it
- * runs from the first event to the last screen.
- */
 async function sample(page: Page) {
-  await page.waitForFunction(
-    () => window.noteKeys.starts.length > 0 && window.noteKeys.ends.length === window.noteKeys.starts.length,
-    undefined,
-    { timeout: WAIT_MS },
-  );
-  const time = await page.evaluate(() => {
-    const { starts, ends } = window.noteKeys;
-    const time = (ends.at(-1) as number) - (starts[0] as number);
-    starts.length = 0;
-    ends.length = 0;
-    return time;
+  return page.evaluate(async () => {
+    const keys = window.noteKeys;
+    if (!keys.pending) {
+      keys.expected.shift();
+      return null;
+    }
+    const elapsed = await keys.pending;
+    keys.pending = undefined;
+    return elapsed;
   });
-  if (!(time > 0)) throw new Error(`Bad key time: ${time}`);
-  return time;
 }
 
 /** Use the editor's search to bring even a virtualized line into view. */
@@ -198,6 +206,7 @@ test("time from a key to the screen that shows it, in a note", async ({ page, st
       "base64",
     ),
   );
+  await page.addInitScript(installSeen);
   await page.addInitScript(watchKeys);
   const cdp = await page.context().newCDPSession(page);
   const ime = new Ime(page, cdp);
@@ -206,21 +215,41 @@ test("time from a key to the screen that shows it, in a note", async ({ page, st
 
   /** Types `count` keys of a kind and returns their times and the text they made. */
   const keys = async (kind: Kind, count: number) => {
-    const times: number[] = [];
-    let text = "";
-    await page.evaluate((kind) => {
-      window.noteKeys = { kind, starts: [], ends: [] };
-    }, kind);
+    const times: (number | null)[] = [];
+    const text =
+      kind === "hangul"
+        ? "한".repeat(Math.ceil(count / 3))
+        : Array.from({ length: count }, () => latin[typedLatin++ % latin.length]).join("");
+    let committed = "";
+    const expected =
+      kind === "hangul"
+        ? hangulSteps(text).map((step) => {
+            committed += step.commit;
+            return committed + step.preview;
+          })
+        : Array.from(text, (_, i) => text.slice(0, i + 1));
+    await page.evaluate(
+      ({ kind, expected }) => {
+        const selection = document.getSelection()!;
+        const range = selection.getRangeAt(0).cloneRange();
+        const line =
+          kind === "표의 칸"
+            ? document.querySelector('[aria-label="100행 5열"]')
+            : selection.focusNode?.parentElement?.closest(".cm-line");
+        if (!line || !line.contains(range.startContainer)) throw Error("Missing typing position");
+        range.setStart(line, 0);
+        const at = range.toString().length;
+        const content = line.textContent ?? "";
+        window.noteKeys = { kind, expected, before: content.slice(0, at), after: content.slice(at) };
+      },
+      { kind, expected },
+    );
     if (kind !== "hangul") {
-      for (let n = 0; n < count; n++) {
-        const key = latin[typedLatin++ % latin.length] as string;
+      for (const key of text) {
         await page.keyboard.press(key);
         times.push(await sample(page));
-        text += key;
       }
     } else {
-      // Three jamo make each syllable; the composition is committed after the last one.
-      text = "한".repeat(Math.ceil(count / 3));
       await ime.type(text, {
         onStep: async () => {
           const time = await sample(page);
@@ -229,7 +258,7 @@ test("time from a key to the screen that shows it, in a note", async ({ page, st
       });
     }
     await page.evaluate(() => {
-      window.noteKeys = { starts: [], ends: [] };
+      window.noteKeys.kind = undefined;
     });
     if (times.length !== count) throw new Error(`${times.length} samples for ${count} ${kind} keys`);
     return { times, text };
@@ -351,7 +380,7 @@ test("time from a key to the screen that shows it, in a note", async ({ page, st
   const row = 512;
   await open("move.md", list.join(""), "512xxx");
   await page.evaluate(() => {
-    window.noteKeys = { kind: "move", starts: [], ends: [] };
+    window.noteKeys = { kind: "move", expected: ["512xxx"], before: "", after: "" };
   });
   const load = [loadavg()[0]];
   await page.keyboard.press("Alt+ArrowDown");
