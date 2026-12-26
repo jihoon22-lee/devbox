@@ -399,6 +399,10 @@ pub(super) fn change(
         } => {
             let mut row = seen(instruction, Some(*version), &EDITABLE)?;
             row.state = InstructionState::Withdrawn;
+            if chat.record.child_instruction.as_ref() == Some(instruction) {
+                chat.record.child_not_sent = Some(crate::delegation::send::NotSent::Removed);
+                chat.record.new_child_news = true;
+            }
             chat.record.direct.take_if(|direct| direct == instruction);
             chats::put_instruction(tx, chat, &row)?;
             end_empty_stop(tx, chat)?;

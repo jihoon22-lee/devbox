@@ -181,6 +181,101 @@ async fn a_tool_turn_leaves_the_parked_instruction_and_its_own_news_separate() {
 }
 
 #[tokio::test]
+async fn removing_a_parked_first_instruction_reports_stopped() {
+    let f = setup().await;
+    let prepare = f.svc.gate.stop(Fault::ChildPrepare);
+    f.svc.clone().run_call(start(&f, "1").await).await;
+    prepare.reached().await;
+    let id = f
+        .svc
+        .db
+        .read(|tx| result::child(tx, "p", 1))
+        .await
+        .expect("read")
+        .expect("child");
+    restart_and_open(&f, &id, 0).await;
+    remove_parked(&f, &id, 0).await;
+}
+
+#[tokio::test]
+async fn removing_a_parked_follow_up_reports_stopped() {
+    let f = child("default").await;
+    f.apply(
+        "a",
+        vec![
+            started("A"),
+            said("item", "A", false, "previous answer"),
+            completed("A"),
+        ],
+    )
+    .await;
+    f.write("a", |_, chat, _| {
+        chat.record.process = ChatProcess::Off;
+        Ok(())
+    })
+    .await;
+    let opened = f.svc.gate.stop(Fault::ReopenStored);
+    assert_eq!(send(&f, "1").await, "Sent.");
+    opened.reached().await;
+    restart_and_open(&f, "a", 2).await;
+    remove_parked(&f, "a", 2).await;
+}
+
+async fn remove_parked(f: &Fixture, task_id: &str, generation: u32) {
+    let paths = f.svc.paths.clone();
+    let written = f
+        .svc
+        .chat_write(task_id, generation, move |tx, chat, task| {
+            let instruction = chat.record.child_instruction.clone().expect("parked");
+            let request = crate::ChangeQueue {
+                id: chat.id.clone(),
+                generation,
+                trust: None,
+                stop_running: false,
+                confirmed: None,
+                change: crate::QueueChange::Remove {
+                    instruction,
+                    version: 1,
+                },
+            };
+            super::queue::change(tx, chat, task, &request, Default::default(), &paths)
+                .expect("remove");
+            apply::apply(tx, chat, task, vec![])
+        })
+        .await
+        .expect("write");
+    assert!(matches!(written, super::ChatWrite::Done(())));
+    let reply = status(f, "removed").await;
+    assert!(
+        reply.contains(": stopped")
+            && reply.contains("removed")
+            && !reply.contains("<child_answer_"),
+        "{reply}"
+    );
+    let gave = f
+        .svc
+        .db
+        .read(|tx| {
+            Ok(crate::delegation::calls::pending(tx, "p", 1, "removed")?
+                .expect("status")
+                .gave)
+        })
+        .await
+        .expect("read");
+    assert!(gave.is_none());
+    let result = f
+        .svc
+        .child_result(GetChild {
+            id: "p".into(),
+            number: 1,
+            news: None,
+        })
+        .await
+        .expect("result");
+    assert!(result.text.is_none());
+}
+
+#[tokio::test]
 async fn withholding_a_parked_row_keeps_a_newer_turn_result() {
     let f = child("default").await;
     f.write("a", |_, chat, _| {

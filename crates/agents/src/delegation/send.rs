@@ -417,12 +417,13 @@ impl Check {
     }
 }
 
-/// The send was admitted but the authority changed before the handoff.
+/// The instruction was admitted but withheld before the handoff.
 /// Only fixed reasons go to the parent, never a tool message or a path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum NotSent {
     Stopped,
+    Removed,
     Off,
     Target,
     Settings,
@@ -442,6 +443,7 @@ impl NotSent {
                 "The instruction was not sent because the child's model or effort changed. The user must restore the settings or confirm the target again in Devbox."
             }
             Self::Stopped => "The instruction was not sent because work was stopped.",
+            Self::Removed => "The user removed the instruction before it was sent.",
             Self::Off => "The instruction was not sent because delegation is switched off.",
             Self::Target => {
                 "The instruction was not sent because the target is no longer available. Call list_targets."
