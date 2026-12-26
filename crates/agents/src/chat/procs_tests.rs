@@ -250,6 +250,38 @@ fn only_what_came_after_the_first_instruction_is_work() {
 }
 
 #[test]
+fn a_server_that_a_package_launcher_starts_late_is_the_tools_own() {
+    for launcher in [
+        "npm exec @playwright/mcp@latest",
+        "node /usr/local/bin/npx -y @playwright/mcp@latest",
+        "/home/u/.local/bin/uvx mcp-server-git",
+        "bun x some-mcp",
+    ] {
+        let tree = hosted();
+        tree.process(30, 20, "npm exec @playw", launcher);
+        tree.process(31, 30, "sh", "sh -c \"playwright-mcp\"");
+        tree.process(32, 31, "node", "node /home/u/.npm/_npx/9/playwright-mcp");
+        tree.process(33, 32, "chrome", "chrome --headless");
+        // The model's own command, and one of the same words that it started.
+        tree.process(40, 20, "sh", "sh -c \"npm run dev\"");
+        tree.process(50, 20, "npm exec vite", "npm exec vite");
+        tree.process(51, 50, "node", "node vite.js");
+        tree.holds("", &[10, 20, 30, 31, 32, 33, 40, 50, 51]);
+        let mut own = own(&[]);
+        own.baseline = &[(30, 3000)];
+        assert_eq!(left(&tree.read(), &own), [33, 40, 50, 51], "{launcher}");
+    }
+    // Any other server that was there says nothing about what comes below it.
+    let tree = hosted();
+    tree.process(30, 20, "npm run mcp", "npm run mcp");
+    tree.process(31, 30, "node", "node server.js");
+    tree.holds("", &[10, 20, 30, 31]);
+    let mut own = own(&[]);
+    own.baseline = &[(30, 3000)];
+    assert_eq!(left(&tree.read(), &own), [31]);
+}
+
+#[test]
 fn what_the_preparation_left_is_work() {
     let tree = hosted();
     tree.process(15, 1, "node", "node server.js");
