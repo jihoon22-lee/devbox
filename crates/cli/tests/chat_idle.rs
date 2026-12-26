@@ -272,6 +272,7 @@ async fn a_limit_that_cannot_be_read_ends_nothing() {
 #[tokio::test]
 async fn a_tool_without_proof_is_never_ended() {
     let mut codex = Codex::new();
+    codex.set_up(json!({"version":"next"}));
     let env = &mut codex.chat.daemon.extra_env;
     env.push((LIMIT.0.into(), LIMIT.1.into()));
     codex.chat.daemon.launch();

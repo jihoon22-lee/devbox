@@ -51,6 +51,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 const DELEGATION_VERIFIED: bool = true;
+// Lowest version seen to resume a conversation after the tool ended.
+const RESUME_PROVEN: Option<&str> = Some("1.11.0");
 const VERSION: u32 = 1;
 pub const PI_MIN_VERSION: &str = "1.10.0";
 /// The only value of the permission: Pi asks before nothing.
@@ -183,7 +185,7 @@ impl Tool for Pi {
     }
 
     fn resume_proven(&self) -> Option<&'static str> {
-        None
+        RESUME_PROVEN
     }
 
     /// Nothing of a folder is read and no file is left.

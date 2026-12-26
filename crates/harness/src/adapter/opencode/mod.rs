@@ -105,6 +105,8 @@ const SUPPORT: [(SupportItem, Support); 11] = {
 };
 
 const DELEGATION_VERIFIED: bool = true;
+// Lowest version seen to resume a conversation after the tool ended.
+const RESUME_PROVEN: Option<&str> = Some("2.6.7");
 
 pub struct OpenCode;
 
@@ -206,7 +208,7 @@ impl Tool for OpenCode {
     }
 
     fn resume_proven(&self) -> Option<&'static str> {
-        None
+        RESUME_PROVEN
     }
 
     fn open(&self, open: Open) -> Box<dyn Adapter> {

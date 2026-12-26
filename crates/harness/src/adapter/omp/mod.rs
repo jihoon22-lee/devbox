@@ -67,6 +67,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 const DELEGATION_VERIFIED: bool = true;
+// Lowest version seen to resume a conversation after the tool ended.
+const RESUME_PROVEN: Option<&str> = Some("19.8.11");
 const VERSION: u32 = 1;
 pub const OMP_MIN_VERSION: &str = "19.8.0";
 /// What omp was seen to do with `OMP_MIN_VERSION`.
@@ -192,7 +194,7 @@ impl Tool for Omp {
     }
 
     fn resume_proven(&self) -> Option<&'static str> {
-        None
+        RESUME_PROVEN
     }
 
     /// `--cwd` wins over one of the command, whose folder nobody was asked about. No server has

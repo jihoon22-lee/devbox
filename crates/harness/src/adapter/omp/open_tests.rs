@@ -281,7 +281,7 @@ fn omp_tells_what_it_can_do() {
     );
     let features = Omp.features();
     assert!(features.steer && features.compact && features.slash_text && features.work);
-    assert_eq!(Omp.resume_proven(), None);
+    assert_eq!(Omp.resume_proven(), Some("19.8.11"));
     assert_eq!(super::OMP_MIN_VERSION, "19.8.0");
     assert_eq!(serde_json::to_value(Family::Omp).expect("JSON"), "omp");
     let helper = Helper {

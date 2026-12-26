@@ -84,8 +84,8 @@ fn every_tool_tells_each_item_once() {
     );
     assert_eq!(unknown(Family::Omp), [(SupportItem::History, Support::No)]);
     assert_eq!(unknown(Family::Synthetic), delegation);
-    assert_eq!(tool(Family::Codex).resume_proven(), None);
-    assert_eq!(tool(Family::Claude).resume_proven(), None);
+    assert_eq!(tool(Family::Codex).resume_proven(), Some("0.180.0"));
+    assert_eq!(tool(Family::Claude).resume_proven(), Some("2.1.358"));
 }
 
 #[test]
