@@ -57,11 +57,21 @@ impl Results {
 
     pub fn defer(&self, claim: ScheduleClaim, write: ResultWrite) {
         let mut pending = self.pending.lock().expect("schedule results");
-        // Preserve the first terminal result even if a late worker reports another.
-        if !pending.get(&claim).is_some_and(|prior| prior.terminal()) {
-            pending.insert(claim, Arc::new(write));
-            self.ready.notify_one();
-        }
+        // A terminal claim keeps its outcome, but its run can still need an exit write.
+        let write = match (pending.get(&claim).map(Arc::as_ref), write) {
+            (
+                Some(ResultWrite::Claim {
+                    outcome: ScheduleOutcome::Unknown,
+                    run: Some(id),
+                    ..
+                }),
+                ResultWrite::Ended(run, _),
+            ) if *id == run.id => ResultWrite::Ended(run, ScheduleOutcome::Unknown),
+            (Some(prior), _) if prior.terminal() => return,
+            (_, write) => write,
+        };
+        pending.insert(claim, Arc::new(write));
+        self.ready.notify_one();
     }
 
     pub fn terminal(&self, claim: &ScheduleClaim) -> bool {

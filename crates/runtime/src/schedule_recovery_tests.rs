@@ -94,6 +94,20 @@ async fn an_unwritable_unknown_outcome_never_becomes_a_failure() {
     ) {
         return;
     }
+    retry_unknown(false).await;
+}
+
+#[tokio::test]
+async fn a_queued_unknown_claim_keeps_the_later_exit() {
+    if in_a_fake_manager(
+        module_path!(),
+        "a_queued_unknown_claim_keeps_the_later_exit",
+    ) {
+        retry_unknown(true).await;
+    }
+}
+
+async fn retry_unknown(ended: bool) {
     let f = fixture().await;
     save(&f, "task", &folder(&f, "work"), &[]).await;
     scheduled(&f, "daily", "task").await;
@@ -113,13 +127,60 @@ async fn an_unwritable_unknown_outcome_never_becomes_a_failure() {
     let (outcome, id) = last(&f).await;
     assert_eq!(outcome, ScheduleOutcome::Running);
     let id = id.expect("submitted run");
-    f.db.write(|tx| tx.execute_batch("DROP TRIGGER reject_unknown"))
+    if ended {
+        f.db.write(|tx| {
+            tx.execute_batch(
+                "CREATE TRIGGER reject_exit BEFORE UPDATE ON runtime_runs
+             BEGIN SELECT RAISE(ABORT,'run unavailable'); END;",
+            )
+        })
         .await
-        .expect("restore");
+        .expect("reject exit");
+        std::fs::remove_file(manager.join("blind")).expect("observe again");
+        let runs = f
+            .runs
+            .execution()
+            .expect("config")
+            .paths
+            .data_dir
+            .join("runs");
+        let store = exit_record::ExitStore::new(&runs, &id).expect("store");
+        store.begin("owned").expect("attempt");
+        store
+            .finish(&exit_record::ExitRecord {
+                attempt_id: "owned".into(),
+                code: Some(7),
+                signal: None,
+                ended_ms: exit_record::now_ms(),
+                by: exit_record::ExitSource::Wrapper,
+                service_result: None,
+            })
+            .expect("exit");
+        assert!(
+            f.runs
+                .exited(exit_record::Exited {
+                    run_id: id.clone(),
+                    attempt_id: "owned".into()
+                })
+                .await
+                .is_err()
+        );
+    }
+    f.db.write(|tx| {
+        tx.execute_batch("DROP TRIGGER reject_unknown; DROP TRIGGER IF EXISTS reject_exit")
+    })
+    .await
+    .expect("restore");
     scheduler.tick(false).await.expect("retry");
     scheduler.drain().await;
     assert_eq!(last(&f).await, (ScheduleOutcome::Unknown, Some(id.clone())));
-    assert!(f.runs.stored(&id).await.expect("run").run.state.is_live());
+    let run = f.runs.stored(&id).await.expect("run").run;
+    if ended {
+        assert_eq!(run.state, RunState::Failed);
+        assert_eq!(run.exit.expect("saved exit").code, Some(7));
+    } else {
+        assert!(run.state.is_live());
+    }
     assert_eq!(restart::raised(&mut alerts).await, 0);
     assert_eq!(
         std::fs::read_to_string(manager.join("submissions")).expect("starts"),
