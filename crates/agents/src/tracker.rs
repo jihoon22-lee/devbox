@@ -438,7 +438,7 @@ fn read(
                     .as_deref()
                     .and_then(utc_ms)
                     .ok_or(Diagnostic::Invalid)?;
-                if at >= binding.launch_ms {
+                if at >= binding.launch_ms || binding.appended_since_send(&stamp, line_start) {
                     let turn = event
                         .turn_id
                         .filter(|s| !s.is_empty())

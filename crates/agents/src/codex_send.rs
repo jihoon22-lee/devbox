@@ -225,6 +225,20 @@ impl PendingSend {
 }
 
 impl Binding {
+    // An earlier timestamp alone cannot undo a verified append to this launch's bound file.
+    pub(crate) fn appended_since_send(&self, stamp: &Stamp, offset: u64) -> bool {
+        let pending = self.codex_send.as_ref().and_then(|p| p.ready.as_deref());
+        pending
+            .or(self.codex_ready.as_deref())
+            .and_then(|r| r.file.as_ref())
+            .is_some_and(|bound| {
+                self.launch_id.is_some()
+                    && self.thread_id.as_ref() == Some(&bound.thread)
+                    && bound.file.matches(&stamp.file)
+                    && bound.end.is_some_and(|end| offset >= end)
+            })
+    }
+
     pub(crate) fn unproven_end(&self, task: &AgentTask) -> bool {
         self.codex_ready.as_ref().is_some_and(|r| r.ended.is_some())
             && self.codex_send.is_none()

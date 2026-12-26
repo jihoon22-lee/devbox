@@ -1,4 +1,6 @@
 //! Deterministic CLI rollouts, wall clock jumps and two-second background passes.
+//! Starts here have already passed launch verification. The real rollout crossing
+//! launch time is covered by codex_correlation_tests.
 use super::*;
 use crate::model::FollowUp;
 
