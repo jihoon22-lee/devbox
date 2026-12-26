@@ -22,6 +22,28 @@ fn errors(run: &Run) -> Vec<&Value> {
     errors.filter(|error| !error.is_null()).collect()
 }
 
+/// Opening always negotiates features. An ordinary registered tool
+/// must not acquire steering, work tracking or compaction on a later event.
+fn plain_features(events: &[Event]) {
+    let features: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Features(features) => Some(*features),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        features,
+        [ChatFeatures {
+            steer: false,
+            compact: false,
+            slash_text: true,
+            work: false,
+            stops_subagents: false
+        }]
+    );
+}
+
 fn pick(run: &mut Run, card: &ChatRequest, value: &str) {
     let fields = vec![FieldAnswer {
         name: OPTION.into(),
@@ -89,11 +111,12 @@ fn a_conversation_needs_nothing_but_the_protocol() {
     assert_eq!(run.close(), Some(0));
 
     assert_eq!(errors(&run), [&Value::Null; 0]);
+    plain_features(&run.events);
     // What it did not tell of is not there.
     let told = |event: &Event| {
         matches!(
             event,
-            Event::Features(_) | Event::Models(_) | Event::Commands(_) | Event::Work(_)
+            Event::Models(_) | Event::Commands(_) | Event::Work(_)
         )
     };
     assert!(!run.events.iter().any(told), "{:?}", run.events);
@@ -137,8 +160,7 @@ fn what_the_tool_tells_of_is_there() {
     });
     run.until(|event| matches!(event, Event::Reported(_)));
     assert_eq!(reported(&run.events).model.as_deref(), Some("large"));
-    let features = |event: &Event| matches!(event, Event::Features(_));
-    assert!(!run.events.iter().any(features));
+    plain_features(&run.events);
     assert_eq!(errors(&run), [&Value::Null; 0]);
 }
 

@@ -168,6 +168,7 @@ fn the_text_rows_are_unchanged() {
         ("tool.opencode", Warn, FAILED, Some(REREAD)),
         ("tool.pi", Warn, FAILED, Some(REREAD)),
         ("tool.agy", Warn, FAILED, Some(REREAD)),
+        ("tool.omp", Warn, FAILED, Some(REREAD)),
         ("tool.gh", Fine, "gh 사용 가능", None),
         ("tool.node", Fine, "node 사용 가능", None),
         ("tool.pnpm", Fine, "pnpm 사용 가능", None),
