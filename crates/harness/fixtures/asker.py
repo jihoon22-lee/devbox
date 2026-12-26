@@ -285,7 +285,8 @@ class Work:
     is set. `terminal`: a command reads a terminal and not /dev/null (Antigravity). `apart`: another program stands
     between the tool's child and the command (OpenCode)."""
 
-    def __init__(self, given, verb, rest, cwd=None, terminal=False, apart=False):
+    def __init__(self, given, verb, rest, cwd=None, terminal=False, apart=False, ready=None):
+        self.ready = ready or os.getenv("DEVBOX_FAKE_TURN_READY")
         self.given, self.cwd, self.terminal, self.apart = given, cwd, terminal, apart
         self.text, self.done = "", threading.Event()
         self.lock, self.stopped, self.out, self.command = threading.Lock(), False, [], None
@@ -309,10 +310,9 @@ class Work:
 
     def ask(self, calls):
         """A line for each, in the order their results come; those of no tool that was given come first."""
-        ready = os.getenv("DEVBOX_FAKE_TURN_READY")
-        if ready:
+        if self.ready:
             deadline = time.monotonic() + 30
-            while not os.path.exists(ready):
+            while not os.path.exists(self.ready):
                 if self.stopped or time.monotonic() >= deadline:
                     return "Turn was not observed"
                 time.sleep(0.01)

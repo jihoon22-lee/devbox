@@ -158,7 +158,7 @@ class Words:
                 answer = self.ask(turn, call, tool, given, mcp_server=info)
                 if not answer or answer.get("updatedInput") != given:
                     return self.answer(turn, "결과: 없음")
-        work = asker.Work(self.asker, verb, rest)
+        work = asker.Work(self.asker, verb, rest, ready=self.script.get("turnReady"))
         while not work.done.is_set():
             with self.changed:
                 if self.changed.wait_for(lambda: turn.stopped, 0.02):

@@ -3,11 +3,11 @@
  * `support.ts`: the journeys stay as they are.
  */
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { queue } from "./chatQueue";
-import { answered, log, openChat } from "./chatScreen";
+import { answered, log, openChat, send } from "./chatScreen";
 import { expect, type Stack } from "./support";
 
 const SETTINGS = ["model", "effort", "permission"] as const;
@@ -51,7 +51,7 @@ export interface ChatTool {
   /** What its cards say: the button that lets a command run, what is said after it, and the fields of `ask`. */
   card: typeof APPROVAL;
   /** Writes the script of the tool, before it is started. */
-  prepare(stack: Stack): void;
+  prepare(stack: Stack, turnReady?: string): void;
   /** Refuses the open approval. What is reserved goes on after it. */
   refuse(page: Page): Promise<void>;
   /** What the tool was given, in the order it came. `folder`: only by the conversations in that work folder. */
@@ -402,10 +402,10 @@ export const CHAT_TOOLS: ChatTool[] = [
       narrow: "실행 전에 묻기",
       wide: "파일 수정 허용",
     },
-    prepare: (stack) =>
+    prepare: (stack, turnReady) =>
       writeFileSync(
         join(stack.claudeHome, "fake.json"),
-        JSON.stringify({ words: true, commands: COMMANDS, models: CLAUDE_MODELS }),
+        JSON.stringify({ words: true, commands: COMMANDS, models: CLAUDE_MODELS, turnReady }),
       ),
     refuse,
     received: (stack, folder) => claude(linesOf<ClaudeLine>(join(stack.claudeHome, "fake-received.jsonl"), folder)),
@@ -488,7 +488,8 @@ export async function beginDelegation(page: Page, stack: Stack, enable: "at star
   const parent = CHAT_TOOLS.find((tool) => tool.name === "claude")!;
   const folder = join(stack.home, "delegate");
   mkdirSync(folder);
-  parent.prepare(stack);
+  const turnReady = join(stack.claudeHome, "turn-ready");
+  parent.prepare(stack, turnReady);
   writeFileSync(join(stack.codexHome, "fake.json"), JSON.stringify({ models: CODEX_MODELS, child: true }));
   writeFileSync(stack.chatScript, JSON.stringify([{ on: "words", child: true, models: SYNTHETIC_MODELS }]));
   const { id } = await stack.rpc("agents.start", {
@@ -537,10 +538,19 @@ export async function beginDelegation(page: Page, stack: Stack, enable: "at star
     enable === "in chat" ? 2 : 1,
   );
   await answered(page, "시작 전");
+  const idle = () => expect.poll(async () => (await stack.rpc("agents.get", { id })).state).toBe("idle");
   return {
     id,
+    // The MCP socket can overtake the turn notification on stdout.
+    async delegate(window: Page, text: string) {
+      await idle();
+      rmSync(turnReady, { force: true });
+      await send(window, text);
+      await expect.poll(async () => (await stack.rpc("agents.conversation", { id })).turn?.id).toBeTruthy();
+      writeFileSync(turnReady, "");
+    },
     received: () => instructions(parent.received(stack, folder)),
     folder,
-    idle: () => expect.poll(async () => (await stack.rpc("agents.get", { id })).state).toBe("idle"),
+    idle,
   };
 }

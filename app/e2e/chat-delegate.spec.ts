@@ -11,7 +11,7 @@ const calls = (...batch: ReturnType<typeof start>[]) => "calls: " + JSON.stringi
 test.describe.configure({ timeout: process.env.CI ? 90_000 : 135_000 });
 
 test("delegate", async ({ page, context, stack }) => {
-  const { id, received, idle } = await beginDelegation(page, stack, "in chat");
+  const { id, received, idle, delegate } = await beginDelegation(page, stack, "in chat");
   const other = await context.newPage();
   await openChat(other, stack, id);
   const strip = (text: string) => other.getByRole("button", { name: "맡긴 작업 " + text });
@@ -20,7 +20,7 @@ test("delegate", async ({ page, context, stack }) => {
   await test.step("four starts, two seats", async () => {
     const review = start("t1", "run: printf checked");
     const slow = start("t2", "slow: 120");
-    await send(page, calls(review, slow, slow, slow));
+    await delegate(page, calls(review, slow, slow, slow));
     await expect(log(page)).toContainText("Started child-1");
     await expect(strip("2/3 · 실행 중 2")).toBeVisible();
     await expect(log(page)).toContainText("Started child-2");
@@ -33,12 +33,12 @@ test("delegate", async ({ page, context, stack }) => {
     await pressAllow(log(page).getByRole("button", { name: "이번만 허용", exact: true }));
     await answered(page, "run: printf checked");
     await expect(child).toContainText("끝났습니다");
-    await send(other, 'call: child_status {"child":"child-1"}');
+    await delegate(other, 'call: child_status {"child":"child-1"}');
     await expect(log(other)).toContainText("echo: run: printf checked");
     await idle();
     await other.getByRole("group", { name: "slow: 120", exact: true }).getByRole("button", { name: "중단" }).click();
     await expect(strip("2/3 · 실행 중 0")).toBeVisible();
-    await send(other, 'call: child_status {"child":"child-2"}');
+    await delegate(other, 'call: child_status {"child":"child-2"}');
     await expect(log(other)).toContainText("The child was interrupted.");
     await idle();
   });
@@ -61,10 +61,10 @@ test("delegate", async ({ page, context, stack }) => {
 });
 
 test("delegate: stop, restart and continue", async ({ page, context, stack }) => {
-  const { id, folder, received, idle } = await beginDelegation(page, stack, "at start");
+  const { id, folder, received, idle, delegate } = await beginDelegation(page, stack, "at start");
   const strip = (text: string) => page.getByRole("button", { name: "맡긴 작업 " + text });
   const child = page.getByRole("group", { name: "첫 검토", exact: true });
-  await send(page, calls(start("t1", "첫 검토"), start("t2", "첫 시험")));
+  await delegate(page, calls(start("t1", "첫 검토"), start("t2", "첫 시험")));
   await expect(log(page)).toContainText("Started child-2");
   await strip("2/3 · 실행 중 0").click();
   await expect(child).toContainText("끝났습니다");
@@ -99,7 +99,7 @@ test("delegate: stop, restart and continue", async ({ page, context, stack }) =>
   });
 
   await test.step("a restart and a continuation keep the spent starts", async () => {
-    await send(page, calls(start("t2", "마지막")));
+    await delegate(page, calls(start("t2", "마지막")));
     await expect(strip("3/3 · 실행 중 0")).toBeVisible();
     await idle();
     await stack.stopDaemon();
@@ -107,7 +107,7 @@ test("delegate: stop, restart and continue", async ({ page, context, stack }) =>
     await stack.startDaemon();
     await expect(page.getByText("데몬 연결됨")).toBeVisible();
     await expect(strip("3/3 · 실행 중 0")).toBeVisible();
-    await send(page, calls(start("t2", "한 번 더")));
+    await delegate(page, calls(start("t2", "한 번 더")));
     await expect(log(page)).toContainText("All 3 starts of this conversation are used.");
     await idle();
     expect(existsSync(join(folder, "late"))).toBe(false);
