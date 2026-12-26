@@ -518,7 +518,11 @@ export type DayTotal = { date: string, totalMs: number, };
 export type DebugError = { "code": "debug.unsupported" };
 export type DefineExpectation = "absent" | { "existing": Definition };
 export type DefineResult = { rev: string, definition: Definition, };
-export type DefineRun = { projectId: string, def: RunDef, saveTo: SaveTo, expect?: DefineExpectation, };
+export type DefineRun = { owner?: RunOwner, projectId?: string, def: RunDef, saveTo: SaveTo, expect?: DefineExpectation, 
+/**
+ * Personal only. Omitting this creates a new definition.
+ */
+expected?: Definition, };
 export type Definition = { source: DefinitionSource, def: RunDef, };
 export type DefinitionCursor = { id: string, shadowed: boolean, };
 export type DefinitionKind = "task" | "service";
@@ -580,6 +584,7 @@ export type EntryKind = "file" | "directory" | "symlink";
 export type EnvSnapshot = { variables: Array<EnvVar>, };
 export type EnvVar = { name: string, value: string, sensitive: boolean, origin: VarOrigin, };
 export type Eol = "lf" | "crlf";
+export type ExecutionFolder = { path: string, };
 export type ExitRecord = { attemptId: string, code: number | null, signal?: string, endedMs: number, by: ExitSource, serviceResult?: string, };
 export type ExitSource = "wrapper" | "systemd";
 export type Exited = { runId: string, attemptId: string, };
@@ -851,7 +856,7 @@ export type LeaseRef = { leaseId: string, };
 export type LinkKind = "wiki" | "md";
 export type ListAgents = { includeClosedHours: number | null, afterId?: string, };
 export type ListProjects = Record<symbol, never>;
-export type ListRuns = { projectId: string, cursor: DefinitionCursor | null, };
+export type ListRuns = { owner?: RunOwner, projectId?: string, cursor: DefinitionCursor | null, };
 export type ListSessions = { projectId: string | null, afterId?: string, };
 export type LiveText = { position: number, part: number, text: string, };
 export type LockKind = "pnpm" | "npm" | "yarn" | "cargo" | "go" | "poetry" | "uv";
@@ -871,7 +876,7 @@ omitted: number,
  * The masked places in `text`.
  */
 masked: number, };
-export type LogSource = { "kind": "run", runId: string, } | { "kind": "file", path: string, } | { "kind": "container", id: string, };
+export type LogSource = { "kind": "run", runId: string, attemptId?: string, } | { "kind": "file", path: string, } | { "kind": "container", id: string, };
 export type LogStream = "stdout" | "stderr" | "system";
 export type LspError = { "code": "lsp.invalid_input" } | { "code": "lsp.project_not_found" } | { "code": "lsp.missing_server" } | { "code": "lsp.failed" } | { "code": "lsp.limit_exceeded" } | { "code": "lsp.lease_lost" } | { "code": "lsp.outside_project" } | { "code": "lsp.protocol" } | { "code": "lsp.stream_unavailable" } | { "code": "lsp.install_unavailable" };
 export type McpConnect = { transport: McpTransport, env: EnvSnapshot, source: McpSource, };
@@ -913,8 +918,8 @@ export type NotesQuery = { text: string,
 limit: number, };
 export type NoticeCode = "tool" | "newConversation" | "startedByTool" | "toolEnded" | "outputLost" | "lineTooLong" | "unknownRequest" | "turnFailed" | "retrying" | "endedQuietly" | "requestLost" | "interruptFailed" | "turnStopped" | "compactFailed" | "idleStopOff";
 export type NoticeLevel = "info" | "warning" | "error";
-export type Notification = { id: string, projectId: string, runId: string | null, task: string | null, reason: NotificationReason, };
-export type NotificationReason = "startLimit" | "schedule_failed" | "schedule_trust_required";
+export type Notification = { id: string, projectId: string | null, runId: string | null, task: string | null, reason: NotificationReason, };
+export type NotificationReason = "startLimit" | "folderChanged" | "schedule_failed" | "schedule_trust_required";
 export type Observation = { 
 /**
  * Per `runId` observation number, from 1.
@@ -973,7 +978,11 @@ export type OverviewRun = { run: Run,
  * Absent when it is not known: Windows runs and old records.
  */
 folder?: RunFolder, };
-export type OverviewSchedule = { task: string, cron: string, nextMs?: number, last?: OverviewScheduleLast, };
+export type OverviewSchedule = { task: string, cron: string, nextMs?: number, last?: OverviewScheduleLast, 
+/**
+ * Only a personal schedule has one; without `on` it has no next time.
+ */
+consent?: ScheduleUse, };
 export type OverviewScheduleLast = { atMs: number, result: ScheduleOutcome, runId?: string, };
 export type OverviewScope = { "kind": "all" } | { "kind": "unlinked" } | { "kind": "project", id: string, };
 export type OverviewState = "live" | "failed" | "other";
@@ -986,6 +995,7 @@ export type PendingState = "waiting" | "asked" | "refused" | "confirm";
 export type PermissionAction = "command" | "files" | "access" | "tool";
 export type PermissionChoice = { value: string, label: string, note: string, };
 export type PermissionLock = "command" | "folder";
+export type PersonalScheduleId = { id: string, };
 export type PingParams = Record<symbol, never>;
 export type Pong = { daemonId: string, version: string, uptimeMs: number, };
 export type PortInfo = { port: number, proto: string, addr: string, pid: number | null, process: string | null, startTimeMs: number | null, runId: string | null, containerId: string | null, projectId: string | null, 
@@ -1220,7 +1230,7 @@ readable: boolean,
  * restart even though saving in the UI writes to `config.toml`.
  */
 localOverride: boolean, };
-export type Run = { id: string, projectId: string, defId: string, kind: RunKind, state: RunState, exit: ExitRecord | null, startedMs: number, endedMs: number | null, restarts: number, unit: string, ready: boolean, pid: number | null, port: number | null, attemptId: string | null, agentId?: string, windows?: WindowsRun, };
+export type Run = { id: string, projectId: string | null, defId: string, kind: RunKind, state: RunState, exit: ExitRecord | null, startedMs: number, endedMs: number | null, restarts: number, unit: string, ready: boolean, pid: number | null, port: number | null, attemptId: string | null, graphFingerprint?: string, agentId?: string, windows?: WindowsRun, };
 export type RunDef = { "kind": "task" } & TaskDef | { "kind": "service" } & ServiceDef | { "kind": "schedule" } & ScheduleDef;
 export type RunDetail = { rev: string, run: Run, 
 /**
@@ -1230,15 +1240,15 @@ cwd?: string, };
 export type RunFolder = { "kind": "project", path: string, } | { "kind": "agent", id: string, } | { "kind": "outside" };
 export type RunId = { runId: string, };
 export type RunKind = "task" | "service" | "scheduled" | "agentTest";
-export type RunOwner = { "kind": "project", id: string, };
+export type RunOwner = { "kind": "personal" } | { "kind": "project", id: string, };
 export type RunState = "starting" | "running" | "restarting" | "exited" | "failed" | "stopped";
 export type RunSummary = { rev: string, active: number, activeServices: number, };
 export type RunSummaryQuery = Record<symbol, never>;
 export type RunTarget = "linux" | "windows";
 export type RunsCursor = { "at": "newest" } | { "at": "after", startedMs: number, id: string, filter: string, };
-export type RunsQuery = { projectId: string | null, agentId?: string, limit: number, 
+export type RunsQuery = { owner?: RunOwner, projectId: string | null, agentId?: string, limit: number, 
 /**
- * Runs of one definition; its ID is unique only within `project_id`.
+ * Runs of one definition; its ID is unique only within one owner.
  */
 defId?: string, 
 /**
@@ -1250,8 +1260,8 @@ export type RunsResult = { rev: string, items: Array<Run>,
  * Present only when a cursor was sent and older rows remain.
  */
 nextCursor?: RunsCursor, };
-export type RuntimeChange = { rev: string, projectId: string, };
-export type RuntimeError = { "code": "runtime.definition_exists", "detail": { id: string, } } | { "code": "runtime.definition_changed" } | { "code": "runtime.def_invalid", "detail": { id: string, reason: string, } } | { "code": "runtime.project_not_found", "detail": { id: string, } } | { "code": "projects.trust_required", "detail": { id: string, } } | { "code": "projects.trust_preview_stale", "detail": { id: string, } } | { "code": "runtime.project_config_invalid", "detail": { message: string, } } | { "code": "runtime.run_not_found", "detail": { id: string, } } | { "code": "runtime.run_unreadable", "detail": { id: string, } } | { "code": "runtime.not_ready", "detail": { id: string, } } | { "code": "runtime.dependency_failed", "detail": { id: string, } } | { "code": "runtime.detect_parse", "detail": { file: string, message: string, } } | { "code": "runtime.detect_limit", "detail": { subject: string, limit: number, } } | { "code": "runtime.detect_io", "detail": { file: string, message: string, } } | { "code": "runtime.invalid_cursor" } | { "code": "runtime.owner_required" } | { "code": "runtime.windows_copy_busy" } | { "code": "runtime.windows_copy_unavailable" } | { "code": "secrets_locked" } | { "code": "secrets.key_mismatch" } | { "code": "runtime.secret_missing", "detail": { names: Array<string>, } } | { "code": "windows.config_invalid", "detail": { message: string, } } | { "code": "windows.observer_unavailable" };
+export type RuntimeChange = { rev: string, projectId: string | null, };
+export type RuntimeError = { "code": "runtime.definition_exists", "detail": { id: string, } } | { "code": "runtime.outcome_unknown" } | { "code": "runtime.state_changed" } | { "code": "runtime.definition_changed" } | { "code": "runtime.def_invalid", "detail": { id: string, reason: string, } } | { "code": "runtime.project_not_found", "detail": { id: string, } } | { "code": "projects.trust_required", "detail": { id: string, } } | { "code": "projects.trust_preview_stale", "detail": { id: string, } } | { "code": "runtime.project_config_invalid", "detail": { message: string, } } | { "code": "runtime.run_not_found", "detail": { id: string, } } | { "code": "runtime.run_unreadable", "detail": { id: string, } } | { "code": "runtime.not_ready", "detail": { id: string, } } | { "code": "runtime.dependency_failed", "detail": { id: string, } } | { "code": "runtime.detect_parse", "detail": { file: string, message: string, } } | { "code": "runtime.detect_limit", "detail": { subject: string, limit: number, } } | { "code": "runtime.detect_io", "detail": { file: string, message: string, } } | { "code": "runtime.invalid_cursor" } | { "code": "runtime.owner_required" } | { "code": "runtime.owner_conflict" } | { "code": "runtime.windows_copy_busy" } | { "code": "runtime.windows_copy_unavailable" } | { "code": "secrets_locked" } | { "code": "secrets.key_mismatch" } | { "code": "runtime.secret_missing", "detail": { names: Array<string>, } } | { "code": "windows.config_invalid", "detail": { message: string, } } | { "code": "windows.observer_unavailable" } | { "code": "runtime.folder_invalid", "detail": { path: string, } } | { "code": "runtime.folder_private", "detail": { path: string, } } | { "code": "runtime.folder_changed", "detail": { id: string, path: string, } } | { "code": "runtime.definition_limit", "detail": { limit: number, } } | { "code": "runtime.schedule_changed", "detail": { id: string, } } | { "code": "runtime.schedule_too_large" };
 export type SaveDocument = { leaseId: string, seq: number, baseRev: DiskRev | null, expect: Expect, text: string, };
 export type SaveSearch = { name: string, query: SearchQuery, };
 export type SaveTo = "project" | "thisPc";
@@ -1264,9 +1274,27 @@ export type ScanProjects = Record<symbol, never>;
 export type ScanResult = { candidates: Array<Candidate>, };
 export type ScheduleDef = { id: string, task: string, cron: string, tz: string | null, missed: MissedPolicy, };
 export type ScheduleLast = { at: string, result: ScheduleOutcome, };
-export type ScheduleOutcome = "claimed" | "running" | "succeeded" | "failed" | "stopped" | "skippedMissed" | "skippedTrust";
-export type ScheduleStatus = { id: string, cron: string, next: string | null, last: ScheduleLast | null, };
-export type SchedulesQuery = { projectId: string, };
+export type ScheduleOutcome = "claimed" | "running" | "succeeded" | "failed" | "stopped" | "skippedMissed" | "skippedTrust" | "unknown";
+export type SchedulePreviewed = { 
+/**
+ * The same paths now name different directories.
+ */
+folderChanged?: boolean, digest: string, state: ScheduleUse, schedule: ScheduleDef, 
+/**
+ * In start order; the last one is the scheduled task.
+ */
+steps: Array<RunDef>, 
+/**
+ * The next three times.
+ */
+nextMs: Array<number>, };
+export type ScheduleStatus = { id: string, cron: string, next: string | null, last: ScheduleLast | null, 
+/**
+ * Only a personal schedule has one; without `on` it has no next time.
+ */
+consent?: ScheduleUse, };
+export type ScheduleUse = "unavailable" | "off" | "on" | "changed";
+export type SchedulesQuery = { owner?: RunOwner, projectId?: string, };
 export type SchedulesResult = { items: Array<ScheduleStatus>, };
 export type Scope = "notes" | "files" | "code";
 export type SearchChanged = { rev: string, };
@@ -1406,7 +1434,7 @@ settings?: ChosenSettings,
  */
 trust?: TrustAnswer, };
 export type StartLimit = { burst: number, intervalSec: number, };
-export type StartRun = { projectId: string, id: string, worktree: string | null, };
+export type StartRun = { owner?: RunOwner, projectId?: string, id: string, worktree: string | null, };
 export type StartTarget = { "kind": "project", projectId: string, } | { "kind": "worktree", projectId: string, baseBranch: string | null, branch: string | null, } | { "kind": "managed", projectId: string | null, } | { "kind": "directory", path: string, projectId: string | null, };
 export type StartupProblem = { "kind": "configFile", file: string, message: string, } | { "kind": "configSection", file: string, section: string, message: string, effect: SectionEffect, } | { "kind": "agentsReconcile", message: string, } | { "kind": "activityRules", file: string, message: string, local: boolean, };
 export type StashEntry = { oid: string, reference: string, subject: string, };
@@ -1572,7 +1600,8 @@ export type UnavailableOwner = { owner: RunOwner, reason: UnavailableReason,
  */
 lastReadMs?: number, };
 export type UnavailableReason = { "kind": "folder" } | { "kind": "config" } | { "kind": "failed" } | { "kind": "definition", id: string, reason: string, } | { "kind": "timeout" } | { "kind": "notReached" };
-export type UndefineRun = { projectId: string, id: string, expected?: Definition, };
+export type UndefineRun = { owner?: RunOwner, projectId?: string, id: string, expected?: Definition, };
+export type UndoStop = { runId: string, attemptId: string | null, graphFingerprint: string | null, };
 export type UnitsResult = { available: boolean, 
 /**
  * The project list could not be read. Items can still be listed without attribution.
@@ -1585,6 +1614,11 @@ truncated: boolean, };
 export type UnitsUnavailableReason = "cliMissing" | "managerUnavailable";
 export type UnknownReason = "shellNoAnswer" | "versionNoAnswer" | "notChecked";
 export type Upstream = { remote: string, destinationRef: string, };
+export type UseSchedule = { id: string, 
+/**
+ * The one of the preview the user confirms.
+ */
+digest: string, };
 export type UsedFolder = { path: string, users: Array<FolderUser>, total: number, };
 export type UserUnitInfo = { name: string, description: string, loadState: string, activeState: string, subState: string, kind: UserUnitKind, 
 /**
@@ -1822,13 +1856,17 @@ export interface Methods {
   "runtime.list": { kind: "query"; confirm: "none"; params: ListRuns; result: DefinitionList; error: RuntimeError };
   "runtime.overview": { kind: "query"; confirm: "none"; params: OverviewQuery; result: Overview; error: RuntimeError };
   "runtime.pending_schedule_notices": { kind: "query"; confirm: "none"; params: PendingScheduleNoticesQuery; result: PendingScheduleNotices; error: RuntimeError };
+  "runtime.resolve_folder": { kind: "query"; confirm: "none"; params: ExecutionFolder; result: ExecutionFolder; error: RuntimeError };
   "runtime.restart": { kind: "mutation"; confirm: "none"; params: RunId; result: Run; error: RuntimeError };
   "runtime.runs": { kind: "query"; confirm: "none"; params: RunsQuery; result: RunsResult; error: RuntimeError };
+  "runtime.schedule_preview": { kind: "query"; confirm: "none"; params: PersonalScheduleId; result: SchedulePreviewed; error: RuntimeError };
+  "runtime.schedule_use": { kind: "mutation"; confirm: "none"; params: UseSchedule; result: Done; error: RuntimeError };
   "runtime.schedules": { kind: "query"; confirm: "none"; params: SchedulesQuery; result: SchedulesResult; error: RuntimeError };
   "runtime.start": { kind: "mutation"; confirm: "none"; params: StartRun; result: Run; error: RuntimeError };
   "runtime.stop": { kind: "mutation"; confirm: "reversible"; params: RunId; result: Run; error: RuntimeError };
   "runtime.summary": { kind: "query"; confirm: "none"; params: RunSummaryQuery; result: RunSummary; error: RuntimeError };
   "runtime.undefine": { kind: "mutation"; confirm: "always"; params: UndefineRun; result: Done; error: RuntimeError };
+  "runtime.undo_stop": { kind: "mutation"; confirm: "none"; params: UndoStop; result: Run; error: RuntimeError };
   "search.notes": { kind: "query"; confirm: "none"; params: NotesQuery; result: NoteHits; error: SearchError };
   "search.query": { kind: "stream"; confirm: "none"; params: SearchQuery; result: StreamOpened; error: SearchError };
   "search.save": { kind: "mutation"; confirm: "none"; params: SaveSearch; result: SavedRef; error: SearchError };
@@ -2068,13 +2106,17 @@ export const METHOD_INFO = {
   "runtime.list": { kind: "query", confirm: "none" },
   "runtime.overview": { kind: "query", confirm: "none" },
   "runtime.pending_schedule_notices": { kind: "query", confirm: "none" },
+  "runtime.resolve_folder": { kind: "query", confirm: "none" },
   "runtime.restart": { kind: "mutation", confirm: "none" },
   "runtime.runs": { kind: "query", confirm: "none" },
+  "runtime.schedule_preview": { kind: "query", confirm: "none" },
+  "runtime.schedule_use": { kind: "mutation", confirm: "none" },
   "runtime.schedules": { kind: "query", confirm: "none" },
   "runtime.start": { kind: "mutation", confirm: "none" },
   "runtime.stop": { kind: "mutation", confirm: "reversible" },
   "runtime.summary": { kind: "query", confirm: "none" },
   "runtime.undefine": { kind: "mutation", confirm: "always" },
+  "runtime.undo_stop": { kind: "mutation", confirm: "none" },
   "search.notes": { kind: "query", confirm: "none" },
   "search.query": { kind: "stream", confirm: "none" },
   "search.save": { kind: "mutation", confirm: "none" },
@@ -2373,18 +2415,27 @@ export const RPC_ERROR_CODES = [
   "runtime.def_invalid",
   "runtime.definition_changed",
   "runtime.definition_exists",
+  "runtime.definition_limit",
   "runtime.dependency_failed",
   "runtime.detect_io",
   "runtime.detect_limit",
   "runtime.detect_parse",
+  "runtime.folder_changed",
+  "runtime.folder_invalid",
+  "runtime.folder_private",
   "runtime.invalid_cursor",
   "runtime.not_ready",
+  "runtime.outcome_unknown",
+  "runtime.owner_conflict",
   "runtime.owner_required",
   "runtime.project_config_invalid",
   "runtime.project_not_found",
   "runtime.run_not_found",
   "runtime.run_unreadable",
+  "runtime.schedule_changed",
+  "runtime.schedule_too_large",
   "runtime.secret_missing",
+  "runtime.state_changed",
   "runtime.windows_copy_busy",
   "runtime.windows_copy_unavailable",
   "search.disabled",
