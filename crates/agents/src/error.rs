@@ -85,7 +85,7 @@ domain_error! {
         // `files` names them and `more` counts the rest; `without` is that the tool can be opened
         // without them; `note` is a sentence of the tool's adapter. `acp` carries the registered
         // command for the confirmation, with each argument separate.
-        FolderTrust { tool: Box<str>, location: crate::TaskLocation, folder: Box<str>, files: Vec<String>, more: u32, digest: String, without: bool, note: Option<String>, acp: Option<Box<[String]>> } = "agents.folder_trust",
+        FolderTrust { tool: Box<str>, location: crate::TaskLocation, worktree: bool, folder: Box<str>, files: Vec<String>, more: u32, digest: String, without: bool, note: Option<String>, acp: Option<Box<[String]>> } = "agents.folder_trust",
         // The value is not one that can be chosen now.
         SettingUnknown { key: devbox_harness::model::SettingKey } = "agents.setting_unknown",
         // Another change came between. `version` is the present one.

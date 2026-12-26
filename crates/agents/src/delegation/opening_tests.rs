@@ -352,3 +352,64 @@ async fn a_start_refuses_a_different_or_missing_target_step() {
     }
     assert_eq!(count(&f).await, 0);
 }
+
+#[tokio::test]
+async fn the_first_folder_question_covers_the_parent_worktree() {
+    let f = Fixture::new();
+    f.svc.chats.connect(&f.svc);
+    probe(&f, Some("1.0.0"));
+    let root = tempfile::tempdir().expect("project");
+    write(root.path(), ".synthetic/config.json", "{}");
+    let target = super::super::pairs_tests::project(&f.svc, root.path()).await;
+    let super::super::PairPlace::Project { project_id, .. } = target.place else {
+        panic!("project")
+    };
+    let mut p = start(root.path(), vec![choice(root.path(), "synth", "narrow")]);
+    p.target = StartTarget::Worktree {
+        project_id,
+        base_branch: Some("main".into()),
+        branch: None,
+    };
+    let Err(Fail::Domain(question)) = f.svc.start(p.clone()).await else {
+        panic!("question")
+    };
+    let detail = &serde_json::to_value(&question).expect("wire")["detail"];
+    assert_eq!(detail["location"], "directory");
+    assert_eq!(detail["worktree"], true);
+    p.trust = Some(answer(question, &mut vec![]));
+    f.svc.start(p).await.expect("one answer for both");
+    assert_eq!(count(&f).await, 1);
+}
+
+#[tokio::test]
+async fn the_first_folder_question_covers_only_matching_worktree_targets() {
+    let (f, _) = parent("wide").await;
+    let root = tempfile::tempdir().expect("project");
+    write(root.path(), ".claude/settings.json", "{}");
+    let target = super::super::pairs_tests::project(&f.svc, root.path()).await;
+    let alias = f.svc.paths.home.join("alias");
+    std::os::unix::fs::symlink(root.path(), &alias).expect("link");
+    let folder = choice(&alias, "claude", "default");
+    let mut other = target.clone();
+    other.profile = "codex".into();
+    let unrelated = refused(&f, request(vec![folder.clone(), other])).await;
+    assert_eq!(
+        serde_json::to_value(unrelated).expect("wire")["detail"]["worktree"],
+        false
+    );
+    let mut p = request(vec![folder, target]);
+    let question = refused(&f, p.clone()).await;
+    let detail = &serde_json::to_value(&question).expect("wire")["detail"];
+    assert_eq!(detail["location"], "directory");
+    assert_eq!(detail["worktree"], true);
+    p.trust = Some(answer(question, &mut vec![]));
+    assert_eq!(
+        f.svc
+            .set_delegation(p)
+            .await
+            .expect("one answer")
+            .pairs
+            .len(),
+        2
+    );
+}

@@ -191,7 +191,7 @@ async fn a_wider_child_is_refused() {
         .parent;
     let invalid = f
         .svc
-        .prepare_targets(&[agy], None, cap, Some(&dir), None)
+        .prepare_targets(&[agy], None, cap, Some(&dir), None, None)
         .await
         .expect_err("too wide");
     assert!(

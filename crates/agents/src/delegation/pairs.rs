@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     AgentsError, AgentsService,
-    chat::trust::{Answers, FolderId, ToOpen, Trust, name},
+    chat::trust::{Answers, FolderId, ToOpen, Trust, answer_key, name},
     command_path::{plain_launch, program_of, tool_path},
     error::project_trust_failure,
     profile,
@@ -162,13 +162,14 @@ impl AgentsService {
         trust: Option<&crate::TrustAnswer>,
     ) -> Inspection {
         let mut route = trust.cloned().map(Answers::new);
-        self.look_for(choice, route.as_mut()).await
+        self.look_with_worktrees(choice, route.as_mut(), &[]).await
     }
 
-    pub(super) async fn look_for(
+    pub(super) async fn look_with_worktrees(
         &self,
         choice: &PairChoice,
         trust: Option<&mut Answers>,
+        worktrees: &[(&str, &str)],
     ) -> Inspection {
         self.inspect_pair(
             &choice.profile,
@@ -176,6 +177,7 @@ impl AgentsService {
             choice.settings.permission.as_deref(),
             trust,
             None,
+            worktrees,
         )
         .await
     }
@@ -188,10 +190,41 @@ impl AgentsService {
             pair.settings.permission.as_deref(),
             None,
             Some(stored),
+            &[],
         )
         .await
         .err()
         .map(|(reason, _)| reason)
+    }
+
+    // Compare the same tool key and canonical owner used by the trust store, not display labels.
+    async fn shared_worktree_answer(
+        &self,
+        open: ToOpen<'_>,
+        worktrees: &[(&str, &str)],
+    ) -> crate::service::Result<bool> {
+        let key = answer_key(open.family, open.profile, open.acp)?;
+        for &(id, project) in worktrees {
+            let Some(profile) = profile::resolve(&self.profiles, id) else {
+                continue;
+            };
+            let Some(family) = profile::chat_family(&profile) else {
+                continue;
+            };
+            if answer_key(family, id, profile.acp.as_deref())? != key {
+                continue;
+            }
+            if let Some(root) = self
+                .projects
+                .get(project)
+                .await
+                .map_err(project_trust_failure)?
+                && self.checked_folder(&root.path).await? == open.owner
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     async fn inspect_pair(
@@ -201,6 +234,7 @@ impl AgentsService {
         permission: Option<&str>,
         answer: Option<&mut Answers>,
         stored: Option<&StoredPair>,
+        worktrees: &[(&str, &str)],
     ) -> Inspection {
         use Recheck::*;
         let before = stored.map(|stored| &stored.seen);
@@ -310,10 +344,19 @@ impl AgentsService {
             command: &profile.command,
             permission: if stored.is_some() { None } else { permission },
         };
-        let trust = self.trust_or_ask(open, answer).await.map_err(|e| match e {
+        let mut trust = self.trust_or_ask(open, answer).await.map_err(|e| match e {
             Fail::Domain(AgentsError::InvalidInput) => (Folder, e),
             _ => (Settings, e),
         })?;
+        if let Trust::Ask(ask) = &mut trust
+            && !ask.worktree
+            && !worktrees.is_empty()
+        {
+            ask.worktree = self
+                .shared_worktree_answer(open, worktrees)
+                .await
+                .map_err(|e| (Settings, e))?;
+        }
         if matches!(trust, Trust::NotKept) {
             return Err((Permission, permission_error()));
         }

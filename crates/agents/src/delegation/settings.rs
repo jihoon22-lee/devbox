@@ -486,6 +486,7 @@ impl AgentsService {
                 step,
                 Some(Path::new(&task.workdir)),
                 answers.as_mut(),
+                None,
             )
             .await?;
         let inspected = Inspected {

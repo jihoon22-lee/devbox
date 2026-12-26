@@ -105,10 +105,21 @@ impl AgentsService {
         cap: Rights,
         parent: Option<&Path>,
         mut trust: Option<&mut Answers>,
+        parent_worktree: Option<(&str, &str)>,
     ) -> Result<Stored> {
         if choices.len() > PAIRS {
             return Err(AgentsError::InvalidInput.into());
         }
+        let worktrees: Vec<_> = choices
+            .iter()
+            .filter_map(|choice| match &choice.place {
+                PairPlace::Project { project_id, .. } => {
+                    Some((choice.profile.as_str(), project_id.as_str()))
+                }
+                PairPlace::Folder { .. } => None,
+            })
+            .chain(parent_worktree)
+            .collect();
         let mut next = old.map_or(1, |row| row.stored.next);
         let mut pairs = Vec::<StoredPair>::new();
         let mut submitted = std::collections::HashSet::new();
@@ -152,7 +163,7 @@ impl AgentsService {
                 return Err(AgentsError::InvalidInput.into());
             }
             let (step, seen) = self
-                .look_for(choice, trust.as_deref_mut())
+                .look_with_worktrees(choice, trust.as_deref_mut(), &worktrees)
                 .await
                 .map_err(|error| problem(name, error))?;
             if choice.step != Some(step) {
@@ -264,7 +275,13 @@ impl AgentsService {
             .filter(|_| permissions.iter().any(|choice| choice.value == permission))
             .ok_or(AgentsError::DelegationStep {})?
             .parent;
-        self.prepare_targets(choices, None, step, None, trust)
+        let worktree = match &p.target {
+            StartTarget::Worktree { project_id, .. } => {
+                Some((p.profile.as_str(), project_id.as_str()))
+            }
+            _ => None,
+        };
+        self.prepare_targets(choices, None, step, None, trust, worktree)
             .await
             .map(Some)
     }

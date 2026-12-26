@@ -1,4 +1,4 @@
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import type { RpcError } from "../../../rpc/client";
 import type { AgentTask, ChatConversation, Delegation, Rights } from "../../../rpc/gen/rpc";
 import { messageText } from "../../../rpc/messages";
@@ -115,6 +115,11 @@ function Editor({
   const [reviewed, setReviewed] = useState<RpcError>();
   const [base, setBase] = useState(now);
   const add = useRef<HTMLButtonElement>(null);
+  const removed = useRef(false);
+  useLayoutEffect(() => {
+    if (removed.current) add.current?.focus();
+    removed.current = false;
+  });
   const trigger = useRef<HTMLElement | null>(null);
   const conflict =
     (refusal?.code === "agents.delegation_changed" || refusal?.code === "agents.chat_changed") && refusal !== reviewed;
@@ -230,8 +235,8 @@ function Editor({
                 current={current}
                 onEdit={openTarget}
                 onRemove={(index) => {
+                  removed.current = true;
                   update(pairs.filter((_, i) => i !== index));
-                  add.current?.focus();
                 }}
               />
               <p>

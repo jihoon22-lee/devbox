@@ -72,7 +72,7 @@ impl AgentsService {
         last: bool,
     ) -> Result<Trust> {
         let tool = adapter::tool(open.family);
-        let name = open.answered_for()?;
+        let name = answer_key(open.family, open.profile, open.acp)?;
         let found = self.settings_files(tool, &open).await?;
         // A durable answer may have changed since admission. Only replay a one-time answer.
         let answer = answer.filter(|_| !last || found.files.ask_each_time);

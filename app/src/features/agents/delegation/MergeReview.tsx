@@ -38,7 +38,8 @@ export function mergeTargets(base: Delegation, mine: PairDraft[], latest: Delega
     const other = remote.find((p) => p.id === id);
     let use = local;
     if (!changed(before, local)) use = other;
-    else if (changed(before, other)) {
+    // A remote confirmation may have replaced only the settings snapshot.
+    else if (!local || changed(before, other)) {
       conflicts.push({ id, name, local, remote: other });
       if (decisions[id] === "remote") use = other;
       else if (
@@ -79,7 +80,12 @@ export function MergeReview({
       <PairList profiles={profiles} pairs={now.pairs.map(fromSeen)} />
       {result.conflicts.map(({ id, name, local, remote }) => (
         <fieldset key={id} className={s.places}>
-          <legend>{name} · 양쪽에서 바뀌었습니다. 남길 내용을 선택하세요.</legend>
+          <legend>
+            {name} ·{" "}
+            {!local && remote
+              ? "다른 창에 남아 있는 대상을 지울까요?"
+              : "양쪽에서 바뀌었습니다. 남길 내용을 선택하세요."}
+          </legend>
           {(["local", "remote"] as const).map((side) => {
             const pair = side === "local" ? local : remote;
             return (
@@ -88,9 +94,15 @@ export function MergeReview({
                   aria-pressed={decisions[id] === side}
                   onClick={() => setDecisions({ ...decisions, [id]: side })}
                 >
-                  {side === "local" ? "내 변경 유지" : "다른 창의 변경 유지"}
+                  {!local && remote
+                    ? side === "local"
+                      ? "지우기"
+                      : "그대로 두기"
+                    : side === "local"
+                      ? "내 변경 유지"
+                      : "다른 창의 변경 유지"}
                 </Button>
-                {pair ? <PairList pairs={[pair]} profiles={profiles} /> : <p>대상 삭제</p>}
+                {pair ? <PairList pairs={[pair]} profiles={profiles} /> : !remote && <p>대상 지우기</p>}
               </div>
             );
           })}

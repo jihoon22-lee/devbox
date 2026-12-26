@@ -266,3 +266,25 @@ test("a changed step refused at start is on the row and cannot be retried withou
   expect(button("다시 확인 Codex")).toBeEnabled();
   expect(button("저장")).toBeDisabled();
 });
+
+test("a draft retries a repaired settings file with the same target", async () => {
+  const { wire } = await prepared();
+  wire.answers["agents.start"] = () => ({
+    error: { code: "agents.pair_invalid", detail: { name: "Codex", why: "settings", folder: null } },
+  });
+  await waitFor(() => expect(startButton()).toBeEnabled());
+  fireEvent.click(startButton());
+  await screen.findByText(/도구 설정 파일이 너무 크거나/);
+  expect(startButton()).toBeDisabled();
+  await userEvent.click(button(/작업 위임 설정/));
+  fireEvent.click(button("다시 확인 Codex"));
+  await waitFor(() => expect(button("확인")).toBeEnabled());
+  fireEvent.click(button("확인"));
+  fireEvent.click(button("저장"));
+  await waitFor(() => expect(startButton()).toBeEnabled());
+  wire.answers["agents.start"] = () => ({ result: chatTask("next") });
+  fireEvent.click(startButton());
+  await waitFor(() => expect(useStartDraft.getState().draft).toBeUndefined());
+  expect(wire.starts()).toHaveLength(2);
+  expect(wire.starts()[1]?.delegation).toEqual(wire.starts()[0]?.delegation);
+});

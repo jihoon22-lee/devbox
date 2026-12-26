@@ -167,7 +167,8 @@ fn the_new_errors_carry_their_fields() {
     assert_eq!(
         written(AgentsError::FolderTrust {
             tool: "Codex".into(),
-            location: crate::TaskLocation::Worktree,
+            location: crate::TaskLocation::Directory,
+            worktree: true,
             folder: "/f".into(),
             files: vec![".codex/config.toml".into()],
             more: 0,
@@ -176,7 +177,7 @@ fn the_new_errors_carry_their_fields() {
             note: None,
             acp: None,
         }),
-        json!({"code":"agents.folder_trust","detail":{"tool":"Codex","location":"worktree","folder":"/f",
+        json!({"code":"agents.folder_trust","detail":{"tool":"Codex","location":"directory","worktree":true,"folder":"/f",
             "files":[".codex/config.toml"],"more":0,"digest":"d","without":true,"note":null,"acp":null}})
     );
     assert_eq!(

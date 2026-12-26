@@ -55,6 +55,8 @@ pub(crate) enum Trust {
 pub(crate) struct AskTrust {
     pub tool: String,
     pub location: TaskLocation,
+    /// The same answer also covers a worktree, even if a directory asks first.
+    pub worktree: bool,
     pub folder: String,
     pub files: Vec<String>,
     pub more: u32,
@@ -77,6 +79,7 @@ impl Trust {
             Trust::Ask(ask) => Err(AgentsError::FolderTrust {
                 tool: ask.tool.into_boxed_str(),
                 location: ask.location,
+                worktree: ask.worktree,
                 folder: ask.folder.into_boxed_str(),
                 files: ask.files,
                 more: ask.more,
@@ -116,18 +119,16 @@ pub(crate) struct ToOpen<'a> {
     pub permission: Option<&'a str>,
 }
 
-impl ToOpen<'_> {
-    /// Which tool an answer is stored for. One the user registered is the program its profile
-    /// starts: written anew it is another tool, which nobody has answered for. A digest, because
-    /// the texts are the user's.
-    fn answered_for(&self) -> Result<String> {
-        let name = tool_name(self.family, self.profile);
-        let Some(acp) = self.acp else {
-            return Ok(name);
-        };
-        let texts = serde_json::to_vec(acp).internal("encode a tool's command")?;
-        Ok(format!("{name}:{:x}", Sha256::digest(texts)))
-    }
+/// Which tool an answer is stored for. One the user registered is the program its profile
+/// starts: written anew it is another tool, which nobody has answered for. A digest, because
+/// the texts are the user's.
+pub(crate) fn answer_key(family: Family, profile: &str, acp: Option<&[String]>) -> Result<String> {
+    let name = tool_name(family, profile);
+    let Some(acp) = acp else {
+        return Ok(name);
+    };
+    let texts = serde_json::to_vec(acp).internal("encode a tool's command")?;
+    Ok(format!("{name}:{:x}", Sha256::digest(texts)))
 }
 
 pub(super) struct ReadSettings {
@@ -234,6 +235,7 @@ impl Found {
         AskTrust {
             tool,
             location,
+            worktree: location == TaskLocation::Worktree,
             folder: visible(&self.owner),
             more: u32::try_from(count.saturating_sub(NAMED)).unwrap_or(u32::MAX),
             files: listed.take(NAMED).map(|n| visible(n)).collect(),

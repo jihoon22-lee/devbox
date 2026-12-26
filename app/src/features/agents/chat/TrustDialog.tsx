@@ -89,7 +89,7 @@ export function TrustDialog({
           </p>
         </>
       )}
-      {inWorktree && (
+      {(inWorktree || detail.worktree) && (
         <p>
           이 프로젝트에서 만드는 작업 폴더에도 같은 답을 씁니다.
           {known && " 다른 브랜치의 파일은 내용이 다를 수 있습니다."}

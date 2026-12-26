@@ -487,3 +487,68 @@ test("two changes to a target need a choice before acknowledging", async () => {
   click("저장");
   await waitFor(() => expect(saves()[1]?.pairs).toMatchObject([{ name: "다른 쪽", confirm: false, id: "t1" }]));
 });
+
+test.each(["지우기", "그대로 두기"])(
+  "a removal needs a decision after an invisible reconfirmation: %s",
+  async (action) => {
+    const rows = [pair, { ...pair, id: "t2", name: "시험" }];
+    const { wire, saves } = await open({ enabled: true, pairs: rows });
+    click("빼기 검토");
+    compete(wire, rows);
+    await screen.findByText("바뀐 설정 확인");
+    expect(button("바뀐 설정 확인")).toBeDisabled();
+    for (const name of ["지우기", "그대로 두기"]) expect(button(name)).toHaveAttribute("aria-pressed", "false");
+    click(action);
+    click("바뀐 설정 확인");
+    wire.answers["agents.set_delegation"] = () => ({ result: fresh });
+    click("저장");
+    await waitFor(() => expect(saves()).toHaveLength(2));
+    expect(saves()[1]?.pairs.map((p) => p.id)).toEqual(action === "지우기" ? ["t2"] : ["t1", "t2"]);
+  },
+);
+test("a settings refusal can be checked again and saved without unrelated edits", async () => {
+  const { wire, saves, onClose } = await open({ enabled: true, pairs: [pair] });
+  wire.answers["agents.set_delegation"] = () => ({
+    error: { code: "agents.pair_invalid", detail: { name: "검토", why: "settings", folder: null } },
+  });
+  click("저장");
+  await screen.findByRole("alert");
+  expect(button("저장")).toBeDisabled();
+  click("다시 확인 검토");
+  await waitFor(() => expect(button("확인")).toBeEnabled());
+  click("확인");
+  expect(screen.queryByRole("alert")).toBeNull();
+  wire.answers["agents.set_delegation"] = () => ({ result: fresh });
+  click("저장");
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  expect(saves()[1]?.pairs).toEqual([{ ...saves()[0]?.pairs[0], confirm: true, step: "edits" }]);
+});
+test("removing the eighth target returns focus after Add becomes available", async () => {
+  const pairs = Array.from({ length: 8 }, (_, i) => ({ ...pair, id: "t" + i, name: "검토 " + (i + 1) }));
+  await open({ enabled: true, pairs });
+  expect(button("대상 추가")).toBeDisabled();
+  await userEvent.click(button("빼기 검토 8"));
+  await waitFor(() => expect(button("대상 추가")).toHaveFocus());
+});
+test("one directory prompt discloses worktree reuse by a second target", async () => {
+  const { later } = fakeClock();
+  const { wire, saves, onClose } = await open({
+    enabled: true,
+    pairs: [
+      pair,
+      { ...pair, id: "t2", name: "다른 대상", place: { kind: "project", projectId: "a", baseBranch: "main" } },
+    ],
+  });
+  const { error } = trust("same");
+  wire.answers["agents.set_delegation"] = (p) =>
+    p.trust
+      ? { result: fresh }
+      : { error: { ...error, detail: { ...error.detail, tool: "Codex", location: "directory", worktree: true } } };
+  click("저장");
+  await screen.findByText("Codex · 폴더");
+  expect(screen.getByText(/이 프로젝트에서 만드는 작업 폴더에도 같은 답을 씁니다/)).toBeVisible();
+  await later();
+  click("이 폴더의 설정을 쓰고 저장");
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  expect(saves().map((s) => s.trust?.digest)).toEqual([undefined, "same"]);
+});
