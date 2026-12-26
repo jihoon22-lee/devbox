@@ -553,7 +553,9 @@ impl AgentsService {
                         return Err(AgentsError::DelegationChanged { version: p.version }.into());
                     }
                     stored.check_parents(&p.pairs, task, chat)?;
-                    if now.row.is_some() {
+                    if let Some(before) = now.row {
+                        seats::reconfirm_models(tx, &before, &p.pairs, &stored)
+                            .internal("confirm child model")?;
                         let body = serde_json::to_string(&stored).internal("encode delegation")?;
                         tx.execute(
                             "UPDATE agents_delegation SET enabled=1,version=version+1,body=?2

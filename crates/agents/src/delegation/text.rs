@@ -93,6 +93,7 @@ pub(crate) fn refused(
         No::UnknownTarget => format!("There is no target \"{}\". Call list_targets.", echo(&args.target)),
         No::UnknownChild => format!("There is no child \"{child}\" in this conversation."),
         No::ChildSettings => format!("The tool settings in the folder of {child} changed. Only the user can instruct it now."),
+        No::ChildModel => format!("The model or effort of {child} changed. The user must restore the settings or confirm the target again in Devbox. Nothing was sent."),
         No::NotResting => format!("{child} has not stopped yet. Wait with child_status or stop it first."),
         No::InTerminal => TERMINAL.into(),
         No::Confirm(why) => {

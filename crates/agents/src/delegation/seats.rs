@@ -32,6 +32,7 @@ pub(crate) enum Refusal {
     UnknownChild,
     InTerminal,
     ChildSettings,
+    ChildModel,
     NotResting,
     Confirm(Recheck),
     Permission,
@@ -79,6 +80,52 @@ pub(crate) fn bound(tx: &Transaction<'_>, task: &str) -> rusqlite::Result<Body> 
         [task],
         read_body,
     )
+}
+
+/// A confirmed model edit gets a fresh target ID. Keep existing children attached
+/// only when every other part of their grant is unchanged.
+pub(super) fn reconfirm_models(
+    tx: &Transaction<'_>,
+    before: &super::store::DelegationRow,
+    choices: &[super::PairChoice],
+    after: &super::store::Stored,
+) -> rusqlite::Result<()> {
+    for (choice, next) in choices.iter().zip(&after.pairs) {
+        let Some(id) = choice
+            .id
+            .as_ref()
+            .filter(|id| choice.confirm && **id != next.pair.id)
+        else {
+            continue;
+        };
+        let Some(old) = before.stored.pairs.iter().find(|old| old.pair.id == *id) else {
+            continue;
+        };
+        let mut edited = old.clone();
+        edited.pair.id.clone_from(&next.pair.id);
+        edited.pair.name.clone_from(&next.pair.name);
+        edited
+            .pair
+            .settings
+            .model
+            .clone_from(&next.pair.settings.model);
+        edited
+            .pair
+            .settings
+            .effort
+            .clone_from(&next.pair.settings.effort);
+        if edited != *next || old.unknown() {
+            continue;
+        }
+        let body = serde_json::to_string(next)
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+        tx.execute(
+            "UPDATE agents_children SET body=json_set(body,'$.pair',?3,'$.confirmed',json(?4))
+             WHERE parent=?1 AND state='bound' AND json_extract(body,'$.pair')=?2",
+            params![before.parent, id, next.pair.id, body],
+        )?;
+    }
+    Ok(())
 }
 
 pub(crate) fn may(tx: &Transaction<'_>, from: &Caller) -> rusqlite::Result<Result<(), No>> {

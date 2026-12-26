@@ -371,6 +371,13 @@ impl Check {
         {
             return Ok(Err(No::Confirm(Recheck::Settings)));
         }
+        let chosen = &child.record.chosen;
+        if [&seat.confirmed.pair.settings, &current.pair.settings]
+            .iter()
+            .any(|s| chosen.model != s.model || chosen.effort != s.effort)
+        {
+            return Ok(Err(No::ChildModel));
+        }
         let ReadChat::Found(parent) = chats::read(tx, &self.parent)? else {
             return Ok(Err(No::NoTurn));
         };
@@ -408,6 +415,7 @@ pub(crate) enum NotSent {
     Off,
     Target,
     Settings,
+    Model,
     Permission,
     Shared,
 }
@@ -415,6 +423,9 @@ pub(crate) enum NotSent {
 impl NotSent {
     pub(super) fn reason(self) -> &'static str {
         match self {
+            Self::Model => {
+                "The instruction was not sent because the child's model or effort changed. The user must restore the settings or confirm the target again in Devbox."
+            }
             Self::Stopped => "The instruction was not sent because work was stopped.",
             Self::Off => "The instruction was not sent because delegation is switched off.",
             Self::Target => {
@@ -442,6 +453,10 @@ pub(crate) fn not_sent(
 ) -> rusqlite::Result<()> {
     let at_ms = now_ms();
     let (reason, message) = match no {
+        No::ChildModel => (
+            NotSent::Model,
+            "모델이나 추론 설정이 바뀌어 지시를 보내지 않았습니다. 원래 설정으로 되돌리거나 맡길 대상을 다시 확인하세요.",
+        ),
         No::Stopping => (NotSent::Stopped, "작업을 멈춰 지시를 보내지 않았습니다."),
         No::Off => (NotSent::Off, "작업 위임이 꺼져 지시를 보내지 않았습니다."),
         No::ChildSettings => {

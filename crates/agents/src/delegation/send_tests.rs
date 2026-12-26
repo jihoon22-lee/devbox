@@ -15,6 +15,9 @@ use crate::{
 use devbox_harness::adapter::{FailReason, TurnEnd};
 use serde_json::json;
 
+#[path = "send_tests/models.rs"]
+mod models;
+
 #[tokio::test]
 async fn a_narrower_reconfirmation_is_checked_even_under_the_same_cap() {
     let f = child("acceptEdits").await;
