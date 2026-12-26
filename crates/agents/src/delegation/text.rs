@@ -201,9 +201,9 @@ pub(crate) async fn list(svc: &AgentsService, parent: String) -> Option<String> 
             None
         };
         let step = match pair.step {
-            Rights::Reads => "reads on its own and asks the user before anything else",
-            Rights::Edits => "changes files in its folder without asking",
-            Rights::All => "does everything without asking",
+            Rights::Reads => "Delegation level: read only",
+            Rights::Edits => "Delegation level: folder edits",
+            Rights::All => "Delegation level: full access",
         };
         let place = match &pair.place {
             PairPlace::Folder { .. } if folder == stored.seen.folder => {
@@ -220,7 +220,7 @@ pub(crate) async fn list(svc: &AgentsService, parent: String) -> Option<String> 
             agent: agent(family),
             may: choice.map_or_else(
                 || step.to_owned(),
-                |(label, note)| format!("{step}. In the tool's own words: {label} — {note}"),
+                |(label, note)| format!("{label} — {note} ({step})"),
             ),
             place,
             available: why.is_none(),

@@ -163,7 +163,7 @@ test("restored targets must match the current step and words before start", asyn
   expect(startButton()).toBeDisabled();
   await userEvent.click(button(/작업 위임 설정/));
   await userEvent.click(button("다시 확인 검토"));
-  expect(await screen.findByText("묻지 않고 모두 실행합니다")).toBeVisible();
+  expect(await screen.findByText("위임할 때 비교하는 권한: 모두 허용")).toBeVisible();
   fireEvent.click(button("확인"));
   fireEvent.click(button("저장"));
   await waitFor(() => expect(startButton()).toBeEnabled());

@@ -95,10 +95,20 @@ test("it_starts_switched_off_and_says_what_it_does", async () => {
 test("each_target_shows_the_tools_own_words", async () => {
   await open({ pairs: [pair] });
   const row = screen.getByRole("listitem");
-  expect(row).toHaveTextContent("작업 폴더 안에서는 묻지 않고 고칩니다");
+  expect(row).toHaveTextContent("위임할 때 비교하는 권한: 폴더 안 수정");
   expect(row).toHaveTextContent(note);
   expect(row).toHaveTextContent("폴더 안에서 쓰기");
 });
+test.each(["명령 실행을 먼저 묻습니다.", "명령은 먼저 묻습니다.", "모든 일을 묻지 않고 합니다."])(
+  "full access keeps the mode note %s",
+  async (note) => {
+    await open({ step: "all", pairs: [{ ...pair, step: "all", note }] });
+    const row = screen.getByRole("listitem");
+    expect(row).toHaveTextContent(note);
+    expect(row).toHaveTextContent("위임할 때 비교하는 권한: 모두 허용");
+    expect(row).not.toHaveTextContent("묻지 않고 모두 실행합니다");
+  },
+);
 async function add() {
   await open();
   fireEvent.click(toggle());

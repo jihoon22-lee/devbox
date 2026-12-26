@@ -13,9 +13,9 @@ export function recheckText(why: Recheck): string {
 }
 
 export const stepText: Record<Rights, string> = {
-  reads: "읽기만 스스로 하고 나머지는 묻습니다",
-  edits: "작업 폴더 안에서는 묻지 않고 고칩니다",
-  all: "묻지 않고 모두 실행합니다",
+  reads: "위임할 때 비교하는 권한: 읽기만",
+  edits: "위임할 때 비교하는 권한: 폴더 안 수정",
+  all: "위임할 때 비교하는 권한: 모두 허용",
 };
 export function workersText(others: TaskRef[]) {
   const title =

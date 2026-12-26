@@ -19,6 +19,33 @@ use serde_json::json;
 mod models;
 
 #[tokio::test]
+async fn the_target_list_separates_permission_notes_from_delegation_levels() {
+    let f = child("default").await;
+    for (profile, mode, note) in [
+        ("omp", "write", "명령 실행을 먼저 묻습니다"),
+        ("antigravity", "accept-edits", "명령은 먼저 묻습니다"),
+        ("omp", "yolo", "모든 일을 묻지 않고 합니다"),
+    ] {
+        f.write("p", move |tx, _, _| {
+            tx.execute(
+                "UPDATE agents_delegation SET body=json_set(body,
+                '$.pairs[0].pair.profile',?1,'$.pairs[0].pair.settings.permission',?2,
+                '$.pairs[0].pair.step','all')",
+                [profile, mode],
+            )?;
+            Ok(())
+        })
+        .await;
+        let list = text::list(&f.svc, "p".into()).await.expect("targets");
+        assert!(list.contains(note), "{list}");
+        assert!(
+            list.contains("Delegation level: full access") && !list.contains("without asking"),
+            "{list}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_narrower_reconfirmation_is_checked_even_under_the_same_cap() {
     let f = child("acceptEdits").await;
     f.write("p", |tx, _, _| {
