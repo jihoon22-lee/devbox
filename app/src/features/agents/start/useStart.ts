@@ -92,7 +92,9 @@ export function useStart(
   const [submitting, setSubmitting] = useState(false);
   // A lost reply can still be looked up after a project was removed.
   const again = removed && !!draft.sent;
-  const delegation = useDraftTargets(draft, profile, way.choice, way.support, !!project);
+  const canDelegate = !draft.past || (!!source.data && !source.data.imported && !source.data.delegatedBy);
+  const delegation = useDraftTargets(draft, profile, way.choice, canDelegate ? way.support : undefined, !!project);
+  const reviewed = !delegation.checking && !delegation.wrong;
   const placed = draft.past
     ? !!source.data && !source.error && source.data.profile === profile?.id
     : rules
@@ -110,7 +112,7 @@ export function useStart(
         !receiver.checking)) &&
     !changedTool &&
     (!draft.past || !!earlier.chat) &&
-    ((!delegation.checking && !delegation.wrong) || (!!draft.sent && draft.profile === profile?.id)) &&
+    (reviewed || (!!draft.sent && draft.profile === profile?.id)) &&
     session.state === "ready" &&
     placed &&
     !!profile &&
@@ -136,7 +138,7 @@ export function useStart(
     delegation.pairs,
   ]);
   const current = useRef(intent);
-  current.current = ready ? intent : "";
+  current.current = ready && reviewed ? intent : "";
   const submit = async (alone = false) => {
     if (inFlight.current || !ready || !profile) return;
     const { mode, settings } = way;
@@ -187,6 +189,11 @@ export function useStart(
           }
           clearSent(sent);
           onStarted(existing.id);
+          return;
+        }
+        // A lookup needs no new consent. A miss is a new start, subject to current checks.
+        if (delegation.pairs && (!reviewed || current.current !== intent)) {
+          record({ sent: undefined, sentSettings: undefined }, sent.requestId);
           return;
         }
         if (sent.handover && !receiver.matches()) return;
@@ -305,6 +312,7 @@ export function useStart(
     profile,
     way,
     delegation,
+    canDelegate,
     ready: ready && !submitting,
     /** The request is on its way: nothing in the form changes, and it stays open. */
     sending: submitting || waiting.held || !!confirm,

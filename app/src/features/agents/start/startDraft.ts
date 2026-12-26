@@ -1,6 +1,7 @@
 import { hashKey } from "@tanstack/react-query";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { pairProblems } from "../../../rpc/agentMessages";
 import type { AgentMode, ChosenSettings } from "../../../rpc/gen/rpc";
 import type { NoteTaskInfo } from "../../notes/noteTask";
 import type { PairDraft } from "../delegation/pairs";
@@ -78,8 +79,7 @@ function readDelegation(saved: StartDraft["delegation"]): StartDraft["delegation
     // mistake its own write for another window's edit when the target is reviewed.
     const { problem, resolved, recheck } = pair;
     if (
-      (problem !== undefined &&
-        !["wider", "permission", "shared", "changed", "profile", "project", "settings"].includes(problem)) ||
+      (problem !== undefined && (typeof problem !== "string" || !Object.hasOwn(pairProblems, problem))) ||
       (resolved !== undefined && typeof resolved !== "string") ||
       (recheck !== undefined && !["profile", "folder", "settings", "project", "permission"].includes(recheck))
     )

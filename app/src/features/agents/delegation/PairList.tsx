@@ -68,7 +68,11 @@ export function PairList({
             {pair.mustConfirm && <p role="status">사용하려면 이 대상을 다시 확인하세요.</p>}
             {onEdit && onRemove && (
               <div className={s.choices}>
-                {(recheck || pair.problem === "changed" || pair.problem === "settings" || pair.mustConfirm) && (
+                {(recheck ||
+                  pair.problem === "changed" ||
+                  pair.problem === "settings" ||
+                  pair.problem === "project" ||
+                  pair.mustConfirm) && (
                   <Button size="sm" aria-label={"다시 확인 " + shown(name)} onClick={() => onEdit(index, true)}>
                     다시 확인
                   </Button>

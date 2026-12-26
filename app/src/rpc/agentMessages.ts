@@ -24,7 +24,7 @@ export const submoduleUnknownDiscardMessage = {
   title: "하위 모듈 여부를 확인하지 못해 작업을 폐기할 수 없습니다.",
   action: "작업 폴더와 Git 상태를 확인한 뒤 다시 시도하세요.",
 };
-const pairProblems: Record<PairProblem, string> = {
+export const pairProblems: Record<PairProblem, string> = {
   wider: "이 대화보다 넓은 권한입니다",
   permission: "이 권한을 지금은 쓸 수 없습니다",
   shared: "이 대화도 이 폴더에서 작업합니다. 함께 바꿔도 되는지 확인하세요.",

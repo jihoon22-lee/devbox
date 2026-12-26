@@ -431,6 +431,7 @@ function ChatOptions({ start, pick, update, locked, edit }: ToolProps & { locked
   const { profile, way, sending } = start;
   const { mode, choice, support } = way;
   const { pairs, wrong } = start.delegation;
+  const available = start.canDelegate && supportsDelegation(support);
   return (
     mode === "chat" &&
     profile && (
@@ -443,12 +444,12 @@ function ChatOptions({ start, pick, update, locked, edit }: ToolProps & { locked
           // A value goes with its way: without it, it is lost when the tool cannot be asked.
           onChoose={(patch) => pick({ mode: "chat", ...patch })}
         />
-        {(supportsDelegation(support) || pairs) && (
+        {(available || pairs) && (
           <div className={s.choices}>
             <span role="status">
               {wrong ? "작업 위임: 대상 " + wrong + "개를 다시 선택하세요" : delegationState(!!pairs)}
             </span>
-            {supportsDelegation(support) && (
+            {available && (
               <Button
                 size="sm"
                 aria-label="작업 위임 설정…"

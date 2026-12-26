@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { trustPreview } from "../projects/trust-fixtures";
 import { emptyForm, openStart, pickProject, pickTool, startButton } from "./start/start-chat";
 import { readStart, useStartDraft } from "./start/startDraft";
-import { chatReady, chatTask } from "./test-fixtures";
+import { chatReady, chatTask, conversation } from "./test-fixtures";
 import { useAgentsUi } from "./ui";
 
 beforeEach(emptyForm);
@@ -267,15 +267,68 @@ test("a changed step refused at start is on the row and cannot be retried withou
   expect(button("저장")).toBeDisabled();
 });
 
-test("a draft retries a repaired settings file with the same target", async () => {
-  const { wire } = await prepared();
+test.each(["askEveryTime", "launcher"])("a %s refusal keeps both targets editable", async (why) => {
+  const { wire } = await prepared(2);
   wire.answers["agents.start"] = () => ({
-    error: { code: "agents.pair_invalid", detail: { name: "Codex", why: "settings", folder: null } },
+    error: { code: "agents.pair_invalid", detail: { name: "Codex", why, folder: null } },
   });
   await waitFor(() => expect(startButton()).toBeEnabled());
   fireEvent.click(startButton());
-  await screen.findByText(/도구 설정 파일이 너무 크거나/);
-  expect(readStart()?.delegation?.pairs[0]?.problem).toBe("settings");
+  await waitFor(() => expect(readStart()?.delegation?.pairs).toMatchObject([{ problem: why }, { name: "Codex 2" }]));
+  await userEvent.click(button(/작업 위임 설정/));
+  fireEvent.click(button("고치기 Codex"));
+  fireEvent.change(screen.getByRole("textbox", { name: "기준 브랜치" }), { target: { value: "next" } });
+  await waitFor(() => expect(button("확인")).toBeEnabled());
+  fireEvent.click(button("확인"));
+  fireEvent.click(button("저장"));
+  await waitFor(() =>
+    expect(readStart()?.delegation?.pairs).toMatchObject([{ place: { baseBranch: "next" } }, { name: "Codex 2" }]),
+  );
+});
+
+test("a missed lookup still requires review of changed permission words", async () => {
+  restore();
+  useStartDraft.getState().save({ ...readStart()!, sent: "chat", sentSettings: { permission: "workspace" } });
+  const { wire } = await openStart({
+    ...support,
+    permissions: support.permissions.map((p) => ({ ...p, note: "바뀐 설명" })),
+  });
+  await waitFor(() => expect(startButton()).toBeEnabled());
+  fireEvent.click(startButton());
+  await waitFor(() => expect(wire.requests("agents.started")).toHaveLength(1));
+  await waitFor(() => expect(readStart()?.sent).toBeUndefined());
+  expect(startButton()).toBeDisabled();
+  expect(wire.starts()).toHaveLength(0);
+  expect(wire.requests("projects.trust_preview")).toHaveLength(0);
+});
+
+test.each([{ imported: true }, { delegatedBy: "parent" }])(
+  "a continuation of %o can only remove targets",
+  async (over) => {
+    restore();
+    useStartDraft.getState().save({ ...readStart()!, kind: "directory", past: { task: "old" } });
+    const { wire } = await openStart(support);
+    await act(async () => {
+      wire.reply("agents.get", { ...chatTask("old", "closed"), profile: "codex", ...over });
+      wire.reply("agents.conversation", conversation("old", { tool: "codex" }));
+    });
+    await screen.findByText("앞의 대화와 같은 도구와 폴더에서 이어집니다.");
+    expect(screen.queryByRole("button", { name: /작업 위임 설정/ })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "작업 위임 빼기" }));
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    expect(readStart()?.delegation).toBeUndefined();
+  },
+);
+
+test.each(["settings", "project"])("a draft retries a repaired %s with the same target", async (why) => {
+  const { wire } = await prepared();
+  wire.answers["agents.start"] = () => ({
+    error: { code: "agents.pair_invalid", detail: { name: "Codex", why, folder: null } },
+  });
+  await waitFor(() => expect(startButton()).toBeEnabled());
+  fireEvent.click(startButton());
+  await screen.findByText(why === "settings" ? /도구 설정 파일이 너무 크거나/ : /프로젝트나 기준 브랜치를/);
+  expect(readStart()?.delegation?.pairs[0]?.problem).toBe(why);
   expect(startButton()).toBeDisabled();
   await userEvent.click(button(/작업 위임 설정/));
   fireEvent.click(button("다시 확인 Codex"));
