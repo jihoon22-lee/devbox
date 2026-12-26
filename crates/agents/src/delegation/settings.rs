@@ -219,7 +219,10 @@ impl Snapshot {
     }
 }
 
-fn permission_text(svc: &AgentsService, target: &StoredPair) -> Option<(String, String)> {
+pub(super) fn permission_text(
+    svc: &AgentsService,
+    target: &StoredPair,
+) -> Option<(String, String)> {
     let profile = profile::resolve(&svc.profiles, &target.pair.profile)?;
     let tool = adapter::tool(profile::chat_family(&profile)?);
     let permission = target.pair.settings.permission.as_ref()?;

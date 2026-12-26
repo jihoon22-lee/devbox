@@ -86,6 +86,7 @@ fn queued(id: &str, place: i64) -> InstructionRow {
         version: 1,
         hash: String::new(),
         stored: Some(StoredInstruction {
+            by_parent: false,
             content: ChatContent::Text {
                 text: id.into(),
                 images: vec![],

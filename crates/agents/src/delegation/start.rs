@@ -69,6 +69,10 @@ impl AgentsService {
         if let Some(reason) = self.recheck(&target).await {
             return Ok(Err(No::Confirm(reason)));
         }
+        let agent = super::text::agent(
+            crate::profile::resolve(&self.profiles, &target.pair.profile)
+                .and_then(|profile| crate::profile::chat_family(&profile)),
+        );
         let caller = from.clone();
         let checked = target.clone();
         let held = self
@@ -81,7 +85,16 @@ impl AgentsService {
                 {
                     return Ok(Err(No::Confirm(Recheck::Settings)));
                 }
-                seats::hold(tx, chat, &caller, id).internal("hold delegated seat")
+                let held = seats::hold(tx, chat, &caller, id).internal("hold delegated seat")?;
+                if let Ok(seat) = &held {
+                    tx.execute(
+                        "UPDATE agents_children SET body=json_set(body,'$.agent',?2)
+                         WHERE request=?1",
+                        [&seat.request, agent],
+                    )
+                    .internal("name delegated tool")?;
+                }
+                Ok(held)
             })
             .await?;
         let seat = match held {
@@ -106,7 +119,9 @@ impl AgentsService {
             Err(Fail::Domain(AgentsError::FolderTrust { .. })) => {
                 Ok(Err(No::Confirm(Recheck::Settings)))
             }
-            Err(Fail::Domain(error)) => Ok(Err(No::Failed(error.to_string()))),
+            Err(Fail::Domain(error)) => Ok(Err(No::Failed(format!(
+                "The task could not be started: {error}. Nothing was started."
+            )))),
             Err(error) => Err(error),
             Ok(Ok(_)) => unreachable!(),
         }

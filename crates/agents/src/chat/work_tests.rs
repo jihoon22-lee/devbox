@@ -283,6 +283,7 @@ async fn closing_takes_back_what_waits() {
                     version: 1,
                     hash: "hash".into(),
                     stored: Some(StoredInstruction {
+                        by_parent: false,
                         content: ChatContent::Text {
                             text: "go".into(),
                             images: vec![],

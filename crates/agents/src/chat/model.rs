@@ -81,6 +81,9 @@ pub struct TimelineItem {
     pub part: u32,
     /// Of an open request only: names what is shown here. An answer gives it back as it is.
     pub shown: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub by_parent: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -289,6 +292,11 @@ pub struct ChatRecord {
     /// Child actors to notify after this write commits, before telling this host.
     #[serde(skip)]
     pub(crate) halts: Option<Vec<String>>,
+    #[serde(skip)]
+    pub(crate) tells: Vec<String>,
+    /// Only this turn's final answer can be given to the parent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) last_child_turn: Option<(u32, String)>,
     pub tool: String,
     pub process: ChatProcess,
     pub conversation: Option<Conversation>,
@@ -506,6 +514,8 @@ fn by_user() -> TurnBy {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredItem {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_parent: bool,
     #[serde(default)]
     pub at_ms: i64,
     #[serde(default)]
@@ -521,6 +531,8 @@ pub struct StoredItem {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredInstruction {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_parent: bool,
     pub content: ChatContent,
     #[serde(default)]
     pub reason: Option<String>,

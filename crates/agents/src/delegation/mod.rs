@@ -1,9 +1,12 @@
 //! Targets the user has confirmed for one conversation.
 
 pub(crate) mod again;
+pub(crate) mod calls;
 pub(crate) mod ends;
 pub(crate) mod opening;
 pub(crate) mod pairs;
+pub(crate) mod result;
+pub(crate) mod run;
 pub(crate) mod seats;
 mod selection;
 pub(crate) mod settings;
@@ -11,6 +14,7 @@ pub(crate) mod settings_hash;
 pub(crate) mod start;
 pub(crate) mod stop;
 pub(crate) mod store;
+pub(crate) mod text;
 pub(crate) mod workers;
 
 #[cfg(test)]
@@ -47,6 +51,9 @@ pub const INSTRUCTION: usize = 32 * 1024;
 pub const RESULT: usize = 32 * 1024;
 pub const MAX_ASK: usize = 128 * 1024;
 pub use devbox_harness::ask_wire::MAX_ASKS;
+#[cfg(test)]
+pub const HOLD: Duration = Duration::from_millis(300);
+#[cfg(not(test))]
 pub const HOLD: Duration = Duration::from_secs(45);
 pub const CONNECT: Duration = Duration::from_secs(20);
 

@@ -367,6 +367,7 @@ pub(super) fn change(
             row.state = InstructionState::Queued;
             row.version += 1;
             row.stored = Some(StoredInstruction {
+                by_parent: false,
                 content: content.clone(),
                 reason: None,
                 at_ms: now_ms(),

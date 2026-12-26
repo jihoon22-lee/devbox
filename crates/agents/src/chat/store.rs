@@ -157,6 +157,11 @@ pub fn new_chat(
         version: 1,
         hash: content_hash(&content, &SubmitHow::Send)?,
         stored: Some(StoredInstruction {
+            by_parent: tx
+                .prepare(
+                    "SELECT 1 FROM agents_children WHERE task=?1 AND request=?2 AND state='bound'",
+                )?
+                .exists([id, instruction])?,
             content,
             reason: None,
             at_ms: now_ms(),
@@ -214,6 +219,7 @@ pub(crate) fn item_row(row: &Row<'_>) -> rusqlite::Result<(ItemRow, u64, usize)>
     let stored = match body.and_then(|body| serde_json::from_str::<StoredItem>(&body).ok()) {
         Some(stored) => stored,
         None => StoredItem {
+            by_parent: false,
             at_ms: 0,
             generation: 0,
             turn: None,
@@ -264,6 +270,15 @@ pub fn open_requests(c: &Connection, chat: &str) -> rusqlite::Result<Vec<ItemRow
 
 /// The text of the last answer of `turn`. Items of no turn, as a subagent's, are passed over.
 pub fn last_answer(c: &Connection, chat: &str, turn: &str) -> rusqlite::Result<Option<String>> {
+    last_answer_in(c, chat, turn, None)
+}
+
+pub(crate) fn last_answer_in(
+    c: &Connection,
+    chat: &str,
+    turn: &str,
+    generation: Option<u32>,
+) -> rusqlite::Result<Option<String>> {
     let mut statement = c.prepare_cached(
         "SELECT position,key,change,kind,open,body FROM agents_items WHERE chat=?1 AND kind='answer' ORDER BY position DESC",
     )?;
@@ -272,7 +287,11 @@ pub fn last_answer(c: &Connection, chat: &str, turn: &str) -> rusqlite::Result<O
         let stored = item_row(row)?.0.stored;
         if let Some(of) = stored.turn {
             return Ok(match stored.item {
-                ChatItemBody::Answer { text, .. } if of == turn => Some(text),
+                ChatItemBody::Answer { text, .. }
+                    if of == turn && generation.is_none_or(|g| g == stored.generation) =>
+                {
+                    Some(text)
+                }
                 _ => None,
             });
         }

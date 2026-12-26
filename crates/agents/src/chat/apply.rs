@@ -216,6 +216,7 @@ pub fn process_over(
         let (level, code) = (NoticeLevel::Error, NoticeCode::CompactFailed);
         item::notice(tx, chat, at_ms, turn, level, code, "")?;
     }
+    crate::delegation::calls::end_turn(tx, chat, crate::delegation::calls::Why::NoTurn)?;
     chat.record.turn = None;
     chat.record.awaiting_turn = None;
     chat.record.tool_process = None;

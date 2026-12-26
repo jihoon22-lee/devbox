@@ -57,6 +57,9 @@ pub(crate) fn stop_with_children(
 ) -> rusqlite::Result<Vec<String>> {
     let id = &parent.id;
     let returned = seats::give_back(tx, id, None)?;
+    // Settle before this stop marks children: those marks are not effects of earlier calls.
+    let tells = super::calls::settle(tx, id, parent.generation, super::calls::Why::Stopped)?;
+    parent.record.tells.extend(tells);
     let mut stmt = tx.prepare(
         "SELECT task FROM agents_children
         WHERE parent=?1 AND state='bound' AND task IS NOT NULL ORDER BY number",
@@ -116,4 +119,33 @@ impl AgentsService {
             Halted::Resting
         })
     }
+}
+
+/// The marker and reply commit together, before an actor can clear the marker.
+pub(super) fn halt_from(
+    tx: &Transaction<'_>,
+    from: &seats::Caller,
+    number: u32,
+) -> rusqlite::Result<std::result::Result<Option<String>, seats::No>> {
+    use seats::No;
+    if let Err(no) = seats::may(tx, from)? {
+        return Ok(Err(no));
+    }
+    let Some(id) = super::result::child(tx, &from.parent, number)? else {
+        return Ok(Err(No::UnknownChild));
+    };
+    let Some(task) = store::get(tx, &id)? else {
+        return Ok(Err(No::UnknownChild));
+    };
+    if task.delegated_by.as_ref() != Some(&from.parent) {
+        return Ok(Err(No::UnknownChild));
+    }
+    if in_terminal(&task) {
+        return Ok(Err(No::InTerminal));
+    }
+    if !mark(tx, &id, now_ms())? {
+        return Ok(Ok(None));
+    }
+    super::calls::answer(tx, from, "Stopping.")?;
+    Ok(Ok(Some(id)))
 }

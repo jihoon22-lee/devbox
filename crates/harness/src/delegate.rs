@@ -35,6 +35,13 @@ pub fn new_server_name() -> String {
     format!("devbox_delegate_{:08x}", u32::from_ne_bytes(bytes))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Asked {
+    pub call: String,
+    pub name: String,
+    pub arguments: String,
+}
+
 pub struct ToolText {
     pub name: &'static str,
     pub description: &'static str,

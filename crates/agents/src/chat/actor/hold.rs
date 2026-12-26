@@ -38,7 +38,8 @@ pub(super) fn refuse(message: ActorMessage, error: Fail<AgentsError>) {
         ActorMessage::Reopen { reply, .. } => {
             let _ = reply.send(Err(error));
         }
-        ActorMessage::Submit { reply, .. } => {
+        ActorMessage::Tell { .. } => {}
+        ActorMessage::Delegate { reply, .. } | ActorMessage::Submit { reply, .. } => {
             let _ = reply.send(Err(error));
         }
         ActorMessage::Queue { reply, .. } => {

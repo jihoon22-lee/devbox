@@ -43,6 +43,7 @@ fn restarted(f: &Fixture, profiles: Vec<ToolProfile>) -> Arc<AgentsService> {
         f.svc.terminal.clone(),
         profiles,
         crate::AgentRuntime {
+            mask: std::sync::Arc::new(|text| Box::pin(async move { Some(text) })),
             devbox_bin: "/owned/devbox".into(),
             use_scope: false,
             cleanup_after_close: false,

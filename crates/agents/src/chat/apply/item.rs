@@ -75,7 +75,17 @@ pub(super) fn put(
     item: ChatItemBody,
 ) -> rusqlite::Result<()> {
     let earlier = chats::item(tx, &chat.id, key)?.map(|row| row.stored);
+    let by_parent = match &item {
+        ChatItemBody::User {
+            instruction: Some(id),
+            ..
+        } if key == user_key(id) => chats::instruction(tx, id)?.is_some_and(|(owner, row)| {
+            owner == chat.id && row.stored.is_some_and(|s| s.by_parent)
+        }),
+        _ => false,
+    };
     let stored = StoredItem {
+        by_parent,
         at_ms: earlier
             .as_ref()
             .map(|earlier| earlier.at_ms)

@@ -208,6 +208,7 @@ async fn revision_the_parent_question_precedes_a_reopening() {
                 version: 1,
                 hash: "hash".into(),
                 stored: Some(StoredInstruction {
+                    by_parent: false,
                     content: ChatContent::Text {
                         text: "later".into(),
                         images: vec![],

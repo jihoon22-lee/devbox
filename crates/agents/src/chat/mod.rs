@@ -78,6 +78,7 @@ pub(crate) struct Chats {
     service: OnceLock<Weak<AgentsService>>,
     actors: Mutex<HashMap<String, mpsc::UnboundedSender<ActorMessage>>>,
     hosts: Hosts,
+    calls: Arc<Mutex<HashMap<String, Weak<tokio::sync::Notify>>>>,
     probes: capabilities::Probes,
     firsts: alone::Firsts,
     /// The conversations in which what waits was stopped, or had nothing to stop, since the
@@ -127,6 +128,29 @@ impl Chats {
         self.post(&service, id, command(reply));
         let gone = |_| Fail::Internal("conversation actor: left without an answer".into());
         answered.await.map_err(gone)?
+    }
+
+    pub(crate) fn call_signal(&self, parent: &str) -> Arc<tokio::sync::Notify> {
+        let mut calls = locked(&self.calls);
+        if let Some(signal) = calls.get(parent).and_then(Weak::upgrade) {
+            return signal;
+        }
+        calls.retain(|_, signal| signal.strong_count() > 0);
+        let signal = Arc::new(tokio::sync::Notify::new());
+        calls.insert(parent.into(), Arc::downgrade(&signal));
+        signal
+    }
+
+    // A disconnected parent will pick up its answered rows when it attaches.
+    pub(crate) fn tell(&self, parent: &str, calls: Vec<String>) {
+        if calls.is_empty() {
+            return;
+        }
+        if let Some(actor) = locked(&self.actors).get(parent) {
+            for call in calls {
+                let _ = actor.send(ActorMessage::Tell { call });
+            }
+        }
     }
 
     /// Queue every message without waiting for any one child's reply.
@@ -247,6 +271,9 @@ mod apply_rule_tests;
 #[cfg(test)]
 mod apply_tests;
 #[cfg(test)]
+#[path = "../delegation/calls_tests.rs"]
+mod calls_tests;
+#[cfg(test)]
 mod claude_card_tests;
 #[cfg(test)]
 mod command_tests;
@@ -280,6 +307,9 @@ mod requests_stop_tests;
 mod requests_tests;
 #[cfg(test)]
 mod restore_tests;
+#[cfg(test)]
+#[path = "../delegation/run_tests.rs"]
+mod run_tests;
 #[cfg(test)]
 mod send_images_tests;
 #[cfg(test)]

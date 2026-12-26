@@ -159,6 +159,8 @@ fn build_services_with_runtime(
         terminal.clone(),
         profiles,
         devbox_agents::AgentRuntime {
+            // Until the secret store can mask a complete answer, keep it in Devbox.
+            mask: Arc::new(|_| Box::pin(async { None })),
             devbox_bin,
             use_scope,
             cleanup_after_close: config.agents.cleanup_after_close.unwrap_or(true),

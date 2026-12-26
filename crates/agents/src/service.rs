@@ -20,7 +20,10 @@ use std::{
 use tokio::sync::Mutex;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 pub(crate) type Result<T> = std::result::Result<T, Fail<AgentsError>>;
+pub type Mask =
+    Arc<dyn Fn(String) -> futures::future::BoxFuture<'static, Option<String>> + Send + Sync>;
 pub struct AgentRuntime {
+    pub mask: Mask,
     pub devbox_bin: String,
     pub use_scope: bool,
     pub cleanup_after_close: bool,
@@ -34,6 +37,7 @@ pub struct AgentRuntime {
 type ImportLocks = Mutex<HashMap<(String, String), std::sync::Weak<Mutex<()>>>>;
 
 pub struct AgentsService {
+    pub(crate) mask: Mask,
     pub(crate) db: Db,
     pub(crate) hub: Arc<Hub>,
     pub(crate) paths: Paths,
@@ -144,6 +148,7 @@ impl AgentsService {
             terminal,
             profiles,
             delegation_available: crate::delegation::AVAILABLE,
+            mask: runtime.mask,
             devbox_bin: runtime.devbox_bin,
             use_scope: runtime.use_scope,
             reservations: Mutex::new(()),

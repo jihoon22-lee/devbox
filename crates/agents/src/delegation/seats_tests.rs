@@ -50,7 +50,7 @@ fn caller(id: &str, n: u32) -> Caller {
     }
 }
 
-async fn parent(f: &Fixture, id: &str, pair: StoredPair) {
+pub(crate) async fn parent(f: &Fixture, id: &str, pair: StoredPair) {
     f.svc.chats.connect(&f.svc);
     f.chat(id, AgentState::Running).await;
     let folder = f.svc.paths.home.join(id);
@@ -97,7 +97,7 @@ async fn parent(f: &Fixture, id: &str, pair: StoredPair) {
     .await;
 }
 
-async fn folder(f: &Fixture, dir: &Path, permission: &str) -> StoredPair {
+pub(crate) async fn folder(f: &Fixture, dir: &Path, permission: &str) -> StoredPair {
     fs::create_dir_all(dir).expect("folder");
     confirm(&f.svc, choice(dir, "claude", permission), TrustChoice::Use).await
 }

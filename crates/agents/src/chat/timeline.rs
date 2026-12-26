@@ -64,6 +64,7 @@ fn page(
         }
         let (row, row_change, mut size) = item_row(row)?;
         let mut item = TimelineItem {
+            by_parent: row.stored.by_parent,
             position: row.position,
             at_ms: row.stored.at_ms,
             turn: row.stored.turn,

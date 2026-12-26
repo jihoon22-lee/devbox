@@ -76,6 +76,13 @@ const OPEN_WAITING: Duration = Duration::from_secs(180);
 const END: Duration = Duration::from_secs(10);
 
 pub(crate) enum ActorMessage {
+    Tell {
+        call: String,
+    },
+    Delegate {
+        ask: Box<Ask<QueuedInstruction>>,
+        reply: oneshot::Sender<Result<QueuedInstruction>>,
+    },
     Launch {
         tool: Option<crate::command_path::ResolvedCommand>,
         once: Option<super::wire::TrustAnswer>,
@@ -318,6 +325,9 @@ impl Actor {
             return;
         };
         match message {
+            // Neither transport is connected yet. Leave the answer pending until a receipt.
+            ActorMessage::Tell { call } => drop(call),
+            ActorMessage::Delegate { ask, reply } => self.ask_to_send(*ask, reply).await,
             ActorMessage::Launch { reply, once, tool } => {
                 self.admitted = tool;
                 self.once = once;

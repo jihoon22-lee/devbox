@@ -191,6 +191,8 @@ impl AgentsService {
         f: impl FnOnce(&Transaction<'_>, &mut ChatRow, &mut AgentTask) -> Result<T> + Send + 'static,
     ) -> Result<ChatWrite<T>> {
         let id = id.to_owned();
+        let signals = self.chats.calls.clone();
+        let parent = id.clone();
         let hub = self.hub.clone();
         let stops = self.stops_at(Fault::ApplyStored);
         let result = self
@@ -201,7 +203,13 @@ impl AgentsService {
                     if stops && written.attention {
                         std::process::abort();
                     }
-                    written.announce(&hub, rev)
+                    written.announce(&hub, rev);
+                    if let Some(signal) = super::locked(&signals)
+                        .get(&parent)
+                        .and_then(std::sync::Weak::upgrade)
+                    {
+                        signal.notify_waiters();
+                    }
                 },
             )
             .await

@@ -86,6 +86,7 @@ impl Fixture {
         ));
         let shell = shell(&paths.home);
         let runtime = crate::AgentRuntime {
+            mask: std::sync::Arc::new(|text| Box::pin(async move { Some(text) })),
             devbox_bin: "/owned/devbox".into(),
             use_scope: false,
             cleanup_after_close: false,

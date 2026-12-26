@@ -52,7 +52,7 @@ pub(super) type Answered<T> =
 
 /// Something the app asks of a conversation.
 pub(crate) struct Ask<T> {
-    pub act: Box<Act>,
+    pub(in crate::chat) act: Box<Act>,
     /// Read again where something else is stored before it is sent.
     pub answer: Arc<Answered<T>>,
     pub sends: Sends,
@@ -101,6 +101,7 @@ pub(crate) enum Sends {
 #[derive(Default)]
 struct Went {
     halts: Option<Vec<String>>,
+    tells: Vec<String>,
     /// An instruction, the answer to a request, a setting or a compaction is on its way.
     sent: bool,
     answered: bool,
@@ -423,6 +424,7 @@ impl Actor {
                     went.wake =
                         Some(Wake::mark(tx, &svc, chat, runtime).internal("claim reopening")?);
                 }
+                went.tells = std::mem::take(&mut chat.record.tells);
                 went.halts = chat.record.halts.take();
                 let answer = answer
                     .map(|answer| answer(tx, chat))
@@ -473,6 +475,7 @@ impl Actor {
             self.svc.at(Fault::StopStored).await;
             self.svc.chats.send_halts(&self.svc, children);
         }
+        self.svc.chats.tell(&self.id, went.tells);
         self.wake = went.wake;
         self.open_wanted |= went.open;
         self.reopen_wanted = went.reopen.then_some(ends);

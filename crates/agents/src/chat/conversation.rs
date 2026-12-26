@@ -21,7 +21,7 @@ use devbox_protocol::Internal;
 use rusqlite::{Connection, Transaction};
 
 /// What the tool can do: as it told itself, or else as known before it is asked.
-pub(super) fn features_of(record: &ChatRecord) -> ChatFeatures {
+pub(crate) fn features_of(record: &ChatRecord) -> ChatFeatures {
     let known = named_tool(&record.tool)
         .map(|tool| tool.features())
         .unwrap_or(ChatFeatures {

@@ -212,7 +212,16 @@ impl Applying<'_, '_> {
         }
         // A stop while sending belongs to the first turn that opens.
         if self.chat.record.turn.is_some() {
+            crate::delegation::calls::end_turn(
+                self.tx,
+                self.chat,
+                crate::delegation::calls::Why::NoTurn,
+            )?;
             self.stop_over()?;
+        }
+        crate::delegation::calls::opened_turn(self.tx, &self.chat.id, self.chat.generation, &id)?;
+        if !quiet {
+            self.chat.record.last_child_turn = None;
         }
         let turn = OpenTurn {
             id: id.clone(),
@@ -255,6 +264,14 @@ impl Applying<'_, '_> {
         let Some(open) = self.chat.record.turn.take_if(|open| open.id == id) else {
             return Ok(());
         };
+        crate::delegation::calls::end_turn(
+            self.tx,
+            self.chat,
+            crate::delegation::calls::Why::NoTurn,
+        )?;
+        if !open.quiet && self.task.delegated_by.is_some() {
+            self.chat.record.last_child_turn = Some((self.chat.generation, id.clone()));
+        }
         self.compacted(&open);
         for row in chats::open_requests(self.tx, &self.chat.id)? {
             if row.stored.turn.as_ref() == Some(&id) {
@@ -370,11 +387,20 @@ impl Applying<'_, '_> {
 
     /// The instruction is in the conversation. `finished`: it is done without a turn.
     fn accept(&mut self, at_ms: i64, id: &str, finished: bool) -> rusqlite::Result<()> {
-        if finished {
-            self.chat
+        if finished
+            && self
+                .chat
                 .record
                 .awaiting_turn
-                .take_if(|waiting| waiting == id);
+                .take_if(|waiting| waiting == id)
+                .is_some()
+            && self.chat.record.turn.is_none()
+        {
+            crate::delegation::calls::end_turn(
+                self.tx,
+                self.chat,
+                crate::delegation::calls::Why::NoTurn,
+            )?;
         }
         let Some((before, stored)) = item::move_instruction(
             self.tx,
