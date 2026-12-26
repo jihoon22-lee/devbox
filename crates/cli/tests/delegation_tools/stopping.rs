@@ -215,3 +215,51 @@ async fn withdrawal_before_the_first_write_spends_the_start_but_sends_nothing() 
         assert!(status.contains("not sent"), "{point}: {status}");
     }
 }
+
+#[tokio::test]
+async fn removing_just_the_bound_target_at_child_write_prevents_delivery() {
+    let mut chat = configured();
+    let held = Gate::new(&mut chat, "child.write");
+    let mut request = parent_request(&chat, &begin("never"));
+    let mut other = request["delegation"][0].clone();
+    other["name"] = json!("other");
+    let dir = chat.folder.join("other");
+    fs::create_dir(&dir).expect("second target");
+    other["place"]["path"] = json!(dir);
+    request["delegation"]
+        .as_array_mut()
+        .expect("targets")
+        .push(other.clone());
+    chat.daemon.launch();
+    let app = chat.daemon.client().await;
+    let id = start(&app, request).await;
+    held.reached().await;
+    assert!(answer(&app, &id).await.contains("Started child-1"));
+    let worker = child(&app, &id, 1).await;
+    other["id"] = json!("t2");
+    let saved = call(
+        &app,
+        "agents.set_delegation",
+        json!({"id":id,"generation":1,"version":1,"enabled":true,"pairs":[other]}),
+    )
+    .await;
+    assert_eq!(saved["enabled"], true);
+    assert_eq!(saved["pairs"][0]["id"], "t2");
+    held.release();
+    state(&app, &worker, "idle").await;
+    budget(&chat, &app, &id, 1).await;
+    assert!(
+        chat.told().iter().all(|p| !p.ends_with("\n\nnever")),
+        "removed target got the instruction"
+    );
+    assert_eq!(
+        chat.query("SELECT state FROM agents_instructions WHERE json_extract(body,'$.byParent')=1")
+            .await,
+        ["refused"]
+    );
+    let status = word(&app, &id, r#"call: child_status {"child":"child-1"}"#).await;
+    assert!(
+        status.contains("not sent") && status.contains("target"),
+        "{status}"
+    );
+}

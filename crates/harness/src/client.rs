@@ -108,6 +108,14 @@ impl HostClient {
         (!closed || count != 0).then_some(count)
     }
 
+    /// A worker may outlive this connection. Neither retaining this check
+    /// nor calling it keeps the client or its writer open.
+    pub fn connected(&self) -> impl Fn() -> bool + Clone + Send + use<> {
+        let shared = self.shared.clone();
+        let client = self.queue.downgrade();
+        move || client.strong_count() != 0 && !shared.closed.load(Ordering::SeqCst)
+    }
+
     /// Queues the message. `Ok` does not say that the host got it: the next Hello does.
     pub fn send(&self, message: ToHost, body: Vec<u8>) -> Result<(), WireError> {
         if self.shared.closed.load(Ordering::SeqCst) {

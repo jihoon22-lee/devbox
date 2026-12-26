@@ -1,4 +1,6 @@
 //! The last handoff to the adapter after the child's actor catches up.
+#[path = "delivery_tests.rs"]
+mod delivery;
 use super::{Actor, idle_tests, link::Link};
 use crate::chat::{
     again_tests,

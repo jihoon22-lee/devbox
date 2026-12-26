@@ -19,6 +19,7 @@ use devbox_harness::{
 use std::{
     collections::{HashMap, HashSet},
     panic::{AssertUnwindSafe, catch_unwind},
+    sync::Arc,
 };
 use tokio::time::{Duration, Instant};
 
@@ -81,7 +82,7 @@ pub(super) struct Link {
     pub(super) instructed: bool,
     /// The writes that carry an instruction, and whether one was just confirmed.
     pub(super) instructions: HashSet<u64>,
-    pub(super) parent_instruction: Option<String>,
+    pub(super) parent_instruction: Option<(String, Arc<crate::delegation::send::Check>)>,
     pub(super) instruction_written: bool,
     /// One of them was not sent for the files of the folder, which is among the changes.
     pub(super) held_back: bool,

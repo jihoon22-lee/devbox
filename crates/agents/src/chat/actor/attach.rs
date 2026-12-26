@@ -412,10 +412,10 @@ impl Actor {
         let Some(link) = &mut self.link else {
             return;
         };
-        if let Some(id) = link.parent_instruction.take()
+        if let Some((id, check)) = link.parent_instruction.take()
             && writes.iter().any(|w| link.instructions.contains(&w.id))
         {
-            return self.write_parent(id, writes).await;
+            return self.write_parent(id, check, writes).await;
         }
         let taken = writes.into_iter().all(|write| {
             let message = ToHost::Write { id: write.id };

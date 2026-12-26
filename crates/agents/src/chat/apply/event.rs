@@ -543,7 +543,19 @@ impl Applying<'_, '_> {
                 .filter(|open| open.id == turn)
             {
                 if !open.quiet {
-                    self.chat.record.child_answer = Some(update.key.clone());
+                    let selected = &mut self.chat.record.child_answer;
+                    let later = match selected.as_ref() {
+                        Some(key) if key != &update.key => crate::delegation::news::later_answer(
+                            self.tx,
+                            &self.chat.id,
+                            key,
+                            &update.key,
+                        )?,
+                        _ => false,
+                    };
+                    if !later {
+                        *selected = Some(update.key.clone());
+                    }
                 }
             } else if earlier.as_ref().is_none_or(|old| {
                 old.stored.generation != generation

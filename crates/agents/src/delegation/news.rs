@@ -95,6 +95,21 @@ fn remember(
     Ok(())
 }
 
+/// Replacing a streamed item keeps its timeline position. Only a later
+/// position can supersede the selected answer. A new key goes at the end.
+pub(crate) fn later_answer(
+    tx: &Transaction<'_>,
+    task: &str,
+    selected: &str,
+    incoming: &str,
+) -> rusqlite::Result<bool> {
+    tx.prepare_cached(
+        "SELECT 1 FROM agents_items a JOIN agents_items b ON a.chat=b.chat
+        WHERE a.chat=?1 AND a.key=?2 AND b.key=?3 AND a.position>b.position",
+    )?
+    .exists(params![task, selected, incoming])
+}
+
 /// Recovery can supply the final item after the end, even after delivery.
 /// A new AUTOINCREMENT id is the receipt for this revision. The unique
 /// outcome is replaced in this write, so old app and model receipts miss it.
@@ -105,6 +120,17 @@ pub(crate) fn recovered(
     turn: &str,
     key: &str,
 ) -> rusqlite::Result<()> {
+    let mut current = tx.prepare_cached(
+        "SELECT answer FROM agents_news
+        WHERE task=?1 AND generation=?2 AND turn=?3 AND answer IS NOT NULL",
+    )?;
+    for answer in current.query_map(params![chat.id, generation, turn], |row| {
+        row.get::<_, String>(0)
+    })? {
+        if later_answer(tx, &chat.id, &answer?, key)? {
+            return Ok(());
+        }
+    }
     let changed = tx.execute(
         "INSERT OR REPLACE INTO agents_news(parent,number,task,generation,turn,answer,what,mark,at_ms)
          SELECT parent,number,task,generation,turn,?4,what,mark,at_ms FROM agents_news

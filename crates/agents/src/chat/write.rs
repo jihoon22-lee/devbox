@@ -212,6 +212,18 @@ impl AgentsService {
         generation: u32,
         f: impl FnOnce(&Transaction<'_>, &mut ChatRow, &mut AgentTask) -> Result<T> + Send + 'static,
     ) -> Result<ChatWrite<T>> {
+        self.chat_write_committed(id, generation, f, |_| {}).await
+    }
+
+    /// A post-commit action here precedes the next writer, including a
+    /// competing change of grant. It must never block the database thread.
+    pub(super) async fn chat_write_committed<T: Send + 'static>(
+        &self,
+        id: &str,
+        generation: u32,
+        f: impl FnOnce(&Transaction<'_>, &mut ChatRow, &mut AgentTask) -> Result<T> + Send + 'static,
+        committed: impl FnOnce(&T) + Send + 'static,
+    ) -> Result<ChatWrite<T>> {
         let task = id.to_owned();
         let signals = self.chats.calls.clone();
         let parent = task.clone();
@@ -224,6 +236,9 @@ impl AgentsService {
                 move |written: &Written<T>, rev| {
                     if stops && written.attention {
                         std::process::abort();
+                    }
+                    if let Some(value) = written.value.as_ref() {
+                        committed(value);
                     }
                     written.announce(&hub, rev);
                     if let Some(signal) = super::locked(&signals)

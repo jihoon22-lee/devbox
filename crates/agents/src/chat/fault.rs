@@ -21,6 +21,8 @@ pub enum Fault {
     DelegationRead,
     DelegationHeld,
     DelegationSaved,
+    #[cfg(test)]
+    CallWaiting,
     CallRetry,
     DeferRetry,
     StatusHolding,
@@ -60,6 +62,8 @@ impl Fault {
             Self::DelegationRead => "delegation.read",
             Self::DelegationHeld => "delegation.held",
             Self::DelegationSaved => "delegation.saved",
+            #[cfg(test)]
+            Self::CallWaiting => "call.waiting",
             Self::CallRetry => "call.retry",
             Self::DeferRetry => "defer.retry",
             Self::StatusHolding => "status.holding",

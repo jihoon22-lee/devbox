@@ -1,6 +1,7 @@
 //! The instruction that goes out next, as the adapter gets it.
 
 use super::{Actor, link::Link};
+use crate::delegation::send::{self, Check};
 use crate::{
     chat::{
         apply::Change,
@@ -12,7 +13,9 @@ use crate::{
     service::{AgentsService, now_ms},
 };
 use devbox_harness::adapter::{Command, Event};
+use devbox_protocol::Internal;
 use rusqlite::Transaction;
+use std::sync::Arc;
 
 impl AgentsService {
     /// Stores that `row` is on its way. `None`: nothing goes to the tool.
@@ -33,16 +36,16 @@ impl AgentsService {
             if link.replay.is_some() {
                 return Ok(None);
             }
-            let allowed = match crate::delegation::send::withheld(tx, &chat.id, &row.id)? {
-                Some(no) => Err(no),
-                None => match inspected {
-                    Ok(check) => check.allowed(tx, chat, task)?,
-                    Err(no) => Err(no),
-                },
+            let allowed = match inspected {
+                Ok(check) => check.delivery(tx, chat, task, &row.id)?.map(|()| check),
+                Err(no) => Err(no),
             };
-            if let Err(no) = allowed {
-                crate::delegation::send::not_sent(tx, chat, task, row, no)?;
-                return Ok(None);
+            match allowed {
+                Ok(check) => link.parent_instruction = Some((row.id.clone(), check)),
+                Err(no) => {
+                    send::not_sent(tx, chat, task, row, no)?;
+                    return Ok(None);
+                }
             }
         }
         let content = stored.content.clone();
@@ -61,7 +64,6 @@ impl AgentsService {
                 return Ok(None);
             }
         };
-        link.parent_instruction = stored.by_parent.then(|| row.id.clone());
         stored.sent_with = Some((chat.generation, settings::sent(&mut chat.record)));
         mark_sending(tx, chat, &mut row)?;
         Ok(Some(Command::Instruct {
@@ -110,6 +112,7 @@ impl Actor {
     pub(super) async fn write_parent(
         &mut self,
         id: String,
+        check: Arc<Check>,
         writes: Vec<devbox_harness::adapter::Write>,
     ) {
         use devbox_harness::wire::ToHost;
@@ -117,21 +120,38 @@ impl Actor {
         let Some(link) = self.link.take() else {
             return;
         };
-        let child = self.id.clone();
         self.svc.at(crate::chat::fault::Fault::ChildWrite).await;
         let outcome = self
             .svc
-            .db
-            .write_checked_with_commit(
-                move |tx| {
-                    if crate::delegation::send::withheld(tx, &child, &id)?.is_some()
-                        || crate::delegation::stop::pending(tx, &child)?
+            .chat_write_committed(
+                &self.id,
+                link.generation,
+                move |tx, chat, task| {
+                    let Some((owner, row)) =
+                        chats::instruction(tx, &id).internal("read outgoing instruction")?
+                    else {
+                        return Ok(None);
+                    };
+                    if owner != chat.id
+                        || row.state != InstructionState::Sending
+                        || !row.stored.as_ref().is_some_and(|s| s.by_parent)
                     {
-                        return Ok(Err(()));
+                        return Ok(None);
                     }
-                    Ok(Ok((link, Cell::new(false))))
+                    if let Err(no) = check
+                        .delivery(tx, chat, task, &id)
+                        .internal("check outgoing grant")?
+                    {
+                        send::not_sent(tx, chat, task, row, no)
+                            .internal("withhold outgoing instruction")?;
+                        return Ok(None);
+                    }
+                    Ok(Some((link, Cell::new(false))))
                 },
-                move |(link, taken), _| {
+                move |handoff| {
+                    let Some((link, taken)) = handoff else {
+                        return;
+                    };
                     taken.set(writes.into_iter().all(|write| {
                         link.client
                             .send(ToHost::Write { id: write.id }, write.bytes)
@@ -141,7 +161,9 @@ impl Actor {
             )
             .await;
         match outcome {
-            Ok(Ok(((link, taken), _))) if taken.get() => self.link = Some(link),
+            Ok(crate::chat::ChatWrite::Done(Some((link, taken)))) if taken.get() => {
+                self.link = Some(link)
+            }
             // Let the greeting settle every missing write, even if only
             // part of the batch could be queued before the host went away.
             _ => self.again(),

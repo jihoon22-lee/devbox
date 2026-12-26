@@ -472,12 +472,13 @@ pub(crate) fn not_sent(
     chat.record.direct.take_if(|id| *id == row.id);
     chat.record.last_child_turn = None;
     chat.record.child_not_sent = Some(reason);
+    chat.record.new_child_news = true;
     chats::put_instruction(tx, chat, &row)
 }
 
-// A child can have only one direct parent instruction. Remember its identity
-// through re-enabling, halt delivery and a reconnect with an unwritten send.
-// A Sending row is not refused until the adapter confirms non-delivery.
+// A direct send can overtake older paused reservations. Keep every ID
+// until the next withdrawal, including Sending rows that might come back
+// as Queued when a new host greeting proves non-delivery.
 pub(super) fn withhold(
     tx: &Transaction<'_>,
     parent: Option<&str>,
@@ -485,35 +486,49 @@ pub(super) fn withhold(
 ) -> rusqlite::Result<()> {
     tx.execute(
         "UPDATE agents_children AS c
-        SET body=json_set(c.body,'$.withheld',i.id,'$.stopped',?3)
-        FROM agents_instructions AS i
-        WHERE c.state='bound' AND json_valid(c.body)
-        AND (c.parent=?1 OR c.task=?2) AND i.chat=c.task
-        AND i.state IN ('queued','sending') AND json_valid(i.body)
-        AND json_extract(i.body,'$.byParent')=1",
+         SET body=json_set(c.body,'$.withheld',json((
+             SELECT json_group_array(i.id) FROM agents_instructions i
+             WHERE i.chat=c.task AND i.state IN ('queued','sending')
+             AND json_valid(i.body) AND json_extract(i.body,'$.byParent')=1
+         )),'$.stopped',?3)
+         WHERE c.state='bound' AND json_valid(c.body) AND (c.parent=?1 OR c.task=?2)",
         params![parent, child, child.is_some()],
     )?;
     Ok(())
 }
 
-pub(crate) fn withheld(
-    tx: &Transaction<'_>,
-    child: &str,
-    id: &str,
-) -> rusqlite::Result<Option<No>> {
-    tx.query_row(
-        "SELECT json_extract(body,'$.stopped') FROM agents_children WHERE task=?1 AND state='bound'
-        AND json_extract(body,'$.withheld')=?2",
-        params![child, id],
-        |r| {
-            Ok(if r.get::<_, bool>(0)? {
-                No::Stopping
-            } else {
-                No::Off
-            })
-        },
-    )
-    .optional()
+fn withdrawn(stopped: bool) -> No {
+    if stopped { No::Stopping } else { No::Off }
+}
+
+impl Check {
+    // The same grant and binding must still allow this instruction both
+    // when marking it Sending and when handing it to the host.
+    pub(crate) fn delivery(
+        &self,
+        tx: &Transaction<'_>,
+        chat: &ChatRow,
+        task: &AgentTask,
+        id: &str,
+    ) -> rusqlite::Result<Result<(), No>> {
+        if super::stop::pending(tx, &chat.id)? {
+            return Ok(Err(No::Stopping));
+        }
+        // json_each also reads a single ID written by an earlier daemon.
+        let stopped = tx
+            .query_row(
+                "SELECT json_extract(c.body,'$.stopped') FROM agents_children c,
+             json_each(c.body,'$.withheld') w
+             WHERE c.task=?1 AND c.state='bound' AND w.value=?2",
+                params![chat.id, id],
+                |r| r.get::<_, bool>(0),
+            )
+            .optional()?;
+        if let Some(stopped) = stopped {
+            return Ok(Err(withdrawn(stopped)));
+        }
+        self.allowed(tx, chat, task)
+    }
 }
 
 pub(crate) fn settle_withheld(
@@ -524,21 +539,22 @@ pub(crate) fn settle_withheld(
     if task.delegated_by.is_none() {
         return Ok(());
     }
-    let id = tx
-        .query_row(
-            "SELECT i.id FROM agents_children c JOIN agents_instructions i ON i.chat=c.task
-        WHERE c.task=?1 AND c.state='bound' AND i.state='queued' AND json_valid(c.body)
-        AND json_extract(c.body,'$.withheld')=i.id",
-            [&chat.id],
-            |r| r.get::<_, String>(0),
-        )
-        .optional()?;
-    if let Some(id) = id
-        && let Some((_, row)) = chats::instruction(tx, &id)?
-        && row.stored.as_ref().is_some_and(|stored| stored.by_parent)
-        && let Some(no) = withheld(tx, &chat.id, &id)?
-    {
-        not_sent(tx, chat, task, row, no)?;
+    let sql = "SELECT i.id,json_extract(c.body,'$.stopped') FROM agents_children c,
+        json_each(c.body,'$.withheld') w JOIN agents_instructions i ON i.id=w.value
+        WHERE c.task=?1 AND c.state='bound' AND json_valid(c.body)
+        AND i.chat=c.task AND i.state='queued'";
+    let rows = tx
+        .prepare_cached(sql)?
+        .query_map([&chat.id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, stopped) in rows {
+        if let Some((_, row)) = chats::instruction(tx, &id)?
+            && row.stored.as_ref().is_some_and(|s| s.by_parent)
+        {
+            not_sent(tx, chat, task, row, withdrawn(stopped))?;
+        }
     }
     Ok(())
 }

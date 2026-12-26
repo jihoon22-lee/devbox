@@ -394,3 +394,86 @@ async fn late_items_do_not_replace_another_tasks_generation_or_turn() {
         Some("for one")
     );
 }
+
+#[tokio::test]
+async fn recovery_of_progress_keeps_the_final_answer_and_its_receipt() {
+    for reversed in [false, true] {
+        let mut f = family().await;
+        let final_item = || said("b", "t", false, "final answer");
+        f.apply(
+            "b",
+            vec![
+                started("t"),
+                said("a", "t", true, "partial progress"),
+                final_item(),
+                completed("t"),
+            ],
+        )
+        .await;
+        let first = news(&f).await[0].id;
+        f.apply("p", vec![started("parent")]).await;
+        assert!(status(&f, "early").await.contains("final answer"));
+        let mut recovered = vec![said("a", "t", false, "completed progress"), final_item()];
+        if reversed {
+            recovered.reverse();
+        }
+        f.apply("b", recovered).await;
+        assert_eq!(result(&f).await.as_deref(), Some("final answer"));
+        assert_eq!(
+            original(&f, 2, first)
+                .await
+                .expect("unchanged receipt")
+                .text
+                .as_deref(),
+            Some("final answer")
+        );
+        // A newly discovered later answer really does supersede the old receipt.
+        f.apply("b", vec![said("c", "t", false, "last answer")])
+            .await;
+        told(&f, "early").await;
+        take(&f, vec![first]).await;
+        let mut locked = f.again();
+        Arc::get_mut(&mut locked).expect("unique").mask = Arc::new(|_| Box::pin(async { None }));
+        f.svc = locked;
+        assert!(status(&f, "locked").await.contains("held back"));
+        told(&f, "locked").await;
+        f.apply("p", vec![completed("parent")]).await;
+        let pending = news(&f).await;
+        assert_eq!(pending.len(), 1);
+        assert_ne!(pending[0].id, first);
+        assert_eq!(result(&f).await.as_deref(), Some("last answer"));
+        assert_eq!(
+            original(&f, 2, pending[0].id)
+                .await
+                .expect("updated")
+                .text
+                .as_deref(),
+            Some("last answer")
+        );
+        close(&f, "b").await;
+        assert_eq!(
+            f.svc.delete_one("b", false).await.expect("held"),
+            Err(KeptReason::Result)
+        );
+    }
+}
+
+#[tokio::test]
+async fn earlier_progress_cannot_take_the_last_position_in_a_live_turn() {
+    let f = family().await;
+    f.apply(
+        "b",
+        vec![
+            started("t"),
+            said("a", "t", true, "progress"),
+            said("b", "t", false, "final"),
+            said("a", "t", false, "finished progress"),
+            completed("t"),
+        ],
+    )
+    .await;
+    assert_eq!(result(&f).await.as_deref(), Some("final"));
+    f.apply("b", vec![super::apply_fixture::text("a", 1, " more")])
+        .await;
+    assert_eq!(result(&f).await.as_deref(), Some("final"));
+}

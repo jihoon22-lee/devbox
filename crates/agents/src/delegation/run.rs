@@ -35,8 +35,17 @@ fn ok(text: String) -> Reply {
 }
 
 impl AgentsService {
-    pub(crate) async fn run_call(self: Arc<Self>, mut from: Caller) {
-        let Some(asked) = self.take_call(&mut from).await else {
+    #[cfg(test)]
+    pub(crate) async fn run_call(self: Arc<Self>, from: Caller) {
+        self.run_connected(from, || true).await;
+    }
+
+    pub(crate) async fn run_connected(
+        self: Arc<Self>,
+        mut from: Caller,
+        connected: impl Fn() -> bool + Clone + Send + 'static,
+    ) {
+        let Some(asked) = self.take_call(&mut from, connected).await else {
             return;
         };
         let mut args = Args::default();
@@ -118,7 +127,11 @@ impl AgentsService {
         }
     }
 
-    async fn take_call(&self, from: &mut Caller) -> Option<Asked> {
+    async fn take_call(
+        &self,
+        from: &mut Caller,
+        connected: impl Fn() -> bool + Clone + Send + 'static,
+    ) -> Option<Asked> {
         let signal = self.chats.call_signal(&from.parent);
         let mut failures = 0;
         loop {
@@ -126,9 +139,19 @@ impl AgentsService {
             tokio::pin!(notified);
             notified.as_mut().enable();
             let mut read = from.clone();
+            let live = connected.clone();
             let Ok(((claim, turn), _)) = self
                 .db
-                .write(move |tx| Ok((calls::claim(tx, &mut read)?, read.turn)))
+                .write(move |tx| {
+                    // A partial replay can wake a waiter from an older connection.
+                    // Retire it here in the writer, leaving the row for catch-up.
+                    let claim = if live() {
+                        calls::claim(tx, &mut read)?
+                    } else {
+                        Claim::Done
+                    };
+                    Ok((claim, read.turn))
+                })
                 .await
             else {
                 failures += 1;
@@ -160,7 +183,11 @@ impl AgentsService {
                     from.turn = turn;
                     return Some(asked);
                 }
-                Claim::Wait => tokio::select! {_=notified=>{},_=self.stop.cancelled()=>return None},
+                Claim::Wait => {
+                    #[cfg(test)]
+                    self.at(Fault::CallWaiting).await;
+                    tokio::select! {_=notified=>{},_=self.stop.cancelled()=>return None}
+                }
             }
         }
     }

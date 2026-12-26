@@ -41,15 +41,20 @@ impl Actor {
     }
 
     pub(super) fn dispatch(&mut self, actions: Vec<Action>) -> bool {
-        let replay = self.link.as_ref().is_some_and(|link| link.replay.is_some());
         let mut acted = false;
         for action in actions {
             match action {
-                Action::Run(_) if replay => {
-                    continue;
-                }
                 Action::Run(from) => {
-                    self.svc.background.spawn(self.svc.clone().run_call(from));
+                    let Some(link) = self.link.as_ref().filter(|link| {
+                        link.generation == from.generation && !link.over && link.replay.is_none()
+                    }) else {
+                        continue;
+                    };
+                    self.svc.background.spawn(
+                        self.svc
+                            .clone()
+                            .run_connected(from, link.client.connected()),
+                    );
                 }
                 Action::Refuse(call, text) => self.reply_call(call, true, text.as_bytes().to_vec()),
             }
