@@ -416,7 +416,9 @@ impl AgentsService {
         let seen = found.as_ref().ok().cloned().flatten();
         let (features, mut version) = self.starting_tool(id, &profile, seen.clone(), family).await;
         if family == Family::Omp && open.trust == adapter::FolderSettings::Without {
-            version = guard::selector(&profile, seen, version, &self.paths.data_dir, until).await?;
+            version = guard::selector(&profile, seen, version, &self.paths.data_dir, &home, until)
+                .await?;
+            self.chats.probes.guarded(id, &version);
         }
         let stored = self
             .chat_write(id, generation, move |_, chat, _| {

@@ -157,10 +157,14 @@ pub(super) async fn rpc_version(
     use devbox_harness::adapter::{self, Family};
     let cwd = prepare(folder).ok()?;
     let (_, probe) = adapter::tool(family).probe(env!("CARGO_PKG_VERSION"));
+    let mut variables = probe.variables(folder);
+    if family == Family::Omp && matches!(line.tool, host::start::ToolCommand::Program(..)) {
+        variables.push(("HOME", cwd.path().as_os_str().to_owned()));
+    }
     let shell = Shell {
         line,
         folder: cwd.path(),
-        variables: probe.variables(folder),
+        variables,
     };
     let deadline = until.min(Instant::now() + Duration::from_secs(5));
     let ProbeInput::Ran { code, out, err } = shell.once(&["--version".into()], deadline).await

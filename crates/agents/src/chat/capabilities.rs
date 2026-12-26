@@ -82,6 +82,14 @@ impl Probes {
             .clone()
     }
 
+    /// The guard verified this launch after the initial cache lookup.
+    /// Keep that evidence on the task, never in the shared probe slot.
+    pub(super) fn guarded(&self, task: &str, version: &Option<String>) {
+        if let Some(launch) = super::locked(&self.launched).get_mut(task) {
+            launch.version.clone_from(version);
+        }
+    }
+
     fn forget(&self, family: &str) {
         super::locked(&self.slots).retain(|key, _| key.family != family);
     }
@@ -284,28 +292,13 @@ impl AgentsService {
         let started = Instant::now();
         let mut line = tool_line(profile, found, &[]);
         // The probe runs before folder consent. Options may load settings or extensions.
-        let mut deferred = false;
-        if matches!(family, Family::Claude | Family::Pi | Family::Omp) {
-            let Some(parsed) = devbox_harness::profile::invocation(&profile.command, None) else {
-                return Ok(Probed::Failed {
-                    message: super::launch::CHAINED.to_owned(),
-                });
-            };
-            deferred = parsed
-                .words
-                .iter()
-                .skip(1)
-                .any(|arg| matches!(arg.split('=').next(), Some("--settings" | "--config")));
-            if rpc {
-                if super::command::isolate(&mut line, &parsed).is_none() {
-                    return Ok(Probed::Failed {
-                        message: super::launch::CHAINED.into(),
-                    });
-                }
-            } else {
-                line.tool = parsed.prefix.into();
-            }
-        }
+        let Some(deferred) =
+            super::command::prepare_probe(&mut line, profile, family, &self.paths.home)
+        else {
+            return Ok(Probed::Failed {
+                message: super::launch::CHAINED.into(),
+            });
+        };
         let (arguments, asking) = tool.probe(env!("CARGO_PKG_VERSION"));
         let folder = self.paths.data_dir.join("agent-probe");
         let limit = tool.probe_limit();

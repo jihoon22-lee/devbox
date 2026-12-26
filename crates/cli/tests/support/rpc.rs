@@ -50,18 +50,25 @@ impl RpcChat {
         chat.without_installed_tools();
         let folder = ("PI_CODING_AGENT_DIR".into(), dir.display().to_string());
         chat.daemon.extra_env.push(folder);
+        let mut rpc = Self { chat, tool, dir };
+        rpc.probe_default(&rpc.dir.clone());
+        rpc
+    }
+
+    /// The unconfigured tool sees this script even with a private HOME.
+    pub fn probe_default(&mut self, folder: &Path) {
+        let default = devbox_core::sh_quote(folder.to_str().expect("fixture folder"));
         // By its path: what it does with tools stands in a file beside it.
         let fake = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../harness/fixtures")
-            .join(tool.script)
+            .join(self.tool.script)
             .canonicalize()
             .expect("scripted tool");
         let fake = devbox_core::sh_quote(fake.to_str().expect("UTF-8 path"));
         let body = format!(
-            "#!/bin/sh\nexport PI_CODING_AGENT_DIR=\"${{PI_CODING_AGENT_DIR:-$HOME/scripted}}\"\nexec python3 -B {fake} \"$@\"\n"
+            "#!/bin/sh\nif test -z \"$PI_CODING_AGENT_DIR\"; then export PI_CODING_AGENT_DIR={default}; fi\nexec python3 -B {fake} \"$@\"\n"
         );
-        chat.fake(tool.profile, &body);
-        Self { chat, tool, dir }
+        self.chat.fake(self.tool.profile, &body);
     }
 
     /// A launched daemon whose scripted tool is set up as `setup` says.

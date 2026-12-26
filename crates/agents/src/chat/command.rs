@@ -6,7 +6,11 @@ use crate::{
     plan::sh_quote,
     profile::ToolProfile,
 };
-use devbox_harness::host::start::ToolCommand;
+use devbox_harness::{
+    adapter::{Family, rpc::overrides},
+    host::start::ToolCommand,
+};
+use std::path::Path;
 
 /// The tool and its `PATH`.
 pub(super) struct ToolLine {
@@ -65,6 +69,7 @@ pub(super) const REDIRECTS: &[&str] = &[
     "PI_PROFILE",
     "PI_SHELL_PREFIX",
     "PI_SESSION_DIR",
+    "PI_CODING_AGENT_SESSION_DIR",
     "OMP_CODING_AGENT_DIR",
     "OMP_CONFIG_DIR",
     "OMP_CONFIG_FILES",
@@ -73,14 +78,36 @@ pub(super) const REDIRECTS: &[&str] = &[
     "OMP_SESSION_DIR",
 ];
 
-/// Keep quoting and program selection but drop settings before folder consent.
-pub(super) fn isolate(
+/// Whether a negative login or model answer must wait for the real
+/// opening, where the user's settings and credentials will be available.
+pub(super) fn prepare_probe(
     line: &mut ToolLine,
-    parsed: &devbox_harness::profile::Invocation<'_>,
-) -> Option<()> {
+    profile: &ToolProfile,
+    family: Family,
+    home: &Path,
+) -> Option<bool> {
+    if !matches!(family, Family::Claude | Family::Pi | Family::Omp) {
+        return Some(false);
+    }
+    let parsed = devbox_harness::profile::invocation(&profile.command, None)?;
+    let options = parsed
+        .words
+        .iter()
+        .skip(1)
+        .any(|arg| matches!(arg.split('=').next(), Some("--settings" | "--config")));
+    if family == Family::Claude {
+        line.tool = parsed.prefix.into();
+        return Some(options);
+    }
+    let private = family == Family::Omp && overrides::private_home(home);
+    let mut removed = REDIRECTS.to_vec();
+    removed.push("HOME");
+    let omitted = parsed
+        .assignments
+        .iter()
+        .any(|(key, _)| removed.contains(&key.as_str()))
+        || REDIRECTS.iter().any(|key| std::env::var_os(key).is_some());
     line.remove = REDIRECTS;
-    let mut assigned = REDIRECTS.to_vec();
-    assigned.push("HOME");
-    line.tool = parsed.without_assignments(&assigned)?.into();
-    Some(())
+    line.tool = parsed.probe_prefix(&removed, private)?.into();
+    Some(private || omitted || options)
 }

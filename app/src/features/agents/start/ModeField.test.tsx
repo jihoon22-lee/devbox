@@ -212,3 +212,18 @@ test.each([null, "--"])("review: terminal omp explains manual input only without
   await userEvent.click(radio("터미널"));
   expect(!!screen.queryByText(warning)).toBe(promptArg === null);
 });
+
+test.each(["pi", "omp"] as const)("a deferred model check allows a %s chat to reach folder consent", async (hooks) => {
+  const tool = { ...profiles[0]!, id: hooks, hooks, label: hooks, command: "env PI_CODING_AGENT_DIR=/other " + hooks };
+  const { wire } = await openStart(
+    chatReady({ models: null, version: null, worked: null }),
+    { prompt: "configured", profile: hooks },
+    true,
+    [tool],
+  );
+  await waitFor(() => expect(radio("대화")).toBeChecked());
+  await waitFor(() => expect(startButton()).toBeEnabled(), { timeout: 3000 });
+  await userEvent.click(startButton());
+  await waitFor(() => expect(wire.starts()).toHaveLength(1), { timeout: 3000 });
+  expect(wire.starts()[0]).toMatchObject({ mode: "chat", profile: hooks, prompt: "configured" });
+});

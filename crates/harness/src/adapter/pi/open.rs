@@ -15,6 +15,7 @@ use crate::model::{NoticeCode, NoticeLevel, ReportedPermission};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
+use std::path::Path;
 
 const NOT_KEPT: &str =
     "Pi가 대화를 저장하지 않아 다시 열 수 없습니다. 프로필 명령에서 --no-session을 빼세요.";
@@ -35,34 +36,81 @@ pub(super) fn default_home(place: &crate::adapter::Place<'_>) -> Option<std::pat
         return None;
     }
     let line = crate::profile::invocation(place.command, Some(place.home))?;
+    let vars = [
+        "PI_CODING_AGENT_DIR",
+        "PI_CODING_AGENT_SESSION_DIR",
+        "PI_SESSION_DIR",
+    ];
     if line
         .assignments
         .iter()
-        .any(|(k, _)| k == "HOME" || k == "PI_CODING_AGENT_DIR" || k == "PI_SESSION_DIR")
-        || ["PI_CODING_AGENT_DIR", "PI_SESSION_DIR"]
-            .iter()
-            .any(|k| (place.var)(k).is_some())
+        .any(|(key, _)| key == "HOME" || vars.contains(&key.as_str()))
+        || vars.iter().any(|key| (place.var)(key).is_some())
         || line
             .words
             .iter()
             .any(|w| w.split('=').next() == Some("--session-dir"))
+        || !default_settings(&place.folder.join(".pi/settings.json"))
+        || !default_settings(&home.join(".pi/agent/settings.json"))
     {
         return None;
     }
     Some(home)
 }
 
+/// Only a missing file or a readable settings object without a directory
+/// override can establish the default. Do not follow a link to read settings.
+fn default_settings(path: &Path) -> bool {
+    use crate::adapter::checkout::{Seen, file_within, seen};
+    match seen(path) {
+        Ok(Seen::Absent) => return true,
+        Ok(Seen::There) if path.canonicalize().is_ok_and(|real| real == path) => {}
+        _ => return false,
+    }
+    let Ok(Some(bytes)) = file_within(path, 1024 * 1024) else {
+        return false;
+    };
+    serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes)
+        .is_ok_and(|object| !object.contains_key("sessionDir"))
+}
+
+/// Pi stores each work folder in its own directory, with a timestamp and
+/// the session ID in the file name.
+fn default_file(folder: &Path, home: &Path, path: &Path, id: &str) -> bool {
+    let Some(work) = folder.to_str() else {
+        return false;
+    };
+    let project = work
+        .strip_prefix(['/', '\\'])
+        .unwrap_or(work)
+        .replace(['/', '\\', ':'], "-");
+    let root = home
+        .join(".pi/agent/sessions")
+        .join(format!("--{project}--"));
+    let Some(file) = path.file_name().and_then(|f| f.to_str()) else {
+        return false;
+    };
+    let Some(stamp) = file.strip_suffix(&format!("_{id}.jsonl")) else {
+        return false;
+    };
+    let pattern = b"0000-00-00T00-00-00-000Z";
+    path.is_absolute()
+        && path.parent() == Some(root.as_path())
+        && stamp.len() == pattern.len()
+        && stamp.bytes().zip(pattern).all(|(v, &p)| {
+            if p == b'0' {
+                v.is_ascii_digit()
+            } else {
+                v == p
+            }
+        })
+}
+
 /// A session may not exist until the first message. Every component that
 /// does exist, from the real home on down, must belong to this user.
-fn ordinary(home: &std::path::Path, path: &std::path::Path) -> bool {
+fn ordinary(folder: &Path, home: &Path, path: &Path, id: &str) -> bool {
     use std::os::unix::fs::MetadataExt;
-    let root = home.join(".pi/agent/sessions");
-    if !path.starts_with(&root)
-        || path == root
-        || path
-            .components()
-            .any(|c| c == std::path::Component::ParentDir)
-    {
+    if !default_file(folder, home, path, id) {
         return false;
     }
     path.ancestors()
@@ -80,14 +128,14 @@ fn ordinary(home: &std::path::Path, path: &std::path::Path) -> bool {
         })
 }
 
-fn safe(open: &Open, file: &std::path::Path) -> bool {
+fn safe(open: &Open, file: &Path, id: &str) -> bool {
     if open.trust == FolderSettings::Use {
         return true;
     }
     let path = open.folder.join(file);
     open.pi_home
         .as_deref()
-        .is_some_and(|home| ordinary(home, &path))
+        .is_some_and(|home| ordinary(&open.folder, home, file, id))
         || !path.starts_with(&open.folder)
             && crate::adapter::rpc::folder::destination(&path)
                 .is_ok_and(|real| !real.starts_with(&open.folder))
@@ -96,7 +144,7 @@ fn safe(open: &Open, file: &std::path::Path) -> bool {
 pub(super) fn refusal(open: &Open) -> Option<&'static str> {
     open.conversation.as_ref().filter(|c| c.used)?;
     let record = Record::of(open).ok()??;
-    (!safe(open, &record.file)).then_some(LOCAL)
+    (!safe(open, &record.file, &record.id)).then_some(LOCAL)
 }
 
 pub(super) fn arguments(open: &Open) -> Vec<String> {
@@ -108,7 +156,7 @@ pub(super) fn arguments(open: &Open) -> Vec<String> {
     let mut arguments: Vec<String> = ["--mode", "rpc", approve].map(Into::into).into();
     let used = open.conversation.as_ref().is_some_and(|c| c.used);
     let (flag, value) = match Record::of(open) {
-        Ok(Some(record)) if used && safe(open, &record.file) => {
+        Ok(Some(record)) if used && safe(open, &record.file, &record.id) => {
             ("--session", record.file.to_string_lossy().into_owned())
         }
         Ok(Some(record)) => ("--session-id", record.id),
@@ -372,7 +420,7 @@ impl Session {
         let Some(file) = state.session_file.as_deref().filter(|f| !f.is_empty()) else {
             return Err(tool(NOT_KEPT));
         };
-        if !safe(open, std::path::Path::new(file)) {
+        if !safe(open, Path::new(file), &state.session_id) {
             return Err(tool(LOCAL));
         }
         let stored: Option<&Conversation> = open.conversation.as_ref();

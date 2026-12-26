@@ -1,7 +1,7 @@
 //! Check omp's MCP selector support before it can read the work folder.
 use super::{Instant, LaunchError, Path, ToolProfile, adapter, tool_line};
 use crate::{
-    chat::{command::isolate, probe::rpc_version},
+    chat::{command::prepare_probe, probe::rpc_version},
     command_path::ResolvedCommand,
 };
 const UNSUPPORTED: &str = "MCP 서버를 끌 수 있는 omp 버전인지 확인하지 못해 설정 없이 열 수 없습니다. omp 19.8.0 이상을 설치하고 다시 확인하세요.";
@@ -11,13 +11,12 @@ pub(super) async fn selector(
     seen: Option<ResolvedCommand>,
     mut version: Option<String>,
     data: &Path,
+    home: &Path,
     until: Instant,
 ) -> std::result::Result<Option<String>, LaunchError> {
-    if version.is_none()
-        && let Some(parsed) = devbox_harness::profile::invocation(&profile.command, None)
-    {
+    if version.is_none() {
         let mut line = tool_line(profile, seen, &[]);
-        if isolate(&mut line, &parsed).is_some() {
+        if prepare_probe(&mut line, profile, adapter::Family::Omp, home).is_some() {
             version = rpc_version(
                 adapter::Family::Omp,
                 &line,

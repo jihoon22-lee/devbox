@@ -105,6 +105,11 @@ async fn a_tool_that_is_not_ready_says_why() {
         (OMP, "19.8.0", "omp/19.4.2", "19.4.2"),
     ] {
         let mut rpc = RpcChat::new(tool);
+        // With no omitted redirect a signed-out probe is conclusive.
+        rpc.chat
+            .daemon
+            .extra_env
+            .retain(|(key, _)| key != "PI_CODING_AGENT_DIR");
         rpc.profile(&format!("{} --mode json --verbose", tool.profile));
         rpc.chat.daemon.launch();
         let client = rpc.chat.daemon.client().await;

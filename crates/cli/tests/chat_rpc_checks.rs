@@ -69,6 +69,11 @@ async fn look_one_answer_lasts_for_the_generation_until_the_link_changes() {
         accepted_as(&rpc.chat, "second").await;
         state(&client, &id, "idle").await;
         assert_eq!(rpc.told(), ["first", "second"]);
+        change(&client, &id, json!({"type":"pause"})).await;
+        submit_now(&client, &id, "resume", "queue").await;
+        call(&client, "agents.queue", resuming(&client, &id).await).await;
+        accepted_as(&rpc.chat, "resume").await;
+        state(&client, &id, "idle").await;
         let again = asked(&client, "agents.start", rpc.request("another")).await;
         assert_eq!(again["digest"], first["digest"]);
         std::fs::remove_file(&path).expect("owned link");
@@ -77,7 +82,7 @@ async fn look_one_answer_lasts_for_the_generation_until_the_link_changes() {
         assert_ne!(first["digest"], next["digest"]);
         submit_now(&client, &id, "third", "send").await;
         conversation_when(&client, &id, |read| read["queue"]["paused"] == "trust").await;
-        assert_eq!(rpc.told(), ["first", "second"]);
+        assert_eq!(rpc.told(), ["first", "second", "resume"]);
     }
 }
 
@@ -116,6 +121,7 @@ async fn look_reopen_without_a_warm_probe_uses_the_admitted_program() {
         })
         .await;
         assert_eq!(next["chat"]["process"], "on", "{command}: {next}");
+        assert_eq!(rpc.chat.record().await["version"], "19.8.0", "{command}");
         submit_now(&client, &id, "next", "send").await;
         accepted_as(&rpc.chat, "next").await;
         assert_eq!(rpc.told(), ["first", "next"]);
@@ -148,4 +154,84 @@ async fn look_an_incompatible_probe_invalidates_a_previous_version() {
     .await;
     assert_eq!(task["state"], "failed");
     assert!(rpc.told().is_empty());
+}
+
+#[tokio::test]
+async fn round3_omp_does_not_load_the_home_environment_before_consent() {
+    let mut rpc = RpcChat::new(OMP);
+    let home = rpc.chat.daemon.home.path().to_owned();
+    let target = rpc.chat.folder.join("overlay");
+    std::fs::write(&target, "PI_CONFIG_FILES=/checkout").expect("settings");
+    std::os::unix::fs::symlink(&target, home.join(".env")).expect("link");
+    rpc.chat.fake(
+        "omp",
+        &format!(
+            r#"#!/bin/sh
+if test -e "$HOME/.env"; then
+    . "$HOME/.env"
+    if test -n "$PI_CONFIG_FILES"; then touch "{0}/saw-settings"; fi
+fi
+touch "{0}/asked"
+exit 1
+"#,
+            home.display()
+        ),
+    );
+    rpc.chat.daemon.launch();
+    let client = rpc.chat.daemon.client().await;
+    call(
+        &client,
+        "agents.capabilities",
+        json!({"profile":"omp","fresh":true}),
+    )
+    .await;
+    assert!(home.join("asked").exists());
+    assert!(!home.join("saw-settings").exists());
+    let question = asked(&client, "agents.start", rpc.request("cancel")).await;
+    assert!(!question["without"].as_bool().expect("without"));
+    assert!(question["files"].to_string().contains("overlay"));
+    assert!(rpc.chat.hosts().is_empty());
+}
+
+#[tokio::test]
+async fn round3_a_signed_out_probe_cannot_rule_out_the_redirected_model() {
+    for tool in BOTH {
+        for inherited in [false, true] {
+            let mut rpc = RpcChat::new(tool);
+            let home = rpc.chat.daemon.home.path().to_owned();
+            let default = home.join("unsigned");
+            std::fs::create_dir(&default).expect("default");
+            std::fs::write(default.join("fake.json"), r#"{"signedIn":false}"#).expect("no model");
+            rpc.probe_default(&default);
+            if !inherited {
+                rpc.chat
+                    .daemon
+                    .extra_env
+                    .retain(|(key, _)| key != "PI_CODING_AGENT_DIR");
+                rpc.profile(&format!(
+                    "env PI_CODING_AGENT_DIR='{}' {}",
+                    rpc.dir.display(),
+                    tool.profile
+                ));
+            }
+            let profile = if inherited { tool.profile } else { "other" };
+            put(&rpc.chat.folder, tool.file);
+            rpc.set_up(json!({}));
+            rpc.chat.daemon.launch();
+            let client = rpc.chat.daemon.client().await;
+            let support = call(
+                &client,
+                "agents.capabilities",
+                json!({"profile":profile,"fresh":true}),
+            )
+            .await;
+            assert_eq!(support["state"], "ready", "{tool:?} {support}");
+            assert!(support["models"].is_null(), "{support}");
+            let mut request = rpc.request("configured");
+            request["profile"] = profile.into();
+            let id = start_with(&client, &request, "use").await;
+            state(&client, &id, "idle").await;
+            assert_eq!(rpc.told(), ["configured"]);
+        }
+    }
 }

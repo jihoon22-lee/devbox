@@ -362,3 +362,42 @@ fn look_a_linked_extension_folder_counts_under_an_external_root() {
     assert!(scan.files.contains(&root.join("w/inside/bad.ts")));
     assert!(scan.files.contains(&root.join("w/config.yml")));
 }
+
+#[test]
+fn round3_omp_checks_each_dotenv_and_default_settings_link() {
+    for from in [
+        "own/.env",
+        "home/.env",
+        "home/.omp/.env",
+        "home/.omp/agent/.env",
+        "home/.omp/agent/config.yml",
+    ] {
+        let (_keep, root) = root();
+        write(&root, "w/env");
+        link(&root, from, root.join("w/env"));
+        let var = |key: &str| {
+            (from.starts_with("own/") && key == "PI_CODING_AGENT_DIR")
+                .then(|| root.join("own").into_os_string())
+        };
+        let place = Place {
+            folder: &root.join("w"),
+            home: &root.join("home"),
+            command: "omp",
+            var: &var,
+        };
+        let scan = files(&place).expect("scan");
+        assert!(
+            !scan.without && scan.files.contains(&root.join("w/env")),
+            "{from}: {:?}",
+            scan.files
+        );
+        fs::remove_file(root.join("w/env")).expect("gone");
+        let uncertain = files(&place).expect("question");
+        assert!(
+            !uncertain.without
+                && uncertain.ask_each_time
+                && uncertain.files.contains(&root.join(from)),
+            "{from}"
+        );
+    }
+}

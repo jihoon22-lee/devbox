@@ -214,7 +214,7 @@ pub struct Invocation<'a> {
 
 impl Invocation<'_> {
     /// Drop selected assignments without changing quoting, wrappers or expansions.
-    pub fn without_assignments(&self, names: &[&str]) -> Option<String> {
+    pub fn probe_prefix(&self, names: &[&str], private_home: bool) -> Option<String> {
         let mut line = String::new();
         let mut start = 0;
         for word in split(self.prefix)? {
@@ -227,6 +227,11 @@ impl Invocation<'_> {
                     .is_some_and(|(key, _)| names.contains(&key))
             {
                 continue;
+            }
+            // Set HOME only for the program. The shell must still expand
+            // e.g. ~/bin/omp and PATH against the original home.
+            if private_home && word.end == self.prefix.len() {
+                line.push_str(" /usr/bin/env HOME=\"$PWD\" ");
             }
             line.push_str(raw);
         }

@@ -1,7 +1,10 @@
 //! Settings named by the profile and the environment inherited by Pi and omp.
 
 use super::folder::{destination, found};
-use crate::adapter::{Family, Place, checkout::repository_root};
+use crate::adapter::{
+    Family, Place,
+    checkout::{Seen, repository_root, seen},
+};
 use crate::profile::invocation;
 use std::{
     collections::BTreeSet,
@@ -82,6 +85,9 @@ fn paths(
         if !moved.is_absolute() || (command.contains('~') || command.contains("$HOME")) {
             return None;
         }
+        if omp && present(&moved.join(".env")) {
+            path(moved.join(".env").to_str()?)?;
+        }
         path(moved.join(if omp { ".omp" } else { ".pi" }).to_str()?)?;
     }
     Some(paths)
@@ -101,10 +107,45 @@ pub fn terminal(
     let Some(paths) = paths(family, command, &home, var) else {
         return Some(UNKNOWN);
     };
-    paths
-        .iter()
-        .any(|p| p.is_absolute() && destination(p).is_err())
-        .then_some(UNKNOWN)
+    (family != Family::Omp
+        && paths
+            .iter()
+            .any(|p| p.is_absolute() && destination(p).is_err()))
+    .then_some(UNKNOWN)
+}
+
+fn present(path: &Path) -> bool {
+    !matches!(seen(path), Ok(Seen::Absent))
+}
+
+/// A home environment file can restore an override we removed. Before
+/// consent we also cannot tell whether a linked setting belongs to the work folder.
+pub fn private_home(home: &Path) -> bool {
+    if present(&home.join(".env")) {
+        return true;
+    }
+    let config = home.join(".omp");
+    for base in [config.clone(), config.join("agent")] {
+        if !present(&base) {
+            continue;
+        }
+        if base.is_symlink() || present(&base.join(".env")) {
+            return true;
+        }
+        for name in CHILDREN {
+            let path = base.join(name);
+            if !present(&path) {
+                continue;
+            }
+            if !destination(&path).is_ok_and(|real| real == path)
+                || !found(&path, &[""], &[])
+                    .is_ok_and(|entries| entries.iter().all(|p| !p.is_symlink()))
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 pub fn inventory(
@@ -112,18 +153,39 @@ pub fn inventory(
     place: &Place<'_>,
     all: &mut BTreeSet<PathBuf>,
 ) -> io::Result<bool> {
-    let paths = paths(family, place.command, place.home, place.var)
+    let mut paths = paths(family, place.command, place.home, place.var)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, UNKNOWN))?;
+    if family == Family::Omp {
+        // omp loads these even with a separate working directory and no
+        // explicit settings root. A dangling link still needs a decision.
+        paths.extend(
+            [".env", ".omp"]
+                .map(|name| place.home.join(name))
+                .into_iter()
+                .filter(|p| present(p)),
+        );
+    }
     if paths.is_empty() {
         return Ok(false);
     }
     let root = repository_root(place.folder)?.unwrap_or(place.folder);
     let inside =
         |p: &Path| p.starts_with(root) || (p != Path::new("/") && place.folder.starts_with(p));
+    let mut unresolved = BTreeSet::new();
+    let mut resolve = |path: &Path| match destination(path) {
+        Ok(real) => Ok(Some(real)),
+        Err(_) if family == Family::Omp => {
+            unresolved.insert(path.to_owned());
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    };
     let mut local = false;
     for path in paths {
         let given = place.folder.join(path);
-        let real = destination(&given)?;
+        let Some(real) = resolve(&given)? else {
+            continue;
+        };
         if inside(&given) || inside(&real) {
             local = true;
             if inside(&given) {
@@ -141,31 +203,51 @@ pub fn inventory(
         // including through an individual entry in an extension directory.
         for base in [real.clone(), real.join("agent")] {
             for child in CHILDREN {
+                if *child == ".env" && family != Family::Omp {
+                    continue;
+                }
                 let given = base.join(child);
-                let resolved = destination(&given)?;
+                if !present(&given) {
+                    continue;
+                }
+                let Some(resolved) = resolve(&given)? else {
+                    continue;
+                };
                 let local_child = inside(&given) || inside(&resolved);
-                if local_child && resolved.try_exists()? {
+                if local_child {
                     local = true;
                     all.insert(resolved.clone());
                 }
-                for entry in found(&resolved, &[""], &[])? {
+                let entries = match found(&resolved, &[""], &[]) {
+                    Ok(entries) => entries,
+                    Err(_) if family == Family::Omp => {
+                        all.insert(given);
+                        local = true;
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
+                for entry in entries {
                     if local_child {
                         all.insert(entry);
-                    } else if entry.is_symlink() {
-                        let target = destination(&entry)?;
-                        if inside(&target) {
-                            all.insert(target);
-                            local = true;
-                        }
+                    } else if entry.is_symlink()
+                        && let Some(target) = resolve(&entry)?
+                        && inside(&target)
+                    {
+                        all.insert(target);
+                        local = true;
                     }
                 }
             }
         }
     }
+    local |= !unresolved.is_empty();
+    all.extend(unresolved);
     Ok(local)
 }
 
 const CHILDREN: &[&str] = &[
+    ".env",
     "settings.json",
     "config.yml",
     "config.yaml",

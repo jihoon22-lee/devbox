@@ -43,7 +43,7 @@ pub(super) fn changed(record: &ChatRecord, used: &UsedTrust) -> bool {
 impl Actor {
     /// Whether the open tool finds what it was opened with. What cannot be read is something
     /// else.
-    async fn finds_the_same(&mut self, open: &Open) -> bool {
+    pub(super) async fn finds_the_same(&mut self, open: &Open) -> bool {
         let Ok((chat, task)) = self.row().await else {
             return false;
         };

@@ -96,7 +96,7 @@ pub fn files(place: &Place<'_>) -> io::Result<TrustFiles> {
     };
     Ok(TrustFiles {
         unresolved: Vec::new(),
-        ask_each_time: uncertain(&all)?,
+        ask_each_time: uncertain(&all).unwrap_or(true),
         files: all.into_iter().collect(),
         asks: false,
         without,

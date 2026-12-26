@@ -207,9 +207,9 @@ fn review_a_redirected_session_is_not_given_back_to_pi() {
 fn look_default_storage_in_the_real_home_allows_start_and_resume() {
     let temp = tempfile::tempdir().expect("home");
     let home = temp.path().canonicalize().expect("real");
-    let sessions = home.join(".pi/agent/sessions");
+    let sessions = project_sessions(&home);
     std::fs::create_dir_all(&sessions).expect("sessions");
-    let path = sessions.join("ordinary.jsonl");
+    let path = sessions.join(format!("2026-12-23T19-35-49-674Z_{STORED}.jsonl"));
     let file = path.to_str().expect("UTF-8");
     let place = Place {
         folder: &home,
@@ -220,7 +220,8 @@ fn look_default_storage_in_the_real_home_allows_start_and_resume() {
     let mut given = open();
     given.folder = home.clone();
     Pi.recall(&mut given, &place).expect("recall");
-    let first = Drive::new(given.clone()).told(state(FRESH, file, 0));
+    given.fresh = STORED.into();
+    let first = Drive::new(given.clone()).told(state(STORED, file, 0));
     assert!(
         matches!(first.events.first(), Some(Event::Opened { .. })),
         "{first:?}"
@@ -232,7 +233,7 @@ fn look_default_storage_in_the_real_home_allows_start_and_resume() {
     assert!(Pi.arguments(&given).iter().any(|arg| arg == file));
     let again = Drive::new(given.clone()).told(state(STORED, file, 1));
     assert!(matches!(again.events.first(), Some(Event::Opened { .. })));
-    let linked = sessions.join("linked.jsonl");
+    let linked = sessions.join(format!("2026-12-23T19-35-49-675Z_{STORED}.jsonl"));
     std::os::unix::fs::symlink(&path, &linked).expect("own link");
     let redirected =
         Drive::new(given.clone()).told(state(STORED, linked.to_str().expect("path"), 1));
@@ -243,4 +244,66 @@ fn look_default_storage_in_the_real_home_allows_start_and_resume() {
     };
     Pi.recall(&mut given, &moved).expect("recall");
     assert!(crate::adapter::pi::refused_resume(&given).is_some());
+}
+
+fn project_sessions(home: &std::path::Path) -> std::path::PathBuf {
+    let work = home
+        .to_str()
+        .expect("path")
+        .trim_start_matches('/')
+        .replace('/', "-");
+    home.join(".pi/agent/sessions").join(format!("--{work}--"))
+}
+
+#[test]
+fn round3_selected_storage_in_home_is_refused_at_start_and_resume() {
+    let temp = tempfile::tempdir().expect("home");
+    let home = temp.path().canonicalize().expect("real");
+    let project = project_sessions(&home);
+    let shared = home.join(".pi/agent/sessions/shared");
+    std::fs::create_dir_all(&shared).expect("shared");
+    std::fs::create_dir_all(&project).expect("project");
+    let name = format!("2026-12-23T19-35-49-674Z_{STORED}.jsonl");
+    let normal = project.join(&name);
+    let chosen = shared.join(&name);
+    for (file, variable, setting) in [
+        (chosen.as_path(), false, true),
+        (chosen.strip_prefix(&home).expect("shared"), false, true),
+        (normal.strip_prefix(&home).expect("relative"), false, false),
+        (normal.as_path(), true, false),
+        (normal.as_path(), false, true),
+    ] {
+        let config = home.join(".pi/settings.json");
+        if setting {
+            std::fs::write(&config, r#"{"sessionDir":".pi/agent/sessions/shared"}"#)
+                .expect("project");
+        } else if config.exists() {
+            std::fs::remove_file(&config).expect("clear");
+        }
+        let var = |key: &str| {
+            (variable && key == "PI_CODING_AGENT_SESSION_DIR")
+                .then(|| project.as_os_str().to_owned())
+        };
+        let place = Place {
+            folder: &home,
+            home: &home,
+            command: "pi",
+            var: &var,
+        };
+        let mut given = open();
+        given.folder = home.clone();
+        given.fresh = STORED.into();
+        given.trust = FolderSettings::Without;
+        Pi.recall(&mut given, &place).expect("recall");
+        let file = file.to_str().expect("path");
+        let first = Drive::new(given.clone()).told(state(STORED, file, 0));
+        assert!(matches!(failed(&first), OpenFailure::Tool { .. }), "{file}");
+        stored(&mut given, file, home.to_str().expect("home"), true);
+        Pi.recall(&mut given, &place).expect("recall");
+        assert!(
+            crate::adapter::pi::refused_resume(&given).is_some(),
+            "{file}"
+        );
+        assert!(!Pi.arguments(&given).iter().any(|arg| arg == file));
+    }
 }
