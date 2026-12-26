@@ -10,10 +10,21 @@ export function deferredParts() {
   let observer: IntersectionObserver | undefined;
   let frame: number | undefined;
 
+  // Replacing a selection endpoint would collapse the browser selection.
+  const selected = (part: Element) => {
+    const selection = getSelection();
+    return (
+      selection && !selection.isCollapsed && (part.contains(selection.anchorNode) || part.contains(selection.focusNode))
+    );
+  };
   const next = () => {
-    const part = pending.keys().next().value;
-    if (part) startTransition(() => pending.get(part)?.());
-    // The ref cleanup schedules the next part only once React has committed this one.
+    for (const [part, draw] of pending) {
+      if (selected(part)) continue;
+      // Ref cleanup schedules the next part once this one has committed.
+      startTransition(draw);
+      return;
+    }
+    document.addEventListener("selectionchange", next, { once: true });
   };
   const schedule = () => {
     if (pending.size && frame === undefined) frame = requestAnimationFrame(next);
@@ -24,7 +35,8 @@ export function deferredParts() {
     if (typeof IntersectionObserver !== "undefined") {
       observer ??= new IntersectionObserver(
         (entries) => {
-          for (const entry of entries) if (entry.isIntersecting) pending.get(entry.target)?.();
+          for (const entry of entries)
+            if (entry.isIntersecting && !selected(entry.target)) pending.get(entry.target)?.();
         },
         { rootMargin: "100%" },
       );
@@ -32,10 +44,10 @@ export function deferredParts() {
     }
     schedule();
     return () => {
-      const first = pending.keys().next().value === part;
       pending.delete(part);
       observer?.unobserve(part);
-      if (first && frame !== undefined) {
+      document.removeEventListener("selectionchange", next);
+      if (frame !== undefined) {
         cancelAnimationFrame(frame);
         frame = undefined;
         schedule();

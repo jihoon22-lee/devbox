@@ -167,3 +167,14 @@ it("keeps all headings, links and searchable text in order before presentation f
   ]);
   expect(view.container.textContent).toContain("x = 149;");
 });
+
+it("does not replace selected plain text when its formatting is due", async () => {
+  const view = render(<Markdown text={growing} open keep="12:answer" />);
+  const code = view.container.querySelector('[data-chunk="1"]')!.firstChild!;
+  const selection = getSelection()!;
+  selection.setBaseAndExtent(code, 0, code, 1);
+  await waitFor(() => expect(view.container.querySelector('[data-chunk="51"] pre')).not.toBeNull());
+  expect(selection.toString()).toBe("x");
+  selection.removeAllRanges();
+  await waitFor(() => expect(view.container.querySelector('[data-chunk="1"] pre')).not.toBeNull());
+});
