@@ -479,6 +479,10 @@ impl Db {
     }
 }
 impl DbConnections {
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub(crate) fn new(path: &Path, mut conn: Connection) -> Result<Self, CoreError> {
         let (writer, receiver) = mpsc::channel::<Job>();
         std::thread::Builder::new()

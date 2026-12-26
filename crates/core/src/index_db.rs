@@ -1,6 +1,7 @@
 //! Rebuildable, independently versioned domain indexes. No backups or migrations.
 use crate::{CoreError, db::DbConnections};
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
+mod recovery;
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
 use std::{path::Path, sync::mpsc};
 use tokio::sync::oneshot;
 
@@ -11,12 +12,29 @@ pub struct IndexDb {
 
 impl IndexDb {
     pub fn open(path: &Path) -> Result<Self, CoreError> {
-        crate::permissions::prepare_database(path).map_err(crate::io_err("prepare index"))?;
-        let conn = Connection::open(path)?;
-        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA cache_size=-1024; PRAGMA secure_delete=FAST; CREATE TABLE IF NOT EXISTS index_schema (domain TEXT PRIMARY KEY, version INTEGER NOT NULL);")?;
+        let conn = recovery::open(path)?;
         Ok(Self {
             connections: DbConnections::new(path, conn)?,
         })
+    }
+
+    /// A domain can be the first reader of a damaged page. In that case
+    /// discard the entire partial setup and initialize every domain once more.
+    pub fn open_with_domains<T, E: From<CoreError>>(
+        path: &Path,
+        mut initialize: impl FnMut(&Self) -> Result<T, E>,
+    ) -> Result<(Self, T), E> {
+        let index = Self::open(path)?;
+        match initialize(&index) {
+            Ok(domains) => Ok((index, domains)),
+            Err(_) if recovery::marked(path) => {
+                drop(index);
+                let fresh = Self::open(path)?;
+                let domains = initialize(&fresh)?;
+                Ok((fresh, domains))
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Rebuild this domain when its version changes, returning whether to reindex.
@@ -92,9 +110,18 @@ impl IndexDb {
                 tx.commit()?;
                 Ok(true)
             })();
-            let _ = reply.send(result.map_err(CoreError::Db));
+            let result = result.map_err(CoreError::Db);
+            if result.as_ref().is_err_and(recovery::damaged) {
+                // The old writer exits asynchronously after the failed setup.
+                let _ = conn.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true);
+            }
+            let _ = reply.send(result);
         }))?;
-        wait.recv().map_err(|_| CoreError::DbClosed)?
+        let result = wait.recv().map_err(|_| CoreError::DbClosed)?;
+        if let Err(error) = &result {
+            recovery::mark(self.connections.path(), error);
+        }
+        result
     }
 
     /// Run an atomic index update on the dedicated writer.
@@ -122,6 +149,40 @@ impl IndexDb {
         T: Send + 'static,
         F: FnOnce(&Transaction<'_>) -> rusqlite::Result<T> + Send + 'static,
     {
-        self.connections.read(f).await
+        let result = self.connections.read(f).await;
+        if let Err(error) = &result {
+            recovery::mark(self.connections.path(), error);
+        }
+        result
+    }
+}
+
+#[cfg(test)]
+thread_local!(static LIMIT_NEW_INDEX: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+#[test]
+fn a_full_disk_during_rebuild_leaves_the_damaged_set_in_place() {
+    let root = tempfile::tempdir().expect("fixture");
+    let path = root.path().join("index.db");
+    let files = [
+        "index.db",
+        "index.db-wal",
+        "index.db-shm",
+        "index.db.broken",
+    ];
+    for name in files {
+        std::fs::write(root.path().join(name), name).expect("fixture");
+    }
+    LIMIT_NEW_INDEX.set(true);
+    let opened = IndexDb::open(&path);
+    LIMIT_NEW_INDEX.set(false);
+    assert!(
+        matches!(opened, Err(CoreError::Db(e)) if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull))
+    );
+    for name in files {
+        assert_eq!(
+            std::fs::read_to_string(root.path().join(name)).expect("unchanged"),
+            name
+        );
     }
 }
