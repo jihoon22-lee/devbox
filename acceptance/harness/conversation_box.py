@@ -1,6 +1,6 @@
 """Private daemon, RPC and cleanup for conversation_use."""
 from collections import Counter
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 import fcntl, json, os
 from pathlib import Path
 import re, secrets, select, shutil, signal, sys
@@ -8,8 +8,12 @@ import socket, sqlite3, struct
 import subprocess as sp
 import time, zlib
 
+CLEANUP = 30
 RUNTIME = Path(f'/run/user/{os.getuid()}')
-STATE = ('.codex', '.claude', '.config/opencode', '.local/share/opencode', '.gemini', '.pi', '.omp')
+# The tools keep sign-ins here and may renew them, so these stay real. Everything else in the home is a throwaway layer.
+STATE = ('.codex', '.claude', '.config/opencode', '.local/share/opencode', '.local/state/opencode', '.gemini', '.pi', '.omp')
+# OpenCode follows the XDG folders, which the box points at its own root.
+OPENCODE = (('.config/opencode', 'config'), ('.local/share/opencode', 'data'), ('.local/state/opencode', 'state'))
 
 
 def environment():
@@ -173,17 +177,14 @@ class Box:
         require(re.fullmatch('[a-f0-9]{40}', self.sha), 'version')
         self.version = json.loads((REPO / 'app/package.json').read_text())['version']
         require(not self.runner and not units(self.name), 'running')
-        root = self.root
+        root, home = self.root, Path(self.env['HOME'])
         args = ['systemd-run', '--user', '--scope', '--quiet', '--collect', '--unit', self.scope,
                 '-p', 'TimeoutStopSec=5s', '--', 'bwrap', '--ro-bind', '/', '/', '--dev', '/dev',
-                '--bind', root, root, '--bind', root / 'tmp', '/tmp']
-        # Import uses the original box's private data directory.
-        data = Path(self.env['XDG_DATA_HOME'])
-        if data != root / 'data':
-            args.extend(['--bind', data, data])
+                '--overlay-src', home, '--tmp-overlay', home, '--bind', root, root, '--bind', root / 'tmp', '/tmp']
         for folder in STATE:
-            path = Path(self.env['HOME']) / folder
-            args.extend(['--bind-try', path, path])
+            args.extend(['--bind-try', home / folder, home / folder])
+        for folder, place in OPENCODE:
+            args.extend(['--bind-try', home / folder, root / place / 'opencode'])
         args.extend(['--', sys.executable, '-B', Path(__file__).resolve(), binary, str(int(watch))])
         self.runner = sp.Popen(args, cwd=root, env=self.env, stdin=sp.DEVNULL, stdout=sp.PIPE,
                                stderr=sp.DEVNULL, start_new_session=True)
@@ -231,25 +232,18 @@ class Box:
 
     @defer_interrupt()
     def stop(self):
-        errors = []
-        try:
-            listing = units(self.name)
-        except Exception:
-            errors.append('list')
-            listing = [self.scope]
-        tools = [unit for unit in listing if re.fullmatch(
-            rf'devbox-{self.name}-agent-a[0-9a-f]{{32}}-[1-9]\d*\.scope', unit)]
-        for unit in tools + ([self.scope] if self.scope in listing else []):
-            try:
-                systemctl('stop', unit)
-            except Exception:
-                errors.append(unit)
-        try:
-            self.runner.wait(timeout=8)
-            self.runner.stdout.close()
-        except Exception:
-            errors.append('runner')
-        require(not units(self.name) and not errors, 'cleanup')
+        # The box goes first: with its daemon gone, no further tool scope can appear. One that ends by itself is fine too.
+        def stopped():
+            for unit in units(self.name):
+                if unit == self.scope or re.fullmatch(rf'devbox-{self.name}-agent-a[0-9a-f]{{32}}-[1-9]\d*\.scope', unit):
+                    with suppress(OSError, sp.SubprocessError):
+                        systemctl('stop', unit)
+            return not units(self.name)
+        with suppress(OSError, sp.SubprocessError):
+            systemctl('stop', self.scope)
+        until(stopped, timeout=CLEANUP, why='cleanup')
+        self.runner.wait(timeout=8)
+        self.runner.stdout.close()
         self.runner = self.pid = None
 
     @defer_interrupt()

@@ -259,17 +259,17 @@ class Isolation(unittest.TestCase):
             if len(stopped) == 1:
                 signal.raise_signal(signal.SIGINT)
                 raise OSError
-        with patch.object(boxes, 'units', return_value=[]) as listing, patch.object(boxes, 'systemctl', stop):
+        own, foreign = [prefix + '-box.scope', *scopes], prefix + '-foreign.scope'
+        with patch.object(boxes, 'units', return_value=[]) as listing, patch.object(boxes, 'systemctl', stop), \
+                patch.object(boxes, 'CLEANUP', 1):
             box.prepare()
             box.runner = Mock()
-            listing.return_value = scopes + [prefix + '-box.scope', prefix + '-foreign.scope']
-            try:
+            # The first stop fails with Ctrl+C on top. The others still go, and a unit that is not ours keeps the folder.
+            listing.side_effect = lambda _: [u for u in own if u not in stopped[1:]] + [foreign]
+            with self.assertRaises((KeyboardInterrupt, use.Stop)):
                 box.finish()
-            except (KeyboardInterrupt, use.Stop):
-                pass
-            self.assertEqual(stopped, scopes + [prefix + '-box.scope'])
+            self.assertEqual(stopped, [own[0], *own])
             self.assertTrue(box.root.is_dir())
-            self.assertGreaterEqual(listing.call_count, 3)
 
 class Checklist(unittest.TestCase):
     def setUp(self):

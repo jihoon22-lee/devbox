@@ -495,10 +495,6 @@ class Journey:
         self.box = new_box()
         try:
             self.box.prepare()
-            # Keep the tool's XDG history, use a different Devbox instance (empty DB).
-            self.box.env['XDG_DATA_HOME'] = str(original.root / 'data')
-            self.box.db = original.db.parent.parent / self.box.name / 'devbox.db'
-            require(not os.path.lexists(self.box.db.parent), 'existing')
             self.box.start(original.binary)
             params = dict(profile=self.tool, folder=str(self.work))
             def listed():
