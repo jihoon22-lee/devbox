@@ -105,6 +105,8 @@ struct Receipt {
     #[serde(default)]
     source: Option<Source>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    published: Option<publication::Published>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     cleanup: Option<Cleanup>,
 }
 fn valid_backup(name: &str) -> bool {
@@ -193,10 +195,11 @@ fn backup_at(
             "backup destination already exists without ownership receipt",
         ));
     }
-    let pending = Receipt {
+    let mut pending = Receipt {
         name: name.clone(),
         batch,
         source: Some(source),
+        published: None,
         cleanup: (!owned_target).then(|| Cleanup::new(dir, temporary, retire, source)),
     };
     let reserved =
@@ -219,9 +222,7 @@ fn backup_at(
         )?;
         #[cfg(test)]
         backup_stop_tests::at(Stop::Copy);
-        std::fs::File::open(temporary)
-            .and_then(|f| f.sync_all())
-            .map_err(crate::io_err("sync backup"))?;
+        pending.published = Some(publication::sync_snapshot(temporary)?);
         #[cfg(test)]
         backup_stop_tests::at(Stop::Sync);
         let receipt_temp = temporary.with_extension("receipt");

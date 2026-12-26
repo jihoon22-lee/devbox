@@ -94,6 +94,34 @@ fn two_starts_after_each_interruption_keep_the_pre_upgrade_snapshot() {
 }
 
 #[test]
+fn a_replacement_before_the_next_backup_is_never_retired() {
+    let root = tempfile::tempdir().expect("fixture");
+    drop(open(root.path(), "1", 1).expect("first"));
+    drop(open(root.path(), "2", 2).expect("second"));
+    let dir = root.path().join("backups");
+    let old = dir.join("devbox-pre-2.db");
+    fs::rename(&old, dir.join("saved")).expect("keep original fixture");
+    fs::write(&old, b"unrelated").expect("replacement");
+    starts_twice(root.path());
+    assert_eq!(fs::read(old).expect("replacement preserved"), b"unrelated");
+}
+
+#[test]
+fn a_receipt_without_snapshot_proof_cannot_retire_the_backup() {
+    let root = tempfile::tempdir().expect("fixture");
+    drop(open(root.path(), "1", 1).expect("first"));
+    drop(open(root.path(), "2", 2).expect("second"));
+    let dir = root.path().join("backups");
+    let path = dir.join(".devbox-backup");
+    let mut receipt: Receipt =
+        serde_json::from_slice(&fs::read(&path).expect("read")).expect("receipt");
+    receipt.published = None;
+    fs::write(path, serde_json::to_vec(&receipt).expect("encode")).expect("old receipt");
+    starts_twice(root.path());
+    assert!(dir.join("devbox-pre-2.db").is_file());
+}
+
+#[test]
 fn a_replacement_for_the_old_backup_is_never_retired() {
     let root = interrupted(Stop::Publish);
     let dir = root.path().join("backups");

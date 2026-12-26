@@ -29,11 +29,33 @@ pub(super) fn staging_path(dir: &Path) -> PathBuf {
 
 type Identity = (u64, u64, i64, i64);
 
+// Linking and unlinking the stage change ctime. The completed file's inode,
+// length and modification time survive both publication steps.
+pub(super) type Published = (u64, u64, u64, i64, i64);
+
+fn published(m: &fs::Metadata) -> Published {
+    (m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec())
+}
+
+pub(super) fn sync_snapshot(path: &Path) -> Result<Published, CoreError> {
+    fs::File::open(path)
+        .and_then(|file| {
+            file.sync_all()?;
+            file.metadata()
+        })
+        .map(|m| published(&m))
+        .map_err(crate::io_err("sync backup"))
+}
+
 fn identity(path: &Path) -> Option<Identity> {
     path.symlink_metadata()
         .ok()
         .filter(|m| m.is_file())
-        .map(|m| (m.dev(), m.ino(), m.ctime(), m.ctime_nsec()))
+        .map(|m| current(&m))
+}
+
+fn current(m: &fs::Metadata) -> Identity {
+    (m.dev(), m.ino(), m.ctime(), m.ctime_nsec())
 }
 
 /// A stop right after the link leaves `name` without its receipt. The staged receipt
@@ -90,7 +112,13 @@ impl Cleanup {
             .into_owned();
         let previous = previous
             .filter(|old| old.source.is_some_and(|s| s.id == source.id))
-            .and_then(|old| Some((old.name.clone(), identity(&dir.join(&old.name))?)));
+            .and_then(|old| {
+                let m = dir.join(&old.name).symlink_metadata().ok()?;
+                if !m.is_file() || old.published? != published(&m) {
+                    return None;
+                }
+                Some((old.name.clone(), current(&m)))
+            });
         Self { stage, previous }
     }
 
