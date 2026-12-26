@@ -17,6 +17,7 @@ import {
   type Transaction,
 } from "@codemirror/state";
 import { Decoration, type DecorationSet, type EditorView } from "@codemirror/view";
+import { documentId } from "../../documents/editorLayer";
 import { span } from "../blocks/unit";
 import { noteParser, type SyntaxNode } from "../markdown/language";
 import { callout } from "./drawn/callout";
@@ -302,8 +303,33 @@ function basis(state: EditorState): Screen {
   return { ...EMPTY, tree, body, known: knownTo(state.doc, tree, body), selection: state.selection };
 }
 
+// Only the initial decorations, never a view or the active edit layer. The two most recently
+// opened documents can reuse them while their exact Text still lives in the document store.
+const recent = new Map<string, WeakMap<Text, { inputs: unknown[]; screen: Screen }>>();
+
 function create(state: EditorState): Screen {
   const made = basis(state);
+  const id = state.facet(documentId);
+  if (!id) return build(state, made);
+  const inputs = [
+    made.tree,
+    made.body,
+    state.readOnly,
+    state.field(folds),
+    state.field(placed),
+    state.field(held, false),
+    state.field(rowNote, false),
+  ];
+  const previous = recent.get(id)?.get(state.doc);
+  const same = previous && inputs.every((input, index) => previous.inputs[index] === input);
+  const screen = same && made.selection.eq(previous.screen.selection, true) ? previous.screen : build(state, made);
+  recent.delete(id);
+  recent.set(id, new WeakMap([[state.doc, { inputs, screen }]]));
+  if (recent.size > 2) recent.delete(recent.keys().next().value!);
+  return screen;
+}
+
+function build(state: EditorState, made: Screen): Screen {
   const fresh = new Fresh(state);
   draw(fresh, state, made, [{ from: 0, to: state.doc.length }], () => false);
   const closed = [...fresh.closed.values()];

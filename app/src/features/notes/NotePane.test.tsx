@@ -15,6 +15,7 @@ import { useAgentsUi } from "../agents/ui";
 import { keyId, memoryJournal } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { openPopout } from "../terminal/popout";
+import { drawers } from "./editor/blocks";
 import { noteTarget } from "./notePaths";
 import { useNoteViews } from "./noteViews";
 import { PopoutNote } from "./PopoutNote";
@@ -53,6 +54,27 @@ test("selecting a note in the tree opens it in the editor", async () => {
   expect(editor()).toHaveAttribute("aria-readonly", "false");
   expect(wire.docs.of("documents.claim")).toEqual([expect.objectContaining({ key: a, windowId: "main" })]);
   expect(screen.queryByRole("button", { name: "여기로 가져오기" })).toBeNull();
+});
+
+test("an unchanged note reuses its blocks on return with the same editing lease", async () => {
+  wire.docs.write(a, "# alpha body\n\n" + "문단\n\n".repeat(100));
+  show();
+  const select = async (path: string, text: string) => {
+    act(() => void openTarget(noteTarget(path)));
+    await waitFor(() => expect(editor()).toHaveTextContent(text));
+  };
+  await select(a.path, "alpha body");
+  const lease = useDocuments.getState().find(a)!.leaseId;
+  expect(lease).toBeTruthy();
+  // The first return puts back the edit layer with the now complete syntax tree.
+  await select(b.path, "beta body");
+  await select(a.path, "alpha body");
+  await select(b.path, "beta body");
+  const draw = vi.spyOn(drawers[0]!, "draw");
+  await select(a.path, "alpha body");
+  expect(draw.mock.calls.length).toBe(0);
+  expect(useDocuments.getState().find(a)!.leaseId).toBe(lease);
+  expect(editor()).toHaveAttribute("aria-readonly", "false");
 });
 
 test("a note another window is editing opens read-only with [여기로 가져오기]", async () => {

@@ -4,6 +4,7 @@ import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { Compartment, EditorState, type TransactionSpec } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView } from "@codemirror/view";
 import { afterEach, expect, test, vi } from "vitest";
+import { documentId } from "../../documents/editorLayer";
 import { siblings, unitAt } from "../blocks/unit";
 import { noteLanguage, noteParser } from "../markdown/language";
 import { blocks, type Drawer, drawers, drawnAt, hiddenFolds, type Seen } from "./blocks";
@@ -65,10 +66,11 @@ const others: Drawer = {
 
 const slot = new Compartment();
 const lock = new Compartment();
-const make = (doc: string) =>
+const make = (doc: string, id?: string) =>
   EditorState.create({
     doc,
     extensions: [
+      id ? documentId.of(id) : [],
       language,
       history({ newGroupDelay: 0 }),
       EditorState.allowMultipleSelections.of(true),
@@ -305,6 +307,29 @@ test("dense folded callouts take one pass for drag boundaries and a binary searc
   const inside = moved.update({ selection: { anchor: anchor + 1 } }).state;
   expect(hiddenFolds(inside)).toHaveLength(count - 1);
   expect(hiddenFolds(inside.update({ selection: { anchor } }).state)).toEqual(hidden);
+});
+
+test("restoring the same note skips the full block walk, but a third note evicts the oldest", () => {
+  const a = afresh(read(make("문단\n\n".repeat(300) + '~~~devbox-db\n{"id":"ops"}\n~~~', "a")));
+  const b = afresh(read(make("둘째 문서", "b")));
+  const draw = vi.spyOn(drawers[0]!, "draw");
+  const back = afresh(a);
+  expect(given(back)).toEqual(given(a));
+  expect(draw.mock.calls.length).toBe(0);
+  afresh(b);
+  afresh(read(make("셋째 문서", "c")));
+  draw.mockClear();
+  expect(given(afresh(a))).toEqual(given(a));
+  expect(draw).toHaveBeenCalledTimes(301);
+});
+
+test("restoring a note after a change while hidden draws the new text and fold state", () => {
+  const note = afresh(read(make("# 제목\n\n글\n\n~~~devbox-db\n하나\n~~~", "folded")));
+  const bare = note.update({ effects: slot.reconfigure([]) }).state;
+  const folded = bare.update({ effects: setFold.of({ at: 0, closed: true }) }).state;
+  expect(hiddenFolds(folded.update({ effects: slot.reconfigure(blocks) }).state)).toHaveLength(1);
+  const changed = bare.update({ changes: { from: 0, to: bare.doc.length, insert: "새 문단" } }).state;
+  expect(given(changed.update({ effects: slot.reconfigure(blocks) }).state)).toEqual(given(make("새 문단")));
 });
 
 test("a letter in a long note has a few blocks drawn again", () => {
