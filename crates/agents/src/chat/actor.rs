@@ -383,8 +383,9 @@ impl Actor {
             }
             ActorMessage::Submit { request, reply } => match self.features().await {
                 Ok(features) => {
-                    self.ask_to_send(Ask::submit(request, features), reply)
-                        .await
+                    let adapter = self.link.as_ref().and_then(|link| link.adapter.as_deref());
+                    let ask = Ask::submit_to(request, features, adapter);
+                    self.ask_to_send(ask, reply).await
                 }
                 Err(error) => {
                     let _ = reply.send(Err(error));

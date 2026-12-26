@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 struct Steer {
     instruction: String,
     sent: String,
+    confirmed: bool,
     /// The text of the tool's queue that is taken to be this one.
     queued: Option<String>,
     /// More unfamiliar texts arrived than there were steers to explain them.
@@ -38,11 +39,21 @@ fn hash(text: &str) -> String {
     sha256_hex(text.as_bytes())
 }
 
+impl Steer {
+    fn guessed(&self) -> bool {
+        self.queued.as_ref().is_some_and(|text| *text != self.sent)
+    }
+    fn uncertain(&self) -> bool {
+        self.ambiguous || (!self.confirmed && self.guessed())
+    }
+}
+
 impl Handed {
     pub fn sent(&mut self, instruction: &str, text: &str) {
         self.steers.push(Steer {
             instruction: instruction.to_owned(),
             sent: hash(text),
+            confirmed: false,
             queued: None,
             ambiguous: false,
             number: 0,
@@ -107,19 +118,26 @@ impl Handed {
             steer.queued = Some(added.clone());
             steer.ambiguous = false;
         }
-        if displaced || at.is_none() {
+        if displaced || at.is_none() || self.steers.iter().filter(|s| s.guessed()).count() > 1 {
             // An extension may have inserted its own text before rewriting ours. Never
             // treat consumption or return of either candidate as evidence of delivery.
             for steer in &mut self.steers {
-                if steer
-                    .queued
-                    .as_ref()
-                    .is_some_and(|text| *text != steer.sent)
-                {
+                if steer.guessed() {
                     steer.ambiguous = true;
                     steer.lost = true;
                 }
             }
+        }
+    }
+
+    /// Until the reply, an unfamiliar text may belong to an extension.
+    pub fn confirm(&mut self, instruction: &str) {
+        if let Some(s) = self
+            .steers
+            .iter_mut()
+            .find(|s| s.instruction == instruction)
+        {
+            s.confirmed = true;
         }
     }
 
@@ -136,6 +154,11 @@ impl Handed {
         let at = self.steers.iter().position(|steer| {
             !steer.ambiguous && *steer.queued.as_ref().unwrap_or(&steer.sent) == said
         })?;
+        let steer = &mut self.steers[at];
+        if !steer.confirmed && steer.sent != said {
+            steer.ambiguous = true;
+            return None;
+        }
         Some(self.steers.remove(at).instruction)
     }
 
@@ -165,7 +188,7 @@ impl Handed {
         let queue = &self.queue;
         let mut gone = Vec::new();
         self.steers.retain(|steer| {
-            let left = !steer.ambiguous
+            let left = !steer.uncertain()
                 && steer.lost == lost
                 && (steer.queued.as_ref()).is_some_and(|queued| !queue.contains(queued));
             if left {
@@ -190,7 +213,7 @@ impl Handed {
     pub fn ambiguous(&mut self, below: u64) -> Vec<String> {
         let mut ids = Vec::new();
         self.steers.retain(|s| {
-            if s.ambiguous && s.number < below {
+            if s.uncertain() && s.number < below {
                 ids.push(s.instruction.clone());
                 false
             } else {

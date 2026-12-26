@@ -145,7 +145,7 @@ impl Session {
         }
     }
 
-    /// Sent even when the turn has ended: Pi then starts one with it.
+    /// The tool may start a new run if it finishes before it reads the prompt.
     pub(super) fn steer(&mut self, step: &mut Step, instruction: String, content: &ChatContent) {
         if self.0.closed {
             step.events.push(Event::Returned { instruction });
@@ -178,6 +178,7 @@ impl Session {
         }
         match line.read::<Accepting>().data.disposition.as_str() {
             "queued" => {
+                handed.confirm(&instruction);
                 if handed.stands(&instruction) {
                     step.events.push(Event::Waiting { instruction });
                 }

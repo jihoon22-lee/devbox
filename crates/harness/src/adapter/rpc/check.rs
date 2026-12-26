@@ -82,19 +82,29 @@ impl Checks {
         }
     }
 
-    /// omp may report the next start before it answers the check of the last end.
+    /// A step may end A then start B, or start and end A. Only the
+    /// former start follows A's check. Never capture a released start.
     pub fn follow(&mut self, step: &mut Step) {
-        if let Some(last) = self.0.back_mut()
-            && last
-                .events
-                .iter()
-                .any(|e| matches!(e, Event::TurnEnded { .. }))
-            && let Some(at) = step
-                .events
-                .iter()
-                .position(|e| matches!(e, Event::TurnStarted { .. }))
-        {
-            last.events.push(step.events.remove(at));
+        let Some((at, turn)) = step.events.iter().enumerate().find_map(|(at, e)| match e {
+            Event::TurnStarted { turn, .. } => Some((at, turn)),
+            _ => None,
+        }) else {
+            return;
+        };
+        let mut previous = None;
+        for check in &mut self.0 {
+            if let Some(end) = check.events.iter().find_map(|e| match e {
+                Event::TurnEnded { turn, .. } => Some(turn),
+                _ => None,
+            }) {
+                if end == turn {
+                    break;
+                }
+                previous = Some(check);
+            }
+        }
+        if let Some(check) = previous {
+            check.events.push(step.events.remove(at));
         }
     }
 

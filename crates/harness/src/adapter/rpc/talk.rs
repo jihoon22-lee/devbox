@@ -60,7 +60,7 @@ pub struct Talk {
     #[serde(skip)]
     folder: PathBuf,
     /// The numbers of the latest turn and the latest item without one.
-    turns: u64,
+    pub(in crate::adapter) turns: u64,
     items: u64,
     /// By `contentIndex`.
     texts: BTreeMap<u64, Streaming>,

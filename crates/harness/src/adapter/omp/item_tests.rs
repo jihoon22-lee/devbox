@@ -159,7 +159,9 @@ fn each_call_reads_as_recorded() {
             (52, &["c closed tool read … \"one\\nTWO\\n2\\nthree\" Done"]),
             (63, &["d open tool grep … \"\" Running"]),
             (64, &["d closed tool grep … Done"]),
-            (77, &["end Completed"]),
+            // The recorded statistics reply verifies the session of the end at 77.
+            (77, &[]),
+            (79, &["end Completed"]),
         ],
     );
     drop(replay);

@@ -284,6 +284,11 @@ pub enum FolderSettings {
 }
 
 pub trait Adapter: Send {
+    /// The actor may still show a turn whose end awaits a session check.
+    fn can_steer(&self, _turn: &str) -> bool {
+        true
+    }
+
     /// One step. The same input in the same state gives the same answer.
     fn step(&mut self, input: Input<'_>) -> Step;
     /// How long without any input before `Wake` is wanted. Asked after every step and after a

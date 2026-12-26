@@ -256,3 +256,48 @@ fn review_an_end_waits_for_the_conversation_check() {
     assert!(matches!(step.events.first(), Some(Event::TurnEnded{turn,..}) if turn=="g1-t1"));
     moved(&step);
 }
+
+#[test]
+fn look_an_ended_turn_cannot_be_steered_while_checking() {
+    let mut drive = chat();
+    drive.delay_check = true;
+    begun(&mut drive, "i1", "go");
+    let step = fed(
+        &mut drive,
+        json!({"type": "agent_settled", "aborted": false}),
+    );
+    let steer = command(
+        &mut drive,
+        Command::Steer {
+            id: "s".into(),
+            turn: "g1-t1".into(),
+            content: ChatContent::Text {
+                text: "private".into(),
+            },
+        },
+    );
+    assert!(steer.writes.is_empty());
+    assert_eq!(steer.events, [returned("s")]);
+    let moved_to = response(&step, json!({"sessionId":OTHER}));
+    moved(&fed(&mut drive, moved_to));
+}
+
+#[test]
+fn look_a_compact_whose_start_was_lost_keeps_the_order() {
+    let mut drive = chat();
+    drive.delay_check = true;
+    let compact = command(&mut drive, Command::Compact);
+    let check = fed(&mut drive, response(&compact, json!({})));
+    assert!(
+        matches!(
+            check.events.as_slice(),
+            [Event::TurnStarted { quiet: true, .. }]
+        ),
+        "{check:?}"
+    );
+    let confirmed = fed(&mut drive, response(&check, json!({"sessionId":FRESH})));
+    assert!(matches!(
+        confirmed.events.as_slice(),
+        [Event::TurnEnded { .. }]
+    ));
+}

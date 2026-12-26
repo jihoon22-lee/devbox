@@ -231,6 +231,10 @@ impl Pipe {
         self.heard
     }
 
+    pub fn latest(&self) -> u64 {
+        self.last
+    }
+
     pub fn waits(&self, what: impl Fn(&Why) -> bool) -> bool {
         self.asked.values().any(|asked| what(&asked.why))
     }

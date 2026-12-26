@@ -34,6 +34,7 @@ fn a_text_an_extension_changed_is_still_ours() {
     let mut handed = Handed::default();
     handed.sent("s1", "plain");
     queue(&mut handed, &["CHANGED plain"]);
+    handed.confirm("s1");
     assert_eq!(handed.said("plain"), None);
     assert_eq!(handed.said("CHANGED plain"), some("s1"));
 }
@@ -45,6 +46,7 @@ fn two_steers_sent_at_once_keep_their_own_texts() {
     handed.sent("s21", "plain steer");
     queue(&mut handed, &["CHANGED change the steer"]);
     queue(&mut handed, &["CHANGED change the steer", "plain steer"]);
+    handed.confirm("s20");
     queue(&mut handed, &["plain steer"]);
     assert_eq!(handed.said("CHANGED change the steer"), some("s20"));
     queue(&mut handed, &[]);
@@ -106,6 +108,7 @@ fn the_saved_form_holds_no_text() {
     let mut handed = Handed::default();
     handed.sent("s1", "secret sent");
     queue(&mut handed, &["secret queued"]);
+    handed.confirm("s1");
     let saved = serde_json::to_string(&handed).expect("save");
     assert!(!saved.contains("secret"), "{saved}");
     let mut handed: Handed = serde_json::from_str(&saved).expect("load");
@@ -118,6 +121,7 @@ fn an_extension_that_changes_one_of_two_equal_steers_leaves_each_its_own() {
     handed.sent("s1", "a");
     handed.sent("s2", "a");
     queue(&mut handed, &["A", "a"]);
+    handed.confirm("s1");
     assert!(handed.stands("s1") && handed.stands("s2"));
     assert_eq!(handed.said("A"), some("s1"));
     assert_eq!(handed.said("a"), some("s2"));
@@ -135,4 +139,30 @@ fn review_an_extension_then_a_rewrite_stays_unconfirmed() {
     assert!(handed.gone().is_empty());
     assert_eq!(handed.ambiguous(u64::MAX), ["s"]);
     assert!(handed.rest().is_empty());
+}
+
+#[test]
+fn look_a_consumed_guess_before_the_response_cannot_claim_a_steer() {
+    for second in [false, true] {
+        let mut handed = Handed::default();
+        handed.sent("s", "A");
+        if second {
+            handed.sent("s2", "B");
+        }
+        queue(&mut handed, &["E"]);
+        if second {
+            queue(&mut handed, &["E", "changed"]);
+            queue(&mut handed, &["changed"]);
+        } else {
+            queue(&mut handed, &[]);
+        }
+        assert_eq!(handed.said("E"), None);
+        if second {
+            queue(&mut handed, &["changed", "B"]);
+        } else {
+            queue(&mut handed, &["changed"]);
+        }
+        assert!(handed.given_back(&["changed".into()]).is_empty());
+        assert_eq!(handed.ambiguous(u64::MAX), ["s"]);
+    }
 }

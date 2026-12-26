@@ -28,6 +28,8 @@ const KEPT: usize = 32;
 pub(super) struct Runs {
     /// Instructions omp has taken and not started, in the order they came.
     pub waiting: Vec<Taken>,
+    /// A recovery query must follow the latest prompt and its first output.
+    pub recover_after: u64,
     /// The number of the command that opened the turn. A turn without one has no `prompt_result`
     /// of its own.
     pub prompt: Option<u64>,
@@ -178,7 +180,7 @@ impl Session {
             command: command(content),
         };
         let fields = json!({"message": text(content)});
-        self.0.pipe.ask(step, why, "prompt", fields);
+        self.0.runs.recover_after = self.0.pipe.ask(step, why, "prompt", fields);
     }
 
     /// The response of a `prompt`. A success says only that omp has the text: it comes also for
@@ -218,7 +220,7 @@ impl Session {
         }
     }
 
-    /// Sent even when the turn has ended: omp then starts a run with it.
+    /// The tool may start a new run if it finishes before it reads the prompt.
     pub(super) fn steer(&mut self, step: &mut Step, instruction: String, content: &ChatContent) {
         if self.0.closed {
             step.events.push(Event::Returned { instruction });
@@ -236,6 +238,7 @@ impl Session {
         };
         let fields = json!({"message": text, "streamingBehavior": "steer"});
         let number = self.0.pipe.ask(step, why, "prompt", fields);
+        self.0.runs.recover_after = number;
         self.0.talk.handed.numbered(&id, number);
     }
 
@@ -254,6 +257,7 @@ impl Session {
         let told = self.0.runs.told.get(&instruction).copied();
         let handed = &mut self.0.talk.handed;
         if error.is_none() && told.is_none() && handed.stands(&instruction) {
+            handed.confirm(&instruction);
             step.events.push(Event::Waiting { instruction });
             return;
         }
@@ -467,6 +471,7 @@ impl Session {
             .take_if(|held| held.instruction == instruction);
         self.0.talk.handed.forget(&instruction);
         if !self.0.runs.told.contains_key(&instruction) {
+            self.0.runs.recover_after = self.0.pipe.latest();
             self.0.runs.told.insert(instruction.clone(), between);
             step.events.push(Event::Accepted { instruction });
         }

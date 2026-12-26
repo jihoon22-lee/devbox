@@ -314,12 +314,18 @@ impl State {
 pub(super) struct Session(State);
 
 impl Adapter for Session {
+    fn can_steer(&self, turn: &str) -> bool {
+        self.0.pipe.checks.wait().is_none()
+            && self.0.talk.turn.as_ref().is_some_and(|t| t.id == turn)
+    }
+
     fn step(&mut self, input: Input<'_>) -> Step {
         let mut step = Step::default();
         if self.0.left.is_some() {
             self.after_leaving(&mut step, input);
             return step;
         }
+        let turns = self.0.talk.turns;
         let wait = self.0.pipe.checks.wait();
         if let Some(wait) = wait
             && (wait.is_zero()
@@ -363,8 +369,15 @@ impl Adapter for Session {
                     self.instruct(&mut step, id, &content);
                 }
             }
-            Input::Do(Command::Steer { id, content, .. }) => {
-                if self.0.phase == Phase::Opened {
+            Input::Do(Command::Steer { id, turn, content }) => {
+                // Protocol replays also exercise unaddressed prompts. The actor
+                // always requires an active, matching turn before submitting.
+                if self.0.pipe.checks.wait().is_some()
+                    || (!turn.is_empty() && !self.can_steer(&turn))
+                {
+                    step.events
+                        .push(crate::adapter::Event::Returned { instruction: id });
+                } else if self.0.phase == Phase::Opened {
                     self.steer(&mut step, id, &content);
                 }
             }
@@ -408,7 +421,9 @@ impl Adapter for Session {
             // Its answer must not end a later turn.
             self.0.pipe.give_up(|why| *why == Why::LastText);
         }
-        self.0.pipe.checks.follow(&mut step);
+        if turns != self.0.talk.turns {
+            self.0.pipe.checks.follow(&mut step);
+        }
         step
     }
 

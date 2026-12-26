@@ -278,6 +278,10 @@ impl Session {
 
     /// Lines were lost, and this is what omp does now.
     pub(super) fn found(&mut self, step: &mut Step, state: &ToolState) {
+        if self.0.pipe.heard() <= self.0.runs.recover_after {
+            self.ask_state(step, After::Lost);
+            return;
+        }
         self.0.runs.running = state.is_streaming;
         let runs_on = state.is_streaming || state.is_compacting;
         // Once it has said that it is not settled, `session_settled` is to come.
@@ -291,7 +295,7 @@ impl Session {
         } = &mut self.0;
         match &talk.turn {
             None if state.is_streaming => self.missed(step),
-            None if state.is_settled => self.rested(step),
+            None if state.is_settled => self.rested(step, state.session_id.is_empty()),
             None => {}
             Some(_) if runs_on || unsettled => {}
             Some(turn) if turn.quiet => {
@@ -308,7 +312,8 @@ impl Session {
     }
 
     /// omp rests and no turn is open: what no line has named by now, nothing will.
-    fn rested(&mut self, step: &mut Step) {
+    fn rested(&mut self, step: &mut Step, needs_check: bool) {
+        let before = step.events.len();
         let State {
             talk, pipe, runs, ..
         } = &mut self.0;
@@ -321,6 +326,16 @@ impl Session {
         talk.unsure(step, rest.clone());
         for instruction in rest {
             step.events.push(Event::Finished { instruction });
+        }
+        for event in step.events.split_off(before) {
+            if let Event::Finished { instruction } = &event {
+                pipe.give_up_before(pipe.heard(), |why| asked_for(why, instruction));
+                if needs_check {
+                    pipe.verify_command(step, instruction.clone());
+                    continue;
+                }
+            }
+            step.events.push(event);
         }
     }
 

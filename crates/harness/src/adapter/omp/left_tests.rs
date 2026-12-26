@@ -271,3 +271,98 @@ fn review_an_end_waits_for_the_conversation_check() {
     assert!(matches!(step.events.first(), Some(Event::TurnEnded{turn,..}) if turn=="g1-t1"));
     moved(&step);
 }
+
+#[test]
+fn look_an_ended_turn_cannot_be_steered_while_checking() {
+    let mut drive = chat();
+    drive.delay_check = true;
+    let sent = begun(&mut drive);
+    fed(&mut drive, json!({"type": "agent_end", "yielded": true}));
+    let result = json!({"type": "prompt_result", "id": written(&sent)[0]["id"],
+        "status": "completed"});
+    let step = fed(&mut drive, result);
+    let steer = command(
+        &mut drive,
+        Command::Steer {
+            id: "s".into(),
+            turn: "g1-t1".into(),
+            content: ChatContent::Text {
+                text: "private".into(),
+            },
+        },
+    );
+    assert!(steer.writes.is_empty());
+    assert_eq!(steer.events, [returned("s")]);
+    let moved_to = answer(&step, json!({"sessionId":OTHER}));
+    moved(&fed(&mut drive, moved_to));
+}
+
+#[test]
+fn look_a_compact_whose_start_was_lost_keeps_the_order() {
+    let mut drive = chat();
+    drive.delay_check = true;
+    let compact = command(&mut drive, Command::Compact);
+    let check = fed(&mut drive, answer(&compact, json!({})));
+    assert!(
+        matches!(
+            check.events.as_slice(),
+            [Event::TurnStarted { quiet: true, .. }]
+        ),
+        "{check:?}"
+    );
+    let confirmed = fed(&mut drive, answer(&check, json!({"sessionId":FRESH})));
+    assert!(matches!(
+        confirmed.events.as_slice(),
+        [Event::TurnEnded { .. }]
+    ));
+}
+
+#[test]
+fn look_a_recovered_printed_command_needs_its_own_session_check() {
+    let mut drive = chat();
+    super::turn_tests::read::instruct_with(
+        &mut drive,
+        "i",
+        ChatContent::Command {
+            name: "green".into(),
+            args: String::new(),
+        },
+    );
+    let printed = fed(
+        &mut drive,
+        json!({"type":"command_output","text":"reviewing"}),
+    );
+    assert_eq!(printed.events[0], accepted("i"));
+    let lost = drive.step(Input::Lost);
+    let recovered = fed(&mut drive, answer(&lost, json!({"isSettled":true})));
+    assert!(!recovered.events.contains(&finished("i")));
+    assert_eq!(written(&recovered)[0]["type"], "get_state");
+    paused(&fed(&mut drive, answer(&recovered, json!({}))));
+}
+
+#[test]
+fn look_earlier_recovery_does_not_drain_a_later_command() {
+    let mut drive = chat();
+    let old = drive.step(Input::Lost);
+    super::turn_tests::read::instruct_with(
+        &mut drive,
+        "i",
+        ChatContent::Command {
+            name: "green".into(),
+            args: String::new(),
+        },
+    );
+    fed(
+        &mut drive,
+        json!({"type":"command_output","text":"checking"}),
+    );
+    let state = json!({"isSettled":true,"sessionId":FRESH});
+    let next = fed(&mut drive, answer(&old, state.clone()));
+    assert!(!next.events.contains(&finished("i")));
+    assert_eq!(written(&next)[0]["type"], "get_state");
+    assert!(
+        fed(&mut drive, answer(&next, state))
+            .events
+            .contains(&finished("i"))
+    );
+}
