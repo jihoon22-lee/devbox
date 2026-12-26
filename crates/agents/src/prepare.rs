@@ -340,7 +340,7 @@ impl AgentsService {
             session_id: task.session_id.clone(),
             use_scope: self.use_scope,
         };
-        private_file(&script, &crate::start::render_start_script(&plan), true)
+        crate::start::write_start_script(&script, &plan)
             .map_err(|e| internal("agent start script", e))?;
         let env = vec![
             ("DEVBOX_BIN".into(), self.devbox_bin.clone()),

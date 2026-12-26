@@ -154,6 +154,10 @@ enum SecretsCmd {
 
 #[derive(Subcommand)]
 enum AgentCmd {
+    OpencodeConfig {
+        #[arg(long)]
+        plugin: String,
+    },
     Event {
         #[arg(long, value_parser = ["claude", "codex", "opencode", "pi", "antigravity", "setup", "exit"])]
         from: String,
@@ -171,6 +175,19 @@ fn main() -> anyhow::Result<ExitCode> {
     let cli = Cli::parse();
     if let Some(instance) = cli.instance {
         devbox_cli::set_instance(&instance)?;
+    }
+    if let Cmd::Agent {
+        cmd: AgentCmd::OpencodeConfig { plugin },
+    } = cli.cmd
+    {
+        let Some(config) = std::env::var("OPENCODE_CONFIG_CONTENT")
+            .ok()
+            .and_then(|content| devbox_agents::opencode_config::with_plugin(&content, &plugin))
+        else {
+            return Ok(ExitCode::FAILURE);
+        };
+        println!("{config}");
+        return Ok(ExitCode::SUCCESS);
     }
     // Before the runtime and any logging: a host makes its own and opens no file of Devbox.
     if let Cmd::AgentHost { task, generation } = cli.cmd {
@@ -272,6 +289,9 @@ fn main() -> anyhow::Result<ExitCode> {
             }
             Cmd::ExecAttempt { .. } => unreachable!("attempt handled before runtime teardown"),
             Cmd::Exec { .. } => unreachable!("exec handled before runtime teardown"),
+            Cmd::Agent {
+                cmd: AgentCmd::OpencodeConfig { .. },
+            } => unreachable!("handled before runtime"),
             Cmd::AgentHost { .. } => unreachable!("a host runs before the runtime"),
             Cmd::RunExited { run, attempt } => devbox_cli::run_exited::run(run, attempt).await,
             Cmd::Note {

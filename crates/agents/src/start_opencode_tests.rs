@@ -34,11 +34,11 @@ struct Ran {
 }
 
 fn run(root: &Path, p: &StartPlan) -> Ran {
-    for file in ["args", "help-env"] {
+    for file in ["args", "help-env", "start.sh"] {
         let _ = fs::remove_file(root.join(file));
     }
     let script = root.join("start.sh");
-    fs::write(&script, render_start_script(p)).expect("owned script");
+    write_start_script(&script, p).expect("owned script");
     let output = Command::new("/bin/bash")
         .arg(&script)
         .env("PATH", "/usr/bin:/bin")
@@ -214,7 +214,9 @@ echo "$OPENCODE_DISABLE_PROJECT_CONFIG $OPENCODE_CONFIG_PROJECT_DISABLE $OPENCOD
             r#"{"permissions":["ask"],"plugin":["first"]}"#.into(),
         ),
     ];
+    assert!(!render_start_script(&p).contains("first"));
     let result = run(root, &p);
+    assert!(!root.join("phase.opencode").exists());
     let rows: Vec<_> = result.args.lines().collect();
     assert_eq!(rows.len(), 2);
     for row in rows {
@@ -231,4 +233,8 @@ echo "$OPENCODE_DISABLE_PROJECT_CONFIG $OPENCODE_CONFIG_PROJECT_DISABLE $OPENCOD
             .expect("tool")
             .contains("agent-hooks")
     );
+    p.variables[2].1 = r#"{"permissions":["ask"],"plugin":false}"#.into();
+    let fallback = run(root, &p);
+    assert!(fallback.args.lines().all(|row| row.contains("ask")));
+    assert!(fallback.args.contains("agent-hooks"));
 }

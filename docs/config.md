@@ -118,7 +118,7 @@ idle_stop_minutes = 60
 | `codex` | `-c notify=[…devbox agent event --from codex]` | `-- "<지시문>"` | `resume <id>` |
 | `claude` | `--settings <devbox hook 설정 파일>` | `-- "<지시문>"` | `--resume <id>` |
 | `antigravity` | `--add-dir <작업 폴더>.agy-hooks`(devbox가 만든 hook 폴더) | 인자로 넘기지 않는다. agy가 빈 입력창을 보이면 devbox가 한 번 보낸다(아래 "Antigravity") | `--conversation <id>` |
-| `opencode` | `OPENCODE_CONFIG_CONTENT`로 devbox 플러그인. `opencode --help`에 `--standalone`이 있으면(2.x) 그것도 | `--prompt="<지시문>"` | `-s <id>`. id가 없으면 지시 없이 새 대화를 연다 |
+| `opencode` | `OPENCODE_CONFIG_CONTENT`에 이미 있는 값에 devbox 플러그인을 더한다. `opencode --help`에 `--standalone`이 있으면(2.x) 그것도 | `--prompt="<지시문>"` | `-s <id>`. id가 없으면 지시 없이 새 대화를 연다 |
 | `pi` | `-e <devbox 확장>` | `--session-id <id> -- "<지시문>"` | `--session-id <id>` |
 | `omp` | 없음. 터미널 작업의 상태를 듣지 않는다 | `none`과 같다 | `none`과 같다 |
 | `none` | 없음 | 인자로 넘기지 않는다. `promptArg`가 있으면 그 형식으로 넘긴다 | 없음(명령을 다시 실행한다. `promptArg`가 있어도 지시문은 다시 넘기지 않는다) |

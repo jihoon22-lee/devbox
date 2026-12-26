@@ -287,8 +287,7 @@ impl AgentsService {
             generation: scope_generation,
             port: task.port,
         };
-        crate::prepare::private_file(&script, &crate::start::render_start_script(&plan), true)
-            .internal("resume script")?;
+        crate::start::write_start_script(&script, &plan).internal("resume script")?;
         // Preserve the ended launch's evidence until its holder is gone. A
         // failed close must leave a subsequent resume able to identify it.
         if let Some(old) = &task.terminal_id {

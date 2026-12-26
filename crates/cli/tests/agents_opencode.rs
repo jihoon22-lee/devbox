@@ -247,3 +247,23 @@ async fn an_opencode_with_a_standalone_option_starts_and_resumes_with_it() {
         "--standalone\n"
     );
 }
+
+#[test]
+fn opencode_config_merges_the_environment_or_exits_silently() {
+    let run = |value: &str| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_devbox"))
+            .args(["agent", "opencode-config", "--plugin", "file:///plugin"])
+            .env("OPENCODE_CONFIG_CONTENT", value)
+            .output()
+            .expect("devbox")
+    };
+    let good = run(r#"{"model":"test","plugin":["first"]}"#);
+    assert!(good.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&good.stdout).expect("json"),
+        json!({"model":"test","plugin":["first","file:///plugin"]})
+    );
+    let bad = run("private-invalid");
+    assert_eq!(bad.status.code(), Some(1));
+    assert!(bad.stdout.is_empty() && bad.stderr.is_empty());
+}
