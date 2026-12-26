@@ -252,9 +252,10 @@ pub(crate) fn host_in_folder(chat: &super::store::ChatRow) -> bool {
     inspect().unwrap_or(false)
 }
 
-/// What a server starts this soon after itself is a part of it: five seconds, in the clock ticks
-/// of `/proc`.
-const WITH_ITS_SERVER: u64 = 500;
+/// What a server that came with a launcher starts this soon after itself is a part of it: three
+/// seconds, in the clock ticks of `/proc`. The tool has yet to greet it then, and the model to
+/// hear of it. A server without a launcher has its helpers before the first instruction.
+const WITH_ITS_SERVER: u64 = 300;
 
 /// What the processes below one are.
 #[derive(Clone, Copy)]
@@ -268,8 +269,8 @@ enum Below<'a> {
     Helper(Option<&'static str>),
     /// The program that a launcher of packages starts, first perhaps through a shell.
     Launched,
-    /// What a server of the tool's settings starts. It began at this time.
-    Server(u64),
+    /// What such a program starts. It began at this time.
+    Program(u64),
     Work,
 }
 
@@ -302,19 +303,16 @@ pub(crate) fn work<'p>(procs: &'p [Proc], own: &Own<'_>) -> Vec<&'p Proc> {
                 Below::Launched if launches_package(proc) || is_shell(proc) => {
                     (Below::Launched, true)
                 }
-                Below::Launched => (Below::Server(proc.started), true),
+                Below::Launched => (Below::Program(proc.started), true),
                 // A helper of its own. What it starts later may be what the model asked it for.
-                Below::Server(since) if proc.started <= since + WITH_ITS_SERVER => {
-                    (Below::Server(proc.started), true)
+                Below::Program(since) if proc.started <= since + WITH_ITS_SERVER => {
+                    (Below::Program(since), true)
                 }
                 _ if own.baseline.contains(&proc.id()) && launches_package(proc) => {
                     (Below::Launched, true)
                 }
                 _ => match own.helpers.iter().find(|of| of.name == proc.name) {
                     Some(helper) if helper.children => (Below::Helper(helper.work), true),
-                    None if own.baseline.contains(&proc.id()) => {
-                        (Below::Server(proc.started), true)
-                    }
                     helper => (Below::Any, helper.is_some()),
                 },
             };

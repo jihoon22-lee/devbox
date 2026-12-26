@@ -221,8 +221,8 @@ fn the_host_its_shells_and_the_tool_are_not_work() {
 fn only_what_came_after_the_first_instruction_is_work() {
     let tree = hosted();
     tree.process(30, 20, "node", "node mcp-server.js");
-    tree.process(36, 30, "sleep", "sleep 300");
-    tree.holds("", &[10, 20, 30, 36]);
+    tree.process(31, 30, "sleep", "sleep 300");
+    tree.holds("", &[10, 20, 30, 31]);
     let procs = tree.read();
     let now: Vec<_> = procs.iter().map(Proc::id).collect();
     let left_of = |process, stored: Option<Vec<(i32, u64)>>| {
@@ -240,13 +240,13 @@ fn only_what_came_after_the_first_instruction_is_work() {
     // Before the first instruction the open tool has done nothing for the user yet.
     assert_eq!(left_of(ChatProcess::On, None), nothing);
     // While it opens, it is what the preparation started.
-    assert_eq!(left_of(ChatProcess::Starting, None), [30, 36]);
+    assert_eq!(left_of(ChatProcess::Starting, None), [30, 31]);
     // The list could not be read: everything shows.
-    assert_eq!(left_of(ChatProcess::On, Some(vec![])), [30, 36]);
-    assert_eq!(left_of(ChatProcess::On, Some(vec![(30, 3000)])), [36]);
-    assert_eq!(left_of(ChatProcess::Off, Some(vec![(30, 3000)])), [36]);
+    assert_eq!(left_of(ChatProcess::On, Some(vec![])), [30, 31]);
+    assert_eq!(left_of(ChatProcess::On, Some(vec![(30, 3000)])), [31]);
+    assert_eq!(left_of(ChatProcess::Off, Some(vec![(30, 3000)])), [31]);
     // Its number was given to another process.
-    assert_eq!(left_of(ChatProcess::On, Some(vec![(30, 2999)])), [30, 36]);
+    assert_eq!(left_of(ChatProcess::On, Some(vec![(30, 2999)])), [30, 31]);
 }
 
 #[test]
@@ -276,16 +276,20 @@ fn a_server_that_a_package_launcher_starts_late_is_the_tools_own() {
 }
 
 #[test]
-fn what_any_other_server_starts_with_itself_is_the_tools_own() {
+fn the_helpers_of_a_launched_server_are_its_own_for_a_moment_only() {
     let tree = hosted();
-    tree.process(30, 20, "node", "node mcp-server.js");
-    tree.process(35, 30, "node", "node helper.js");
-    tree.process(36, 30, "node", "node later.js");
-    tree.process(39, 35, "node", "node helper-of-the-helper.js");
-    tree.holds("", &[10, 20, 30, 35, 36, 39]);
+    // The launcher may itself stand below a wrapper that was there before.
+    tree.process(29, 20, "node", "node wrapper.js");
+    tree.process(30, 29, "npm exec mcp", "npm exec mcp");
+    tree.process(41, 30, "sh", "sh -c mcp");
+    tree.process(42, 41, "node", "node mcp.js");
+    tree.process(44, 42, "node", "node watchdog.js");
+    // Each one does not begin the time anew.
+    tree.process(46, 44, "node", "node later.js");
+    tree.holds("", &[10, 20, 29, 30, 41, 42, 44, 46]);
     let mut own = own(&[]);
-    own.baseline = &[(30, 3000)];
-    assert_eq!(left(&tree.read(), &own), [36]);
+    own.baseline = &[(29, 2900), (30, 3000)];
+    assert_eq!(left(&tree.read(), &own), [46]);
 }
 
 #[test]
