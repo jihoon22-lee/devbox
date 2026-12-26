@@ -90,5 +90,6 @@ test("restart after a send keeps a request, the reading place and an unsaved not
   await answered(popup, command);
   expect(trace(asking)).toEqual([instruction(command), { what: "answer" }]);
   expect(existsSync(join(asking, "approved"))).toBe(false);
-  expect(saves).toEqual([text]);
+  // One that the stop cut off is sent again.
+  expect(new Set(saves)).toEqual(new Set([text]));
 });
