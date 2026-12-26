@@ -1,11 +1,14 @@
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { pageSource } from "../../../shell/startSource";
 import { activePane } from "../../../workbench/layout";
 import { openTarget } from "../../../workbench/open";
 import { resetWorkbench, useWorkbench } from "../../../workbench/store";
 import { feedOf } from "../chat/feed";
+import { useParts } from "../chat/parts/parts";
 import { answerRows, frames, sizedList, timelinePage } from "../chat/testing";
 import { forgetJump, jumpTo } from "../chat/useJumpTo";
+import { forget } from "../history/useForget";
 import type { AgentTask } from "../model";
 import { chatTask, conversation, task } from "../test-fixtures";
 import { renderAgents, settle } from "../test-panes";
@@ -47,6 +50,41 @@ async function mount(each: AgentTask, tasks = [each]) {
   await screen.findByRole("article", { name: "에이전트 작업 상세" });
   return { wire, view };
 }
+
+test("a confirmed deletion immediately detaches the folder even before a failed refresh", async () => {
+  const each = { ...task("tombstone", "closed"), location: "directory" as const };
+  const { wire } = await mount(each, []);
+  expect(pageSource()).toMatchObject({ path: each.workdir });
+  delete wire.handlers["agents.get"];
+  act(() => forget([each.id]));
+  expect(pageSource()).toBeUndefined();
+  expect(screen.queryByRole("article")).toBeNull();
+  expect(await screen.findByText(DELETED)).toBeVisible();
+});
+
+test("a moved task can recover local quotes after losing the reply exactly once", async () => {
+  const each = moved();
+  useParts.getState().change(each.id, (now) => ({
+    ...now,
+    quotes: [
+      { id: "q", source: { kind: "terminal", title: "셸" }, text: "남은 인용", masked: 0, atMs: 1, note: "내 의견" },
+    ],
+  }));
+  const { view } = await mount(each);
+  const button = await screen.findByRole("button", { name: "인용을 터미널 초안에 넣기" });
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new Error("full");
+  });
+  await userEvent.click(button);
+  write.mockRestore();
+  expect(useParts.getState().parts.m?.quotes).toHaveLength(1);
+  await userEvent.click(button);
+  expect(useDrafts.getState().text.m?.match(/남은 인용/g)).toHaveLength(1);
+  expect(useDrafts.getState().text.m).toMatch(/남은 인용[\s\S]*내 의견/);
+  view.unmount();
+  await mount(each);
+  expect(screen.queryByRole("button", { name: "인용을 터미널 초안에 넣기" })).toBeNull();
+});
 
 test("a_moved_task_says_what_is_missing", async () => {
   const { wire } = await mount(moved());

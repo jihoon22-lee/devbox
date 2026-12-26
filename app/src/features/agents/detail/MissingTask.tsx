@@ -10,17 +10,19 @@ import { QueryError } from "./QueryError";
 
 /** Why the task `id` cannot be shown. Its tab stays until the user closes it: the layout is theirs. */
 export function MissingTask({
+  confirmed,
   popout,
   id,
   query,
 }: {
+  confirmed?: boolean;
   popout?: boolean;
   id: string;
   query: { error: RpcError | null; refetch: () => Promise<unknown> };
 }): ReactNode {
   const { key } = usePane();
-  const gone = query.error?.code === "agents.not_found";
-  const deleted = useRpcQuery("agents.deleted", { ids: [id] }, { enabled: gone });
+  const gone = confirmed || query.error?.code === "agents.not_found";
+  const deleted = useRpcQuery("agents.deleted", { ids: [id] }, { enabled: gone && !confirmed });
   const [failed, setFailed] = useState(false);
   const close =
     gone &&
@@ -39,7 +41,8 @@ export function MissingTask({
     ) : (
       key && <Button onClick={() => void closeTargets([targetKey({ kind: "agent", id })])}>닫기</Button>
     ));
-  if (gone && deleted.data?.ids.includes(id)) return <EmptyState title="기록을 지운 작업입니다." action={close} />;
+  if (confirmed || (gone && deleted.data?.ids.includes(id)))
+    return <EmptyState title="기록을 지운 작업입니다." action={close} />;
   return (
     <>
       <QueryError query={query} />

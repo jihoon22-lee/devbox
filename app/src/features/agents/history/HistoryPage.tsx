@@ -9,12 +9,13 @@ import { usePane } from "../../../workbench/pane";
 import { useOptionalProjectData } from "../../projects/ProjectData";
 import { useAgentSummary } from "../AgentData";
 import { PlaceSelect, ToolSelect } from "../AgentFilterBar";
-import { IMPORT } from "../limits";
+import { IMPORT, SEARCH_CHARS } from "../limits";
 import { taskPlace, toolLabel } from "../model";
 import { ImportDialog } from "../past/ImportDialog";
 import { DeleteHistory } from "./DeleteHistory";
 import s from "./History.module.css";
 import { HistoryRow } from "./HistoryRow";
+import { inOneLine, questionText } from "./historyText";
 import { type HistoryAsk, useHistory } from "./useHistory";
 
 const REST_MS = 120;
@@ -61,10 +62,14 @@ function noteOf({ rows, filling, answered, error }: ReturnType<typeof useHistory
 /** Chooses among the rows that were read, and deletes what is chosen. */
 function Chosen({
   rows,
+  locked,
+  scope,
   chosen,
   onChoose,
 }: {
   rows: AgentHistoryEntry[];
+  scope: string;
+  locked: boolean;
   /** Of `rows`. */
   chosen: AgentHistoryEntry[];
   onChoose(next: (now: string[]) => string[]): void;
@@ -83,8 +88,8 @@ function Chosen({
     <div role="group" aria-label="기록 선택" className={s.choose}>
       <Button
         size="sm"
-        aria-disabled={!rows.length || undefined}
-        onClick={() => rows.length && choose(rows.map(rowId))}
+        aria-disabled={locked || !rows.length || undefined}
+        onClick={() => !locked && rows.length && choose(rows.map(rowId))}
       >
         보이는 것 모두 고르기
       </Button>
@@ -110,6 +115,7 @@ function Chosen({
       {asked && (
         <DeleteHistory
           items={asked}
+          scope={scope}
           onClose={() => setAsked(undefined)}
           onDeleted={(ids) => {
             const deleted = new Set(ids);
@@ -132,12 +138,17 @@ export function HistoryPage({ allowImport = IMPORT }: { allowImport?: boolean } 
   }, [paneKey, focusRequest, holdsFocus]);
   const [ask, setAsk] = useKept("history.ask", everything);
   const [composing, setComposing] = useState(false);
-  const history = useHistory(useRested(ask, composing));
+  const rested = useRested(ask, composing);
+  const history = useHistory(rested);
   const { rows, more, busy, error, answered } = history;
+  const locked = busy || !answered || rested !== ask;
   const projects = useOptionalProjectData()?.data?.items;
   const profiles = useAgentSummary()?.profiles.data?.items;
   const home = useRpcQuery("system.info", {}).data?.homeDir;
-  const change = (part: Partial<HistoryAsk>) => setAsk((now) => ({ ...now, ...part }));
+  const change = (part: Partial<HistoryAsk>) => {
+    setSelection({ question, ids: [] });
+    setAsk((now) => ({ ...now, ...part }));
+  };
   const day = (name: "from" | "to", label: string) => (
     <label>
       {label} <input type="date" value={ask[name] ?? ""} onChange={(event) => change({ [name]: event.target.value })} />
@@ -151,9 +162,28 @@ export function HistoryPage({ allowImport = IMPORT }: { allowImport?: boolean } 
     [top, question],
   );
   const rowHeight = answered?.text ? FOUND_ROW : ROW;
-  // Kept for rows that are not read now, but only what is listed counts.
-  const [kept, setKept] = useKept<string[]>("history.chosen", []);
-  const marked = useMemo(() => new Set(kept), [kept]);
+  const [selection, setSelection] = useKept("history.chosen", { question, ids: [] as string[] });
+  const marked = useMemo(
+    () => new Set(!locked && selection.question === question ? selection.ids : []),
+    [locked, selection, question],
+  );
+  const setKept = (next: (ids: string[]) => string[]) => {
+    if (!locked) setSelection((now) => ({ question, ids: next(now.question === question ? now.ids : []) }));
+  };
+  const place = answered?.place;
+  const scope = [
+    place?.kind === "project"
+      ? (projects?.find((p) => p.id === place.projectId)?.name ?? place.projectId)
+      : place
+        ? "프로젝트 없음"
+        : "모든 위치",
+    answered?.profile && toolLabel(profiles, answered.profile),
+    ask.from && ask.from + "부터",
+    ask.to && ask.to + "까지",
+    answered?.text && "찾는 말 “" + answered.text + "”",
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const chosen = useMemo(() => rows.filter((row) => marked.has(row.id)), [rows, marked]);
   const message = error && messageFor(error.code, error.detail);
   return (
@@ -196,10 +226,23 @@ export function HistoryPage({ allowImport = IMPORT }: { allowImport?: boolean } 
       </div>
       <p role="status" className={s.note}>
         {noteOf(history)}
+        {!composing && [...ask.text.trim()].length > SEARCH_CHARS && (
+          <span>
+            {" "}
+            처음 {SEARCH_CHARS}자만 찾습니다. 찾는 말 “{inOneLine(questionText(ask.text))}”
+          </span>
+        )}
       </p>
-      <Chosen rows={rows} chosen={chosen} onChoose={setKept} />
+      <Chosen
+        key={JSON.stringify([ask, answered?.place])}
+        scope={inOneLine(scope)}
+        locked={locked}
+        rows={rows}
+        chosen={chosen}
+        onChoose={setKept}
+      />
       {rows.length > 0 && (
-        <div className={s.list} aria-busy={busy}>
+        <div className={s.list} aria-busy={locked}>
           <VirtualList
             key={rowHeight}
             label="지난 대화"
@@ -216,6 +259,8 @@ export function HistoryPage({ allowImport = IMPORT }: { allowImport?: boolean } 
                   entry={entry}
                   place={taskPlace(entry, projects, home)}
                   tool={toolLabel(profiles, entry.profile)}
+                  disabled={locked}
+                  ordinal={index + 1}
                   chosen={marked.has(entry.id)}
                   onChoose={(id, on) => setKept((now) => (on ? [...now, id] : now.filter((each) => each !== id)))}
                 />

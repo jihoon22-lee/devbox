@@ -7,7 +7,7 @@ import { contentText } from "../chat/content";
 import { partsOf, storedParts, useParts, wasDeleted } from "../chat/parts/parts";
 import { dropUploads, uploadsOf } from "../chat/parts/upload";
 import { codeOf, HIDDEN } from "../chat/unseen";
-import { latestDraft, useDrafts } from "../detail/drafts";
+import { appendLast, draftStored, latestDraft, useDrafts } from "../detail/drafts";
 import { checkQuotes } from "../quotes/checkQuotes";
 import { canChange, instructionOf } from "../quotes/quote";
 import { moreWriting } from "./moveWriting";
@@ -58,7 +58,7 @@ export async function receiveMove(
       });
       const words = instructionOf([before, text].filter(Boolean).join("\n\n"), current, "terminal");
       if (words !== before) useDrafts.getState().set(task.id, words, true);
-      return { images: [], pending: [], quotes: [] };
+      return { images: [], pending: [], quotes: quotes.length && !draftStored(task.id, words) ? quotes : [] };
     });
   const files = uploadsOf(task.id).filter((row) => !missing.has(row.image)).length;
   dropUploads([task.id]);
@@ -67,6 +67,38 @@ export async function receiveMove(
     useMoves.setState(({ notices }) => ({
       notices: [...notices, { id: task.id, text, permission, extra, images, files }],
     }));
+}
+
+/** A move can have committed even though its reply never reached this window. */
+export function RecoverQuotes({ id }: { id: string }) {
+  const quotes = useParts((state) => state.parts[id]?.quotes);
+  const [failed, setFailed] = useState(false);
+  if (!quotes?.length) return null;
+  const recover = () => {
+    useParts.getState().change(
+      id,
+      (now) => {
+        if (!now.quotes.length) return now;
+        const current = now.quotes.map((q) =>
+          canChange(q.source) && !q.changed ? { ...q, changed: "unknown" as const } : q,
+        );
+        const words = appendLast(latestDraft(id), instructionOf("", current, "terminal"));
+        useDrafts.getState().set(id, words, true);
+        if (!draftStored(id, words)) return now;
+        return { ...now, quotes: [] };
+      },
+      true,
+    );
+    setFailed(!!partsOf(id).quotes.length);
+  };
+  return (
+    <div>
+      <Button size="sm" onClick={recover}>
+        인용을 터미널 초안에 넣기
+      </Button>
+      {failed && <p role="alert">초안을 저장하지 못했습니다. 인용은 그대로 두었습니다.</p>}
+    </div>
+  );
 }
 
 function MoveNotice({ notice }: { notice: Notice }) {

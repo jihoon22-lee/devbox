@@ -6,6 +6,7 @@ import { useRpcSession } from "../../../rpc/RpcProvider";
 import { usePageVisible } from "../../../shell/visibility";
 import { scopeOf, useCurrentProject } from "../../projects/store";
 import { type AgentPlace, chosenPlace } from "../model";
+import { useDeleted, wasDeleted } from "./deleted";
 import { dayStart, questionText } from "./historyText";
 
 /** The days are of this computer, "YYYY-MM-DD"; `to` lasts to its end. */
@@ -37,7 +38,8 @@ async function readPage(
   for (;;) {
     const page = await client.call(METHOD, cursor === null ? asked : { ...asked, cursor }, { signal });
     filling ||= page.filling;
-    if (page.items.length || page.next === null) return { ...page, filling, asked };
+    const items = page.items.filter((row) => !wasDeleted(row.id));
+    if (items.length || page.next === null) return { ...page, items, filling, asked };
     cursor = page.next;
   }
 }
@@ -115,12 +117,14 @@ export function useHistory(ask: HistoryAsk): {
   });
   const { data, isFetching, isPlaceholderData, isFetchNextPageError, hasNextPage, fetchNextPage, refetch } = query;
   useEffect(() => caughtUp(isFetching));
+  const forgotten = useDeleted();
   const rows = useMemo(() => {
     // A task that closed again between two pages is in both.
     const known = new Map<string, AgentHistoryEntry>();
-    for (const page of data?.pages ?? []) for (const row of page.items) if (!known.has(row.id)) known.set(row.id, row);
+    for (const page of data?.pages ?? [])
+      for (const row of page.items) if (!forgotten.has(row.id) && !known.has(row.id)) known.set(row.id, row);
     return [...known.values()];
-  }, [data]);
+  }, [data, forgotten]);
   const next = () => void fetchNextPage({ cancelRefetch: false });
   return {
     rows,

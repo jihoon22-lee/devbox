@@ -105,6 +105,7 @@ export function ImportDialog({ onClose, onOpen = showTask }: { onClose(): void; 
   const blocked = !profile || !folder.trim() || state !== "ready" || busy || asking;
   const find = async (cursor?: string) => {
     if (!profile || blocked || writing()) return;
+    if (!cursor) reset();
     setPicked(profile.id);
     const mine = ++question.current;
     setAsking(true);

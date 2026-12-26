@@ -17,8 +17,10 @@ import { requestHandled, useDueRequest } from "../chat/requested";
 import { TaskFilesProvider } from "../chat/taskFiles";
 import { forgetJump, useJump } from "../chat/useJumpTo";
 import { DeleteMenu } from "../history/DeleteHistory";
+import { useDeleted } from "../history/deleted";
 import { useAgentsData } from "../hooks";
 import { type AgentTask, isChat, stateLabel, taskFolder, taskPlace, toolLabel } from "../model";
+import { RecoverQuotes } from "../past/MoveNotices";
 import { useAgentsUi } from "../ui";
 import { AgentActions } from "./AgentActions";
 import { AgentHeader } from "./AgentHeader";
@@ -67,7 +69,8 @@ export function AgentDetail({
 }) {
   const detail = useRpcQuery("agents.get", { id });
   const listed = data.tasks.find((task) => task.id === id);
-  const task = detail.data ?? listed;
+  const deleted = useDeleted((state) => state.has(id)) || detail.error?.code === "agents.task_deleted";
+  const task = deleted || detail.error?.code === "agents.not_found" ? undefined : (detail.data ?? listed);
   const projects = useProjectData();
   const home = useRpcQuery("system.info", {}).data?.homeDir;
   const chat = !!task && isChat(task);
@@ -116,8 +119,8 @@ export function AgentDetail({
   const sessionAlive =
     !!task?.terminalId && sessions.items.some((session) => session.id === task.terminalId && session.alive);
   // What was read before says nothing of a task that is not there any more.
-  if (detail.error && (!task || detail.error.code === "agents.not_found"))
-    return <MissingTask popout={popout} id={id} query={detail} />;
+  if (deleted || (detail.error && !task))
+    return <MissingTask confirmed={deleted} popout={popout} id={id} query={detail} />;
   if (!task) return <EmptyState title="에이전트 작업을 불러오는 중…" />;
   // A conversation can still be read.
   if (task.closedHow === "archived" && !talk)
@@ -199,6 +202,7 @@ export function AgentDetail({
         behind={data.stats.get(id)?.behind}
         popout={popout}
       />
+      {task.wasChat && task.mode === "cli" && <RecoverQuotes key={id} id={id} />}
       <QueryError query={detail} />
       <QueryError query={sessions} />
       <AgentActions

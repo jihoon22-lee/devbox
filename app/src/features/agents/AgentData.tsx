@@ -3,6 +3,7 @@ import { createContext, type ReactNode, useContext, useEffect, useState } from "
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { usePageVisible } from "../../shell/visibility";
 import { forgetEnded } from "./chat/forgetEnded";
+import { useDeleted } from "./history/deleted";
 import { useForget } from "./history/useForget";
 import {
   type AgentTask,
@@ -81,7 +82,9 @@ function useSharedAgents() {
   const profiles = useRpcQuery("agents.profiles", {});
   useTopicInvalidation("agents.changed", AGENT_KEYS);
   useForget();
-  const tasks = list.data?.items ?? [];
+  const forgotten = useDeleted();
+  const rows = list.data?.items ?? [];
+  const tasks = forgotten.size ? rows.filter((task) => !forgotten.has(task.id)) : rows;
   const profileItems = profiles.data?.items ?? [];
   const ended = JSON.stringify(tasks.filter((task) => task.state === "closed").map((task) => task.id));
   useEffect(() => {

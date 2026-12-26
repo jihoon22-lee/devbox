@@ -1,5 +1,6 @@
 import { queryOptions, useQueries } from "@tanstack/react-query";
 import { useAgentSummary } from "../features/agents/AgentData";
+import { useDeleted } from "../features/agents/history/deleted";
 import { inOneLine } from "../features/agents/history/historyText";
 import { folderOf, stem } from "../features/notes/notePaths";
 import { useOptionalProjectData, useProjectList } from "../features/projects/ProjectData";
@@ -125,6 +126,7 @@ export function useLabels(targets: Target[]): Map<string, Label> {
   const own = useProjectList((shells || targets.some(ofProject)) && !shared);
   const bells = useBells((state) => state.bells);
   const agents = useAgentSummary();
+  const forgotten = useDeleted();
   const known = new Map(agents?.tasks.map((task) => [task.id, task.title]));
   // Once the list is there: most tabs are of tasks that it has.
   const unlisted = agents?.list.data
@@ -136,7 +138,8 @@ export function useLabels(targets: Target[]): Map<string, Label> {
   unlisted.forEach((id, index) => {
     const { data, error } = past[index]!;
     // What was read before a record was deleted names nothing any more.
-    if (data && error?.code !== "agents.not_found") known.set(id, data.title);
+    if (data && !forgotten.has(id) && error?.code !== "agents.not_found" && error?.code !== "agents.task_deleted")
+      known.set(id, data.title);
   });
   return new Map(
     targets.map((target) => {

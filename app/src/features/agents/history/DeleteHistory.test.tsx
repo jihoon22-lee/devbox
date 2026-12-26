@@ -13,11 +13,13 @@ import type { AgentTask } from "../model";
 import { chatTask, profiles, task } from "../test-fixtures";
 import { AutoWire, renderAgents, settle } from "../test-panes";
 import { DeleteHistory } from "./DeleteHistory";
+import { useDeleted } from "./deleted";
 import { entry, historyOf, page } from "./test-history";
 
 vi.mock("../../terminal/TerminalView", () => ({ TerminalView: () => <div /> }));
 
 beforeEach(() => {
+  useDeleted.setState(new Set<string>(), true);
   resetWorkbench();
   localStorage.clear();
   useDrafts.setState({ text: {}, marks: {}, revisions: {}, added: {} });
@@ -296,7 +298,7 @@ test("why some stayed is said with their number, and only what is deleted loses 
   await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
 });
 
-const check = (name: string) => screen.getByRole<HTMLInputElement>("checkbox", { name: `${name} 선택` });
+const check = (name: string) => screen.getByRole<HTMLInputElement>("checkbox", { name: new RegExp(`^${name} 선택 ·`) });
 const region = () => screen.getByRole("region", { name: "지난 대화" });
 async function openHistory(rows: AgentHistoryEntry[]) {
   const { wire } = await renderAgents([]);
@@ -307,6 +309,24 @@ async function openHistory(rows: AgentHistoryEntry[]) {
   await history.reply(page(rows));
   return { ...history, wire, sent: () => wire.requests("agents.history_delete") };
 }
+test("stale results cannot be selected or deleted while a new filter is outstanding", async () => {
+  const { asked, reply } = await openHistory([entry("a"), entry("b")]);
+  const bar = within(region());
+  const boxes = () => bar.getAllByRole("checkbox");
+  fireEvent.click(boxes()[0]!);
+  const query = "가".repeat(200);
+  fireEvent.change(bar.getByRole("searchbox"), { target: { value: query + "나" } });
+  expect(boxes()[0]).toBeDisabled();
+  expect(bar.getByRole("button", { name: "보이는 것 모두 고르기" })).toHaveAttribute("aria-disabled", "true");
+  await asked(2);
+  expect(bar.getByRole("status")).toHaveTextContent(query);
+  fireEvent.click(bar.getByRole("button", { name: "기록 지우기" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await reply(page([entry("a"), entry("b")]));
+  expect(boxes()[0]).not.toBeChecked();
+  expect(boxes()[0]).toHaveAccessibleName(/선택.*월/);
+});
+
 const ids = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => `r${from + i}`);
 
 test("many_are_sent_in_parts", async () => {
@@ -317,6 +337,7 @@ test("many_are_sent_in_parts", async () => {
   expect(bar.getByText("450개 선택")).toBeInTheDocument();
   await userEvent.click(bar.getByRole("button", { name: "기록 지우기" }));
   expect(dialog()).toHaveAccessibleName("450개의 기록을 지울까요?");
+  expect(dialog()).toHaveTextContent("선택한 범위 · 모든 위치");
   await userEvent.click(button("기록 450개 지우기"));
   await waitFor(() => expect(sent()).toHaveLength(1));
   expect(within(dialog()).getByRole("status")).toHaveTextContent("지우는 중… 0 / 450");

@@ -17,12 +17,16 @@ export function HistoryRow({
   place,
   tool,
   chosen,
+  disabled,
+  ordinal,
   onChoose,
 }: {
   entry: AgentHistoryEntry;
   place: string;
   tool: string;
   chosen: boolean;
+  disabled: boolean;
+  ordinal: number;
   onChoose(id: string, chosen: boolean): void;
 }) {
   const { id, title, mode, closedMs, closedHow, found } = entry;
@@ -31,7 +35,8 @@ export function HistoryRow({
       <label className={s.choice}>
         <input
           type="checkbox"
-          aria-label={`${inOneLine(title)} 선택`}
+          disabled={disabled}
+          aria-label={`${inOneLine(title)} 선택 · ${inOneLine(place)} · ${closedText(closedMs)} · ${ordinal}번째`}
           checked={chosen}
           onChange={(event) => onChoose(id, event.target.checked)}
         />

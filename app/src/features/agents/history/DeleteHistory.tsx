@@ -26,6 +26,7 @@ type Past = Pick<AgentHistoryEntry, "id" | "title" | "profile" | "location" | "p
   closedHow: string | null;
 };
 interface Props {
+  scope?: string;
   items: Past[];
   onClose(): void;
   /** After each part. Also those that the daemon does not have. */
@@ -154,6 +155,7 @@ function Left({ outcome: { kept, failure }, alone }: { outcome: Outcome; alone: 
 }
 
 function Ask({
+  scope,
   items,
   onClose,
   onDeleted,
@@ -219,6 +221,7 @@ function Ask({
           <Left outcome={outcome} alone={items.length === 1} />
         ) : (
           <>
+            {items.length > 1 && scope && <p>선택한 범위 · {scope}</p>}
             {warning}
             <p>
               지워지는 것: 제목, 지시와 답, 보낸 그림, 닫을 때 저장한 변경 내용, 찾기 결과, 쓰던 초안. 되돌릴 수

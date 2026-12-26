@@ -1,8 +1,10 @@
-import { type QueryClient, useQueryClient } from "@tanstack/react-query";
+import { type InfiniteData, type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import type { RpcClient } from "../../../rpc/client";
+import type { AgentHistoryPage } from "../../../rpc/gen/rpc";
 import { invalidateIfNewer } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
+import { forgetNotices, noticeTasks } from "../../notifications/store";
 import { AGENT_KEYS } from "../AgentData";
 import { dropFeeds } from "../chat/feed";
 import { dropOpened } from "../chat/opened";
@@ -21,7 +23,8 @@ import { useAgentsUi } from "../ui";
 /** Where this window asks. `gone`: the tasks its questions were already asked again for. */
 let session: { client: RpcClient; qc: QueryClient; gone: Set<string> } | undefined;
 
-const readAgain = (qc: QueryClient) => void invalidateIfNewer(qc, [...AGENT_KEYS, ["agents.deleted"]], null);
+const readAgain = (qc: QueryClient) =>
+  void invalidateIfNewer(qc, [...AGENT_KEYS, ["agents.deleted"], ["agents.cleanup_candidates"]], null);
 
 /** Takes away all this window and its storage keep of deleted tasks, and reads the lists again. */
 export function forget(ids: string[]): void {
@@ -32,6 +35,7 @@ export function forget(ids: string[]): void {
   dropDrafts(tasks);
   dropUploads(ids);
   useParts.getState().forget(ids);
+  forgetNotices();
   useQueueEdits.setState(({ edits }) => ({ edits: omit(edits, tasks) }));
   dropSubmits(tasks);
   dropPlaces(tasks);
@@ -41,6 +45,15 @@ export function forget(ids: string[]): void {
   if (!session) return;
   const { client, qc, gone } = session;
   dropFeeds(client, tasks);
+  qc.setQueriesData<InfiniteData<AgentHistoryPage>>(
+    { queryKey: ["agents.history"] },
+    (data) =>
+      data && {
+        ...data,
+        pages: data.pages.map((page) => ({ ...page, items: page.items.filter((row) => !tasks.has(row.id)) })),
+      },
+  );
+  for (const id of tasks) qc.removeQueries({ queryKey: ["agents.get", { id }], type: "inactive" });
   for (const id of tasks) qc.removeQueries({ queryKey: ["agents.conversation", { id }], exact: true });
   // The window that deletes hears it twice: from the answer and from the notice.
   if (ids.every((id) => gone.has(id))) return;
@@ -62,6 +75,7 @@ async function askDeleted(own: NonNullable<typeof session>): Promise<void> {
   const kept = [
     ...new Set([
       ...starts,
+      ...noticeTasks(),
       ...draftTasks(),
       ...partTasks(),
       ...uploadTasks(),

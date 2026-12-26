@@ -16,7 +16,8 @@ const run = approval("schedule-p-daily-1000");
 async function openWindow() {
   vi.resetModules();
   const add = vi.spyOn(window, "addEventListener");
-  const { useNotifications } = await import("./store");
+  const { useNotifications, forgetNotices } = await import("./store");
+  const { markDeleted } = await import("../agents/history/deleted");
   const handler = add.mock.calls.find(([name]) => name === "storage")?.[1];
   add.mockRestore();
   if (typeof handler !== "function") throw Error("missing storage handler");
@@ -24,6 +25,10 @@ async function openWindow() {
   const get = useNotifications.getState;
   return {
     get,
+    forget: (id: string) => {
+      markDeleted([id]);
+      forgetNotices();
+    },
     refresh: () => handler.call(window, new StorageEvent("storage", { key, storageArea: localStorage })),
     snapshot: (...items: ReturnType<typeof approval>[]) =>
       get().pushOnceBatch(items, { ids: items.map((item) => item.id), atStart: new Set(get().pendingScheduleIds) }),
@@ -47,6 +52,25 @@ function fail() {
 }
 
 beforeEach(() => localStorage.removeItem(key));
+
+test("a stale window cannot restore a deleted task when it repairs overlapping writes", async () => {
+  const main = await openWindow();
+  main.get().push(agent);
+  const other = await openWindow();
+  interceptWrite(() => main.forget("a"));
+  other.get().push(error("kept"));
+  other.forget("a");
+  main.refresh();
+  other.refresh();
+  other.get().push(agent);
+  main.refresh();
+  for (const win of [main, other, await openWindow()]) {
+    expect(win.get().items.map((item) => item.key)).toEqual(["error:kept"]);
+    expect(win.get().receipts).toEqual([]);
+    expect(win.get().unread).toBe(1);
+  }
+  expect(localStorage.getItem(key)).not.toContain("완료");
+});
 
 for (const notice of [agent, run])
   for (const clock of [900, 1100]) {

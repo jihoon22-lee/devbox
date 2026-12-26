@@ -70,6 +70,7 @@ test("a new title and a deleted record change the tab of an old task", async () 
   delete wire.handlers["agents.get"];
   const before = wire.requests("agents.get").length;
   await say("agents.history_deleted", "9");
+  await waitFor(() => expect(names().at(-1)).toBe(NAMELESS));
   await waitFor(() => expect(wire.requests("agents.get")).toHaveLength(before + 1));
   await act(async () =>
     wire.deliver({

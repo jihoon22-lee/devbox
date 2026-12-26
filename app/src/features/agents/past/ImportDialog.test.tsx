@@ -58,6 +58,18 @@ test("import_asks_nothing_before_a_press", async () => {
   expect(wire.request(list).params).toEqual({ profile: "claude", folder: "/one" });
   expect(wire.requests(read)).toHaveLength(0);
 });
+test("a failed fresh search drops the previous choice", async () => {
+  const { wire } = await mount();
+  await find(wire);
+  fireEvent.click(button(/12345678/));
+  fireEvent.click(button("찾기"));
+  await waitFor(() => expect(wire.requests(list)).toHaveLength(2));
+  await act(async () => wire.fail(list));
+  expect(screen.queryByRole("button", { name: /12345678/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "가져오기" })).toBeNull();
+  expect(wire.requests(read)).toHaveLength(0);
+});
+
 test("a later page keeps the selection and opens a known task without a read", async () => {
   const { wire } = await mount();
   await find(wire, { ...page, next: "more" });

@@ -1,6 +1,8 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { act, cleanup, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { openTarget } from "../../../workbench/open";
 import { resetWorkbench } from "../../../workbench/store";
+import { useNotifications } from "../../notifications/store";
 import { useCurrentProject } from "../../projects/store";
 import { ProjectWire } from "../../projects/test-wire";
 import { feedOf } from "../chat/feed";
@@ -17,6 +19,7 @@ import { useStartDraft } from "../start/startDraft";
 import { chatTask, conversation, task } from "../test-fixtures";
 import { renderAgents, settle } from "../test-panes";
 import { useAgentsUi } from "../ui";
+import { useDeleted } from "./deleted";
 import { forget, useForget } from "./useForget";
 
 vi.mock("../../terminal/TerminalView", () => ({ TerminalView: () => <div /> }));
@@ -53,6 +56,7 @@ beforeEach(() => {
   useDrafts.setState({ text: {}, marks: {}, revisions: {}, added: {} });
   useQueueEdits.setState({ edits: {} });
   useParts.setState({ parts: {} });
+  useDeleted.setState(new Set<string>(), true);
   useSeen.setState({ entries: {} });
   useAgentsUi.setState({ detailTabs: {} });
   useAgentsUi.getState().resetFilter();
@@ -348,6 +352,56 @@ test("the conversations held of it are let go", async () => {
 const closed = (id: string) => ({ ...task(id, "closed", Date.now() - HOUR_MS), closedHow: "ended" as const });
 const list = () => screen.getByRole("complementary", { name: "목록" });
 const row = (id: string) => within(list()).queryByRole("button", { name: new RegExp(`^작업 ${id}(?! 메뉴)`) });
+
+test("a deletion strips cached history before refresh and invalidates open cleanup lists", async () => {
+  const wire = new ProjectWire();
+  const { result } = renderHook(
+    () => {
+      useForget();
+      return useQueryClient();
+    },
+    { wrapper: rpcWrapper(wire) },
+  );
+  await waitFor(() => expect(wire.client.state).toBe("ready"));
+  const client = result.current;
+  const key = ["agents.history", { text: "기록" }];
+  const cleanupKey = ["agents.cleanup_candidates", { projectId: "a" }];
+  client.setQueryData(key, {
+    pages: [{ items: [{ id: "purge", title: "지운 답" }, { id: "keep" }] }],
+    pageParams: [null],
+  });
+  client.setQueryData(cleanupKey, { branches: ["old"] });
+  await tell(wire, ["purge"]);
+  expect(client.getQueryData(key)).toMatchObject({ pages: [{ items: [{ id: "keep" }] }] });
+  expect(client.getQueryState(cleanupKey)?.isInvalidated).toBe(true);
+});
+
+test("notice-only tasks are checked on reconnect and deleted notices stay gone after late deliveries", async () => {
+  const notice = {
+    key: "agent:old",
+    kind: "agent" as const,
+    id: "old",
+    title: "지운 제목",
+    body: "지운 답",
+    attention: { atMs: 4 },
+  };
+  const store = useNotifications.getState();
+  store.push(notice);
+  store.push({ kind: "run", key: "run:old", id: "old", title: "남길 제목", body: "남길 답" });
+  const stale = stored("devbox.notifications");
+  const { wire, asked } = mount();
+  await asked(1);
+  expect(wire.request("agents.deleted").params).toMatchObject({ ids: expect.arrayContaining(["old"]) });
+  await act(async () => wire.reply("agents.deleted", { ids: ["old"] }));
+  expect(stored("devbox.notifications")).not.toContain("지운");
+  localStorage.setItem("devbox.notifications", stale);
+  window.dispatchEvent(new StorageEvent("storage", { key: "devbox.notifications" }));
+  store.push(notice);
+  expect(useNotifications.getState().items.map((item) => item.key)).toEqual(["run:old"]);
+  expect(useNotifications.getState().unread).toBe(1);
+  expect(stored("devbox.notifications")).not.toContain("지운");
+  store.clear();
+});
 
 test("the_list_of_another_window_forgets_it", async () => {
   const items = [task("a"), closed("c")];
