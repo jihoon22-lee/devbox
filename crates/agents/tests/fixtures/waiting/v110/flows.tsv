@@ -1,0 +1,60 @@
+task-01	reported	own	sampled	hand restart new hand back send:A
+task-02	lost	shared	sampled	hand! new send:A back
+task-03	reported	shared	missed	send:B new hand back restart hand
+task-04	reported	own	sampled	send:A new send:B! back
+task-05	reported	own	missed	send:A! hand
+task-06	lost	own	missed	hand restart send:A
+task-07	reported	own	sampled	hand send:A new send:A
+task-08	reported	own	missed	send:A new send:A back
+task-09	lost	own	sampled	send:B hand restart new send:B hand
+task-10	lost	shared	sampled	send:A restart send:B
+task-11	reported	own	missed	send:A new send:A hand back send:B
+task-12	lost	own	sampled	send:C restart new hand send:C
+task-13	reported	shared	missed	send:B hand new hand send:C
+task-14	reported	shared	sampled	send:A new send:B hand back
+task-15	reported	shared	sampled	send:A send:B
+task-16	lost	own	sampled	send:A! new hand
+task-17	lost	own	missed	send:C new restart hand
+task-18	lost	shared	missed	send:B send:C!
+task-19	lost	own	missed	send:A restart new send:A
+task-20	lost	shared	sampled	send:A new send:A
+task-21	lost	own	missed	send:A new hand send:A
+task-22	lost	own	sampled	send:C restart hand! send:B
+task-23	reported	shared	sampled	send:A hand restart hand
+task-24	lost	shared	missed	send:B hand new send:B
+task-25	lost	shared	missed	hand send:A
+task-26	reported	shared	sampled	hand! send:B
+task-27	reported	own	missed	send:A hand send:B
+task-28	lost	shared	sampled	send:B new send:B hand
+task-29	reported	shared	missed	send:A restart new send:B back
+task-30	lost	shared	sampled	send:C new hand back
+task-31	reported	own	sampled	send:A hand
+task-32	lost	own	sampled	hand send:C new send:A back
+task-33	reported	shared	missed	send:C! restart send:A
+task-34	lost	own	missed	send:A send:B restart hand send:C
+task-35	lost	shared	sampled	hand new send:B back
+task-36	reported	shared	missed	hand new hand restart back
+task-37	reported	shared	sampled	send:B new send:C back
+task-38	lost	shared	missed	send:C new send:C restart hand
+task-39	reported	own	missed	send:C new send:A
+task-40	lost	own	missed	send:A! hand new send:B restart back
+task-41	reported	own	sampled	hand send:B hand
+task-42	lost	own	missed	send:B! send:B hand restart send:C
+task-43	reported	shared	missed	hand new hand
+task-44	reported	shared	missed	send:B new send:B new send:B
+task-45	reported	shared	missed	send:C hand new send:A! back hand
+task-46	reported	shared	sampled	send:C new restart send:C
+task-47	reported	own	sampled	hand send:B new send:B back
+task-48	reported	own	sampled	send:A send:B new send:B
+task-49	lost	shared	missed	send:B new send:C new hand back
+task-50	lost	shared	missed	send:A hand send:B new send:C back
+task-51	reported	own	missed	send:A send:B new hand
+task-52	lost	shared	sampled	send:B new hand! back send:C
+task-53	lost	own	missed	send:C new hand restart back send:A
+task-54	reported	shared	sampled	hand hand
+task-55	lost	own	sampled	send:A hand! restart hand
+task-56	lost	shared	missed	hand hand! hand
+task-57	lost	own	sampled	send:A new hand
+task-58	lost	shared	sampled	send:B restart hand
+task-59	reported	own	sampled	hand restart hand send:A
+task-60	reported	own	missed	hand send:B restart send:A! hand

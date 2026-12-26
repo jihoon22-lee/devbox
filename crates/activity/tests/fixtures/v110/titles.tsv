@@ -1,0 +1,440 @@
+9	other-project	/srv/snapshots/pepperMill/tests/preview.html	nutmeg	/home/dev	Debian	-
+20	unc-classic	\\wsl$\Ubuntu\home\maker\work\paperquay\tests\unit	pier	/home/maker	Ubuntu	L20
+20	project-name	Tests | paperquay	pier	/home/maker	Ubuntu	L20
+15	prompt-home	maker@summit:~/작업/cairnkit/app	summit	/home/maker	openSUSE	L15
+15	prompt-with-lead	bash · maker@ridge: /home/maker/작업/cairnkit	summit	/home/maker	openSUSE	-
+10	editor-remote	CHANGELOG.md - 하루산책 [WSL: Ubuntu-24.04] - Visual Studio Code	pathway	/home/maker	Ubuntu-24.04	L10
+15	other-machine	\\wsl.localhost\Debian\home\maker\작업\cairnkit\app	summit	/home/maker	openSUSE	-
+19	prompt-here	dev@iris: /home/dev/작업/tulipbox/tests	iris	/home/dev	openSUSE	L19
+14	editor-remote	preview.html - harp-tuner [WSL: Ubuntu-24.04] - Visual Studio Code	sonata	/home/dev	Ubuntu-24.04	L14
+8	prompt-with-lead	● author@aster:/home/author/work/cirrus-cache	rill	/home/author	Ubuntu	-
+18	prompt-here	author@tripod:/home/author/src/pocket_film/docs	tripod	/home/author	Ubuntu-24.04	L18
+2	windows-drive	F:\Work\frostbeam\tools\intro.txt — Editor	azalea	/home/artist	Ubuntu-24.04	W02
+7	git-branch	git (/home/artist/작업/luma.plot) — main	studio-b	/home/artist	openSUSE	L07
+12	other-machine	\\wsl.localhost\Debian\home\artist\work\threadlake\tools	mesa	/home/artist	Ubuntu	-
+1	more-than-one	waxwing | beacon-map — Compare	spruce	/home/desk	Debian	-
+5	editor-remote	CHANGELOG.md - blueTern [WSL: Debian] - Visual Studio Code	hull	/home/maker	Debian	L05
+12	token-not-name	threadlake-daily.tar.gz — Files	mesa	/home/artist	Ubuntu	-
+15	project-name	cairnkit — Editor	summit	/home/maker	openSUSE	L15
+17	editor-root	/home/artist/git/솜구름/tools/intro.txt — Code	plume	/home/artist	Debian	L17
+8	token-not-name	cirrus-cachePreview.txt — Files	rill	/home/author	Ubuntu	-
+3	unc-classic	\\wsl$\openSUSE\home\author\작업\atlas-ink\tests\unit	citrine	/home/author	openSUSE	L03
+19	prompt-elsewhere	dev@dahlia: /home/dev/작업/tulipbox/tests	iris	/home/dev	openSUSE	-
+6	token-not-alias	ReadingShelfConfig.json — 편집기	kelp	/home/desk	Ubuntu-24.04	-
+16	machine-mentioned	문의처 help@comb.invalid — HoneyBook | 연락처	pollen	/home/desk	Ubuntu	L16
+11	prompt-here	desk@kite: /home/desk/작업/balsa/src	kite	/home/desk	openSUSE	L11
+9	git-branch	git (/home/dev/git/pepperMill) — test/format	nutmeg	/home/dev	Debian	L09
+19	title-alias	[BulbLedger] 작업 목록	iris	/home/dev	openSUSE	L19
+20	other-project	/srv/snapshots/paperquay/app/CHANGELOG.md	pier	/home/maker	Ubuntu	-
+12	editor-root	/home/artist/work/threadlake/tools/intro.txt — Code	mesa	/home/artist	Ubuntu	L12
+3	editor-remote	설치.md - atlas-ink [SSH: foxtrot] - Visual Studio Code	citrine	/home/author	openSUSE	-
+15	unrelated-url	https://manual.invalid/packages/cairnkit/guide?lang=ko	summit	/home/maker	openSUSE	-
+4	editor-remote	preview.html - orchid_lab [SSH: poppy] - Visual Studio Code	studio	/home/dev	Ubuntu	-
+18	git-branch	git (/home/author/src/pocket_film) — docs/intro	tripod	/home/author	Ubuntu-24.04	L18
+5	unc	\\wsl.localhost\Debian\home\maker\git\blueTern\app	hull	/home/maker	Debian	L05
+15	unc-classic	\\wsl$\openSUSE\home\maker\작업\cairnkit\tests\unit	summit	/home/maker	openSUSE	L15
+2	prompt-home	artist@azalea:~/src/나루시계/tools	azalea	/home/artist	Ubuntu-24.04	L02
+13	unc-classic	\\wsl$\Debian\home\author\git\해질녘\tests\unit	cherry	/home/author	Debian	L13
+19	prompt-home	dev@iris:~/작업/tulipbox/tests	iris	/home/dev	openSUSE	L19
+19	directory-after-space	Terminal: /home/dev/작업/tulipbox/tests	iris	/home/dev	openSUSE	L19
+18	unrelated-url	https://manual.invalid/packages/pocket_film/guide?lang=ko	tripod	/home/author	Ubuntu-24.04	-
+20	directory-after-space	Shell | /home/maker/work/paperquay/app	pier	/home/maker	Ubuntu	L20
+1	directory-after-space	Terminal: /home/desk/git/waxwing/src	spruce	/home/desk	Debian	L01
+3	prompt-with-lead	작업 중 | author@foxtrot: /home/author/작업/atlas-ink	citrine	/home/author	openSUSE	-
+19	unc-classic	\\wsl$\openSUSE\home\dev\작업\tulipbox\tests\unit	iris	/home/dev	openSUSE	L19
+1	editor-remote	palette.ts - waxwing [WSL: Debian] - Visual Studio Code	spruce	/home/desk	Debian	L01
+14	prompt-with-lead	# dev@solo:/home/dev/src/harp-tuner	sonata	/home/dev	Ubuntu-24.04	-
+17	other-project	/srv/snapshots/솜구름/tools/intro.txt	plume	/home/artist	Debian	-
+9	prompt-home	dev@nutmeg:~/git/pepperMill/tests	nutmeg	/home/dev	Debian	L09
+15	prompt-elsewhere	maker@ridge: /home/maker/작업/cairnkit/app	summit	/home/maker	openSUSE	-
+5	other-project	/srv/snapshots/blueTern/app/CHANGELOG.md	hull	/home/maker	Debian	-
+13	two-roots	/home/author/git/해질녘/docs ↔ /mnt/c/Repos/shadowcalc/lib	cherry	/home/author	Debian	-
+6	unc	\\wsl.localhost\Ubuntu-24.04\home\desk\src\책갈피함\src	kelp	/home/desk	Ubuntu-24.04	L06
+14	prompt-here	dev@sonata:/home/dev/src/harp-tuner/tests	sonata	/home/dev	Ubuntu-24.04	L14
+20	prompt-here	maker@pier:/home/maker/work/paperquay/app	pier	/home/maker	Ubuntu	L20
+3	project-name	빌드 · atlas-ink	citrine	/home/author	openSUSE	L03
+12	directory-after-space	열린 폴더 — /home/artist/work/threadlake/tools	mesa	/home/artist	Ubuntu	L12
+4	project-name	Tests | orchid_lab	studio	/home/dev	Ubuntu	L04
+9	editor-remote	preview.html - pepperMill [WSL: Debian] - Visual Studio Code	nutmeg	/home/dev	Debian	L09
+12	prompt-with-lead	➜ artist@riverbed:/home/artist/work/threadlake	mesa	/home/artist	Ubuntu	-
+17	prompt-home	artist@plume:~/git/솜구름/tools	plume	/home/artist	Debian	L17
+9	directory-after-space	열린 폴더 — /home/dev/git/pepperMill/tests	nutmeg	/home/dev	Debian	L09
+20	git-branch	git (/home/maker/work/paperquay) — fix/layout	pier	/home/maker	Ubuntu	L20
+17	directory-after-space	Terminal: /home/artist/git/솜구름/tools	plume	/home/artist	Debian	L17
+18	wrong-drive	E:\Work\lensnote\docs\설치.md	tripod	/home/author	Ubuntu-24.04	-
+2	wrong-drive	E:\Work\frostbeam\tools\intro.txt	azalea	/home/artist	Ubuntu-24.04	-
+10	two-roots	/home/maker/src/하루산책/app ↔ /mnt/f/Work/moss_index/lib	pathway	/home/maker	Ubuntu-24.04	-
+18	directory-after-space	Terminal: /home/author/src/pocket_film/docs	tripod	/home/author	Ubuntu-24.04	L18
+14	windows-drive	F:\Work\rhythm.pad\tests\preview.html — Editor	sonata	/home/dev	Ubuntu-24.04	W14
+19	unc	\\wsl.localhost\openSUSE\home\dev\작업\tulipbox\tests	iris	/home/dev	openSUSE	L19
+14	token-not-name	harp-tuner-daily.tar.gz — Files	sonata	/home/dev	Ubuntu-24.04	-
+3	title-alias	[지도공방] 작업 목록	citrine	/home/author	openSUSE	L03
+15	more-than-one	cairnkit | gravelpath — Compare	summit	/home/maker	openSUSE	-
+2	project-name	나루시계 — Editor	azalea	/home/artist	Ubuntu-24.04	L02
+3	other-machine	\\wsl.localhost\Debian\home\author\작업\atlas-ink\docs	citrine	/home/author	openSUSE	-
+11	prompt-with-lead	작업 중 | desk@tailfin: /home/desk/작업/balsa	kite	/home/desk	openSUSE	-
+20	token-not-name	paperquay-daily.tar.gz — Files	pier	/home/maker	Ubuntu	-
+3	token-not-alias	지도공방_data.csv — 편집기	citrine	/home/author	openSUSE	-
+14	directory-after-space	Shell | /home/dev/src/harp-tuner/tests	sonata	/home/dev	Ubuntu-24.04	L14
+7	prompt-here	artist@studio-b: /home/artist/작업/luma.plot/tools	studio-b	/home/artist	openSUSE	L07
+18	unc-classic	\\wsl$\Ubuntu-24.04\home\author\src\pocket_film\tests\unit	tripod	/home/author	Ubuntu-24.04	L18
+20	other-machine	\\wsl.localhost\Debian\home\maker\work\paperquay\app	pier	/home/maker	Ubuntu	-
+12	unrelated-url	https://manual.invalid/packages/threadlake/guide?lang=ko	mesa	/home/artist	Ubuntu	-
+10	token-not-alias	TrailBuddy_data.csv — 편집기	pathway	/home/maker	Ubuntu-24.04	-
+17	token-not-alias	CloudAtlas-icons.svg — 편집기	plume	/home/artist	Debian	-
+12	windows-drive	D:\Studio\바느질함\tools\intro.txt — Editor	mesa	/home/artist	Ubuntu	W12
+10	prompt-home	maker@pathway:~/src/하루산책/app	pathway	/home/maker	Ubuntu-24.04	L10
+2	token-not-name	나루시계_backup.log — Files	azalea	/home/artist	Ubuntu-24.04	-
+8	directory-after-space	열린 폴더 — /home/author/work/cirrus-cache/docs	rill	/home/author	Ubuntu	L08
+5	token-not-alias	제비항로-icons.svg — 편집기	hull	/home/maker	Debian	-
+16	token-not-name	glassHivePreview.txt — Files	pollen	/home/desk	Ubuntu	-
+10	unc-classic	\\wsl$\Ubuntu-24.04\home\maker\src\하루산책\tests\unit	pathway	/home/maker	Ubuntu-24.04	L10
+5	prompt-here	maker@hull: /home/maker/git/blueTern/app	hull	/home/maker	Debian	L05
+20	title-alias	Review — 종이부두	pier	/home/maker	Ubuntu	L20
+16	windows-drive	D:\Studio\벌집도감\src\palette.ts — Editor	pollen	/home/desk	Ubuntu	W16
+6	machine-mentioned	문의처 help@elm.invalid — ReadingShelf | 연락처	kelp	/home/desk	Ubuntu-24.04	L06
+14	machine-mentioned	harp-tuner — @solo/tools@2.4.1 | Packages	sonata	/home/dev	Ubuntu-24.04	L14
+17	machine-mentioned	CloudAtlas — mist 사용 설명서 · 미리보기	plume	/home/artist	Debian	L17
+4	unc-classic	\\wsl$\Ubuntu\home\dev\work\orchid_lab\tests\unit	studio	/home/dev	Ubuntu	L04
+10	git-branch	git (/home/maker/src/하루산책) — fix/layout	pathway	/home/maker	Ubuntu-24.04	L10
+19	machine-mentioned	의존성 · dahlia-theme@1.8.0 — tulipbox	iris	/home/dev	openSUSE	L19
+11	more-than-one	balsa | hangarboard — Compare	kite	/home/desk	openSUSE	-
+15	windows-drive	G:\Code\gravelpath\app\CHANGELOG.md — Editor	summit	/home/maker	openSUSE	W15
+20	prompt-elsewhere	maker@skiff:/home/maker/work/paperquay/app	pier	/home/maker	Ubuntu	-
+1	wrong-drive	E:\Repos\beacon-map\src\palette.ts	spruce	/home/desk	Debian	-
+5	directory-after-space	Shell | /home/maker/git/blueTern/app	hull	/home/maker	Debian	L05
+14	unc-classic	\\wsl$\Ubuntu-24.04\home\dev\src\harp-tuner\tests\unit	sonata	/home/dev	Ubuntu-24.04	L14
+6	title-alias	Review — ReadingShelf	kelp	/home/desk	Ubuntu-24.04	L06
+18	prompt-home	author@tripod:~/src/pocket_film/docs	tripod	/home/author	Ubuntu-24.04	L18
+11	unc	\\wsl.localhost\openSUSE\home\desk\작업\balsa\src	kite	/home/desk	openSUSE	L11
+1	git-branch	git (/home/desk/git/waxwing) — release	spruce	/home/desk	Debian	L01
+16	other-machine	\\wsl.localhost\Debian\home\desk\work\glassHive\src	pollen	/home/desk	Ubuntu	-
+16	prompt-here	desk@pollen:/home/desk/work/glassHive/src	pollen	/home/desk	Ubuntu	L16
+7	other-machine	\\wsl.localhost\Debian\home\artist\작업\luma.plot\tools	studio-b	/home/artist	openSUSE	-
+4	windows-drive	D:\Studio\petalplot\tests\preview.html — Editor	studio	/home/dev	Ubuntu	W04
+11	windows-drive	G:\Code\hangarboard\src\palette.ts — Editor	kite	/home/desk	openSUSE	W11
+16	token-not-alias	HoneyBook_data.csv — 편집기	pollen	/home/desk	Ubuntu	-
+5	other-machine	\\wsl.localhost\Ubuntu\home\maker\git\blueTern\app	hull	/home/maker	Debian	-
+5	unc-classic	\\wsl$\Debian\home\maker\git\blueTern\tests\unit	hull	/home/maker	Debian	L05
+5	two-roots	/home/maker/git/blueTern/app ↔ /mnt/c/Repos/vane-reader/lib	hull	/home/maker	Debian	-
+3	token-not-name	atlas-inkPreview.txt — Files	citrine	/home/author	openSUSE	-
+6	windows-drive	F:\Work\inkwell\src\palette.ts — Editor	kelp	/home/desk	Ubuntu-24.04	W06
+3	machine-mentioned	git (/home/author/작업/atlas-ink) — fix: update foxtrot build notes	citrine	/home/author	openSUSE	L03
+9	wrong-drive	E:\Repos\apron-queue\tests\preview.html	nutmeg	/home/dev	Debian	-
+18	token-not-name	pocket_film-daily.tar.gz — Files	tripod	/home/author	Ubuntu-24.04	-
+18	prompt-elsewhere	author@darkroom:/home/author/src/pocket_film/docs	tripod	/home/author	Ubuntu-24.04	-
+20	editor-remote	CHANGELOG.md - paperquay [SSH: skiff] - Visual Studio Code	pier	/home/maker	Ubuntu	-
+3	windows-drive	G:\Code\보리노트\docs\설치.md — Editor	citrine	/home/author	openSUSE	W03
+7	more-than-one	luma.plot | sunmeter — Compare	studio-b	/home/artist	openSUSE	-
+16	unrelated-url	https://manual.invalid/packages/glassHive/guide?lang=ko	pollen	/home/desk	Ubuntu	-
+3	editor-root	/home/author/작업/atlas-ink/docs/설치.md — Code	citrine	/home/author	openSUSE	L03
+2	title-alias	[물때표] 작업 목록	azalea	/home/artist	Ubuntu-24.04	L02
+10	unrelated-url	https://manual.invalid/packages/하루산책/guide?lang=ko	pathway	/home/maker	Ubuntu-24.04	-
+9	token-not-alias	양념통_data.csv — 편집기	nutmeg	/home/dev	Debian	-
+9	machine-mentioned	의존성 · radish-theme@1.8.0 — pepperMill	nutmeg	/home/dev	Debian	L09
+20	machine-mentioned	paperquay — scp CHANGELOG.md maker@skiff:/tmp/incoming/	pier	/home/maker	Ubuntu	L20
+4	directory-after-space	Terminal: /home/dev/work/orchid_lab/tests	studio	/home/dev	Ubuntu	L04
+20	more-than-one	paperquay | ferryclock — Compare	pier	/home/maker	Ubuntu	-
+13	more-than-one	해질녘 | shadowcalc — Compare	cherry	/home/author	Debian	-
+2	prompt-here	artist@azalea:/home/artist/src/나루시계/tools	azalea	/home/artist	Ubuntu-24.04	L02
+5	git-branch	git (/home/maker/git/blueTern) — fix/layout	hull	/home/maker	Debian	L05
+12	more-than-one	threadlake | 바느질함 — Compare	mesa	/home/artist	Ubuntu	-
+2	two-roots	/home/artist/src/나루시계/tools ↔ /mnt/f/Work/frostbeam/lib	azalea	/home/artist	Ubuntu-24.04	-
+6	editor-remote	palette.ts - 책갈피함 [WSL: Ubuntu-24.04] - Visual Studio Code	kelp	/home/desk	Ubuntu-24.04	L06
+16	unc-classic	\\wsl$\Ubuntu\home\desk\work\glassHive\tests\unit	pollen	/home/desk	Ubuntu	L16
+8	two-roots	/home/author/work/cirrus-cache/docs ↔ /mnt/d/Studio/여우비/lib	rill	/home/author	Ubuntu	-
+17	title-alias	[CloudAtlas] 작업 목록	plume	/home/artist	Debian	L17
+2	unrelated-url	https://manual.invalid/packages/나루시계/guide?lang=ko	azalea	/home/artist	Ubuntu-24.04	-
+7	windows-drive	G:\Code\sunmeter\tools\intro.txt — Editor	studio-b	/home/artist	openSUSE	W07
+18	other-machine	\\wsl.localhost\Debian\home\author\src\pocket_film\docs	tripod	/home/author	Ubuntu-24.04	-
+14	more-than-one	harp-tuner | rhythm.pad — Compare	sonata	/home/dev	Ubuntu-24.04	-
+17	token-not-name	솜구름_backup.log — Files	plume	/home/artist	Debian	-
+18	windows-drive	F:\Work\lensnote\docs\설치.md — Editor	tripod	/home/author	Ubuntu-24.04	W18
+2	machine-mentioned	나루시계 | Connecting to perch from a laptop — Handbook	azalea	/home/artist	Ubuntu-24.04	L02
+1	windows-drive	C:\Repos\beacon-map\src\palette.ts — Editor	spruce	/home/desk	Debian	W01
+18	editor-remote	설치.md - pocket_film [WSL: Ubuntu-24.04] - Visual Studio Code	tripod	/home/author	Ubuntu-24.04	L18
+14	editor-root	/home/dev/src/harp-tuner/tests/preview.html — Code	sonata	/home/dev	Ubuntu-24.04	L14
+4	machine-mentioned	orchid_lab — @poppy/tools@2.4.1 | Packages	studio	/home/dev	Ubuntu	L04
+6	token-not-name	책갈피함-daily.tar.gz — Files	kelp	/home/desk	Ubuntu-24.04	-
+17	more-than-one	솜구름 | airlog — Compare	plume	/home/artist	Debian	-
+15	unc	\\wsl.localhost\openSUSE\home\maker\작업\cairnkit\app	summit	/home/maker	openSUSE	L15
+8	unc-classic	\\wsl$\Ubuntu\home\author\work\cirrus-cache\tests\unit	rill	/home/author	Ubuntu	L08
+7	prompt-home	artist@studio-b:~/작업/luma.plot/tools	studio-b	/home/artist	openSUSE	L07
+13	wrong-drive	E:\Repos\shadowcalc\docs\설치.md	cherry	/home/author	Debian	-
+18	two-roots	/home/author/src/pocket_film/docs ↔ /mnt/f/Work/lensnote/lib	tripod	/home/author	Ubuntu-24.04	-
+16	prompt-elsewhere	desk@comb:/home/desk/work/glassHive/src	pollen	/home/desk	Ubuntu	-
+9	windows-drive	C:\Repos\apron-queue\tests\preview.html — Editor	nutmeg	/home/dev	Debian	W09
+12	unc-classic	\\wsl$\Ubuntu\home\artist\work\threadlake\tests\unit	mesa	/home/artist	Ubuntu	L12
+14	unc	\\wsl.localhost\Ubuntu-24.04\home\dev\src\harp-tuner\tests	sonata	/home/dev	Ubuntu-24.04	L14
+11	title-alias	Review — ModelPlane	kite	/home/desk	openSUSE	L11
+19	git-branch	git (/home/dev/작업/tulipbox) — test/format	iris	/home/dev	openSUSE	L19
+4	unc	\\wsl.localhost\Ubuntu\home\dev\work\orchid_lab\tests	studio	/home/dev	Ubuntu	L04
+13	project-name	빌드 · 해질녘	cherry	/home/author	Debian	L13
+11	editor-remote	palette.ts - balsa [SSH: tailfin] - Visual Studio Code	kite	/home/desk	openSUSE	-
+8	unc	\\wsl.localhost\Ubuntu\home\author\work\cirrus-cache\docs	rill	/home/author	Ubuntu	L08
+6	prompt-home	desk@kelp:~/src/책갈피함/src	kelp	/home/desk	Ubuntu-24.04	L06
+18	more-than-one	pocket_film | lensnote — Compare	tripod	/home/author	Ubuntu-24.04	-
+12	project-name	빌드 · threadlake	mesa	/home/artist	Ubuntu	L12
+2	prompt-with-lead	Terminal — artist@perch:/home/artist/src/나루시계	azalea	/home/artist	Ubuntu-24.04	-
+4	title-alias	Review — GreenRoom	studio	/home/dev	Ubuntu	L04
+7	token-not-name	luma.plotPreview.txt — Files	studio-b	/home/artist	openSUSE	-
+10	machine-mentioned	하루산책 — scp CHANGELOG.md maker@cliff:/tmp/incoming/	pathway	/home/maker	Ubuntu-24.04	L10
+11	other-machine	\\wsl.localhost\Debian\home\desk\작업\balsa\src	kite	/home/desk	openSUSE	-
+8	title-alias	[CloudPocket] 작업 목록	rill	/home/author	Ubuntu	L08
+4	two-roots	/home/dev/work/orchid_lab/tests ↔ /mnt/d/Studio/petalplot/lib	studio	/home/dev	Ubuntu	-
+4	prompt-home	dev@studio:~/work/orchid_lab/tests	studio	/home/dev	Ubuntu	L04
+1	other-machine	\\wsl.localhost\Ubuntu\home\desk\git\waxwing\src	spruce	/home/desk	Debian	-
+2	directory-after-space	열린 폴더 — /home/artist/src/나루시계/tools	azalea	/home/artist	Ubuntu-24.04	L02
+7	directory-after-space	Shell | /home/artist/작업/luma.plot/tools	studio-b	/home/artist	openSUSE	L07
+10	directory-after-space	열린 폴더 — /home/maker/src/하루산책/app	pathway	/home/maker	Ubuntu-24.04	L10
+4	prompt-here	dev@studio:/home/dev/work/orchid_lab/tests	studio	/home/dev	Ubuntu	L04
+12	title-alias	StitchBook | Notes	mesa	/home/artist	Ubuntu	L12
+1	machine-mentioned	[FieldGuide] reply to builds@jetty.example.invalid — Mail	spruce	/home/desk	Debian	L01
+8	git-branch	git (/home/author/work/cirrus-cache) — docs/intro	rill	/home/author	Ubuntu	L08
+4	other-machine	\\wsl.localhost\Debian\home\dev\work\orchid_lab\tests	studio	/home/dev	Ubuntu	-
+9	other-machine	\\wsl.localhost\Ubuntu\home\dev\git\pepperMill\tests	nutmeg	/home/dev	Debian	-
+19	token-not-alias	BulbLedger_data.csv — 편집기	iris	/home/dev	openSUSE	-
+4	prompt-elsewhere	dev@poppy:/home/dev/work/orchid_lab/tests	studio	/home/dev	Ubuntu	-
+16	git-branch	git (/home/desk/work/glassHive) — release	pollen	/home/desk	Ubuntu	L16
+18	title-alias	필름상자 | Notes	tripod	/home/author	Ubuntu-24.04	L18
+2	editor-remote	intro.txt - 나루시계 [WSL: Ubuntu-24.04] - Visual Studio Code	azalea	/home/artist	Ubuntu-24.04	L02
+5	more-than-one	blueTern | vane-reader — Compare	hull	/home/maker	Debian	-
+11	directory-after-space	열린 폴더 — /home/desk/작업/balsa/src	kite	/home/desk	openSUSE	L11
+1	unc-classic	\\wsl$\Debian\home\desk\git\waxwing\tests\unit	spruce	/home/desk	Debian	L01
+5	unrelated-url	https://manual.invalid/packages/blueTern/guide?lang=ko	hull	/home/maker	Debian	-
+13	other-machine	\\wsl.localhost\Ubuntu\home\author\git\해질녘\docs	cherry	/home/author	Debian	-
+18	machine-mentioned	pocket_film | docs: retire the old runner on darkroom — Git	tripod	/home/author	Ubuntu-24.04	L18
+13	prompt-home	author@cherry:~/git/해질녘/docs	cherry	/home/author	Debian	L13
+7	machine-mentioned	빛그림 — orbit 사용 설명서 · 미리보기	studio-b	/home/artist	openSUSE	L07
+3	other-project	/srv/snapshots/atlas-ink/docs/설치.md	citrine	/home/author	openSUSE	-
+15	token-not-alias	돌탑기록_data.csv — 편집기	summit	/home/maker	openSUSE	-
+5	machine-mentioned	rsync -av maker@raven:/var/export/ ./assets — blueTern	hull	/home/maker	Debian	L05
+2	git-branch	git (/home/artist/src/나루시계) — main	azalea	/home/artist	Ubuntu-24.04	L02
+17	wrong-drive	E:\Repos\airlog\tools\intro.txt	plume	/home/artist	Debian	-
+12	two-roots	/home/artist/work/threadlake/tools ↔ /mnt/d/Studio/바느질함/lib	mesa	/home/artist	Ubuntu	-
+15	two-roots	/home/maker/작업/cairnkit/app ↔ /mnt/g/Code/gravelpath/lib	summit	/home/maker	openSUSE	-
+7	prompt-with-lead	bash · artist@orbit: /home/artist/작업/luma.plot	studio-b	/home/artist	openSUSE	-
+13	token-not-name	해질녘Preview.txt — Files	cherry	/home/author	Debian	-
+6	other-project	/srv/snapshots/책갈피함/src/palette.ts	kelp	/home/desk	Ubuntu-24.04	-
+11	token-not-alias	ModelPlane_data.csv — 편집기	kite	/home/desk	openSUSE	-
+15	directory-after-space	열린 폴더 — /home/maker/작업/cairnkit/app	summit	/home/maker	openSUSE	L15
+6	prompt-with-lead	# desk@elm:/home/desk/src/책갈피함	kelp	/home/desk	Ubuntu-24.04	-
+20	prompt-with-lead	➜ maker@skiff:/home/maker/work/paperquay	pier	/home/maker	Ubuntu	-
+19	token-not-name	tulipbox_backup.log — Files	iris	/home/dev	openSUSE	-
+9	title-alias	Review — 양념통	nutmeg	/home/dev	Debian	L09
+13	unc	\\wsl.localhost\Debian\home\author\git\해질녘\docs	cherry	/home/author	Debian	L13
+2	more-than-one	나루시계 | frostbeam — Compare	azalea	/home/artist	Ubuntu-24.04	-
+11	token-not-name	balsa_backup.log — Files	kite	/home/desk	openSUSE	-
+13	windows-drive	C:\Repos\shadowcalc\docs\설치.md — Editor	cherry	/home/author	Debian	W13
+6	unrelated-url	https://manual.invalid/packages/책갈피함/guide?lang=ko	kelp	/home/desk	Ubuntu-24.04	-
+14	prompt-home	dev@sonata:~/src/harp-tuner/tests	sonata	/home/dev	Ubuntu-24.04	L14
+15	editor-root	/home/maker/작업/cairnkit/app/CHANGELOG.md — Code	summit	/home/maker	openSUSE	L15
+11	two-roots	/home/desk/작업/balsa/src ↔ /mnt/g/Code/hangarboard/lib	kite	/home/desk	openSUSE	-
+6	project-name	Tests | 책갈피함	kelp	/home/desk	Ubuntu-24.04	L06
+19	wrong-drive	E:\Code\화분지도\tests\preview.html	iris	/home/dev	openSUSE	-
+1	unc	\\wsl.localhost\Debian\home\desk\git\waxwing\src	spruce	/home/desk	Debian	L01
+7	other-project	/srv/snapshots/luma.plot/tools/intro.txt	studio-b	/home/artist	openSUSE	-
+4	git-branch	git (/home/dev/work/orchid_lab) — test/format	studio	/home/dev	Ubuntu	L04
+2	unc-classic	\\wsl$\Ubuntu-24.04\home\artist\src\나루시계\tests\unit	azalea	/home/artist	Ubuntu-24.04	L02
+8	prompt-home	author@rill:~/work/cirrus-cache/docs	rill	/home/author	Ubuntu	L08
+10	prompt-elsewhere	maker@cliff:/home/maker/src/하루산책/app	pathway	/home/maker	Ubuntu-24.04	-
+13	directory-after-space	Shell | /home/author/git/해질녘/docs	cherry	/home/author	Debian	L13
+17	other-machine	\\wsl.localhost\Ubuntu\home\artist\git\솜구름\tools	plume	/home/artist	Debian	-
+20	windows-drive	D:\Studio\ferryclock\app\CHANGELOG.md — Editor	pier	/home/maker	Ubuntu	W20
+3	unc	\\wsl.localhost\openSUSE\home\author\작업\atlas-ink\docs	citrine	/home/author	openSUSE	L03
+13	git-branch	git (/home/author/git/해질녘) — docs/intro	cherry	/home/author	Debian	L13
+14	git-branch	git (/home/dev/src/harp-tuner) — test/format	sonata	/home/dev	Ubuntu-24.04	L14
+6	wrong-drive	E:\Work\inkwell\src\palette.ts	kelp	/home/desk	Ubuntu-24.04	-
+10	editor-root	/home/maker/src/하루산책/app/CHANGELOG.md — Code	pathway	/home/maker	Ubuntu-24.04	L10
+9	editor-root	/home/dev/git/pepperMill/tests/preview.html — Code	nutmeg	/home/dev	Debian	L09
+20	unrelated-url	https://manual.invalid/packages/paperquay/guide?lang=ko	pier	/home/maker	Ubuntu	-
+4	prompt-with-lead	➜ dev@poppy:/home/dev/work/orchid_lab	studio	/home/dev	Ubuntu	-
+15	prompt-here	maker@summit: /home/maker/작업/cairnkit/app	summit	/home/maker	openSUSE	L15
+14	wrong-drive	E:\Work\rhythm.pad\tests\preview.html	sonata	/home/dev	Ubuntu-24.04	-
+12	prompt-here	artist@mesa:/home/artist/work/threadlake/tools	mesa	/home/artist	Ubuntu	L12
+15	editor-remote	CHANGELOG.md - cairnkit [SSH: ridge] - Visual Studio Code	summit	/home/maker	openSUSE	-
+8	windows-drive	D:\Studio\여우비\docs\설치.md — Editor	rill	/home/author	Ubuntu	W08
+17	two-roots	/home/artist/git/솜구름/tools ↔ /mnt/c/Repos/airlog/lib	plume	/home/artist	Debian	-
+3	wrong-drive	E:\Code\보리노트\docs\설치.md	citrine	/home/author	openSUSE	-
+11	project-name	Tests | balsa	kite	/home/desk	openSUSE	L11
+9	prompt-elsewhere	dev@radish: /home/dev/git/pepperMill/tests	nutmeg	/home/dev	Debian	-
+19	unrelated-url	https://manual.invalid/packages/tulipbox/guide?lang=ko	iris	/home/dev	openSUSE	-
+5	windows-drive	C:\Repos\vane-reader\app\CHANGELOG.md — Editor	hull	/home/maker	Debian	W05
+7	token-not-alias	빛그림-icons.svg — 편집기	studio-b	/home/artist	openSUSE	-
+2	prompt-elsewhere	artist@perch:/home/artist/src/나루시계/tools	azalea	/home/artist	Ubuntu-24.04	-
+1	prompt-elsewhere	desk@jetty: /home/desk/git/waxwing/src	spruce	/home/desk	Debian	-
+13	prompt-elsewhere	author@canyon: /home/author/git/해질녘/docs	cherry	/home/author	Debian	-
+6	prompt-here	desk@kelp:/home/desk/src/책갈피함/src	kelp	/home/desk	Ubuntu-24.04	L06
+8	project-name	빌드 · cirrus-cache	rill	/home/author	Ubuntu	L08
+6	directory-after-space	Terminal: /home/desk/src/책갈피함/src	kelp	/home/desk	Ubuntu-24.04	L06
+14	prompt-elsewhere	dev@solo:/home/dev/src/harp-tuner/tests	sonata	/home/dev	Ubuntu-24.04	-
+6	other-machine	\\wsl.localhost\Debian\home\desk\src\책갈피함\src	kelp	/home/desk	Ubuntu-24.04	-
+11	unrelated-url	https://manual.invalid/packages/balsa/guide?lang=ko	kite	/home/desk	openSUSE	-
+12	git-branch	git (/home/artist/work/threadlake) — main	mesa	/home/artist	Ubuntu	L12
+1	other-project	/srv/snapshots/waxwing/src/palette.ts	spruce	/home/desk	Debian	-
+17	prompt-with-lead	(venv) artist@mist: /home/artist/git/솜구름	plume	/home/artist	Debian	-
+8	machine-mentioned	cirrus-cache | docs: retire the old runner on aster — Git	rill	/home/author	Ubuntu	L08
+8	editor-root	/home/author/work/cirrus-cache/docs/설치.md — Code	rill	/home/author	Ubuntu	L08
+15	token-not-name	cairnkit-daily.tar.gz — Files	summit	/home/maker	openSUSE	-
+6	two-roots	/home/desk/src/책갈피함/src ↔ /mnt/f/Work/inkwell/lib	kelp	/home/desk	Ubuntu-24.04	-
+5	prompt-with-lead	[tmux] maker@raven: /home/maker/git/blueTern	hull	/home/maker	Debian	-
+13	unrelated-url	https://manual.invalid/packages/해질녘/guide?lang=ko	cherry	/home/author	Debian	-
+16	two-roots	/home/desk/work/glassHive/src ↔ /mnt/d/Studio/벌집도감/lib	pollen	/home/desk	Ubuntu	-
+16	prompt-with-lead	● desk@comb:/home/desk/work/glassHive	pollen	/home/desk	Ubuntu	-
+7	unc-classic	\\wsl$\openSUSE\home\artist\작업\luma.plot\tests\unit	studio-b	/home/artist	openSUSE	L07
+3	prompt-here	author@citrine: /home/author/작업/atlas-ink/docs	citrine	/home/author	openSUSE	L03
+1	token-not-alias	FieldGuideConfig.json — 편집기	spruce	/home/desk	Debian	-
+4	wrong-drive	E:\Studio\petalplot\tests\preview.html	studio	/home/dev	Ubuntu	-
+3	directory-after-space	Terminal: /home/author/작업/atlas-ink/docs	citrine	/home/author	openSUSE	L03
+9	token-not-name	pepperMill_backup.log — Files	nutmeg	/home/dev	Debian	-
+14	project-name	harp-tuner — Editor	sonata	/home/dev	Ubuntu-24.04	L14
+11	wrong-drive	E:\Code\hangarboard\src\palette.ts	kite	/home/desk	openSUSE	-
+5	token-not-name	blueTern-daily.tar.gz — Files	hull	/home/maker	Debian	-
+7	two-roots	/home/artist/작업/luma.plot/tools ↔ /mnt/g/Code/sunmeter/lib	studio-b	/home/artist	openSUSE	-
+16	prompt-home	desk@pollen:~/work/glassHive/src	pollen	/home/desk	Ubuntu	L16
+9	unrelated-url	https://manual.invalid/packages/pepperMill/guide?lang=ko	nutmeg	/home/dev	Debian	-
+7	wrong-drive	E:\Code\sunmeter\tools\intro.txt	studio-b	/home/artist	openSUSE	-
+13	editor-remote	설치.md - 해질녘 [WSL: Debian] - Visual Studio Code	cherry	/home/author	Debian	L13
+5	prompt-elsewhere	maker@raven: /home/maker/git/blueTern/app	hull	/home/maker	Debian	-
+9	project-name	pepperMill — Editor	nutmeg	/home/dev	Debian	L09
+10	prompt-with-lead	Terminal — maker@cliff:/home/maker/src/하루산책	pathway	/home/maker	Ubuntu-24.04	-
+12	prompt-home	artist@mesa:~/work/threadlake/tools	mesa	/home/artist	Ubuntu	L12
+19	project-name	tulipbox — Editor	iris	/home/dev	openSUSE	L19
+8	other-project	/srv/snapshots/cirrus-cache/docs/설치.md	rill	/home/author	Ubuntu	-
+3	more-than-one	atlas-ink | 보리노트 — Compare	citrine	/home/author	openSUSE	-
+18	prompt-with-lead	Terminal — author@darkroom:/home/author/src/pocket_film	tripod	/home/author	Ubuntu-24.04	-
+17	editor-remote	intro.txt - 솜구름 [WSL: Debian] - Visual Studio Code	plume	/home/artist	Debian	L17
+4	other-project	/srv/snapshots/orchid_lab/tests/preview.html	studio	/home/dev	Ubuntu	-
+4	more-than-one	orchid_lab | petalplot — Compare	studio	/home/dev	Ubuntu	-
+4	token-not-alias	GreenRoom_data.csv — 편집기	studio	/home/dev	Ubuntu	-
+4	editor-root	/home/dev/work/orchid_lab/tests/preview.html — Code	studio	/home/dev	Ubuntu	L04
+12	editor-remote	intro.txt - threadlake [SSH: riverbed] - Visual Studio Code	mesa	/home/artist	Ubuntu	-
+8	more-than-one	cirrus-cache | 여우비 — Compare	rill	/home/author	Ubuntu	-
+15	other-project	/srv/snapshots/cairnkit/app/CHANGELOG.md	summit	/home/maker	openSUSE	-
+12	machine-mentioned	threadlake | Connecting to riverbed from a laptop — Handbook	mesa	/home/artist	Ubuntu	L12
+15	wrong-drive	E:\Code\gravelpath\app\CHANGELOG.md	summit	/home/maker	openSUSE	-
+10	prompt-here	maker@pathway:/home/maker/src/하루산책/app	pathway	/home/maker	Ubuntu-24.04	L10
+16	project-name	glassHive — Editor	pollen	/home/desk	Ubuntu	L16
+11	prompt-home	desk@kite:~/작업/balsa/src	kite	/home/desk	openSUSE	L11
+14	two-roots	/home/dev/src/harp-tuner/tests ↔ /mnt/f/Work/rhythm.pad/lib	sonata	/home/dev	Ubuntu-24.04	-
+11	editor-root	/home/desk/작업/balsa/src/palette.ts — Code	kite	/home/desk	openSUSE	L11
+11	git-branch	git (/home/desk/작업/balsa) — release	kite	/home/desk	openSUSE	L11
+11	other-project	/srv/snapshots/balsa/src/palette.ts	kite	/home/desk	openSUSE	-
+12	unc	\\wsl.localhost\Ubuntu\home\artist\work\threadlake\tools	mesa	/home/artist	Ubuntu	L12
+4	unrelated-url	https://manual.invalid/packages/orchid_lab/guide?lang=ko	studio	/home/dev	Ubuntu	-
+20	wrong-drive	E:\Studio\ferryclock\app\CHANGELOG.md	pier	/home/maker	Ubuntu	-
+19	editor-root	/home/dev/작업/tulipbox/tests/preview.html — Code	iris	/home/dev	openSUSE	L19
+3	git-branch	git (/home/author/작업/atlas-ink) — docs/intro	citrine	/home/author	openSUSE	L03
+10	other-machine	\\wsl.localhost\Debian\home\maker\src\하루산책\app	pathway	/home/maker	Ubuntu-24.04	-
+12	wrong-drive	E:\Studio\바느질함\tools\intro.txt	mesa	/home/artist	Ubuntu	-
+8	prompt-elsewhere	author@aster:/home/author/work/cirrus-cache/docs	rill	/home/author	Ubuntu	-
+13	prompt-here	author@cherry: /home/author/git/해질녘/docs	cherry	/home/author	Debian	L13
+1	token-not-name	waxwing_backup.log — Files	spruce	/home/desk	Debian	-
+5	editor-root	/home/maker/git/blueTern/app/CHANGELOG.md — Code	hull	/home/maker	Debian	L05
+1	unrelated-url	https://manual.invalid/packages/waxwing/guide?lang=ko	spruce	/home/desk	Debian	-
+3	two-roots	/home/author/작업/atlas-ink/docs ↔ /mnt/g/Code/보리노트/lib	citrine	/home/author	openSUSE	-
+19	more-than-one	tulipbox | 화분지도 — Compare	iris	/home/dev	openSUSE	-
+16	editor-remote	palette.ts - glassHive [SSH: comb] - Visual Studio Code	pollen	/home/desk	Ubuntu	-
+6	more-than-one	책갈피함 | inkwell — Compare	kelp	/home/desk	Ubuntu-24.04	-
+16	more-than-one	glassHive | 벌집도감 — Compare	pollen	/home/desk	Ubuntu	-
+9	more-than-one	pepperMill | apron-queue — Compare	nutmeg	/home/dev	Debian	-
+7	editor-remote	intro.txt - luma.plot [SSH: orbit] - Visual Studio Code	studio-b	/home/artist	openSUSE	-
+1	prompt-with-lead	(venv) desk@jetty: /home/desk/git/waxwing	spruce	/home/desk	Debian	-
+9	prompt-with-lead	(venv) dev@radish: /home/dev/git/pepperMill	nutmeg	/home/dev	Debian	-
+9	two-roots	/home/dev/git/pepperMill/tests ↔ /mnt/c/Repos/apron-queue/lib	nutmeg	/home/dev	Debian	-
+20	prompt-home	maker@pier:~/work/paperquay/app	pier	/home/maker	Ubuntu	L20
+17	windows-drive	C:\Repos\airlog\tools\intro.txt — Editor	plume	/home/artist	Debian	W17
+2	other-project	/srv/snapshots/나루시계/tools/intro.txt	azalea	/home/artist	Ubuntu-24.04	-
+1	editor-root	/home/desk/git/waxwing/src/palette.ts — Code	spruce	/home/desk	Debian	L01
+1	title-alias	[FieldGuide] 작업 목록	spruce	/home/desk	Debian	L01
+8	prompt-here	author@rill:/home/author/work/cirrus-cache/docs	rill	/home/author	Ubuntu	L08
+9	unc-classic	\\wsl$\Debian\home\dev\git\pepperMill\tests\unit	nutmeg	/home/dev	Debian	L09
+19	other-machine	\\wsl.localhost\Debian\home\dev\작업\tulipbox\tests	iris	/home/dev	openSUSE	-
+14	other-project	/srv/snapshots/harp-tuner/tests/preview.html	sonata	/home/dev	Ubuntu-24.04	-
+7	project-name	luma.plot — Editor	studio-b	/home/artist	openSUSE	L07
+13	editor-root	/home/author/git/해질녘/docs/설치.md — Code	cherry	/home/author	Debian	L13
+11	prompt-elsewhere	desk@tailfin: /home/desk/작업/balsa/src	kite	/home/desk	openSUSE	-
+5	project-name	빌드 · blueTern	hull	/home/maker	Debian	L05
+13	prompt-with-lead	[tmux] author@canyon: /home/author/git/해질녘	cherry	/home/author	Debian	-
+16	directory-after-space	Terminal: /home/desk/work/glassHive/src	pollen	/home/desk	Ubuntu	L16
+18	unc	\\wsl.localhost\Ubuntu-24.04\home\author\src\pocket_film\docs	tripod	/home/author	Ubuntu-24.04	L18
+17	prompt-here	artist@plume: /home/artist/git/솜구름/tools	plume	/home/artist	Debian	L17
+2	token-not-alias	물때표Config.json — 편집기	azalea	/home/artist	Ubuntu-24.04	-
+14	unrelated-url	https://manual.invalid/packages/harp-tuner/guide?lang=ko	sonata	/home/dev	Ubuntu-24.04	-
+8	wrong-drive	E:\Studio\여우비\docs\설치.md	rill	/home/author	Ubuntu	-
+19	editor-remote	preview.html - tulipbox [SSH: dahlia] - Visual Studio Code	iris	/home/dev	openSUSE	-
+13	machine-mentioned	git (/home/author/git/해질녘) — fix: update canyon build notes	cherry	/home/author	Debian	L13
+1	two-roots	/home/desk/git/waxwing/src ↔ /mnt/c/Repos/beacon-map/lib	spruce	/home/desk	Debian	-
+10	title-alias	Review — TrailBuddy	pathway	/home/maker	Ubuntu-24.04	L10
+15	machine-mentioned	rsync -av maker@ridge:/var/export/ ./assets — cairnkit	summit	/home/maker	openSUSE	L15
+14	other-machine	\\wsl.localhost\Debian\home\dev\src\harp-tuner\tests	sonata	/home/dev	Ubuntu-24.04	-
+2	other-machine	\\wsl.localhost\Debian\home\artist\src\나루시계\tools	azalea	/home/artist	Ubuntu-24.04	-
+10	wrong-drive	E:\Work\moss_index\app\CHANGELOG.md	pathway	/home/maker	Ubuntu-24.04	-
+10	windows-drive	F:\Work\moss_index\app\CHANGELOG.md — Editor	pathway	/home/maker	Ubuntu-24.04	W10
+20	unc	\\wsl.localhost\Ubuntu\home\maker\work\paperquay\app	pier	/home/maker	Ubuntu	L20
+17	unc	\\wsl.localhost\Debian\home\artist\git\솜구름\tools	plume	/home/artist	Debian	L17
+3	prompt-home	author@citrine:~/작업/atlas-ink/docs	citrine	/home/author	openSUSE	L03
+12	token-not-alias	StitchBook_data.csv — 편집기	mesa	/home/artist	Ubuntu	-
+16	editor-root	/home/desk/work/glassHive/src/palette.ts — Code	pollen	/home/desk	Ubuntu	L16
+20	two-roots	/home/maker/work/paperquay/app ↔ /mnt/d/Studio/ferryclock/lib	pier	/home/maker	Ubuntu	-
+8	other-machine	\\wsl.localhost\Debian\home\author\work\cirrus-cache\docs	rill	/home/author	Ubuntu	-
+7	editor-root	/home/artist/작업/luma.plot/tools/intro.txt — Code	studio-b	/home/artist	openSUSE	L07
+7	prompt-elsewhere	artist@orbit: /home/artist/작업/luma.plot/tools	studio-b	/home/artist	openSUSE	-
+9	unc	\\wsl.localhost\Debian\home\dev\git\pepperMill\tests	nutmeg	/home/dev	Debian	L09
+20	editor-root	/home/maker/work/paperquay/app/CHANGELOG.md — Code	pier	/home/maker	Ubuntu	L20
+2	unc	\\wsl.localhost\Ubuntu-24.04\home\artist\src\나루시계\tools	azalea	/home/artist	Ubuntu-24.04	L02
+8	unrelated-url	https://manual.invalid/packages/cirrus-cache/guide?lang=ko	rill	/home/author	Ubuntu	-
+14	token-not-alias	현조율-icons.svg — 편집기	sonata	/home/dev	Ubuntu-24.04	-
+15	git-branch	git (/home/maker/작업/cairnkit) — fix/layout	summit	/home/maker	openSUSE	L15
+18	token-not-alias	필름상자_data.csv — 편집기	tripod	/home/author	Ubuntu-24.04	-
+6	prompt-elsewhere	desk@elm:/home/desk/src/책갈피함/src	kelp	/home/desk	Ubuntu-24.04	-
+10	project-name	Tests | 하루산책	pathway	/home/maker	Ubuntu-24.04	L10
+12	other-project	/srv/snapshots/threadlake/tools/intro.txt	mesa	/home/artist	Ubuntu	-
+7	unrelated-url	https://manual.invalid/packages/luma.plot/guide?lang=ko	studio-b	/home/artist	openSUSE	-
+18	other-project	/srv/snapshots/pocket_film/docs/설치.md	tripod	/home/author	Ubuntu-24.04	-
+17	project-name	Tests | 솜구름	plume	/home/artist	Debian	L17
+1	prompt-home	desk@spruce:~/git/waxwing/src	spruce	/home/desk	Debian	L01
+6	unc-classic	\\wsl$\Ubuntu-24.04\home\desk\src\책갈피함\tests\unit	kelp	/home/desk	Ubuntu-24.04	L06
+5	wrong-drive	E:\Repos\vane-reader\app\CHANGELOG.md	hull	/home/maker	Debian	-
+6	git-branch	git (/home/desk/src/책갈피함) — release	kelp	/home/desk	Ubuntu-24.04	L06
+17	git-branch	git (/home/artist/git/솜구름) — main	plume	/home/artist	Debian	L17
+16	other-project	/srv/snapshots/glassHive/src/palette.ts	pollen	/home/desk	Ubuntu	-
+10	other-project	/srv/snapshots/하루산책/app/CHANGELOG.md	pathway	/home/maker	Ubuntu-24.04	-
+13	title-alias	Review — Nightfall	cherry	/home/author	Debian	L13
+6	editor-root	/home/desk/src/책갈피함/src/palette.ts — Code	kelp	/home/desk	Ubuntu-24.04	L06
+8	token-not-alias	CloudPocketConfig.json — 편집기	rill	/home/author	Ubuntu	-
+2	editor-root	/home/artist/src/나루시계/tools/intro.txt — Code	azalea	/home/artist	Ubuntu-24.04	L02
+1	project-name	빌드 · waxwing	spruce	/home/desk	Debian	L01
+20	token-not-alias	종이부두_data.csv — 편집기	pier	/home/maker	Ubuntu	-
+11	unc-classic	\\wsl$\openSUSE\home\desk\작업\balsa\tests\unit	kite	/home/desk	openSUSE	L11
+8	editor-remote	설치.md - cirrus-cache [SSH: aster] - Visual Studio Code	rill	/home/author	Ubuntu	-
+18	editor-root	/home/author/src/pocket_film/docs/설치.md — Code	tripod	/home/author	Ubuntu-24.04	L18
+16	title-alias	HoneyBook | Notes	pollen	/home/desk	Ubuntu	L16
+3	unrelated-url	https://manual.invalid/packages/atlas-ink/guide?lang=ko	citrine	/home/author	openSUSE	-
+10	more-than-one	하루산책 | moss_index — Compare	pathway	/home/maker	Ubuntu-24.04	-
+19	other-project	/srv/snapshots/tulipbox/tests/preview.html	iris	/home/dev	openSUSE	-
+11	machine-mentioned	[ModelPlane] reply to builds@tailfin.example.invalid — Mail	kite	/home/desk	openSUSE	L11
+16	unc	\\wsl.localhost\Ubuntu\home\desk\work\glassHive\src	pollen	/home/desk	Ubuntu	L16
+12	prompt-elsewhere	artist@riverbed:/home/artist/work/threadlake/tools	mesa	/home/artist	Ubuntu	-
+1	prompt-here	desk@spruce: /home/desk/git/waxwing/src	spruce	/home/desk	Debian	L01
+16	wrong-drive	E:\Studio\벌집도감\src\palette.ts	pollen	/home/desk	Ubuntu	-
+10	token-not-name	하루산책-daily.tar.gz — Files	pathway	/home/maker	Ubuntu-24.04	-
+15	title-alias	Review — 돌탑기록	summit	/home/maker	openSUSE	L15
+17	prompt-elsewhere	artist@mist: /home/artist/git/솜구름/tools	plume	/home/artist	Debian	-
+13	token-not-alias	Nightfall-icons.svg — 편집기	cherry	/home/author	Debian	-
+7	unc	\\wsl.localhost\openSUSE\home\artist\작업\luma.plot\tools	studio-b	/home/artist	openSUSE	L07
+13	other-project	/srv/snapshots/해질녘/docs/설치.md	cherry	/home/author	Debian	-
+9	prompt-here	dev@nutmeg: /home/dev/git/pepperMill/tests	nutmeg	/home/dev	Debian	L09
+19	prompt-with-lead	작업 중 | dev@dahlia: /home/dev/작업/tulipbox	iris	/home/dev	openSUSE	-
+5	title-alias	[제비항로] 작업 목록	hull	/home/maker	Debian	L05
+19	windows-drive	G:\Code\화분지도\tests\preview.html — Editor	iris	/home/dev	openSUSE	W19
+10	unc	\\wsl.localhost\Ubuntu-24.04\home\maker\src\하루산책\app	pathway	/home/maker	Ubuntu-24.04	L10
+17	unc-classic	\\wsl$\Debian\home\artist\git\솜구름\tests\unit	plume	/home/artist	Debian	L17
+4	token-not-name	orchid_lab_backup.log — Files	studio	/home/dev	Ubuntu	-
+19	two-roots	/home/dev/작업/tulipbox/tests ↔ /mnt/g/Code/화분지도/lib	iris	/home/dev	openSUSE	-
+14	title-alias	Review — 현조율	sonata	/home/dev	Ubuntu-24.04	L14
+3	prompt-elsewhere	author@foxtrot: /home/author/작업/atlas-ink/docs	citrine	/home/author	openSUSE	-
+18	project-name	pocket_film — Editor	tripod	/home/author	Ubuntu-24.04	L18
+7	title-alias	빛그림 | Notes	studio-b	/home/artist	openSUSE	L07
+17	unrelated-url	https://manual.invalid/packages/솜구름/guide?lang=ko	plume	/home/artist	Debian	-
+5	prompt-home	maker@hull:~/git/blueTern/app	hull	/home/maker	Debian	L05
