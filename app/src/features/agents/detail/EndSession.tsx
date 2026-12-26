@@ -48,12 +48,15 @@ export function EndSession({ task, running, onClose }: { task: AgentTask; runnin
   const ends = isChat(task)
     ? `${cancel}이 대화를 끝냅니다. 답변 중이거나 도구가 실행해 둔 프로그램이 남아 있으면 먼저 보여 주고 다시 묻습니다. 끝낸 뒤에는 이 대화에 지시할 수 없습니다.${closingNote(task)}`
     : `${stopRunning ? "실행 중인 도구를 끝냅니다. " : ""}작업의 터미널과 그 안에서 실행 중인 프로그램도 함께 끝납니다.`;
+  const left = task.worktreePath
+    ? `작업 폴더가 없습니다. 세션만 끝냅니다. ${task.branch} 브랜치는 지우지 않습니다. 작업 기록은 그대로 남습니다.`
+    : `폴더와 파일은 그대로 남습니다: ${task.workdir}`;
   return (
     <>
       <ConfirmDialog
         open
         title={`세션 끝내기 · ${task.title}`}
-        body={`${ends} 폴더와 파일은 그대로 남습니다: ${task.workdir}`}
+        body={`${ends} ${left}`}
         confirmLabel="세션 끝내기"
         disabled={close.isPending || ask.asking}
         onConfirm={() => void end()}

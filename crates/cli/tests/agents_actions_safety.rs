@@ -335,3 +335,79 @@ async fn review_regression_missing_profile_does_not_leave_successful_pr_open() {
         json!({"tokens":null,"truncated":true})
     );
 }
+
+#[tokio::test]
+async fn only_a_missing_worktree_allows_ending_without_cleanup() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut d = fixture();
+    let (repo, client, _, id, idle) = start(&mut d).await;
+    let branch = idle["branch"].as_str().expect("branch");
+    let oid = rev(&d, &repo, branch);
+    let path = idle["worktreePath"].as_str().expect("worktree");
+    let parent = Path::new(path).parent().expect("parent");
+    let end = json!({"id":id, "stopRunning":true});
+    let query = json!({"id":id});
+    refused(
+        &client,
+        "agents.close",
+        end.clone(),
+        "agents.close_unavailable",
+    )
+    .await;
+    d.git(Path::new(&repo), &["worktree", "lock", path]);
+    std::fs::remove_dir_all(path).expect("remove owned fixture");
+    refused(
+        &client,
+        "agents.rebase_status",
+        query.clone(),
+        "agents.unsafe_worktree",
+    )
+    .await;
+    refused(
+        &client,
+        "agents.close",
+        end.clone(),
+        "agents.close_unavailable",
+    )
+    .await;
+    d.git(Path::new(&repo), &["worktree", "unlock", path]);
+    let permissions = std::fs::metadata(parent).expect("parent").permissions();
+    std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o300)).expect("restrict");
+    refused(
+        &client,
+        "agents.close",
+        end.clone(),
+        "agents.close_unavailable",
+    )
+    .await;
+    std::fs::set_permissions(parent, permissions).expect("restore");
+    for method in ["agents.rebase_status", "agents.discard_check"] {
+        refused(&client, method, query.clone(), "agents.worktree_gone").await;
+    }
+    std::fs::create_dir(path).expect("folder reappears");
+    refused(
+        &client,
+        "agents.close",
+        end.clone(),
+        "agents.close_unavailable",
+    )
+    .await;
+    std::fs::remove_dir(path).expect("still empty");
+    let closed = call(&client, "agents.close", end).await;
+    assert_eq!(closed["closedHow"], "ended");
+    assert_eq!(closed["branch"], branch);
+    assert_eq!(call(&client, "agents.get", query).await["state"], "closed");
+    assert_eq!(rev(&d, &repo, branch), oid);
+    assert!(!Path::new(path).exists());
+    let out = d
+        .environment("git")
+        .args(["-C", &repo, "worktree", "list", "--porcelain", "-z"])
+        .stdout(Stdio::piped())
+        .output()
+        .expect("list");
+    assert!(out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains(path),
+        "no prune"
+    );
+}

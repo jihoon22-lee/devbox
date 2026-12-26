@@ -78,22 +78,29 @@ impl AgentsService {
     pub async fn close(&self, p: CloseAgent) -> Result<AgentTask> {
         let _guard = self.actions.lock().await;
         let task = self.get(&p.id).await?;
-        let _held = self
+        let held = self
             .hold_chat(&task, p.stop_running, p.confirmed.as_deref())
             .await?;
         self.can_end_held(&task).await?;
-        if !ends_here(&task).await {
+        let missing = task.location == TaskLocation::Worktree;
+        if !ends_here(&task).await && !self.worktree_gone(&task).await {
             return Err(AgentsError::CloseUnavailable.into());
         }
         // A conversation has no terminal, and was asked about.
         if !p.stop_running && self.tool_alive(&task).await? {
             return Err(AgentsError::ToolRunning.into());
         }
+        if missing {
+            self.look_again(&held, &task).await?;
+        }
         self.quiesce(&task).await?;
         let usage = self.closure_usage(&task.id).await;
+        if missing && !self.worktree_gone(&task).await {
+            return Err(AgentsError::CloseUnavailable.into());
+        }
         self.close_task(&task.id, CloseHow::Ended, usage, |_, task| {
             task.terminal_id = None;
-            // Only a deleted base is left here: no review was stored to compare with it.
+            // No review was stored. Keep the worktree and branch names for the record.
             task.base_branch = None;
             Ok(())
         })

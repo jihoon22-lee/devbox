@@ -60,6 +60,9 @@ impl AgentsService {
                 files: vec![],
             });
         }
+        if self.worktree_gone(&task).await {
+            return Err(AgentsError::WorktreeGone.into());
+        }
         let (_, worktree, branch) = self.owned_worktree(&task).await?;
         let owned = self.has_owned_rebase(&task, &worktree, &branch).await?;
         let files = devbox_git::status(&worktree)
@@ -251,6 +254,9 @@ impl AgentsService {
 
     pub async fn discard_check(&self, id: &str) -> Result<DiscardCheck> {
         let task = self.get(id).await?;
+        if self.worktree_gone(&task).await {
+            return Err(AgentsError::WorktreeGone.into());
+        }
         let base_branch = task.base()?;
         let dir = self.query_directory(&task).await?;
         let head_oid = devbox_git::run::resolve(&dir, "HEAD")

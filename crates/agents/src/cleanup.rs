@@ -94,13 +94,10 @@ impl AgentsService {
         Ok((project, path, branch.clone()))
     }
 
-    pub(crate) async fn owned_absent_branch(
+    async fn absent_worktree<'a>(
         &self,
-        task: &AgentTask,
-    ) -> Result<(devbox_projects::Project, String, Release)> {
-        if task.state != AgentState::Closed {
-            return Err(AgentsError::UnsafeWorktree.into());
-        }
+        task: &'a AgentTask,
+    ) -> Result<(devbox_projects::Project, &'a String, &'a String)> {
         let project_id = task.owner_project()?;
         let project = self
             .projects
@@ -136,7 +133,52 @@ impl AgentsService {
         if !binding.is_some_and(|b| b.resources == Resources::Owned) {
             return Err(AgentsError::UnsafeWorktree.into());
         }
-        let tasks = self.cleanup_tasks(project_id).await?;
+        Ok((project, path, branch))
+    }
+
+    /// A missing checkout can leave a prunable registration. Nothing is pruned,
+    /// and a locked checkout may simply be offline.
+    pub(crate) async fn worktree_gone(&self, task: &AgentTask) -> bool {
+        if task.location != TaskLocation::Worktree
+            || task.state == AgentState::Closed
+            || !std::fs::symlink_metadata(&task.workdir)
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            return false;
+        }
+        let Ok((project, path, _)) = self.absent_worktree(task).await else {
+            return false;
+        };
+        let path = Path::new(path);
+        let Some(parent) = path.parent() else {
+            return false;
+        };
+        let Ok(mut entries) = std::fs::read_dir(parent) else {
+            return false;
+        };
+        if !entries.all(|entry| entry.is_ok_and(|entry| entry.path() != path)) {
+            return false;
+        }
+        let Ok(trees) = devbox_git::cleanup::worktrees(Path::new(&project.path)).await else {
+            return false;
+        };
+        trees.iter().any(|tree| tree.path == project.path)
+            && trees.iter().all(|tree| {
+                Path::new(&tree.path) != path || (tree.prunable && !tree.locked && !tree.main)
+            })
+            && std::fs::symlink_metadata(path)
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    }
+
+    pub(crate) async fn owned_absent_branch(
+        &self,
+        task: &AgentTask,
+    ) -> Result<(devbox_projects::Project, String, Release)> {
+        if task.state != AgentState::Closed {
+            return Err(AgentsError::UnsafeWorktree.into());
+        }
+        let (project, path, branch) = self.absent_worktree(task).await?;
+        let tasks = self.cleanup_tasks(task.owner_project()?).await?;
         if tasks.iter().any(|t| {
             t.state != AgentState::Closed
                 && (t.branch == task.branch || t.worktree_path == task.worktree_path)
