@@ -68,10 +68,5 @@ pub(crate) fn owned_backup(receipt: &Path) -> Option<String> {
         .open(receipt)
         .ok()?;
     let prior = serde_json::from_reader::<_, Receipt>(std::io::BufReader::new(file)).ok()?;
-    prior
-        .name
-        .strip_prefix("devbox-pre-")?
-        .strip_suffix(".db")
-        .filter(|s| valid_version(s))
-        .map(|_| prior.name.clone())
+    valid_backup(&prior.name).then_some(prior.name)
 }
