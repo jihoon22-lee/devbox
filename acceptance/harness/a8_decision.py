@@ -256,6 +256,7 @@ def decide(ctx):
         details['notRunKind'] = 'no-signal'
         return 'NOT_RUN', 'V0 did not poll: %s (needs >= %d), so there is no reference to judge the phases by' % (
             said_active(polled), THRESHOLDS['referenceActive']), details
+    missing.extend(name + ' was not observed' for name, *_ in PLAN if name not in phases)
     if missing:
         details['notRunKind'] = 'no-signal'
         return 'NOT_RUN', '; '.join(missing) + note, details

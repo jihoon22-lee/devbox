@@ -378,6 +378,12 @@ def verify_review(base, review_file, binding):
     return review
 
 
+def visible_paint(pid, rows):
+    return (type(pid) is int and pid > 0 and isinstance(rows, list) and len(rows) == 1
+            and isinstance(rows[0], dict) and rows[0].get('run') == str(pid) and rows[0].get('visible') == 'true'
+            and type(rows[0].get('elapsed_ms')) is int and rows[0]['elapsed_ms'] >= 0)
+
+
 def parse_sc2(stderr_text):
     """Raw S6-4b SC2 lines from the owned app stderr. Values are recorded, not judged here. 1.0.1: the `start-phase` lines,
     one per finished start step on the clock of first-data-painted (app/src-tauri/src/core/paint_trace.rs start_phase_line),

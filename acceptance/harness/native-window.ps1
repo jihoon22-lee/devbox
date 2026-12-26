@@ -87,10 +87,13 @@ public static class S7OwnedWindow {
  }
  // Milliseconds since the last keyboard or mouse input of this session (-1 when it cannot be read). Both clocks are the
  // 32-bit tick count, so the difference is taken modulo 2^32 (unchecked).
- public static long IdleMilliseconds() {
+ public static long LastInputTick() {
   var info=new LastInput(); info.size=(uint)Marshal.SizeOf(typeof(LastInput));
-  if(!GetLastInputInfo(ref info))return -1;
-  return unchecked(GetTickCount()-info.time);
+  return GetLastInputInfo(ref info)?(long)info.time:-1;
+ }
+ public static long IdleMilliseconds() {
+  long tick=LastInputTick();
+  return tick<0?-1:(long)unchecked(GetTickCount()-(uint)tick);
  }
  // 0 when the message was posted, else the Win32 error (-1 when none was set).
  static int Posted(bool posted) { if(posted)return 0; int error=Marshal.GetLastWin32Error(); return error==0?-1:error; }
@@ -99,6 +102,12 @@ public static class S7OwnedWindow {
  public static int Restore(long handle) { return Posted(PostMessage(new IntPtr(handle),0x0112,new IntPtr(0xF120),IntPtr.Zero)); }
 }
 '@
+# Cold launches need only a read, including between exit and launch when there is no window.
+if ($WaitSeconds -eq 1 -and $m.pfCase -ceq 'firstView') {
+  $tick=[S7OwnedWindow]::LastInputTick()
+  if ($tick -lt 0 -or [S7OwnedWindow]::IdleMilliseconds() -lt 30000 -or $tick -ne [S7OwnedWindow]::LastInputTick()) {return -1}
+  return $tick
+}
 # A8 (1.0.1, issue #678): one long-lived helper. It finds the owned app (the one running launch record: exact PID,
 # executable and start time) and that app's one visible main window, then reads one command per stdin line and answers
 # each with one JSON line: close (WM_CLOSE), minimize and restore (WM_SYSCOMMAND), launch (a plain second start of the

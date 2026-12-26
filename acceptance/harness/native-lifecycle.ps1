@@ -290,11 +290,37 @@ if ($Action -eq 'installed-identity') {
     binding='installer SHA256 (receipt) -> installed tree; bundled devbox-linux == linux-receipt sha256; self-check channel/version'} | ConvertTo-Json
   exit
 }
+# Check the same desktop input tick before every cold start and every forced exit, including teardown.
+function Read-ColdInput {
+  $review=Get-Content -LiteralPath (Join-Path (Split-Path $Ownership) 'review-approval-used.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+  $bytes=[IO.File]::ReadAllBytes((Join-Path $HelperRoot 'native-window.ps1'))
+  $hash=[Security.Cryptography.SHA256]::Create()
+  try {$digest=([BitConverter]::ToString($hash.ComputeHash($bytes))).Replace('-','').ToLowerInvariant()} finally {$hash.Dispose()}
+  if (!$digest.Equals($review.helperSha256.'native-window.ps1') -or $review.status -cne 'APPROVE' -or
+      $review.binding.flow -cne 'fresh' -or $review.binding.candidate.sha -cne $m.sourceSha -or
+      ($review.binding.cases -join ',') -cne 'A1,A2,firstView,A6,A7,M4' -or $CdpPort -or $UpdateFixture) {return -1}
+  & ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString($bytes))) -Ownership $Ownership -HelperRoot $HelperRoot -WaitSeconds 1
+}
+function Test-ColdDesktop {
+  if ($m.pfCase -cne 'firstView') {return $true}
+  try {$tick=Read-ColdInput} catch {return $false}
+  if (($tick -isnot [long] -and $tick -isnot [int]) -or $tick -lt 0) {return $false}
+  if ($native.PSObject.Properties['coldInputTick']) {return $native.coldInputTick -eq $tick}
+  if (@($native.processes | Where-Object {$_.stdout}).Count) {return $false}
+  $native | Add-Member -NotePropertyName coldInputTick -NotePropertyValue $tick
+  return $true
+}
 if ($Action -eq 'stop-owned') {
   $stopped=@()
   foreach($record in $native.processes) {
     $p=Same $record
-    if ($p) { Stop-Process -Id $p.Id; if (-not $p.WaitForExit(10000)) {throw 'Owned app did not stop'}; $stopped+=$record.pid }
+    if ($p) {
+      if (!(Test-ColdDesktop)) {@{status='NOT_RUN';reason='desktop-input'} | ConvertTo-Json; exit}
+      if (!(Same $record)) {throw 'Owned app changed before stop'}
+      Stop-Process -Id $p.Id
+      if (-not $p.WaitForExit(10000)) {throw 'Owned app did not stop'}
+      $stopped+=$record.pid
+    }
   }
   @{stopped=$true;method='exact-owned-pid-exe-start-time';pids=$stopped} | ConvertTo-Json
   exit
@@ -435,6 +461,7 @@ if ($Action -eq 'launch') {
       $env:DEVBOX_UPDATE_FIXTURE=$UpdateFixture
     }
     . (Load-Launcher)
+    if (!(Test-ColdDesktop)) {@{status='NOT_RUN';reason='desktop-input'} | ConvertTo-Json; exit}
     $p=Start-OwnedLoggedProcess -Executable $exe -StandardOutput $stdout -StandardError $stderr -Arguments $launchArgs
     $null=$p.Handle
   } finally {$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=$old;$env:DEVBOX_UPDATE_FIXTURE=$oldFixture}

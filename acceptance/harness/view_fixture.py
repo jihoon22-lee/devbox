@@ -56,7 +56,7 @@ def respond(message, script, root):
             raise ValueError('Unexpected synthetic command')
 '''
 SCRIPT = json.dumps(dict(instruction='s7-instruction', subject='s7-never-run',
-                         rows=['s7-answer-%02d' % i for i in range(6)],
+                         rows=['s7-answer-%02d\n\n' % i + '\n'.join('- fixed line %02d' % j for j in range(12)) for i in range(6)],
                          probe=dict(type='ready', version='1.0.0', models=[dict(value='synthetic', label='synthetic',
                                     efforts=[], isDefault=True)], support=[['approval','yes'], ['resume','yes']])))
 TABLE = dict(version=1, id='check', fields=[dict(key='due', type='date', name='Due')],

@@ -20,7 +20,14 @@ class WindowsFlows:
     def native(self, script, timeout=200, **params):
         """Run a reviewed helper via -Command (native_command); the execution policy is never set, overridden or bypassed by flag."""
         args = [PS, '-NoProfile', '-NonInteractive', '-Command', native_command(self.windows, script, params)]
-        return json.loads(command(args, timeout=timeout).stdout.lstrip('\ufeff'))
+        cold = script == 'native-lifecycle.ps1' and params.get('Action') in ('launch', 'stop-owned') and 'firstView' in self.cases
+        if cold and getattr(self, 'cold_refused', False):
+            raise Unavailable('Cold sequence stopped after desktop activity or missing input evidence')
+        result = json.loads(command(args, timeout=timeout).stdout.lstrip('\ufeff'))
+        if cold and result == {'status': 'NOT_RUN', 'reason': 'desktop-input'}:
+            self.cold_refused = True
+            raise Unavailable('Desktop input changed or could not be checked')
+        return result
 
     def windows_flow(self):
         import a4_windows_service
@@ -161,35 +168,34 @@ class WindowsFlows:
         self.matrix['gates']['fixture'] = {'status': 'PASS', 'evidence': ['instance-proof-candidate.json']}
         self.matrix['gates']['trust_answer'] = {'status': 'PASS', 'evidence': ['review-approval-used.json']}
         first = sc2['firstDataPainted']
-        self.case_result('A2', 'PASS' if first else 'FAIL', ['native-launch-candidate.json', 'instance-proof-candidate.json', 'sc2-candidate.json'],
-                         None if first else 'No first-data-painted line within 60 s of an owned launch', surface='installed-native',
+        launch = json.loads((self.evidence / 'native-launch-candidate.json').read_text())
+        painted = ev.visible_paint(launch.get('pid'), first)
+        self.case_result('A2', 'PASS' if painted else 'FAIL', ['native-launch-candidate.json', 'instance-proof-candidate.json', 'sc2-candidate.json'],
+                         None if painted else 'Expected one visible first-data-painted line for the owned PID', surface='installed-native',
                          measurement={'firstDataPainted': first, 'startPhases': sc2['startPhases'], 'instrumented': 'CdpPort' in launch_params,
                                       'condition': 'cold app process, WSL running, accept daemon first start after setup'})
         self.sc2 = (self.binding['candidate']['version'], first)
+        if not painted:
+            return
         if view:
             import pf_windows
-            if first:
-                self.run_case(view, lambda: pf_windows.view(self, NativeOps(self), view, sc2))
+            self.run_case(view, lambda: pf_windows.view(self, NativeOps(self), view, sc2))
             return
         if 'idle16' in self.cases:
             import pf_windows
-            if first:
-                self.run_case('idle16', lambda: pf_windows.idle16(self, NativeOps(self), sc2, proof, wsl_owned.unit_state))
+            self.run_case('idle16', lambda: pf_windows.idle16(self, NativeOps(self), sc2, proof, wsl_owned.unit_state))
             return
         if 'firstView' in self.cases:
             import pf_windows
-            if first:
-                self.run_case('firstView', lambda: pf_windows.first_view(self, NativeOps(self), sc2))
+            self.run_case('firstView', lambda: pf_windows.first_view(self, NativeOps(self), sc2))
             return
         if draft:
             import draft_probe
-            if first:
-                self.run_case('DRAFT', lambda: draft_probe.run(self))
+            self.run_case('DRAFT', lambda: draft_probe.run(self))
             return
         if 'SC10' in self.cases:
             import sc10
-            if first:
-                self.run_case('SC10', lambda: sc10.run(self))
+            self.run_case('SC10', lambda: sc10.run(self))
             return
         win = NativeOps(self)
         # 1.0.1 (#678): A8 needs the window as A2 left it (shown, first data painted) and leaves it so for the rows after it.

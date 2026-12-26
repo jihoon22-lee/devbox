@@ -10,7 +10,7 @@ from update_fixture import debug_port
 from view_fixture import VIEWS, run_definitions
 
 import a8_window as window
-from evidence import Unavailable
+from evidence import Unavailable, visible_paint
 
 from common import dump, require_lock, update_manifest
 
@@ -26,10 +26,9 @@ def dedicated(session, case):
 def sample(launch, trace):
     pid, start = launch.get('pid'), launch.get('startedUtc')
     rows = trace.get('firstDataPainted')
-    if (type(pid) is not int or pid <= 0 or not isinstance(start, str) or not start
+    if (not isinstance(start, str) or not start
             or launch.get('cdpPort') != 0 or launch.get('updateFixture') or not launch.get('executable')
-            or not isinstance(rows, list) or len(rows) != 1 or rows[0].get('run') != str(pid)
-            or rows[0].get('visible') != 'true' or type(rows[0].get('elapsed_ms')) is not int or rows[0]['elapsed_ms'] < 0):
+            or not visible_paint(pid, rows)):
         raise ValueError('One visible paint of the uninstrumented launch required')
     return dict(pid=pid, startedUtc=start, ms=rows[0]['elapsed_ms'])
 
@@ -175,8 +174,7 @@ def tray_return(win, launch):
             agent.process.close(window.CLOSE_SECONDS)
 
 
-def record_chat(session, project):
-    """Only the single synthetic project task just opened by the view belongs in ordinary teardown."""
+def owned_chat(session, project):
     tasks = session.rpc('agents.list')['items']
     if not tasks:
         return None
@@ -188,11 +186,21 @@ def record_chat(session, project):
             or task['worktreePath'] is not None or task['prompt'] != 's7-instruction'):
         raise ValueError('Unexpected chat identity')
 
+    return task
+
+
+def record_chat(session, project):
+    """Only the single synthetic project task just opened by the view belongs in ordinary teardown."""
+    task = owned_chat(session, project)
+    if not task:
+        return None
+
     def record(owned):
         if (owned.get('pfCase') != 'chatView' or owned['projectIdByName'].get('P-TOOLS') != project['id']
                 or owned['projectPaths']['P-TOOLS'] != project['path'] or owned['agentIds']):
             raise ValueError('Unexpected chat ownership')
         owned['agentIds'].append(task['id'])
+        owned['chatGeneration'] = (task.get('chat') or {}).get('generation')
     update_manifest(session.ownership, record)
     return task
 
@@ -238,6 +246,10 @@ def view(session, win, case, trace):
             raise ValueError('Expected the completed chat with one queued instruction')
         tray_return(win, launch)
         check('chatReturn')
+        returned = owned_chat(session, project)
+        if (not returned or returned['id'] != task['id'] or returned['state'] != 'idle'
+                or (returned.get('chat') or {}).get('waiting') != 1):
+            raise ValueError('Changed task or queue after handover')
         log = Path(m['fixtureRoot']) / 'sent'
         if log.is_symlink() or not log.is_file() or log.stat().st_size > 1000:
             raise ValueError('Expected a bounded instruction count')

@@ -19,6 +19,7 @@ from common import BASE, dump, evidence_root, git, redact_text, require_lock, pr
 
 HOME = Path.home()
 UNIT = HOME / '.config/systemd/user'
+AGENT_SOCKETS = Path(f'/run/user/{os.getuid()}/devbox-accept-agents')
 MARKER = '.s7-accept-owner.json'
 # M12: the owned fixture projects live outside the user's repository (claude reads parent folders for CLAUDE.md and
 # folder trust): /tmp/devbox-s7-fixture-<token>/, mode 0700, with the owner marker. Evidence stays under s7/runs/.
@@ -150,7 +151,7 @@ def accept_paths():
     return [HOME / '.config/devbox-accept', HOME / '.local/share/devbox-accept',
             HOME / '.local/share/devbox/accept', HOME / '.local/state/devbox/accept',
             HOME / 'devbox-accept-work',
-            Path(f'/run/user/{uid}/devbox-accept.sock'),
+            Path(f'/run/user/{uid}/devbox-accept.sock'), AGENT_SOCKETS,
             *[UNIT / x for x in ['devbox-accept@.service', 'devbox-accept@.socket', 'devbox-accept-tmux@.service',
                                  'devbox-accept@accept.service.d', 'devbox-accept@accept.socket.d', 'devbox-accept-tmux@accept.service.d',
                                  'devbox-accept-agent-.scope.d', 'devbox-accept-run-.service.d']],
@@ -223,6 +224,44 @@ def create_root(root, token, sha):
     os.chmod(root, 0o700)
     check_root(root)
     (root / MARKER).write_text(json.dumps({'token': token, 'sourceSha': sha}))
+
+
+def create_agent_sockets(m):
+    """Claim the private host directory before the app can start a chat."""
+    AGENT_SOCKETS.mkdir(mode=0o700)
+    st = AGENT_SOCKETS.lstat()
+    m['agentSocketIdentity'] = [st.st_dev, st.st_ino]
+    with (AGENT_SOCKETS / MARKER).open('x') as file:
+        json.dump(dict(token=m['token'], sourceSha=m['sourceSha']), file)
+
+
+def check_agent_sockets(m):
+    st = AGENT_SOCKETS.lstat()
+    marker = AGENT_SOCKETS / MARKER
+    if (m.get('pfCase') != 'chatView' or not stat.S_ISDIR(st.st_mode) or stat.S_IMODE(st.st_mode) != 0o700
+            or st.st_uid != os.getuid() or m.get('agentSocketIdentity') != [st.st_dev, st.st_ino]
+            or marker.is_symlink() or not marker.is_file()
+            or json.loads(marker.read_text()) != dict(token=m['token'], sourceSha=m['sourceSha'])):
+        raise ValueError('Changed chat host directory or marker')
+
+
+def remove_agent_sockets(m):
+    """Called only after the recorded scopes stop. Never recursively remove a runtime directory."""
+    check_agent_sockets(m)
+    ids = m.get('agentIds', [])
+    generation = m.get('chatGeneration')
+    entries = [p for p in AGENT_SOCKETS.iterdir() if p.name != MARKER]
+    if entries:
+        if (len(entries) != 1 or len(ids) != 1 or not re.fullmatch('a[0-9a-f]{32}', ids[0])
+                or type(generation) is not int or not 0 <= generation <= 0xffffffff
+                or entries[0].name != f'{ids[0][1:13]}-{generation}.sock'):
+            raise ValueError('Unrecorded chat host entry')
+        st = entries[0].lstat()
+        if not stat.S_ISSOCK(st.st_mode) or st.st_uid != os.getuid():
+            raise ValueError('Changed chat host socket')
+        entries[0].unlink()
+    (AGENT_SOCKETS / MARKER).unlink()
+    AGENT_SOCKETS.rmdir()
 
 
 def inspect_accept_absent():
@@ -307,7 +346,7 @@ def validate_plan(m):
     if 'draftProbe' in m and (m['draftProbe'] is not True or m['mode'] != 'windows' or m.get('flow') != 'fresh'
                               or m.get('upgrade') is not False or m.get('answers', {}).get('Q0') is not True):
         raise ValueError('Draft probe needs an approved fresh Windows fixture')
-    if 'pfCase' in m and (m['pfCase'] not in ('idle16', *view_fixture.VIEWS) or 'draftProbe' in m or m['mode'] != 'windows' or m.get('flow') != 'fresh'
+    if 'pfCase' in m and (m['pfCase'] not in ('firstView', 'idle16', *view_fixture.VIEWS) or 'draftProbe' in m or m['mode'] != 'windows' or m.get('flow') != 'fresh'
                           or m.get('upgrade') is not False or m.get('answers', {}).get('Q0') is not True):
         raise ValueError('Performance case requires an approved fresh Windows fixture')
     case = m.get('pfCase')
@@ -339,6 +378,8 @@ def validate_plan(m):
 
 def verify_staged(m):
     validate_plan(m)
+    if m.get('pfCase') == 'chatView':
+        check_agent_sockets(m)
     config = Path(m['configPath'])
     local = Path(m['configLocalPath'])
     vault = Path(m['vaultPath'])
@@ -436,6 +477,9 @@ def stage(sha, evidence, mode, proof, root=None, upgrade=False, extra=None):
         (directory / MARKER).write_text(json.dumps({'token': token, 'sourceSha': sha}))
 
     validate_plan(m)
+    if m.get('pfCase') == 'chatView':
+        create_agent_sockets(m)
+        dump(manifest, m)
     vault = Path(m['vaultPath'])
     vault.mkdir(mode=0o700)
     write_owned(vault / m['markerPath'], m['markerText'])

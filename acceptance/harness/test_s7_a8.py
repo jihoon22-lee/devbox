@@ -332,6 +332,11 @@ class A8Window(unittest.TestCase):
         late = a8_phase('R1', per=[0, 0, 0, 4000, 0, 4000, 0, 0])
         self.assertEqual(a8_decision.decide(a8_ctx(S1=a8_frozen('S1'), R1=late))[0], 'FAIL')
 
+    def test_missing_phase_never_passes_or_masks_a_leak(self):
+        for name, *_ in a8_decision.PLAN:
+            self.assertEqual(a8_decision.decide(a8_ctx(**{name: None}))[0], 'NOT_RUN', name)
+        self.assertEqual(a8_decision.decide(a8_ctx(R1=None, H1=a8_phase('H1', children=1)))[0], 'FAIL')
+
     def test_a_v0_that_does_not_poll_is_no_reference(self):
         # The app's start alone: loads in the first seconds, then nothing. No judgment, and never a PASS.
         loads = a8_phase('V0', per=[30000, 20000, 9000, 0, 0, 0, 0, 0, 0, 0, 0, 0], rate=4916.0)

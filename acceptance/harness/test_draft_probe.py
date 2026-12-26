@@ -49,9 +49,9 @@ class DraftProbe(unittest.TestCase):
             evidence.record(report, 'DRAFT', 'PASS', ['e'], surface='installed-native')
 
     def test_separate_instrumented_launch_only_after_first_paint(self):
-        for paint in ([], [{'run': '31'}]):
+        for paint in ([], [{'run': '31', 'elapsed_ms': 1200, 'visible': 'true'}]):
             with self.subTest(paint=paint):
-                session = SimpleNamespace(cases=CASES.split(','), token=RUN_TOKEN, matrix={'gates': {}},
+                session = SimpleNamespace(cases=CASES.split(','), token=RUN_TOKEN, matrix={'gates': {}}, evidence=self.launch.parent,
                                           chains={'candidate': {'installerSha256': 'abc'}}, binding={'candidate': {'version': '1'}},
                                           install=Mock(return_value=({'bundledLinuxSha256': 'abc'}, {})), case_result=Mock(),
                                           launch_and_prove=Mock(return_value=({}, {'firstDataPainted': paint, 'startPhases': []})),
@@ -307,7 +307,7 @@ function Read-Pages {
   $c=$capture[0].Clone()
   $n=Page 'n' '/popout/note/s7-draft.md'
   if ($case -eq 'absent' -or ($case -eq 'registration' -and $log.lists -eq 1)) { return $m,$c }
-  if ($case -eq 'blankChanged' -and $log.lists -eq 1) { $n.url='about:blank' }
+  if ($case -in @('blankChanged','blankInput','blankContent') -and $log.lists -eq 1) { $n.url='about:blank' }
   if ($log.lists -eq 2) {
     switch ($case) {
       registration { $n.url='about:blank' }
@@ -336,10 +336,14 @@ function Invoke-Page($page,$expression) {
     return 'checked'
   }
   if ($expression -notlike 'fixed("notePages",*' -or $page.id -cne 'n') { throw 'Unexpected read' }
-  if ($page.url -ceq 'about:blank') { throw 'Unconfirmed target read' }
   $log.reads++
+  if ($page.url -ceq 'about:blank') {
+    if ($case -eq 'blankInput') { return 'activation' }
+    if ($case -eq 'blankContent') { return 'window' }
+    return 'blank'
+  }
   if ($case -eq 'registration') {
-    if ($log.reads -eq 1) { return 'loading' }
+    if ($log.reads -eq 2) { return 'loading' }
     return 'checked'
   }
   if ($case -eq 'timeout') { return 'blank' }
@@ -369,7 +373,7 @@ function Scenario($case) {
   return $log
 }
 $results=@{}
-foreach ($case in 'registration','absent','blankChanged','missingMain','missingCapture','fakeBlank',
+foreach ($case in 'registration','absent','blankInput','blankContent','blankChanged','missingMain','missingCapture','fakeBlank',
                   'ok','extra','lost','main','capture','note','route','origin','mainSocket','captureSocket',
                   'noteSocket','timeout','late','back','interrupted','peerInput','state','invalid') {
   $results[$case]=Scenario $case
@@ -378,7 +382,7 @@ $results | ConvertTo-Json -Depth 4 -Compress
 """
         rows = ps_command(script, timeout=30)
         self.assertEqual(rows.pop('ok'), dict(lists=3, reads=3, ready=1, elapsed=300))
-        self.assertEqual(rows.pop('registration'), dict(lists=4, reads=2, ready=1, elapsed=450))
+        self.assertEqual(rows.pop('registration'), dict(lists=4, reads=3, ready=1, elapsed=450))
         for case, row in rows.items():
             with self.subTest(case=case):
                 self.assertEqual(row['ready'], 0)
@@ -386,7 +390,10 @@ $results | ConvertTo-Json -Depth 4 -Compress
                 if case == 'absent':
                     self.assertEqual((row['elapsed'], row['reads'], row['failed']['reason']), (20000, 0, 'timeout'))
                 elif case == 'blankChanged':
-                    self.assertEqual((row['lists'], row['reads'], row['failed']['reason']), (2, 0, 'targetIdentity'))
+                    self.assertEqual((row['lists'], row['reads'], row['failed']['reason']), (2, 1, 'targetIdentity'))
+                elif case in ('blankInput', 'blankContent'):
+                    reason = 'activation' if case == 'blankInput' else 'window'
+                    self.assertEqual((row['lists'], row['reads'], row['failed']['reason']), (1, 1, reason))
                 elif case in ('timeout', 'late'):
                     self.assertEqual(row['elapsed'], 20000)
                     self.assertEqual(row['failed']['reason'], 'timeout')

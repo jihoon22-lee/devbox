@@ -487,7 +487,32 @@ function viewFixture() {
   put('input[type="radio"]', Object.assign(element(), {checked:true}));
   const prompt = Object.assign(Object.create({get value(){return this.n??""},set value(n){this.n=n}}), element(), {dispatchEvent(){}});
   put('textarea[id$="-prompt"]', prompt);
-  const log = put('[role="log"][aria-label="대화"]', Object.assign(element("s7-never-run"), {scrollTop:42}));
+  const log = put('[role="log"][aria-label="대화"]', Object.assign(element("s7-never-run"), {
+    scrollTop:960, scrollHeight:1440, clientHeight:480, dataset:{following:"true"}, checkVisibility:()=>true,
+    getBoundingClientRect:()=>({top:120,bottom:600,left:20,width:400,height:480}),
+    dispatchEvent(e){ if(e.type==="wheel" && e.deltaY<0)this.dataset.following="false" },
+  }));
+  env.WheelEvent=env.KeyboardEvent;
+  env.requestAnimationFrame=fn=>queueMicrotask(fn);
+  const task = Object.assign(element(),{dataset:{chat:"a"+"1".repeat(32)}});
+  log.closest=selector=>selector==="[data-chat]"?task:null;
+  const rows = Array.from({length:6},(_,i)=>{
+    const row = Object.assign(element("s7-answer-0"+i),{dataset:{row:String(3+i)},offset:i*240});
+    const body = Object.assign(element("s7-answer-0"+i),{innerText:"s7-answer-0"+i});
+    row.querySelector=()=>body;
+    row.contains=hit=>hit===body;
+    body.checkVisibility=row.checkVisibility=()=>!row.hidden;
+    body.getBoundingClientRect=row.getBoundingClientRect=()=>({
+      top:120+row.offset-log.scrollTop, bottom:360+row.offset-log.scrollTop, width:360,left:40,height:240
+    });
+    return row;
+  });
+  doc.elementFromPoint=(_,y)=>rows.find(row=>{
+    const rect=row.getBoundingClientRect();
+    return y>=rect.top && y<rect.bottom;
+  })?.querySelector("[data-row-text]");
+  const selector='article[data-row][aria-label="s7 chat"]';
+  put(selector,rows);
   const queue = Object.assign(element("전송 예약 1개"), { hasAttribute:()=>false });
   const editor = put('[contenteditable="true"][aria-label="에이전트에게 보낼 지시"]', element());
   doc.execCommand = (command,ui,value) => { editor.textContent=value; return true };
@@ -497,11 +522,26 @@ function viewFixture() {
     refusals++;
     log.textContent=Array.from({length:6},(_,i)=>"s7-answer-0"+i).join(" ");
   }),element("예약 멈추기",()=>{queue.textContent+=" 보낼 지시를 멈췄습니다"})]);
-  for(const step of ["chatStart","chatReserve","chatEnd","chatReturn"]) assert.equal(await main.call(step),"checked",step);
+  for(const step of ["chatStart","chatReserve","chatEnd"]) assert.equal(await main.call(step),"checked",step);
+  const returned="checked/"+task.dataset.chat;
+  assert.equal(await main.call("chatReturn"),returned);
   assert.equal(refusals,1);
+  rows[2].hidden=true;
+  assert.notEqual(await main.call("chatReturn"),returned,"one answer hidden during restoration");
+  rows[2].hidden=false;
+  put(selector,[element(log.textContent)]);
+  assert.notEqual(await main.call("chatReturn"),returned,"all answers collapsed into one row");
+  put(selector,rows.toReversed());
+  assert.notEqual(await main.call("chatReturn"),returned,"reordered");
+  put(selector,rows);
+  const before=log.scrollTop;
+  assert.ok(before>0 && before<log.scrollHeight-log.clientHeight);
   log.scrollTop+=2;
-  assert.equal(await main.call("chatReturn"),"state");
-  log.scrollTop=42;
-  log.textContent=log.textContent.slice(0,-1);
-  assert.equal(await main.call("chatReturn"),"state");
+  assert.notEqual(await main.call("chatReturn"),returned,"moved");
+  log.scrollTop=before;
+  rows[2].offset+=5;
+  assert.notEqual(await main.call("chatReturn"),returned,"layout changed without scrolling");
+  rows[2].offset-=5;
+  log.scrollHeight=log.clientHeight;
+  assert.notEqual(await main.call("chatReturn"),returned,"not scrollable");
 }

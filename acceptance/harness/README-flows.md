@@ -8,12 +8,16 @@ Use the approved Windows `fresh` procedure in §2.4 with Q0 and exactly one of t
 Each list needs its own binding. The ordinary runs omit all five.
 
 - `--cases A1,A2,firstView,A6,A7,M4` keeps A2 separate. The next 20 launches each follow a verified exit.
+  Leave the desktop idle for 30 seconds beforehand and throughout. Each launch and forced stop requires the original
+  last-input tick. On activity or a failed read, a running app and its data are retained for recovery.
   `cases/firstView.json` holds the samples for both first-view and sc2-first.
 - `--cases A1,A2,idle16,A6,A7,M4` records the empty state, registers 16 fixture projects and uses A8's gated close.
   Leave the app in the tray for 600 seconds. `cases/idle16.json` holds one-core CPU and decimal MB of daemon RSS.
   Only these two case files go to the verdict reader, alongside measurements from the same SHA.
 - `--cases A1,A2,chatView,A6,A7,M4` adds only the pinned synthetic tool. It reserves a second instruction, pauses the
-  queue, refuses the request and checks six answer rows and the scroll position after a tray handover. The second
+  queue, refuses the request and checks six ordered answer rows and a visible interior row's offset after tray handover.
+  The private host socket directory must be absent before staging. Cleanup verifies its identity and removes only the
+  recorded task generation's socket after scopes stop. The second
   start shows the original process. A cold process restart remains unmeasured.
 - `--cases A1,A2,noteView,A6,A7,M4` checks a date cell, table and editor focus, and closing the view menu at
   100%, 125% and 150% app scale. It does not open the system date picker.

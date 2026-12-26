@@ -226,7 +226,7 @@ class Session(WindowsFlows, SessionCleanup):
                  'linuxArtifacts': {side: chain['linux'] for side, chain in self.chains.items()}, 'phase': None, 'phaseSha': None, 'phaseVersion': None}
         if self.flow_name == 'fresh' and tuple(self.cases) == ev.DRAFT_CASES:
             extra['draftProbe'] = True
-        for case in ('idle16', *ev.VIEWS):
+        for case in ev.PF_CASES:
             if case in self.cases:
                 extra['pfCase'] = case
         self.ownership = Path(self.coordinator.phase('stage-fixture', lambda: stage(self.args.candidate_sha, self.evidence, mode, proof, root=self.root,

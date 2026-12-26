@@ -100,11 +100,13 @@ class Views(unittest.TestCase):
     def test_staged_files_and_no_command_execution(self):
         import runpy
         import view_fixture
-        with tempfile.TemporaryDirectory() as tmp, patch.object(fixture, 'fixture_root', return_value=Path(tmp)):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(fixture, 'fixture_root', return_value=Path(tmp)), \
+                patch.object(fixture, 'AGENT_SOCKETS', Path(tmp) / 'sockets'):
             root = Path(tmp)
             m = fixture.fixture_plan(C_SHA, 'owned-123456abcdef', 'windows', r'C:\dev\devbox-s7-accept-test',
                                      home=root, pf_case='chatView')
             m.update(flow='fresh', answers={'Q0': True})
+            fixture.create_agent_sockets(m)
             vault = Path(m['vaultPath'])
             vault.mkdir(mode=0o700)
             Path(m['configPath']).parent.mkdir(parents=True)
@@ -220,21 +222,22 @@ $rows | ConvertTo-Json -Depth 4 -Compress
             project = dict(id='p', path=m['projectPaths']['P-TOOLS'])
             m['projectIdByName'] = {'P-TOOLS': 'p'}
             task = dict(id='a' + '1' * 32, profile='s7-chat', mode='chat', projectId='p', workdir=project['path'],
-                        location='project', worktreePath=None, prompt='s7-instruction', state='idle', chat=dict(waiting=1))
+                        location='project', worktreePath=None, prompt='s7-instruction', state='idle', chat=dict(waiting=1, generation=3))
             session = SimpleNamespace(flow_name='fresh', cases=['A1','A2','chatView','A6','A7','M4'], answers={'Q0': True},
                                       token=token, evidence=root, ownership=root / 'owned.json', windows=str, load=lambda: m,
                                       native=Mock(), case_result=Mock(), rpc=Mock())
             trace = dict(firstDataPainted=[dict(run='31', visible='true')])
             (root / 'native-launch-candidate.json').write_text(json.dumps(dict(pid=31, cdpPort=port, updateFixture='')))
             with patch('pf_windows.require_lock'), patch('fixture.verify_staged'), patch('pf_windows.tray_return') as tray:
-                for sent in (b'IRI', b'IR'):
+                for sent, after in ((b'IRI', task), (b'IR', dict(task, id='a'+'2'*32)),
+                                    (b'IR', dict(task, chat=dict(waiting=0))), (b'IR', task)):
                     session.ownership.write_text(json.dumps(m))
                     (root / 'sent').write_bytes(sent)
                     session.rpc.side_effect = [dict(items=[]), dict(items=[]), project, dict(items=[project]),
-                                               dict(items=[]), dict(items=[]), dict(items=[task])]
+                                               dict(items=[]), dict(items=[]), dict(items=[task]), dict(items=[after])]
                     session.native.side_effect = [dict(appPid=31, port=port, case=case, checked=True)
                                                   for case in ('chatView', 'chatReturn')]
-                    if sent == b'IRI':
+                    if sent == b'IRI' or after != task:
                         with self.assertRaises(ValueError):
                             pf_windows.view(session, None, 'chatView', trace)
                         session.case_result.assert_not_called()
@@ -242,4 +245,5 @@ $rows | ConvertTo-Json -Depth 4 -Compress
                         pf_windows.view(session, None, 'chatView', trace)
                         self.assertEqual(session.case_result.call_args.args[:2], ('chatView', 'PASS'))
                     self.assertEqual(json.loads(session.ownership.read_text())['agentIds'], [task['id']])
-                self.assertEqual(tray.call_count, 2)
+                    self.assertEqual(json.loads(session.ownership.read_text())['chatGeneration'], 3)
+                self.assertEqual(tray.call_count, 4)

@@ -40,6 +40,52 @@ class FirstView(unittest.TestCase):
         with patch('pf_windows.require_lock'), patch('driver_windows.NativeOps', return_value=self.win):
             WindowsFlows.fresh_flow(self.session, None, None)
 
+    def test_each_stop_and_launch_checks_the_original_desktop_input(self):
+        import validate
+        from common import ps_command
+        ps = (evidence.BASE / 'native-lifecycle.ps1').read_text('ascii')
+        stop = ps.split("if ($Action -eq 'stop-owned') {")[1].split("if ($Action -eq 'assert-stopped')")[0]
+        start = ps.split("if ($Action -eq 'launch') {")[1].split("if ($Action -eq 'uninstall')")[0]
+        for action, call in ((stop, 'Stop-Process -Id'), (start, 'Start-OwnedLoggedProcess -Executable')):
+            self.assertIn('Test-ColdDesktop', action[:action.index(call)])
+        if not Path(validate.PS).is_file():
+            self.skipTest('Windows PowerShell interop required')
+        guard = ps[ps.index('function Test-ColdDesktop'):].split('\n}', 1)[0] + '\n}'
+        script = guard + r"""
+function Read-ColdInput { $readings.Dequeue() }
+function Cycle($ticks) {
+    $m=@{pfCase='firstView'}
+    $native=[pscustomobject]@{processes=@()}
+    $readings=New-Object Collections.Queue
+    foreach ($tick in $ticks) { $readings.Enqueue($tick) }
+    $steps=@()
+    foreach ($step in 'initial','stop','launch','stop','launch') {
+        if (!(Test-ColdDesktop)) {break}
+        $steps+=$step
+        if ($step -eq 'initial') { $native.processes=@(@{stdout='owned'}) }
+    }
+    return ($steps -join ',')
+}
+@{busy=Cycle @(-1); paint=Cycle @(31,32); stopped=Cycle @(31,31,33);
+  unknown=Cycle @(31,31,31,$null); quiet=Cycle @(31,31,31,31,31)} | ConvertTo-Json -Compress
+"""
+        self.assertEqual(ps_command(script), dict(busy='', paint='initial', stopped='initial,stop',
+                                                  unknown='initial,stop,launch', quiet='initial,stop,launch,stop,launch'))
+
+    def test_activity_refusal_sticks_through_teardown(self):
+        from driver_windows import WindowsFlows
+        session = WindowsFlows()
+        session.cases = self.session.cases
+        session.windows = str
+        refusal = SimpleNamespace(stdout=json.dumps({'status': 'NOT_RUN', 'reason': 'desktop-input'}))
+        with patch('driver_windows.command', return_value=refusal) as command:
+            for action in ('stop-owned', 'launch', 'stop-owned'):
+                with self.assertRaises(evidence.Unavailable):
+                    session.native('native-lifecycle.ps1', Action=action)
+            command.assert_called_once()
+            command.return_value = SimpleNamespace(stdout='{"stopped":false}')
+            self.assertFalse(session.native('native-lifecycle.ps1', Action='assert-stopped')['stopped'])
+
     def test_opt_in_only(self):
         cases = self.session.cases
         self.assertEqual(driver_support.selected_cases('fresh', ','.join(cases)), cases)
@@ -50,6 +96,16 @@ class FirstView(unittest.TestCase):
                     driver_support.selected_cases(flow, ','.join(cases))
         with self.assertRaises(ValueError):
             driver_support.selected_cases('fresh', 'A1,A2,firstView')
+
+    def test_a2_refuses_hidden_duplicate_and_unbound_paints_before_any_cycles(self):
+        good = paint(launch(0))['firstDataPainted']
+        for rows in ([dict(good[0], visible='false')], good * 2, [dict(good[0], run='101')]):
+            with self.subTest(rows=rows):
+                self.session.launch_and_prove.return_value = ({}, dict(firstDataPainted=rows, startPhases=[]))
+                self.session.run_case = Mock()
+                self.run_flow()
+                self.assertEqual(self.session.case_result.call_args.args[:2], ('A2', 'FAIL'))
+                self.session.run_case.assert_not_called()
 
     def test_first_install_is_separate_from_twenty_plain_relaunches(self):
         self.run_flow()

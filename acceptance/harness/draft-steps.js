@@ -1,5 +1,5 @@
 (async (step,origin,binding)=>{
-  // Never return an exception or a DOM value. Only a failed check chooses a fixed code.
+  // Only chatReturn includes the validated task ID for the native ownership check. Failures use fixed codes.
   let reason="script";
   const fail=code=>{reason=code;throw Error("guard")};
   const check=(ok,code)=>{if(!ok)fail(code)};
@@ -191,10 +191,14 @@
         el.click();
       });
       s.log=await waitFor(()=>one('[role="log"][aria-label="대화"]'));
+      s.task=s.log.closest("[data-chat]")?.dataset.chat;
+      check(/^a[0-9a-f]{32}$/.test(s.task),"state");
       await waitFor(()=>s.log.textContent.includes("s7-never-run") && button("거절",s.log)());
     } else {
       check(s.log===one('[role="log"][aria-label="대화"]') && s.log.isConnected,"state");
-      const queue=()=>one("[data-queue]");
+      const pane=s.log.closest("[data-chat]");
+      check(pane?.dataset.chat===s.task,"state");
+      const queue=()=>one("[data-queue]",pane);
       const paused=()=>queue()?.textContent.includes("보낼 지시를 멈췄습니다") && queue().textContent.includes("전송 예약 1개");
       if(step==="chatReserve"){
         const editor=()=>one('[contenteditable="true"][aria-label="에이전트에게 보낼 지시"]');
@@ -214,15 +218,48 @@
         s.reserved=true;
       } else {
         check(s.reserved && paused(),"state");
-        const complete=()=>Array.from({length:6},(_,i)=>"s7-answer-0"+i).every(line=>s.log.textContent.split(line).length===2);
+        const rows=()=>[...s.log.querySelectorAll('article[data-row][aria-label="s7 chat"]')];
+        const drawn=el=>visible(el) && el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) &&
+          el.getBoundingClientRect().height>0 && el.getBoundingClientRect().width>0;
+        function reading(){
+          const answers=rows();
+          if(answers.length!==6 || !drawn(s.log) || s.log.dataset.following!=="false" ||
+             s.log.scrollTop<=0 || s.log.scrollTop+s.log.clientHeight>=s.log.scrollHeight)return;
+          let previous=-1;
+          for(const [i,row] of answers.entries()){
+            const body=one("[data-row-text]",row), id=Number(row.dataset.row);
+            if(!Number.isSafeInteger(id) || id<=previous || !drawn(row) || !drawn(body) ||
+               body.innerText.trim().split(/\s+/)[0]!=="s7-answer-0"+i)return;
+            previous=id;
+          }
+          const anchor=answers[2], box=s.log.getBoundingClientRect(), rect=anchor.getBoundingClientRect();
+          if(rect.top<=box.top || rect.top>=box.bottom || rect.bottom<=box.top)return;
+          const hit=document.elementFromPoint(rect.left+rect.width/2,rect.top+Math.min(rect.height,box.bottom-rect.top)/2);
+          if(!anchor.contains(hit))return;
+          return {row:anchor.dataset.row,offset:rect.top-box.top};
+        }
+        const layout=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
         if(step==="chatEnd"){
           check(s.position===undefined,"state");
           await act(button("거절",s.log));
-          await waitFor(complete);
+          // The list is virtual. Move away from the tail before requiring all six rows.
+          await waitFor(()=>rows().some(row=>row.textContent.includes("s7-answer-05")) && s.log.scrollTop>0);
+          await verifyPeers();
+          s.log.dispatchEvent(new WheelEvent("wheel",{deltaY:-1,bubbles:true}));
+          s.log.scrollTop=(s.log.scrollHeight-s.log.clientHeight)/2;
+          const anchor=await waitFor(()=>rows().find(row=>row.textContent.includes("s7-answer-02") && drawn(row)));
+          await layout();
+          guard();
+          s.log.scrollTop+=anchor.getBoundingClientRect().top-s.log.getBoundingClientRect().top-24;
           await new Promise(resolve=>setTimeout(resolve,300));
-          s.position=s.log.scrollTop;
+          s.position=await waitFor(reading);
+        } else {
+          await waitFor(reading);
         }
-        check(complete() && paused() && Math.abs(s.log.scrollTop-s.position)<=1,"state");
+        await layout();
+        const position=reading();
+        check(position && s.position && position.row===s.position.row && Math.abs(position.offset-s.position.offset)<=1 &&
+          s.log.closest("[data-chat]")===pane && pane.dataset.chat===s.task && paused(),"state");
       }
     }
   } else if(capture){
@@ -338,6 +375,6 @@
     } else throw Error("step");
   }
   await verifyPeers();
-  return "checked";
+  return step==="chatReturn"?"checked/"+s.task:"checked";
   } catch {return reason}
 })

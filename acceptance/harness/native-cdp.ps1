@@ -190,6 +190,12 @@ if ($Action -eq 'draft') {
     Confirm-DraftTarget $page
     $expression=$draftScript+'("'+$step+'","'+$draftOrigin+'","'+$draftBinding+'")'
     $answer=Invoke-Page $page $expression
+    if ($step -ceq 'chatReturn') {
+      $failure.reason='targetIdentity'
+      if ($m.agentIds.Count -ne 1 -or $m.agentIds[0] -cnotmatch '\Aa[0-9a-f]{32}\z' -or
+          ![string]::Equals($answer,('checked/'+$m.agentIds[0]),[StringComparison]::Ordinal)) {throw 'Changed chat task'}
+      return
+    }
     if ([string]::Equals($answer,'checked',[StringComparison]::Ordinal)) {return}
     if ($step -ceq 'notePages' -and $answer -cmatch '\A(blank|loading)\z') {return $answer}
     $failure.reason='invalidReply'
@@ -282,7 +288,7 @@ if ($Action -eq 'draft') {
     Invoke-DraftStep $draftMain[0] 'cleared'; $checks.cleared=$true
     Invoke-DraftStep $draftMain[0] 'noteOpened'
     $failure.step='notePages'
-    $noteClock=[Diagnostics.Stopwatch]::StartNew(); $noteId=$null; $loading=$false
+    $noteClock=[Diagnostics.Stopwatch]::StartNew(); $noteId=$null; $loading=$false; $listedNote=$false
     do {
       $null=Limit-Wait 1
       $targets=@(Read-Pages); $failure.reason='pageCount'
@@ -296,14 +302,16 @@ if ($Action -eq 'draft') {
         $note=@($targets | Where-Object {$_.id -notin @($draftMain[0].id,$capture[0].id)})
         if ($note.Count -ne 1 -or ($noteId -and $note[0].id -cne $noteId)) {throw 'Note changed'}
         $noteId=$note[0].id; $failure.reason='noteRoute'
-        if (($draftOrigin+'/popout/note/s7-draft.md').Equals($note[0].url)) {
-          $null=Limit-Wait 1
-          $pending=Invoke-DraftStep $note[0] 'notePages'
-          $null=Limit-Wait 1
-          if (!$pending) {break}
-          if ($pending -ceq 'loading') {$loading=$true}
-          elseif ($loading) {$failure.reason='state'; throw 'Note document changed'}
-        } elseif ($loading -or !'about:blank'.Equals($note[0].url)) {throw 'Unexpected note route'}
+        $listedBlank='about:blank'.Equals($note[0].url)
+        if (!$listedBlank -and !($draftOrigin+'/popout/note/s7-draft.md').Equals($note[0].url)) {throw 'Unexpected note route'}
+        if ($listedBlank -and $listedNote) {throw 'Note route changed'}
+        $listedNote=!$listedBlank
+        $null=Limit-Wait 1
+        $pending=Invoke-DraftStep $note[0] 'notePages'
+        $null=Limit-Wait 1
+        if (!$pending -and !$listedBlank) {break}
+        if ($pending -ceq 'blank' -and $loading) {$failure.reason='state'; throw 'Note document changed'}
+        if ($pending -cne 'blank') {$loading=$true}
       }
       # The initial document cannot vouch for input in the other two windows.
       Invoke-DraftStep $draftMain[0] 'notePeers'
