@@ -348,6 +348,49 @@ pub(super) async fn rest_child(f: &Fixture) {
 }
 
 #[tokio::test]
+async fn deleting_the_first_granted_continuation_keeps_the_budget() {
+    let f = family(&["a", "b", "c"], 3).await;
+    let mut earlier = talk("old", Some(1));
+    earlier.profile = "synth".into();
+    earlier.location = TaskLocation::Directory;
+    earlier.workdir = folder(&f).display().to_string();
+    earlier.project_id = None;
+    put(&f, earlier, had("synthetic", "talk-parent")).await;
+    f.write("parent", |_, _, task| {
+        task.continues = Some("old".into());
+        Ok(())
+    })
+    .await;
+    for id in ["a", "b", "c", "parent"] {
+        close(&f, id, CloseHow::Ended).await;
+    }
+    f.svc
+        .delete_one("parent", false)
+        .await
+        .expect("delete")
+        .expect("closed");
+    let kept = f
+        .svc
+        .delegation(GetAgent { id: "old".into() })
+        .await
+        .expect("counter");
+    assert_eq!((kept.used, kept.enabled, kept.pairs.len()), (3, false, 0));
+    let next = continued(&f, request("old")).await;
+    let saved = f
+        .svc
+        .delegation(GetAgent {
+            id: next.id.clone(),
+        })
+        .await
+        .expect("line");
+    assert_eq!(
+        (saved.used, saved.enabled, saved.pairs.len()),
+        (3, false, 0)
+    );
+    still_spent(&f, &next.id, true).await;
+}
+
+#[tokio::test]
 async fn selecting_an_entry_before_activation_still_uses_the_same_line() {
     let f = family(&[], 3).await;
     let mut earlier = talk("old", Some(1));

@@ -52,6 +52,42 @@ fn identity(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<(String, String)
     Ok((chat.record.tool, talk.id))
 }
 
+fn link_budget(tx: &Transaction<'_>, parent: &str, line: &str) -> rusqlite::Result<()> {
+    tx.execute(
+        r#"INSERT INTO agents_delegation(parent,line,version,enabled,body)
+           VALUES (?1,?2,1,0,'{"next":1,"pairs":[],"refused":null}')"#,
+        params![parent, line],
+    )?;
+    Ok(())
+}
+
+// The first grant may have been made on a later entry. Keep the last
+// link to its spent starts while this tool conversation is still in history.
+fn keep_budget(tx: &Transaction<'_>, task: &str, line: &str) -> rusqlite::Result<Option<String>> {
+    let survivor = tx
+        .query_row(
+            "SELECT c.id FROM agents_chats old JOIN agents_chats c ON c.id<>old.id
+         JOIN agents_tasks t ON t.id=c.id
+         WHERE old.id=?1 AND json_valid(old.body) AND json_valid(c.body) AND json_valid(t.body)
+           AND json_extract(old.body,'$.conversation.id')<>''
+           AND json_extract(c.body,'$.tool')=json_extract(old.body,'$.tool')
+           AND json_extract(c.body,'$.conversation.id')=json_extract(old.body,'$.conversation.id')
+           AND json_extract(t.body,'$.delegatedBy') IS NULL
+           AND NOT coalesce(json_extract(t.body,'$.imported'),0)
+           AND EXISTS (SELECT 1 FROM agents_lines WHERE line=?2 AND used>0)
+           AND NOT EXISTS (SELECT 1 FROM agents_delegation WHERE line=?2)
+           AND NOT EXISTS (SELECT 1 FROM agents_delegation WHERE parent=c.id)
+         LIMIT 1",
+            params![task, line],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?;
+    if let Some(id) = &survivor {
+        link_budget(tx, id, line)?;
+    }
+    Ok(survivor)
+}
+
 /// A history selection can predate several terminal moves. The seat belongs
 /// to the last holder, even when the user selected the first one.
 pub(super) fn terminal_seat(
@@ -146,13 +182,7 @@ pub(crate) fn carried_on(
             .collect::<rusqlite::Result<Vec<_>>>()?;
         match lines.as_slice() {
             [] => {}
-            [line] => {
-                tx.execute(
-                    r#"INSERT INTO agents_delegation(parent,line,version,enabled,body)
-                       VALUES (?1,?2,1,0,'{"next":1,"pairs":[],"refused":null}')"#,
-                    params![now.id, line],
-                )?;
-            }
+            [line] => link_budget(tx, &now.id, line)?,
             _ => return Err(rusqlite::Error::QueryReturnedNoRows),
         }
     }
@@ -223,6 +253,7 @@ pub(crate) fn forget(tx: &Transaction<'_>, task: &str) -> rusqlite::Result<Vec<S
     tx.execute("DELETE FROM agents_children WHERE parent=?1", [task])?;
     tx.execute("DELETE FROM agents_delegation WHERE parent=?1", [task])?;
     for line in lines {
+        changed.extend(keep_budget(tx, task, &line)?);
         forget_unused_line(tx, &line)?;
     }
     // Include earlier tasks that passed their seat on. Preserve fields this
