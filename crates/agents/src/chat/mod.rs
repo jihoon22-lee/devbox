@@ -106,6 +106,28 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
+impl AgentsService {
+    pub(crate) async fn launch_prepared(
+        &self,
+        id: &str,
+        once: Option<wire::TrustAnswer>,
+        tool: Option<crate::command_path::ResolvedCommand>,
+    ) -> Result<()> {
+        self.wait_before_launch().await;
+        let launched = self
+            .chats
+            .ask(id, |reply| ActorMessage::Launch { reply, once, tool })
+            .await;
+        // Closing while this message waited for the actor is an ordinary cancellation.
+        if matches!(&launched, Err(Fail::Domain(AgentsError::BadState { state })) if state == "closed")
+        {
+            tracing::info!(agent = %id, "conversation closed before launch");
+            return Ok(());
+        }
+        launched
+    }
+}
+
 impl Chats {
     /// The service the actors work for. The first call stays.
     pub(crate) fn connect(&self, service: &Arc<AgentsService>) {

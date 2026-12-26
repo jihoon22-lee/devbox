@@ -272,3 +272,16 @@ test.each([
   await userEvent.click(yes);
   expect(await sent(wire, method, 2)).toEqual({ ...first, stopRunning: true, confirmed: "s1" });
 });
+
+test("ending a conversation before launch explains cancellation", async () => {
+  const { wire } = await show({
+    ...inPlace,
+    state: "preparing",
+    chat: { ...inPlace.chat!, generation: 0, process: "starting", waiting: 1 },
+  });
+  await fromMenu("세션 끝내기");
+  const dialog = await screen.findByRole("dialog", { name: "세션 끝내기 · 작업 a1" });
+  expect(dialog).toHaveAccessibleDescription(/아직 지시를 보내지 않았다면 시작을 취소합니다/);
+  await userEvent.click(within(dialog).getByRole("button", { name: "세션 끝내기" }));
+  expect(await sent(wire, "agents.close", 1)).toEqual({ id: "a1", stopRunning: false });
+});

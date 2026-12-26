@@ -1,6 +1,5 @@
 mod resources;
 use crate::{
-    chat::actor::ActorMessage,
     command_path::ResolvedCommand,
     model::{AgentMode, AgentTask, AgentsError},
     profile::{Hooks, ToolProfile},
@@ -289,15 +288,11 @@ impl AgentsService {
         std::fs::create_dir(&data).map_err(|e| internal("reserve agent data", e))?;
         private_dir(&data).map_err(|e| internal("agent data permissions", e))?;
         if task.mode == AgentMode::Chat {
-            // The actor takes over: it starts the host, which runs the preparation commands.
-            self.chats
-                .ask(&task.id, |reply| ActorMessage::Launch {
-                    reply,
-                    once,
-                    tool: tool.cloned(),
-                })
-                .await?;
-            return Ok(());
+            // The actor starts the host, which runs the preparation commands.
+            return self
+                .launch_prepared(&task.id, once, tool.cloned())
+                .await
+                .map_err(Into::into);
         }
         let prompt = data.join("prompt.md");
         let script = data.join("start.sh");

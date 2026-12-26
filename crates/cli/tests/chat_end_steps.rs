@@ -382,3 +382,42 @@ async fn a_turn_that_begins_before_the_end_is_named() {
     }
     begins_meanwhile("agents.discard", true).await;
 }
+
+#[tokio::test]
+async fn closing_before_launch_withdraws_only_a_known_unsent_instruction() {
+    let mut chat = Chat::new();
+    chat.daemon
+        .extra_env
+        .push(("DEVBOX_TEST_FAULT".into(), "before.launch".into()));
+    chat.daemon.launch();
+    let client = chat.daemon.client().await;
+    let request = chat.request("wait");
+    let id = start(&client, request.clone()).await;
+    let params = json!({"id":id,"stopRunning":false});
+    assert_eq!(get(&client, &id).await["chat"]["generation"], 0);
+    for state in ["unknown", "accepted"] {
+        chat.execute(&format!("UPDATE agents_instructions SET state='{state}'"))
+            .await;
+        assert_eq!(
+            refused(&client, "agents.close", params.clone()).await.0,
+            "agents.bad_state"
+        );
+    }
+    chat.execute("UPDATE agents_instructions SET state='queued'")
+        .await;
+    let closed = call(&client, "agents.close", params).await;
+    assert_eq!(closed["chat"]["process"], "off");
+    assert_eq!(closed["state"], "closed");
+    std::fs::write(chat.daemon.home.path().join("launch"), "").expect("release");
+    until("the late launch was refused", || {
+        chat.log().contains("conversation closed before launch")
+    })
+    .await;
+    assert_eq!(start(&client, request).await, id);
+    assert_eq!(
+        chat.query("SELECT state FROM agents_instructions").await,
+        ["withdrawn"]
+    );
+    assert_eq!(chat.query("SELECT id FROM agents_tasks").await, [id]);
+    assert!(chat.told().is_empty() && nothing_runs(&chat));
+}

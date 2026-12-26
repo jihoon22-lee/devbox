@@ -1,6 +1,5 @@
 //! Discard: end a task and remove the work folder and branch devbox made for it.
 use crate::{
-    actions::can_end,
     chat::model::ChatProcess,
     closed_review::Closure,
     model::*,
@@ -28,7 +27,7 @@ impl AgentsService {
             .hold_chat(&task, p.stop_running, p.confirmed.as_deref())
             .await?;
         let base_branch = task.base()?;
-        can_end(&task)?;
+        self.can_end_held(&task).await?;
         if task.worktree_path.is_none() && task.branch.is_none() {
             let project_id = task.owner_project()?;
             let project = self

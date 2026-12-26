@@ -3,9 +3,10 @@
 //! not block it.
 use crate::{
     actions::can_end,
+    chat::{model::ChatProcess, store as chats},
     model::*,
     service::{AgentsService, Result},
-    state::CloseHow,
+    state::{AgentState, CloseHow},
     tool_lifecycle::Phase,
 };
 use devbox_protocol::Internal;
@@ -53,13 +54,34 @@ async fn base_gone(repo: &Path, base: &str) -> bool {
 }
 
 impl AgentsService {
+    /// The actor is held. A launch queued behind the hold will see the closed task.
+    /// If the launch won the race, check the actual instruction rows before stopping it.
+    pub(crate) async fn can_end_held(&self, task: &AgentTask) -> Result<()> {
+        if task.mode != AgentMode::Chat
+            || task.state != AgentState::Preparing
+            || task.worktree_path.is_some()
+            || !task.chat.is_some_and(|chat| {
+                chat.generation == 0 && chat.process == ChatProcess::Starting && !chat.unknown
+            })
+        {
+            return can_end(task);
+        }
+        let id = task.id.clone();
+        let unsent = self
+            .db
+            .read(move |tx| chats::before_first_send(tx, &id))
+            .await
+            .internal("check first instruction")?;
+        if unsent { Ok(()) } else { can_end(task) }
+    }
+
     pub async fn close(&self, p: CloseAgent) -> Result<AgentTask> {
         let _guard = self.actions.lock().await;
         let task = self.get(&p.id).await?;
         let _held = self
             .hold_chat(&task, p.stop_running, p.confirmed.as_deref())
             .await?;
-        can_end(&task)?;
+        self.can_end_held(&task).await?;
         if !ends_here(&task).await {
             return Err(AgentsError::CloseUnavailable.into());
         }
