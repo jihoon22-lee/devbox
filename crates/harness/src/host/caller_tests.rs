@@ -220,21 +220,35 @@ async fn the_right_pipe_in_another_hosts_tree_is_refused() {
         .spawn()
         .expect("other host");
     let mut lines = BufReader::new(host.stdout.take().expect("stdout")).lines();
-    while !lines
-        .next_line()
-        .await
-        .expect("read")
-        .expect("host ready")
-        .ends_with("ready")
-    {}
+    let limit = Duration::from_secs(20);
+    let ready = timeout(limit, async {
+        while let Ok(Some(line)) = lines.next_line().await {
+            if line.ends_with("ready") {
+                return true;
+            }
+        }
+        false
+    })
+    .await;
+    if !matches!(ready, Ok(true)) {
+        let _ = host.kill().await;
+        panic!("other host did not become ready");
+    }
     let tool = Command::new("/usr/bin/python3")
         .args(["fixture.py", "pipe"])
         .current_dir(here)
         .stdin(input)
         .kill_on_drop(true)
-        .status()
-        .await
-        .expect("tool");
-    let status = host.wait().await.expect("other host");
-    assert!(tool.success() && status.success());
+        .spawn();
+    let Ok(mut tool) = tool else {
+        let _ = host.kill().await;
+        panic!("could not start tool");
+    };
+    let done = timeout(limit, async { tokio::try_join!(tool.wait(), host.wait()) }).await;
+    let Ok(Ok((tool_status, host_status))) = done else {
+        let _ = host.kill().await;
+        let _ = tool.kill().await;
+        panic!("fixture did not finish");
+    };
+    assert!(tool_status.success() && host_status.success());
 }

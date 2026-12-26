@@ -387,3 +387,104 @@ async fn a_ninth_call_is_refused_locally() {
     server.finish().await;
     assert!(receive(&mut host).await.is_none());
 }
+
+#[tokio::test]
+async fn only_the_original_request_gets_an_answer() {
+    let (mut server, mut host) = accepted().await;
+    let args = json!({"target":"t1","instruction":"hi"});
+    ask(&mut server, json!("pending"), "start_child", args.clone()).await;
+    let (id, _) = call(&mut host, "start_child").await;
+    for n in 1..=devbox_harness::ask_wire::MAX_ASKS {
+        if n > 1 {
+            ask(&mut server, json!(n), "list_targets", json!({})).await;
+            call(&mut host, "list_targets").await;
+        }
+        ask(&mut server, json!("pending"), "start_child", args.clone()).await;
+        server
+            .send(json!({"jsonrpc":"2.0","id":"pending","method":"tools/list"}))
+            .await;
+    }
+    // The marker confirms that even the duplicates at capacity have been read.
+    server
+        .send(json!({"jsonrpc":"2.0","id":"marker","method":"tools/list"}))
+        .await;
+    assert_eq!(server.read().await["id"], "marker");
+    write_frame(&mut host, &ToServer::Answer { id, error: false }, b"ok")
+        .await
+        .expect("answer");
+    let reply = server.read().await;
+    assert_eq!(reply["id"], "pending");
+    assert_eq!(reply["result"]["content"][0]["text"], "ok");
+    assert_eq!(
+        receive(&mut host).await,
+        Some((FromServer::Told { id }, vec![]))
+    );
+    server.finish().await;
+    assert!(receive(&mut host).await.is_none());
+}
+
+async fn exits_promptly(mut server: Server) {
+    let status = timeout(Duration::from_secs(4), server.child.wait()).await;
+    if status.is_err() {
+        server.child.kill().await.expect("reap");
+    }
+    assert!(status.expect("blocked write").expect("wait").success());
+}
+
+#[tokio::test]
+async fn an_undrained_reply_does_not_keep_the_server_alive() {
+    for eof in [true, false] {
+        let (mut server, mut host) = accepted().await;
+        ask(
+            &mut server,
+            json!(1),
+            "child_status",
+            json!({"child":"child-1"}),
+        )
+        .await;
+        let (id, _) = call(&mut host, "child_status").await;
+        // A legal result whose JSON escapes fill even a 64 KiB pipe.
+        write_frame(
+            &mut host,
+            &ToServer::Answer { id, error: false },
+            &vec![1; 32 * 1024],
+        )
+        .await
+        .expect("answer");
+        let mut byte = [0];
+        timeout(
+            WAIT,
+            server.output.get_mut().get_mut().read_exact(&mut byte),
+        )
+        .await
+        .expect("first byte")
+        .expect("read");
+        assert_eq!(byte, [b'{']);
+        if eof {
+            server.input.take();
+            exits_promptly(server).await;
+            assert!(receive(&mut host).await.is_none(), "Told before flush");
+        } else {
+            drop(host);
+            exits_promptly(server).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_undrained_host_does_not_keep_the_server_alive() {
+    let (mut server, host) = accepted().await;
+    let args = json!({"target":"t1", "instruction":"x".repeat(120 * 1024)});
+    // More than the local socket's send buffer. The final call cannot finish.
+    for id in 1..=2 {
+        timeout(
+            WAIT,
+            ask(&mut server, json!(id), "start_child", args.clone()),
+        )
+        .await
+        .expect("read two calls");
+    }
+    server.input.take();
+    exits_promptly(server).await;
+    drop(host);
+}

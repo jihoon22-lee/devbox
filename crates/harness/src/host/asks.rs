@@ -18,7 +18,7 @@ use std::{
     io::{self, Write},
     os::unix::fs::OpenOptionsExt,
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::{
@@ -80,7 +80,7 @@ pub(super) fn start_with_stat(
     };
     let (files, listener) = Files::open(ask)?;
     let (proc, stdin) = tool::tool(start)?;
-    let (send, events) = mpsc::channel(MAX_ASKS);
+    let (send, events) = mpsc::channel(MAX_ASKS + REFUSALS.len());
     let mut tasks = JoinSet::new();
     let files = if let Ok(pipe) = stat(&stdin) {
         let ours = Ours {
@@ -103,7 +103,6 @@ pub(super) fn start_with_stat(
         _tasks: tasks,
         _files: files,
         connected: false,
-        refused: Vec::new(),
         next: 1,
         calls: Vec::new(),
     };
@@ -138,7 +137,6 @@ pub(super) struct Asks {
     _tasks: JoinSet<()>,
     _files: Option<Files>,
     connected: bool,
-    refused: Vec<AskerRefusal>,
     next: u64,
     calls: Vec<Call>,
 }
@@ -165,12 +163,7 @@ impl Asks {
         let entry = match event {
             Event::State(state) => {
                 match state {
-                    AskerState::Refused { why } => {
-                        if self.refused.contains(&why) {
-                            return;
-                        }
-                        self.refused.push(why);
-                    }
+                    AskerState::Refused { .. } => {}
                     AskerState::Came => self.connected = true,
                     AskerState::Left => {
                         self.connected = false;
@@ -239,7 +232,26 @@ impl Asks {
     }
 }
 
+const REFUSALS: [AskerRefusal; 4] = [
+    AskerRefusal::Program,
+    AskerRefusal::Parent,
+    AskerRefusal::Input,
+    AskerRefusal::Version,
+];
+
+type Refusals = Arc<Mutex<Vec<(AskerRefusal, mpsc::OwnedPermit<Event>)>>>;
+
 async fn listen(listener: UnixListener, ours: Arc<Ours>, send: mpsc::Sender<Event>) {
+    // One reserved slot per reason for the entire generation. Even a full
+    // replay queue cannot keep a refused socket open.
+    let mut slots = Vec::new();
+    for why in REFUSALS {
+        let Ok(slot) = send.clone().try_reserve_owned() else {
+            return;
+        };
+        slots.push((why, slot));
+    }
+    let refused = Arc::new(Mutex::new(slots));
     let one = Arc::new(Semaphore::new(1));
     let mut peers = JoinSet::new();
     loop {
@@ -250,7 +262,7 @@ async fn listen(listener: UnixListener, ours: Arc<Ours>, send: mpsc::Sender<Even
                     tokio::time::sleep(Duration::from_millis(100)).await;
                     continue;
                 };
-                peers.spawn(serve(socket, ours.clone(), send.clone(), one.clone()));
+                peers.spawn(serve(socket, ours.clone(), send.clone(), one.clone(), refused.clone()));
             }
         }
     }
@@ -261,6 +273,7 @@ async fn serve(
     ours: Arc<Ours>,
     send: mpsc::Sender<Event>,
     one: Arc<Semaphore>,
+    refused: Refusals,
 ) {
     let Ok(peer) = socket.peer_cred() else { return };
     if !same_user(&peer, own_uid()) {
@@ -276,7 +289,14 @@ async fn serve(
         caller::prove(&peer, &input, &ours)
     };
     if let Err(why) = proof {
-        let _ = send.send(Event::State(AskerState::Refused { why })).await;
+        if let Ok(mut slots) = refused.lock()
+            && let Some(at) = slots.iter().position(|(reason, _)| *reason == why)
+        {
+            slots
+                .swap_remove(at)
+                .1
+                .send(Event::State(AskerState::Refused { why }));
+        }
         let _ = write_frame(&mut socket, &ToServer::Closed, &[]).await;
         return;
     }

@@ -18,6 +18,8 @@ use tokio::{
 };
 
 const MAX_LINE: usize = 8 * 1024 * 1024;
+// A partial write cannot be retried safely. End the exchange if the peer stops draining.
+const WRITE_LIMIT: Duration = Duration::from_secs(2);
 
 pub fn run(socket: &Path) -> ExitCode {
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
@@ -27,7 +29,11 @@ pub fn run(socket: &Path) -> ExitCode {
     else {
         return ExitCode::FAILURE;
     };
-    match runtime.block_on(serve(socket)) {
+    let result = runtime.block_on(serve(socket));
+    // Tokio stdout uses a blocking worker. This private process is exiting,
+    // so never join a worker that may still be blocked in the kernel.
+    runtime.shutdown_background();
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(_) => ExitCode::FAILURE,
     }
@@ -106,12 +112,18 @@ async fn serve(path: &Path) -> anyhow::Result<()> {
                     let Ok(Some((ToServer::Answer { id, error }, body))) = frame else {
                         return Ok(());
                     };
-                    server.answer(id, error, body).await?;
+                    let Ok(result) = timeout(WRITE_LIMIT, server.answer(id, error, body)).await else {
+                        return Ok(());
+                    };
+                    result?;
                     break;
                 }
                 line = input.next() => {
                     let Some(Line::Message(line)) = line? else { return Ok(()) };
-                    server.handle(&line).await?;
+                    let Ok(result) = timeout(WRITE_LIMIT, server.handle(&line)).await else {
+                        return Ok(());
+                    };
+                    result?;
                 }
             }
         }
@@ -165,6 +177,11 @@ impl Server {
             }
             return Ok(());
         };
+        // A second reply, even a refusal for a different method, could be
+        // mistaken for the outcome of a start that is still pending.
+        if self.calls.iter().any(|call| same_id(&call.request, &id)) {
+            return Ok(());
+        }
         let accepted = self.write.is_some();
         let result = match request.method.as_str() {
             "initialize" => initialize(raw, accepted.then_some(INSTRUCTIONS)),
@@ -186,15 +203,9 @@ impl Server {
         } else if !TOOLS.iter().any(|tool| tool.name == call.name) {
             "Unknown delegation tool."
         } else if arguments.len() > MAX_ASK {
-            "The arguments exceed 128 KiB."
+            &format!("The arguments exceed {} KiB.", MAX_ASK / 1024)
         } else if self.calls.len() >= MAX_ASKS {
             "Too many calls are waiting. Wait for one of them."
-        } else if self
-            .calls
-            .iter()
-            .any(|call| same_id(&call.request, &request))
-        {
-            "A call with this ID is already waiting."
         } else {
             let id = self.next;
             self.next += 1;

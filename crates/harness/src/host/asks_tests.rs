@@ -574,3 +574,25 @@ async fn an_unreadable_tool_pipe_refuses_once_and_drops_the_endpoint() {
     );
     assert!(absent);
 }
+
+#[tokio::test]
+async fn refused_peers_close_while_replay_is_full() {
+    // Started and Came fill the buffer. Refuse more than the event queue holds.
+    run_with_buffer(Buffer::with_limit(256), async |f| {
+        let mut server = f.welcome().await;
+        for mode in b"vvvvvvvvvviii" {
+            let mut other = f.server(*mode).await;
+            let closed = timeout(Duration::from_secs(3), reply(&mut other)).await;
+            assert_eq!(closed.expect("prompt refusal").0, ToServer::Closed);
+        }
+        let mut client = daemon(f).await;
+        client.send(ToHost::Ack { seq: 2 }, vec![]).expect("ack");
+        for why in [AskerRefusal::Version, AskerRefusal::Input] {
+            state(&mut client, AskerState::Refused { why }).await;
+        }
+        client.send(ToHost::Ack { seq: 4 }, vec![]).expect("ack");
+        call(&mut server, 1).await;
+        asked(&mut client, 1).await;
+    })
+    .await;
+}
