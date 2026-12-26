@@ -68,7 +68,7 @@ async fn asked(
     .await
 }
 
-async fn reserved(f: &Fixture, task: &str, request: &str, images: &[&str]) {
+pub(super) async fn reserved(f: &Fixture, task: &str, request: &str, images: &[&str]) {
     let stored = asked(f, (task, request), said(images), SubmitHow::Queue, TAKES);
     stored.await.expect("stored");
 }

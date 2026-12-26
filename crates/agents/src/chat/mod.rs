@@ -32,6 +32,7 @@ pub(crate) mod settings;
 pub mod state;
 pub mod store;
 mod submit;
+pub(crate) mod terminal_policy;
 mod timeline;
 pub mod to_terminal;
 pub(crate) mod trust;

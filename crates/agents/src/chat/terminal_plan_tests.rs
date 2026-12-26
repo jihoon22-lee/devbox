@@ -101,3 +101,120 @@ async fn only_the_record_says_the_tool_was_used() {
         .await;
     assert!(!ask().await.expect("terminal plan").used);
 }
+
+#[tokio::test]
+async fn a_folder_decision_changes_the_plan() {
+    use super::{model::UsedTrust, to_terminal::TerminalFolderSettings};
+    use devbox_harness::adapter::FolderSettings;
+    let place = Place::new().await;
+    place.chat("a", &TOOLS[2]).await;
+    let plan = || place.f.svc.terminal_plan(GetAgent { id: "a".into() });
+    let set = async |settings| {
+        place
+            .f
+            .write("a", move |_, chat, _| {
+                chat.record.trust = Some(UsedTrust {
+                    settings,
+                    shown: vec![],
+                });
+                Ok(())
+            })
+            .await
+    };
+    set(FolderSettings::Use).await;
+    let allowed = plan().await.expect("allowed");
+    set(FolderSettings::Without).await;
+    let excluded = plan().await.expect("excluded");
+    assert_ne!(allowed.plan, excluded.plan);
+    assert_eq!(
+        excluded.folder_settings,
+        Some(TerminalFolderSettings::Exclude)
+    );
+    place.chat("b", &CODEX).await;
+    let other = place
+        .f
+        .svc
+        .terminal_plan(GetAgent { id: "b".into() })
+        .await
+        .expect("warn");
+    assert_eq!(other.folder_settings, Some(TerminalFolderSettings::Confirm));
+}
+
+#[tokio::test]
+async fn a_refused_instruction_stays_recoverable_in_chat() {
+    use super::{model::SubmitHow, queue_tests::asked as reserve};
+    let place = Place::new().await;
+    let id = crate::create::new_id();
+    place.chat(&id, &CODEX).await;
+    let f = &place.f;
+    crate::prepare::private_dir(&super::images_tests::folder(f, &id)).expect("folder");
+    let image = super::images_tests::small(f, &id).await;
+    super::send_images_tests::reserved(f, &id, "refused", &[&image]).await;
+    f.write(&id, |tx, _, _| {
+        tx.execute("UPDATE agents_instructions SET state='refused'", [])?;
+        Ok(())
+    })
+    .await;
+    reserve(f, &id, "waiting", SubmitHow::Queue).await;
+    assert!(matches!(
+        domain(place.moves(&id).await),
+        AgentsError::MoveRefused {}
+    ));
+    f.svc
+        .attachment(super::images_tests::get(&id, &image))
+        .await
+        .expect("still available");
+    assert!(place.starts(&CODEX).is_empty());
+}
+
+#[tokio::test]
+async fn a_late_rights_change_aborts_the_final_write() {
+    use super::{model::SubmitHow, queue_tests::asked as reserve};
+    let place = Place::new().await;
+    place.chat("a", &CODEX).await;
+    reserve(&place.f, "a", "pending", SubmitHow::Queue).await;
+    let confirmed = asked(&place.f.svc, "a").await.expect("confirmation");
+    place
+        .f
+        .write("a", move |tx, chat, _| {
+            chat.record.reported.permission = Some(ReportedPermission {
+                value: Some("full".into()),
+                detail: String::new(),
+            });
+            super::store::update(tx, chat)?;
+            let profile = crate::profile::resolve(&[], "codex").expect("profile");
+            let result = super::to_terminal::put_moved(
+                tx,
+                &confirmed,
+                "launch".into(),
+                &profile,
+                devbox_harness::adapter::Family::Codex,
+            )?;
+            assert!(matches!(result, Err(AgentsError::StateChanged { .. })));
+            assert_eq!(super::store::unfinished(tx, "a")?.len(), 1);
+            Ok(())
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_retry_after_a_move_does_not_take_new_profile_rights() {
+    let place = Place::new().await;
+    place.chat("a", &CODEX).await;
+    let svc = &place.f.svc;
+    svc.leave_chat(&asked(svc, "a").await.expect("plan"))
+        .await
+        .expect("moved");
+    let mut again = place.f.again();
+    let mut profile = crate::profile::resolve(&[], "codex").expect("profile");
+    profile.command.push_str(" --sandbox danger-full-access");
+    std::sync::Arc::get_mut(&mut again)
+        .expect("private")
+        .profiles
+        .push(profile);
+    assert!(matches!(
+        domain(again.resume("a").await),
+        AgentsError::StateChanged { .. }
+    ));
+    assert!(place.starts(&CODEX).is_empty());
+}

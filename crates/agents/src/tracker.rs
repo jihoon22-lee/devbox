@@ -86,6 +86,12 @@ pub(crate) struct Binding {
     /// Its rollout says another origin than that of the terminal program, so none is asked for.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub from_chat: bool,
+    /// Exact approved terminal plan when a chat moved. Rechecked on launch and retry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_plan: Option<String>,
+    /// A terminal handover retains the profile the user confirmed, also on restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handover_profile: Option<String>,
 }
 impl Binding {
     pub fn new(launch_ms: i64) -> Self {
@@ -109,6 +115,8 @@ impl Binding {
             claude_transcript: None,
             unconfirmed_session: false,
             from_chat: false,
+            terminal_plan: None,
+            handover_profile: None,
         }
     }
     pub fn matches(&self, thread: &str, turn: &str) -> bool {

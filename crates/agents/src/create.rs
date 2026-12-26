@@ -63,6 +63,7 @@ impl AgentsService {
         let base = base_branch(repo, p.base_branch).await?;
         let taken = agent_slugs(repo, p.worktree).await?;
         self.reserve(NewTask {
+            handover: false,
             id: new_id(),
             location: if p.worktree {
                 TaskLocation::Worktree

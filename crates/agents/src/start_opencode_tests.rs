@@ -193,3 +193,42 @@ fn the_help_uses_only_the_executable_and_fixed_arguments() {
     assert_eq!(ran.help.as_deref(), Some("unset unset unset\n"));
     assert_eq!(ran.args, "--port\n1234\n--standalone\n--prompt=fix it\n");
 }
+
+#[test]
+fn the_helper_and_the_tool_both_exclude_the_project() {
+    let dir = tempfile::tempdir().expect("owned");
+    let root = dir.path();
+    let tool = root.join("opencode");
+    devbox_test_support::write_executable(
+        &tool,
+        r#"#!/bin/sh
+echo "$OPENCODE_DISABLE_PROJECT_CONFIG $OPENCODE_CONFIG_PROJECT_DISABLE $OPENCODE_CONFIG_CONTENT" >> args
+"#,
+    );
+    let mut p = opencode(root, sh_quote(tool.to_str().expect("path")));
+    p.variables = vec![
+        ("OPENCODE_DISABLE_PROJECT_CONFIG", "1".into()),
+        ("OPENCODE_CONFIG_PROJECT_DISABLE", "1".into()),
+        (
+            "OPENCODE_CONFIG_CONTENT",
+            r#"{"permissions":["ask"],"plugin":["first"]}"#.into(),
+        ),
+    ];
+    let result = run(root, &p);
+    let rows: Vec<_> = result.args.lines().collect();
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        assert!(
+            row.starts_with("1 1 ") && row.contains("ask") && row.contains("first"),
+            "{row}"
+        );
+    }
+    assert!(
+        result
+            .args
+            .lines()
+            .last()
+            .expect("tool")
+            .contains("agent-hooks")
+    );
+}

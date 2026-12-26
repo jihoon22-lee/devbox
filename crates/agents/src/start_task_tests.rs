@@ -395,6 +395,7 @@ async fn one_request_to_two_services_leaves_one_task_and_one_folder() {
 async fn a_task_too_large_to_store_takes_its_folder_away() {
     let f = Fixture::new().await;
     let large = crate::start_task::Start {
+        handover: false,
         trust: None,
         chat: None,
         title: Some("large".into()),
@@ -443,4 +444,53 @@ fn a_request_without_a_mode_hashes_as_before() {
         crate::start_task::content_hash(&chat).expect("hash"),
         crate::start_task::content_hash(&request).expect("hash")
     );
+}
+
+#[tokio::test]
+async fn handovers_refuse_redirects_and_require_separate_terminal_consent() {
+    let f = Fixture::new().await;
+    let mut profile = crate::profile::resolve(&[], "claude").expect("profile");
+    profile.command.push_str(" --resume previous");
+    let svc = restarted(&f, vec![profile]);
+    let profiles = svc.profiles();
+    assert!(profiles.handover_blocked.contains(&"claude".to_owned()));
+    assert!(
+        profiles
+            .terminal_folder_warning
+            .contains(&"codex".to_owned())
+    );
+    let mut request = start("handover", StartTarget::Managed { project_id: None });
+    request.handover = true;
+    assert!(matches!(
+        svc.start(request.clone()).await,
+        Err(Fail::Domain(AgentsError::HandoverBlocked {}))
+    ));
+    request.profile = "codex".into();
+    assert!(matches!(
+        svc.start(request).await,
+        Err(Fail::Domain(AgentsError::ConfirmFolderSettings {}))
+    ));
+    assert_eq!(counts(&f).await, (0, 0));
+}
+
+#[tokio::test]
+async fn a_handover_rechecks_the_exact_folder() {
+    let f = Fixture::new().await;
+    let here = f.root.path().join("here");
+    std::os::unix::fs::symlink(f.root.path(), &here).expect("link");
+    let mut request = start(
+        "handover",
+        StartTarget::Directory {
+            path: here.display().to_string(),
+            project_id: None,
+        },
+    );
+    request.handover = true;
+    assert!(matches!(
+        f.svc.start(request).await,
+        Err(Fail::Domain(AgentsError::PastUnavailable {
+            reason: crate::PastReason::FolderGone
+        }))
+    ));
+    assert_eq!(counts(&f).await, (0, 0));
 }

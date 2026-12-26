@@ -224,6 +224,7 @@ async fn a_late_start_does_not_bring_it_back() {
 
     // Deleted after the first question, then after the second one: the write itself asks again.
     let start = || Start {
+        handover: false,
         title: Some("owned".into()),
         prompt: "처음".into(),
         profile_id: "claude".into(),
@@ -234,6 +235,7 @@ async fn a_late_start_does_not_bring_it_back() {
     };
     refused(f.svc.start_in_folder(start(), None, None).await);
     let new = NewTask {
+        handover: false,
         id: new_id(),
         location: TaskLocation::Directory,
         project: None,

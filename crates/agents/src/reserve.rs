@@ -28,6 +28,7 @@ use std::{
 
 /// A task that passed its start's checks.
 pub(crate) struct NewTask {
+    pub handover: bool,
     /// `new_id`, chosen by the caller.
     pub id: String,
     pub location: TaskLocation,
@@ -142,6 +143,7 @@ impl AgentsService {
     /// The caller holds `reservations`.
     pub(crate) async fn reserve(self: &Arc<Self>, new: NewTask) -> Result<AgentTask> {
         let NewTask {
+            handover,
             id,
             location,
             project,
@@ -350,6 +352,9 @@ impl AgentsService {
                     let mut binding = Binding::new(now);
                     binding.launch_id = Some(uuid::Uuid::new_v4().simple().to_string());
                     binding.generation = 1;
+                    if handover && cli {
+                        binding.handover_profile=Some(crate::chat::terminal_policy::profile_hash(&profile));
+                    }
                     // agy gets no prompt argument: its first launch waits at its prompt for an
                     // instruction, like a resumed session's (`Binding::resumed_session`).
                     binding.resumed_session = cli

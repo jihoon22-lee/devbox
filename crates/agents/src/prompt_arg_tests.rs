@@ -23,6 +23,7 @@ fn plan(prompt_arg: Option<&str>) -> StartPlan {
         phase_file: "/d/phase".into(),
         workdir: "/w".into(),
         setup: vec![],
+        variables: vec![],
         tool_command: "mine --verbose".into(),
         tool_dir: None,
         hooks: Hooks::None,

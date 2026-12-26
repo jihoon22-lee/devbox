@@ -386,6 +386,13 @@ async fn an_old_work_folder_is_shared_as_a_folder() {
     let no = json!({"state":"no","reason":"folderGone"});
     assert_eq!(shown["carryOn"], no);
     assert_eq!(shown["leaves"]["folder"], Value::Null);
+    // The branch is still owned and offered until the user cleans it up too.
+    assert_eq!(shown["leaves"]["branch"], before["branch"]);
+    assert_eq!(shown["leaves"]["cleanup"], json!(true));
+    let clean = json!({"projectId":project,"worktrees":[],"branches":[before["branch"]]});
+    call(&client, "agents.cleanup", clean).await;
+    let shown = call(&client, "agents.past", json!({"id":id})).await;
+    assert_eq!(shown["leaves"]["branch"], Value::Null);
     assert_eq!(shown["leaves"]["cleanup"], json!(false));
 }
 

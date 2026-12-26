@@ -127,6 +127,8 @@ pub(crate) async fn opencode_export(
             crate::command_path::tool_path(program, service_path),
         )
         .env("NO_COLOR", "1")
+        .env("OPENCODE_DISABLE_PROJECT_CONFIG", "1")
+        .env("OPENCODE_CONFIG_PROJECT_DISABLE", "1")
         .env("OPENCODE_DISABLE_AUTOUPDATE", "1")
         .env("OPENCODE_DISABLE_MODELS_FETCH", "1");
     let (success, stdout) = crate::bounded::run(command, timeout, limit).await?;
@@ -369,7 +371,7 @@ mod tests {
         // Records its arguments, its PATH and whether stdin had anything, then answers.
         devbox_test_support::write_executable(
             &cli,
-            "#!/bin/sh\nprintf '%s|' \"$@\" > args\nprintf '%s' \"$PATH\" > path\ncat > stdin\npwd > cwd\nprintf '%s' \"$OPENCODE_DISABLE_AUTOUPDATE:$OPENCODE_DISABLE_MODELS_FETCH\" > env\ncase \"$2 $3\" in\n  '--pure slow') sleep 5 ;;\n  '--pure loud') head -c 4096 /dev/zero ;;\n  *) printf '{\"ok\":1}' ;;\nesac\n",
+            "#!/bin/sh\nprintf '%s|' \"$@\" > args\nprintf '%s' \"$PATH\" > path\ncat > stdin\npwd > cwd\nprintf '%s' \"$OPENCODE_DISABLE_AUTOUPDATE:$OPENCODE_DISABLE_MODELS_FETCH:$OPENCODE_DISABLE_PROJECT_CONFIG:$OPENCODE_CONFIG_PROJECT_DISABLE\" > env\ncase \"$2 $3\" in\n  '--pure slow') sleep 5 ;;\n  '--pure loud') head -c 4096 /dev/zero ;;\n  *) printf '{\"ok\":1}' ;;\nesac\n",
         );
         let work = root.path().join("work");
         std::fs::create_dir(&work).expect("owned work folder");
@@ -397,7 +399,7 @@ mod tests {
         assert_eq!(read("stdin"), "");
         assert_eq!(read("cwd").trim_end(), work.to_str().expect("UTF-8"));
         // A usage read neither updates opencode nor fetches its model list.
-        assert_eq!(read("env"), "1:1");
+        assert_eq!(read("env"), "1:1:1:1");
         let started = std::time::Instant::now();
         assert!(run("slow", Duration::from_millis(300)).await.is_none());
         assert!(started.elapsed() < Duration::from_secs(4));

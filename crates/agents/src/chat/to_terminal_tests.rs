@@ -149,6 +149,10 @@ async fn the_terminal_gets_only_the_permission_of_its_conversation() {
             assert!(line.contains(flag), "{line}");
             assert!(answer.get("uncarriedPermission").is_none());
             assert_eq!(answer["carriedPermission"], sent);
+        } else if name == "opencode" {
+            // The policy is passed through the environment, not a CLI option.
+            assert_eq!(answer["carriedPermission"], "ask");
+            assert!(answer.get("uncarriedPermission").is_none());
         } else {
             assert_eq!(answer["uncarriedPermission"], permission);
             assert!(answer.get("carriedPermission").is_none());

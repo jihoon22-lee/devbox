@@ -1,5 +1,8 @@
 use crate::{
-    chat::to_terminal::{original_chat, terminal_command},
+    chat::{
+        terminal_policy,
+        to_terminal::{original_chat, preview, terminal_command},
+    },
     model::*,
     past::free,
     profile::chat_family,
@@ -142,34 +145,57 @@ impl AgentsService {
         let talk = family
             .zip(session_id.clone())
             .map(|(family, session)| (tool_name(family, &profile.id), session));
+        let binding = self.launch_binding(&task.id).await?;
+        if binding
+            .handover_profile
+            .as_ref()
+            .is_some_and(|hash| *hash != terminal_policy::profile_hash(&profile))
+        {
+            return Err(terminal_policy::changed().into());
+        }
+        if task.was_chat && talk.is_none() && recovery.is_none() {
+            return Err(terminal_policy::changed().into());
+        }
         let mut tool_command = profile.command.clone();
+        let mut original = None;
         if let Some((tool, session)) = talk.clone() {
             let own = task.id.clone();
             let moved = task.was_chat;
-            let base = profile.command.clone();
+            let current = profile.clone();
+            let expected = binding.terminal_plan.clone();
             let checked = self.db.read(move |tx| {
                 if let Err(held) = free(tx, &tool, &session, Some(&own))? {
                     return Ok(Err(held));
                 }
-                let args = if moved {
-                    original_chat(tx, &own, &tool, &session)?
-                        .map(|chat| terminal_command(&base, &chat.record).0)
-                } else {
-                    None
+                if !moved {
+                    return Ok(Ok(None));
+                }
+                let Some(chat) = original_chat(tx, &own, &tool, &session)? else {
+                    return Ok(Err(terminal_policy::changed()));
                 };
-                Ok(Ok(args))
+                let plan = family.and_then(|family| preview(&chat, &current, family).ok());
+                if plan.is_none_or(|plan| Some(plan.plan) != expected) {
+                    return Ok(Err(terminal_policy::changed()));
+                }
+                Ok(Ok(Some(chat)))
             });
-            if let Some(command) = checked.await.internal("read who has the conversation")?? {
-                tool_command = command;
+            original = checked.await.internal("read who has the conversation")??;
+            if let Some(chat) = &original {
+                tool_command = terminal_command(&profile.command, &chat.record).0;
             }
         }
-        // Stored with the launch below. A number is never used twice: what is left of an earlier
-        // launch may still hold its name.
-        let scope_generation = self
-            .launch_binding(&task.id)
-            .await?
-            .generation
-            .saturating_add(1);
+        let variables = if task.was_chat || binding.handover_profile.is_some() {
+            terminal_policy::configure(
+                &profile,
+                original.as_ref().map(|row| &row.record),
+                Path::new(&task.workdir),
+                &self.paths.home,
+                &mut tool_command,
+            )?
+        } else {
+            vec![]
+        };
+        let scope_generation = binding.generation.saturating_add(1);
         let data = self.paths.data_dir.join("agents").join(&task.id);
         crate::prepare::private_dir(&data).internal("resume data directory")?;
         let generation = uuid::Uuid::new_v4().simple().to_string();
@@ -210,6 +236,7 @@ impl AgentsService {
             phase_file: phase.to_string_lossy().into_owned(),
             workdir: task.workdir.clone(),
             setup: vec![],
+            variables,
             tool_command,
             tool_dir: tool
                 .as_ref()

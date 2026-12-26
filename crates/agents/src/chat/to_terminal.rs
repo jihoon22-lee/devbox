@@ -6,7 +6,7 @@ use super::{
     model::{ChatRecord, InstructionState, PauseReason, TimelineChanged},
     queue::pause,
     store::{self as chats, ChatRow, ReadChat},
-    takes_input,
+    takes_input, terminal_policy,
 };
 use crate::{
     AgentsTimelineChangedTopic,
@@ -229,7 +229,11 @@ fn profile_rights(family: Family, command: &str) -> (Vec<String>, bool) {
     (names, ignored.is_some())
 }
 
-fn preview(chat: &ChatRow, profile: &ToolProfile, family: Family) -> Result<TerminalPlan> {
+pub(crate) fn preview(
+    chat: &ChatRow,
+    profile: &ToolProfile,
+    family: Family,
+) -> Result<TerminalPlan> {
     let record = &chat.record;
     if tool_name(family, &profile.id) != record.tool {
         return Err(AgentsError::PastUnavailable {
@@ -238,6 +242,11 @@ fn preview(chat: &ChatRow, profile: &ToolProfile, family: Family) -> Result<Term
         .into());
     }
     let (command, carried_permission) = terminal_command(&profile.command, record);
+    let folder_settings = terminal_policy::policy(profile, Some(record));
+    let carried_permission = carried_permission.or_else(|| {
+        (folder_settings == TerminalFolderSettings::Exclude && terminal_policy::asks(record))
+            .then(|| devbox_harness::adapter::opencode::ASK.to_owned())
+    });
     let (rights, rights_known) = profile_rights(family, &profile.command);
     let talk = record.conversation.as_ref();
     let used = talk.is_some_and(|talk| talk.used);
@@ -255,6 +264,12 @@ fn preview(chat: &ChatRow, profile: &ToolProfile, family: Family) -> Result<Term
     let generation = chat.generation;
     let settings_version = record.settings_version;
     let data = serde_json::to_vec(&(
+        (
+            folder_settings,
+            &record.trust,
+            &record.folder,
+            &record.opening.permission,
+        ),
         &chat.id,
         &profile.id,
         &record.tool,
@@ -271,7 +286,7 @@ fn preview(chat: &ChatRow, profile: &ToolProfile, family: Family) -> Result<Term
     .internal("describe the terminal command")?;
     let plan = format!("{:x}", Sha256::digest(data));
     Ok(TerminalPlan {
-        folder_settings: None,
+        folder_settings: Some(folder_settings),
         generation,
         settings_version,
         used,
@@ -370,6 +385,9 @@ impl Movable {
         {
             return Ok(Err(AgentsError::TurnRunning {}));
         }
+        if some(InstructionState::Refused) {
+            return Ok(Err(AgentsError::MoveRefused {}));
+        }
         if some(InstructionState::Unknown) {
             return Ok(Err(AgentsError::DeliveryUnknown));
         }
@@ -386,22 +404,38 @@ fn answers(record: &ChatRecord) -> bool {
 }
 
 /// What the write that moves a task told.
-struct Moved {
+pub(super) struct Moved {
     answer: MovedToTerminal,
     timeline: TimelineChanged,
 }
 
 /// The one write of the move. `launch` is the number of a launch whose tool has ended, as its
 /// phase file says already.
-fn put_moved(tx: &Transaction<'_>, p: &ToTerminal, launch: String, codex: bool) -> Checked<Moved> {
+pub(super) fn put_moved(
+    tx: &Transaction<'_>,
+    p: &ToTerminal,
+    launch: String,
+    profile: &ToolProfile,
+    family: Family,
+) -> Checked<Moved> {
     let Movable {
         mut task,
         mut chat,
         session,
-    } = match Movable::read(tx, p)? {
+    } = match Movable::at_rest(tx, p)? {
         Ok(found) => found,
+        Err(AgentsError::ChatUnreadable {} | AgentsError::NotChat {}) => {
+            return Ok(Err(terminal_policy::changed()));
+        }
         Err(error) => return Ok(Err(error)),
     };
+    // The host may have reported a change during shutdown. Nothing is withdrawn
+    // until the final stored state agrees with the confirmation.
+    let checked = match preview(&chat, profile, family) {
+        Ok(plan) if plan.plan == p.plan && task.profile == profile.id => plan,
+        _ => return Ok(Err(terminal_policy::changed())),
+    };
+    let codex = profile.hooks == Hooks::Codex;
     // Puts an instruction that was to go out first in its place among the reservations.
     pause(tx, &mut chat, PauseReason::User)?;
     let withdrawn = chats::unfinished(tx, &p.id)?
@@ -423,6 +457,7 @@ fn put_moved(tx: &Transaction<'_>, p: &ToTerminal, launch: String, codex: bool) 
         resources: before.resources,
         thread_id: codex.then(|| session.clone()),
         from_chat: true,
+        terminal_plan: Some(p.plan.clone()),
         ..Binding::new(now)
     };
     store::put_binding(tx, &p.id, &binding)?;
@@ -442,13 +477,6 @@ fn put_moved(tx: &Transaction<'_>, p: &ToTerminal, launch: String, codex: bool) 
     if let ReadChat::Found(now) = chats::read(tx, &p.id)? {
         chat = *now;
     }
-    let carried_permission = terminal_permission(&chat.record).map(|(level, _)| level.to_owned());
-    let uncarried_permission = chat
-        .record
-        .chosen
-        .permission
-        .clone()
-        .filter(|_| carried_permission.is_none());
     Ok(Ok(Moved {
         timeline: TimelineChanged {
             id: p.id.clone(),
@@ -459,8 +487,8 @@ fn put_moved(tx: &Transaction<'_>, p: &ToTerminal, launch: String, codex: bool) 
         answer: MovedToTerminal {
             task,
             withdrawn,
-            carried_permission,
-            uncarried_permission,
+            carried_permission: checked.carried_permission,
+            uncarried_permission: checked.uncarried_permission,
         },
     }))
 }
@@ -534,11 +562,10 @@ impl AgentsService {
         private_file(&self.phase_path(&task, &launch), "exit:0\n", false)
             .internal("phase of a moved conversation")?;
         let (p, hub) = (p.clone(), self.hub.clone());
-        let codex = profile.hooks == Hooks::Codex;
         let (moved, _) = self
             .db
             .write_checked_with_commit(
-                move |tx| put_moved(tx, &p, launch, codex),
+                move |tx| put_moved(tx, &p, launch, &profile, family),
                 move |moved: &Moved, rev| {
                     changed(&hub, &moved.answer.task, rev, false);
                     hub.publish::<AgentsTimelineChangedTopic>(rev, &moved.timeline);

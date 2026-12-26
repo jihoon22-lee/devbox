@@ -513,6 +513,7 @@ fn the_version_check_puts_the_cli_folder_where_the_start_script_does() {
             port: 5200,
             workdir: "/w".into(),
             setup: vec![],
+            variables: vec![],
             tool_command: "claude".into(),
             tool_dir: Some(dir.into()),
             hooks: crate::profile::Hooks::None,

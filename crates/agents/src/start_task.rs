@@ -99,7 +99,9 @@ pub(crate) fn content_hash(p: &StartAgentTask) -> Result<String> {
     }
     let before = (&target, &p.title, &p.profile, &p.prompt);
     // A request without a mode and settings hashes as it did before they existed.
-    let content = if p.mode == AgentMode::Cli && p.settings.is_none() {
+    let content = if p.handover {
+        serde_json::to_vec(&(before, p.mode, &p.settings, "handover"))
+    } else if p.mode == AgentMode::Cli && p.settings.is_none() {
         serde_json::to_vec(&before)
     } else {
         serde_json::to_vec(&(before, p.mode, &p.settings))
@@ -133,6 +135,23 @@ impl AgentsService {
         if let Some(task) = self.requested(&p.request_id, &hash).await? {
             return Ok(task);
         }
+        if p.handover {
+            use crate::chat::{terminal_policy, to_terminal::TerminalFolderSettings};
+            let profile = crate::profile::resolve(&self.profiles, &p.profile).ok_or_else(|| {
+                AgentsError::ProfileNotFound {
+                    id: p.profile.clone(),
+                }
+            })?;
+            if matches!(p.target, StartTarget::Past { .. }) || terminal_policy::blocked(&profile) {
+                return Err(AgentsError::HandoverBlocked {}.into());
+            }
+            if p.mode == AgentMode::Cli
+                && !p.confirm_folder_settings
+                && terminal_policy::policy(&profile, None) == TerminalFolderSettings::Confirm
+            {
+                return Err(AgentsError::ConfirmFolderSettings {}.into());
+            }
+        }
         crate::limits::input(&p.prompt)?;
         let given_title = match p.title.as_deref().filter(|title| !title.trim().is_empty()) {
             Some(title) => Some(crate::plan::checked_title(title)?.to_owned()),
@@ -144,6 +163,7 @@ impl AgentsService {
             AgentMode::Cli => None,
         };
         let start = Start {
+            handover: p.handover,
             chat,
             trust: p.trust,
             title: given_title,
@@ -228,6 +248,16 @@ impl AgentsService {
             )
             .await?;
         let repo = Path::new(&project.path);
+        if (start.handover || start.carried.is_some())
+            && !tokio::fs::canonicalize(repo)
+                .await
+                .is_ok_and(|real| real == repo)
+        {
+            return Err(AgentsError::PastUnavailable {
+                reason: crate::PastReason::FolderGone,
+            }
+            .into());
+        }
         let (base, branch) = if is_worktree {
             let base = base_branch(repo, base).await?;
             let taken = crate::create::agent_slugs(repo, true).await?;
@@ -238,6 +268,7 @@ impl AgentsService {
         let once = self.start_trust(&start, &profile, repo, repo).await?;
         let title = start.title(&profile);
         self.reserve(NewTask {
+            handover: start.handover,
             id: new_id(),
             location: if is_worktree {
                 TaskLocation::Worktree
@@ -292,7 +323,16 @@ impl AgentsService {
             start.chat.as_ref(),
         )?;
         let chosen = match &path {
-            Some(path) => Some(self.checked_folder(path).await?),
+            Some(path) => {
+                let folder = self.checked_folder(path).await?;
+                if (start.handover || start.carried.is_some()) && folder != Path::new(path) {
+                    return Err(AgentsError::PastUnavailable {
+                        reason: crate::PastReason::FolderGone,
+                    }
+                    .into());
+                }
+                Some(folder)
+            }
             None => None,
         };
         // The folder that Devbox made for the task whose conversation goes on.
@@ -327,6 +367,7 @@ impl AgentsService {
         };
         let stored = self
             .reserve(NewTask {
+                handover: start.handover,
                 id: id.clone(),
                 location,
                 link,
@@ -400,6 +441,7 @@ impl AgentsService {
 
 /// What every target starts with.
 pub(crate) struct Start {
+    pub handover: bool,
     /// The title the request gave.
     pub title: Option<String>,
     pub prompt: String,

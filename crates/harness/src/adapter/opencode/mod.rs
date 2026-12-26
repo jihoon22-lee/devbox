@@ -105,6 +105,12 @@ const SUPPORT: [(SupportItem, Support); 11] = {
 
 pub struct OpenCode;
 
+/// Whether the command can honor the project exclusion in a terminal.
+pub fn can_exclude(command: &str) -> bool {
+    let start = command::start(command);
+    start.itself && !start.overrides()
+}
+
 impl Tool for OpenCode {
     fn features(&self) -> ChatFeatures {
         ChatFeatures {

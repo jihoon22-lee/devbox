@@ -18,6 +18,8 @@ pub struct StartPlan {
     pub workdir: String,
     pub setup: Vec<String>,
     pub tool_command: String,
+    /// The adapter's project exclusions and policy, also for the server check.
+    pub variables: Vec<(&'static str, String)>,
     /// The folder of the CLI found for `tool_command`, put first on `PATH` before the CLI runs by
     /// name. A shared folder such as `/usr/bin` goes last instead, and the CLI runs by its path.
     pub tool_dir: Option<String>,
@@ -84,6 +86,9 @@ pub fn render_start_script(p: &StartPlan) -> String {
         Some(dir) => s.push_str(&format!("export PATH={}:\"$PATH\"\n", sh_quote(dir))),
         None => {}
     }
+    for (name, value) in &p.variables {
+        s.push_str(&format!("export {name}={}\n", sh_quote(value)));
+    }
     // Asked before the plugin is configured, so the question loads nothing of devbox's.
     if p.hooks == Hooks::Opencode {
         let (lines, option) = opencode::server_choice(&tool, &p.phase_file);
@@ -92,10 +97,15 @@ pub fn render_start_script(p: &StartPlan) -> String {
     }
     if let (Hooks::Opencode, Some(plugin)) = (p.hooks, &p.hook_file) {
         // opencode merges this into the user's own config, so their plugins still load.
-        let config = serde_json::json!({ "plugin": [file_url(plugin)] });
+        let content = p
+            .variables
+            .iter()
+            .find(|(name, _)| *name == "OPENCODE_CONFIG_CONTENT");
+        let config =
+            opencode::with_plugin(content.map(|(_, value)| value.as_str()), file_url(plugin));
         s.push_str(&format!(
             "export OPENCODE_CONFIG_CONTENT={}\n",
-            sh_quote(&config.to_string())
+            sh_quote(&config)
         ));
     }
     match p.hooks {
@@ -217,6 +227,7 @@ mod tests {
             phase_file: "/d/phase".into(),
             workdir: "/w/x y".into(),
             setup: vec!["pnpm install".into()],
+            variables: vec![],
             tool_command: "claude".into(),
             tool_dir: None,
             generation: 1,
