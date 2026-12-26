@@ -1,4 +1,3 @@
-// crates/agents/src/model.rs
 use crate::state::{AgentState, CloseHow};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;

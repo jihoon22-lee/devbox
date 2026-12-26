@@ -67,7 +67,11 @@ impl Found {
 }
 
 impl AgentsService {
-    pub(super) async fn stored_answer(&self, name: &str, found: &Found) -> Result<Option<FolderAnswer>> {
+    pub(super) async fn stored_answer(
+        &self,
+        name: &str,
+        found: &Found,
+    ) -> Result<Option<FolderAnswer>> {
         let (name, owner) = (name.to_owned(), found.owner.clone());
         self.db
             .read(move |tx| chats::folder_answer(tx, &name, &owner))
