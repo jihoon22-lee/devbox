@@ -22,7 +22,7 @@ pub use dto::*;
 #[cfg(feature = "daemon")]
 pub use rules::ActivitySettings;
 #[cfg(feature = "daemon")]
-pub use service::{ActivityConfig, ActivityService, ProjectNames};
+pub use service::{ActivityConfig, ActivityService, ProjectNames, ThisMachine};
 #[cfg(feature = "daemon")]
 pub use store::{MIGRATIONS, Session, SessionSink, SinkError};
 

@@ -1,6 +1,11 @@
 //! Match complete project paths first, then distinct names in the privacy-filtered title.
 //! A collision or two unrelated project references leave the session unassigned.
-use super::privacy::REDACTED;
+use super::{
+    place::{Machine, localize},
+    privacy::REDACTED,
+};
+
+static NOWHERE: Machine = Machine::unknown();
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectMatch {
@@ -60,7 +65,7 @@ impl ProjectMatch {
     }
 }
 
-fn boundary(ch: char) -> bool {
+pub(super) fn boundary(ch: char) -> bool {
     // Punctuation internal to file names (., -, _, /) and combining marks are not boundaries.
     ch.is_whitespace() || "()[]{}<>\"'‘’“”|,:;=·•—–「」【】".contains(ch)
 }
@@ -173,12 +178,13 @@ fn matches_path(title: &str, root: &str, wrapped: bool) -> bool {
 }
 
 pub(crate) struct Matcher<'a> {
+    machine: &'a Machine,
     roots: Vec<(&'a str, &'a ProjectMatch)>,
     names: Vec<(String, &'a ProjectMatch)>,
 }
 
 impl<'a> Matcher<'a> {
-    pub(crate) fn new(profiles: &'a [ProjectMatch]) -> Self {
+    pub(crate) fn new(profiles: &'a [ProjectMatch], machine: &'a Machine) -> Self {
         let mut roots = Vec::new();
         let mut names = Vec::new();
         for p in profiles {
@@ -193,11 +199,16 @@ impl<'a> Matcher<'a> {
         }
         // At each path position only its deepest registered directory can own it.
         roots.sort_by_key(|(root, _)| std::cmp::Reverse(root.len()));
-        Self { roots, names }
+        Self {
+            machine,
+            roots,
+            names,
+        }
     }
 
     pub(crate) fn find(&self, title: &str) -> Option<&'a ProjectMatch> {
-        let mut title = title.replace(REDACTED, "\0").replace('\\', "/");
+        let title = title.replace(REDACTED, "\0").replace('\\', "/");
+        let mut title = localize(&title, self.machine)?;
         let mut found: Option<&ProjectMatch> = None;
         if title.contains('/') {
             // A query parameter may itself look like an absolute project path.
@@ -280,7 +291,7 @@ pub struct Attribution {
 
 /// Return the one project identified by the displayed title.
 pub fn attribute_title<'a>(title: &str, profiles: &'a [ProjectMatch]) -> Option<&'a ProjectMatch> {
-    Matcher::new(profiles).find(title)
+    Matcher::new(profiles, &NOWHERE).find(title)
 }
 
 /// 세션 목록을 프로젝트별로 집계한다. 미귀속은 별도로 반환한다.
@@ -291,7 +302,7 @@ pub fn attribute_sessions(
     use std::collections::HashMap;
     let mut map: HashMap<String, (usize, i64)> = HashMap::new();
     let mut unattributed = (0usize, 0i64);
-    let matcher = Matcher::new(profiles);
+    let matcher = Matcher::new(profiles, &NOWHERE);
     for (_app, title, duration) in sessions {
         match matcher.find(title) {
             Some(profile) => {

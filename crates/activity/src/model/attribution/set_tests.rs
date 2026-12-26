@@ -1,4 +1,4 @@
-use super::{ProjectMatch, attribute_title};
+use super::{Machine, Matcher, ProjectMatch};
 use std::{
     collections::{BTreeMap, HashSet},
     path::{Path, PathBuf},
@@ -205,8 +205,14 @@ fn count(rows: &[Row]) -> ResultSet {
     let mut ambiguous = 0;
     let mut correct = 0;
     for row in rows {
-        let actual =
-            attribute_title(&row.title, &row.profiles).map_or("-", |p| p.project_id.as_str());
+        let machine = Machine {
+            host: Some(row.host.clone()),
+            home: Some(row.home.clone()),
+            distro: Some(row.distro.clone()),
+        };
+        let actual = Matcher::new(&row.profiles, &machine)
+            .find(&row.title)
+            .map_or("-", |p| p.project_id.as_str());
         let hit = actual == row.expected;
         if row.ambiguous {
             ambiguous += 1;
@@ -308,9 +314,9 @@ fn the_count_reads_the_agreed_form() {
         Some((4, "project"))
     );
     let result = count(&rows);
-    assert_eq!(result.total, [2, 1, 1, 1]);
-    assert_eq!(result.misses, [1, 2]);
+    assert_eq!(result.total, [3, 0, 0, 2]);
+    assert!(result.misses.is_empty());
     rows[2].expected = "-".into();
-    assert_eq!(count(&rows).misses, [1, 2, 3]);
+    assert_eq!(count(&rows).misses, [3]);
     assert_eq!(fields("1\tproject-name", 3).err(), Some((3, "title")));
 }

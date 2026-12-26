@@ -2,7 +2,15 @@
 pub(super) async fn local_hostname() -> Option<String> {
     #[cfg(target_os = "linux")]
     {
-        read_hostname(std::path::Path::new("/proc/sys/kernel/hostname")).await
+        static HOST: tokio::sync::OnceCell<String> = tokio::sync::OnceCell::const_new();
+        HOST.get_or_try_init(|| async {
+            read_hostname(std::path::Path::new("/proc/sys/kernel/hostname"))
+                .await
+                .ok_or(())
+        })
+        .await
+        .ok()
+        .cloned()
     }
     #[cfg(not(target_os = "linux"))]
     {
