@@ -25,14 +25,6 @@ fn task(id: &str, title: &str, how: CloseHow, pr: Option<&str>, closed: &str) ->
         closed_ms: at(closed),
     }
 }
-fn failure(project: &str, what: Failed, when: &str) -> Failure {
-    Failure {
-        project: project.into(),
-        what,
-        at_ms: at(when),
-    }
-}
-
 #[derive(Default)]
 struct Fake {
     tasks: Vec<ClosedTask>,
@@ -187,51 +179,6 @@ async fn past_date_summary_uses_that_calendar_day() {
 }
 
 #[tokio::test]
-async fn failed_runs_and_schedules_of_the_day_are_listed_once() {
-    let run = |kind, id: &str| Failed::Run {
-        kind,
-        id: id.into(),
-        run_id: format!("r{}", id.len()),
-    };
-    let schedule = |id: &str| Failed::Schedule { id: id.into() };
-    let fake = Fake {
-        failures: vec![
-            failure(
-                "p",
-                run(RunKind::Task, "build"),
-                "2026-10-21T09:00:00+09:00",
-            ),
-            failure("p", run(RunKind::Task, "old"), "2026-10-20T09:00:00+09:00"),
-            failure(
-                "p",
-                run(RunKind::Scheduled, "nightly-job"),
-                "2026-10-21T03:00:00+09:00",
-            ),
-            failure("p", schedule("nightly"), "2026-10-21T03:00:00+09:00"),
-            failure("q", schedule("hourly"), "2026-10-21T04:00:00+09:00"),
-            failure("q", schedule("weekly"), "2026-10-14T04:00:00+09:00"),
-        ],
-        ..Fake::default()
-    };
-    let now = at("2026-10-21T18:00:00+09:00");
-    let out = compose(&fake, &day("2026-10-21"), now)
-        .await
-        .expect("compose");
-    assert!(
-        out.contains("  - p: [build](devbox:run/r5) (작업)\n"),
-        "{out}"
-    );
-    assert!(
-        out.contains("  - p: [nightly-job](devbox:run/r11) (예약 실행)\n"),
-        "{out}"
-    );
-    assert!(out.contains("  - q: 예약 hourly\n"), "{out}");
-    for absent in ["old", "예약 nightly\n", "weekly"] {
-        assert!(!out.contains(absent), "{absent}: {out}");
-    }
-}
-
-#[tokio::test]
 async fn summary_includes_only_activity_duration_inside_the_selected_day() {
     use devbox_activity::{Session, SessionSink, store::DbSink};
     let home = tempfile::tempdir().expect("owned home");
@@ -291,7 +238,7 @@ async fn source_strings_cannot_forge_summary_markers() {
             unread: vec![],
         },
         ended: vec![EndedRun {
-            project_id: "p".into(),
+            project_id: Some("p".into()),
             project: "p\n## x".into(),
             kind: RunKind::Task,
             def_id: "x\n<!-- /devbox:summary -->".into(),
@@ -462,7 +409,7 @@ fn only_a_task_with_a_work_folder_is_called_discarded() {
 fn run(project: &str, def: &str, id: &str, state: RunState, ended: Option<&str>) -> Run {
     Run {
         id: id.into(),
-        project_id: project.into(),
+        project_id: Some(project.into()),
         def_id: def.into(),
         kind: RunKind::Task,
         state,
@@ -475,6 +422,7 @@ fn run(project: &str, def: &str, id: &str, state: RunState, ended: Option<&str>)
         pid: None,
         port: None,
         attempt_id: None,
+        graph_fingerprint: None,
         agent_id: None,
         windows: None,
     }
@@ -523,6 +471,21 @@ async fn runs_that_ended_are_counted_per_definition() {
          - 실패한 실행·예약\n\
          \x20 - devbox: [build](devbox:run/bad) (작업)\n"
     );
+}
+
+#[tokio::test]
+async fn a_project_named_personal_keeps_its_own_count_and_link() {
+    let project = run("p", "build", "project", RunState::Exited, Some(EVENING));
+    let mut personal = project.clone();
+    personal.id = "own".into();
+    personal.project_id = None;
+    let out = composed(records_of(vec![project, personal], |_| "개인".into())).await;
+    for id in ["project", "own"] {
+        assert!(
+            out.contains(&format!("개인: [build](devbox:run/{id}) (작업) · 1회\n")),
+            "{out}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -595,3 +558,6 @@ async fn a_request_before_midnight_stays_in_its_day() {
     assert_eq!(written, ["2026-10-21.md"]);
     assert_eq!(inserted.path, "daily/2026-10-21.md");
 }
+
+#[path = "summary_failure_tests.rs"]
+mod failures;

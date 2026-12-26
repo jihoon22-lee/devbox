@@ -152,6 +152,7 @@ async fn filters_select_and_bind_the_cursor() {
             task("build"),
             task("t"),
             schedule("nightly", "t"),
+            schedule("unknown", "t"),
             schedule("weekly", "t"),
         ],
     )
@@ -175,6 +176,7 @@ async fn filters_select_and_bind_the_cursor() {
     );
     put(&f, vec![failed, live]).await;
     claim(&f, &f.project, "nightly", 1, ScheduleOutcome::Failed, "f").await;
+    claim(&f, &f.project, "unknown", 1, ScheduleOutcome::Unknown, "f").await;
     claim(&f, &f.project, "weekly", 1, ScheduleOutcome::Claimed, "f").await;
 
     let text = OverviewQuery {
@@ -186,7 +188,7 @@ async fn filters_select_and_bind_the_cursor() {
         kinds: vec![OverviewGroup::Schedule],
         ..all()
     };
-    assert_eq!(ids(&ask(&f, kinds).await), ["nightly", "weekly"]);
+    assert_eq!(ids(&ask(&f, kinds).await), ["nightly", "unknown", "weekly"]);
     let states = |state| OverviewQuery {
         states: vec![state],
         ..all()
@@ -199,7 +201,10 @@ async fn filters_select_and_bind_the_cursor() {
         ids(&ask(&f, states(OverviewState::Live)).await),
         ["web", "weekly"]
     );
-    assert_eq!(ids(&ask(&f, states(OverviewState::Other)).await), ["t"]);
+    assert_eq!(
+        ids(&ask(&f, states(OverviewState::Other)).await),
+        ["t", "unknown"]
+    );
     let long = OverviewQuery {
         text: Some("x".repeat(500)),
         ..all()
@@ -245,6 +250,14 @@ async fn overview_budget() {
         )
         .await;
     }
+    f.db.write(|tx| {
+        for n in 0..200 {
+            crate::store::define(tx, &RunOwner::Personal, &task(&format!("mine-{n:03}")))?;
+        }
+        Ok(())
+    })
+    .await
+    .expect("personal definitions");
     for chunk in 0..20_u64 {
         put(
             &f,

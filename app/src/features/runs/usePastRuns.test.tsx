@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { Run } from "../../rpc/gen/rpc";
+import type { Run, RunOwner } from "../../rpc/gen/rpc";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { PastRunPicker } from "./PastRunPicker";
 import { RunWire, runFixture } from "./test-wire";
@@ -37,16 +37,16 @@ const runs = (from: number, to: number, defId = "web") =>
   Array.from({ length: to - from + 1 }, (_, i) => run(to - i, defId));
 const ids = () => latest.runs.map((item) => item.id);
 
-function Screen() {
-  latest = usePastRuns({ kind: "project", id: "p" }, "web");
+function Screen({ owner }: { owner: RunOwner }) {
+  latest = usePastRuns(owner, "web");
   return null;
 }
-async function mount(history: Run[]) {
+async function mount(history: Run[], owner: RunOwner = { kind: "project", id: "p" }) {
   const wire = new RunWire();
   wire.history = history;
   render(
     <RpcProvider client={wire.client}>
-      <Screen />
+      <Screen owner={owner} />
     </RpcProvider>,
   );
   await loaded();
@@ -84,6 +84,16 @@ test("다른 정의의 실행 5,000개 뒤에 있는 실행 130개가 100개와 
   expect(params(wire)).toMatchObject([
     { projectId: "p", defId: "web", limit: 100, cursor: { at: "newest" } },
     { projectId: "p", defId: "web", limit: 100, cursor: { at: "after", id: "web-00031" } },
+  ]);
+});
+
+test("개인 작업의 지난 실행은 프로젝트 없이 소유자로 읽는다", async () => {
+  const wire = await mount(runs(1, 130), { kind: "personal" });
+  await more();
+  expect(latest.runs).toHaveLength(130);
+  expect(params(wire)).toMatchObject([
+    { owner: { kind: "personal" }, projectId: null, defId: "web", cursor: { at: "newest" } },
+    { owner: { kind: "personal" }, projectId: null, defId: "web", cursor: { at: "after", id: "web-00031" } },
   ]);
 });
 
@@ -143,7 +153,7 @@ test("상자는 고른 값과 초점을 지키고 [이전 실행 더 보기]로 
   wire.history = runs(1, 130);
   render(
     <RpcProvider client={wire.client}>
-      <PastRunPicker projectId="p" defId="web" value={run(100).id} onPick={vi.fn()} />
+      <PastRunPicker owner={{ kind: "project", id: "p" }} defId="web" value={run(100).id} onPick={vi.fn()} />
     </RpcProvider>,
   );
   await loaded();
@@ -166,7 +176,13 @@ test("다음 쪽을 읽지 못하면 그렇게 적고 다시 읽는다", async (
   wire.history = runs(1, 130);
   render(
     <RpcProvider client={wire.client}>
-      <PastRunPicker projectId="p" defId="web" value={run(100).id} shown={run(100)} onPick={vi.fn()} />
+      <PastRunPicker
+        owner={{ kind: "project", id: "p" }}
+        defId="web"
+        value={run(100).id}
+        shown={run(100)}
+        onPick={vi.fn()}
+      />
     </RpcProvider>,
   );
   await loaded();
@@ -186,7 +202,13 @@ test("읽은 쪽보다 오래된 보고 있는 실행은 개수에 넣지 않는
   wire.history = runs(1, 130);
   render(
     <RpcProvider client={wire.client}>
-      <PastRunPicker projectId="p" defId="web" value={run(1).id} shown={run(1)} onPick={vi.fn()} />
+      <PastRunPicker
+        owner={{ kind: "project", id: "p" }}
+        defId="web"
+        value={run(1).id}
+        shown={run(1)}
+        onPick={vi.fn()}
+      />
     </RpcProvider>,
   );
   await loaded();
@@ -199,7 +221,7 @@ test("마지막 쪽이 오면 사라지는 [이전 실행 더 보기]의 초점�
   wire.history = runs(1, 130);
   render(
     <RpcProvider client={wire.client}>
-      <PastRunPicker projectId="p" defId="web" value={run(100).id} onPick={vi.fn()} />
+      <PastRunPicker owner={{ kind: "project", id: "p" }} defId="web" value={run(100).id} onPick={vi.fn()} />
     </RpcProvider>,
   );
   await loaded();

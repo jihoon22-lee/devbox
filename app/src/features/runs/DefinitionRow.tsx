@@ -4,7 +4,7 @@ import { Button, Menu, StatusDot } from "../../ui";
 import { openItems, rowOpener } from "../../workbench/menus";
 import { rowKey, shortId } from "./overview";
 import s from "./RunsPage.module.css";
-import { dayText, liveRun, runPlace, runStateLabel, runTone, scheduleResultLabel } from "./runPresentation";
+import { dayText, liveRun, runPlace, runStateLabel, runTone, scheduleResultText } from "./runPresentation";
 
 /** What a row's buttons do. One object for the life of the list, so that rows stay memoized. */
 export interface RowHandlers {
@@ -12,6 +12,8 @@ export interface RowHandlers {
   stop(run: Run, undoable: boolean): void;
   restart(run: Run): void;
   edit(row: OverviewRow): void;
+  /** Shows what a personal schedule runs, to be confirmed. */
+  review(row: OverviewRow): void;
   remove(row: OverviewRow): void;
 }
 
@@ -30,7 +32,7 @@ function scheduleTone(row: OverviewRow): { tone: "idle" | "progress" | "ok" | "d
         : result === "succeeded"
           ? "ok"
           : "idle";
-  return { tone, label: scheduleResultLabel[result] };
+  return { tone, label: scheduleResultText(result, row.owner) };
 }
 
 export const DefinitionName = memo(function DefinitionName({
@@ -67,6 +69,8 @@ export const DefinitionName = memo(function DefinitionName({
   const dot = row.schedule
     ? scheduleTone(row)
     : { tone: runTone(run), label: run ? runStateLabel[run.state] : "미실행" };
+  // A daemon that ended during the start leaves no run, and nobody knows what had started.
+  const unstarted = row.schedule?.last?.result === "unknown" ? dot.label : "아직 실행하지 않았습니다";
   const name = (
     <>
       <StatusDot tone={dot.tone} label={dot.label} />
@@ -89,15 +93,17 @@ export const DefinitionName = memo(function DefinitionName({
           {name}
         </Button>
       ) : (
-        <span
-          className={s.unstarted}
-          title={label === row.id ? "아직 실행하지 않았습니다" : `${label} · 아직 실행하지 않았습니다`}
-          {...mark}
-        >
+        <span className={s.unstarted} title={label === row.id ? unstarted : `${label} · ${unstarted}`} {...mark}>
           {name}
         </span>
       )}
-      <span title={next === undefined ? undefined : `다음 ${dayText(next)} = ${new Date(next).toISOString()} (UTC)`}>
+      <span
+        title={
+          next === undefined
+            ? undefined
+            : `다음 ${dayText(next, row.schedule?.cron)} = ${new Date(next).toISOString()} (UTC)`
+        }
+      >
         {line}
       </span>
       {row.definition.state === "known" && row.definition.needsApproval && (
@@ -175,12 +181,18 @@ export const DefinitionActions = memo(function DefinitionActions({
   const run = row.run?.run;
   const live = liveRun(run);
   const primary = live ? "중지" : "시작";
+  const consent = row.schedule?.consent;
   return (
     <div className={s.actions}>
+      {consent === "changed" && (
+        <Button size="sm" aria-label={`${label} 확인하기`} onClick={() => handlers.review(row)}>
+          확인하기
+        </Button>
+      )}
       <Button
         size="sm"
         disabled={busy}
-        key={JSON.stringify([primary, row.owner.id, live ? run?.id : (row.schedule?.task ?? row.id)])}
+        key={JSON.stringify([primary, row.owner, live ? run?.id : (row.schedule?.task ?? row.id)])}
         aria-label={`${label} ${primary}`}
         onClick={() => (live && run ? handlers.stop(run, true) : handlers.start(row))}
       >
@@ -196,6 +208,7 @@ export const DefinitionActions = memo(function DefinitionActions({
         items={[
           ...(run ? openItems({ kind: "run", id: run.id }) : []),
           { label: "재시작", disabled: !run, onSelect: () => run && handlers.restart(run) },
+          ...(consent ? [{ label: "예약 사용…", afterClose: true, onSelect: () => handlers.review(row) }] : []),
           { label: "수정", afterClose: true, onSelect: () => handlers.edit(row) },
           {
             label: "삭제",

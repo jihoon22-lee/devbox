@@ -2,6 +2,7 @@ use super::*;
 
 fn source() -> LogSource {
     LogSource::Run {
+        attempt_id: None,
         run_id: "fixture".into(),
     }
 }
@@ -48,6 +49,7 @@ async fn matching_page(
         .iter()
         .map(|path| ResolvedSource {
             source: LogSource::Run {
+                attempt_id: None,
                 run_id: path
                     .file_name()
                     .expect("filename")
@@ -212,4 +214,21 @@ async fn reverse_page_accounts_for_json_escaping_and_never_loses_a_deferred_row(
         found.iter().eq(lines.iter().rev()),
         "wrong order or repeated record"
     );
+}
+
+#[test]
+fn reverse_search_reads_the_invocation_even_without_a_marker_in_the_page() {
+    let temp = tempfile::tempdir().expect("log");
+    let path = temp.path().join("run.log");
+    std::fs::write(
+        &path,
+        "2026-01-01T00:00:00Z\t@older\to\tneedle\n2026-01-01T00:00:01Z\t@new\to\tneedle\n",
+    )
+    .expect("log");
+    let mut input = reader(&path, None);
+    let found = input
+        .head(&absent(), &CancellationToken::new())
+        .expect("scan")
+        .expect("match");
+    assert!(matches!(&found.1.src,LogSource::Run{attempt_id:Some(id),..} if id=="new"));
 }

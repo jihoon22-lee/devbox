@@ -13,12 +13,16 @@ import { messageText } from "../../rpc/messages";
 import { pacersOf, useRpcMutation } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { readRuntimeList } from "../../rpc/runtimePages";
-import { Banner, ConfirmDialog, useToasts } from "../../ui";
+import { Banner, Button, ConfirmDialog, Dialog, useToasts } from "../../ui";
 import { isProjectTrustError, useProjectTrust } from "../projects/useProjectTrust";
 import { DefineDialog } from "./DefineDialog";
+import { dependentsOf, keptBy } from "./dependents";
 import { containerStateLabel } from "./dockerText";
+import { ownerKey } from "./overview";
+import { ownedBy, ownerOf, projectOf } from "./owner";
 import { requestRunStopUndo } from "./RunStopUndo";
-import { liveRun } from "./runPresentation";
+import { kindLabel, liveRun } from "./runPresentation";
+import { ScheduleReview } from "./ScheduleReview";
 
 /** As long as the app waits for other reads before it gives up. */
 const READ_MS = 5_000;
@@ -31,16 +35,87 @@ interface Picked {
   list: DefinitionList;
 }
 
+interface Failed {
+  error: RpcError;
+  /** The definition to look at: its folder kept the run from starting. */
+  moved?: { owner: RunOwner; id: string };
+}
+
+/** What a refusal for a changed container adds: the state it is in now. */
+function stateNow(failure: RpcError): string {
+  const state = (failure.detail as { state?: unknown } | undefined)?.state;
+  return failure.code === "runtime.container_changed" && typeof state === "string"
+    ? ` 지금은 ${containerStateLabel(state)}입니다.`
+    : "";
+}
+
+/** The step a refusal for its folder names: the pressed definition, or one it depends on. */
+function movedStep({ code, detail }: RpcError, owner?: RunOwner): Failed["moved"] {
+  const id = (detail as { id?: unknown } | undefined)?.id;
+  return code === "runtime.folder_changed" && owner && typeof id === "string" ? { owner, id } : undefined;
+}
+
+function deleteBody({ label, definition, list }: Picked): string {
+  const id = definition.def.id;
+  const sourceText =
+    definition.source === "projectFile"
+      ? `.devbox/devbox.toml에서 ${id} 정의를 삭제합니다.`
+      : `이 PC 저장소에서 ${id} 정의를 삭제합니다.`;
+  const dependents = dependentsOf(list.defs, id).map((row) => row.def.id);
+  const parts = [label, sourceText];
+  if (dependents.length > 0) parts.push(`참조 중인 항목: ${dependents.join(", ")}.`);
+  if (list.shadowed.some((row) => row.def.id === id)) parts.push("삭제하면 가려져 있던 이 PC 정의가 다시 적용됩니다.");
+  parts.push("기존 실행 로그와 이미 실행 중인 프로세스는 유지됩니다.");
+  return parts.join(" ");
+}
+
+/** Deleting `picked`, or what has to go first: the daemon keeps what another definition needs. */
+function DeleteDialog({
+  picked,
+  onClose,
+  onDelete,
+}: {
+  picked: Picked;
+  onClose: () => void;
+  onDelete: () => void;
+}): ReactNode {
+  const { def } = picked.definition;
+  const title = `${kindLabel[def.kind]} 정의 삭제`;
+  const kept = keptBy(picked.list, def.id).map((row) => `${kindLabel[row.def.kind]} ‘${row.def.id}’`);
+  if (kept.length > 0)
+    return (
+      <Dialog
+        open
+        title={title}
+        description={`‘${def.id}’ 정의는 지금 삭제할 수 없습니다. 이 정의를 쓰는 항목을 먼저 바꾸거나 삭제해 주세요: ${kept.join(", ")}.`}
+        onOpenChange={(open) => !open && onClose()}
+        footer={<Button onClick={onClose}>닫기</Button>}
+      />
+    );
+  return (
+    <ConfirmDialog
+      open
+      title={title}
+      body={deleteBody(picked)}
+      confirmLabel="삭제"
+      onCancel={onClose}
+      onConfirm={onDelete}
+    />
+  );
+}
+
 /** The actions of the run list. Each takes its owner from the row that was pressed, never from the scope. */
 export function useRunActions(
+  ownerLabel: (id: string) => string,
   /** A run that a start or a restart made, and the one it follows, read at the click. */
   onRun: (run: Run, previousId?: string) => void,
-  ownerLabel: (id: string) => string,
 ): {
   start(owner: RunOwner, id: string, previousId?: string): void;
   stop(run: Run, undoable?: boolean): void;
   restart(run: Run): void;
   edit(owner: RunOwner, id: string): void;
+  /** Personal schedules alone are confirmed one by one. */
+  review(id: string): void;
   remove(owner: RunOwner, id: string, run?: Run): void;
   containerAction(kind: "start" | "stop" | "restart", row: ContainerInfo): void;
   busy: boolean;
@@ -55,7 +130,7 @@ export function useRunActions(
   const container = useRpcMutation("runtime.container_action");
   // Not keyed by project: an approval that is open stays when the scope changes.
   const trust = useProjectTrust("runs");
-  const [error, setError] = useState<RpcError>();
+  const [failed, setFailed] = useState<Failed>();
   const [notice, setNotice] = useState<string>();
   const [busy, setBusy] = useState(false);
   const active = useRef(false);
@@ -70,38 +145,44 @@ export function useRunActions(
   const [confirm, setConfirm] = useState<Run>();
   const [editing, setEditing] = useState<Picked>();
   const [deleting, setDeleting] = useState<Picked>();
+  const [reviewing, setReviewing] = useState<string>();
   const reload = () => {
     for (const pacer of pacersOf(qc, ["runtime.overview"])) pacer.now();
   };
-  const refresh = (projectId: string, runId?: string) => {
+  const refresh = (owner: RunOwner, runId?: string) => {
     reload();
     return Promise.all([
-      qc.invalidateQueries({ queryKey: ["runtime.list", { projectId, cursor: null }] }),
+      qc.invalidateQueries({ queryKey: ["runtime.list", { ...ownedBy(owner), cursor: null }] }),
       qc.invalidateQueries({ queryKey: runId ? ["runtime.get", { runId }] : ["runtime.get"] }),
     ]);
   };
-  const withTrust = async (projectId: string, operation: () => Promise<Run>) => {
+  /** Only a project has commands to approve. */
+  const withTrust = async (owner: RunOwner, operation: () => Promise<Run>) => {
+    const projectId = projectOf(owner);
     try {
       return await operation();
     } catch (error) {
-      if (!(error instanceof RpcError) || !isProjectTrustError(error)) throw error;
+      if (!(error instanceof RpcError) || !isProjectTrustError(error) || projectId === undefined) throw error;
       if (!(await trust.ensure({ id: projectId, operation: "run", worktrees: [], agentId: null, worktree: null })))
         return undefined;
       // Exactly one retry after this approval. A second stale result is visible.
       return await operation();
     }
   };
-  const fail = (failure: unknown) => setError(failure instanceof RpcError ? failure : new RpcError("internal"));
-  const perform = async (operation: () => Promise<void>) => {
+  const fail = (failure: unknown, owner?: RunOwner) => {
+    const error = failure instanceof RpcError ? failure : new RpcError("internal");
+    setFailed({ error, moved: movedStep(error, owner) });
+  };
+  const perform = async (operation: () => Promise<void>, owner?: RunOwner) => {
     if (active.current) return;
     active.current = true;
     setBusy(true);
-    setError(undefined);
+    setFailed(undefined);
     setNotice(undefined);
     try {
       await operation();
     } catch (failure) {
-      fail(failure);
+      fail(failure, owner);
     } finally {
       active.current = false;
       setBusy(false);
@@ -110,15 +191,16 @@ export function useRunActions(
   // Reads the definition for a dialog. The buttons stay enabled, so the focus stays on the row.
   const pick = async (owner: RunOwner, id: string, open: (picked: Picked) => void) => {
     reading.current?.abort();
-    const label = ownerLabel(owner.id);
-    setError(undefined);
+    const projectId = projectOf(owner);
+    const label = projectId === undefined ? "개인" : ownerLabel(projectId);
+    setFailed(undefined);
     setNotice(undefined);
     // Only the most recent choice may open a dialog or report an error.
     const abort = new AbortController();
     reading.current = abort;
     const limit = setTimeout(() => abort.abort(), READ_MS);
     try {
-      const list = await readRuntimeList(client, { projectId: owner.id, cursor: null }, abort.signal);
+      const list = await readRuntimeList(client, { ...ownedBy(owner), cursor: null }, abort.signal);
       if (reading.current !== abort) return;
       const definition = list.defs.find((row) => row.def.id === id);
       if (definition) open({ owner, label, definition, list });
@@ -129,20 +211,22 @@ export function useRunActions(
     } catch (failure) {
       if (reading.current !== abort) return;
       if (abort.signal.aborted) setNotice("폴더가 제때 답하지 않았습니다.");
-      else fail(failure);
+      else fail(failure, owner);
     } finally {
       clearTimeout(limit);
       if (reading.current === abort) reading.current = undefined;
     }
   };
-  const restartRun = (run: Run) =>
-    perform(async () => {
-      const result = await withTrust(run.projectId, () => restart.mutateAsync({ runId: run.id }));
+  const restartRun = (run: Run) => {
+    const owner = ownerOf(run);
+    return perform(async () => {
+      const result = await withTrust(owner, () => restart.mutateAsync({ runId: run.id }));
       if (result) {
         onRun(result, run.id);
-        await refresh(run.projectId, result.id);
+        await refresh(owner, result.id);
       }
-    });
+    }, owner);
+  };
   const stopRun = (run: Run, undoable: boolean) =>
     perform(async () => {
       const result = await stop.mutateAsync({ runId: run.id });
@@ -153,40 +237,24 @@ export function useRunActions(
           ? { undo: () => requestRunStopUndo({ run: result, client, generation }) }
           : {}),
       });
-      await refresh(run.projectId, result.id);
+      await refresh(ownerOf(run), result.id);
     });
   const deleteDefinition = ({ owner, definition }: Picked) =>
     perform(async () => {
       try {
-        await undefine.mutateAsync({ projectId: owner.id, id: definition.def.id, expected: definition });
+        await undefine.mutateAsync({ ...ownedBy(owner), id: definition.def.id, expected: definition });
       } catch (error) {
         if (
           error instanceof RpcError &&
           (error.code === "runtime.definition_changed" || error.code === "projects.trust_preview_stale")
         ) {
-          await refresh(owner.id);
+          await refresh(owner);
         }
         throw error;
       }
-      await refresh(owner.id);
+      await refresh(owner);
       useToasts.getState().push({ tone: "info", title: `${definition.def.id} 정의 삭제됨` });
     });
-  const deleteBody = ({ label, definition, list }: Picked) => {
-    const id = definition.def.id;
-    const sourceText =
-      definition.source === "projectFile"
-        ? `.devbox/devbox.toml에서 ${id} 정의를 삭제합니다.`
-        : `이 PC 저장소에서 ${id} 정의를 삭제합니다.`;
-    const dependents = list.defs
-      .filter((row) => (row.def.kind === "schedule" ? row.def.task === id : row.def.dependsOn.includes(id)))
-      .map((row) => row.def.id);
-    const parts = [label, sourceText];
-    if (dependents.length > 0) parts.push(`참조 중인 항목: ${dependents.join(", ")}.`);
-    if (list.shadowed.some((row) => row.def.id === id))
-      parts.push("삭제하면 가려져 있던 이 PC 정의가 다시 적용됩니다.");
-    parts.push("기존 실행 로그와 이미 실행 중인 프로세스는 유지됩니다.");
-    return parts.join(" ");
-  };
   const readContainers = () => qc.invalidateQueries({ queryKey: ["runtime.containers"] });
   // A refusal means that the list is old: it is read at once, whatever the reason.
   const act = async (params: ContainerActionParams) => {
@@ -198,13 +266,6 @@ export function useRunActions(
       void readContainers();
       throw error;
     }
-  };
-  /** What a refusal for a changed container adds: the state it is in now. */
-  const stateNow = (failure: RpcError) => {
-    const state = (failure.detail as { state?: unknown } | undefined)?.state;
-    return failure.code === "runtime.container_changed" && typeof state === "string"
-      ? ` 지금은 ${containerStateLabel(state)}입니다.`
-      : "";
   };
   const containerAction = (kind: "start" | "stop" | "restart", row: ContainerInfo) =>
     void perform(async () => {
@@ -222,21 +283,23 @@ export function useRunActions(
           : {}),
       });
     });
+  const moved = failed?.moved;
   return {
     start: (owner, id, previousId) =>
       void perform(async () => {
-        const result = await withTrust(owner.id, () => start.mutateAsync({ projectId: owner.id, id, worktree: null }));
+        const result = await withTrust(owner, () => start.mutateAsync({ ...ownedBy(owner), id, worktree: null }));
         if (result) {
           onRun(result, previousId);
-          await refresh(owner.id, result.id);
+          await refresh(owner, result.id);
         }
-      }),
+      }, owner),
     stop: (run, undoable = true) => {
       if (run.kind !== "service") setConfirm(run);
       else void stopRun(run, undoable);
     },
     restart: (run) => void restartRun(run),
     edit: (owner, id) => void pick(owner, id, setEditing),
+    review: setReviewing,
     remove: (owner, id, run) => {
       if (run?.kind === "service" && liveRun(run)) {
         setNotice("실행 중인 서비스는 먼저 중지한 뒤 삭제해 주세요.");
@@ -248,10 +311,19 @@ export function useRunActions(
     busy: busy || trust.pending,
     feedback: (
       <>
-        {error && (
-          <Banner tone="danger">
-            {messageText(error.code, error.detail, error.diagnosticId)}
-            {stateNow(error)}
+        {failed && (
+          <Banner
+            tone="danger"
+            actions={
+              moved && (
+                <Button size="sm" onClick={() => void pick(moved.owner, moved.id, setEditing)}>
+                  수정
+                </Button>
+              )
+            }
+          >
+            {messageText(failed.error.code, failed.error.detail, failed.error.diagnosticId)}
+            {stateNow(failed.error)}
           </Banner>
         )}
         {notice && <Banner tone="warn">{notice}</Banner>}
@@ -273,22 +345,22 @@ export function useRunActions(
         )}
         {editing && (
           <DefineDialog
-            key={`${editing.owner.id}/${editing.definition.def.id}`}
-            projectId={editing.owner.id}
-            projectLabel={editing.label}
+            key={`${ownerKey(editing.owner)}/${editing.definition.def.id}`}
+            owner={editing.owner}
+            projectLabel={editing.owner.kind === "project" ? editing.label : undefined}
             definition={editing.definition}
             onClose={() => setEditing(undefined)}
             onSaved={reload}
           />
         )}
+        {reviewing !== undefined && (
+          <ScheduleReview key={reviewing} id={reviewing} onClose={() => setReviewing(undefined)} />
+        )}
         {deleting && (
-          <ConfirmDialog
-            open
-            title={`${deleting.definition.def.kind === "service" ? "서비스" : deleting.definition.def.kind === "schedule" ? "예약" : "작업"} 정의 삭제`}
-            body={deleteBody(deleting)}
-            confirmLabel="삭제"
-            onCancel={() => setDeleting(undefined)}
-            onConfirm={() => {
+          <DeleteDialog
+            picked={deleting}
+            onClose={() => setDeleting(undefined)}
+            onDelete={() => {
               const target = deleting;
               setDeleting(undefined);
               void deleteDefinition(target);

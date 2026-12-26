@@ -104,7 +104,7 @@ fn accept_setup_leaves_prod_binary_and_template_untouched() {
     let calls = std::fs::read_to_string(home.join("systemctl-calls")).expect("fixture result");
     assert_eq!(
         calls,
-        "--user daemon-reload \n--user enable devbox-accept@accept.socket devbox-accept@accept.service devbox-accept-tmux@accept.service \n--user start devbox-accept@accept.socket devbox-accept-tmux@accept.service \n--user restart devbox-accept@accept.service \n"
+        "--user daemon-reload \n--user enable devbox-accept@accept.socket devbox-accept@accept.service devbox-accept-tmux@accept.service \n--user start devbox-accept@accept.socket devbox-accept-tmux@accept.service \n--user show --property=ActiveState,MainPID -- devbox-accept@accept.service \n--user restart devbox-accept@accept.service \n"
     );
 }
 
@@ -146,11 +146,12 @@ fn accept_setup_restarts_the_daemon_only_when_its_install_changed_or_when_asked(
     assert!(!second.contains("--user restart"), "{second}");
     assert_eq!(step["ok"], true);
     assert_eq!(step["message"], "건너뜀(변경 없음)");
-    // [다시 설정] and [다시 시도] pass --restart: restarted after the reload, without asking.
+    // [다시 설정] and [다시 시도] pass --restart: restarted after the reload, once it is known that the
+    // daemon is not still starting.
     let (third, step) = setup(&["setup", "--json", "--restart"]);
     assert!(third.starts_with("--user daemon-reload \n"), "{third}");
-    assert!(third.ends_with(restart), "{third}");
-    assert!(!third.contains("--user show"), "{third}");
+    let asked = "--user show --property=ActiveState,MainPID -- devbox-accept@accept.service \n";
+    assert!(third.ends_with(&format!("{asked}{restart}")), "{third}");
     assert_eq!(step["message"], "");
 }
 

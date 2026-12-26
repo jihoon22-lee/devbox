@@ -1,4 +1,4 @@
-use crate::{R, RuntimeService, service::project_error};
+use crate::{R, RunOwner, RuntimeService, service::project_error};
 use devbox_projects::{ListProjects, TrustPreviewStatus};
 use devbox_protocol::Fail;
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
@@ -162,6 +162,11 @@ impl RuntimeService {
             return Ok(());
         }
         self.initialize_runs().await?;
+        // Start personal scheduling before any project watcher or mount is read.
+        if self.execution.is_some() {
+            let mut scheduler_slot = self.scheduler.lock().await;
+            *scheduler_slot = Some(crate::scheduler::Scheduler::launch(self.clone()).await?);
+        }
         // Any queued notification schedules a complete digest comparison, so one slot
         // coalesces bursts without retaining unbounded file event paths.
         let (send, mut receive) = mpsc::channel(1);
@@ -182,6 +187,9 @@ impl RuntimeService {
         };
         let mut project_events = self.hub.subscribe("projects.changed");
         let initial = self.refresh(&mut state, &interesting, false).await;
+        // The first successful watcher read can be the baseline, not a change.
+        // Revisit projects with the original startup cutoffs still in their timers.
+        self.watcher_ready.notify_one();
         let mut backoff = Duration::from_secs(1);
         let mut rearm = state.next_scan(initial, retry, &mut backoff);
         let cancel = CancellationToken::new();
@@ -233,10 +241,6 @@ impl RuntimeService {
             }
         });
         *slot = Some(WatchHandle { cancel, join });
-        if self.execution.is_some() {
-            let mut scheduler_slot = self.scheduler.lock().await;
-            *scheduler_slot = Some(crate::scheduler::Scheduler::launch(self.clone()).await?);
-        }
         Ok(())
     }
 
@@ -293,7 +297,10 @@ impl RuntimeService {
             .into_iter()
             .flatten()
             {
-                if directory.is_dir() {
+                if tokio::fs::metadata(&directory)
+                    .await
+                    .is_ok_and(|m| m.is_dir())
+                {
                     wanted
                         .entry(directory)
                         .or_default()
@@ -370,7 +377,10 @@ impl RuntimeService {
         let mut writer_failed = false;
         let mut pending = false;
         for project in projects {
-            let _guard = self.project_lock(&project.id).await;
+            let owner = RunOwner::Project {
+                id: project.id.clone(),
+            };
+            let _guard = self.owner_lock(&owner).await;
             let fingerprint = match self.projects.run_config_status(&project.id).await {
                 Ok(state) => fingerprint(&state.digest, &state.trust),
                 Err(Fail::Internal(_)) => {
@@ -395,7 +405,7 @@ impl RuntimeService {
                     writer_failed = true;
                     continue;
                 };
-                self.changed(&project.id, rev);
+                self.changed(&owner, rev);
             }
             // List/define share this project lock. Keep the previous observation
             // on errors so the next scan can publish the same edit after repair.

@@ -77,9 +77,19 @@ fn validate_schema_versions(
 pub fn current_rev(tx: &Transaction<'_>) -> rusqlite::Result<u64> {
     revision(tx)
 }
+// Lets a test fail a publication after the link, or the copy itself, as a disk error would.
+#[cfg(test)]
+thread_local!(static FAIL_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+#[cfg(test)]
+thread_local!(static FAIL_COPY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
 // Directory fsync makes publication and retention ordering durable on the WSL host.
 #[cfg(unix)]
 fn sync_directory(dir: &Path) -> Result<(), CoreError> {
+    #[cfg(test)]
+    if FAIL_SYNC.get() {
+        return Err(invalid("injected sync failure"));
+    }
     std::fs::File::open(dir)
         .and_then(|f| f.sync_all())
         .map_err(crate::io_err("sync backups directory"))
@@ -88,12 +98,81 @@ fn sync_directory(dir: &Path) -> Result<(), CoreError> {
 fn sync_directory(_: &Path) -> Result<(), CoreError> {
     Ok(())
 }
+mod receipt;
+use receipt::Source;
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Receipt {
+    name: String,
+    batch: Vec<(String, u32)>,
+    #[serde(default)]
+    source: Option<Source>,
+}
+/// A stop right after the link leaves `name` without its receipt. The staged receipt
+/// and the staged copy that is the very same file prove Devbox made it; a file of that
+/// name alone proves nothing. Removes all three: the copy may predate work done since,
+/// so it is taken again, and the backup before stays until that one is published.
+#[cfg(unix)]
+fn discard_publication(dir: &Path, name: &str) -> Result<(), CoreError> {
+    use std::os::unix::fs::MetadataExt;
+    let identity = |path: &Path| {
+        std::fs::symlink_metadata(path)
+            .ok()
+            .filter(|m| m.file_type().is_file())
+            .map(|m| (m.dev(), m.ino()))
+    };
+    let Some(target) = identity(&dir.join(name)) else {
+        return Ok(());
+    };
+    for entry in std::fs::read_dir(dir).map_err(crate::io_err("read backups dir"))? {
+        let staged = entry.map_err(crate::io_err("read backups dir"))?.path();
+        let ours = staged
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with(".devbox-backup-") && n.ends_with(".receipt"));
+        let temporary = staged.with_extension("tmp");
+        if !ours || identity(&temporary) != Some(target) || identity(&staged).is_none() {
+            continue;
+        }
+        let names_target = std::fs::read(&staged)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Receipt>(&bytes).ok())
+            .is_some_and(|receipt| receipt.name == name);
+        if names_target {
+            // The copy goes first: the pair without it is only two leftover files.
+            std::fs::remove_file(dir.join(name))
+                .map_err(crate::io_err("remove unreceipted backup"))?;
+            let _ = std::fs::remove_file(staged);
+            let _ = std::fs::remove_file(temporary);
+            return sync_directory(dir);
+        }
+    }
+    Ok(())
+}
+#[cfg(not(unix))]
+fn discard_publication(_: &Path, _: &str) -> Result<(), CoreError> {
+    Ok(())
+}
+fn remove_previous(dir: &Path, old: &str, name: &str) -> Result<(), CoreError> {
+    if let Some(v) = old
+        .strip_prefix("devbox-pre-")
+        .and_then(|s| s.strip_suffix(".db"))
+        && valid_version(v)
+        && old != name
+    {
+        match std::fs::remove_file(dir.join(old)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(crate::io_err("remove previous owned backup")(e)),
+        }
+    }
+    Ok(())
+}
 fn backup(
     conn: &Connection,
     dir: &Path,
     version: &str,
     migrations: &[Migration],
-) -> Result<(), CoreError> {
+) -> Result<i64, CoreError> {
     static SEQUENCE: AtomicU64 = AtomicU64::new(0);
     let temporary = dir.join(format!(
         ".devbox-backup-{}-{}.tmp",
@@ -108,7 +187,7 @@ fn backup_at(
     version: &str,
     migrations: &[Migration],
     temporary: &Path,
-) -> Result<(), CoreError> {
+) -> Result<i64, CoreError> {
     if std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink()) {
         return Err(invalid("backups directory must not be a symlink"));
     }
@@ -120,11 +199,6 @@ fn backup_at(
     let receipt = dir.join(".devbox-backup");
     if std::fs::symlink_metadata(&receipt).is_ok_and(|m| !m.file_type().is_file()) {
         return Err(invalid("backup receipt must be a regular file"));
-    }
-    #[derive(serde::Serialize, serde::Deserialize)]
-    struct Receipt {
-        name: String,
-        batch: Vec<(String, u32)>,
     }
     let mut batch: Vec<_> = migrations
         .iter()
@@ -152,9 +226,18 @@ fn backup_at(
             return Err(invalid("owned backup must be a regular file"));
         }
     }
+    if previous.as_ref().is_none_or(|r| r.name != name) {
+        discard_publication(dir, &name)?;
+    }
     let owned_target = previous.as_ref().is_some_and(|r| r.name == name) && target.is_file();
-    if owned_target && previous.as_ref().is_some_and(|r| r.batch == batch) {
-        return Ok(());
+    let source = Source::read(conn)?;
+    let prior_source = previous.as_ref().and_then(|r| r.source.as_ref());
+    if owned_target
+        && previous.as_ref().is_some_and(|r| r.batch == batch)
+        && let Some(prior) = prior_source
+        && source.resumes(conn, prior)?
+    {
+        return Ok(prior.ticket);
     }
     if !owned_target && std::fs::symlink_metadata(&target).is_ok() {
         return Err(invalid(
@@ -167,7 +250,13 @@ fn backup_at(
         .open(temporary)
         .map_err(crate::io_err("reserve backup"))?;
     drop(reserved);
+    // The new name is linked but has no receipt: the staged files are its only proof.
+    let mut unproven = false;
     let result = (|| {
+        #[cfg(test)]
+        if FAIL_COPY.get() {
+            return Err(invalid("injected copy failure"));
+        }
         conn.execute(
             "VACUUM INTO ?1",
             [temporary
@@ -188,6 +277,7 @@ fn backup_at(
             let bytes = serde_json::to_vec(&Receipt {
                 name: name.clone(),
                 batch,
+                source: Some(source),
             })
             .map_err(|_| std::io::Error::other("serialize backup receipt"))?;
             std::io::Write::write_all(&mut file, &bytes)?;
@@ -200,41 +290,70 @@ fn backup_at(
         }
         let publish: Result<(), CoreError> = (|| {
             if owned_target {
+                source.archive(&target, dir)?;
                 std::fs::rename(temporary, &target)
                     .map_err(crate::io_err("replace owned backup"))?;
             } else {
                 std::fs::hard_link(temporary, &target).map_err(crate::io_err("publish backup"))?;
+                unproven = true;
             }
             sync_directory(dir)?;
             std::fs::rename(&receipt_temp, &receipt)
                 .map_err(crate::io_err("publish backup receipt"))?;
+            unproven = false;
             Ok(())
         })();
-        if publish.is_err() {
+        if publish.is_err() && !unproven {
             let _ = std::fs::remove_file(&receipt_temp);
         }
         publish?;
         sync_directory(dir)?;
-        if let Some(prior) = previous {
-            let old = prior.name;
-            if let Some(v) = old
-                .strip_prefix("devbox-pre-")
-                .and_then(|s| s.strip_suffix(".db"))
-                && valid_version(v)
-                && old != name
-            {
-                match std::fs::remove_file(dir.join(old)) {
-                    Ok(()) => {}
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(e) => return Err(crate::io_err("remove previous owned backup")(e)),
-                }
-            }
+        if let Some(prior) = previous
+            && prior.source.is_some_and(|old| old.id == source.id)
+        {
+            remove_previous(dir, &prior.name, &name)?;
         }
         sync_directory(dir)?;
-        Ok(())
+        Ok(source.ticket)
     })();
-    let _ = std::fs::remove_file(temporary);
+    if !unproven {
+        let _ = std::fs::remove_file(temporary);
+    }
     result
+}
+/// While it lives a commit waits for the disk. A panic in the transaction drops it as well.
+struct FullSync<'a>(&'a mut Connection);
+impl<'a> FullSync<'a> {
+    fn new(conn: &'a mut Connection) -> rusqlite::Result<Self> {
+        conn.execute_batch("PRAGMA synchronous=FULL;")?;
+        Ok(Self(conn))
+    }
+}
+impl Drop for FullSync<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.execute_batch("PRAGMA synchronous=NORMAL;");
+    }
+}
+fn commit<T, E>(
+    conn: &mut Connection,
+    rev: &AtomicU64,
+    f: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<Result<T, E>>,
+    committed: impl FnOnce(&T, u64),
+) -> rusqlite::Result<Result<(T, u64), E>> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let out = match f(&tx)? {
+        Ok(out) => out,
+        Err(rejected) => {
+            tx.rollback()?;
+            return Ok(Err(rejected));
+        }
+    };
+    tx.execute("UPDATE core_meta SET value=value+1 WHERE key='rev'", [])?;
+    let next = current_rev(&tx)?;
+    tx.commit()?;
+    rev.store(next, Ordering::Release);
+    committed(&out, next);
+    Ok(Ok((out, next)))
 }
 impl Db {
     pub fn open(
@@ -282,13 +401,17 @@ impl Db {
                 todo.push(m);
             }
         }
-        if existed && !todo.is_empty() {
-            backup(&conn, backups_dir, app_version, migrations)?;
-        }
-        for m in todo {
+        let ticket = (existed && !todo.is_empty())
+            .then(|| backup(&conn, backups_dir, app_version, migrations))
+            .transpose()?;
+        let count = todo.len();
+        for (index, m) in todo.into_iter().enumerate() {
             let tx = conn.transaction()?;
             tx.execute_batch(m.sql)?;
             tx.execute("INSERT INTO schema_versions(domain,version) VALUES (?1,?2) ON CONFLICT(domain) DO UPDATE SET version=excluded.version", rusqlite::params![m.domain,m.version])?;
+            if let Some(ticket) = ticket {
+                receipt::mark(&tx, ticket, index + 1 == count)?;
+            }
             tx.commit()?;
         }
         let rev = Arc::new(AtomicU64::new(revision(&conn)?));
@@ -309,6 +432,25 @@ impl Db {
             .write_checked::<T, std::convert::Infallible, _>(move |tx| f(tx).map(Ok))
             .await?
         {
+            Ok(committed) => Ok(committed),
+            Err(never) => match never {},
+        }
+    }
+    /// Like `write`, but answers only once the commit is on the disk: 10 ms and more. A power
+    /// cut can take back an ordinary commit until the next checkpoint.
+    pub async fn write_durable<T, F>(&self, f: F) -> Result<(T, u64), CoreError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Transaction<'_>) -> rusqlite::Result<T> + Send + 'static,
+    {
+        let committed = self
+            .write_checked_with_durability::<T, std::convert::Infallible, _, _>(
+                true,
+                move |tx| f(tx).map(Ok),
+                |_, _| {},
+            )
+            .await?;
+        match committed {
             Ok(committed) => Ok(committed),
             Err(never) => match never {},
         }
@@ -337,27 +479,32 @@ impl Db {
         F: FnOnce(&Transaction<'_>) -> rusqlite::Result<Result<T, E>> + Send + 'static,
         C: FnOnce(&T, u64) + Send + 'static,
     {
+        self.write_checked_with_durability(false, f, committed)
+            .await
+    }
+    /// Like write_checked_with_commit, with FULL sync before publishing a durable change.
+    pub async fn write_checked_with_durability<T, E, F, C>(
+        &self,
+        durable: bool,
+        f: F,
+        committed: C,
+    ) -> Result<Result<(T, u64), E>, CoreError>
+    where
+        T: Send + 'static,
+        E: Send + 'static,
+        F: FnOnce(&Transaction<'_>) -> rusqlite::Result<Result<T, E>> + Send + 'static,
+        C: FnOnce(&T, u64) + Send + 'static,
+    {
         let (reply, wait) = oneshot::channel();
         let rev = self.rev.clone();
         self.connections
             .writer
             .send(Box::new(move |conn| {
-                let result = (|| {
-                    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                    let out = match f(&tx)? {
-                        Ok(out) => out,
-                        Err(rejected) => {
-                            tx.rollback()?;
-                            return Ok(Err(rejected));
-                        }
-                    };
-                    tx.execute("UPDATE core_meta SET value=value+1 WHERE key='rev'", [])?;
-                    let next = current_rev(&tx)?;
-                    tx.commit()?;
-                    rev.store(next, Ordering::Release);
-                    committed(&out, next);
-                    Ok(Ok((out, next)))
-                })();
+                let result = if durable {
+                    FullSync::new(conn).and_then(|full| commit(full.0, &rev, f, committed))
+                } else {
+                    commit(conn, &rev, f, committed)
+                };
                 let _ = reply.send(result.map_err(CoreError::Db));
             }))
             .map_err(|_| CoreError::DbClosed)?;
@@ -443,5 +590,9 @@ impl DbConnections {
         .map_err(|_| CoreError::DbClosed)?
     }
 }
+#[cfg(test)]
+mod backup_resume_tests;
+#[cfg(test)]
+mod durable_tests;
 #[cfg(test)]
 mod tests;

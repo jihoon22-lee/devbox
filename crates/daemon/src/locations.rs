@@ -18,27 +18,34 @@ pub(super) async fn resolve(s: Arc<Services>, p: ResolveFileLocation) -> R<FileL
     }
     // The recorded source of the line decides the project, never the one on screen.
     let (base, windows, allowed) = match p.source {
-        LogSource::Run { run_id } => {
+        LogSource::Run { run_id, attempt_id } => {
             let context = s
                 .runs
-                .location_context(&run_id)
+                .attempt_location(&run_id, attempt_id.as_deref())
                 .await
                 .map_err(|_| ObserveError::RunNotFound)?;
-            let project = s
-                .projects
-                .get(&context.project_id)
-                .await
-                .map_err(|error| Fail::Internal(format!("resolve location project: {error:?}")))?
-                .ok_or(ObserveError::ProjectNotFound)?;
-            let root = PathBuf::from(project.path);
-            let cwd = match context.cwd {
-                Some(cwd) => PathBuf::from(cwd),
+            // A personal run opens files of the folder it ran in and nothing else.
+            let root = match context.project_id.as_deref() {
+                Some(id) => {
+                    let project = s
+                        .projects
+                        .get(id)
+                        .await
+                        .map_err(|e| Fail::Internal(format!("resolve location project: {e:?}")))?
+                        .ok_or(ObserveError::ProjectNotFound)?;
+                    Some(PathBuf::from(project.path))
+                }
+                None => None,
+            };
+            let cwd = match (context.cwd, &root) {
+                (Some(cwd), _) => PathBuf::from(cwd),
                 // Old records predate cwd capture. Absolute Linux paths remain
                 // unambiguous; never guess a relative file in the project root.
-                None if Path::new(&p.path).is_absolute() => root.clone(),
-                None => return Err(ObserveError::SourceUnavailable.into()),
+                (None, Some(root)) if Path::new(&p.path).is_absolute() => root.clone(),
+                (None, _) => return Err(ObserveError::SourceUnavailable.into()),
             };
-            (cwd, context.windows.map(|w| w.directory), vec![root])
+            let windows = context.windows.map(|w| w.directory);
+            (cwd, windows, root.into_iter().collect())
         }
         LogSource::File { path } => {
             let source = tokio::fs::canonicalize(path)
@@ -203,6 +210,7 @@ mod integration_tests {
         ));
         let mut missing = request("source.rs");
         missing.source = LogSource::Run {
+            attempt_id: None,
             run_id: "missing".into(),
         };
         assert!(matches!(
@@ -241,21 +249,23 @@ mod integration_tests {
         let original = repo.join("old").display().to_string();
         services.db.write(move |tx| {
             let run = devbox_runtime::Run {
-                id: "old-run".into(), project_id: project_id.clone(), def_id: "task".into(),
+                id: "old-run".into(), project_id: Some(project_id.clone()), def_id: "task".into(),
                 kind: devbox_runtime::RunKind::Task, state: devbox_runtime::RunState::Exited,
                 exit: None, started_ms: 1, ended_ms: Some(2), restarts: 0, unit: "owned-fixture.service".into(),
-                ready: false, pid: None, port: None, attempt_id: None,
+                ready: false, pid: None, port: None, attempt_id: None, graph_fingerprint: None,
                 agent_id: None, windows: Some(devbox_runtime::WindowsRun { directory: r"C:\dev\source\old".into(), notice: "owned fixture".into() }),
             };
             let body = serde_json::json!({ "run": run, "source_cwd": original, "restart": "no", "start_limit": null, "worktree": null, "start_limit_notified": false }).to_string();
-            tx.execute("INSERT INTO runtime_runs(id,project_id,started_ms,body) VALUES('old-run',?1,1,?2)", [&project_id, &body])?;
+            tx.execute("INSERT INTO runtime_runs(id,owner,project_id,started_ms,body) VALUES('old-run','project:'||?1,?1,1,?2)", [&project_id, &body])?;
             Ok(())
         }).await.expect("fixture result");
         services
             .runs
             .define(devbox_runtime::DefineRun {
-                project_id: project.id,
+                expected: None,
+                owner: None,
                 expect: None,
+                project_id: Some(project.id),
                 save_to: devbox_runtime::SaveTo::ThisPc,
                 def: devbox_runtime::RunDef::Task(devbox_runtime::TaskDef {
                     id: "task".into(),
@@ -271,6 +281,7 @@ mod integration_tests {
                 services.clone(),
                 ResolveFileLocation {
                     source: LogSource::Run {
+                        attempt_id: None,
                         run_id: "old-run".into(),
                     },
                     path: path.into(),
@@ -294,6 +305,7 @@ mod integration_tests {
                 services,
                 ResolveFileLocation {
                     source: LogSource::Run {
+                        attempt_id: None,
                         run_id: "old-run".into()
                     },
                     path: "source.rs".into(),

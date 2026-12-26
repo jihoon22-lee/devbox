@@ -126,12 +126,16 @@ async fn refresh(s: &Services) -> R<()> {
             }
         }
         for initial in page.items {
+            // Problems are a project's; a run never changes its owner.
+            let Some(project_id) = initial.project_id.clone() else {
+                continue;
+            };
             let mut meta = initial;
             let mut stable = false;
             for _ in 0..3 {
                 let run = ProblemRun {
                     run_id: meta.run_id.clone(),
-                    project_id: meta.project_id.clone(),
+                    project_id: project_id.clone(),
                     root: PathBuf::from(&project.path),
                     source_cwd: meta.source_cwd.clone(),
                     windows_directory: meta.windows_directory.clone(),

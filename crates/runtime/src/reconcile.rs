@@ -1,5 +1,5 @@
 use crate::{
-    exit_record::{ExitStore, Exited},
+    exit_record::{ExitSource, ExitStore, Exited},
     *,
 };
 use devbox_core::{
@@ -38,8 +38,44 @@ impl RuntimeService {
     }
 
     pub(crate) async fn reconcile_one(&self, id: &str) -> R<Run> {
+        self.reconcile(id, false).await
+    }
+
+    /// `starting` is the daemon's first look at a run: what happened to it meanwhile, the PC
+    /// going off included, left no more than its files.
+    async fn reconcile(&self, id: &str, starting: bool) -> R<Run> {
         let _guard = self.run_lock(id).await;
+        self.observe_locked(id, starting, false).await
+    }
+
+    /// Retry observation alone. systemd may have received the request even
+    /// though its helper never returned. Never submit the command a second time.
+    pub(crate) async fn observe_submission(
+        &self,
+        submitted: &run_store::StoredRun,
+        ambiguous: bool,
+    ) -> R<Run> {
+        for delay in [0, 100, 400] {
+            if delay != 0 {
+                tokio::time::sleep(Duration::from_millis(delay)).await;
+            }
+            if let Ok(run) = self
+                .observe_locked(&submitted.run.id, false, ambiguous)
+                .await
+            {
+                return Ok(run);
+            }
+        }
+        // No trustworthy observation. Preserve the unit for Stop and later
+        // reconciliation; the schedule itself must not report a failure.
+        self.save_run_as(submitted, ScheduleOutcome::Unknown)
+            .await?;
+        Err(RuntimeError::OutcomeUnknown.into())
+    }
+
+    async fn observe_locked(&self, id: &str, starting: bool, ambiguous: bool) -> R<Run> {
         let mut value = self.stored(id).await?;
+        self.verify_unit(&value.run)?;
         let before = value.clone();
         let paths = &self.execution()?.paths;
         let store = ExitStore::new(&paths.data_dir.join("runs"), id)
@@ -48,7 +84,27 @@ impl RuntimeService {
             .show(&value.run.unit)
             .await
             .internal("inspect execution unit")?;
-        let current = store.current_attempt().internal("read execution attempt")?;
+        let mut current = store.current_attempt().internal("read execution attempt")?;
+        // No wrapper ran where systemd could not enter the folder, so what is on the disk is
+        // of the attempt before.
+        let no_folder = value.run.project_id.is_none()
+            && unit.active_state == "failed"
+            && unit.main_status == Some(launch::NO_FOLDER_EXIT);
+        if no_folder
+            && unit.invocation_id != current
+            && let Some(attempt) = unit.invocation_id.clone()
+        {
+            let store = store.clone();
+            let recorded = tokio::task::spawn_blocking(move || {
+                store.keep_out(&attempt, launch::NO_FOLDER_EXIT, ExitSource::Systemd)?;
+                store.current_attempt()
+            });
+            match recorded.await {
+                Ok(Ok(attempt)) => current = attempt,
+                // The run ends all the same, only without its reason.
+                _ => tracing::warn!("the end of a run without its folder is not recorded"),
+            }
+        }
         let record = store.read().internal("read execution exit")?.filter(|r| {
             Some(&r.attempt_id) == current.as_ref() && r.ended_ms >= value.run.started_ms
         });
@@ -56,7 +112,7 @@ impl RuntimeService {
             unit.active_state.as_str(),
             "active" | "activating" | "deactivating"
         );
-        let attempt = if active {
+        let attempt = if active || no_folder {
             unit.invocation_id.clone().or(current)
         } else {
             current
@@ -71,8 +127,10 @@ impl RuntimeService {
         if new_attempt {
             value.run.ready = false;
         }
+        let mut unknown = false;
         let hit_limit = start_limit_hit(
             &unit,
+            value.run.project_id.is_none(),
             value.restart,
             value.start_limit.as_ref(),
             record.as_ref(),
@@ -111,8 +169,16 @@ impl RuntimeService {
                 value.run.state = RunState::Running;
                 value.run.ended_ms = None;
             } else {
+                if ambiguous {
+                    return Err(RuntimeError::OutcomeUnknown.into());
+                }
                 value.run.state = RunState::Failed;
                 value.run.ended_ms.get_or_insert_with(exit_record::now_ms);
+                // The attempt is on the disk before the command starts. Without one the
+                // command never ran; with one and neither its unit nor its exit nobody knows
+                // how far it got.
+                unknown =
+                    starting && unit.load_state == "not-found" && value.run.attempt_id.is_some();
             }
             value.run.exit = record;
         }
@@ -120,14 +186,31 @@ impl RuntimeService {
             value.run.ready = false;
             value.run.pid = None;
         }
-        let alert = hit_limit && !value.start_limit_notified;
-        if alert {
+        let personal = value.run.project_id.is_none();
+        let alert = if hit_limit && !value.start_limit_notified {
             value.start_limit_notified = true;
-        }
+            Some(NotificationReason::StartLimit)
+        } else if !hit_limit
+            && before.run.state.is_live()
+            && value.run.state == RunState::Failed
+            && value.run.kind == RunKind::Service
+            && value.restart != RestartPolicy::No
+            && kept_out_of_folder(&unit, personal)
+        {
+            // It leaves the live states only once, so this is told only once.
+            Some(NotificationReason::FolderChanged)
+        } else {
+            None
+        };
         if value != before {
-            let rev = self.save_run(&value).await?;
-            if alert {
-                raise(&self.hub, rev, &start_limit_notification(&value.run));
+            let outcome = if unknown {
+                ScheduleOutcome::Unknown
+            } else {
+                ScheduleOutcome::from_run_state(value.run.state)
+            };
+            let rev = self.save_run_as(&value, outcome).await?;
+            if let Some(reason) = alert {
+                raise(&self.hub, rev, &service_notification(&value.run, reason));
             }
         }
         Ok(value.run)
@@ -156,9 +239,17 @@ impl RuntimeService {
                 .await
                 .internal("read reconcile candidate executions")?;
             for id in ids {
-                self.reconcile_one(&id).await?;
+                match self.reconcile(&id, true).await {
+                    Err(devbox_protocol::Fail::Domain(
+                        RuntimeError::RunNotFound { .. } | RuntimeError::StateChanged,
+                    )) => tracing::warn!("skipping inconsistent execution"),
+                    result => {
+                        result?;
+                    }
+                }
             }
         }
+        self.settle_open_claims().await;
         let mut watcher_slot = self.run_watcher.lock().await;
         let cancel = CancellationToken::new();
         let stopped = cancel.clone();
@@ -219,14 +310,27 @@ fn polling_deadline(
     *next
 }
 
+/// The folder of a personal run was gone or another one at the last start.
+fn kept_out_of_folder(unit: &devbox_core::systemd::UnitState, personal: bool) -> bool {
+    personal
+        && unit
+            .main_status
+            .is_some_and(|s| launch::FOLDER_EXITS.contains(&s))
+}
+
 fn start_limit_hit(
     unit: &devbox_core::systemd::UnitState,
+    personal: bool,
     policy: RestartPolicy,
     limit: Option<&StartLimit>,
     exit: Option<&exit_record::ExitRecord>,
 ) -> bool {
     if unit.result == "start-limit-hit" {
         return true;
+    }
+    // Its folder, not the limit, ended the restarts of this service.
+    if kept_out_of_folder(unit, personal) {
+        return false;
     }
     let Some(limit) = limit else {
         return false;
@@ -255,13 +359,18 @@ fn start_limit_hit(
         _ => false,
     }
 }
-fn start_limit_notification(run: &Run) -> Notification {
+/// Why a service is no longer started again.
+fn service_notification(run: &Run, reason: NotificationReason) -> Notification {
+    let what = match reason {
+        NotificationReason::FolderChanged => "folder",
+        _ => "start-limit",
+    };
     Notification {
-        id: format!("run-{}-start-limit-{}", run.id, run.started_ms),
+        id: format!("run-{}-{what}-{}", run.id, run.started_ms),
         project_id: run.project_id.clone(),
         run_id: Some(run.id.clone()),
         task: Some(run.def_id.clone()),
-        reason: NotificationReason::StartLimit,
+        reason,
     }
 }
 #[cfg(test)]
@@ -271,7 +380,7 @@ mod tests {
     fn start_limit_notification_names_the_definition() {
         let run = Run {
             id: "r1".into(),
-            project_id: "p".into(),
+            project_id: Some("p".into()),
             def_id: "api".into(),
             kind: RunKind::Service,
             state: RunState::Failed,
@@ -284,15 +393,19 @@ mod tests {
             pid: None,
             port: None,
             attempt_id: None,
+            graph_fingerprint: None,
             agent_id: None,
             windows: None,
         };
-        let n = start_limit_notification(&run);
+        let n = service_notification(&run, NotificationReason::StartLimit);
         assert_eq!(n.task.as_deref(), Some("api"));
         assert_eq!(n.id, "run-r1-start-limit-42");
-        assert_eq!(n.project_id, "p");
+        assert_eq!(n.project_id.as_deref(), Some("p"));
         assert_eq!(n.run_id.as_deref(), Some("r1"));
         assert!(matches!(n.reason, NotificationReason::StartLimit));
+        // Both can be told of one run, so they do not share an ID.
+        let folder = service_notification(&run, NotificationReason::FolderChanged);
+        assert_eq!(folder.id, "run-r1-folder-42");
     }
     #[test]
     fn start_limit_fallback_requires_a_restartable_failure_and_enabled_limit() {
@@ -303,6 +416,7 @@ mod tests {
             result: "exit-code".into(),
             n_restarts: 3,
             main_pid: None,
+            main_status: Some(1),
             invocation_id: Some("attempt".into()),
         };
         let mut limit = StartLimit {
@@ -319,18 +433,21 @@ mod tests {
         };
         assert!(start_limit_hit(
             &unit,
+            false,
             RestartPolicy::OnFailure,
             Some(&limit),
             Some(&exit)
         ));
         assert!(!start_limit_hit(
             &unit,
+            false,
             RestartPolicy::No,
             Some(&limit),
             Some(&exit)
         ));
         assert!(!start_limit_hit(
             &unit,
+            false,
             RestartPolicy::OnFailure,
             Some(&limit),
             None
@@ -338,6 +455,7 @@ mod tests {
         limit.interval_sec = 0;
         assert!(!start_limit_hit(
             &unit,
+            false,
             RestartPolicy::OnFailure,
             Some(&limit),
             Some(&exit)
@@ -346,6 +464,7 @@ mod tests {
         unit.n_restarts = 2;
         assert!(!start_limit_hit(
             &unit,
+            false,
             RestartPolicy::OnFailure,
             Some(&limit),
             Some(&exit)
@@ -355,6 +474,7 @@ mod tests {
         unit.sub_state = "auto-restart".into();
         assert!(!start_limit_hit(
             &unit,
+            false,
             RestartPolicy::OnFailure,
             Some(&limit),
             Some(&exit)
@@ -364,6 +484,7 @@ mod tests {
         unit.result = "resources".into();
         assert!(!start_limit_hit(
             &unit,
+            false,
             RestartPolicy::OnFailure,
             Some(&limit),
             Some(&exit)
@@ -371,10 +492,52 @@ mod tests {
         unit.result = "start-limit-hit".into();
         assert!(start_limit_hit(
             &unit,
+            false,
             RestartPolicy::OnFailure,
             Some(&limit),
             None
         ));
+    }
+    /// The wrapper's refusal ends the unit with 79, a folder systemd cannot enter with 200.
+    #[test]
+    fn a_personal_service_kept_out_of_its_folder_reached_no_start_limit() {
+        let mut unit = devbox_core::systemd::UnitState {
+            load_state: "loaded".into(),
+            active_state: "failed".into(),
+            sub_state: "failed".into(),
+            result: "exit-code".into(),
+            n_restarts: 7,
+            main_pid: None,
+            main_status: None,
+            invocation_id: None,
+        };
+        let mut exit = exit_record::ExitRecord {
+            attempt_id: "attempt".into(),
+            code: Some(79),
+            signal: None,
+            ended_ms: 1,
+            by: exit_record::ExitSource::Wrapper,
+            service_result: None,
+        };
+        let limit = StartLimit::default();
+        let hit = |unit: &_, personal, exit: &_| {
+            let policy = RestartPolicy::OnFailure;
+            start_limit_hit(unit, personal, policy, Some(&limit), Some(exit))
+        };
+        for (status, recorded) in [(79, 79), (200, 1)] {
+            unit.main_status = Some(status);
+            exit.code = Some(recorded);
+            assert!(!hit(&unit, true, &exit), "{status}");
+            // A project's command may end with the same code and is restarted.
+            assert!(hit(&unit, false, &exit), "{status}");
+        }
+        // A personal command's own 79 leaves its unit with 1, so it is restarted as well.
+        unit.main_status = Some(1);
+        exit.code = Some(79);
+        assert!(hit(&unit, true, &exit));
+        unit.main_status = Some(79);
+        unit.result = "start-limit-hit".into();
+        assert!(hit(&unit, true, &exit), "systemd says so");
     }
     #[test]
     fn service_observation_deadline_survives_frequent_run_changes() {

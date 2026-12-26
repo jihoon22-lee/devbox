@@ -21,8 +21,13 @@ impl RuntimeService {
             .ok_or_else(|| RuntimeError::RunNotFound { id: missing }.into())
     }
     pub(crate) async fn save_run(&self, value: &StoredRun) -> R<u64> {
+        let outcome = ScheduleOutcome::from_run_state(value.run.state);
+        self.save_run_as(value, outcome).await
+    }
+    /// `outcome` is what a scheduled run's claim becomes.
+    pub(crate) async fn save_run_as(&self, value: &StoredRun, outcome: ScheduleOutcome) -> R<u64> {
         let value = value.clone();
-        let project = value.run.project_id.clone();
+        let owner = RunOwner::of(value.run.project_id.as_deref());
         let hub = self.hub.clone();
         let area = self.area_rev.clone();
         let notification = value
@@ -33,9 +38,20 @@ impl RuntimeService {
             .db
             .write_checked_with_commit(
                 move |tx| {
+                    if value.run.state == RunState::Starting
+                        && value.schedule.is_none()
+                        && let Some(displaced) =
+                            run_store::get(tx, &value.run.id)?.and_then(|r| r.schedule)
+                    {
+                        schedule_store::finish(
+                            tx,
+                            &displaced,
+                            ScheduleOutcome::Unknown,
+                            Some(&value.run.id),
+                        )?;
+                    }
                     run_store::put(tx, &value)?;
                     let alert = if let Some(claim) = &value.schedule {
-                        let outcome = ScheduleOutcome::from_run_state(value.run.state);
                         schedule_store::finish(tx, claim, outcome, Some(&value.run.id))?.1
                     } else {
                         false
@@ -52,7 +68,7 @@ impl RuntimeService {
                             Some(run.id),
                         );
                     }
-                    crate::service::publish_changed(&hub, &area, &project, rev);
+                    crate::service::publish_changed(&hub, &area, &owner, rev);
                 },
             )
             .await
@@ -92,6 +108,15 @@ impl RuntimeService {
             }
             Err(error) => return Err(Fail::Internal(format!("prepare run log: {error}"))),
         }
+        let location = crate::log_observation::RunLocationContext {
+            project_id: value.run.project_id.clone(),
+            cwd: value.source_cwd.clone(),
+            windows: value.run.windows.clone(),
+        };
+        tokio::task::spawn_blocking(move || store.prepare_location(&location))
+            .await
+            .internal("join run location publication")?
+            .internal("publish run location")?;
         self.save_run(value).await
     }
     pub async fn get(&self, p: RunId) -> R<RunDetail> {
@@ -110,12 +135,20 @@ impl RuntimeService {
         })
     }
     pub async fn runs(&self, p: RunsQuery) -> R<RunsResult> {
-        if p.def_id.is_some() && p.project_id.is_none() {
+        self.list_runs(p, false).await
+    }
+    /// Old clients require a project on every row, before applying the limit.
+    pub async fn project_runs(&self, p: RunsQuery) -> R<RunsResult> {
+        self.list_runs(p, true).await
+    }
+    async fn list_runs(&self, p: RunsQuery, projects_only: bool) -> R<RunsResult> {
+        let owner = crate::owner::requested(p.owner, p.project_id)?;
+        if p.def_id.is_some() && owner.is_none() {
             return Err(RuntimeError::OwnerRequired.into());
         }
         let limit = p.limit.clamp(1, 256);
         let filter = run_index::Filters {
-            project: p.project_id.as_deref(),
+            owner: owner.as_ref(),
             agent: p.agent_id.as_deref(),
             definition: p.def_id.as_deref(),
         }
@@ -138,12 +171,12 @@ impl RuntimeService {
             .db
             .read(move |tx| {
                 let filters = run_index::Filters {
-                    project: p.project_id.as_deref(),
+                    owner: owner.as_ref(),
                     agent: p.agent_id.as_deref(),
                     definition: p.def_id.as_deref(),
                 };
                 Ok((
-                    run_index::page(tx, filters, after, limit, paged)?,
+                    run_index::page(tx, filters, after, limit, paged, projects_only)?,
                     devbox_core::current_rev(tx)?,
                 ))
             })

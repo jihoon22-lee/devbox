@@ -1,7 +1,7 @@
-use crate::*;
+use crate::{owner::required, *};
 use devbox_core::{Db, Hub, current_rev};
 use devbox_projects::{
-    ProjectsError, ProjectsService,
+    ProjectsError, ProjectsService, TrustPreviewStatus,
     run_config::{RunConfigChange, RunConfigEdit},
 };
 use devbox_protocol::{Done, Fail, Internal};
@@ -22,10 +22,15 @@ pub struct RuntimeService {
     pub(crate) execution: Option<crate::ExecutionConfig>,
     pub(crate) secrets: Option<Arc<devbox_secrets::SecretsService>>,
     pub(crate) run_locks: Mutex<HashMap<String, Weak<AsyncMutex<()>>>>,
+    /// The wait for a personal folder.
+    pub(crate) folders: crate::FolderCheck,
+    // Only in-flight comparisons need a generation. Restart settles all old claims.
+    pub(crate) confirmations: Arc<Mutex<HashMap<String, u64>>>,
     locks: Mutex<HashMap<String, Weak<AsyncMutex<()>>>>,
     pub(crate) observation: AsyncMutex<HashMap<String, crate::watch::ConfigObservation>>,
     pub(crate) run_watcher: AsyncMutex<Option<crate::watch::WatchHandle>>,
     pub(crate) scheduler: AsyncMutex<Option<crate::watch::WatchHandle>>,
+    pub(crate) watcher_ready: tokio::sync::Notify,
     pub(crate) watcher: AsyncMutex<Option<crate::watch::WatchHandle>>,
     pub(crate) copy_tasks: tokio_util::task::TaskTracker,
     pub(crate) stopping: tokio_util::sync::CancellationToken,
@@ -47,10 +52,13 @@ impl RuntimeService {
             execution: None,
             secrets: None,
             run_locks: Mutex::default(),
+            folders: Default::default(),
+            confirmations: Default::default(),
             locks: Mutex::default(),
             observation: AsyncMutex::default(),
             watcher: AsyncMutex::default(),
             scheduler: AsyncMutex::default(),
+            watcher_ready: Default::default(),
             run_watcher: AsyncMutex::default(),
             copy_tasks: tokio_util::task::TaskTracker::new(),
             stopping: tokio_util::sync::CancellationToken::new(),
@@ -61,50 +69,59 @@ impl RuntimeService {
         }
     }
 
-    pub(crate) async fn project_lock(&self, id: &str) -> OwnedMutexGuard<()> {
+    pub(crate) async fn owner_lock(&self, owner: &RunOwner) -> OwnedMutexGuard<()> {
+        let key = owner.key();
         let lock = {
-            let mut locks = self.locks.lock().expect("runtime project locks");
+            let mut locks = self.locks.lock().expect("runtime owner locks");
             locks.retain(|_, lock| lock.strong_count() > 0);
-            if let Some(lock) = locks.get(id).and_then(Weak::upgrade) {
+            if let Some(lock) = locks.get(&key).and_then(Weak::upgrade) {
                 lock
             } else {
                 let lock = Arc::new(AsyncMutex::new(()));
-                locks.insert(id.into(), Arc::downgrade(&lock));
+                locks.insert(key, Arc::downgrade(&lock));
                 lock
             }
         };
         lock.lock_owned().await
     }
 
-    pub(crate) fn changed(&self, project_id: &str, rev: u64) {
-        publish_changed(&self.hub, &self.area_rev, project_id, rev);
+    pub(crate) fn changed(&self, owner: &RunOwner, rev: u64) {
+        publish_changed(&self.hub, &self.area_rev, owner, rev);
     }
 
-    pub(crate) async fn local(&self, id: &str) -> R<(Vec<RunDef>, u64)> {
-        let id = id.to_owned();
+    pub(crate) async fn local(&self, owner: &RunOwner) -> R<(Vec<RunDef>, u64)> {
+        let owner = owner.clone();
         self.db
-            .read(move |tx| Ok((store::definitions(tx, &id)?, current_rev(tx)?)))
+            .read(move |tx| Ok((store::definitions(tx, &owner)?, current_rev(tx)?)))
             .await
             .internal("read local execution definitions")
     }
 
     pub async fn list(&self, p: ListRuns) -> R<DefinitionList> {
+        let owner = required(p.owner, p.project_id)?;
         if p.cursor
             .as_ref()
             .is_some_and(|c| c.id.is_empty() || c.id.len() > 128 || c.id.contains('\0'))
         {
             return Err(RuntimeError::InvalidCursor.into());
         }
-        let _guard = self.project_lock(&p.project_id).await;
-        let state = self
-            .projects
-            .run_config_status(&p.project_id)
-            .await
-            .map_err(project_error)?;
-        self.observe_list(&p.project_id, &state.digest, &state.trust)
-            .await;
-        let (local, rev) = self.local(&p.project_id).await?;
-        let merged = merge(state.config.definitions(), local)?;
+        let _guard = self.owner_lock(&owner).await;
+        // Personal work has no project file to read or to trust.
+        let (file, trust) = match owner.project_id() {
+            Some(project_id) => {
+                let state = self
+                    .projects
+                    .run_config_status(project_id)
+                    .await
+                    .map_err(project_error)?;
+                self.observe_list(project_id, &state.digest, &state.trust)
+                    .await;
+                (state.config.definitions(), state.trust)
+            }
+            None => (Vec::new(), TrustPreviewStatus::NotRequired),
+        };
+        let (local, rev) = self.local(&owner).await?;
+        let merged = merge(file, local)?;
         // The first page also lists live services whose definition is gone
         // (edited, branch switch, id change), so their log and stop stay reachable.
         let defined: Option<HashSet<String>> = p
@@ -134,18 +151,17 @@ impl RuntimeService {
             .iter()
             .map(|(_, d)| d.def.id().to_owned())
             .collect();
-        let project = p.project_id.clone();
         let (representatives, orphans, run_rev) = self
             .db
             .read(move |tx| {
                 let mut runs = HashMap::new();
                 for id in ids {
-                    if let Some(run) = crate::run_store::representative(tx, &project, &id)? {
+                    if let Some(run) = crate::run_store::representative(tx, &owner, &id)? {
                         runs.insert(id, run.run);
                     }
                 }
                 let orphans: Vec<Run> = match defined {
-                    Some(defined) => crate::run_store::live_services(tx, &project, None)?
+                    Some(defined) => crate::run_store::live_services(tx, &owner, None)?
                         .into_iter()
                         .map(|stored| stored.run)
                         .filter(|run| !defined.contains(&run.def_id))
@@ -163,7 +179,7 @@ impl RuntimeService {
             defs: vec![],
             shadowed: vec![],
             runs: vec![],
-            trust: state.trust,
+            trust,
             next_cursor: None,
         };
         // Services without a definition appear only on this page. A definition
@@ -257,16 +273,77 @@ impl RuntimeService {
         Ok(page)
     }
 
+    pub(crate) async fn keep_local(&self, owner: &RunOwner, def: RunDef) -> R<u64> {
+        let stored = owner.clone();
+        let hub = self.hub.clone();
+        let area = self.area_rev.clone();
+        let changed = owner.clone();
+        let (_, rev) = self
+            .db
+            .write_checked_with_durability(
+                *owner == RunOwner::Personal,
+                move |tx| {
+                    store::define(tx, &stored, &def)?;
+                    Ok(Ok::<_, RuntimeError>(()))
+                },
+                move |_, rev| publish_changed(&hub, &area, &changed, rev),
+            )
+            .await
+            .internal("save local execution definition")??;
+        Ok(rev)
+    }
+
+    pub(crate) async fn drop_local(&self, owner: &RunOwner, id: String) -> R<u64> {
+        let confirmations = self.confirmations.clone();
+        let stored = owner.clone();
+        let hub = self.hub.clone();
+        let area = self.area_rev.clone();
+        let changed = owner.clone();
+        let (_, rev) = self
+            .db
+            .write_checked_with_durability(
+                *owner == RunOwner::Personal,
+                move |tx| {
+                    store::undefine(tx, &stored, &id)?;
+                    // With what is kept of a schedule: the same one again starts anew.
+                    schedule_store::remove(tx, &stored, &id)?;
+                    Ok(Ok::<_, RuntimeError>(id))
+                },
+                move |id, rev| {
+                    if changed == RunOwner::Personal {
+                        confirmations
+                            .lock()
+                            .expect("schedule confirmations")
+                            .remove(id);
+                    }
+                    publish_changed(&hub, &area, &changed, rev);
+                },
+            )
+            .await
+            .internal("delete local execution definition")??;
+        Ok(rev)
+    }
+
     pub async fn define(&self, p: DefineRun) -> R<DefineResult> {
+        let owner = required(p.owner, p.project_id)?;
         validate_definition(&p.def)?;
-        let _guard = self.project_lock(&p.project_id).await;
+        let Some(project_id) = owner.project_id() else {
+            if p.expect.is_some() {
+                return Err(RuntimeError::DefinitionChanged.into());
+            }
+            return self.define_personal(p.def, p.save_to, p.expected).await;
+        };
+        if p.expected.is_some() {
+            return Err(RuntimeError::DefinitionChanged.into());
+        }
+        let _guard = self.owner_lock(&owner).await;
         let state = self
             .projects
-            .run_config_status(&p.project_id)
+            .run_config_status(project_id)
             .await
             .map_err(project_error)?;
         let mut file = state.config.definitions();
-        let (mut local, _) = self.local(&p.project_id).await?;
+        let (mut local, _) = self.local(&owner).await?;
         // Check both stores under the same lock as publication, before replacing any entry.
         if let Some(expect) = &p.expect {
             let id = p.def.id();
@@ -309,7 +386,7 @@ impl RuntimeService {
                 let updated = self
                     .projects
                     .update_run_config(
-                        &p.project_id,
+                        project_id,
                         RunConfigEdit {
                             expected_digest: state.digest,
                             change: RunConfigChange::Define(p.def.clone()),
@@ -319,7 +396,7 @@ impl RuntimeService {
                     .map_err(project_error)?;
                 // The helper owns file publication and its approval/revision transaction.
                 self.observation.lock().await.insert(
-                    p.project_id.clone(),
+                    project_id.to_owned(),
                     crate::watch::ConfigObservation::Observed(crate::watch::fingerprint(
                         &updated.digest,
                         &updated.trust,
@@ -329,28 +406,10 @@ impl RuntimeService {
                     .rev
                     .parse::<u64>()
                     .internal("parse project write revision")?;
-                self.changed(&p.project_id, rev);
+                self.changed(&owner, rev);
                 rev
             }
-            SaveTo::ThisPc => {
-                let project = p.project_id.clone();
-                let def = p.def.clone();
-                let hub = self.hub.clone();
-                let area = self.area_rev.clone();
-                let event_project = project.clone();
-                let (_, rev) = self
-                    .db
-                    .write_checked_with_commit(
-                        move |tx| {
-                            store::define(tx, &project, &def)?;
-                            Ok(Ok::<_, RuntimeError>(()))
-                        },
-                        move |_, rev| publish_changed(&hub, &area, &event_project, rev),
-                    )
-                    .await
-                    .internal("save local execution definition")??;
-                rev
-            }
+            SaveTo::ThisPc => self.keep_local(&owner, p.def.clone()).await?,
         };
         Ok(DefineResult {
             rev: rev.to_string(),
@@ -366,15 +425,19 @@ impl RuntimeService {
     }
 
     pub async fn undefine(&self, p: UndefineRun) -> R<Done> {
-        let _guard = self.project_lock(&p.project_id).await;
+        let owner = required(p.owner, p.project_id)?;
+        let Some(project_id) = owner.project_id() else {
+            return self.undefine_personal(p.id, p.expected).await;
+        };
+        let _guard = self.owner_lock(&owner).await;
         let state = self
             .projects
-            .run_config_status(&p.project_id)
+            .run_config_status(project_id)
             .await
             .map_err(project_error)?;
         let removed_id = p.id.clone();
         let mut file = state.config.definitions();
-        let (mut local, rev) = self.local(&p.project_id).await?;
+        let (mut local, rev) = self.local(&owner).await?;
         let effective = file
             .iter()
             .find(|d| d.id() == p.id)
@@ -406,7 +469,7 @@ impl RuntimeService {
             let updated = self
                 .projects
                 .update_run_config(
-                    &p.project_id,
+                    project_id,
                     RunConfigEdit {
                         expected_digest: state.digest,
                         change: RunConfigChange::Undefine { id: p.id },
@@ -415,7 +478,7 @@ impl RuntimeService {
                 .await
                 .map_err(project_error)?;
             self.observation.lock().await.insert(
-                p.project_id.clone(),
+                project_id.to_owned(),
                 crate::watch::ConfigObservation::Observed(crate::watch::fingerprint(
                     &updated.digest,
                     &updated.trust,
@@ -425,28 +488,12 @@ impl RuntimeService {
                 .rev
                 .parse::<u64>()
                 .internal("parse project write revision")?;
-            self.changed(&p.project_id, rev);
+            self.changed(&owner, rev);
             rev
         } else {
-            let project = p.project_id.clone();
-            let hub = self.hub.clone();
-            let area = self.area_rev.clone();
-            let event_project = project.clone();
-            let (_, rev) = self
-                .db
-                .write_checked_with_commit(
-                    move |tx| {
-                        store::undefine(tx, &project, &p.id)?;
-                        Ok(Ok::<_, RuntimeError>(()))
-                    },
-                    move |_, rev| publish_changed(&hub, &area, &event_project, rev),
-                )
-                .await
-                .internal("delete local execution definition")??;
-            rev
+            self.drop_local(&owner, p.id).await?
         };
-        self.remove_schedule_state(&p.project_id, &removed_id)
-            .await?;
+        self.remove_schedule_state(&owner, &removed_id).await?;
         Ok(Done {
             rev: rev.to_string(),
         })
@@ -464,13 +511,13 @@ fn page_bytes(page: &DefinitionList) -> R<usize> {
 }
 
 /// The only place that publishes `runtime.changed`.
-pub(crate) fn publish_changed(hub: &Hub, area: &AtomicU64, project_id: &str, rev: u64) {
+pub(crate) fn publish_changed(hub: &Hub, area: &AtomicU64, owner: &RunOwner, rev: u64) {
     area.fetch_add(1, Ordering::SeqCst);
     hub.publish::<RuntimeChanged>(
         rev,
         &RuntimeChange {
             rev: rev.to_string(),
-            project_id: project_id.into(),
+            project_id: owner.project_id().map(str::to_owned),
         },
     );
 }

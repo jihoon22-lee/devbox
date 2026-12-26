@@ -13,25 +13,22 @@ use std::{
 
 const OTHERS: usize = 20;
 
-/// Rows with the position of their project.
+/// Rows with the position of their owner.
 pub(crate) fn rows(
     known: Vec<Known>,
     mut stored: Stored,
     roots: &[PathBuf],
     now: i64,
 ) -> R<Vec<(usize, OverviewRow)>> {
-    let mut live: HashMap<String, Vec<StoredRun>> = HashMap::new();
+    let mut live: HashMap<RunOwner, Vec<StoredRun>> = HashMap::new();
     for run in std::mem::take(&mut stored.live) {
-        live.entry(run.run.project_id.clone())
-            .or_default()
-            .push(run);
+        let owner = RunOwner::of(run.run.project_id.as_deref());
+        live.entry(owner).or_default().push(run);
     }
     let mut rows = Vec::new();
     for (index, known) in known.into_iter().enumerate() {
         let row = |group, id: String, definition| OverviewRow {
-            owner: RunOwner::Project {
-                id: known.project.clone(),
-            },
+            owner: known.owner.clone(),
             group,
             id,
             definition,
@@ -42,7 +39,7 @@ pub(crate) fn rows(
         };
         // Agent tests never belong to a definition; the others do by its ID.
         let (tests, runs): (Vec<_>, Vec<_>) = live
-            .remove(&known.project)
+            .remove(&known.owner)
             .unwrap_or_default()
             .into_iter()
             .partition(|s| s.run.kind == RunKind::AgentTest);
@@ -54,7 +51,7 @@ pub(crate) fn rows(
                 .push(run);
         }
         for def in known.defs.iter().flat_map(|defs| defs.iter()) {
-            let key = (known.project.clone(), def.id.clone());
+            let key = (known.owner.clone(), def.id.clone());
             let definition = DefinitionState::Known {
                 source: def.source,
                 needs_approval: def.needs_approval,
@@ -62,10 +59,18 @@ pub(crate) fn rows(
             let mut found = row(def.group, def.id.clone(), definition);
             if let Some((schedule, encoded)) = &def.schedule {
                 let (state, last) = stored.schedules.remove(&key).unwrap_or_default();
+                let consent = def
+                    .digest
+                    .as_ref()
+                    .map(|digest| ScheduleUse::of(state.as_ref(), digest));
                 // An expression without a next time shows none.
                 let next_ms = known
                     .current
-                    .then(|| upcoming(schedule, encoded, state, now).ok().flatten())
+                    .then(|| {
+                        upcoming(schedule, encoded, state, consent, now)
+                            .ok()
+                            .flatten()
+                    })
                     .flatten();
                 found.schedule = Some(OverviewSchedule {
                     task: schedule.task.clone(),
@@ -76,6 +81,7 @@ pub(crate) fn rows(
                         result,
                         run_id,
                     }),
+                    consent,
                 });
             } else {
                 let mut mine = by_definition

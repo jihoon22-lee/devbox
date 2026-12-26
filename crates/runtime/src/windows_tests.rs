@@ -243,8 +243,10 @@ async fn this_pc_only_windows_run_ignores_stale_project_trust() {
     f.write("[[task]]\nid='unused'\ncommand='unapproved replacement'\n");
     f.runs
         .define(DefineRun {
-            project_id: f.project.clone(),
+            expected: None,
+            owner: None,
             expect: None,
+            project_id: Some(f.project.clone()),
             save_to: SaveTo::ThisPc,
             def: RunDef::Task(TaskDef {
                 id: "win".into(),
@@ -258,7 +260,8 @@ async fn this_pc_only_windows_run_ignores_stale_project_trust() {
     let graph = f
         .runs
         .authorize_run_graph(&StartRun {
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             id: "win".into(),
             worktree: None,
         })
@@ -286,6 +289,7 @@ async fn this_pc_only_windows_run_ignores_stale_project_trust() {
     assert!(
         f.runs
             .runs(RunsQuery {
+                owner: None,
                 project_id: Some(f.project.clone()),
                 agent_id: None,
                 limit: 10,
@@ -305,8 +309,10 @@ async fn windows_run_with_project_dependency_requires_current_snapshot_before_sy
     f.write("[[task]]\nid='dependency'\ncommand='unapproved'\n");
     f.runs
         .define(DefineRun {
-            project_id: f.project.clone(),
+            expected: None,
+            owner: None,
             expect: None,
+            project_id: Some(f.project.clone()),
             save_to: SaveTo::ThisPc,
             def: RunDef::Task(TaskDef {
                 id: "win".into(),
@@ -321,7 +327,8 @@ async fn windows_run_with_project_dependency_requires_current_snapshot_before_sy
     let result = f
         .runs
         .start(StartRun {
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             id: "win".into(),
             worktree: None,
         })
@@ -336,7 +343,8 @@ async fn windows_run_with_project_dependency_requires_current_snapshot_before_sy
     let prepared = f
         .runs
         .authorize_run_graph(&StartRun {
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             id: "win".into(),
             worktree: None,
         })
@@ -351,6 +359,7 @@ async fn windows_run_with_project_dependency_requires_current_snapshot_before_sy
     assert!(
         f.runs
             .runs(RunsQuery {
+                owner: None,
                 project_id: Some(f.project.clone()),
                 agent_id: None,
                 limit: 10,
@@ -369,8 +378,10 @@ async fn windows_cwd_must_remain_under_its_resolved_source() {
     configure(&mut f);
     f.runs
         .define(DefineRun {
-            project_id: f.project.clone(),
+            expected: None,
+            owner: None,
             expect: None,
+            project_id: Some(f.project.clone()),
             save_to: SaveTo::ThisPc,
             def: RunDef::Task(TaskDef {
                 id: "win".into(),
@@ -385,7 +396,8 @@ async fn windows_cwd_must_remain_under_its_resolved_source() {
     assert!(matches!(
         f.runs
             .authorize_run_graph(&StartRun {
-                project_id: f.project.clone(),
+                owner: None,
+                project_id: Some(f.project.clone()),
                 id: "win".into(),
                 worktree: None
             })
@@ -456,8 +468,10 @@ async fn windows_selected_worktree_preview_matches_the_prepared_execution_direct
     });
     f.runs
         .define(DefineRun {
-            project_id: f.project.clone(),
+            expected: None,
+            owner: None,
             expect: None,
+            project_id: Some(f.project.clone()),
             save_to: SaveTo::ThisPc,
             def: def.clone(),
         })
@@ -466,7 +480,8 @@ async fn windows_selected_worktree_preview_matches_the_prepared_execution_direct
     let graph = f
         .runs
         .authorize_run_graph(&StartRun {
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             id: "win".into(),
             worktree: Some("owned-agent".into()),
         })

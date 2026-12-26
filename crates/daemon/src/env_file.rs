@@ -1,6 +1,7 @@
 //! Allowlisted login-shell environment file parsing, publishing, and refresh.
 use std::io::Write;
 use std::path::Path;
+use std::time::Duration;
 
 pub const MARKER: &str = "# Managed by devbox setup\n";
 
@@ -244,6 +245,15 @@ pub async fn command(cmd: &str, args: &[&str]) -> Result<std::process::Output, S
 #[allow(async_fn_in_trait)]
 pub trait Runner {
     async fn run(&self, cmd: &str, args: &[&str]) -> Result<Vec<u8>, String>;
+    /// [`Runner::run`] for a call that may take up to `limit`.
+    async fn run_within(
+        &self,
+        cmd: &str,
+        args: &[&str],
+        _limit: Duration,
+    ) -> Result<Vec<u8>, String> {
+        self.run(cmd, args).await
+    }
     /// Where the running daemon's executable is read: `<proc>/<MainPID>/exe`.
     fn proc(&self) -> &Path {
         Path::new("/proc")
@@ -254,6 +264,17 @@ pub struct OsRunner;
 impl Runner for OsRunner {
     async fn run(&self, cmd: &str, args: &[&str]) -> Result<Vec<u8>, String> {
         command(cmd, args).await.map(|out| out.stdout)
+    }
+    async fn run_within(
+        &self,
+        cmd: &str,
+        args: &[&str],
+        limit: Duration,
+    ) -> Result<Vec<u8>, String> {
+        devbox_core::systemd::command_within(cmd, args, limit)
+            .await
+            .map(|out| out.stdout)
+            .map_err(|error| error.to_string())
     }
 }
 
@@ -305,6 +326,14 @@ mod tests {
         assert!(!text.contains("evil"));
         assert!(!text.contains("secret"));
         assert!(env_path("PATH=\"\"").is_none());
+    }
+
+    #[test]
+    fn the_wrappers_folder_is_never_captured() {
+        // The file wins over a unit's `Environment=`, so it must not carry this name.
+        let name = devbox_runtime::launch::SAVED_FOLDER_ENV;
+        let raw = format!("PATH=/usr/bin\0{name}=/elsewhere\0");
+        assert_eq!(capture_env(raw.as_bytes()), "PATH=\"/usr/bin\"\n");
     }
 
     #[test]

@@ -121,20 +121,32 @@ impl RuntimeService {
         self.start_prepared_graph(prepared).await
     }
     pub async fn start_prepared_graph(&self, prepared: PreparedGraph) -> R<Run> {
-        self.start_graph(prepared, None, &mut Vec::new()).await
+        self.start_graph(prepared, None, None, &mut Vec::new(), &mut None)
+            .await
     }
     pub async fn start_prepared_graph_reporting(
         &self,
         prepared: PreparedGraph,
         started: &mut Vec<StartedRun>,
     ) -> R<Run> {
-        self.start_graph(prepared, None, started).await
+        self.start_graph(prepared, None, None, started, &mut None)
+            .await
+    }
+    pub(crate) async fn start_scheduled(
+        &self,
+        prepared: PreparedGraph,
+        current: &mut Option<String>,
+    ) -> R<Run> {
+        self.start_graph(prepared, None, None, &mut Vec::new(), current)
+            .await
     }
     async fn start_graph(
         &self,
         prepared: PreparedGraph,
         replacement: Option<StoredRun>,
+        mut reserved: Option<OwnedMutexGuard<()>>,
         started: &mut Vec<StartedRun>,
+        current: &mut Option<String>,
     ) -> R<Run> {
         let execution = self.execution()?;
         // EnvironmentFile must exist before any DB row or unit is created.
@@ -153,13 +165,21 @@ impl RuntimeService {
         let mut last = None;
         let count = prepared.nodes.len();
         for (index, def) in prepared.nodes.iter().enumerate() {
+            // No step owns an error between a successful prerequisite and the next row.
+            *current = None;
             self.check_starting()?;
             let final_node = index + 1 == count;
-            let identity = self.service_start_lock(&prepared, def).await;
+            let undoing = final_node && reserved.is_some();
+            let identity = if undoing {
+                reserved.take()
+            } else {
+                self.service_start_lock(&prepared, def).await
+            };
             self.check_starting()?;
             if !final_node && let Some(run) = self.running_dependency(&prepared, def).await? {
                 // Reused as it is, even from an older definition; `started` lists only launches.
                 drop(identity);
+                *current = Some(run.id.clone());
                 last = Some(self.settle(run, def, final_node).await?);
                 continue;
             }
@@ -168,6 +188,23 @@ impl RuntimeService {
                 .map(|v| v.run.id.clone())
                 .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
             let guard = self.run_lock(&id).await;
+            if undoing && self.stored(&id).await?.run != existing.expect("reserved restart").run {
+                return Err(RuntimeError::StateChanged.into());
+            }
+            // An earlier step had time to replace the folder, and a unit follows links.
+            // This stands before the old run of a restart is stopped.
+            if prepared.owner == RunOwner::Personal {
+                let stored = crate::personal::stored_folder(def);
+                self.folders
+                    .unchanged(
+                        &execution.paths,
+                        def.id(),
+                        stored,
+                        prepared.folder_ids.get(stored),
+                    )
+                    .await?;
+            }
+            // Checked after the folder, which may take seconds to answer.
             self.check_starting()?;
             let (kind, restart) = match def {
                 RunDef::Task(_) => (
@@ -228,7 +265,7 @@ impl RuntimeService {
                 schedule: prepared.schedule.clone().filter(|_| final_node),
                 run: Run {
                     id: id.clone(),
-                    project_id: prepared.project_id.clone(),
+                    project_id: prepared.owner.project_id().map(str::to_owned),
                     def_id: def.id().into(),
                     kind,
                     state: RunState::Starting,
@@ -246,6 +283,8 @@ impl RuntimeService {
                     }
                     .and_then(|s| s.parse().ok()),
                     attempt_id: None,
+                    graph_fingerprint: (kind == RunKind::Service)
+                        .then(|| undo::fingerprint(&prepared, def.id())),
                     agent_id: prepared
                         .agent_test
                         .then(|| prepared.worktree.clone())
@@ -265,22 +304,32 @@ impl RuntimeService {
                 start_limit_notified: false,
             };
             self.save_starting_run(&value).await?;
+            *current = Some(id.clone());
             if let Some(permit) = &copy_permit {
                 permit.submitted().await?;
             }
-            let args = launch::unit_args_with_executable(
+            let mut args = launch::unit_args_with_executable(
                 def,
                 &id,
                 &execution.paths,
                 execution.slice.as_deref(),
                 &execution.executable,
             );
-            if Systemd.run_transient(&args).await.is_err() {
-                value.run.state = RunState::Failed;
-                value.run.ended_ms = Some(now_ms());
-                self.save_run(&value).await?;
-                return Err(Fail::Internal("start transient execution failed".into()));
+            if prepared.owner == RunOwner::Personal {
+                let path = crate::personal::stored_folder(def);
+                launch::keep_in_folder(&mut args, path, prepared.folder_ids.get(path));
             }
+            let ambiguous = match Systemd.run_transient(&args).await {
+                Ok(()) => false,
+                Err(devbox_core::CoreError::CommandUnavailable { .. }) => {
+                    value.run.state = RunState::Failed;
+                    value.run.ended_ms = Some(now_ms());
+                    self.save_run(&value).await?;
+                    return Err(Fail::Internal("start transient execution failed".into()));
+                }
+                // Once the helper was spawned, only observation can settle a lost reply.
+                Err(_) => true,
+            };
             if let Some(permit) = &copy_permit {
                 permit.launched().await?;
             }
@@ -288,9 +337,12 @@ impl RuntimeService {
                 id: id.clone(),
                 kind,
             });
+            // Keep the run lock through the first observation. A late reply or a
+            // replacement must never reconcile a different submission.
+            let observed = self.observe_submission(&value, ambiguous).await;
             drop(guard);
             drop(identity);
-            let run = self.reconcile_one(&id).await?;
+            let run = observed?;
             last = Some(self.settle(run, def, final_node).await?);
         }
         Ok(last.expect("preflight requires requested definition"))
@@ -389,13 +441,21 @@ impl RuntimeService {
             run = self.reconcile_one(&run.id).await?;
         }
     }
-    async fn stop_unit(&self, unit: &str) -> R<()> {
+    pub(crate) fn verify_unit(&self, run: &Run) -> R<()> {
+        if exit_record::validate_identity(&run.id).is_err()
+            || launch::unit_name(&run.id, &self.execution()?.paths) != run.unit
+        {
+            return Err(RuntimeError::StateChanged.into());
+        }
+        Ok(())
+    }
+    async fn stop_unit(&self, unit: &str) -> R<Option<String>> {
         let state = Systemd
             .show(unit)
             .await
             .internal("inspect execution before stop")?;
         if state.load_state == "not-found" {
-            return Ok(());
+            return Ok(None);
         }
         if state.active_state == "failed" {
             Systemd
@@ -405,15 +465,18 @@ impl RuntimeService {
         } else {
             Systemd.stop(unit).await.internal("stop execution")?;
         }
-        Ok(())
+        Ok(state.invocation_id)
     }
     pub async fn stop(&self, p: RunId) -> R<Run> {
         let _guard = self.run_lock(&p.run_id).await;
         let mut value = self.stored(&p.run_id).await?;
+        self.verify_unit(&value.run)?;
         if let Some(reference) = value.windows.as_ref().and_then(|w| w.copy.as_ref()) {
             self.seal_windows_copy(&reference.launch_id).await?;
         }
-        self.stop_unit(&value.run.unit).await?;
+        if let Some(attempt) = self.stop_unit(&value.run.unit).await? {
+            value.run.attempt_id = Some(attempt);
+        }
         value.run.state = RunState::Stopped;
         value.run.ready = false;
         value.run.pid = None;
@@ -425,7 +488,17 @@ impl RuntimeService {
         Ok(value.run)
     }
     pub async fn restart(&self, p: RunId) -> R<Run> {
-        let value = self.stored(&p.run_id).await?;
+        self.replace(&p.run_id, None).await
+    }
+    pub async fn undo_stop(&self, p: UndoStop) -> R<Run> {
+        self.replace(&p.run_id, Some(&p)).await
+    }
+    async fn replace(&self, id: &str, undo: Option<&UndoStop>) -> R<Run> {
+        let value = self.stored(id).await?;
+        self.verify_unit(&value.run)?;
+        if let Some(request) = undo {
+            undo::verify(&value.run, request)?;
+        }
         if value.run.kind == RunKind::AgentTest {
             return Err(RuntimeError::DefInvalid {
                 id: value.run.def_id,
@@ -433,13 +506,44 @@ impl RuntimeService {
             }
             .into());
         }
+        // An undo reserves its final service through the prerequisites. Serialize undos
+        // per owner to avoid two reservations waiting for each other's dependencies.
+        let _serial = if undo.is_some() {
+            Some(
+                self.run_lock(&format!(
+                    "undo:{}",
+                    RunOwner::of(value.run.project_id.as_deref()).key()
+                ))
+                .await,
+            )
+        } else {
+            None
+        };
+        let reserved = if undo.is_some() {
+            let identity = (
+                RunOwner::of(value.run.project_id.as_deref()).key(),
+                &value.worktree,
+                value.run.def_id.as_str(),
+            );
+            Some(self.run_lock(&format!("service:{identity:?}")).await)
+        } else {
+            None
+        };
         let mut prepared = self
-            .authorize_run_graph(&StartRun {
-                project_id: value.run.project_id.clone(),
+            .authorize_target(&crate::graph::StartTarget {
+                owner: RunOwner::of(value.run.project_id.as_deref()),
                 id: value.run.def_id.clone(),
                 worktree: value.worktree.clone(),
             })
-            .await?;
+            .await
+            .map_err(|error| match &error {
+                Fail::Domain(
+                    RuntimeError::ProjectTrustRequired { .. }
+                    | RuntimeError::ProjectConfigChanged { .. },
+                ) => error,
+                _ if undo.is_some() => RuntimeError::StateChanged.into(),
+                _ => error,
+            })?;
         if prepared.automatic_ports.contains(&value.run.def_id)
             && let Some(port) = value.run.port
         {
@@ -453,9 +557,20 @@ impl RuntimeService {
                 _ => (),
             }
         }
-        self.start_graph(prepared, Some(value), &mut Vec::new())
+        if let Some(request) = undo {
+            let def = prepared.nodes.last().expect("requested service");
+            undo::verify(&self.stored(id).await?.run, request)?;
+            if !matches!(def, RunDef::Service(_))
+                || Some(undo::fingerprint(&prepared, def.id())) != request.graph_fingerprint
+                || !self.reusable_dependencies(&prepared, def).await?.is_empty()
+            {
+                return Err(RuntimeError::StateChanged.into());
+            }
+        }
+        self.start_graph(prepared, Some(value), reserved, &mut Vec::new(), &mut None)
             .await
     }
 }
 
 mod records;
+mod undo;

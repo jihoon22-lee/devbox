@@ -221,9 +221,11 @@ pub(crate) fn ports_snapshot(
             .iter()
             .find(|r| Some(r.unit.as_str()) == unit.as_deref());
         let cwd = dir.as_ref().and_then(|p| fs::read_link(p.join("cwd")).ok());
-        let project_id = run
-            .map(|r| r.project_id.clone())
-            .or_else(|| project_for(cwd.as_deref(), projects).map(str::to_owned));
+        let project_id = match run {
+            // A run says who owns it: a personal one is not guessed from its folder.
+            Some(run) => run.project_id.clone(),
+            None => project_for(cwd.as_deref(), projects).map(str::to_owned),
+        };
         result.push(PortInfo {
             port: row.port,
             proto: "tcp".into(),

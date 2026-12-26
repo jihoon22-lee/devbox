@@ -496,7 +496,7 @@ async fn handle(
             let opener = streams.opener(ch, generation.clone(), tx.clone());
             let older = state.older;
             let tracker = d.dedupe.tracker.clone();
-            tracker.spawn(async move {
+            tracker.spawn(crate::older_client::OLDER.scope(older, async move {
                 let result = d
                     .dedupe
                     .dispatch(
@@ -519,7 +519,7 @@ async fn handle(
                 // Removal follows enqueue, so a reused id cannot overtake its old reply.
                 let _ = send(&tx, ch, &generation, response(id, result)).await;
                 inflight.lock().expect("requests").remove(&id);
-            });
+            }));
         }
         ClientMessage::Cancel { id } => {
             if let Some(cancel) = state.inflight.lock().expect("requests").get(&id) {

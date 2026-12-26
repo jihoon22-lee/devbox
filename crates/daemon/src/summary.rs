@@ -94,10 +94,12 @@ pub(super) enum Failed {
         run_id: String,
     },
     /// A schedule's last claim failed (its run may be listed as a `Scheduled` run).
-    Schedule { id: String },
+    Schedule { id: String, run_id: Option<String> },
 }
 #[derive(Debug, Clone)]
 pub(super) struct Failure {
+    /// `None` for a personal run; `project` is only the name the line shows.
+    pub project_id: Option<String>,
     pub project: String,
     pub what: Failed,
     pub at_ms: i64,
@@ -106,7 +108,7 @@ pub(super) struct Failure {
 #[derive(Debug, Clone)]
 pub(super) struct EndedRun {
     /// Two projects may share a name, so runs are counted by this.
-    pub project_id: String,
+    pub project_id: Option<String>,
     pub project: String,
     pub kind: RunKind,
     pub def_id: String,
@@ -208,7 +210,7 @@ fn kind(kind: RunKind) -> &'static str {
     }
 }
 
-/// One line per definition of a project: how often it ran and a link to the run that ended
+/// One line per definition of an owner: how often it ran and a link to the run that ended
 /// last, in the order of those last ends.
 fn ended_lines(mut ended: Vec<EndedRun>) -> Vec<String> {
     ended.sort_by_key(|r| r.ended_ms);
@@ -272,18 +274,16 @@ pub(super) async fn compose(src: &impl SummarySources, day: &Day, now_ms: i64) -
         .filter(|f| day.contains(f.at_ms))
         .collect();
     // A failed scheduled run already stands for its schedule's failed claim.
-    let ran: Vec<&str> = failures
+    let ran: std::collections::HashSet<_> = failures
         .iter()
-        .filter(|f| {
-            matches!(
-                f.what,
-                Failed::Run {
-                    kind: RunKind::Scheduled,
-                    ..
-                }
-            )
+        .filter_map(|f| match &f.what {
+            Failed::Run {
+                kind: RunKind::Scheduled,
+                run_id,
+                ..
+            } => Some((f.project_id.as_deref(), run_id.as_str())),
+            _ => None,
         })
-        .map(|f| f.project.as_str())
         .collect();
     let mut out = String::new();
     let activity = src.activity_ms(day).await?;
@@ -350,8 +350,13 @@ pub(super) async fn compose(src: &impl SummarySources, day: &Day, now_ms: i64) -
                 devbox_link(DevboxLink::Run, run_id, &clean(id)),
                 kind(*k)
             )),
-            Failed::Schedule { .. } if ran.contains(&f.project.as_str()) => None,
-            Failed::Schedule { id } => Some(format!("{}: 예약 {}", clean(&f.project), clean(id))),
+            Failed::Schedule {
+                run_id: Some(run_id),
+                ..
+            } if ran.contains(&(f.project_id.as_deref(), run_id.as_str())) => None,
+            Failed::Schedule { id, .. } => {
+                Some(format!("{}: 예약 {}", clean(&f.project), clean(id)))
+            }
         })
         .collect();
     section(&mut out, "실패한 실행·예약", failure_lines);

@@ -1,4 +1,14 @@
-import type { AgentTask, Run, RunFolder, RunState, ScheduleOutcome } from "../../rpc/gen/rpc";
+import type {
+  AgentTask,
+  MissedPolicy,
+  RestartPolicy,
+  Run,
+  RunDef,
+  RunFolder,
+  RunOwner,
+  RunState,
+  ScheduleOutcome,
+} from "../../rpc/gen/rpc";
 import { shortFolder } from "../../shell/homePath";
 export const liveRun = (run?: Run) => !!run && ["starting", "running", "restarting"].includes(run.state);
 export const runStateLabel: Record<RunState, string> = {
@@ -27,7 +37,7 @@ export function runTone(run?: Run): "idle" | "progress" | "ok" | "danger" {
   return failedRun(run) ? "danger" : "idle";
 }
 
-export const scheduleResultLabel: Record<ScheduleOutcome, string> = {
+const scheduleResultLabel: Record<ScheduleOutcome, string> = {
   claimed: "시작 준비",
   running: "실행 중",
   succeeded: "성공",
@@ -35,6 +45,18 @@ export const scheduleResultLabel: Record<ScheduleOutcome, string> = {
   stopped: "중지됨",
   skippedMissed: "지난 예약 건너뜀",
   skippedTrust: "승인 필요로 건너뜀",
+  unknown: "실행 여부를 알 수 없음",
+};
+/** Personal work has nothing to approve: its schedule stops when what it runs changes. */
+export function scheduleResultText(result: ScheduleOutcome, owner: RunOwner): string {
+  return result === "skippedTrust" && owner.kind === "personal" ? "내용이 바뀌어 건너뜀" : scheduleResultLabel[result];
+}
+export const kindLabel: Record<RunDef["kind"], string> = { task: "작업", service: "서비스", schedule: "예약" };
+export const missedLabel: Record<MissedPolicy, string> = { skip: "건너뛰기", runOnce: "한 번 실행" };
+export const restartLabel: Record<RestartPolicy, string> = {
+  no: "재시작 안 함",
+  onFailure: "실패하면 재시작",
+  always: "항상 재시작",
 };
 /** The folder a run started in, in words. Undefined when it is not known. */
 export function runPlace(
@@ -50,12 +72,14 @@ export function runPlace(
 }
 
 /** A clock time of this PC. */
-export function clockText(ms: number): string {
+export function clockText(ms: number, cron?: string): string {
   const date = new Date(ms);
-  return [date.getHours(), date.getMinutes()].map((part) => String(part).padStart(2, "0")).join(":");
+  const parts = [date.getHours(), date.getMinutes()];
+  if (cron?.trim().split(/\s+/).length === 6) parts.push(date.getSeconds());
+  return parts.map((part) => String(part).padStart(2, "0")).join(":");
 }
 /** A day and a clock time of this PC. */
-export function dayText(ms: number): string {
+export function dayText(ms: number, cron?: string): string {
   const date = new Date(ms);
-  return `${date.getMonth() + 1}월 ${date.getDate()}일 ${clockText(ms)}`;
+  return `${date.getMonth() + 1}월 ${date.getDate()}일 ${clockText(ms, cron)}`;
 }

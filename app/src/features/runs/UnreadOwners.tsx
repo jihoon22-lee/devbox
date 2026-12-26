@@ -1,6 +1,7 @@
 import type { UnavailableOwner } from "../../rpc/gen/rpc";
 import { Banner, Button } from "../../ui";
 import { type OwnerProject, ownerKey, unreadText } from "./overview";
+import { projectOf } from "./owner";
 
 /** The projects whose definitions could not be read, and why. */
 export function UnreadOwners({
@@ -25,7 +26,7 @@ export function UnreadOwners({
       <strong>읽지 못한 프로젝트 {unread.length}곳</strong>
       {unread.map((item) => (
         <div key={ownerKey(item.owner)}>
-          {unreadText(item, projects.find((project) => project.id === item.owner.id)?.name)}
+          {unreadText(item, projects.find((project) => project.id === projectOf(item.owner))?.name)}
         </div>
       ))}
     </Banner>

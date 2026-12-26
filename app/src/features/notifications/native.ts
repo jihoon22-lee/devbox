@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { askForRequest } from "../agents/chat/requested";
+import { type RunLink, runLink } from "../runs/search";
 import { useNotifications } from "./store";
 
 interface Attention {
@@ -17,7 +18,7 @@ export interface AgentNavigation {
 }
 export interface RunNavigation {
   to: "/runs";
-  search: { projectId: string; runId?: string; task?: string };
+  search: RunLink;
 }
 export type NativeNavigation = AgentNavigation | RunNavigation;
 type NavigationIntent = NativeNavigation & { sequence: number };
@@ -49,14 +50,8 @@ function intent(value: unknown): value is NavigationIntent {
       /^[A-Za-z0-9]*$/.test(candidate.search.id)
     );
   if (candidate.to !== "/runs" || !candidate.search) return false;
-  const { projectId, runId, task } = candidate.search;
-  const valid = (value: unknown) => typeof value === "string" && !!value.trim();
-  return (
-    valid(projectId) &&
-    (runId === undefined || valid(runId)) &&
-    (task === undefined || valid(task)) &&
-    (valid(runId) || valid(task))
-  );
+  const link = runLink(candidate.search);
+  return !!(link?.runId || link?.task);
 }
 /**
  * Register before reading pending state; ack only a completed navigation while still mounted. `navigate`

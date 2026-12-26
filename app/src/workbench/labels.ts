@@ -2,6 +2,7 @@ import { queryOptions, useQueries } from "@tanstack/react-query";
 import { useAgentSummary } from "../features/agents/AgentData";
 import { folderOf, stem } from "../features/notes/notePaths";
 import { useOptionalProjectData, useProjectList } from "../features/projects/ProjectData";
+import { ownerOf, projectOf } from "../features/runs/owner";
 import { useBells } from "../features/terminal/focus";
 import { linkName } from "../features/terminal/linkName";
 import { type Session, useSessions } from "../features/terminal/useSessions";
@@ -36,7 +37,7 @@ export const nameQuery = (client: RpcClient, target: TargetOf<"run" | "container
     queryFn: async ({ signal }): Promise<{ title: string; projectId?: string } | null> => {
       if (target.kind === "run") {
         const { run } = await client.call("runtime.get", { runId: target.id }, { signal });
-        return { title: run.defId, projectId: run.projectId };
+        return { title: run.defId, projectId: projectOf(ownerOf(run)) };
       }
       const { items } = await client.call("runtime.containers", {}, { signal });
       const found = items.find((row) => row.id === target.id);

@@ -229,7 +229,7 @@ test.each([
   };
   let rows: LogLine[] = [];
   for (let page = 1; page <= count; page++) {
-    const older = Array.from({ length: 200 }, () => ({ ...base }));
+    const older: LogLine[] = Array.from({ length: 200 }, () => ({ ...base }));
     rows = retainLogLines(older, rows, "oldest");
     expect(older.filter((line, i) => rows[i] === line)).toHaveLength(200);
     expect(rows.length).toBeLessThanOrEqual(10_000);

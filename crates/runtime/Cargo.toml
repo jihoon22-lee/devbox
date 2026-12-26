@@ -10,6 +10,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+rustix.workspace = true
 sha2.workspace = true
 zeroize.workspace = true
 devbox-secrets.workspace = true
@@ -32,6 +33,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 tracing-subscriber.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 devbox-test-support.workspace = true
 tempfile.workspace = true
 

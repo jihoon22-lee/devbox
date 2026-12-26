@@ -8,7 +8,7 @@ use chrono::DateTime;
 use devbox_agents::state::AgentState;
 use devbox_notes::NotesError;
 use devbox_protocol::Fail;
-use devbox_runtime::{Run, RunState};
+use devbox_runtime::{Run, RunOwner, RunState};
 use futures::StreamExt;
 use std::path::Path;
 use std::sync::Arc;
@@ -18,6 +18,7 @@ type R<T> = Result<T, Fail<NotesError>>;
 /// Per project, both Git commands together.
 const GIT_LIMIT: Duration = Duration::from_secs(3);
 const COMMITS_PER_PROJECT: &str = "50";
+const PERSONAL: &str = "개인";
 /// The most `runtime.runs` gives.
 const RUNS_READ: usize = 256;
 
@@ -75,9 +76,14 @@ pub(super) fn records_of(runs: Vec<Run>, name: impl Fn(&str) -> String) -> Recor
         let Some(at) = ended.and_then(|ms| i64::try_from(ms).ok()) else {
             continue;
         };
+        let project = run
+            .project_id
+            .as_deref()
+            .map_or_else(|| PERSONAL.into(), &name);
         match run.state {
             RunState::Failed => out.failures.push(Failure {
-                project: name(&run.project_id),
+                project_id: run.project_id,
+                project,
                 what: Failed::Run {
                     kind: run.kind,
                     id: run.def_id,
@@ -87,7 +93,7 @@ pub(super) fn records_of(runs: Vec<Run>, name: impl Fn(&str) -> String) -> Recor
             }),
             // `Exited` is exit code 0.
             RunState::Exited | RunState::Stopped => out.ended.push(EndedRun {
-                project: name(&run.project_id),
+                project,
                 project_id: run.project_id,
                 kind: run.kind,
                 def_id: run.def_id,
@@ -230,6 +236,7 @@ impl SummarySources for Live {
             .s
             .runs
             .runs(devbox_runtime::RunsQuery {
+                owner: None,
                 project_id: None,
                 agent_id: None,
                 limit: RUNS_READ as u32,
@@ -238,9 +245,14 @@ impl SummarySources for Live {
             .await
             .map_err(|_| Fail::Internal("list runs".into()))?;
         let mut out = records_of(runs.items, name);
-        for project in &projects {
+        let personal = (RunOwner::Personal, PERSONAL.to_owned());
+        let owners = projects
+            .into_iter()
+            .map(|p| (RunOwner::Project { id: p.id }, p.name));
+        for (owner, project) in std::iter::once(personal).chain(owners) {
             let query = devbox_runtime::SchedulesQuery {
-                project_id: project.id.clone(),
+                owner: Some(owner.clone()),
+                project_id: None,
             };
             // No `devbox.toml`, untrusted or invalid: nothing to report here.
             let Ok(schedules) = self.s.runs.schedules(query).await else {
@@ -253,8 +265,12 @@ impl SummarySources for Live {
                     && let Ok(at) = at
                 {
                     out.failures.push(Failure {
-                        project: project.name.clone(),
-                        what: Failed::Schedule { id: item.id },
+                        project_id: owner.project_id().map(str::to_owned),
+                        project: project.clone(),
+                        what: Failed::Schedule {
+                            id: item.id,
+                            run_id: last.run_id,
+                        },
                         at_ms: at,
                     });
                 }

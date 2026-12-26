@@ -351,7 +351,10 @@ mod tests {
         let ends = open.open().expect("stream");
         let mut frames = LogFrames::new(&ends.tx);
         let line = LogLine {
-            src: LogSource::Run { run_id: "r".into() },
+            src: LogSource::Run {
+                attempt_id: None,
+                run_id: "r".into(),
+            },
             ts: "2026-01-01T00:00:00Z".into(),
             stream: LogStream::Stdout,
             text: "한".into(),

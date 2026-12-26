@@ -69,6 +69,7 @@ pub(crate) fn parse_snapshot(src: &LogSource, raw: &[u8], stream: LogStream) -> 
     parse_as(src, raw, stream, RecordFormat::Run)
 }
 fn parse_as(src: &LogSource, raw: &[u8], mut stream: LogStream, format: RecordFormat) -> LogLine {
+    let mut src = src.clone();
     let decoded = String::from_utf8_lossy(raw);
     let mut text = decoded.trim_end_matches(['\n', '\r']);
     let mut stamp = None;
@@ -79,6 +80,26 @@ fn parse_as(src: &LogSource, raw: &[u8], mut stream: LogStream, format: RecordFo
                 && DateTime::parse_from_rfc3339(ts).is_ok()
             {
                 stamp = Some(ts);
+                // Each record is self-contained: reverse searches and tails at
+                // arbitrary offsets need not find a preceding system marker.
+                let (tag, body) = if let LogSource::Run { attempt_id, .. } = &mut src {
+                    *attempt_id = None;
+                    if let Some(id) = tag.strip_prefix('@')
+                        && !id.is_empty()
+                        && id.len() <= 128
+                        && id
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                        && let Some((stream @ ("o" | "e"), text)) = body.split_once('\t')
+                    {
+                        *attempt_id = Some(id.into());
+                        (stream, text)
+                    } else {
+                        (tag, body)
+                    }
+                } else {
+                    (tag, body)
+                };
                 stream = match tag {
                     "e" => LogStream::Stderr,
                     "s" => LogStream::System,
@@ -104,7 +125,7 @@ fn parse_as(src: &LogSource, raw: &[u8], mut stream: LogStream, format: RecordFo
         RecordFormat::File => (),
     }
     LogLine {
-        src: src.clone(),
+        src,
         ts: stamp.map_or_else(|| Utc::now().to_rfc3339(), str::to_owned),
         stream,
         text: text.into(),

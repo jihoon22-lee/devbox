@@ -6,20 +6,27 @@ use devbox_protocol::Internal;
 pub struct LiveUnitRun {
     pub unit: String,
     pub run_id: String,
-    pub project_id: String,
+    pub project_id: Option<String>,
     pub def_id: String,
 }
 impl RuntimeService {
     pub async fn live_unit_runs(&self) -> R<Vec<LiveUnitRun>> {
+        let paths = self.execution()?.paths.clone();
         self.db
-            .read(|tx| {
+            .read(move |tx| {
                 tx.prepare(run_index::LIVE_UNIT_RUNS)?
                     .query_map([], |row| {
                         let run_id: String = row.get(1)?;
-                        let (Ok(unit), Ok(def_id)) = (row.get(0), row.get(3)) else {
+                        let (Ok(unit), Ok(def_id)) = (row.get::<_, String>(0), row.get(3)) else {
                             tracing::warn!(%run_id, unreadable=1,"unreadable run unit skipped");
                             return Ok(None);
                         };
+                        if crate::exit_record::validate_identity(&run_id).is_err()
+                            || crate::launch::unit_name(&run_id, &paths) != unit
+                        {
+                            tracing::warn!(%run_id, "mismatched run unit skipped");
+                            return Ok(None);
+                        }
                         Ok(Some(LiveUnitRun {
                             unit,
                             run_id,
@@ -85,7 +92,7 @@ mod tests {
                 let state = match n { 0 => "starting", 1 => "running", 2 => "restarting", _ => "exited" };
                 let kind = if n % 2 == 0 { "service" } else { "task" };
                 let body = serde_json::json!({"run":{"state":state,"kind":kind,"defId":"same-definition"}}).to_string();
-                tx.execute("INSERT INTO runtime_runs(id,project_id,started_ms,body) VALUES(?1,?2,?3,?4)", (format!("summary-{n}"), if n == 2 {&other} else {&project}, n, body))?;
+                tx.execute("INSERT INTO runtime_runs(id,owner,project_id,started_ms,body) VALUES(?1,'project:'||?2,?2,?3,?4)", (format!("summary-{n}"), if n == 2 {&other} else {&project}, n, body))?;
             }
             Ok(())
         }).await.expect("fixture result");

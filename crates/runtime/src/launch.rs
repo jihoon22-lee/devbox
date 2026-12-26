@@ -25,9 +25,9 @@ pub fn unit_args_with_executable(
     slice: Option<&str>,
     executable: &Path,
 ) -> Vec<String> {
-    let (cwd, environment) = match def {
-        RunDef::Task(def) => (&def.cwd, &def.env),
-        RunDef::Service(def) => (&def.cwd, &def.env),
+    let cwd = match def {
+        RunDef::Task(def) => &def.cwd,
+        RunDef::Service(def) => &def.cwd,
         RunDef::Schedule(_) => panic!("resolve schedule to its task before launch"),
     };
     let instance = paths.instance.as_str();
@@ -35,6 +35,7 @@ pub fn unit_args_with_executable(
         "--user".into(),
         "--unit".into(),
         unit_name(run_id, paths),
+        format!("--description=Devbox {run_id}"),
         "--collect".into(),
         "--property=Type=exec".into(),
         "--expand-environment=no".into(),
@@ -76,23 +77,8 @@ pub fn unit_args_with_executable(
         "Environment={}",
         transient_quote(&format!("DEVBOX_INSTANCE={instance}"))
     ));
-    if let RunDef::Service(service) = def
-        && let Some(port) = service.ports_hint.first()
-    {
-        property(format!(
-            "Environment={}",
-            transient_quote(&format!("DEVBOX_PORT={port}"))
-        ));
-    }
-    for (key, value) in environment
-        .iter()
-        .filter(|(key, value)| !crate::secret_input::injected_env(def, key, value))
-    {
-        property(format!(
-            "Environment={}",
-            transient_quote(&format!("{key}={value}"))
-        ));
-    }
+    // The wrapper must check its folder before any definition environment (including
+    // loader options) takes effect. child_args supplies the prepared port as well.
     property(format!(
         "ExecStopPost=:{} --instance {instance} run-exited --run {run_id}",
         transient_quote(executable.to_str().expect("preflight validated executable"))
@@ -143,6 +129,33 @@ pub fn unit_args_with_executable(
     }
     args
 }
+/// Names the folder the wrapper has to stand in. Only a personal run's unit sets it.
+pub const SAVED_FOLDER_ENV: &str = "DEVBOX_RUN_FOLDER";
+/// The wrapper's exit code when it starts nothing elsewhere; systemd does not retry it.
+pub const FOLDER_CHANGED_EXIT: i32 = 79;
+/// systemd's own exit code when it cannot enter the working folder (`EXIT_CHDIR`).
+pub(crate) const NO_FOLDER_EXIT: i32 = 200;
+/// How a personal run's unit ends when its folder kept the command from starting.
+pub const FOLDER_EXITS: [i32; 2] = [FOLDER_CHANGED_EXIT, NO_FOLDER_EXIT];
+
+/// A personal unit carries the folder guard across automatic systemd restarts.
+pub(crate) fn keep_in_folder(args: &mut Vec<String>, folder: &str, identity: Option<&String>) {
+    let command = args
+        .iter()
+        .position(|arg| arg == "--")
+        .expect("the command follows the unit's options");
+    let guard = identity.map_or_else(|| folder.to_owned(), |id| format!("{id}:{folder}"));
+    let saved = transient_quote(&format!("{SAVED_FOLDER_ENV}={guard}"));
+    let [changed, gone] = FOLDER_EXITS;
+    args.splice(
+        command..command,
+        [
+            format!("--property=Environment={saved}"),
+            format!("--property=RestartPreventExitStatus={changed} {gone}"),
+        ],
+    );
+}
+
 /// Exactly the child argv admitted by preflight and passed to the exec wrapper.
 pub fn child_args(def: &RunDef) -> Vec<String> {
     let environment = match def {

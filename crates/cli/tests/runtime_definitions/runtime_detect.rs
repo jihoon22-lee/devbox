@@ -32,7 +32,9 @@ async fn runtime_detect_query_suggestions_define_round_trip_and_typed_error() {
     // UI/MCP can display the typed command/source and explicitly save through runtime.define.
     client
         .call::<RuntimeDefine>(&DefineRun {
-            project_id: project,
+            expected: None,
+            owner: None,
+            project_id: Some(project),
             def: RunDef::Service(ServiceDef {
                 id: suggestion.id.clone(),
                 command: suggestion.command.clone(),

@@ -26,6 +26,8 @@ pub(crate) const APP_ONLY: &[&str] = &[
     "logs.quote",
     "notes.insert",
     "notes.insert_preview",
+    // What a personal schedule runs is what the user confirmed in the app.
+    "runtime.schedule_use",
 ];
 
 /// Topics whose events carry the text of a conversation.
@@ -65,7 +67,8 @@ fn is_app(channel: u32, client: Option<ClientKind>, instance: &Instance) -> bool
 mod tests {
     use super::*;
 
-    /// The agent and folder methods every client may call. A new one goes here or in `APP_ONLY`.
+    /// The agent, folder and personal schedule methods every client may call. A new one goes here
+    /// or in `APP_ONLY`.
     const SHARED: &[&str] = &[
         "agents.changes",
         "agents.cleanup",
@@ -92,14 +95,16 @@ mod tests {
         "agents.send",
         "agents.test",
         "agents.usage",
+        "runtime.schedule_preview",
     ];
 
     #[test]
-    fn every_agent_and_folder_method_is_listed_once() {
+    fn every_agent_folder_and_schedule_method_is_listed_once() {
         let declared = crate::routes::declared().methods;
+        let areas = ["agents.", "folders.", "runtime.schedule_"];
         let decided = declared
             .iter()
-            .filter(|method| method.starts_with("agents.") || method.starts_with("folders."));
+            .filter(|method| areas.iter().any(|area| method.starts_with(area)));
         for method in decided {
             let listed = APP_ONLY.iter().chain(SHARED).filter(|m| *m == method);
             assert_eq!(listed.count(), 1, "decide who may call {method}");

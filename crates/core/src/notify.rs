@@ -8,7 +8,7 @@ use ts_rs::TS;
 #[serde(rename_all = "camelCase")]
 pub struct Notification {
     pub id: String,
-    pub project_id: String,
+    pub project_id: Option<String>,
     pub run_id: Option<String>,
     pub task: Option<String>,
     pub reason: NotificationReason,
@@ -17,6 +17,8 @@ pub struct Notification {
 #[serde(rename_all = "camelCase")]
 pub enum NotificationReason {
     StartLimit,
+    /// A personal service was not started again: its saved folder is gone or another one.
+    FolderChanged,
     #[serde(rename = "schedule_failed")]
     ScheduleFailed,
     #[serde(rename = "schedule_trust_required")]

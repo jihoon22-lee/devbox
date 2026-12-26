@@ -57,7 +57,9 @@ async fn a_command_line_client_reads_definitions_of_every_project() {
     });
     for def in [definition, nightly] {
         bounded(client.call::<RuntimeDefine>(&DefineRun {
-            project_id: project.clone(),
+            expected: None,
+            owner: None,
+            project_id: Some(project.clone()),
             def,
             expect: None,
             save_to: SaveTo::ThisPc,
@@ -87,14 +89,16 @@ async fn a_command_line_client_reads_definitions_of_every_project() {
 
     // The calls of one project answer as before.
     let list = bounded(client.call::<RuntimeList>(&ListRuns {
-        project_id: project.clone(),
+        owner: None,
+        project_id: Some(project.clone()),
         cursor: None,
     }))
     .await
     .expect("list");
     assert_eq!(list.defs.len(), 2);
     let schedules = bounded(client.call::<RuntimeSchedules>(&SchedulesQuery {
-        project_id: project,
+        owner: None,
+        project_id: Some(project),
     }))
     .await
     .expect("schedules");

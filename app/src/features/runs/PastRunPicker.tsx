@@ -1,5 +1,5 @@
 import { useCallback, useId, useRef } from "react";
-import type { Run } from "../../rpc/gen/rpc";
+import type { Run, RunOwner } from "../../rpc/gen/rpc";
 import { Button } from "../../ui";
 import s from "./RunsPage.module.css";
 import { liveRun, resultLabel } from "./runPresentation";
@@ -10,13 +10,13 @@ import { usePastRuns } from "./usePastRuns";
  * The page keeps this mounted while a picked run loads, so the select keeps its focus.
  */
 export function PastRunPicker({
-  projectId,
+  owner,
   defId,
   value,
   shown,
   onPick,
 }: {
-  projectId: string;
+  owner: RunOwner;
   defId: string;
   /** The selected run, which may still be loading. */
   value: string;
@@ -25,7 +25,7 @@ export function PastRunPicker({
   onPick: (runId: string) => void;
 }) {
   const hint = useId();
-  const past = usePastRuns({ kind: "project", id: projectId }, defId);
+  const past = usePastRuns(owner, defId);
   const select = useRef<HTMLSelectElement>(null);
   // The last page takes [이전 실행 더 보기] away; a focus on it goes to the box, not to the page.
   // Stable, so that this runs only when the button's place is removed.

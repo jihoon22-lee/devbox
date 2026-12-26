@@ -12,6 +12,7 @@ mod tests {
                 .contains("EnvironmentFile=-%h/.config/devbox/%i/env")
         );
         assert!(units[0].1.contains("SocketMode=0600"));
+        assert!(units[1].1.contains("\nTimeoutStartSec=15min\n"));
     }
 }
 
@@ -22,6 +23,7 @@ use devbox_daemon::env_file::{MARKER, OsRunner, Runner, login_env};
 use devbox_daemon::env_file::{publish, refresh_with};
 use serde::Serialize;
 use std::path::Path;
+use std::time::Duration;
 pub fn render_units(channel: devbox_protocol::channel::AppChannel) -> Vec<(String, String)> {
     let config = channel.config();
     let storage = config.storage_name;
@@ -37,7 +39,7 @@ pub fn render_units(channel: devbox_protocol::channel::AppChannel) -> Vec<(Strin
         (
             format!("{daemon}@.service"),
             format!(
-                "{MARKER}[Unit]\nDescription=devbox daemon (%i)\nRequires={daemon}@%i.socket\nAfter={daemon}@%i.socket\n\n[Service]\nType=notify\nEnvironmentFile=-%h/.config/{storage}/%i/env\nEnvironment=DEVBOX_INSTANCE=%i\nExecStart=%h/.local/share/{storage}/bin/devbox daemon\nRestart=on-failure\nRestartSec=1\nKillMode=mixed\n\n[Install]\nWantedBy=default.target\n"
+                "{MARKER}[Unit]\nDescription=devbox daemon (%i)\nRequires={daemon}@%i.socket\nAfter={daemon}@%i.socket\n\n[Service]\nType=notify\nTimeoutStartSec=15min\nEnvironmentFile=-%h/.config/{storage}/%i/env\nEnvironment=DEVBOX_INSTANCE=%i\nExecStart=%h/.local/share/{storage}/bin/devbox daemon\nRestart=on-failure\nRestartSec=1\nKillMode=mixed\n\n[Install]\nWantedBy=default.target\n"
             ),
         ),
         (
@@ -134,10 +136,19 @@ pub struct SetupReport {
 }
 /// The restart step's note when the daemon unit already runs this install.
 const SKIPPED: &str = "건너뜀(변경 없음)";
-/// Whether the daemon unit already runs this install: active, with a main process that executes
-/// the very file setup runs from. Anything unknown (no answer, no MainPID, an unreadable `exe`)
-/// counts as no, so the daemon is restarted.
-async fn runs_this_install(runner: &impl Runner, service: &str) -> bool {
+/// A start of the daemon waits for its database migration. The app gives setup 120 seconds.
+const DAEMON_START_LIMIT: Duration = Duration::from_secs(100);
+/// The daemon unit as it is now.
+#[derive(PartialEq)]
+enum Daemon {
+    /// Active, with a main process that executes the very file setup runs from.
+    Current,
+    /// The same file, still starting: it may be moving its database.
+    Starting,
+    /// Anything else, including anything unknown (no answer, no MainPID, an unreadable `exe`).
+    Other,
+}
+async fn daemon_state(runner: &impl Runner, service: &str) -> Daemon {
     let Ok(state) = runner
         .run(
             "systemctl",
@@ -151,7 +162,7 @@ async fn runs_this_install(runner: &impl Runner, service: &str) -> bool {
         )
         .await
     else {
-        return false;
+        return Daemon::Other;
     };
     let state = String::from_utf8_lossy(&state);
     let value = |key: &str| {
@@ -159,11 +170,51 @@ async fn runs_this_install(runner: &impl Runner, service: &str) -> bool {
             .lines()
             .find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
     };
-    let pid = value("MainPID")
+    let this_install = value("MainPID")
         .and_then(|pid| pid.parse::<u32>().ok())
-        .filter(|pid| *pid != 0);
-    value("ActiveState") == Some("active")
-        && pid.is_some_and(|pid| executes(&runner.proc().join(pid.to_string()).join("exe")))
+        .filter(|pid| *pid != 0)
+        .is_some_and(|pid| executes(&runner.proc().join(pid.to_string()).join("exe")));
+    match value("ActiveState") {
+        Some("active") if this_install => Daemon::Current,
+        Some("activating") if this_install => Daemon::Starting,
+        _ => Daemon::Other,
+    }
+}
+/// The restart step. A daemon of this install that is still starting is waited for, never
+/// restarted midway: a restart would make it begin its migration again.
+async fn restart_daemon(
+    runner: &impl Runner,
+    journal: &mut journal::Journal,
+    service: &str,
+    force: bool,
+) -> Result<&'static str, String> {
+    let changed = journal.changed();
+    let restart = match daemon_state(runner, service).await {
+        Daemon::Current if !force && !changed => return Ok(SKIPPED),
+        Daemon::Starting => {
+            runner
+                .run_within(
+                    "systemctl",
+                    &["--user", "start", service],
+                    DAEMON_START_LIMIT,
+                )
+                .await?;
+            // It started from the old unit or env file: now a restart is short.
+            changed
+        }
+        _ => true,
+    };
+    if restart {
+        runner
+            .run_within(
+                "systemctl",
+                &["--user", "restart", service],
+                DAEMON_START_LIMIT,
+            )
+            .await?;
+    }
+    journal.finish()?;
+    Ok("")
 }
 /// Whether `exe`, a `/proc/<pid>/exe` link, names the file this process runs. A deleted or
 /// replaced file shows as `<path> (deleted)`: another file, even at the same path.
@@ -330,7 +381,7 @@ async fn install(
                 .await
             }
             "enable" => runner
-                .run(
+                .run_within(
                     "systemctl",
                     &[
                         "--user",
@@ -340,19 +391,13 @@ async fn install(
                         &service,
                         &tmux_service,
                     ],
+                    DAEMON_START_LIMIT,
                 )
                 .await
                 .map(|_| ""),
             _ if fast_current => Ok(SKIPPED),
             // After reload and enable: the state read now is the one a restart would replace.
-            _ if !force && !journal.changed() && runs_this_install(runner, &service).await => {
-                Ok(SKIPPED)
-            }
-            _ => runner
-                .run("systemctl", &["--user", "restart", &service])
-                .await
-                .and_then(|_| journal.finish())
-                .map(|_| ""),
+            _ => restart_daemon(runner, &mut journal, &service, force).await,
         };
         let ok = result.is_ok();
         report.steps.push(Step {

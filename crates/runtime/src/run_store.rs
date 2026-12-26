@@ -1,4 +1,4 @@
-use crate::{RestartPolicy, Run, run_index};
+use crate::{RestartPolicy, Run, RunOwner, run_index};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
@@ -29,78 +29,116 @@ pub(crate) struct StoredRun {
     pub start_limit_notified: bool,
 }
 
-pub(crate) fn decode(text: String) -> rusqlite::Result<StoredRun> {
-    let mut stored: StoredRun = serde_json::from_str(&text).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
-    })?;
+/// The row key is authoritative. A damaged body must not borrow another
+/// owner's definitions, schedule or unit. Do not include JSON in diagnostics.
+pub(crate) fn decode(
+    tx: &Transaction<'_>,
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<Option<StoredRun>> {
+    let id: String = row.get("id")?;
+    let Ok(text) = row.get::<_, String>("body") else {
+        unreadable(&id);
+        return Ok(None);
+    };
+    let Ok(mut stored) = serde_json::from_str::<StoredRun>(&text) else {
+        unreadable(&id);
+        return Ok(None);
+    };
+    let project: Option<String> = row.get("project_id")?;
+    let owner: String = row.get("owner")?;
+    if stored.run.id != id
+        || stored.run.project_id != project
+        || owner != RunOwner::of(project.as_deref()).key()
+    {
+        unreadable(&id);
+        return Ok(None);
+    }
+    if let Some(claim) = &stored.schedule {
+        let linked: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM runtime_schedule_claims
+             WHERE owner=?1 AND schedule_id=?2 AND at_ms=?3 AND task=?4 AND run_id=?5)",
+            params![owner, claim.schedule_id, claim.at, claim.task, id],
+            |r| r.get(0),
+        )?;
+        if !linked
+            || claim.project_id != project
+            || claim.task != stored.run.def_id
+            || stored.run.kind != crate::RunKind::Scheduled
+        {
+            unreadable(&id);
+            return Ok(None);
+        }
+    }
     if stored.run.kind == crate::RunKind::AgentTest && stored.run.agent_id.is_none() {
         stored.run.agent_id = stored.worktree.clone();
     }
-    Ok(stored)
+    Ok(Some(stored))
 }
 pub(crate) fn get(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<Option<StoredRun>> {
-    tx.query_row("SELECT body FROM runtime_runs WHERE id=?1", [id], |r| {
-        decode(r.get(0)?)
-    })
+    tx.query_row(
+        "SELECT body,id,owner,project_id FROM runtime_runs WHERE id=?1",
+        [id],
+        |r| decode(tx, r),
+    )
     .optional()
+    .map(Option::flatten)
 }
 pub(crate) fn put(tx: &Transaction<'_>, value: &StoredRun) -> rusqlite::Result<()> {
     let body = serde_json::to_string(value)
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-    tx.execute(
-        "INSERT INTO runtime_runs(id,project_id,started_ms,body) VALUES(?1,?2,?3,?4)
-        ON CONFLICT(id) DO UPDATE SET started_ms=excluded.started_ms,body=excluded.body",
+    let owner = RunOwner::of(value.run.project_id.as_deref());
+    if value.schedule.as_ref().is_some_and(|c| {
+        c.project_id != value.run.project_id
+            || c.task != value.run.def_id
+            || value.run.kind != crate::RunKind::Scheduled
+    }) {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    let written=tx.execute(
+        "INSERT INTO runtime_runs(id,owner,project_id,started_ms,body) VALUES(?1,?2,?3,?4,?5)
+        ON CONFLICT(id) DO UPDATE SET started_ms=excluded.started_ms,body=excluded.body WHERE runtime_runs.owner=excluded.owner AND runtime_runs.project_id IS excluded.project_id",
         params![
             value.run.id,
-            value.run.project_id,
+            owner.key(),
+            owner.project_id(),
             value.run.started_ms,
             body
         ],
     )?;
+    if written != 1 {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
     Ok(())
 }
 
-/// Isolate a bad body from its neighbours. Never log a decode error: it may quote the body.
-pub(crate) fn readable(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<StoredRun>> {
-    let id: String = row.get("id")?;
-    let run = row
-        .get("body")
-        .and_then(decode)
-        .ok()
-        .filter(|s| s.run.id == id);
-    if run.is_none() {
-        unreadable(&id);
-    }
-    Ok(run)
-}
 fn unreadable(id: &str) {
     tracing::warn!(run_id = id, unreadable = 1, "unreadable run record skipped");
 }
 
 pub(crate) fn problem_history(
     tx: &Transaction<'_>,
-    project: &str,
+    owner: &RunOwner,
 ) -> rusqlite::Result<Vec<StoredRun>> {
-    tx.prepare(
-        "SELECT id,body FROM runtime_runs WHERE project_id=?1 AND live=0 ORDER BY started_ms DESC,id",
-    )?
-    .query_map([project],readable)?
-    .filter_map(Result::transpose)
-    .take(129)
-    .collect()
+    tx.prepare(run_index::PROBLEM_HISTORY)?
+        .query_map([owner.key()], |row| decode(tx, row))?
+        .filter_map(Result::transpose)
+        .take(129)
+        .collect()
 }
 
-/// Live service runs of the whole project, or of one definition identity
+/// Live service runs of the whole owner, or of one definition identity
 /// (worktree, definition id), ready first, then newest.
 /// `IS` also matches the NULL worktree of a start that named none.
 pub(crate) fn live_services(
     tx: &Transaction<'_>,
-    project: &str,
+    owner: &RunOwner,
     identity: Option<(Option<&str>, &str)>,
 ) -> rusqlite::Result<Vec<StoredRun>> {
     let (worktree, definition) = identity.unzip();
     tx.prepare(run_index::LIVE_SERVICES)?
-        .query_map(params![project, definition, worktree.flatten()], readable)?
+        .query_map(params![owner.key(), definition, worktree.flatten()], |r| {
+            decode(tx, r)
+        })?
         .filter_map(Result::transpose)
         .collect()
 }
@@ -108,32 +146,32 @@ pub(crate) fn live_services(
 /// Prefer a live invocation; history volume cannot evict a running service.
 pub(crate) fn representative(
     tx: &Transaction<'_>,
-    project: &str,
+    owner: &RunOwner,
     definition: &str,
 ) -> rusqlite::Result<Option<StoredRun>> {
-    match find(tx, run_index::REPRESENTATIVE_LIVE, project, definition)? {
+    match find(tx, run_index::REPRESENTATIVE_LIVE, owner, definition)? {
         Some(run) => Ok(Some(run)),
-        None => newest(tx, project, definition),
+        None => newest(tx, owner, definition),
     }
 }
 
 /// The newest run of one definition, live or not.
 pub(crate) fn newest(
     tx: &Transaction<'_>,
-    project: &str,
+    owner: &RunOwner,
     definition: &str,
 ) -> rusqlite::Result<Option<StoredRun>> {
-    find(tx, run_index::REPRESENTATIVE_NEWEST, project, definition)
+    find(tx, run_index::REPRESENTATIVE_NEWEST, owner, definition)
 }
 
 fn find(
     tx: &Transaction<'_>,
     query: &str,
-    project: &str,
+    owner: &RunOwner,
     definition: &str,
 ) -> rusqlite::Result<Option<StoredRun>> {
     tx.prepare_cached(query)?
-        .query_map(params![project, definition], readable)?
+        .query_map(params![owner.key(), definition], |row| decode(tx, row))?
         .find_map(Result::transpose)
         .transpose()
 }
@@ -141,7 +179,7 @@ fn find(
 /// Every live run of every project, newest first.
 pub(crate) fn live_runs(tx: &Transaction<'_>) -> rusqlite::Result<Vec<StoredRun>> {
     tx.prepare(run_index::LIVE_RUNS)?
-        .query_map([], readable)?
+        .query_map([], |row| decode(tx, row))?
         .filter_map(Result::transpose)
         .collect()
 }
@@ -183,9 +221,9 @@ pub(crate) fn reconcile_candidate_ids(
             // incomplete JSON object must not reach reconcile_one either.
             if tx
                 .query_row(
-                    "SELECT id,body FROM runtime_runs WHERE id=?1",
+                    "SELECT id,body,owner,project_id FROM runtime_runs WHERE id=?1",
                     [&id],
-                    readable,
+                    |row| decode(tx, row),
                 )?
                 .is_some()
             {

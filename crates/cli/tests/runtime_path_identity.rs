@@ -65,12 +65,13 @@ async fn transient_paths_preserve_percent_spaces_quotes_and_instance_identity() 
         )
         .with_execution(config),
     );
-    runs.define(DefineRun { project_id: project.clone(), expect: None, save_to: SaveTo::ThisPc, def: RunDef::Task(TaskDef {
+    runs.define(DefineRun { expected: None, owner: None, expect: None, project_id: Some(project.clone()), save_to: SaveTo::ThisPc, def: RunDef::Task(TaskDef {
         id: "identity".into(), command: "printf '%s\\n' \"$HOME\" \"$XDG_CONFIG_HOME\" \"$XDG_DATA_HOME\" \"$XDG_STATE_HOME\" \"$XDG_RUNTIME_DIR\" \"$DEVBOX_INSTANCE\" \"$LITERAL\"; pwd".into(), env: [("LITERAL".into(), "%h space \"quote\"".into())].into(), ..Default::default()
     }) }).await.expect("define");
     let started = runs
         .start(StartRun {
-            project_id: project.clone(),
+            owner: None,
+            project_id: Some(project.clone()),
             id: "identity".into(),
             worktree: None,
         })
@@ -112,6 +113,7 @@ async fn transient_paths_preserve_percent_spaces_quotes_and_instance_identity() 
     assert!(!home.join(".local/share/devbox/prod").exists());
     let run = runs
         .runs(RunsQuery {
+            owner: None,
             project_id: Some(project.clone()),
             agent_id: None,
             limit: 100,
@@ -123,8 +125,10 @@ async fn transient_paths_preserve_percent_spaces_quotes_and_instance_identity() 
         .remove(0);
     assert_eq!(run.state, RunState::Exited);
     runs.define(DefineRun {
-        project_id: project.clone(),
+        expected: None,
+        owner: None,
         expect: None,
+        project_id: Some(project.clone()),
         save_to: SaveTo::ThisPc,
         def: RunDef::Service(ServiceDef {
             id: "fallback".into(),
@@ -136,7 +140,8 @@ async fn transient_paths_preserve_percent_spaces_quotes_and_instance_identity() 
     .expect("define fallback");
     let active = runs
         .start(StartRun {
-            project_id: project,
+            owner: None,
+            project_id: Some(project),
             id: "fallback".into(),
             worktree: None,
         })

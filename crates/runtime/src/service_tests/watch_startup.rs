@@ -35,7 +35,8 @@ async fn startup_watch_reports_config_changes_after_an_early_list() {
     let initial = f
         .runs
         .list(ListRuns {
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             cursor: None,
         })
         .await
@@ -58,7 +59,8 @@ async fn startup_refreshes_readers_that_saw_different_snapshots() {
     let f = Fixture::new().await;
     let list = || {
         f.runs.list(ListRuns {
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             cursor: None,
         })
     };
@@ -118,7 +120,8 @@ async fn new_project_first_config_created_before_watch_registration_emits_change
     let initial = f
         .runs
         .list(ListRuns {
-            project_id: project.id.clone(),
+            owner: None,
+            project_id: Some(project.id.clone()),
             cursor: None,
         })
         .await
@@ -142,11 +145,12 @@ async fn new_project_first_config_created_before_watch_registration_emits_change
     };
     assert!(rev > initial.rev.parse::<u64>().expect("initial revision"));
     let changed: RuntimeChange = serde_json::from_str(&payload).expect("typed changed event");
-    assert_eq!(changed.project_id, project.id);
+    assert_eq!(changed.project_id, Some(project.id.clone()));
     let list = f
         .runs
         .list(ListRuns {
-            project_id: project.id,
+            owner: None,
+            project_id: Some(project.id),
             cursor: None,
         })
         .await

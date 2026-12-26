@@ -1,4 +1,6 @@
 use crate::{
+    owner::required,
+    personal_schedule::bound_digest,
     schedule_model::ScheduleClaim,
     service::{project_error, publish_changed},
     *,
@@ -68,13 +70,17 @@ pub(crate) fn next(def: &ScheduleDef, after: i64) -> R<Option<i64>> {
         })
 }
 /// The next time a schedule shows: after its cursor, when the scheduler keeps
-/// one for this very definition.
+/// one for this very definition. A personal schedule not in use has none.
 pub(crate) fn upcoming(
     def: &ScheduleDef,
     encoded: &str,
     state: Option<schedule_store::State>,
+    consent: Option<ScheduleUse>,
     now: i64,
 ) -> R<Option<i64>> {
+    if consent.is_some_and(|consent| consent != ScheduleUse::On) {
+        return Ok(None);
+    }
     let cursor = state
         .filter(|s| s.definition == encoded)
         .map_or(now, |s| s.cursor.max(now));
@@ -88,16 +94,59 @@ pub(crate) fn timestamp(ms: i64) -> String {
 impl RuntimeService {
     pub(crate) async fn remove_schedule_state(
         &self,
-        project: &str,
+        owner: &RunOwner,
         id: &str,
     ) -> Result<(), ScheduleFailure> {
-        let project = project.to_owned();
+        let owner = owner.clone();
         let id = id.to_owned();
         self.db
-            .write(move |tx| schedule_store::remove(tx, &project, &id))
+            .write(move |tx| schedule_store::remove(tx, &owner, &id))
             .await
             .map_err(|e| ScheduleFailure::Write("remove schedule cursor", e))?;
         Ok(())
+    }
+
+    /// Once per start: every execution unit was looked at, and nothing is claimed yet.
+    pub(crate) async fn settle_open_claims(&self) {
+        let mut captured = None;
+        for delay in [0, 100, 400] {
+            if delay != 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+            }
+            if captured.is_none() {
+                // No scheduler can start until this initial capture is complete.
+                let Ok(open) = self.db.read(schedule_store::open_claims).await else {
+                    continue;
+                };
+                if open.is_empty() {
+                    return;
+                }
+                captured = Some(std::sync::Arc::new(open));
+            }
+            let snapshot = captured.clone().expect("startup claims");
+            let settled = self
+                .db
+                .write_checked(move |tx| {
+                    let owners = schedule_store::settle_open(tx, &snapshot)?;
+                    Ok(if owners.is_empty() {
+                        Err(())
+                    } else {
+                        Ok(owners)
+                    })
+                })
+                .await;
+            match settled {
+                Ok(Ok((owners, rev))) => {
+                    for owner in owners {
+                        self.changed(&owner, rev);
+                    }
+                    return;
+                }
+                Ok(Err(())) => return,
+                Err(_) => continue,
+            }
+        }
+        tracing::warn!("open schedule claims are not settled");
     }
 
     /// A read-only view of unresolved skips. No timers, authorization, launch
@@ -108,9 +157,12 @@ impl RuntimeService {
             .read(schedule_store::pending_projects)
             .await
             .internal("read projects with pending schedule notices")?;
-        let mut items = Vec::new();
+        let mut items = self.personal_schedule_notices().await;
         for project in projects {
-            let _guard = self.project_lock(&project).await;
+            let owner = RunOwner::Project {
+                id: project.clone(),
+            };
+            let _guard = self.owner_lock(&owner).await;
             let state = match self.projects.run_config_status(&project).await {
                 Ok(state) if matches!(state.trust, TrustPreviewStatus::ApprovalRequired) => state,
                 Ok(_) | Err(Fail::Domain(_)) => continue,
@@ -118,14 +170,13 @@ impl RuntimeService {
             };
             // An edit may have removed and re-added a definition while we
             // waited. Read its marker together with the local definitions.
-            let id = project.clone();
             let stamp = state.approval_stamp.unwrap_or_default();
             let (pending, local) = self
                 .db
                 .read(move |tx| {
                     Ok((
-                        schedule_store::pending(tx, &id, &stamp, state.approved_ms)?,
-                        store::definitions(tx, &id)?,
+                        schedule_store::pending(tx, &owner, &stamp, state.approved_ms)?,
+                        store::definitions(tx, &owner)?,
                     ))
                 })
                 .await
@@ -145,7 +196,7 @@ impl RuntimeService {
                     continue;
                 }
                 let claim = ScheduleClaim {
-                    project_id: project.clone(),
+                    project_id: Some(project.clone()),
                     schedule_id: schedule.id.clone(),
                     at: notice.at,
                     task: schedule.task.clone(),
@@ -161,38 +212,54 @@ impl RuntimeService {
     }
 
     pub async fn schedules(&self, p: SchedulesQuery) -> R<SchedulesResult> {
-        let state = self
-            .projects
-            .run_config_status(&p.project_id)
-            .await
-            .map_err(project_error)?;
-        let (local, _) = self.local(&p.project_id).await?;
-        let merged = merge(state.config.definitions(), local)?;
+        let owner = required(p.owner, p.project_id)?;
+        // Personal work has no project file to read.
+        let file = match owner.project_id() {
+            Some(project_id) => {
+                let state = self.projects.run_config_status(project_id).await;
+                state.map_err(project_error)?.config.definitions()
+            }
+            None => Vec::new(),
+        };
+        let (local, _) = self.local(&owner).await?;
+        let merged = merge(file, local)?;
+        let folders = if owner == RunOwner::Personal {
+            self.scheduled_folders(&merged).await
+        } else {
+            Default::default()
+        };
         let mut items = Vec::new();
-        for definition in merged.defs {
-            let encoded = serde_json::to_string(&definition).internal("encode current schedule")?;
-            if let RunDef::Schedule(def) = definition.def {
-                let project = p.project_id.clone();
+        for definition in &merged.defs {
+            let encoded = serde_json::to_string(definition).internal("encode current schedule")?;
+            if let RunDef::Schedule(def) = &definition.def {
+                let personal = owner == RunOwner::Personal;
+                let owner = owner.clone();
                 let id = def.id.clone();
+                let task = def.task.clone();
                 let (state, last) = self
                     .db
                     .read(move |tx| {
                         Ok((
-                            schedule_store::state(tx, &project, &id)?,
-                            schedule_store::last(tx, &project, &id)?,
+                            schedule_store::state(tx, &owner, &id)?,
+                            schedule_store::last(tx, &owner, &id, &task)?,
                         ))
                     })
                     .await
                     .internal("read schedule status")?;
+                let consent = personal.then(|| {
+                    ScheduleUse::of(state.as_ref(), &bound_digest(&merged, def, &folders))
+                });
                 let now = Utc::now().timestamp_millis();
                 items.push(ScheduleStatus {
                     id: def.id.clone(),
                     cron: def.cron.clone(),
-                    next: upcoming(&def, &encoded, state, now)?.map(timestamp),
-                    last: last.map(|(at, result, _)| ScheduleLast {
+                    next: upcoming(def, &encoded, state, consent, now)?.map(timestamp),
+                    last: last.map(|(at, result, run_id)| ScheduleLast {
+                        run_id,
                         at: timestamp(at),
                         result,
                     }),
+                    consent,
                 });
             }
         }
@@ -242,7 +309,8 @@ impl RuntimeService {
                         schedule_alert(&hub, rev, &event_claim, outcome, event_run);
                     }
                     if *changed {
-                        publish_changed(&hub, &area, &event_claim.project_id, rev);
+                        let owner = RunOwner::of(event_claim.project_id.as_deref());
+                        publish_changed(&hub, &area, &owner, rev);
                     }
                 },
             )
@@ -262,23 +330,39 @@ pub(crate) fn schedule_alert(
     raise(hub, rev, &schedule_notification(claim, outcome, run_id));
 }
 
-fn schedule_notification(
+pub(crate) fn schedule_notification(
     claim: &ScheduleClaim,
     outcome: ScheduleOutcome,
     run_id: Option<String>,
 ) -> Notification {
+    // The app keeps the IDs it has shown: a project's must never change.
+    let scope = claim.project_id.as_deref().unwrap_or("personal");
+    let unapproved = outcome == ScheduleOutcome::SkippedTrust;
     Notification {
-        id: format!(
-            "schedule-{}-{}-{}",
-            claim.project_id, claim.schedule_id, claim.at
-        ),
+        id: format!("schedule-{scope}-{}-{}", claim.schedule_id, claim.at),
         project_id: claim.project_id.clone(),
-        task: Some(claim.task.clone()),
+        // A personal schedule is confirmed at its own row, so its notice leads there.
+        task: Some(if run_id.is_none() && claim.project_id.is_none() {
+            claim.schedule_id.clone()
+        } else {
+            claim.task.clone()
+        }),
         run_id,
-        reason: if outcome == ScheduleOutcome::SkippedTrust {
+        reason: if unapproved {
             NotificationReason::ScheduleTrustRequired
         } else {
             NotificationReason::ScheduleFailed
         },
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_personal_notice_names_no_project() {
+    let claim: ScheduleClaim =
+        serde_json::from_str(r#"{"schedule_id":"daily","task":"backup","at":7}"#)
+            .expect("a claim without a project");
+    let notice = schedule_notification(&claim, ScheduleOutcome::Failed, None);
+    assert_eq!(notice.id, "schedule-personal-daily-7");
+    assert_eq!(notice.project_id, None);
 }

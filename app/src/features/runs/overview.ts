@@ -1,9 +1,11 @@
 import type { OverviewRow, PortInfo, Run, RunOwner, UnavailableOwner, UnavailableReason } from "../../rpc/gen/rpc";
 import { messageFor } from "../../rpc/messages";
 import { shortFolder } from "../../shell/homePath";
-import { clockText, dayText, liveRun, resultLabel, runStateLabel, scheduleResultLabel } from "./runPresentation";
+import { projectOf } from "./owner";
+import type { PinOwner } from "./pinnedSources";
+import { clockText, dayText, liveRun, resultLabel, runStateLabel, scheduleResultText } from "./runPresentation";
 
-export const ownerKey = (owner: RunOwner): string => `project:${owner.id}`;
+export const ownerKey = (owner: RunOwner): PinOwner => (owner.kind === "project" ? `project:${owner.id}` : owner.kind);
 
 /** A row of a definition is that definition; without one it is its run. */
 export const rowKey = (row: OverviewRow): string =>
@@ -36,7 +38,9 @@ export function projectLabel(
   home?: string,
   alwaysPath = false,
 ) {
-  return alwaysPath || projects.some((other) => other.id !== project.id && other.name === project.name)
+  return alwaysPath ||
+    project.name === "개인" ||
+    projects.some((other) => other.id !== project.id && other.name === project.name)
     ? `${project.name}(${shortFolder(project.path, home)})`
     : project.name;
 }
@@ -46,6 +50,12 @@ export interface RowName {
   label: string;
   /** Another row of the same list has this definition ID. */
   repeated: boolean;
+}
+
+/** What a list calls an owner: a project by its name, or by its ID while the name is not known. */
+export function ownerName(owner: RunOwner, projects: readonly OwnerProject[]): string {
+  if (owner.kind === "personal") return "개인";
+  return projects.find((project) => project.id === owner.id)?.name ?? owner.id;
 }
 
 /** Names that tell the rows of one list apart: the ID, then the owner, its folder or the process. */
@@ -65,11 +75,11 @@ export function rowNames(
   for (const same of byId.values())
     for (const row of same) {
       let label = row.id;
-      const project = byOwner.get(row.owner.id);
-      const name = project ? projectLabel(project, projects, home) : row.owner.id;
-      if (same.some((other) => other.owner.id !== row.owner.id) || (project && name !== project.name))
+      const project = byOwner.get(projectOf(row.owner) ?? "");
+      const name = project ? projectLabel(project, projects, home) : ownerName(row.owner, projects);
+      if (same.some((other) => ownerKey(other.owner) !== ownerKey(row.owner)) || (project && name !== project.name))
         label += ` · ${name}`;
-      if (row.run && same.filter((other) => other.owner.id === row.owner.id).length > 1)
+      if (row.run && same.filter((other) => ownerKey(other.owner) === ownerKey(row.owner)).length > 1)
         label += ` ${processLabel(row.run.run)}`;
       names.set(rowKey(row), { label, repeated: same.length > 1 });
     }
@@ -128,8 +138,19 @@ export const shownNext = (row: OverviewRow, reason?: UnavailableReason["kind"]) 
 /** The second line of a schedule; `reason` is why its project could not be read. */
 export function scheduleLine(row: OverviewRow, owner?: string, reason?: UnavailableReason["kind"]): string {
   const schedule = row.schedule!;
-  const last = schedule.last ? `최근 ${scheduleResultLabel[schedule.last.result]}` : "최근 없음";
+  const result = schedule.last?.result;
+  const last = [
+    result ? `최근 ${scheduleResultText(result, row.owner)}` : "최근 없음",
+    result === "unknown" && "저절로 다시 실행하지 않습니다.",
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const head = [owner, sourceText(row), `작업 ${schedule.task}`];
+  // Only a personal schedule says whether it is used.
+  if (schedule.consent === "off") return [...head, "사용 안 함"].filter(Boolean).join(" · ");
+  if (schedule.consent === "unavailable")
+    return [...head, "확인한 폴더가 다시 열리면 자동으로 실행", last].filter(Boolean).join(" · ");
+  if (schedule.consent === "changed") return [...head, "내용이 바뀌어 실행하지 않음", last].filter(Boolean).join(" · ");
   const next = shownNext(row, reason);
   // The scheduler has no deadline on the folder: a slow one still runs when it answers.
   const tail =
@@ -137,7 +158,7 @@ export function scheduleLine(row: OverviewRow, owner?: string, reason?: Unavaila
       ? [last, "프로젝트 폴더가 답하지 않아 다음 실행을 확인하지 못했습니다."]
       : reason && reason !== "notReached"
         ? [last, "프로젝트를 읽지 못해 예약을 실행하지 않습니다."]
-        : [next === undefined ? "다음 없음" : `다음 ${dayText(next)}`, last];
+        : [next === undefined ? "다음 없음" : `다음 ${dayText(next, schedule.cron)}`, last];
   return [...head, ...tail].filter(Boolean).join(" · ");
 }
 
@@ -162,5 +183,5 @@ function reasonText(reason: UnavailableReason): string {
 
 export function unreadText({ owner, reason, lastReadMs }: UnavailableOwner, name?: string): string {
   const shown = lastReadMs === undefined ? "실행 중인 것만 보입니다." : `${clockText(lastReadMs)}에 읽은 목록입니다.`;
-  return `${name ?? owner.id}: ${reasonText(reason)} ${shown}`;
+  return `${name ?? projectOf(owner) ?? "개인"}: ${reasonText(reason)} ${shown}`;
 }

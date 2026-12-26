@@ -14,6 +14,7 @@ import {
   scheduleLine,
   shownNext,
 } from "./overview";
+import { projectOf } from "./owner";
 import s from "./RunsPage.module.css";
 import { useExpandedRows } from "./runFilterStore";
 import { runPlace } from "./runPresentation";
@@ -29,7 +30,7 @@ const GROUPS: [OverviewGroup, string][] = [
 function isActive(row: OverviewRow, active: ActiveRow): boolean {
   if (!active.runId) return false;
   if (row.run?.run.id === active.runId || row.others.some((other) => other.run.id === active.runId)) return true;
-  return row.definition.state === "known" && row.owner.id === active.projectId && row.id === active.defId;
+  return row.definition.state === "known" && projectOf(row.owner) === active.projectId && row.id === active.defId;
 }
 
 /** The overview's rows, one list per group. */
@@ -63,8 +64,9 @@ export function OverviewSections({
   const toggle = useExpandedRows((state) => state.toggle);
   const unread = new Map(data.unavailable.map((item) => [ownerKey(item.owner), item.reason.kind]));
   const owner = (row: OverviewRow) => {
-    const item = projects.find((item) => item.id === row.owner.id);
-    const name = item ? projectLabel(item, projects, home) : row.owner.id;
+    if (row.owner.kind === "personal") return "개인";
+    const item = projects.find((item) => item.id === projectOf(row.owner));
+    const name = item ? projectLabel(item, projects, home) : projectOf(row.owner);
     return scope.kind === "all" || (item && name !== item.name) ? name : undefined;
   };
   // Only a project that was read can be said to have nothing registered.

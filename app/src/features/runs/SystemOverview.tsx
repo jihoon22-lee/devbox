@@ -58,7 +58,7 @@ export function SystemOverview({ view, projectId }: { view: ObservationView; pro
         <p>
           {projectId
             ? "현재 프로젝트 관련 프로세스를 먼저 표시하고, 나머지는 CPU 사용량 상위 50개를 표시합니다."
-            : "CPU 사용량 상위 50개 프로세스를 표시합니다."}
+            : "개인 실행의 프로세스를 먼저, 나머지는 CPU 사용량이 높은 순서로 모두 50개까지 표시합니다."}
         </p>
       )}
       {view === "ports" && projectId && <p>현재 프로젝트 관련 포트를 먼저 표시합니다.</p>}

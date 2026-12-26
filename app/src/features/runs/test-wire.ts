@@ -8,6 +8,7 @@ import type {
   OverviewQuery,
   OverviewRow,
   Run,
+  RunOwner,
   RunsQuery,
   RunsResult,
   ScheduleStatus,
@@ -55,7 +56,10 @@ const live = (run: Run) => ["starting", "running", "restarting"].includes(run.st
 
 export class RunWire extends ProjectWire {
   rev = "1";
+  /** The definitions of the project. */
   defs = [serviceDefinition];
+  /** The personal definitions. A run is personal when it has no project. */
+  personal: Definition[] = [];
   shadowed: Definition[] = [];
   runs: Run[] = [{ ...runFixture }];
   selected: Run = { ...runFixture };
@@ -116,17 +120,19 @@ export class RunWire extends ProjectWire {
         if (!this.projects) return;
         result = { rev: this.rev, items: this.projects };
         break;
-      case "runtime.list":
+      case "runtime.list": {
         if (this.holdList) return;
+        const personal = request.params.owner?.kind === "personal";
         result = {
           rev: this.rev,
-          defs: this.defs,
-          shadowed: this.shadowed,
-          runs: this.runs,
-          trust: this.trust,
+          defs: personal ? this.personal : this.defs,
+          shadowed: personal ? [] : this.shadowed,
+          runs: this.runs.filter((run) => (run.projectId === null) === personal),
+          trust: personal ? "not_required" : this.trust,
           nextCursor: null,
         };
         break;
+      }
       case "runtime.detect":
         result = this.suggestions;
         break;
@@ -221,21 +227,21 @@ export class RunWire extends ProjectWire {
         }
       : { rev: this.rev, items };
   }
-  /** What the daemon builds from the same definitions and runs, for the one project `p` or the scope's. */
-  overview(query: OverviewQuery): Overview {
-    const owner = { kind: "project" as const, id: query.scope.kind === "project" ? query.scope.id : "p" };
+  /** The rows of one owner's definitions and of its runs without one. */
+  private rowsOf(owner: RunOwner, defs: Definition[], runs: Run[]): OverviewRow[] {
     const view = (run: Run) => ({ run });
+    const personal = owner.kind === "personal";
     const needsApproval = (row: Definition, seen = new Set<string>()): boolean => {
-      if (this.trust !== "approval_required" || seen.has(row.def.id)) return false;
+      if (personal || this.trust !== "approval_required" || seen.has(row.def.id)) return false;
       seen.add(row.def.id);
       if (row.source === "projectFile") return true;
       const ids = row.def.kind === "schedule" ? [row.def.task] : row.def.dependsOn;
       return ids.some((id) => {
-        const next = this.defs.find((d) => d.def.id === id);
+        const next = defs.find((d) => d.def.id === id);
         return !!next && needsApproval(next, seen);
       });
     };
-    const rows: OverviewRow[] = this.defs.map((row) => {
+    const rows: OverviewRow[] = defs.map((row) => {
       const base = {
         owner,
         group: row.def.kind,
@@ -249,16 +255,17 @@ export class RunWire extends ProjectWire {
           cron: row.def.cron,
           ...(status?.next ? { nextMs: Date.parse(status.next) } : {}),
           ...(status?.last ? { last: { atMs: Date.parse(status.last.at), result: status.last.result } } : {}),
+          ...(personal ? { consent: status?.consent ?? ("off" as const) } : {}),
         };
         return { ...base, others: [], otherCount: 0, schedule };
       }
-      const mine = this.runs.filter((run) => run.defId === row.def.id);
+      const mine = runs.filter((run) => run.defId === row.def.id);
       const [first, ...rest] = mine.filter(live);
       const run = first ?? mine[0];
       return { ...base, ...(run ? { run: view(run) } : {}), others: rest.map(view), otherCount: rest.length };
     });
-    for (const run of this.runs)
-      if (!this.defs.some((row) => row.def.id === run.defId))
+    for (const run of runs)
+      if (!defs.some((row) => row.def.id === run.defId))
         rows.push({
           owner,
           group: "noDefinition",
@@ -268,13 +275,33 @@ export class RunWire extends ProjectWire {
           others: [],
           otherCount: 0,
         });
+    return rows;
+  }
+  /** What the daemon builds from the same definitions and runs: personal, and the project `p` or the scope's. */
+  overview(query: OverviewQuery): Overview {
+    const project = { kind: "project" as const, id: query.scope.kind === "project" ? query.scope.id : "p" };
+    const rows = this.rows ?? [
+      ...this.rowsOf(
+        { kind: "personal" },
+        this.personal,
+        this.runs.filter((run) => run.projectId === null),
+      ),
+      ...this.rowsOf(
+        project,
+        this.defs,
+        this.runs.filter((run) => run.projectId !== null),
+      ),
+    ];
     const order = ["service", "task", "schedule", "noDefinition"];
     const text = query.text?.toLowerCase();
     return {
       rev: this.rev,
       readMs: this.readMs,
       unavailable: this.unavailable,
-      rows: (query.scope.kind === "unlinked" ? [] : (this.rows ?? rows))
+      rows: rows
+        .filter(
+          (row) => query.scope.kind === "all" || (row.owner.kind === "personal") === (query.scope.kind === "unlinked"),
+        )
         .filter((row) => !text || row.id.toLowerCase().includes(text))
         .filter((row) => !query.kinds.length || query.kinds.includes(row.group))
         .filter((row) => !query.states.length || query.states.includes(row.run && live(row.run.run) ? "live" : "other"))

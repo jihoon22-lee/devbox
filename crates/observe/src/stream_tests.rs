@@ -197,7 +197,10 @@ async fn coalesces_filtered_bursts_after_the_first_match_in_merge_order() {
         }
         std::fs::write(&path, data).expect("write run");
         runs.push(ResolvedSource {
-            source: LogSource::Run { run_id: id.into() },
+            source: LogSource::Run {
+                attempt_id: None,
+                run_id: id.into(),
+            },
             path: Some(path),
         });
     }
@@ -233,7 +236,13 @@ async fn coalesces_filtered_bursts_after_the_first_match_in_merge_order() {
     for (i, line) in lines.iter().enumerate() {
         let id = if i % 2 == 0 { "a" } else { "b" };
         assert_eq!(line.text, format!("한{id}{}", i / 2));
-        assert_eq!(line.src, LogSource::Run { run_id: id.into() });
+        assert_eq!(
+            line.src,
+            LogSource::Run {
+                attempt_id: None,
+                run_id: id.into()
+            }
+        );
     }
     let frames = open.sink.0.lock().expect("frames");
     let bodies: Vec<_> = frames
@@ -254,7 +263,10 @@ async fn mixed_burst_resumes_inside_utf8_across_credit_and_frame_limits() {
     use devbox_protocol::frame::MAX_STREAM_CHUNK;
     let temp = tempfile::tempdir().expect("fixture");
     let path = temp.path().join("run");
-    let source = LogSource::Run { run_id: "a".into() };
+    let source = LogSource::Run {
+        attempt_id: None,
+        run_id: "a".into(),
+    };
     let ts = "2026-01-01T00:00:00Z";
     let mut input = String::new();
     let mut expected = vec![];

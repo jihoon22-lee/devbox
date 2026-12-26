@@ -52,7 +52,7 @@ pub(crate) async fn define(f: &Fixture, project: &str, defs: Vec<RunDef>) {
     let project = project.to_owned();
     f.db.write(move |tx| {
         for def in &defs {
-            crate::store::define(tx, &project, def)?;
+            crate::store::define(tx, &crate::RunOwner::of(Some(&project)), def)?;
         }
         Ok(())
     })
@@ -74,7 +74,7 @@ pub(crate) fn stored(
         windows: None,
         run: Run {
             id: id.into(),
-            project_id: project.into(),
+            project_id: Some(project.into()),
             def_id: definition.into(),
             kind,
             state,
@@ -87,6 +87,7 @@ pub(crate) fn stored(
             pid: None,
             port: None,
             attempt_id: None,
+            graph_fingerprint: None,
             agent_id: None,
             windows: None,
         },
@@ -121,7 +122,7 @@ pub(crate) async fn claim(
     let result = serde_json::to_string(&result).expect("outcome");
     f.db.write(move |tx| {
         tx.execute(
-            "INSERT INTO runtime_schedule_claims(project_id,schedule_id,at_ms,task,result,run_id) VALUES(?1,?2,?3,'t',?4,?5)",
+            "INSERT INTO runtime_schedule_claims(owner,project_id,schedule_id,at_ms,task,result,run_id) VALUES('project:'||?1,?1,?2,?3,'t',?4,?5)",
             rusqlite::params![project, id, at, result, run],
         )?;
         Ok(())
@@ -426,7 +427,9 @@ async fn rows_sort_by_owner_definition_and_run() {
         .rows
         .iter()
         .map(|row| {
-            let RunOwner::Project { id } = &row.owner;
+            let RunOwner::Project { id } = &row.owner else {
+                panic!("a project's row");
+            };
             let run = row.run.as_ref().map(|entry| entry.run.id.as_str());
             (row.group, id.as_str(), row.id.as_str(), run)
         })

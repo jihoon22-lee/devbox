@@ -8,6 +8,7 @@ import { useRpcMutation } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Banner, useToasts } from "../../ui";
 import { isProjectTrustError, useProjectTrust } from "../projects/useProjectTrust";
+import { ownedBy, ownerOf, projectOf } from "./owner";
 
 interface UndoRequest {
   run: Run;
@@ -22,7 +23,7 @@ export function requestRunStopUndo(request: UndoRequest) {
 export function RunStopUndo() {
   const { client, generation, state } = useRpcSession();
   const current = undoRequests((value) => value.queue[0]);
-  const restart = useRpcMutation("runtime.restart");
+  const restart = useRpcMutation("runtime.undo_stop");
   const qc = useQueryClient();
   const trust = useProjectTrust(`run-stop-undo:${current?.run.id ?? ""}`);
   const running = useRef<UndoRequest | undefined>(undefined);
@@ -42,16 +43,22 @@ export function RunStopUndo() {
       finish();
       return;
     }
-    const attempt = () => latest.current.restart.mutateAsync({ runId: current.run.id });
+    const attempt = () =>
+      latest.current.restart.mutateAsync({
+        runId: current.run.id,
+        attemptId: current.run.attemptId,
+        graphFingerprint: current.run.graphFingerprint ?? null,
+      });
     void (async () => {
       try {
         try {
           await attempt();
         } catch (error) {
-          if (!(error instanceof RpcError) || !isProjectTrustError(error)) throw error;
+          const projectId = projectOf(ownerOf(current.run));
+          if (!(error instanceof RpcError) || !isProjectTrustError(error) || projectId === undefined) throw error;
           if (
             !(await latest.current.trust.ensure({
-              id: current.run.projectId,
+              id: projectId,
               operation: "run",
               worktrees: [],
               agentId: null,
@@ -62,7 +69,7 @@ export function RunStopUndo() {
           await attempt();
         }
         await Promise.all([
-          qc.invalidateQueries({ queryKey: ["runtime.list", { projectId: current.run.projectId, cursor: null }] }),
+          qc.invalidateQueries({ queryKey: ["runtime.list", { ...ownedBy(ownerOf(current.run)), cursor: null }] }),
           qc.invalidateQueries({ queryKey: ["runtime.get", { runId: current.run.id }] }),
         ]);
         useToasts.getState().push({ tone: "ok", title: `${current.run.defId} 다시 시작됨` });

@@ -278,3 +278,113 @@ async fn a_shell_client_cannot_insert_into_a_note() {
     assert!(saved.starts_with("original note\n\n<!-- devbox:insert:"));
     assert!(saved.ends_with(" -->\none line\n"), "{saved}");
 }
+
+/// A shell may save a personal schedule and look at it, but only the app can put it in use.
+#[tokio::test]
+async fn a_shell_cannot_confirm_a_schedule() {
+    let d = TestDaemon::start();
+    let test = d.client().await;
+    let work = d.home.path().join("work");
+    std::fs::create_dir(&work).expect("owned folder");
+    let personal = json!({"kind":"personal"});
+    for def in [
+        json!({"kind":"task","id":"backup","command":"true","cwd":work}),
+        json!({"kind":"schedule","id":"nightly","task":"backup","cron":"0 3 * * *"}),
+    ] {
+        let define = json!({"owner":personal,"def":def,"saveTo":"thisPc"});
+        bounded(test.raw_call("runtime.define", define, None))
+            .await
+            .expect("definition");
+    }
+    let id = json!({"id":"nightly"});
+    let preview = async |client: &Client| {
+        let body = bounded(client.raw_call("runtime.schedule_preview", id.clone(), None))
+            .await
+            .expect("preview");
+        serde_json::from_str::<Value>(&body).expect("preview json")
+    };
+    for kind in [ClientKind::Cli, ClientKind::Mcp] {
+        let other = bounded(Client::connect(&d.socket, kind, &d.instance))
+            .await
+            .expect("fixture client");
+        let shown = preview(&other).await;
+        assert_eq!(shown["state"], "off", "{kind:?}");
+        let confirm = json!({"id":"nightly","digest":shown["digest"]});
+        let result = bounded(other.raw_call("runtime.schedule_use", confirm, None)).await;
+        assert!(
+            matches!(&result, Err(ClientError::Rpc { code, .. }) if code == "method_not_found"),
+            "{kind:?}: {result:?}"
+        );
+        assert_eq!(preview(&test).await["state"], "off", "{kind:?}");
+    }
+    let digest = preview(&test).await["digest"].clone();
+    let confirm = json!({"id":"nightly","digest":digest});
+    let reply = renderer(&d, "runtime.schedule_use", confirm).await;
+    assert!(
+        matches!(&reply, ServerMessage::Response { error: None, .. }),
+        "{reply:?}"
+    );
+    assert_eq!(preview(&test).await["state"], "on");
+}
+
+#[tokio::test]
+async fn a_large_schedule_returns_a_size_error_and_the_same_client_can_ping() {
+    use devbox_cli::daemon;
+    use devbox_protocol::system::{Ping, PingParams};
+    use devbox_runtime::{RunDef, ScheduleDef, TaskDef};
+    let d = TestDaemon::fixture();
+    let services = daemon::build_services(d.paths.clone()).expect("owned services");
+    let cwd = d
+        .home
+        .path()
+        .canonicalize()
+        .expect("home")
+        .display()
+        .to_string();
+    services
+        .db
+        .write(move |tx| {
+            let mut insert = tx.prepare(
+                "INSERT INTO runtime_definitions(owner,id,body) VALUES('personal',?1,?2)",
+            )?;
+            let mut depends_on = Vec::new();
+            for n in 0..140 {
+                let id = format!("t{n}");
+                let step = RunDef::Task(TaskDef {
+                    id: id.clone(),
+                    cwd: Some(cwd.clone()),
+                    command: format!("true #{}", "\\".repeat(62000)),
+                    depends_on,
+                    ..Default::default()
+                });
+                insert.execute([&id, &serde_json::to_string(&step).expect("step")])?;
+                depends_on = vec![id];
+            }
+            let schedule = RunDef::Schedule(ScheduleDef {
+                id: "daily".into(),
+                task: "t139".into(),
+                cron: "0 3 * * *".into(),
+                ..Default::default()
+            });
+            insert.execute([
+                "daily",
+                &serde_json::to_string(&schedule).expect("schedule"),
+            ])
+        })
+        .await
+        .expect("owned definitions");
+    let listener = tokio::net::UnixListener::bind(&d.socket).expect("owned listener");
+    let stop = tokio_util::sync::CancellationToken::new();
+    let serve = tokio::spawn(daemon::server::serve(listener, services, stop.clone()));
+    let client = d.client().await;
+    let preview = client.raw_call("runtime.schedule_preview", json!({"id":"daily"}), None);
+    let result = tokio::time::timeout(std::time::Duration::from_secs(60), preview)
+        .await
+        .expect("answer");
+    assert!(matches!(result,Err(ClientError::Rpc{code,..}) if code=="runtime.schedule_too_large"));
+    bounded(client.call::<Ping>(&PingParams {}))
+        .await
+        .expect("same connection");
+    stop.cancel();
+    serve.await.expect("join").expect("stop");
+}

@@ -86,9 +86,11 @@ impl ProcessSampler {
             } else {
                 delta as f64 * 100_000.0 / proc.ticks_per_second as f64 / elapsed as f64
             };
-            let project_id = run
-                .map(|r| r.project_id.clone())
-                .or_else(|| project_for(cwd.as_deref(), projects).map(str::to_owned));
+            let project_id = match run {
+                // A run says who owns it: a personal one is not guessed from its folder.
+                Some(run) => run.project_id.clone(),
+                None => project_for(cwd.as_deref(), projects).map(str::to_owned),
+            };
             next.insert(pid, (stat.start_ticks, stat.cpu_ticks));
             result.push(ProcessInfo {
                 pid,
@@ -106,16 +108,24 @@ impl ProcessSampler {
         }
         self.previous = next;
         self.sampled_ms = Some(now);
-        let prioritized =
-            |p: &ProcessInfo| selected.is_some() && p.project_id.as_deref() == selected;
+        // First the rows somebody asks for: those of the selected project, or without one those of
+        // the personal runs, whose pane has no project to select.
+        let asked = |p: &ProcessInfo| match selected {
+            Some(_) => p.project_id.as_deref() == selected,
+            None => p.run_id.is_some() && p.project_id.is_none(),
+        };
         result.sort_by(|a, b| {
-            prioritized(b)
-                .cmp(&prioritized(a))
+            asked(b)
+                .cmp(&asked(a))
                 .then_with(|| b.cpu_percent.total_cmp(&a.cpu_percent))
                 .then(a.pid.cmp(&b.pid))
         });
-        let project_count = result.iter().take_while(|p| prioritized(p)).count();
-        result.truncate(project_count.saturating_add(50));
+        // A project's rows all stay, before the 50 busiest others. Personal ones are among the 50.
+        let kept = match selected {
+            Some(_) => result.partition_point(asked),
+            None => 0,
+        };
+        result.truncate(kept + 50);
         // Keep query responses below the existing transport budget; never silently drop project rows.
         if serde_json::to_vec(&result)
             .map_err(|e| devbox_protocol::Fail::Internal(e.to_string()))?

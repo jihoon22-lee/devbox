@@ -8,6 +8,7 @@ fn row(stream: &str, text: &str) -> String {
 async fn open(path: &Path, run: bool, from: LogFrom) -> FileSource {
     let source = if run {
         LogSource::Run {
+            attempt_id: None,
             run_id: "run".into(),
         }
     } else {
@@ -271,4 +272,24 @@ async fn offsets_inside_a_rotation_notice_emit_one_visible_system_record() {
     fs::write(&path, &legacy).expect("legacy");
     let mut reader = open(&path, true, LogFrom::Offset { offset: 1 }).await;
     assert_eq!(collect(&mut reader).await, [legacy[1..].trim_end()]);
+}
+
+#[tokio::test]
+async fn live_and_backlog_records_carry_their_own_invocation() {
+    let temp = tempfile::tempdir().expect("log");
+    let path = temp.path().join("run.log");
+    let old = row("@old\to", "file.rs:1");
+    fs::write(&path, &old).expect("old");
+    let mut reader = open(&path, true, LogFrom::Offset { offset: 0 }).await;
+    let line = reader.next().await.expect("read").expect("old");
+    assert!(matches!(line.src,LogSource::Run{attempt_id:Some(id),..} if id=="old"));
+    use std::io::Write;
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .expect("append")
+        .write_all(row("@new\te", "file.rs:1").as_bytes())
+        .expect("new");
+    let line = reader.next().await.expect("read").expect("new");
+    assert!(matches!(line.src,LogSource::Run{attempt_id:Some(id),..} if id=="new"));
 }

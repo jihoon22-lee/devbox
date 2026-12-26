@@ -14,14 +14,17 @@ async fn resolve(
         let path = match source {
             LogSource::File { path } => Some(PathBuf::from(path)),
             LogSource::Container { .. } => None,
-            LogSource::Run { run_id } => {
+            LogSource::Run { run_id, .. } => {
                 let meta = s
                     .runs
                     .run_log_metadata(run_id)
                     .await
                     .map_err(|_| Fail::Domain(ObserveError::RunNotFound))?;
-                super::problems::register(s, &meta.project_id).await?;
-                s.observe.register_problem_run(run_id, &meta.project_id)?;
+                // Problems belong to a project; a personal log opens without them.
+                if let Some(project_id) = &meta.project_id {
+                    super::problems::register(s, project_id).await?;
+                    s.observe.register_problem_run(run_id, project_id)?;
+                }
                 Some(s.runs.log_path(run_id).await.map_err(|e| match e {
                     Fail::Domain(devbox_runtime::RuntimeError::RunNotFound { .. }) => {
                         Fail::Domain(ObserveError::RunNotFound)
@@ -59,4 +62,12 @@ pub(super) async fn open(s: Arc<Services>, ctx: Ctx, p: OpenLogs) -> R<StreamOpe
 pub(super) async fn search(s: Arc<Services>, ctx: Ctx, p: SearchLogs) -> R<SearchResult> {
     let (sources, roots) = resolve(&s, &p.sources).await?;
     s.observe.search(ctx, p, sources, roots).await
+}
+
+/// A quote groups a whole run, as do sources understood by older clients.
+/// Keep the attempt on the actual output line for current file navigation.
+pub(crate) fn whole_run(source: &mut LogSource) {
+    if let LogSource::Run { attempt_id, .. } = source {
+        *attempt_id = None;
+    }
 }

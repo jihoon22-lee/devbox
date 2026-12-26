@@ -68,7 +68,7 @@ impl Fixture {
             .db
             .write(move |tx| {
                 tx.execute(
-                    "INSERT INTO runtime_runs(id,project_id,started_ms,body) VALUES(?1,?2,1,?3)",
+                    "INSERT INTO runtime_runs(id,owner,project_id,started_ms,body) VALUES(?1,'project:'||?2,?2,1,?3)",
                     (&id, &project, &row),
                 )?;
                 Ok(())
@@ -79,7 +79,7 @@ impl Fixture {
             rev,
             &devbox_runtime::RuntimeChange {
                 rev: rev.to_string(),
-                project_id: self.project.clone(),
+                project_id: Some(self.project.clone()),
             },
         );
         store
@@ -146,6 +146,7 @@ async fn problems_first_query_ingests_then_inotify_events_and_filtered_logs_pres
         .client
         .call::<LogsSearch>(&SearchLogs {
             sources: vec![LogSource::Run {
+                attempt_id: None,
                 run_id: "one".into(),
             }],
             query: "never matches".into(),
@@ -211,6 +212,7 @@ async fn problems_restart_clears_only_its_source_and_old_search_cannot_restore_i
         .client
         .call::<LogsSearch>(&SearchLogs {
             sources: vec![LogSource::Run {
+                attempt_id: None,
                 run_id: "one".into(),
             }],
             query: "old".into(),
@@ -267,11 +269,12 @@ async fn problems_metadata_keeps_live_history_and_manual_starting_has_no_previou
         .expect("fixture result")
         .id;
     let p = project.clone();
+    let paths = daemon.paths.clone();
     services.db.write(move|tx| {
         for i in 0..300 {
             let id=format!("history-{i}");
-            let row=serde_json::json!({"run":{"id":id,"projectId":p,"defId":"fixture","kind":"task","state":if i==0 {"running"} else {"stopped"},"exit":null,"startedMs":i,"endedMs":null,"restarts":0,"unit":"devbox-test-problems.service","ready":false,"pid":null,"port":null,"attemptId":"old"},"restart":"no","start_limit":null,"worktree":null,"start_limit_notified":false}).to_string();
-            tx.execute("INSERT INTO runtime_runs(id,project_id,started_ms,body) VALUES(?1,?2,?3,?4)",(&id,&p,i,&row))?;
+            let row=serde_json::json!({"run":{"id":id,"projectId":p,"defId":"fixture","kind":"task","state":if i==0 {"running"} else {"stopped"},"exit":null,"startedMs":i,"endedMs":null,"restarts":0,"unit":devbox_runtime::launch::unit_name(&id,&paths),"ready":false,"pid":null,"port":null,"attemptId":"old"},"restart":"no","start_limit":null,"worktree":null,"start_limit_notified":false}).to_string();
+            tx.execute("INSERT INTO runtime_runs(id,owner,project_id,started_ms,body) VALUES(?1,'project:'||?2,?2,?3,?4)",(&id,&p,i,&row))?;
         } Ok(())
     }).await.expect("fixture result");
     let store =
@@ -299,7 +302,7 @@ async fn problems_metadata_keeps_live_history_and_manual_starting_has_no_previou
     assert_eq!(meta.attempt_id, None);
     let run = ProblemRun {
         run_id: meta.run_id,
-        project_id: meta.project_id,
+        project_id: meta.project_id.expect("project run"),
         root: root.clone(),
         source_cwd: Some(root.clone()),
         windows_directory: None,
@@ -364,7 +367,7 @@ async fn problems_watch_a_later_run_directory_and_explicit_old_runs_outside_hist
         for i in 0..130 {
             let id=format!("new-{i}");
             let row=serde_json::json!({"run":{"id":id,"projectId":project,"defId":"fixture","kind":"task","state":"stopped","exit":null,"startedMs":i+10,"endedMs":null,"restarts":0,"unit":"devbox-test-problems.service","ready":false,"pid":null,"port":null,"attemptId":null},"restart":"no","start_limit":null,"worktree":null,"start_limit_notified":false}).to_string();
-            tx.execute("INSERT INTO runtime_runs(id,project_id,started_ms,body) VALUES(?1,?2,?3,?4)",(&id,&project,i+10,&row))?;
+            tx.execute("INSERT INTO runtime_runs(id,owner,project_id,started_ms,body) VALUES(?1,'project:'||?2,?2,?3,?4)",(&id,&project,i+10,&row))?;
         }Ok(())
     }).await.expect("fixture result");
     // Explicit log lookup still follows this run outside automatic history.
@@ -380,6 +383,7 @@ async fn problems_watch_a_later_run_directory_and_explicit_old_runs_outside_hist
         .client
         .call::<LogsSearch>(&SearchLogs {
             sources: vec![LogSource::Run {
+                attempt_id: None,
                 run_id: "explicit-old".into(),
             }],
             query: "never matches".into(),
@@ -524,7 +528,10 @@ async fn problems_open_original_subdirectory_worktree_and_windows_locations() {
         let opened = f
             .client
             .call::<ResolveLocation>(&ResolveFileLocation {
-                source: LogSource::Run { run_id: id.into() },
+                source: LogSource::Run {
+                    attempt_id: None,
+                    run_id: id.into(),
+                },
                 path: problem.file,
                 line: problem.line,
                 column: problem.col,

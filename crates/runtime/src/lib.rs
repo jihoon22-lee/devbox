@@ -22,6 +22,9 @@ mod windows_probe_cadence;
 mod windows_ready;
 pub use agent_test::AgentTestRequest;
 pub mod exit_record;
+#[cfg(test)]
+mod fake_manager_test_support;
+mod folder_identity;
 mod graph;
 pub mod launch;
 #[cfg(test)]
@@ -32,15 +35,30 @@ mod overview;
 mod overview_model;
 mod overview_read;
 mod overview_rows;
+mod owner;
+mod owner_schema;
+#[cfg(test)]
+mod owner_schema_tests;
+mod personal;
+mod personal_env;
+#[cfg(test)]
+mod personal_run_tests;
+mod personal_schedule;
+#[cfg(test)]
+mod personal_tests;
 mod reconcile;
 mod run_index;
 #[cfg(test)]
 mod run_index_tests;
 mod run_model;
 mod run_store;
+mod schedule_digest;
+#[cfg(test)]
+mod schedule_digest_tests;
 mod schedule_model;
 mod schedule_service;
 mod schedule_store;
+mod schedule_timers;
 pub mod scheduler;
 mod service;
 mod store;
@@ -57,6 +75,8 @@ pub use execution::{
 pub use graph::PreparedGraph;
 pub use model::*;
 pub use overview_model::*;
+pub use owner::RunOwner;
+pub use personal::{FolderCheck, PERSONAL_DEFINITIONS};
 pub use run_model::*;
 pub use schedule_model::*;
 pub use service::RuntimeService;
@@ -94,6 +114,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 6,
         sql: run_index::MIGRATION_6,
     },
+    Migration {
+        domain: "runtime",
+        version: 7,
+        sql: owner_schema::MIGRATION_7,
+    },
 ];
 
 method!(pub RuntimeContainers = "runtime.containers", query, ContainersQuery => ContainersResult, ContainerError);
@@ -101,10 +126,12 @@ method!(pub RuntimeContainerAction = "runtime.container_action", mutation(revers
 method!(pub RuntimeDetect = "runtime.detect", query, DetectRuns => Vec<Suggestion>, RuntimeError);
 method!(pub RuntimeOverview = "runtime.overview", query, OverviewQuery => Overview, RuntimeError);
 method!(pub RuntimeList = "runtime.list", query, ListRuns => DefinitionList, RuntimeError);
+method!(pub ResolveRunFolder = "runtime.resolve_folder", query, ExecutionFolder => ExecutionFolder, RuntimeError);
 method!(pub RuntimeDefine = "runtime.define", mutation, DefineRun => DefineResult, RuntimeError);
 method!(pub RuntimeUndefine = "runtime.undefine", mutation(always), UndefineRun => devbox_protocol::Done, RuntimeError);
 method!(pub RuntimeStart = "runtime.start", mutation, StartRun => Run, RuntimeError);
 method!(pub RuntimeStop = "runtime.stop", mutation(reversible), RunId => Run, RuntimeError);
+method!(pub RuntimeUndoStop = "runtime.undo_stop", mutation, UndoStop => Run, RuntimeError);
 method!(pub RuntimeRestart = "runtime.restart", mutation, RunId => Run, RuntimeError);
 method!(pub RuntimeExited = "runtime.exited", mutation(always), exit_record::Exited => devbox_protocol::Done, RuntimeError);
 method!(pub RuntimeGet = "runtime.get", query, RunId => RunDetail, RuntimeError);
@@ -112,6 +139,8 @@ method!(pub RuntimeSummary = "runtime.summary", query, RunSummaryQuery => RunSum
 method!(pub RuntimeRuns = "runtime.runs", query, RunsQuery => RunsResult, RuntimeError);
 method!(pub RuntimeSchedules = "runtime.schedules", query, SchedulesQuery => SchedulesResult, RuntimeError);
 method!(pub RuntimePendingScheduleNotices = "runtime.pending_schedule_notices", query, PendingScheduleNoticesQuery => PendingScheduleNotices, RuntimeError);
+method!(pub SchedulePreview = "runtime.schedule_preview", query, PersonalScheduleId => SchedulePreviewed, RuntimeError);
+method!(pub ScheduleUseConfirm = "runtime.schedule_use", mutation, UseSchedule => devbox_protocol::Done, RuntimeError);
 topic!(pub RuntimeChanged = "runtime.changed", RuntimeChange);
 
 pub fn export<X: Exporter>(x: &mut X) {
@@ -120,8 +149,11 @@ pub fn export<X: Exporter>(x: &mut X) {
     x.method::<RuntimeDetect>();
     x.method::<RuntimeSchedules>();
     x.method::<RuntimePendingScheduleNotices>();
+    x.method::<SchedulePreview>();
+    x.method::<ScheduleUseConfirm>();
     x.method::<RuntimeStart>();
     x.method::<RuntimeStop>();
+    x.method::<RuntimeUndoStop>();
     x.method::<RuntimeRestart>();
     x.method::<RuntimeExited>();
     x.method::<RuntimeRuns>();
@@ -129,6 +161,7 @@ pub fn export<X: Exporter>(x: &mut X) {
     x.method::<RuntimeGet>();
     x.method::<RuntimeList>();
     x.method::<RuntimeOverview>();
+    x.method::<ResolveRunFolder>();
     x.method::<RuntimeDefine>();
     x.method::<RuntimeUndefine>();
     x.topic::<RuntimeChanged>();
@@ -187,3 +220,10 @@ mod overview_page_tests;
 mod overview_read_tests;
 #[cfg(test)]
 mod overview_tests;
+
+#[cfg(test)]
+mod owner_tests;
+#[cfg(test)]
+mod schema5_records_tests;
+#[cfg(test)]
+mod way_back_tests;

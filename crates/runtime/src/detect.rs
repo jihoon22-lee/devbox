@@ -50,7 +50,10 @@ pub struct DetectRuns {
 
 impl RuntimeService {
     pub async fn detect(&self, p: DetectRuns) -> R<Vec<Suggestion>> {
-        let _guard = self.project_lock(&p.project_id).await;
+        let owner = crate::RunOwner::Project {
+            id: p.project_id.clone(),
+        };
+        let _guard = self.owner_lock(&owner).await;
         let project = self
             .projects
             .get(&p.project_id)
@@ -64,7 +67,7 @@ impl RuntimeService {
             .run_config_status(&p.project_id)
             .await
             .map_err(project_error)?;
-        let (local, _) = self.local(&p.project_id).await?;
+        let (local, _) = self.local(&owner).await?;
         let merged = merge(state.config.definitions(), local)?;
         // Read the complete definition set, never the first page of runtime.list.
         let existing = merged

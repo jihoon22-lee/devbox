@@ -112,6 +112,32 @@ test("snapshot and live schedule alerts share identity, navigation and read hist
   );
 });
 
+test("a personal schedule that changed is told once, by its name and its owner", async () => {
+  const { wire } = await mount();
+  const told: Notification = { ...pending("schedule-personal-nightly-1000"), projectId: null, task: "nightly" };
+  act(() => wire.emit(told));
+  await wire.snapshot(told);
+  const notice = {
+    id: "schedule-personal-nightly-1000",
+    title: "내용이 바뀐 예약을 실행하지 않음",
+    body: "nightly",
+    target: { to: "/runs", search: { owner: "personal", task: "nightly" } },
+  };
+  expect(nativeAttention).toHaveBeenCalledExactlyOnceWith({ ...notice, visible: false });
+  await wire.reconnect();
+  await wire.snapshot(told);
+  await wire.reconnect("two");
+  await wire.snapshot(told);
+  expect(nativeAttention).toHaveBeenCalledTimes(1);
+  expect(store().items).toMatchObject([notice]);
+  // A schedule of the same name in a project is another one.
+  act(() => wire.emit({ ...pending("schedule-p-nightly-1000"), task: "nightly" }));
+  expect(store().items).toMatchObject([
+    { title: "예약 실행 승인 필요", target: { search: { projectId: "p", task: "nightly" } } },
+    notice,
+  ]);
+});
+
 test("a late mount waits for the subscription ACK even when the session is already ready", async () => {
   const { wire, show } = await mount(false);
   expect(wire.client.state).toBe("ready");

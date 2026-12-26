@@ -45,7 +45,8 @@ test("a port and a process open the run or container their own row names", () =>
         processes={
           [
             { pid: 812, name: "node", startTimeMs: 1, cpuPercent: 0, rssBytes: 0, runId: "run-a", label: "web" },
-            { pid: 813, name: "other", startTimeMs: 1, cpuPercent: 0, rssBytes: 0, runId: null },
+            { pid: 813, name: "other", startTimeMs: 1, cpuPercent: 0, rssBytes: 0, runId: null, projectId: null },
+            { pid: 814, name: "sh", startTimeMs: 1, cpuPercent: 0, rssBytes: 0, runId: "run-b", projectId: null },
           ] as ProcessInfo[]
         }
         actions={actions}
@@ -68,6 +69,9 @@ test("a port and a process open the run or container their own row names", () =>
   expect(screen.queryByRole("button", { name: /^포트 9000 · / })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "PID 812 · web 실행 열기" }));
   expect(active()).toEqual({ kind: "run", id: "run-a" });
+  // A run without a project is personal; a process of no run has nobody to name.
+  expect(within(screen.getByRole("row", { name: /814/ })).getByText("개인")).toBeVisible();
+  expect(within(screen.getByRole("row", { name: /813/ })).queryByText("개인")).toBeNull();
   expect(screen.queryByRole("button", { name: /^PID 813 · / })).toBeNull();
 });
 

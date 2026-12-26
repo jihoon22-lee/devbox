@@ -134,7 +134,7 @@ export function ProcessesTable({ processes, actions }: { processes: ProcessInfo[
                 <td>{process.name}</td>
                 <td>{process.pid}</td>
                 <td>{process.cwd ?? "—"}</td>
-                <td>{process.projectId ?? "—"}</td>
+                <td>{process.projectId ?? (process.runId ? "개인" : "—")}</td>
                 <td>{owner ? <OwnerLink owner={owner} subject={`PID ${process.pid}`} menu={menu} /> : "—"}</td>
                 <td>{process.cpuPercent.toFixed(1)}%</td>
                 <td>{(process.rssBytes / 1048576).toFixed(1)} MiB</td>

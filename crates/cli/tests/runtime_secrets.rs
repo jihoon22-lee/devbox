@@ -192,6 +192,85 @@ async fn run_with_secret_hides_value_from_argv_unit_properties_logs_and_rpc() {
     drop(app);
     server.stop().await;
 }
+#[tokio::test]
+#[ignore = "needs owned systemd user fixture"]
+async fn a_personal_task_reads_secrets_like_a_projects() {
+    let mut f = RuntimeFixture::new();
+    f.daemon.stop();
+    let server = Server::start(&f).await;
+    let app = bootstrap(&f).await;
+    let client = f.daemon.client().await;
+    let cwd = f.daemon.home.path().canonicalize().expect("fixture home");
+    for (id, name) in [("lacks", "ABSENT"), ("shows", "TOKEN")] {
+        bounded(client.call::<RuntimeDefine>(&DefineRun {
+            expect: None,
+            owner: Some(RunOwner::Personal),
+            project_id: None,
+            def: RunDef::Task(TaskDef {
+                id: id.into(),
+                command: format!("printf 'value-%s-end\\n' \"${name}\""),
+                cwd: Some(cwd.display().to_string()),
+                secrets: vec![name.into()],
+                ..Default::default()
+            }),
+            save_to: SaveTo::ThisPc,
+            expected: None,
+        }))
+        .await
+        .expect("personal definition");
+    }
+    let start = |id: &str| StartRun {
+        owner: Some(RunOwner::Personal),
+        project_id: None,
+        id: id.into(),
+        worktree: None,
+    };
+    let runs = RunsQuery {
+        owner: Some(RunOwner::Personal),
+        limit: 10,
+        ..Default::default()
+    };
+    let refused = bounded(client.call::<RuntimeStart>(&start("lacks"))).await;
+    assert!(
+        matches!(&refused, Err(devbox_cli::client::ClientError::Rpc { code, .. })
+            if code == "runtime.secret_missing"),
+        "{refused:?}"
+    );
+    let listed = bounded(client.call::<RuntimeRuns>(&runs))
+        .await
+        .expect("runs");
+    assert!(listed.items.is_empty());
+
+    let run = bounded(client.call::<RuntimeStart>(&start("shows")))
+        .await
+        .expect("start");
+    let search = devbox_observe::SearchLogs {
+        sources: vec![devbox_observe::LogSource::Run {
+            attempt_id: None,
+            run_id: run.id.clone(),
+        }],
+        query: "-end".into(),
+        regex: false,
+        before: None,
+        limit: 10,
+    };
+    let text = bounded(async {
+        loop {
+            let page = client
+                .call::<devbox_observe::LogsSearch>(&search)
+                .await
+                .expect("the personal log opens");
+            if let Some(line) = page.items.first() {
+                return line.text.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await;
+    assert_eq!(text, "value-[REDACTED]-end");
+    drop(app);
+    server.stop().await;
+}
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "needs owned systemd user fixture"]
 async fn run_output_hides_json_escaped_secret() {
@@ -251,6 +330,7 @@ async fn run_output_hides_json_escaped_secret() {
     let page = bounded(
         client.call::<devbox_observe::LogsSearch>(&devbox_observe::SearchLogs {
             sources: vec![devbox_observe::LogSource::Run {
+                attempt_id: None,
                 run_id: run.id.clone(),
             }],
             query: "-post".into(),
@@ -466,7 +546,8 @@ async fn missing_secret_blocks_the_run_with_names() {
     let before = f.units();
     let result = client
         .call::<RuntimeStart>(&StartRun {
-            project_id: project.clone(),
+            owner: None,
+            project_id: Some(project.clone()),
             id: "missing".into(),
             worktree: None,
         })

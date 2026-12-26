@@ -1,0 +1,47 @@
+.review {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.review h3,
+.review h4,
+.review p {
+  margin: 0 0 var(--space-2);
+}
+.review ol,
+.review ul {
+  margin: 0;
+  padding-left: var(--space-4);
+}
+.review li {
+  overflow-wrap: anywhere;
+}
+/* What a folder or a name really is: two spaces stay two, and nothing is cut. */
+.review h4 {
+  white-space: pre-wrap;
+}
+.review dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2) var(--space-3);
+  margin: 0 0 var(--space-2);
+}
+.review dt {
+  color: var(--fg-muted);
+}
+.review dd {
+  margin: 0;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.review pre {
+  margin: 0 0 var(--space-2);
+  padding: var(--space-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: monospace;
+  background: var(--bg-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}

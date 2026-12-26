@@ -34,7 +34,6 @@ export function ContainerPane({ id }: { id: string }) {
   return (
     <div className={s.page}>
       <RunDetailHeader
-        projectId={projectId ?? ""}
         container={container}
         externalEditor={log.editor}
         hasCodeEditor
@@ -49,7 +48,7 @@ export function ContainerPane({ id }: { id: string }) {
       {container ? (
         <LogView
           sources={[{ kind: "container", id }]}
-          projectId={projectId}
+          owner={projectId ? { kind: "project", id: projectId } : undefined}
           onPinSources={log.pin}
           onOpenLocation={log.openLocation}
         />

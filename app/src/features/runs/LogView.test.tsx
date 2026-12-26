@@ -274,7 +274,7 @@ test("log source picker lists runs and containers by friendly name and labels ad
   const wire = new ProjectWire();
   render(
     <RpcProvider client={wire.client}>
-      <LogView sources={[source]} projectId="p" />
+      <LogView sources={[source]} owner={{ kind: "project", id: "p" }} />
     </RpcProvider>,
   );
   await waitFor(() => expect(wire.requests("logs.open")).toHaveLength(1));

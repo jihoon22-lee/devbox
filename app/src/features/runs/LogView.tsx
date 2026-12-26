@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { RpcError } from "../../rpc/client";
-import type { LogFilter, LogLine, LogSource, LogStream, SearchCursor } from "../../rpc/gen/rpc";
-import { messageFor } from "../../rpc/messages";
+import type { LogFilter, LogLine, LogSource, LogStream, RunOwner, SearchCursor } from "../../rpc/gen/rpc";
+import { localizedError, messageFor } from "../../rpc/messages";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Banner, Button } from "../../ui";
 import { VirtualList } from "../../ui/VirtualList";
@@ -14,6 +14,8 @@ import s from "./LogView.module.css";
 import { useLogColors } from "./logColors";
 import { type KeptLog, logKey, useKeptLog, useLogState } from "./logState";
 import { followState, LOG_GAP, retainLogLines, sourceKey } from "./model";
+import { ownerKey } from "./overview";
+import { projectOf } from "./owner";
 import { useLogLines } from "./useLogLines";
 
 export interface LogViewProps {
@@ -21,16 +23,17 @@ export interface LogViewProps {
   fill?: boolean;
   paused?: boolean;
   extraTools?: ReactNode;
-  projectId?: string;
+  /** Whose runs can be added; without an owner everybody's. */
+  owner?: RunOwner;
   onPinSources?: (sources: LogSource[]) => void;
   /** The sources now shown; the reader can add to and remove from the ones given. */
   onSourcesChange?: (sources: LogSource[]) => void;
   onOpenLocation?: (location: LogLocation) => void | Promise<void>;
 }
-/** Why a file location did not open: the daemon's title, when it was the daemon that refused. */
+/** Why a file location did not open: the daemon's title or the opener's own words. */
 function openFailure(error: unknown): string {
-  const failed = "파일 위치를 열지 못했습니다.";
-  return error instanceof RpcError ? `${failed} ${messageFor(error.code, error.detail).title}` : failed;
+  const why = error instanceof RpcError ? messageFor(error.code, error.detail).title : localizedError(error, "");
+  return `파일 위치를 열지 못했습니다. ${why}`.trimEnd();
 }
 interface SearchWindow {
   lines: LogLine[];
@@ -40,14 +43,15 @@ interface SearchWindow {
 }
 export function LogView({ sources, ...options }: LogViewProps) {
   const identity = JSON.stringify(sources);
-  return <LogSession key={`${options.projectId ?? ""}:${identity}`} sources={sources} {...options} />;
+  const whose = options.owner ? ownerKey(options.owner) : "";
+  return <LogSession key={`${whose}:${identity}`} sources={sources} {...options} />;
 }
 function LogSession({
   sources: initialSources,
   fill = false,
   paused,
   extraTools,
-  projectId,
+  owner,
   onOpenLocation,
   onPinSources,
   onSourcesChange,
@@ -161,14 +165,14 @@ function LogSession({
       }
     : undefined;
   const lines = search?.lines ?? live.lines;
-  const quote = useLogQuote(lines, projectId);
+  const quote = useLogQuote(lines, owner && projectOf(owner));
   const count = lines.reduce((total, row) => total + ("gap" in row ? 0 : 1), 0);
   const tools = (
     <>
       {extraTools}
       <LogSources
         sources={sources}
-        projectId={projectId}
+        owner={owner}
         onAdd={(source) => {
           if (!sources.some((s) => sourceKey(s) === sourceKey(source))) patch({ sources: [...sources, source] });
         }}

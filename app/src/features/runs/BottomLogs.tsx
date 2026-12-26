@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { LogSource } from "../../rpc/gen/rpc";
+import type { LogSource, RunOwner } from "../../rpc/gen/rpc";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { useRpc } from "../../rpc/RpcProvider";
 import { usePageVisible } from "../../shell/visibility";
@@ -8,6 +8,7 @@ import { type Scope, scopeOf, useCurrentProject } from "../projects/store";
 import { LogView } from "./LogView";
 import s from "./LogView.module.css";
 import { type LogEditorTarget, type OpenCodeLocation, useLogLocationOpener } from "./openLogLocation";
+import { runsOf } from "./owner";
 import { scopeOwner, usePinnedLogSources } from "./pinnedSources";
 
 export function BottomLogs({ onOpenCode }: { onOpenCode?: OpenCodeLocation } = {}) {
@@ -16,16 +17,18 @@ export function BottomLogs({ onOpenCode }: { onOpenCode?: OpenCodeLocation } = {
   const scope = scopeOf({ id, unlinked });
   return <ScopedBottomLogs key={id ?? scope.kind} scope={scope} onOpenCode={onOpenCode} />;
 }
+/** Whose latest run a scope shows without a pin: unlinked work has the personal ones, everything has all. */
+const latestOf = (scope: Scope): RunOwner | undefined =>
+  scope.kind === "all" ? undefined : scope.kind === "unlinked" ? { kind: "personal" } : scope;
 function ScopedBottomLogs({ scope, onOpenCode }: { scope: Scope; onOpenCode?: OpenCodeLocation }) {
   const client = useRpc();
   const [editor, setEditor] = useState<LogEditorTarget>(onOpenCode ? "devbox" : "vscode");
   const openLocation = useLogLocationOpener(client, editor, onOpenCode);
-  const owner = scopeOwner(scope);
-  const projectId = scope.kind === "project" ? scope.id : undefined;
-  const pinned = usePinnedLogSources((state) => state.byOwner[owner]);
-  // Unlinked work has no latest run to fall back on: it shows its pins only.
-  const fallback = !pinned?.length && scope.kind !== "unlinked";
-  const params = { projectId: projectId ?? null, limit: 1 };
+  const list = scopeOwner(scope);
+  const pinned = usePinnedLogSources((state) => state.byOwner[list]);
+  const fallback = !pinned?.length;
+  const owner = latestOf(scope);
+  const params = { ...runsOf(owner), limit: 1 };
   const visible = usePageVisible();
   const recent = useRpcQuery("runtime.runs", params, { enabled: fallback && visible });
   // On return, wait for the latest ID before reopening a potentially obsolete stream.
@@ -34,7 +37,7 @@ function ScopedBottomLogs({ scope, onOpenCode }: { scope: Scope; onOpenCode?: Op
   if (visible && resting && !recent.isFetching) setResting(false);
   useTopicInvalidation("runtime.changed", [["runtime.runs", params]]);
   const latest = recent.data?.items[0];
-  const sources: LogSource[] = pinned?.length ? pinned : fallback && latest ? [{ kind: "run", runId: latest.id }] : [];
+  const sources: LogSource[] = pinned?.length ? pinned : latest ? [{ kind: "run", runId: latest.id }] : [];
   if (fallback && recent.isError)
     return (
       <ErrorState
@@ -51,7 +54,7 @@ function ScopedBottomLogs({ scope, onOpenCode }: { scope: Scope; onOpenCode?: Op
         extraTools={
           <div className={s.toolbar}>
             {pinned?.length ? (
-              <Button size="sm" onClick={() => usePinnedLogSources.getState().clear(owner)}>
+              <Button size="sm" onClick={() => usePinnedLogSources.getState().clear(list)}>
                 고정 해제
               </Button>
             ) : null}
@@ -66,8 +69,8 @@ function ScopedBottomLogs({ scope, onOpenCode }: { scope: Scope; onOpenCode?: Op
           </div>
         }
         sources={sources}
-        projectId={projectId}
-        onPinSources={(sources) => usePinnedLogSources.getState().set(owner, sources)}
+        owner={owner}
+        onPinSources={(sources) => usePinnedLogSources.getState().set(list, sources)}
         onOpenLocation={openLocation}
       />
     </div>

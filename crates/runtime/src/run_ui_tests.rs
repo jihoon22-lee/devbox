@@ -14,7 +14,7 @@ fn recorded(project: &str, index: u64, def: &str, state: RunState) -> StoredRun 
         schedule: None,
         run: Run {
             id: format!("run-{index}"),
-            project_id: project.into(),
+            project_id: Some(project.into()),
             def_id: def.into(),
             kind: RunKind::Service,
             state,
@@ -27,6 +27,7 @@ fn recorded(project: &str, index: u64, def: &str, state: RunState) -> StoredRun 
             pid: Some(index as u32 + 10),
             port: None,
             attempt_id: None,
+            graph_fingerprint: None,
             agent_id: None,
             windows: None,
         },
@@ -66,7 +67,8 @@ async fn ui_definition_page_keeps_old_live_service_and_latest_result() {
     let page = f
         .runs
         .list(ListRuns {
-            project_id: f.project,
+            owner: None,
+            project_id: Some(f.project),
             cursor: None,
         })
         .await
@@ -161,7 +163,7 @@ async fn ui_definition_pages_are_bounded_and_include_later_definitions() {
             let id = format!("task-{i:03}");
             crate::store::define(
                 tx,
-                &project,
+                &crate::RunOwner::of(Some(&project)),
                 &RunDef::Task(TaskDef {
                     id: id.clone(),
                     command: "true".into(),
@@ -177,7 +179,8 @@ async fn ui_definition_pages_are_bounded_and_include_later_definitions() {
     let first = f
         .runs
         .list(ListRuns {
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             cursor: None,
         })
         .await
@@ -190,7 +193,8 @@ async fn ui_definition_pages_are_bounded_and_include_later_definitions() {
     let next = f
         .runs
         .list(ListRuns {
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             cursor: first.next_cursor,
         })
         .await
@@ -279,33 +283,33 @@ async fn published_start_has_a_readable_log_before_the_wrapper_and_restart_prese
     );
 }
 
-/// Starts service `api` as a recorded live run, then deletes its definition.
-/// The unit name is unique, so a stop only finds the unit missing. That stop
-/// still asks the user systemd manager, like the CLI runtime fixtures do.
+/// A listed service whose definition was removed. The stop test uses only its fake manager.
 async fn orphaned_api(f: &Fixture) -> StoredRun {
     f.runs
         .define(DefineRun {
-            project_id: f.project.clone(),
+            expected: None,
+            expect: None,
+            owner: None,
+            project_id: Some(f.project.clone()),
             def: RunDef::Service(ServiceDef {
                 id: "api".into(),
                 command: "true".into(),
                 ..Default::default()
             }),
-            expect: None,
             save_to: SaveTo::ThisPc,
         })
         .await
         .expect("define api");
     let mut run = recorded(&f.project, 1, "api", RunState::Running);
-    run.run.unit = format!(
-        "devbox-test-orphan-{}.service",
-        uuid::Uuid::new_v4().simple()
-    );
+    if let Ok(config) = f.runs.execution() {
+        run.run.unit = launch::unit_name(&run.run.id, &config.paths);
+    }
     f.runs.save_run(&run).await.expect("started api");
     f.runs
         .undefine(UndefineRun {
             expected: None,
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             id: "api".into(),
         })
         .await
@@ -325,7 +329,7 @@ async fn list_includes_live_service_runs_whose_definition_was_removed() {
             let id = format!("task-{i:03}");
             crate::store::define(
                 tx,
-                &project,
+                &crate::RunOwner::of(Some(&project)),
                 &RunDef::Task(TaskDef {
                     id,
                     command: "true".into(),
@@ -335,7 +339,7 @@ async fn list_includes_live_service_runs_whose_definition_was_removed() {
         }
         crate::store::define(
             tx,
-            &project,
+            &crate::RunOwner::of(Some(&project)),
             &RunDef::Service(ServiceDef {
                 id: "web".into(),
                 command: "true".into(),
@@ -361,7 +365,8 @@ async fn list_includes_live_service_runs_whose_definition_was_removed() {
     let first = f
         .runs
         .list(ListRuns {
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             cursor: None,
         })
         .await
@@ -372,7 +377,8 @@ async fn list_includes_live_service_runs_whose_definition_was_removed() {
     let next = f
         .runs
         .list(ListRuns {
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             cursor: first.next_cursor,
         })
         .await
@@ -413,7 +419,8 @@ async fn a_full_first_page_keeps_the_orphan_and_moves_a_definition_to_the_next()
     let orphan = orphaned_api(&f).await;
     let list = |cursor| {
         f.runs.list(ListRuns {
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             cursor,
         })
     };
@@ -431,8 +438,8 @@ async fn a_full_first_page_keeps_the_orphan_and_moves_a_definition_to_the_next()
     let second = padded("big-b", rest);
     let project = f.project.clone();
     f.db.write(move |tx| {
-        crate::store::define(tx, &project, &first)?;
-        crate::store::define(tx, &project, &second)
+        crate::store::define(tx, &crate::RunOwner::of(Some(&project)), &first)?;
+        crate::store::define(tx, &crate::RunOwner::of(Some(&project)), &second)
     })
     .await
     .expect("fixture definitions");
@@ -455,7 +462,13 @@ async fn a_full_first_page_keeps_the_orphan_and_moves_a_definition_to_the_next()
 
 #[tokio::test]
 async fn stopping_an_orphan_service_by_run_id_clears_live_services() {
-    let f = Fixture::new().await;
+    if !crate::fake_manager_test_support::in_a_fake_manager(
+        module_path!(),
+        "stopping_an_orphan_service_by_run_id_clears_live_services",
+    ) {
+        return;
+    }
+    let f = crate::personal_run_tests::fixture().await;
     orphaned_api(&f).await;
     let remove = || {
         f.projects.remove(RemoveProject {
@@ -471,7 +484,8 @@ async fn stopping_an_orphan_service_by_run_id_clears_live_services() {
     );
     let list = || {
         f.runs.list(ListRuns {
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             cursor: None,
         })
     };
@@ -489,11 +503,53 @@ async fn stopping_an_orphan_service_by_run_id_clears_live_services() {
         .expect("stop by run id");
     assert_eq!(stopped.state, RunState::Stopped);
     let project = f.project.clone();
-    let live =
-        f.db.read(move |tx| run_store::live_services(tx, &project, None))
-            .await
-            .expect("live services");
+    let live = f
+        .db
+        .read(move |tx| run_store::live_services(tx, &crate::RunOwner::of(Some(&project)), None))
+        .await
+        .expect("live services");
     assert!(live.is_empty(), "{live:?}");
     assert!(list().await.expect("list").runs.is_empty());
     remove().await.expect("nothing holds the project any more");
+}
+
+#[tokio::test]
+async fn old_lines_keep_their_launch_folder_after_restart() {
+    let f = crate::personal_run_tests::fixture().await;
+    let mut run = recorded(&f.project, 1, "web", RunState::Starting);
+    run.run.project_id = None;
+    let dir = f
+        .runs
+        .execution()
+        .expect("config")
+        .paths
+        .data_dir
+        .join("runs");
+    let store = exit_record::ExitStore::new(&dir, &run.run.id).expect("log");
+    for (attempt, cwd) in [("first", "a"), ("second", "b")] {
+        run.source_cwd = Some(crate::personal_run_tests::folder(&f, cwd));
+        f.runs.save_starting_run(&run).await.expect("start");
+        store.begin(attempt).expect("invocation");
+        let mut writer = logfile::Writer::open(&store.log_path()).expect("writer");
+        writer.begin_attempt(attempt).expect("marker");
+        writer
+            .write_line(logfile::Stream::Out, b"source.rs:3")
+            .expect("output");
+    }
+    for (attempt, cwd) in [("first", "a"), ("second", "b")] {
+        let context = f
+            .runs
+            .attempt_location(&run.run.id, Some(attempt))
+            .await
+            .expect("folder");
+        assert_eq!(
+            context.cwd,
+            Some(crate::personal_run_tests::folder(&f, cwd))
+        );
+        let log = std::fs::read_to_string(store.log_path()).expect("log");
+        assert!(log.contains(&format!("\t@{attempt}\to\tsource.rs:3")));
+    }
+    for attempt in [None, Some("missing")] {
+        assert!(f.runs.attempt_location(&run.run.id, attempt).await.is_err());
+    }
 }

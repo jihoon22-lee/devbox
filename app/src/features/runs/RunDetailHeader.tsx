@@ -1,4 +1,4 @@
-import type { ContainerInfo, Run } from "../../rpc/gen/rpc";
+import type { ContainerInfo, Run, RunOwner } from "../../rpc/gen/rpc";
 import { Banner } from "../../ui";
 import type { LogEditorTarget } from "./openLogLocation";
 import { PastRunPicker } from "./PastRunPicker";
@@ -8,10 +8,11 @@ import s from "./RunsPage.module.css";
 import { failedRun, resultLabel, runStateLabel } from "./runPresentation";
 
 export function RunDetailHeader({
-  projectId,
+  owner,
   defId,
   runId,
   run,
+  cwd,
   container,
   externalEditor,
   hasCodeEditor,
@@ -19,10 +20,13 @@ export function RunDetailHeader({
   onEditorChange,
   onOpenAgent,
 }: {
-  projectId: string;
+  /** Whose run it is, once that is read. */
+  owner?: RunOwner;
   defId?: string;
   runId?: string;
   run?: Run;
+  /** The folder the run started in, if it is known. */
+  cwd?: string;
   container?: ContainerInfo;
   externalEditor: LogEditorTarget;
   hasCodeEditor: boolean;
@@ -45,18 +49,14 @@ export function RunDetailHeader({
         </div>
       )}
       {/* Outside the run's blocks: it stays mounted while a picked run loads, so the select keeps focus. */}
-      {defId && runId && (
-        <PastRunPicker
-          projectId={projectId}
-          defId={defId}
-          value={runId}
-          shown={run}
-          onPick={(id) => onPickRun(defId, id)}
-        />
+      {defId && runId && owner && (
+        <PastRunPicker owner={owner} defId={defId} value={runId} shown={run} onPick={(id) => onPickRun(defId, id)} />
       )}
       {run && (
         <>
-          {failedRun(run) && <RunFailureTaskAction key={`fix-${run.id}`} run={run} onOpenAgent={onOpenAgent} />}
+          {failedRun(run) && (
+            <RunFailureTaskAction key={`fix-${run.id}`} run={run} cwd={cwd} onOpenAgent={onOpenAgent} />
+          )}
           <RunChips key={run.id} run={run} />
           {run.windows && (
             <Banner tone="info">

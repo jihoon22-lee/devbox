@@ -59,6 +59,7 @@ async fn store(values: &[&str]) -> Store {
 
 fn web() -> LogSource {
     LogSource::Run {
+        attempt_id: None,
         run_id: "run-1".into(),
     }
 }
@@ -366,4 +367,29 @@ async fn review_marker_inside_secret_in_title_and_body() {
     let result = quote(&store.open, p).await.expect("quote");
     assert_eq!(texts(&result), ["[REDACTED]"]);
     assert!(result.text.starts_with("출처: [REDACTED]\n"));
+}
+
+#[tokio::test]
+async fn look_marker_and_two_attempts_share_one_masked_run_title() {
+    let store = store(&[SECRET]).await;
+    let source = |attempt: &str| LogSource::Run {
+        run_id: "run-1".into(),
+        attempt_id: Some(attempt.into()),
+    };
+    let mut marker = line(web(), &devbox_core::run_log::attempt_marker("first"));
+    marker.stream = LogStream::System;
+    let mut p = request(vec![
+        marker,
+        line(source("first"), SECRET),
+        line(source("second"), "ready"),
+    ]);
+    p.titles.truncate(1);
+    p.titles[0].source = source("first");
+    let result = quote(&store.open, p)
+        .await
+        .expect("one run across attempts");
+    assert_eq!(result.lines, 3);
+    assert_eq!(result.masked, 1);
+    assert!(!result.text.contains(SECRET));
+    assert!(result.text.contains("ready"));
 }

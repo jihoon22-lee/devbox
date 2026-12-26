@@ -87,7 +87,7 @@ fn socket_inode_to_pid_and_unit_run_project_mapping() {
     let runs = vec![UnitRun {
         unit: "devbox-run-a.service".into(),
         run_id: "run-a".into(),
-        project_id: "p".into(),
+        project_id: Some("p".into()),
         def_id: "web".into(),
     }];
     fs::write(temp.path().join("stat"), "btime 1000\n").expect("fixture result");

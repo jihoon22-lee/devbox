@@ -17,6 +17,8 @@ mod lsp;
 pub mod observe;
 mod older_client;
 pub mod outbox;
+#[cfg(test)]
+mod personal_log_tests;
 mod problems;
 mod quote;
 mod response_note;

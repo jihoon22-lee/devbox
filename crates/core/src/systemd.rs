@@ -13,12 +13,33 @@ pub struct UnitState {
     pub result: String,
     pub n_restarts: u32,
     pub main_pid: Option<u32>,
+    /// How the last main process ended: its exit code or the number of its signal.
+    pub main_status: Option<i32>,
     pub invocation_id: Option<String>,
 }
 impl Systemd {
     pub async fn run_transient(&self, args: &[String]) -> Result<(), CoreError> {
-        let args: Vec<_> = args.iter().map(String::as_str).collect();
-        command("systemd-run", &args).await.map(|_| ())
+        // Only spawn failure proves that the request never reached the manager.
+        // Do not forward helper output, which could include the command or its environment.
+        let program = "systemd-run";
+        let mut child = invocation(program)
+            .args(args)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|_| CoreError::CommandUnavailable {
+                program: program.into(),
+            })?;
+        match tokio::time::timeout(COMMAND_LIMIT, child.wait()).await {
+            Ok(Ok(status)) if status.success() => Ok(()),
+            Ok(_) => Err(CoreError::CommandFailed {
+                program: program.into(),
+            }),
+            Err(_) => Err(CoreError::CommandTimedOut {
+                program: program.into(),
+            }),
+        }
     }
     pub async fn stop(&self, unit: &str) -> Result<(), CoreError> {
         command("systemctl", &["--user", "stop", "--", unit])
@@ -36,10 +57,11 @@ impl Systemd {
             &[
                 "--user",
                 "show",
-                "--property=LoadState,ActiveState,SubState,Result,NRestarts,MainPID,InvocationID",
+                "--property=LoadState,ActiveState,SubState,Result,NRestarts,MainPID,ExecMainStatus,InvocationID",
                 "--",
                 unit,
             ],
+            COMMAND_LIMIT,
         )
         .await?;
         let state = parse_state(&output.stdout)?;
@@ -96,6 +118,7 @@ fn parse_state(bytes: &[u8]) -> Result<UnitState, CoreError> {
         result: fields.get("Result").copied().unwrap_or_default().to_owned(),
         n_restarts: number("NRestarts")?,
         main_pid: (main_pid != 0).then_some(main_pid),
+        main_status: fields.get("ExecMainStatus").and_then(|v| v.parse().ok()),
         invocation_id: fields
             .get("InvocationID")
             .filter(|id| !id.is_empty())
@@ -116,10 +139,12 @@ pub fn login_runtime_dir() -> String {
     use crate::Env;
     format!("/run/user/{}", crate::OsEnv.uid())
 }
-async fn output(program: &str, args: &[&str]) -> Result<Output, CoreError> {
+const COMMAND_LIMIT: Duration = Duration::from_secs(15);
+
+async fn output(program: &str, args: &[&str], limit: Duration) -> Result<Output, CoreError> {
     let mut command = invocation(program);
     command.args(args).kill_on_drop(true);
-    tokio::time::timeout(Duration::from_secs(15), command.output())
+    tokio::time::timeout(limit, command.output())
         .await
         .map_err(|_| CoreError::CommandTimedOut {
             program: program.into(),
@@ -130,7 +155,16 @@ async fn output(program: &str, args: &[&str]) -> Result<Output, CoreError> {
 }
 /// Deliberately omit arguments/output from errors: callers can pass environment values.
 pub async fn command(program: &str, args: &[&str]) -> Result<Output, CoreError> {
-    let output = output(program, args).await?;
+    command_within(program, args, COMMAND_LIMIT).await
+}
+/// [`command`] for a call that is expected to take longer, such as a start that waits for a
+/// daemon moving its database.
+pub async fn command_within(
+    program: &str,
+    args: &[&str],
+    limit: Duration,
+) -> Result<Output, CoreError> {
+    let output = output(program, args, limit).await?;
     if output.status.success() {
         Ok(output)
     } else {

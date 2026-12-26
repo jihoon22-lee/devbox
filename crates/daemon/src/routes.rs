@@ -118,6 +118,9 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         .register::<devbox_runtime::RuntimeStop, _, _>(
             |s, _, p| async move { s.runs.stop(p).await },
         )
+        .register::<devbox_runtime::RuntimeUndoStop, _, _>(|s, _, p| async move {
+            s.runs.undo_stop(p).await
+        })
         .register::<devbox_runtime::RuntimeRestart, _, _>(|s, _, p| async move {
             s.runs.restart(p).await
         })
@@ -133,18 +136,31 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         .register::<devbox_runtime::RuntimePendingScheduleNotices, _, _>(|s, _, _| async move {
             s.runs.pending_schedule_notices().await
         })
+        .register::<devbox_runtime::SchedulePreview, _, _>(|s, _, p| async move {
+            s.runs.schedule_preview(p).await
+        })
+        .register::<devbox_runtime::ScheduleUseConfirm, _, _>(|s, _, p| async move {
+            s.runs.schedule_use(p).await
+        })
         .register::<devbox_runtime::RuntimeGet, _, _>(|s, _, p| async move { s.runs.get(p).await })
         .register::<devbox_runtime::RuntimeSummary, _, _>(|s, _, p| async move {
             s.runs.summary(p).await
         })
-        .register::<devbox_runtime::RuntimeRuns, _, _>(
-            |s, _, p| async move { s.runs.runs(p).await },
-        )
+        .register::<devbox_runtime::RuntimeRuns, _, _>(|s, _, p| async move {
+            if crate::older_client::OLDER.try_with(|v| *v).unwrap_or(false) {
+                s.runs.project_runs(p).await
+            } else {
+                s.runs.runs(p).await
+            }
+        })
         .register::<devbox_runtime::RuntimeList, _, _>(
             |s, _, p| async move { s.runs.list(p).await },
         )
         .register::<devbox_runtime::RuntimeOverview, _, _>(|s, _, p| async move {
             s.runs.overview(p).await
+        })
+        .register::<devbox_runtime::ResolveRunFolder, _, _>(|s, _, p| async move {
+            s.runs.resolve_folder(p).await
         })
         .register::<devbox_runtime::RuntimeDefine, _, _>(
             |s, _, p| async move { s.runs.define(p).await },

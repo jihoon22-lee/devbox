@@ -16,7 +16,7 @@ fn stored(id: &str, project: &str, definition: &str, started_ms: u64) -> StoredR
         windows: None,
         run: Run {
             id: id.into(),
-            project_id: project.into(),
+            project_id: Some(project.into()),
             def_id: definition.into(),
             kind: RunKind::Task,
             state: RunState::Exited,
@@ -29,6 +29,7 @@ fn stored(id: &str, project: &str, definition: &str, started_ms: u64) -> StoredR
             pid: None,
             port: None,
             attempt_id: None,
+            graph_fingerprint: None,
             agent_id: None,
             windows: None,
         },
@@ -263,7 +264,7 @@ async fn an_unreadable_row_is_skipped_and_the_older_pages_still_come() {
     f.db.write(move |tx| {
         let insert = |id: &str, column: i64, body: String| {
             tx.execute(
-                "INSERT INTO runtime_runs(id,project_id,started_ms,body) VALUES(?1,?2,?3,?4)",
+                "INSERT INTO runtime_runs(id,owner,project_id,started_ms,body) VALUES(?1,'project:'||?2,?2,?3,?4)",
                 rusqlite::params![id, project, column, body],
             )
         };
@@ -303,41 +304,75 @@ async fn an_unreadable_row_is_skipped_and_the_older_pages_still_come() {
     assert_eq!(seen, ["run-4", "run-2", "run-1"]);
 }
 
-/// As the bottom log asks: the latest run alone, when the newest record cannot be read.
+/// As the bottom log asks: the latest run alone, when the newest record of its owner cannot be read.
 #[tokio::test]
 async fn a_page_of_one_finds_the_latest_run_past_an_unreadable_one() {
     let f = Fixture::new().await;
     let project = f.project.clone();
     f.db.write(move |tx| {
-        let run = json!({"id": "older", "projectId": project, "defId": "task", "kind": "task",
-            "state": "exited", "exit": null, "startedMs": 1, "endedMs": 1, "restarts": 0,
-            "unit": "fixture.service", "ready": false, "pid": null, "port": null});
-        let body = json!({"run": run, "restart": "no", "start_limit": null,
-            "worktree": null, "start_limit_notified": false});
-        for (id, started, body) in [("older", 1, body.to_string()), ("broken", 2, "{".into())] {
-            tx.execute(
-                "INSERT INTO runtime_runs(id,project_id,started_ms,body) VALUES(?1,?2,?3,?4)",
-                rusqlite::params![id, project, started, body],
-            )?;
+        // The personal rows are the newer ones: a page that forgets its owner shows them.
+        let owners = [
+            (format!("project:{project}"), Some(project), "older", 1),
+            ("personal".to_owned(), None, "own", 3),
+        ];
+        for (owner, project, id, started) in owners {
+            let run = json!({"id": id, "projectId": project, "defId": "task", "kind": "task",
+                "state": "exited", "exit": null, "startedMs": started, "endedMs": started,
+                "restarts": 0, "unit": "fixture.service", "ready": false, "pid": null, "port": null});
+            let body = json!({"run": run, "restart": "no", "start_limit": null,
+                "worktree": null, "start_limit_notified": false});
+            let broken = format!("{id}-broken");
+            for (id, started, body) in [
+                (id, started, body.to_string()),
+                (broken.as_str(), started + 1, "{".into()),
+            ] {
+                tx.execute(
+                    "INSERT INTO runtime_runs(id,owner,project_id,started_ms,body) VALUES(?1,?2,?3,?4,?5)",
+                    rusqlite::params![id, owner, project, started, body],
+                )?;
+            }
         }
         Ok(())
     })
     .await
     .expect("rows");
-    for params in [
-        json!({"limit": 1}),
-        json!({"limit": 1, "cursor": {"at": "newest"}}),
+    for (whose, latest) in [
+        (json!({"projectId": f.project}), "older"),
+        (
+            json!({"owner": {"kind": "project", "id": f.project}}),
+            "older",
+        ),
+        (json!({"owner": {"kind": "personal"}}), "own"),
     ] {
-        let page = call(&f.runs, params).await.expect("page");
-        assert_eq!(ids(&page), ["older"]);
-        assert!(page["nextCursor"].is_null(), "nothing older");
+        for cursor in [Value::Null, json!({"at": "newest"})] {
+            let mut params = whose.clone();
+            params["limit"] = json!(1);
+            if !cursor.is_null() {
+                params["cursor"] = cursor;
+            }
+            let page = call(&f.runs, params).await.expect("page");
+            assert_eq!(ids(&page), [latest], "{whose}");
+            assert!(page["nextCursor"].is_null(), "nothing older: {whose}");
+        }
     }
+    // Everybody's runs: the page ends at the personal run, and the next one passes the project's
+    // unreadable row.
+    let page = call(&f.runs, json!({"limit": 1, "cursor": {"at": "newest"}}))
+        .await
+        .expect("first page");
+    assert_eq!(ids(&page), ["own"]);
+    let page = call(&f.runs, json!({"limit": 1, "cursor": page["nextCursor"]}))
+        .await
+        .expect("second page");
+    assert_eq!(ids(&page), ["older"]);
+    assert!(page["nextCursor"].is_null(), "nothing older");
 }
 
 #[tokio::test]
 async fn every_run_query_uses_its_index() {
     let f = Fixture::new().await;
     let mut queries = vec![
+        (run_index::PROBLEM_HISTORY, "runtime_runs_owner"),
         (run_index::LIVE_SERVICES, "runtime_runs_live"),
         (run_index::HAS_LIVE_SERVICES, "runtime_runs_live"),
         (run_index::LIVE_SERVICE_IDS, "runtime_runs_live"),
@@ -352,16 +387,16 @@ async fn every_run_query_uses_its_index() {
     .collect::<Vec<_>>();
     for after in [false, true] {
         queries.push((
-            run_index::list_sql(false, false, after),
+            run_index::list_sql(false, false, after, false),
             "runtime_runs_started",
         ));
         queries.push((
-            run_index::list_sql(true, false, after),
-            "runtime_runs_project",
+            run_index::list_sql(true, false, after, false),
+            "runtime_runs_owner",
         ));
         queries.push((
-            run_index::list_sql(true, true, after),
-            "runtime_runs_definition (project_id=? AND def_id=?",
+            run_index::list_sql(true, true, after, false),
+            "runtime_runs_definition (owner=? AND def_id=?",
         ));
     }
     for (sql, index) in queries {
@@ -498,7 +533,15 @@ async fn schema_5_keeps_every_run_and_an_older_daemon_refuses() {
                 let mut valid = stored("good", "p", "task", 10);
                 valid.run.state = RunState::Running;
                 run_store::put(tx, &valid)?;
-                crate::schedule_store::establish(tx, "p", "nightly", "{}", 10, "stamp", false)?;
+                crate::schedule_store::establish(
+                    tx,
+                    &RunOwner::of(Some("p")),
+                    "nightly",
+                    "{}",
+                    10,
+                    "stamp",
+                    false,
+                )?;
                 Ok(())
             })
             .await
@@ -508,9 +551,12 @@ async fn schema_5_keeps_every_run_and_an_older_daemon_refuses() {
                     run_store::reconcile_candidate_ids(tx, &Default::default())?,
                     ["good"]
                 );
-                assert!(crate::schedule_store::state(tx, "p", "nightly")?.is_some());
+                assert!(
+                    crate::schedule_store::state(tx, &RunOwner::of(Some("p")), "nightly")?
+                        .is_some()
+                );
                 assert_eq!(run_store::live_runs(tx)?.len(), 1);
-                assert!(run_store::problem_history(tx, "p")?.is_empty());
+                assert!(run_store::problem_history(tx, &RunOwner::of(Some("p")))?.is_empty());
                 Ok(())
             })
             .await
@@ -534,35 +580,5 @@ async fn schema_5_keeps_every_run_and_an_older_daemon_refuses() {
     }
 }
 
-#[tokio::test]
-async fn review_history_skips_consecutive_bad_rows_and_reports_a_scan_limit() {
-    let f = Fixture::new().await;
-    let mut row = stored("older", &f.project, "check", 1);
-    row.run.kind = RunKind::AgentTest;
-    row.run.agent_id = Some("agent".into());
-    put(&f.db, vec![row]).await;
-    let project = f.project.clone();
-    f.db.write(move |tx| {
-        for (id, body) in [
-            ("bad", "{"),
-            ("bad2", r#"{"run":{"kind":"agentTest","agentId":"agent"}}"#),
-            ("bad3", "{}"),
-        ] {
-            tx.execute(
-                "INSERT INTO runtime_runs VALUES(?1,?2,2,?3)",
-                (id, &project, body),
-            )?;
-        }
-        Ok(())
-    })
-    .await
-    .expect("rows");
-    for query in [json!({"limit":1}), json!({"limit":1,"agentId":"agent"})] {
-        assert_eq!(ids(&call(&f.runs, query).await.expect("page")), ["older"]);
-    }
-    let project = f.project.clone();
-    f.db.write(move |tx| {
-        tx.execute("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1024) INSERT INTO runtime_runs SELECT 'bad-'||i,?1,3,'{' FROM n",[project])
-    }).await.expect("bad rows");
-    assert!(call(&f.runs, json!({"limit":1})).await.is_err());
-}
+#[path = "run_history_tests.rs"]
+mod history;

@@ -29,7 +29,8 @@ async fn repair_revision(f: &Fixture) -> u64 {
 async fn current(f: &Fixture) {
     f.runs
         .list(ListRuns {
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             cursor: None,
         })
         .await
@@ -79,7 +80,7 @@ async fn watch_revision_failure_retries_the_same_edit_exactly_once() {
         };
         assert_eq!(rev, repaired + 1);
         let event: RuntimeChange = serde_json::from_str(&payload).expect("change");
-        assert_eq!(event.project_id, f.project);
+        assert_eq!(event.project_id, Some(f.project.clone()));
         recovered += 1;
     }
     assert_eq!(recovered, 100);

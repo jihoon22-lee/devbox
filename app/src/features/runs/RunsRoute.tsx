@@ -1,71 +1,46 @@
-import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import type { AgentTask, Overview, Run, Suggestion } from "../../rpc/gen/rpc";
+import { type ReactNode, useEffect, useMemo, useRef } from "react";
+import type { AgentTask, Run } from "../../rpc/gen/rpc";
 import { useRpcQuery } from "../../rpc/query";
-import { useRpcSession } from "../../rpc/RpcProvider";
 import { isListCollapsed, useLayout } from "../../shell/layout";
-import { Banner, Button, EmptyState, Menu } from "../../ui";
+import { Banner, Button, EmptyState, Menu, type MenuItem } from "../../ui";
 import { startedHere } from "../../workbench/input";
-import { nameQuery } from "../../workbench/labels";
-import { activePane, findPane, retarget } from "../../workbench/layout";
-import { changeOrWarn, interrupted, openTarget } from "../../workbench/open";
+import { findPane, retarget } from "../../workbench/layout";
+import { changeOrWarn, openTarget } from "../../workbench/open";
 import { useWorkbench } from "../../workbench/store";
 import { targetKey } from "../../workbench/target";
 import { useAgentSummary } from "../agents/AgentData";
 import { AddProjectAction, useNoRegisteredProjects } from "../projects/AddProjectAction";
 import { useOptionalProjectData, useProjectList } from "../projects/ProjectData";
-import { type Scope, scopeOf, useCurrentProject } from "../projects/store";
-import { ChooseOwner } from "./ChooseOwner";
+import { scopeOf, useCurrentProject } from "../projects/store";
 import { ContainerSection, containerView, useContainers } from "./ContainerSection";
-import { DefineDialog } from "./DefineDialog";
 import type { RowHandlers } from "./DefinitionRow";
 import { OverviewSections } from "./OverviewSections";
-import { type ActiveRow, projectLabel, rowKey } from "./overview";
+import { ownerKey, projectLabel } from "./overview";
 import { RunFilters } from "./RunFilters";
-import { RunSuggestions } from "./RunSuggestions";
 import s from "./RunsPage.module.css";
 import { useRunFilters } from "./runFilterStore";
 import { clockText } from "./runPresentation";
-import { useRunReveal } from "./runReveal";
 import { usePortList } from "./systemMetrics";
 import { openSystem } from "./systemView";
 import { UnitSection, unitView, useUnits } from "./UnitSection";
 import { UnreadOwners } from "./UnreadOwners";
+import { useAddDefinition } from "./useAddDefinition";
 import { useOverview } from "./useOverview";
+import { useRowMarks } from "./useRowMarks";
 import { useRunActions } from "./useRunActions";
 
 const NO_TASKS: AgentTask[] = [];
 
-function ListHead({ onAdd, onDetect }: { onAdd: () => void; onDetect?: () => void }): ReactNode {
+function ListHead({ items }: { items: MenuItem[] }): ReactNode {
   return (
     <header className={s.toolbar}>
       <h2>실행</h2>
-      <Menu
-        trigger={<Button size="sm">작업 추가 ▾</Button>}
-        items={[
-          { label: "직접 추가", onSelect: onAdd, afterClose: true },
-          ...(onDetect ? [{ label: "자동 감지 제안", onSelect: onDetect, afterClose: true }] : []),
-        ]}
-      />
+      <Menu trigger={<Button size="sm">작업 추가 ▾</Button>} items={items} />
       <Button size="sm" onClick={() => openSystem()}>
         시스템 상태
       </Button>
     </header>
   );
-}
-
-/** What stands for the active pane. A past run marks the row of its definition. */
-function useActiveRow(): ActiveRow {
-  const { client, state } = useRpcSession();
-  const target = useWorkbench((workbench) => activePane(workbench.layout));
-  const run = target?.kind === "run" ? target : undefined;
-  const read = useQuery({
-    ...nameQuery(client, run ?? { kind: "run", id: "" }),
-    enabled: !!run && state === "ready",
-  });
-  if (target?.kind === "container") return { containerId: target.id };
-  if (!run) return {};
-  return { runId: run.id, projectId: read.data?.projectId, defId: read.data?.title };
 }
 
 /** Where a new run is shown: in the pane of the one it follows, or else in a tab of its own. */
@@ -77,30 +52,6 @@ function showRun(run: Run, previousId: string | undefined, stayed: boolean): voi
   // Behind in another section too: an answer that comes late does not take the user there.
   else if (stayed) openTarget(target, { place: "preview", show: "visible" });
   else openTarget(target, { show: "behind" });
-}
-
-/**
- * The definition an address named: a filter that hides its row is cleared, the row is marked until the
- * next press, and its latest run opens if the user stayed.
- */
-function useRevealed(scope: Scope, data: Overview | undefined, fetching: boolean): [string | undefined, () => void] {
-  const reveal = useRunReveal((state) => state.target);
-  const { text, state, kind, clear } = useRunFilters();
-  const filtered = !!(text || state || kind);
-  const [revealed, setRevealed] = useState<string>();
-  useEffect(() => {
-    if (!reveal || (scope.kind === "project" && scope.id !== reveal.projectId)) return;
-    // These kinds have no rows of the overview, so there is nothing to wait for.
-    if (kind === "container" || kind === "unit") return clear();
-    if (!data || fetching) return;
-    const row = data.rows.find((row) => row.owner.id === reveal.projectId && row.id === reveal.task);
-    if (!row && filtered) return clear();
-    useRunReveal.setState({ target: undefined });
-    setRevealed(row && rowKey(row));
-    if (row?.run && reveal.started())
-      openTarget({ kind: "run", id: row.run.run.id }, { show: interrupted() ? "behind" : "visible" });
-  }, [reveal, scope, data, fetching, filtered, kind, clear]);
-  return [revealed, () => setRevealed(undefined)];
 }
 
 /** What `/runs` draws: the list beside the one body. A scope changes the list alone. */
@@ -128,22 +79,15 @@ export function RunsRoute() {
   const home = useRpcQuery("system.info", {}).data?.homeDir;
   const ports = usePortList(!collapsed).data?.items ?? [];
 
-  const [adding, setAdding] = useState<{ projectId: string; suggestion?: Suggestion }>();
-  const [choosing, setChoosing] = useState(false);
-  // The project whose suggestions are open; they leave with its scope.
-  const [detect, setDetect] = useState<string>();
-  if (detect && detect !== projectId) setDetect(undefined);
-  const suggestions = useRpcQuery("runtime.detect", { projectId: detect ?? "" }, { enabled: !!detect });
-
-  const active = useActiveRow();
-  const [revealed, unmark] = useRevealed(scope, overview.data, overview.fetching);
+  const { active, revealed, unmark } = useRowMarks(scope, overview.data, overview.fetching);
   // Whether the user is still where the last start or restart was pressed.
   const stayed = useRef<() => boolean>(() => false);
   const ownerLabel = (id: string) => {
     const item = projects.find((p) => p.id === id);
     return item ? projectLabel(item, projects, home, true) : id;
   };
-  const actions = useRunActions((run, previousId) => showRun(run, previousId, stayed.current()), ownerLabel);
+  const add = useAddDefinition(projectId, overview.retry, ownerLabel, home);
+  const actions = useRunActions(ownerLabel, (run, previousId) => showRun(run, previousId, stayed.current()));
 
   // One object for the life of the list, so that a row is drawn again only when it changes.
   const latest = useRef({ actions, rows: overview.data?.rows });
@@ -155,8 +99,8 @@ export function RunsRoute() {
         // A schedule starts its task, whose row has the runs.
         const task = row.schedule?.task;
         const previous = task
-          ? (latest.current.rows?.find((other) => other.owner.id === row.owner.id && other.id === task)?.run?.run.id ??
-            row.schedule?.last?.runId)
+          ? latest.current.rows?.find((other) => ownerKey(other.owner) === ownerKey(row.owner) && other.id === task)
+              ?.run?.run.id
           : row.run?.run.id;
         latest.current.actions.start(row.owner, task ?? row.id, previous);
       },
@@ -166,6 +110,7 @@ export function RunsRoute() {
         latest.current.actions.restart(run);
       },
       edit: (row) => latest.current.actions.edit(row.owner, row.id),
+      review: (row) => latest.current.actions.review(row.id),
       remove: (row) => latest.current.actions.remove(row.owner, row.id, row.run?.run),
     }),
     [],
@@ -205,12 +150,19 @@ export function RunsRoute() {
   const nothingUnlinked =
     scope.kind === "unlinked" && !filtered && none && containers.state === "read" && !kinds.some((kind) => kind.missed);
 
+  // Personal rows need no project. While a filter is set, whether there are any is not known.
+  const rowsFirst = filtered || !!overview.data?.rows.length;
+  const offerProject = noProjects && (
+    <EmptyState
+      title="등록된 프로젝트가 없습니다"
+      body="프로젝트를 추가하면 서비스와 작업이 여기에 보입니다."
+      action={<AddProjectAction />}
+    />
+  );
+
   return (
     <div className={s.list} ref={list} onClickCapture={unmark}>
-      <ListHead
-        onAdd={() => (projectId ? setAdding({ projectId }) : setChoosing(true))}
-        onDetect={projectId ? () => setDetect(projectId) : undefined}
-      />
+      <ListHead items={add.items} />
       <RunFilters clearable={!noMatch} />
       {actions.feedback}
       {overview.error &&
@@ -238,24 +190,9 @@ export function RunsRoute() {
           </Banner>
         ))}
       <UnreadOwners unread={overview.unread} projects={projects} onRetry={overview.retry} />
-      {detect && (
-        <RunSuggestions
-          items={suggestions.data}
-          isPending={suggestions.isPending}
-          error={suggestions.isError ? suggestions.error : null}
-          onRetry={() => void suggestions.refetch()}
-          onPick={(suggestion) => setAdding({ projectId: detect, suggestion })}
-          onClose={() => setDetect(undefined)}
-        />
-      )}
+      {add.suggestions}
       {overview.pending && <p role="status">실행 목록을 불러오는 중…</p>}
-      {noProjects && (
-        <EmptyState
-          title="등록된 프로젝트가 없습니다"
-          body="프로젝트를 추가하면 서비스와 작업이 여기에 보입니다."
-          action={<AddProjectAction />}
-        />
-      )}
+      {!rowsFirst && !overview.pending && offerProject}
       {noMatch && (
         <div className={s.muted}>
           <p>
@@ -268,9 +205,16 @@ export function RunsRoute() {
           </Button>
         </div>
       )}
-      {nothingUnlinked && <p className={s.muted}>미연결 항목이 없습니다.</p>}
+      {nothingUnlinked && (
+        <div className={s.muted}>
+          <p>미연결 항목이 없습니다.</p>
+          <Button size="sm" onClick={add.choose}>
+            작업 추가
+          </Button>
+        </div>
+      )}
       <div className={s.listGroups}>
-        {overview.data && scope.kind !== "unlinked" && (
+        {overview.data && (
           <OverviewSections
             data={overview.data}
             scope={scope}
@@ -300,29 +244,8 @@ export function RunsRoute() {
         )}
         {showUnits && <UnitSection read={units} view={unitRows} projects={projects} />}
       </div>
-      {choosing && (
-        <ChooseOwner
-          home={home}
-          onPick={(owner) => {
-            setChoosing(false);
-            setAdding({ projectId: owner.id });
-          }}
-          onClose={() => setChoosing(false)}
-        />
-      )}
-      {adding && (
-        <DefineDialog
-          key={adding.suggestion?.id ?? "new"}
-          projectId={adding.projectId}
-          projectLabel={ownerLabel(adding.projectId)}
-          suggestion={adding.suggestion}
-          onClose={() => setAdding(undefined)}
-          onSaved={() => {
-            overview.retry();
-            if (detect) void suggestions.refetch();
-          }}
-        />
-      )}
+      {rowsFirst && offerProject}
+      {add.dialogs}
     </div>
   );
 }

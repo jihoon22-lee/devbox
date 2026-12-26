@@ -1,4 +1,4 @@
-import { configFile, field, type Messages, restart } from "./messageDetail";
+import { configFile, field, type Messages, path, restart } from "./messageDetail";
 
 type Domain = "runtime" | "observe" | "activity" | "debug" | "system" | "tools" | "windows";
 /** Messages for runs, observation, activity, diagnostics and the environment. */
@@ -24,12 +24,48 @@ export const SYSTEM_MESSAGES: Messages<Domain> = {
         : "같은 이름의 정의가 이미 있습니다.",
     action: "다른 이름을 입력하거나 목록에서 기존 정의를 수정하세요.",
   }),
+  "runtime.outcome_unknown": {
+    title: "실행 결과를 확인할 수 없습니다.",
+    action: "이미 실행됐을 수 있습니다. 다시 시작하기 전에 실행 기록과 로그를 확인해 주세요.",
+  },
+  "runtime.state_changed": {
+    title: "서비스가 바뀌어 중지를 되돌리지 않았습니다.",
+    action: "목록에서 지금 상태와 명령을 확인한 뒤 [시작]을 눌러 주세요.",
+  },
   "runtime.definition_changed": {
     title: "실행 정의가 바뀌었습니다.",
     action: "목록에서 현재 정의를 확인한 뒤 다시 시도해 주세요.",
   },
+  "runtime.folder_invalid": { title: "폴더를 열 수 없습니다.", action: "WSL에 있는 폴더를 골라 주세요." },
+  "runtime.folder_private": {
+    title: "Devbox가 쓰는 폴더에서는 실행할 수 없습니다.",
+    action: "다른 폴더를 골라 주세요.",
+  },
+  "runtime.folder_changed": (detail) => ({
+    title: `‘${field(detail, "id")}’의 폴더가 없거나 다른 곳을 가리킵니다.`,
+    action: `전에 고른 폴더는 ${path(detail)}입니다. [수정]에서 폴더를 다시 골라 주세요.`,
+  }),
+  "runtime.definition_limit": (detail) => ({
+    title: `개인 작업은 ${field(detail, "limit")}개까지 둘 수 있습니다.`,
+    action: "쓰지 않는 작업을 지운 뒤 다시 저장해 주세요.",
+  }),
+  "runtime.schedule_too_large": {
+    title: "예약의 실행 내용을 한 번에 표시하기에는 너무 큽니다.",
+    action: "선행 작업 수나 명령의 길이를 줄인 뒤 다시 확인해 주세요.",
+  },
+  "runtime.schedule_changed": {
+    title: "예약 내용이 그사이 바뀌었습니다.",
+    action: "바뀐 내용을 확인한 뒤 다시 눌러 주세요.",
+  },
   "runtime.def_invalid": (detail) => {
     switch (field(detail, "reason")) {
+      case "DEVBOX_RUN_FOLDER is reserved":
+        return {
+          title: "실행 폴더를 확인하는 데 쓰는 이름입니다.",
+          action: "환경 변수나 비밀 참조에서 DEVBOX_RUN_FOLDER를 다른 이름으로 바꿔 주세요.",
+        };
+      case "conflicting environment sources":
+        return { title: "환경 변수와 비밀 참조에 같은 이름이 있습니다.", action: "한 곳에만 남겨 주세요." };
       case "invalid Windows ports_hint":
         return {
           title: "Windows 서비스의 준비 상태를 확인할 포트 목록이 올바르지 않습니다.",
@@ -140,8 +176,12 @@ export const SYSTEM_MESSAGES: Messages<Domain> = {
   },
   "runtime.invalid_cursor": { title: "실행 목록 위치가 올바르지 않습니다.", action: "목록을 새로고침해 주세요." },
   "runtime.owner_required": {
-    title: "어느 프로젝트의 작업인지 정해야 합니다.",
-    action: "프로젝트를 선택한 뒤 다시 시도해 주세요.",
+    title: "누구의 작업인지 정해야 합니다.",
+    action: "개인이나 프로젝트를 고른 뒤 다시 시도해 주세요.",
+  },
+  "runtime.owner_conflict": {
+    title: "요청에 적힌 프로젝트가 서로 다릅니다.",
+    action: "창을 새로 고친 뒤 다시 시도해 주세요.",
   },
   "system.env_refresh_failed": {
     title: "셸 환경을 다시 읽지 못했습니다.",

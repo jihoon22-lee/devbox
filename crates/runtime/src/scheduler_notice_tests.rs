@@ -14,8 +14,10 @@ async fn scheduler_retargeted_schedule_starts_a_new_trust_notice() {
     let first = notification(&mut alerts).await;
     h.f.runs
         .define(DefineRun {
-            project_id: h.f.project.clone(),
+            expected: None,
+            owner: None,
             expect: None,
+            project_id: Some(h.f.project.clone()),
             save_to: SaveTo::ThisPc,
             def: RunDef::Schedule(ScheduleDef {
                 id: "daily".into(),
@@ -41,7 +43,8 @@ async fn scheduler_retargeted_schedule_starts_a_new_trust_notice() {
     assert_eq!(pending(&h.f.runs).await[0].id, next.id);
     h.f.runs
         .undefine(UndefineRun {
-            project_id: h.f.project.clone(),
+            owner: None,
+            project_id: Some(h.f.project.clone()),
             id: "daily".into(),
             expected: None,
         })
@@ -70,7 +73,7 @@ async fn scheduler_pending_notices_recover_once_across_skips_and_restart_without
     let first = pending(&h.f.runs).await;
     assert_eq!(first.len(), 1);
     assert_eq!(first[0].task.as_deref(), Some("task"));
-    assert_eq!(first[0].project_id, h.f.project);
+    assert_eq!(first[0].project_id, Some(h.f.project.clone()));
     assert!(first[0].run_id.is_none());
     assert!(matches!(
         first[0].reason,
@@ -135,12 +138,14 @@ async fn scheduler_pending_notices_filter_invalid_projects_and_deleted_file_sche
     let all = pending(&h.f.runs).await;
     assert_eq!(all.len(), 3);
     assert_eq!(
-        all.iter().filter(|n| n.project_id == h.f.project).count(),
+        all.iter()
+            .filter(|n| n.project_id.as_ref() == Some(&h.f.project))
+            .count(),
         2
     );
     let second_id = &all
         .iter()
-        .find(|n| n.project_id == second.id)
+        .find(|n| n.project_id.as_ref() == Some(&second.id))
         .expect("second notice")
         .id;
     h.f.write("not valid toml = [");
@@ -251,7 +256,11 @@ async fn scheduler_v4_upgrade_recovers_only_the_open_skip_and_preserves_history(
                 missed: MissedPolicy::RunOnce,
                 ..Default::default()
             });
-            store::define(tx, "p", &def)?;
+            // Schema 4 rows, written as that version did.
+            tx.execute(
+                "INSERT INTO runtime_definitions(project_id,id,body) VALUES('p',?1,?2)",
+                [id, &serde_json::to_string(&def).expect("definition")],
+            )?;
             let body = serde_json::to_string(&Definition {
                 def,
                 source: DefinitionSource::ThisPc,
@@ -333,7 +342,7 @@ async fn scheduler_v4_upgrade_recovers_only_the_open_skip_and_preserves_history(
     );
     let (cursor, history) = db
         .read(|tx| {
-            let cursor = schedule_store::state(tx, "p", "daily")?
+            let cursor = schedule_store::state(tx, &RunOwner::of(Some("p")), "daily")?
                 .expect("state")
                 .cursor;
             let count: i64 =
@@ -348,9 +357,9 @@ async fn scheduler_v4_upgrade_recovers_only_the_open_skip_and_preserves_history(
     db.write(|tx| {
         tx.execute_batch(
             r#"
-        INSERT INTO runtime_schedule_claims(project_id,schedule_id,at_ms,task,result) VALUES
-          ('p','missed',660000,'task','"skippedTrust"'),
-          ('p','reapproved',660000,'task','"skippedTrust"');
+        INSERT INTO runtime_schedule_claims(owner,project_id,schedule_id,at_ms,task,result) VALUES
+          ('project:p','p','missed',660000,'task','"skippedTrust"'),
+          ('project:p','p','reapproved',660000,'task','"skippedTrust"');
     "#,
         )
     })
@@ -367,7 +376,7 @@ async fn scheduler_pending_notices_recheck_the_marker_after_waiting_for_a_projec
     h.scheduler.tick(true).await.expect("baseline");
     h.advance(1);
     h.scheduler.tick(false).await.expect("first skip");
-    let edit = h.f.runs.project_lock(&h.f.project).await;
+    let edit = h.f.runs.owner_lock(&RunOwner::of(Some(&h.f.project))).await;
     let runs = h.f.runs.clone();
     let query = tokio::spawn(async move { pending(&runs).await });
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
@@ -379,7 +388,7 @@ async fn scheduler_pending_notices_recheck_the_marker_after_waiting_for_a_projec
     .expect("query waiting for edit");
     // Removing and re-adding the same definition retires the prior cursor.
     h.f.runs
-        .remove_schedule_state(&h.f.project, "daily")
+        .remove_schedule_state(&RunOwner::of(Some(&h.f.project)), "daily")
         .await
         .expect("retire schedule");
     drop(edit);
@@ -392,8 +401,10 @@ async fn scheduler_notices_cover_project_dependencies_and_survive_a_cron_only_ed
     h.f.write("[[task]]\nid='dep'\ncommand='echo hidden'\n");
     h.f.runs
         .define(DefineRun {
-            project_id: h.f.project.clone(),
+            expected: None,
+            owner: None,
             expect: None,
+            project_id: Some(h.f.project.clone()),
             save_to: SaveTo::ThisPc,
             def: RunDef::Task(TaskDef {
                 id: "task".into(),
@@ -473,7 +484,7 @@ async fn scheduler_notice_uses_the_approval_at_rejection_even_if_the_initial_sca
     let first = notification(&mut alerts).await;
     let mut changes = h.f.hub.subscribe("runtime.changed");
     h.advance(2);
-    let edit = h.f.runs.project_lock(&h.f.project).await;
+    let edit = h.f.runs.owner_lock(&RunOwner::of(Some(&h.f.project))).await;
     let second = h.scheduler.tick(false);
     tokio::pin!(second);
     tokio::select! {
@@ -511,6 +522,31 @@ async fn scheduler_notice_uses_the_approval_at_rejection_even_if_the_initial_sca
     assert_eq!(h.count(), 0);
 }
 
+/// As a newer version might have left it.
+#[tokio::test]
+async fn an_unreadable_personal_definition_hides_no_projects_notice() {
+    let h = Harness::new(MissedPolicy::RunOnce).await;
+    h.f.write(TASKS);
+    h.scheduler.tick(true).await.expect("baseline");
+    h.advance(1);
+    h.scheduler.tick(false).await.expect("skip");
+    let told = pending(&h.f.runs).await;
+    assert_eq!(told.len(), 1);
+    h.f.db
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO runtime_definitions(owner,project_id,id,body)
+                 VALUES('personal',NULL,'newer','{\"kind\":\"later\"}')",
+                [],
+            )
+        })
+        .await
+        .expect("damaged row");
+    let still = pending(&h.f.runs).await;
+    assert_eq!(still.len(), 1);
+    assert_eq!(still[0].id, told[0].id);
+}
+
 #[test]
 fn scheduler_runtime_schema_can_be_created_without_project_tables() {
     let root = tempfile::tempdir().expect("owned fixture");
@@ -518,7 +554,8 @@ fn scheduler_runtime_schema_can_be_created_without_project_tables() {
         &root.path().join("db"),
         &root.path().join("backups"),
         "1.0.5",
-        MIGRATIONS,
+        // Schema 7 rebuilds the tables and copies rows into ones that name projects.
+        &MIGRATIONS[..6],
     )
     .expect("runtime-only migrations");
 }

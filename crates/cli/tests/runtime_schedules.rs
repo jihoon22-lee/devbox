@@ -79,7 +79,8 @@ async fn scheduled_rpc_async_failure_and_graceful_shutdown_preserve_owned_run() 
     let started = await_scheduled(&f, &client, &project, None).await;
     schedule(&f, &client, &project, "0 0 0 1 1 *").await;
     let status = bounded(client.call::<RuntimeSchedules>(&SchedulesQuery {
-        project_id: project.clone(),
+        owner: None,
+        project_id: Some(project.clone()),
     }))
     .await
     .expect("fixture result");
@@ -93,7 +94,7 @@ async fn scheduled_rpc_async_failure_and_graceful_shutdown_preserve_owned_run() 
     let event = bounded(alerts.next_event()).await.expect("fixture value");
     let alert: Notification = serde_json::from_str(&event.payload).expect("fixture result");
     assert!(matches!(alert.reason, NotificationReason::ScheduleFailed));
-    assert_eq!(alert.project_id, project);
+    assert_eq!(alert.project_id, Some(project.clone()));
     assert_eq!(alert.task.as_deref(), Some("task"));
     assert_eq!(alert.run_id.as_deref(), Some(started.id.as_str()));
     let failed = f
@@ -119,7 +120,8 @@ async fn scheduled_rpc_async_failure_and_graceful_shutdown_preserve_owned_run() 
             .is_err()
     );
     let status = bounded(client.call::<RuntimeSchedules>(&SchedulesQuery {
-        project_id: project.clone(),
+        owner: None,
+        project_id: Some(project.clone()),
     }))
     .await
     .expect("fixture result");
@@ -190,7 +192,8 @@ async fn scheduled_rpc_async_failure_and_graceful_shutdown_preserve_owned_run() 
         .expect("fixture result");
     }
     let status = bounded(client.call::<RuntimeSchedules>(&SchedulesQuery {
-        project_id: project,
+        owner: None,
+        project_id: Some(project),
     }))
     .await
     .expect("fixture result");

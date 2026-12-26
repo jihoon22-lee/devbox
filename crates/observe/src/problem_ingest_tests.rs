@@ -478,7 +478,10 @@ async fn problems_complete_reader_preserves_raw_log_eof_fragment_display() {
     std::fs::write(&r.path, line.trim_end_matches('\n')).expect("fixture result");
     let mut reader = crate::sources::FileSource::open(
         &ResolvedSource {
-            source: LogSource::Run { run_id: r.run_id },
+            source: LogSource::Run {
+                attempt_id: None,
+                run_id: r.run_id,
+            },
             path: Some(r.path),
         },
         &[],

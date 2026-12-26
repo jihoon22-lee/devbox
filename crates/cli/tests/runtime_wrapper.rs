@@ -87,7 +87,11 @@ fn wrapper_records_lines_with_stream_markers_and_exit_code() {
         )
     );
     lines.sort();
-    assert_eq!(lines, ["e\terr", "o\tout"]);
+    let attempt = f.exit().attempt_id;
+    assert_eq!(
+        lines,
+        [format!("@{attempt}\te\terr"), format!("@{attempt}\to\tout")]
+    );
 }
 
 use nix::{
@@ -580,6 +584,9 @@ fn explicit_attempt_precedes_systemd_invocation_and_standalone_ids_are_fresh() {
     assert_ne!(first, second);
     assert!(uuid::Uuid::parse_str(&first).is_ok());
 }
+
+#[path = "runtime_wrapper_cases/folder.rs"]
+mod folder;
 
 #[path = "runtime_wrapper_cases/background.rs"]
 mod background;

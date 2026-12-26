@@ -1,4 +1,5 @@
 //! Durable exit results and per-invocation identity. No command or environment is persisted.
+use crate::logfile::{Stream, Writer};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -7,6 +8,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use ts_rs::TS;
+
+const KEPT_OUT: &str = "저장한 폴더가 없거나 다른 곳을 가리켜 명령을 시작하지 않았습니다. \
+                        [수정]에서 폴더를 다시 골라 주세요.";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ExitError {
@@ -165,7 +169,25 @@ impl ExitStore {
         if self.current_attempt()?.as_deref() == Some(attempt) || self.retired(attempt).exists() {
             return Err(ExitError::AlreadyStarted);
         }
+        self.bind_location(attempt)?;
         self.advance(attempt)
+    }
+    /// Records an attempt of a personal run whose folder kept the command from starting: it
+    /// begins and ends here, and the log says why.
+    pub fn keep_out(&self, attempt: &str, code: i32, by: ExitSource) -> Result<bool, ExitError> {
+        let _execution = self.execution_guard()?;
+        self.begin(attempt)?;
+        let mut log = Writer::open(&self.log_path())?;
+        log.begin_attempt(attempt)?;
+        log.write_line(Stream::System, KEPT_OUT.as_bytes())?;
+        self.finish(&ExitRecord {
+            attempt_id: attempt.into(),
+            code: Some(code),
+            signal: None,
+            ended_ms: now_ms(),
+            by,
+            service_result: None,
+        })
     }
     fn retired(&self, attempt: &str) -> PathBuf {
         self.path(&format!("{attempt}.retired"))
@@ -220,6 +242,7 @@ impl ExitStore {
         Ok(true)
     }
 }
+mod location;
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), ExitError> {
     let temp = path.with_extension(format!("tmp-{}", uuid::Uuid::new_v4()));
     let result = (|| {

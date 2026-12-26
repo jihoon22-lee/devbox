@@ -23,7 +23,7 @@ async fn insert(f: &RuntimeFixture, project: &str, id: &str, def: &RunDef) -> Ru
     .expect("fixture result");
     let run = Run {
         id: id.into(),
-        project_id: project.into(),
+        project_id: Some(project.into()),
         def_id: def.id().into(),
         kind: RunKind::Service,
         state: RunState::Starting,
@@ -36,6 +36,7 @@ async fn insert(f: &RuntimeFixture, project: &str, id: &str, def: &RunDef) -> Ru
         pid: None,
         port: None,
         attempt_id: None,
+        graph_fingerprint: None,
         agent_id: None,
         windows: Some(WindowsRun {
             directory: "C:\\owned copy's\\repo".into(),
@@ -79,7 +80,7 @@ async fn insert(f: &RuntimeFixture, project: &str, id: &str, def: &RunDef) -> Ru
             (&row.id, &row.project_id, reader.to_string()),
         )?;
         tx.execute(
-            "INSERT INTO runtime_runs(id,project_id,started_ms,body) VALUES(?1,?2,?3,?4)",
+            "INSERT INTO runtime_runs(id,owner,project_id,started_ms,body) VALUES(?1,'project:'||?2,?2,?3,?4)",
             (&row.id, &row.project_id, row.started_ms, &body),
         )?;
         Ok(())

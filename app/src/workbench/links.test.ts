@@ -1,3 +1,4 @@
+import links from "../features/notifications/run-links.json";
 import { useCurrentProject } from "../features/projects/store";
 import { writeWorkspace } from "../features/projects/workspace";
 import { useRunReveal } from "../features/runs/runReveal";
@@ -30,8 +31,44 @@ test("a run address naming only a project scopes the list, and a task asks the l
   expect(link).toMatchObject({ section: "/runs", scope });
   expect(useRunReveal.getState().target).toBeUndefined();
   applyLink(link);
-  expect(useRunReveal.getState().target).toMatchObject({ projectId: "p", task: "t" });
+  expect(useRunReveal.getState().target).toMatchObject({ owner: { kind: "project", id: "p" }, id: "t" });
   useRunReveal.setState({ target: undefined });
+});
+
+// `app` marks what the address bar of this window takes and a notice does not: an owner alone, or a run alone.
+test.each(links)("$note: $uri", ({ uri, search, app }) => {
+  const query = Object.fromEntries(new URLSearchParams(uri.split("?")[1]));
+  const link = readLink("/runs", query);
+  if (!search && !app) return expect(link).toBeUndefined();
+  if (query.runId) return expect(link).toEqual({ section: "/runs", target: run(query.runId) });
+  expect(link).toEqual({
+    section: "/runs",
+    scope: query.owner ? { kind: "personal" } : { kind: "project", id: query.projectId },
+    ...(query.task && { prepare: expect.any(Function) }),
+  });
+  expect(app === "scope").toBe(!query.task);
+});
+
+test.each([
+  ["a project", { id: "p", unlinked: false }, { id: undefined, unlinked: true }],
+  ["everything", { id: undefined, unlinked: false }, { id: undefined, unlinked: false }],
+  ["unlinked work", { id: undefined, unlinked: true }, { id: undefined, unlinked: true }],
+])("a personal address in the list of %s asks a list that has the row", (_, before, after) => {
+  useCurrentProject.setState(before);
+  applyLink(readLink("/runs", { owner: "personal", task: "nightly" })!);
+  expect(useCurrentProject.getState()).toMatchObject(after);
+  expect(useRunReveal.getState().target).toMatchObject({ owner: { kind: "personal" }, id: "nightly" });
+  expect(all()).toEqual([]);
+  useRunReveal.setState({ target: undefined });
+});
+
+test("a personal address with a run opens it and leaves the scope", () => {
+  useCurrentProject.setState({ id: "p", unlinked: false });
+  const link = readLink("/runs", { owner: "personal", runId: "r1", task: "nightly" })!;
+  expect(link).toEqual({ section: "/runs", target: run("r1") });
+  applyLink(link);
+  expect(useCurrentProject.getState().id).toBe("p");
+  expect(useRunReveal.getState().target).toBeUndefined();
 });
 
 test("an address of a moved section gives its target", () => {
@@ -75,6 +112,14 @@ test("anything else gives nothing: an unknown address, no target, or a value tod
     ["/runs", { runId: 7 }],
     ["/runs", { runId: "r".repeat(257) }],
     ["/runs", { runId: ["r1"] }],
+    ["/runs", { runId: "r1", owner: "x" }],
+    ["/runs", { runId: "r1", owner: "" }],
+    ["/runs", { runId: "r1", owner: "personal", projectId: "p" }],
+    ["/runs", { task: "t" }],
+    ["/runs", { task: "t", owner: "x" }],
+    ["/runs", { task: "t", owner: "personal", projectId: "p" }],
+    ["/runs", { task: "t".repeat(257), owner: "personal" }],
+    ["/runs", { runId: "r".repeat(257), owner: "personal" }],
     ["/agents", {}],
     ["/agents", { id: "" }],
     ["/agents", { id: "../x" }],

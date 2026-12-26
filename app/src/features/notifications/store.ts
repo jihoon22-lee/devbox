@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { type PersistStorage, persist } from "zustand/middleware";
+import { runLink } from "../runs/search";
 
 export interface NoticeTarget {
   to: "/agents" | "/terminal" | "/runs" | "/source" | "/notes" | "/tools" | "/settings";
@@ -34,10 +35,7 @@ export function safeTarget(value: unknown): NoticeTarget | undefined {
   if (search && typeof search === "object" && !Array.isArray(search)) {
     const candidate = search as Record<string, unknown>;
     if (typeof candidate.id === "string" && candidate.id.trim()) cleaned.id = candidate.id;
-    if (to === "/runs") {
-      for (const key of ["projectId", "runId", "task"])
-        if (typeof candidate[key] === "string" && candidate[key].trim()) cleaned[key] = candidate[key];
-    }
+    if (to === "/runs") Object.assign(cleaned, runLink(candidate));
     if (to === "/notes" && typeof candidate.rename === "string" && /^[0-9a-f]{1,64}$/.test(candidate.rename))
       cleaned.rename = candidate.rename;
     if (to === "/settings" && candidate.tab === "activity") cleaned.tab = "activity";

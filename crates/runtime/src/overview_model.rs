@@ -1,6 +1,6 @@
 //! Wire types of `runtime.overview`. No command, environment or unregistered path
 //! belongs in them: every client may ask.
-use crate::{DefinitionSource, Run, ScheduleOutcome};
+use crate::{DefinitionSource, Run, RunOwner, ScheduleOutcome, ScheduleUse};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -13,12 +13,6 @@ pub enum OverviewScope {
     Project {
         id: String,
     },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum RunOwner {
-    Project { id: String },
 }
 
 /// The declaration order is the order of the rows.
@@ -147,6 +141,10 @@ pub struct OverviewSchedule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub last: Option<OverviewScheduleLast>,
+    /// Only a personal schedule has one; without `on` it has no next time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub consent: Option<ScheduleUse>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

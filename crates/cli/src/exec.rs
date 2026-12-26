@@ -1,4 +1,5 @@
 //! The systemd main process: capture output, persist an exit, and preserve the child's status.
+pub(crate) mod folder;
 mod secrets;
 use devbox_runtime::{
     exit_record::{ExitRecord, ExitSource, ExitStore, Exited, now_ms, validate_identity},
@@ -46,6 +47,9 @@ pub async fn run(
 ) -> anyhow::Result<ExitStatus> {
     validate_identity(&run)?;
     let attempt = attempt_id(attempt)?.unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
+    if let Some(refused) = folder::refusal(&run, &attempt).await? {
+        return Ok(refused);
+    }
     let executable = validate_command(&command)?;
     let secrets = if secrets_stdin {
         Secrets::read().await?
@@ -66,6 +70,7 @@ pub async fn run(
         .args(&command[1..])
         .envs(secrets.envs())
         .env("DEVBOX_RUN_ATTEMPT", &attempt)
+        .env_remove(devbox_runtime::launch::SAVED_FOLDER_ENV)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -158,7 +163,7 @@ pub async fn run(
         )
         .await;
     }
-    Ok(status)
+    Ok(folder::unit_status(status))
 }
 async fn deadline(at: Option<tokio::time::Instant>) {
     if let Some(at) = at {

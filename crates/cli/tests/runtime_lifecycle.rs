@@ -391,7 +391,8 @@ async fn depends_on_stops_after_failure() {
         .define(&client, &project, after, SaveTo::ThisPc)
         .await;
     let error = bounded(client.call::<RuntimeStart>(&StartRun {
-        project_id: project.clone(),
+        owner: None,
+        project_id: Some(project.clone()),
         id: "after".into(),
         worktree: None,
     }))
@@ -440,7 +441,8 @@ async fn start_requires_current_trust_and_creates_no_unit_when_stale() {
     )
     .expect("external edit stales trust");
     let error = bounded(client.call::<RuntimeStart>(&StartRun {
-        project_id: project.clone(),
+        owner: None,
+        project_id: Some(project.clone()),
         id: "trusted".into(),
         worktree: None,
     }))

@@ -58,8 +58,8 @@ async fn add_scheduled_projects(h: &Harness, count: usize) {
                     rusqlite::params![name, folder.to_string_lossy()],
                 )?;
                 tx.execute(
-                    "INSERT INTO runtime_definitions
-                 SELECT ?1,id,body FROM runtime_definitions WHERE project_id=?2",
+                    "INSERT INTO runtime_definitions(owner,project_id,id,body)
+                 SELECT 'project:'||?1,?1,id,body FROM runtime_definitions WHERE project_id=?2",
                     [&name, &source],
                 )?;
             }
@@ -146,7 +146,8 @@ async fn scheduler_approval_retry_recovers_100_projects_without_stalling_a_healt
         h.f.runs.clone(),
         Arc::new(move || clock.load(Ordering::SeqCst)),
         Arc::new(move |graph| {
-            tx.send(graph.project_id.clone()).expect("record launch");
+            tx.send(graph.owner.project_id().expect("project").to_owned())
+                .expect("record launch");
             Box::pin(async move { Ok(fake_run(&graph, RunState::Running)) })
         }),
     );
@@ -289,9 +290,10 @@ async fn scheduler_approval_retry_rechecks_trust_after_an_event_scan_fails() {
     let handle = scheduler.start().await.expect("scheduler");
     break_approvals(&h.f).await;
     h.advance(1);
-    h.f.runs.changed(&h.f.project, h.f.db.rev());
+    h.f.runs
+        .changed(&RunOwner::of(Some(&h.f.project)), h.f.db.rev());
     tokio::time::timeout(Duration::from_secs(3), async {
-        while calls.load(Ordering::SeqCst) < 4 {
+        while calls.load(Ordering::SeqCst) < 6 {
             tokio::task::yield_now().await;
         }
     })
@@ -338,7 +340,7 @@ async fn retry_after_claim_failure(untrusted: bool) {
     let scheduler = test_scheduler(
         h.f.runs.clone(),
         Arc::new(move || {
-            if clock_calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            if clock_calls.fetch_add(1, Ordering::SeqCst) < 2 {
                 BASE
             } else {
                 BASE + 60000
@@ -357,17 +359,17 @@ async fn retry_after_claim_failure(untrusted: bool) {
         }),
     );
     let handle = scheduler.start().await.expect("start scheduler");
-    // Startup tick, first deadline, failed due tick, then next wait: the owned
+    // Two startup scans and waits, a failed project tick and its next wait: the owned
     // failure remains installed until the event loop has finished its error path.
     tokio::time::timeout(Duration::from_secs(2), async {
-        while calls.load(Ordering::SeqCst) < 4 {
+        while calls.load(Ordering::SeqCst) < 6 {
             tokio::task::yield_now().await;
         }
     })
     .await
     .expect("failed tick returned to wait");
     tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(calls.load(Ordering::SeqCst), 4, "errors must back off");
+    assert_eq!(calls.load(Ordering::SeqCst), 6, "errors must back off");
     assert_eq!(h.count(), 0);
     h.f.db
         .write(|tx| tx.execute_batch("DROP TRIGGER fail_claim;"))
@@ -425,5 +427,123 @@ async fn scheduler_without_schedules_stays_idle() {
     let handle = scheduler.start().await.expect("start empty scheduler");
     tokio::time::sleep(Duration::from_millis(1100)).await;
     handle.stop().await;
-    assert_eq!(calls.load(Ordering::SeqCst), 2, "empty scans do not retry");
+    assert_eq!(calls.load(Ordering::SeqCst), 4, "empty scans do not retry");
+}
+
+// These tests exercise the size bound independently of the flush timer.
+// Keep the paused clock from jumping to the deadline during a database read.
+fn hold_batch_clock() -> std::sync::mpsc::Sender<()> {
+    let (still, held) = std::sync::mpsc::channel();
+    tokio::task::spawn_blocking(move || held.recv());
+    tokio::time::pause();
+    still
+}
+
+#[tokio::test]
+async fn recovery_shares_durable_commits_and_retries_only_the_rejected_claim() {
+    let _still = hold_batch_clock();
+    let h = Harness::new(MissedPolicy::RunOnce).await;
+    add_scheduled_projects(&h, 39).await;
+    h.scheduler.tick(true).await.expect("baseline");
+    h.f.db.write(|tx| tx.execute_batch(
+        "CREATE TABLE claim_writes(rev INTEGER, level INTEGER);
+         CREATE TRIGGER observe_claim AFTER INSERT ON runtime_schedule_claims BEGIN
+            INSERT INTO claim_writes SELECT value,synchronous FROM core_meta, pragma_synchronous WHERE key='rev';
+         END;
+         CREATE TRIGGER reject_one BEFORE INSERT ON runtime_schedule_claims
+         WHEN NEW.project_id='fixture-8' BEGIN SELECT RAISE(ABORT,'reject one'); END;"
+    )).await.expect("observe claim commits");
+    h.advance(2);
+    assert!(h.scheduler.tick(true).await.is_err());
+    h.scheduler.drain().await;
+    assert_eq!(h.count(), 39);
+    let (writes, level): (usize, i64) =
+        h.f.db
+            .write(|tx| {
+                tx.execute_batch("DROP TRIGGER reject_one")?;
+                tx.query_row(
+                    "SELECT count(DISTINCT rev),min(level) FROM claim_writes",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+            })
+            .await
+            .expect("release rejection")
+            .0;
+    assert_eq!(level, 2, "every claim uses FULL");
+    h.scheduler.tick(true).await.expect("retry after restart");
+    h.scheduler.drain().await;
+    assert_eq!(h.count(), 40, "the rejected cursor alone must still be due");
+    assert!(writes <= 2, "40 occurrences took {writes} durable commits");
+}
+
+#[tokio::test]
+async fn recovery_after_an_interrupted_batch_does_not_repeat_committed_claims() {
+    let _still = hold_batch_clock();
+    let h = Harness::new(MissedPolicy::RunOnce).await;
+    add_scheduled_projects(&h, 34).await;
+    h.scheduler.tick(true).await.expect("baseline");
+    h.f.db
+        .write(|tx| {
+            tx.execute_batch(
+                "CREATE TRIGGER interrupt_second_batch BEFORE INSERT ON runtime_schedule_claims
+         WHEN (SELECT count(*) FROM runtime_schedule_claims)=33
+         BEGIN SELECT RAISE(ROLLBACK,'interrupted transaction'); END;",
+            )
+        })
+        .await
+        .expect("interrupt a batch in progress");
+    h.advance(2);
+    assert!(h.scheduler.tick(true).await.is_err());
+    h.scheduler.drain().await;
+    assert_eq!(h.count(), 32, "no launch from an uncommitted batch");
+    assert_eq!(restart::claims(&h.f).await.len(), 32);
+
+    h.f.db
+        .write(|tx| tx.execute_batch("DROP TRIGGER interrupt_second_batch"))
+        .await
+        .expect("resume writes");
+    let resumed = make_scheduler(&h.f, h.now.clone(), h.started.clone());
+    resumed
+        .tick(true)
+        .await
+        .expect("recover the unfinished batch");
+    resumed.drain().await;
+    assert_eq!(restart::claims(&h.f).await.len(), 35);
+    assert_eq!(h.count(), 35);
+}
+
+#[tokio::test]
+async fn look_a_partial_recovery_batch_starts_while_the_next_project_is_blocked() {
+    let mut h = Harness::new(MissedPolicy::RunOnce).await;
+    add_scheduled_projects(&h, 1).await;
+    h.scheduler.tick(true).await.expect("baseline");
+    let projects =
+        h.f.projects
+            .list(devbox_projects::ListProjects {})
+            .await
+            .expect("order")
+            .items;
+    let gate = Arc::new([tokio::sync::Notify::new(), tokio::sync::Notify::new()]);
+    h.scheduler.project_gate = Some((projects[1].id.clone(), gate.clone()));
+    h.advance(2);
+    let (result, started) = tokio::join!(h.scheduler.tick(true), async {
+        gate[0].notified().await;
+        let first = tokio::time::timeout(Duration::from_secs(3), async {
+            while h.count() == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            h.count()
+        })
+        .await;
+        gate[1].notify_one();
+        first
+    });
+    result.expect("recovery");
+    h.scheduler.drain().await;
+    assert_eq!(
+        started.expect("first project starts before the second is read"),
+        1
+    );
+    assert_eq!(h.count(), 2);
 }

@@ -12,6 +12,7 @@ import type { LogLine, LogSource, QuoteTitle } from "../../rpc/gen/rpc";
 import { shownText } from "./LogBody";
 import type { LogRow } from "./logState";
 import { sourceKey } from "./model";
+import { ownerOf, projectOf } from "./owner";
 
 /** In the order of the screen: the last 200 lines and 256 KiB of text. `skipped` were left out in front. */
 export interface PickedLog {
@@ -198,7 +199,7 @@ async function describe(client: RpcClient, source: LogSource): Promise<{ title: 
   try {
     if (source.kind === "run") {
       const { run } = await within(client.call("runtime.get", { runId: source.runId }));
-      return { title: `${run.defId} 실행`, projectId: run.projectId };
+      return { title: `${run.defId} 실행`, projectId: projectOf(ownerOf(run)) };
     }
     const { items } = await within(client.call("runtime.containers", {}));
     const found = items.find((item) => item.id === source.id);

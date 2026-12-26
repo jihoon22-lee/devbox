@@ -255,7 +255,9 @@ impl RuntimeFixture {
     }
     pub async fn define(&self, client: &Client, project: &str, def: RunDef, save_to: SaveTo) {
         bounded(client.call::<RuntimeDefine>(&DefineRun {
-            project_id: project.into(),
+            expected: None,
+            owner: None,
+            project_id: Some(project.into()),
             def,
             expect: None,
             save_to,
@@ -265,7 +267,8 @@ impl RuntimeFixture {
     }
     pub async fn start(&self, client: &Client, project: &str, id: &str) -> Run {
         bounded(client.call::<RuntimeStart>(&StartRun {
-            project_id: project.into(),
+            owner: None,
+            project_id: Some(project.into()),
             id: id.into(),
             worktree: None,
         }))
@@ -280,6 +283,7 @@ impl RuntimeFixture {
     }
     pub async fn runs(&self, client: &Client, project: &str) -> Vec<Run> {
         bounded(client.call::<RuntimeRuns>(&RunsQuery {
+            owner: None,
             project_id: Some(project.into()),
             agent_id: None,
             limit: 100,
