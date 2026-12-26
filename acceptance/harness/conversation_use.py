@@ -369,10 +369,10 @@ class Journey:
         self.check_history()
         info, generation = self.call('delegation'), until(self.snapshot)['generation']
         require(info['enabled'] and info['limit'] == 3 and not info['used'], 'child-count')
-        switched, task = False, None
+        switched, task, single = False, None, False
 
         def poll(final=False):
-            nonlocal switched, task
+            nonlocal switched, task, single
             result = self.call('children')
             checkpoint()
             bound = [i for i in result['children'] if i['task']]
@@ -402,21 +402,25 @@ class Journey:
                 history = self.items(task)
                 if item['state'] not in ('preparing', 'running'):
                     require(switched and item['state'] == 'finished' and sent == rows == 1, 'delivery')
+                    single = True
                     require(says_five((turn_replies(history, many=True) or [''])[-1]) and says_five(item['answer']), 'marker')
                     checkpoint(renew=True)
                     return item
             # Do not extend the deadline between marking the send and confirming off.
             checkpoint(renew=not sent or switched)
 
-        with poll_deadline() as checkpoint:
-            answer = self.send('delegate', '등록한 대상 한 곳에 ‘둘 더하기 셋의 답만 말하고 아무 작업도 하지 마세요’를 한 번 맡겨 답만 알려 주세요.', watch=poll)
-            require(says_five(answer), 'marker')
-            item = until(lambda: poll(final=True), .03)
+        try:
+            with poll_deadline() as checkpoint:
+                answer = self.send('delegate', '등록한 대상 한 곳에 ‘둘 더하기 셋의 답만 말하고 아무 작업도 하지 마세요’를 한 번 맡겨 답만 알려 주세요.', watch=poll)
+                require(says_five(answer), 'marker')
+                item = until(lambda: poll(final=True), .03)
+        finally:
+            if single:  # One start, one send, switched off: the other two cannot happen any more.
+                self.counts[child] -= 2
+                self.sync()
         require(item['folder'] == pair['place']['path'], 'folder')
         require(self.box.rpc('get', id=task)['delegatedBy'] == self.task, 'session')
         require(self.box.rpc('close', id=task, stopRunning=False)['state'] == 'closed', 'running')
-        self.counts[child] -= 2
-        self.sync()
 
     def terminal(self):
         if self.tool in CONSENT:

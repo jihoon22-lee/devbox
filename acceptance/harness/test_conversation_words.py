@@ -21,9 +21,9 @@ class Words(unittest.TestCase):
             turn_replies(rows, 'i', 't')
 
     def test_the_last_number_counts(self):
-        for text in ('5', '답은 5입니다.', '2 + 3 = 5'):
+        for text in ('5', '답은 5입니다.', '2 + 3 = 5', '다섯', '둘 더하기 셋은 다섯입니다.'):
             self.assertTrue(says_five(text), text)
-        for text in ('', None, '다섯', '55', '5, 6'):
+        for text in ('', None, '넷', '55', '5, 6'):
             self.assertFalse(says_five(text), text)
 
     def test_the_shape_has_no_words(self):

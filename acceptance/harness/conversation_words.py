@@ -26,7 +26,7 @@ def turn_replies(rows, instruction=None, active=None, many=False):
 
 
 def says_five(text):
-    return re.findall(r'\d+', text or '')[-1:] == ['5']
+    return re.findall(r'\d+|다섯', text or '')[-1:] in (['5'], ['다섯'])
 
 
 def shape(items):
