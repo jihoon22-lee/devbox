@@ -257,3 +257,43 @@ async fn regex_title_marks_use_the_full_title() -> T {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn unicode61_places_use_the_original_spelling_in_body_and_title() -> T {
+    let s = fixture();
+    let before = format!("{}\r\n🚀 서버", "long ".repeat(80));
+    for (query, spelling) in [
+        ("config.toml", "config-toml"),
+        ("config.toml", "config toml"),
+        ("api_v1", "api/v1"),
+        ("cafe", "café"),
+        ("café", "cafe\u{301}"),
+    ] {
+        s.index_note("body.md", "memo", &format!("{before}{spelling}"))
+            .await?;
+        s.index_note("title.md", &format!("🚀 서버{spelling}"), "unrelated")
+            .await?;
+        let hits = s.notes(query, 5).await?;
+        assert_eq!(hits.items.len(), 2);
+        let body = hits
+            .items
+            .iter()
+            .find(|h| h.path == "body.md")
+            .expect("body");
+        let title = hits
+            .items
+            .iter()
+            .find(|h| h.path == "title.md")
+            .expect("title");
+        let place = body.found.as_ref().expect("body place");
+        assert_eq!(
+            place.at_utf16 as usize,
+            before.replace("\r\n", "\n").encode_utf16().count()
+        );
+        assert_eq!(place.text, spelling);
+        assert_eq!(hl(&body.snippet, body.ranges_utf16[0]), spelling);
+        assert!(title.found.is_none());
+        assert_eq!(hl(&title.title, title.title_ranges_utf16[0]), spelling);
+    }
+    Ok(())
+}

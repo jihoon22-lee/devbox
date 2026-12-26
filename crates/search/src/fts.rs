@@ -1,5 +1,8 @@
 //! The `index.db` `search` domain: note full text. Rebuildable from the vault;
 //! holds no user data of its own (saved searches live in `devbox.db`).
+#[path = "note_marks.rs"]
+mod note_marks;
+
 use crate::model::NoteHit;
 use crate::snippet::{MAX_RANGES, excerpt, find_all};
 use devbox_core::{CoreError, IndexDb};
@@ -192,7 +195,7 @@ pub fn fts_query(text: &str) -> Option<FtsQuery> {
 
 pub(crate) enum Mode {
     /// MATCH expression and the matcher that highlights its terms.
-    Fts(String, RegexMatcher),
+    Fts(String, RegexMatcher, String),
     /// Stored titles and bodies run through the matcher (regex or case-sensitive).
     Scan(RegexMatcher),
 }
@@ -438,7 +441,8 @@ impl NoteIndex {
             .read(move |tx| {
                 let mut out = Vec::new();
                 match mode {
-                    Mode::Fts(expr, marks) => {
+                    Mode::Fts(expr, marks, input) => {
+                        let mut tokens = note_marks::Tokens::new(&input);
                         let mut st = tx.prepare(
                             "SELECT d.path, d.title, d.body FROM (SELECT rowid AS id, bm25(search_notes, 4.0, 1.0, 1.0) AS score
                                FROM search_notes WHERE search_notes MATCH ?1 ORDER BY score LIMIT ?2) m
@@ -451,10 +455,10 @@ impl NoteIndex {
                                 break;
                             }
                             let body: String = r.get(2)?;
-                            let found = fts_matches(&marks, &body);
+                            let found = tokens.marks(&marks, &body)?;
                             let title: String = r.get(1)?;
                             let shown = display_title(&title);
-                            let title_marks = fts_matches(&marks, shown);
+                            let title_marks = tokens.marks(&marks, shown)?;
                             out.push(hit(r.get(0)?, shown, &body, &found, &title_marks));
                         }
                     }

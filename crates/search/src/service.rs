@@ -278,7 +278,7 @@ impl SearchService {
             && let Some(q) = fts_query(text)
         {
             let marks = compile(&q.highlight, true, false).internal("compile note highlight")?;
-            return Ok(Mode::Fts(q.expr, marks));
+            return Ok(Mode::Fts(q.expr, marks, text.to_owned()));
         }
         Ok(Mode::Scan(matcher.clone()))
     }
