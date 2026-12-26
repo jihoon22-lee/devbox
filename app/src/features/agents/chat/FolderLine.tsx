@@ -34,6 +34,7 @@ function useFolderPart(feed: Feed) {
   const part = (chat: NonNullable<ReturnType<Feed["conversation"]>>) => ({
     settings: chat.folderSettings,
     known: toolText(chat.tool).folder,
+    canReopen: chat.process !== "unknown" && chat.generation > 0,
     blocked: changeBlocked(chat),
     generation: chat.generation,
     turn: chat.turn?.id,
@@ -85,7 +86,7 @@ export function FolderLine({ feed, task, popout }: { feed: Feed; task: AgentTask
           {branch && ` · ${branch}`}
         </span>
         {settings && settings !== "notAsked" && <span>{known ? SETTINGS[settings] : USED}</span>}
-        {settings && !closed && (
+        {settings && !closed && (settings !== "notAsked" || waiting || (view.canReopen && !off)) && (
           <Button size="sm" variant="ghost" aria-disabled={off || undefined} onKeyDown={ignoreHeld} onClick={change}>
             {reopen.isPending ? busyName : name}
           </Button>

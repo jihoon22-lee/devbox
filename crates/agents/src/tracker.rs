@@ -19,6 +19,8 @@ pub(crate) use stamp::{FileId, Stamp};
 #[path = "tracker_samples.rs"]
 mod samples;
 pub(crate) use samples::Samples;
+#[path = "tracker_switch.rs"]
+pub(crate) mod switch;
 /// A binding written before scopes had numbers is written back as it was.
 fn unnumbered(generation: &u32) -> bool {
     *generation == 0
@@ -47,12 +49,9 @@ pub(crate) struct Binding {
     pub owned_rebase: bool,
     #[serde(default)]
     pub resources: Resources,
-    /// The launch resumed the tool's session (Claude `--resume`, Codex `resume`), which hands the
-    /// tool no instruction: it starts at its prompt with no turn to report. Every launch of agy is
-    /// one too, since agy gets no prompt argument. A send, Claude's first
-    /// prompt, or the judgement that the tool is ready clears it; a send that never reached the
-    /// tool puts it back. A Codex turn found in its metadata (a prompt typed in the pane) also
-    /// clears this marker when its binding is saved.
+    /// Claude and Codex resumes and all agy launches start without an instruction.
+    /// A send, a prompt, a tracked turn or a ready pane clears the marker.
+    /// An undelivered send restores it.
     #[serde(default)]
     pub resumed_session: bool,
     pub thread_id: Option<String>,
@@ -72,6 +71,9 @@ pub(crate) struct Binding {
     pub codex_send: Option<Box<crate::codex_send::PendingSend>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_ready: Option<Box<crate::codex_send::Ready>>,
+    /// A verified change of conversation can outlive the send that heard it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_switch: Option<Box<crate::codex_send::Held>>,
     /// The transcript file agy's hooks named for the task's conversation (see `usage_antigravity`).
     #[serde(default)]
     pub transcript: Option<PathBuf>,
@@ -124,6 +126,7 @@ impl Binding {
             handled_turns: None,
             codex_send: None,
             codex_ready: None,
+            codex_switch: None,
             transcript: None,
             claude_transcript: None,
             unconfirmed_session: false,
@@ -169,6 +172,7 @@ pub enum Diagnostic {
 enum Need {
     /// A turn started since the binding's launch: completion reports and idle detection.
     Turn,
+    Switch,
     /// Nothing more: a resume only needs to know which session is the task's.
     Session,
 }
@@ -380,10 +384,12 @@ fn read(
     current.handled_turns = None;
     current.codex_send = None;
     current.codex_ready = None;
+    current.codex_switch = None;
     current.rollout_stamp = None;
     if need == Need::Session {
         return Ok(Some(current));
     }
+    need.check_report(&mut file, first, binding)?;
     // The window starts after the first line at the earliest. Reading from the byte before it
     // drops the line the window cuts and keeps one that starts exactly at the window.
     let start = first.max(size.saturating_sub(TAIL_BYTES));
@@ -438,7 +444,7 @@ fn read(
                     .as_deref()
                     .and_then(utc_ms)
                     .ok_or(Diagnostic::Invalid)?;
-                if at >= binding.launch_ms {
+                if need.accepts_start(binding, &stamp, line_start, at) {
                     let turn = event
                         .turn_id
                         .filter(|s| !s.is_empty())

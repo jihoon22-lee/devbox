@@ -19,8 +19,7 @@ pub(crate) fn is_older(version: &str, daemon: &str) -> bool {
     }
 }
 
-/// Leaves out of an `agents.list` or `runtime.runs` answer only the items that the v1.0.5
-/// shape cannot read. `rev`, the cursors and the answers of other methods stay as they are.
+/// Keep page metadata and cursors while adapting items the v1.0.5 client cannot decode.
 pub(crate) fn readable(method: &str, answer: Box<RawValue>) -> Box<RawValue> {
     if method == "logs.search" {
         let Ok(mut page) = serde_json::from_str::<devbox_observe::SearchResult>(answer.get())
@@ -37,8 +36,15 @@ pub(crate) fn readable(method: &str, answer: Box<RawValue>) -> Box<RawValue> {
         }
         return serde_json::value::to_raw_value(&page).unwrap_or(answer);
     }
-    let reads: fn(&Value) -> bool = match method {
-        "agents.list" => reads_as_1_0_5,
+    let adapt: fn(&mut Value) -> bool = match method {
+        "search.notes" => |hit| {
+            if let Some(fields) = hit.as_object_mut() {
+                fields.remove("found");
+                fields.remove("titleRangesUtf16");
+            }
+            true
+        },
+        "agents.list" => |task| reads_as_1_0_5(task),
         // A personal run has no project, which 1.0.5 requires.
         "runtime.runs" => |run| run["projectId"].is_string(),
         _ => return answer,
@@ -47,7 +53,7 @@ pub(crate) fn readable(method: &str, answer: Box<RawValue>) -> Box<RawValue> {
         return answer;
     };
     if let Some(items) = list.get_mut("items").and_then(Value::as_array_mut) {
-        items.retain(reads);
+        items.retain_mut(adapt);
     }
     serde_json::value::to_raw_value(&list).unwrap_or(answer)
 }
@@ -120,6 +126,44 @@ mod tests {
             kept,
             json!({"rev":"7","items":[project],"nextCursor":{"startedMs":1,"id":"b"}})
         );
+    }
+
+    #[test]
+    fn old_note_search_reads_a_mixed_page_without_losing_hits() {
+        #[derive(serde::Deserialize, serde::Serialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct NoteHit {
+            path: String,
+            title: String,
+            snippet: String,
+            ranges_utf16: Vec<(u32, u32)>,
+        }
+        #[derive(serde::Deserialize, serde::Serialize)]
+        #[serde(deny_unknown_fields)]
+        struct NoteHits {
+            rev: String,
+            items: Vec<NoteHit>,
+            truncated: bool,
+        }
+        let mut page = json!({"rev":"9","truncated":true,"items":[
+            {"path":"a.md","title":"a","snippet":"word","rangesUtf16":[[0,4]],"found":{"atUtf16":7,"text":"word"}},
+            {"path":"b.md","title":"word","snippet":"b","rangesUtf16":[],"titleRangesUtf16":[[0,4]]}
+        ]});
+        let raw = answer(&page);
+        assert!(serde_json::from_str::<NoteHits>(raw.get()).is_err());
+        let current: devbox_search::NoteHits = serde_json::from_str(raw.get()).expect("current");
+        assert_eq!(serde_json::to_value(current).expect("page"), page);
+        let older = readable("search.notes", raw);
+        let result: NoteHits = serde_json::from_str(older.get()).expect("1.0.5");
+        page["items"][0]
+            .as_object_mut()
+            .expect("body")
+            .remove("found");
+        page["items"][1]
+            .as_object_mut()
+            .expect("title")
+            .remove("titleRangesUtf16");
+        assert_eq!(serde_json::to_value(result).expect("older page"), page);
     }
 
     #[test]

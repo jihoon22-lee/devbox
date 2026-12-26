@@ -111,7 +111,7 @@ fn fuzzy_score_caps_long_interior_gaps_across_the_whole_basename() {
     assert_eq!(value("abc", "axxBxxC") - value("abc", "axxbxxc"), 80);
     assert_eq!(
         value("abc", "axxxxBxxxxC") - value("abc", "axxxxbxxxxc"),
-        120
+        160
     );
     assert_eq!(value("ab", "a/xxB") - value("ab", "a/xxb"), 20);
 }

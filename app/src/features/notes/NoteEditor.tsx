@@ -18,10 +18,11 @@ import { folds } from "./editor/folds";
 import { noteHost } from "./editor/guard";
 import { held } from "./editor/held";
 import { start } from "./editor/touch";
+import { foundRange, showFound } from "./foundPlace";
 import type { NoteLink } from "./linkTarget";
 import { noteLanguage } from "./markdown/language";
 import { noteKey } from "./notePaths";
-import { type Place, usePlace, usePlaces } from "./notePlace";
+import { type PendingPlace, usePlace, usePlaces } from "./notePlace";
 import { takeMade, useNoteViews } from "./noteViews";
 import { findHeading } from "./outline";
 import { imagePaste } from "./pasteImage";
@@ -49,6 +50,7 @@ export function NoteEditor({
   onNewDatabase,
   onMenu,
   goTo,
+  goToFound,
   arrived: seen = true,
 }: {
   path: string;
@@ -69,6 +71,7 @@ export function NoteEditor({
   onMenu?(at: { x: number; y: number }, items: MenuItem[], label?: string): void;
   /** Goes to a place of the text in the view that stands before the editor. */
   goTo?(at: number): void;
+  goToFound?(at: number | undefined): void;
   /** Whether what is on the screen can go to a place yet. */
   arrived?: boolean;
 }) {
@@ -89,7 +92,7 @@ export function NoteEditor({
     opened.current = onMenu;
   });
   const said = useRef<number>(undefined);
-  const { focusRequest, holdsFocus } = usePane();
+  const { key: pane, focusRequest, holdsFocus } = usePane();
   const [view, setView] = useState<EditorView | null>(null);
   useEffect(() => {
     if (view && !hidden && focusRequest !== undefined && holdsFocus()) view.focus();
@@ -109,10 +112,15 @@ export function NoteEditor({
   const outline = useOutline(path, named);
   const arrived = useDocuments((state) => textArrived(state.find(key)));
   // After the view shows this note, and so after the scroll a pane puts back.
-  const go = (to: Place) => {
+  const go = (to: PendingPlace) => {
     if (!view) return;
     const doc = useDocuments.getState().find(key);
     if (!doc || activeEditors.get(doc.id) !== view) return;
+    if ("found" in to) {
+      if (goToFound) return goToFound(foundRange(view.state.doc, to.found)?.from);
+      const focus = view.hasFocus || (pane && holdsFocus()) || document.activeElement === to.origin;
+      return showFound(view, to.found, focus);
+    }
     let at: number | undefined;
     if ("at" in to) at = Math.min(to.at, view.state.doc.length);
     else {

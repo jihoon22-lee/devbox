@@ -116,6 +116,7 @@ fn prompt_with_a_leading_dash_quotes_and_dollar_is_passed_verbatim() {
             fs::write(&script, render_start_script(&p)).expect("script");
             let output = Command::new("/bin/bash")
                 .arg(&script)
+                .env_remove("OPENCODE_CONFIG_CONTENT")
                 .current_dir(root.path())
                 .env("PATH", format!("{}:/usr/bin:/bin", root.path().display()))
                 .env("DEVBOX_ARGV_RECEIPT", &receipt)
@@ -218,5 +219,77 @@ fn pi_prompts_reach_pi_as_one_message_after_double_dash() {
     }
     for marker in ["injected", "ticked"] {
         assert!(!root.path().join(marker).exists(), "{marker}");
+    }
+}
+
+#[test]
+fn opencode_merges_inline_config_only_when_present_and_warns_on_failure() {
+    let root = tempfile::tempdir().expect("owned");
+    let dir = root.path();
+    let devbox = dir.join("devbox");
+    devbox_test_support::write_executable(
+        &devbox,
+        r#"#!/bin/sh
+[ "$2" = opencode-config ] || exit 0
+touch called
+[ "$3" = --plugin ] && [ "$4" = file:///plugin ] || exit 1
+[ "$OPENCODE_CONFIG_CONTENT" = '{"model":"private"}' ] || exit 1
+printf '{"model":"private","plugin":["%s"]}' "$4"
+"#,
+    );
+    let tool = dir.join("tool");
+    devbox_test_support::write_executable(
+        &tool,
+        r#"#!/bin/sh
+printf %s "$OPENCODE_CONFIG_CONTENT" > received
+"#,
+    );
+    let mut p = plan();
+    p.devbox = devbox.display().to_string();
+    p.workdir = dir.display().to_string();
+    p.phase_file = dir.join("phase").display().to_string();
+    p.setup.clear();
+    p.use_scope = false;
+    p.hooks = Hooks::Opencode;
+    p.hook_file = Some("/plugin".into());
+    p.prompt_file = None;
+    p.tool_command = sh_quote(tool.to_str().expect("path"));
+    let script = dir.join("start.sh");
+    let body = render_start_script(&p);
+    assert!(!body.contains("private"));
+    fs::write(&script, body).expect("script");
+    let default = r#"{"plugin":["file:///plugin"]}"#;
+    let warning = "[devbox] OPENCODE_CONFIG_CONTENT를 읽지 못해 이 작업은 devbox의 연결만 씁니다.";
+    for (input, expected, warn) in [
+        (None, default, false),
+        (Some("private-invalid"), default, true),
+        (
+            Some(r#"{"model":"private"}"#),
+            r#"{"model":"private","plugin":["file:///plugin"]}"#,
+            false,
+        ),
+    ] {
+        let mut cmd = Command::new("/bin/bash");
+        cmd.arg(&script).env_remove("OPENCODE_CONFIG_CONTENT");
+        if let Some(value) = input {
+            cmd.env("OPENCODE_CONFIG_CONTENT", value);
+        }
+        let output = cmd.output().expect("run");
+        assert!(output.status.success());
+        assert!(output.stderr.is_empty());
+        let stdout = String::from_utf8(output.stdout).expect("stdout");
+        assert!(!stdout.contains("private"));
+        assert_eq!(
+            stdout.lines().filter(|line| *line == warning).count(),
+            usize::from(warn)
+        );
+        assert_eq!(dir.join("called").exists(), input.is_some());
+        assert_eq!(
+            fs::read_to_string(dir.join("received")).expect("receipt"),
+            expected
+        );
+        if input.is_some() {
+            fs::remove_file(dir.join("called")).expect("marker");
+        }
     }
 }

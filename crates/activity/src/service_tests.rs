@@ -549,3 +549,6 @@ async fn rules_reports_local_override_when_config_local_defines_activity() -> T 
 pub fn fail(e: Fail<ActivityError>) -> Box<dyn std::error::Error> {
     format!("{e:?}").into()
 }
+
+#[path = "service_machine_tests.rs"]
+mod machine_tests;

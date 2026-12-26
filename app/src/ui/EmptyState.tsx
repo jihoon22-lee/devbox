@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-export function EmptyState({ title, body, action }: { title: string; body?: string; action?: ReactNode }) {
+export function EmptyState({ title, body, action }: { title: ReactNode; body?: string; action?: ReactNode }) {
   return (
     <div style={{ display: "grid", placeItems: "center", height: "100%", padding: "var(--space-8)" }}>
       <div style={{ textAlign: "center", maxWidth: 420, minWidth: 0, wordBreak: "keep-all", overflowWrap: "anywhere" }}>

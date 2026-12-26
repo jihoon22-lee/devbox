@@ -36,6 +36,7 @@ pub enum Fault {
     ChildWrite,
     ChildPrepare,
     StopStored,
+    BeforeLaunch,
     StartStored,
     HostStarted,
     SendStored,
@@ -79,6 +80,7 @@ impl Fault {
             Self::ChildWrite => "child.write",
             Self::ChildPrepare => "child.prepare",
             Self::StopStored => "stop.stored",
+            Self::BeforeLaunch => "before.launch",
             Self::StartStored => "start.stored",
             Self::HostStarted => "host.started",
             Self::SendStored => "send.stored",
@@ -102,6 +104,17 @@ impl Fault {
 impl AgentsService {
     fn test_only(&self) -> bool {
         cfg!(debug_assertions) && self.paths.instance.is_test()
+    }
+
+    /// Leave generation zero in place until the test releases the preparation.
+    pub(crate) async fn wait_before_launch(&self) {
+        if self.stops_at(Fault::BeforeLaunch) {
+            let gate = self.paths.home.join("launch");
+            let until = Instant::now() + OPENING;
+            while !gate.exists() && !self.stop.is_cancelled() && Instant::now() < until {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
     }
 
     /// Whether `DEVBOX_TEST_FAULT` names `point`.

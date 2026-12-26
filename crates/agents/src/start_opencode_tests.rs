@@ -34,11 +34,13 @@ struct Ran {
 }
 
 fn run(root: &Path, p: &StartPlan) -> Ran {
-    for file in ["args", "help-env"] {
+    for file in ["args", "help-env", "start.sh"] {
         let _ = fs::remove_file(root.join(file));
     }
     let script = root.join("start.sh");
-    fs::write(&script, render_start_script(p)).expect("owned script");
+    write_start_script(&script, p)
+        .expect("owned script")
+        .launched();
     let output = Command::new("/bin/bash")
         .arg(&script)
         .env("PATH", "/usr/bin:/bin")
@@ -214,7 +216,9 @@ echo "$OPENCODE_DISABLE_PROJECT_CONFIG $OPENCODE_CONFIG_PROJECT_DISABLE $OPENCOD
             r#"{"permissions":["ask"],"plugin":["first"]}"#.into(),
         ),
     ];
+    assert!(!render_start_script(&p).contains("first"));
     let result = run(root, &p);
+    assert!(!root.join("phase.opencode").exists());
     let rows: Vec<_> = result.args.lines().collect();
     assert_eq!(rows.len(), 2);
     for row in rows {
@@ -231,4 +235,47 @@ echo "$OPENCODE_DISABLE_PROJECT_CONFIG $OPENCODE_CONFIG_PROJECT_DISABLE $OPENCOD
             .expect("tool")
             .contains("agent-hooks")
     );
+    p.variables[2].1 = r#"{"permissions":["ask"],"plugin":false}"#.into();
+    let fallback = run(root, &p);
+    assert!(fallback.args.lines().all(|row| row.contains("ask")));
+    assert!(fallback.args.contains("agent-hooks"));
+}
+
+#[test]
+fn a_failed_policy_read_removes_the_inline_settings_without_launch() {
+    let dir = tempfile::tempdir().expect("owned");
+    let root = dir.path();
+    let mut p = opencode(root, fake(root, false));
+    p.variables = vec![("OPENCODE_CONFIG_CONTENT", "{}".into())];
+    let script = root.join("start.sh");
+    write_start_script(&script, &p).expect("script").launched();
+    let policy = root.join("phase.opencode");
+    fs::write(&policy, "{}\0incomplete").expect("truncated policy");
+    let output = Command::new("/bin/bash")
+        .arg(script)
+        .env_remove("OPENCODE_CONFIG_CONTENT")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("script");
+    assert!(!output.status.success());
+    assert!(!root.join("runs").exists());
+    assert!(!policy.exists());
+}
+
+#[test]
+fn abandoning_a_start_before_tmux_removes_its_private_policy() {
+    let dir = tempfile::tempdir().expect("owned");
+    let root = dir.path();
+    let mut p = opencode(root, fake(root, false));
+    p.variables = vec![("OPENCODE_CONFIG_CONTENT", "{}".into())];
+    let policy = root.join("phase.opencode");
+    {
+        let _waiting = write_start_script(&root.join("start.sh"), &p).expect("script");
+        assert!(policy.exists());
+        // The old terminal close or the final plan check failed.
+    }
+    assert!(!policy.exists());
+    fs::write(&policy, "unrelated").expect("other file");
+    assert!(write_start_script(&root.join("another.sh"), &p).is_err());
+    assert_eq!(fs::read_to_string(policy).expect("untouched"), "unrelated");
 }

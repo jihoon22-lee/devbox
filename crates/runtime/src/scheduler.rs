@@ -60,7 +60,7 @@ pub struct Scheduler {
     clock: Clock,
     runner: Runner,
     workers: Mutex<JoinSet<()>>,
-    tick_lock: Mutex<()>,
+    tick_timers: Mutex<Timers>,
     scope: Scope,
     after: std::sync::Mutex<Option<String>>,
     preparing: Arc<tokio::sync::Semaphore>,
@@ -85,7 +85,7 @@ impl Scheduler {
             clock,
             runner,
             workers: Mutex::new(JoinSet::new()),
-            tick_lock: Mutex::new(()),
+            tick_timers: Mutex::default(),
             scope: Scope::Both,
             after: std::sync::Mutex::default(),
             preparing: Arc::new(tokio::sync::Semaphore::new(4)),
@@ -96,21 +96,22 @@ impl Scheduler {
     /// An explicit scan reports errors to its caller. The background loop also
     /// keeps the failed timers, without discarding other projects' deadlines.
     pub async fn tick(&self, startup: bool) -> R<Option<i64>> {
-        let mut timers = Timers::default();
+        let mut timers = self.tick_timers.lock().await;
+        timers.reset_for_tick();
+        self.service.retry_schedule_results().await;
         self.scan(&mut timers, if startup { Wake::Startup } else { Wake::All })
             .await?;
         Ok(timers
             .owners
             .values()
             .filter_map(|timer| match timer {
-                Pending::Occurrence(at) => Some(*at),
-                Pending::Retry(_) | Pending::Unread(_) => None,
+                Pending::Occurrence(at, _) => Some(*at),
+                Pending::Retry(_) => None,
             })
             .min())
     }
 
     async fn scan(&self, timers: &mut Timers, wake: Wake) -> R<()> {
-        let _guard = self.tick_lock.lock().await;
         while self.workers.lock().await.try_join_next().is_some() {}
         let now = (self.clock)();
         let instant = Instant::now();
@@ -145,7 +146,7 @@ impl Scheduler {
                     if retry.at > instant {
                         return batch.result();
                     }
-                    startup = retry.startup;
+                    startup = startup.max(retry.startup);
                 }
                 let projects = match self.service.projects.list(ListProjects {}).await {
                     Ok(list) => list.items,
@@ -221,7 +222,7 @@ impl Scheduler {
                     state.approval_stamp.unwrap_or_default(),
                 ),
                 // Never authorize cached definitions.
-                Err(Fail::Domain(_)) => return Ok(startup.map(Pending::Unread)),
+                Err(Fail::Domain(_)) => return Ok(Some(Pending::unread(retry, startup, now))),
                 Err(error) => return Err(project_error(error).into()),
             },
             None => (Vec::new(), TrustPreviewStatus::NotRequired, String::new()),
@@ -229,7 +230,7 @@ impl Scheduler {
         let (local, _) = self.service.local(owner).await?;
         let merged = match merge(file, local) {
             Ok(merged) => merged,
-            Err(_) => return Ok(startup.map(Pending::Unread)),
+            Err(_) => return Ok(Some(Pending::unread(retry, startup, now))),
         };
         let stored = owner.clone();
         let known = self
@@ -458,7 +459,7 @@ impl Scheduler {
                 earliest = Some(earliest.map_or(next, |prior: i64| prior.min(next)));
             }
         }
-        Ok(earliest.map(Pending::Occurrence))
+        Ok(earliest.map(|at| Pending::occurrence(at, startup)))
     }
     pub(crate) async fn stop(&self) {
         let mut workers = self.workers.lock().await;
@@ -481,6 +482,7 @@ impl Scheduler {
             self.runner.clone(),
         );
         personal.scope = Scope::Personal;
+        let service = self.service.clone();
         let mut projects = self;
         projects.scope = Scope::Projects;
         let (mine, others) = tokio::join!(personal.start_loop(), projects.start_loop());
@@ -488,7 +490,10 @@ impl Scheduler {
         let cancel = CancellationToken::new();
         let stopped = cancel.clone();
         let join = tokio::spawn(async move {
-            stopped.cancelled().await;
+            tokio::select! {
+                _ = stopped.cancelled() => (),
+                _ = service.retry_results_when_idle() => (),
+            }
             tokio::join!(mine.stop(), others.stop());
         });
         Ok(crate::watch::WatchHandle { cancel, join })

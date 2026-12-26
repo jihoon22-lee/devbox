@@ -41,6 +41,8 @@ interface Options {
   show?: Show;
   /** `false` leaves an active empty pane as it is. */
   fill?: boolean;
+  /** Runs only after the pane opens, including a preview waiting for a tab to close. */
+  onOpened?(): void;
 }
 
 const closing = () => !mainWindow() || useDocuments.getState().windowClosing;
@@ -88,6 +90,7 @@ function open(target: Target, options: Options): boolean {
     noteAsked(target);
   }
   if (show === "focus") requestFocus(targetKey(target));
+  options.onOpened?.();
   return true;
 }
 

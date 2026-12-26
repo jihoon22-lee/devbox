@@ -102,6 +102,8 @@ test("a tool that cannot compact has no button", async () => {
 
 test("the_reason_is_told_when_it_cannot", async () => {
   const chat = await mount({ features, turn });
+  expect(screen.queryByRole("button", { name: "문맥 압축" })).toBeNull();
+  await press("문맥: 다음 답변 뒤 표시");
   const button = screen.getByRole("button", { name: "문맥 압축" });
   expect(button).toHaveAttribute("aria-disabled", "true");
   await press("문맥 압축");
@@ -153,6 +155,8 @@ test("the button is held until the state is read", async () => {
   const held = screen.getByRole("button", { name: "문맥 압축하는 중…" });
   expect(held).toHaveAttribute("aria-disabled", "true");
   await state(conversation("m", { head: 2, features, compacting: 1 }));
+  await screen.findByRole("button", { name: "문맥: 다음 답변 뒤 표시" });
+  await press("문맥: 다음 답변 뒤 표시");
   expect(await screen.findByRole("button", { name: "문맥 압축" })).toHaveAttribute("aria-disabled", "true");
 });
 

@@ -142,7 +142,7 @@ use super::terminal_policy::checked_plan;
 
 /// A tool may keep options the conversation does not ignore. Report only the option
 /// names, including recognizable ones in a command the shell could rewrite.
-fn profile_rights(family: Family, command: &str) -> (Vec<String>, bool) {
+pub(super) fn profile_rights(family: Family, command: &str) -> (Vec<String>, bool) {
     let ignored = super::capabilities::ignored(family, command);
     let mut names = Vec::new();
     let mut add = |name: &str| {
@@ -286,13 +286,19 @@ impl AgentsService {
     /// Reading the plan never starts the tool. Even an unused conversation has an answer.
     pub async fn terminal_plan(&self, p: GetAgent) -> Result<TerminalPlan> {
         let task = self.get(&p.id).await?;
-        let binding =
-            if task.mode == AgentMode::Cli && task.was_chat && task.state != AgentState::Closed {
-                Some(self.launch_binding(&p.id).await?)
-            } else {
+        let binding = if task.mode == AgentMode::Cli && task.state != AgentState::Closed {
+            let binding = self.launch_binding(&p.id).await?;
+            if let Some(candidate) = binding.pending_switch() {
+                return self.codex_switch_plan(task, candidate).await;
+            }
+            if !task.was_chat {
                 takes_input(&task)?;
-                None
-            };
+            }
+            Some(binding)
+        } else {
+            takes_input(&task)?;
+            None
+        };
         let chat = self
             .db
             .read(move |tx| chats::read(tx, &p.id))

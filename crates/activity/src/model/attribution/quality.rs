@@ -1,4 +1,4 @@
-use super::{ProjectMatch, attribute_title};
+use super::{Machine, Matcher, ProjectMatch, attribute_title};
 
 // Synthetic labels fixed before changing the matcher. The first twelve reproduce the original review.
 const PROFILES: &[(&str, &str, &[&str])] = &[
@@ -395,26 +395,40 @@ fn quality_of_attribution_on_labeled_window_titles() {
         200
     );
     let mut profiles = profiles();
-    for _ in 0..2 {
-        let (mut correct, mut positive, mut assigned, mut expected, mut review) = (0, 0, 0, 0, 0);
-        for (i, (title, wanted)) in labels.iter().enumerate() {
-            let got = attribute_title(title, &profiles).map(|p| p.project_id.as_str());
-            correct += usize::from(got == *wanted);
-            review += usize::from(i < 12 && got == *wanted);
-            expected += usize::from(wanted.is_some());
-            assigned += usize::from(got.is_some());
-            positive += usize::from(got.is_some() && got == *wanted);
-            if got != *wanted {
-                eprintln!("synthetic mismatch #{i} expected {wanted:?}, got {got:?}");
+    let known = Machine {
+        host: Some("workbox".into()),
+        home: Some("/home/operator".into()),
+        distro: Some("Ubuntu".into()),
+    };
+    for machine in [Machine::unknown(), known] {
+        for _ in 0..2 {
+            let matcher = Matcher::new(&profiles, &machine);
+            let (mut correct, mut positive, mut assigned, mut expected, mut review) =
+                (0, 0, 0, 0, 0);
+            for (i, (title, wanted)) in labels.iter().enumerate() {
+                let got = matcher.find(title).map(|p| p.project_id.as_str());
+                correct += usize::from(got == *wanted);
+                review += usize::from(i < 12 && got == *wanted);
+                expected += usize::from(wanted.is_some());
+                assigned += usize::from(got.is_some());
+                positive += usize::from(got.is_some() && got == *wanted);
+                if got != *wanted {
+                    eprintln!("synthetic mismatch #{i} expected {wanted:?}, got {got:?}");
+                }
             }
+            println!(
+                "matched {correct}/200, review {review}/12, precision {positive}/{assigned}, recall {positive}/{expected}"
+            );
+            assert_eq!(review, 12);
+            assert!(
+                correct == 200
+                    && positive * 100 >= 95 * assigned
+                    && positive * 100 >= 95 * expected
+            );
+            profiles.reverse();
         }
-        println!(
-            "matched {correct}/200, review {review}/12, precision {positive}/{assigned}, recall {positive}/{expected}"
-        );
-        assert_eq!(review, 12);
-        assert!(
-            correct >= 190 && positive * 100 >= 95 * assigned && positive * 100 >= 95 * expected
-        );
-        profiles.reverse();
     }
 }
+
+#[path = "set_tests.rs"]
+mod set_tests;

@@ -154,6 +154,15 @@ test("the handle is beside the block under the pointer, and out of reach of keys
   expect(await shown(view)).toBe(false);
 });
 
+test("a hovered line wins while the height of a drawing above it is out of date", async () => {
+  const { view } = mount("위⏎⏎문단⏎⏎아래");
+  const paragraph = view.contentDOM.querySelectorAll(".cm-line")[2]!;
+  // The pointer reached the paragraph, but the old height still maps it to the next blank.
+  paragraph.dispatchEvent(pointer("pointermove", heightOf(view, "문단", "lower") + 2));
+  expect(await shown(view)).toBe(true);
+  expect(grip(view).style.visibility).toBe("");
+});
+
 test("typing hides the handle until the pointer moves again", async () => {
   const { view } = mount("하나⏎⏎둘⏎");
   hover(view, "하나");

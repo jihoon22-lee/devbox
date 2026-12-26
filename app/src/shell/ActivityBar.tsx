@@ -20,7 +20,7 @@ export function ActivityBar() {
   return (
     <nav aria-label="섹션" className={styles.sectionNav}>
       {SECTIONS.map((s) => (
-        <div key={s.path} style={{ position: "relative" }}>
+        <div key={s.path} className={styles.sectionItem}>
           <IconButton
             label={s.label}
             icon={s.icon}
@@ -32,9 +32,9 @@ export function ActivityBar() {
             <Badge
               aria-label={`주의가 필요한 에이전트 작업 ${agents.attention}개`}
               tone={agents.failed ? "danger" : "warn"}
-              style={{ position: "absolute", right: -4, top: -2, pointerEvents: "none" }}
+              className={styles.attention}
             >
-              {agents.attention}
+              {agents.attention > 99 ? "99+" : agents.attention}
             </Badge>
           )}
         </div>

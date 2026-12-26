@@ -3,6 +3,7 @@
 use crate::model::ClosedSession;
 use crate::model::attribution::{Matcher, ProjectMatch};
 use crate::model::event::{Observation, ObservationKind};
+use crate::model::place::Machine;
 use crate::model::privacy::CompiledRules;
 use crate::model::sessionizer::Sessionizer;
 use crate::rules::{ActivitySettings, WriteError};
@@ -18,7 +19,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 /// Registered projects as attribution candidates, read per batch.
-pub type ProjectNames = Arc<dyn Fn() -> BoxFuture<Vec<ProjectMatch>> + Send + Sync>;
+pub type ProjectNames = Arc<dyn Fn(&Machine) -> BoxFuture<Vec<ProjectMatch>> + Send + Sync>;
+pub type ThisMachine = Arc<dyn Fn() -> BoxFuture<Machine> + Send + Sync>;
 
 pub struct ActivityConfig {
     pub db: Db,
@@ -29,6 +31,7 @@ pub struct ActivityConfig {
     /// `<data>/exports`.
     pub exports_dir: PathBuf,
     pub projects: ProjectNames,
+    pub machine: ThisMachine,
     /// Tests inject failures; `None` is `devbox.db`.
     pub sink: Option<Arc<dyn SessionSink>>,
 }
@@ -48,6 +51,7 @@ impl ActivityConfig {
             config_dir,
             exports_dir,
             projects,
+            machine: Arc::new(|| Box::pin(async { Machine::default() })),
             sink: None,
         }
     }
@@ -154,6 +158,7 @@ pub struct ActivityService {
     config_dir: PathBuf,
     exports_dir: PathBuf,
     projects: ProjectNames,
+    machine: ThisMachine,
 }
 
 fn cut(mut text: String, max: usize) -> String {
@@ -200,6 +205,7 @@ impl ActivityService {
             config_dir: config.config_dir,
             exports_dir: config.exports_dir,
             projects: config.projects,
+            machine: config.machine,
         }
     }
 
@@ -218,13 +224,14 @@ impl ActivityService {
     /// before the next await. Failed writes remain queued for a later retry.
     /// This is graceful finalization, not durability across abrupt termination.
     pub async fn shutdown(&self) {
-        let projects = (self.projects)().await;
+        let machine = (self.machine)().await;
+        let projects = (self.projects)(&machine).await;
         {
             let mut runs = self.runs.lock().expect("activity runs");
             if let Some(mut run) = runs.take() {
                 let ended = run.sessionizer.close_at_last_input(run.last_input);
                 let closed = run.identify(ended, true);
-                self.writer.push(self.finish(closed, &projects));
+                self.writer.push(self.finish(closed, &projects, &machine));
             }
         }
         self.writer.flush().await;
@@ -237,7 +244,8 @@ impl ActivityService {
         {
             return Err(ActivityError::InvalidInput.into());
         }
-        let projects = (self.projects)().await;
+        let machine = (self.machine)().await;
+        let projects = (self.projects)(&machine).await;
         let mut runs = self.runs.lock().expect("activity runs");
         let id = p.batch.as_ref().map(|b| b.run_id.clone());
         let mut closed = Vec::new();
@@ -274,7 +282,7 @@ impl ActivityService {
                 run.upto = batch.upto;
             }
         }
-        let sessions = self.finish(closed, &projects);
+        let sessions = self.finish(closed, &projects, &machine);
         self.writer.push(sessions);
         Ok(Ingested { accepted })
     }
@@ -284,9 +292,10 @@ impl ActivityService {
         &self,
         closed: Vec<(String, ClosedSession)>,
         projects: &[ProjectMatch],
+        machine: &Machine,
     ) -> Vec<Session> {
         let rules = self.rules.read().expect("activity rules").compiled.clone();
-        let matcher = std::cell::LazyCell::new(|| Matcher::new(projects));
+        let matcher = std::cell::LazyCell::new(|| Matcher::new(projects, machine));
         closed
             .into_iter()
             .filter(|(_, s)| s.end_ts > s.start_ts)

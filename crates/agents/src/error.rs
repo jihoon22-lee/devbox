@@ -117,6 +117,7 @@ domain_error! {
         NoBaseBranch = "agents.no_base_branch",
         StateChanged { head: String, base: String, unmerged: u32 } = "agents.state_changed",
         OperationInProgress = "agents.operation_in_progress",
+        WorktreeGone = "agents.worktree_gone",
         UnsafeWorktree = "agents.unsafe_worktree",
         // Another task, a shell or a run is inside a work folder that would be removed. `users`
         // names the first of `total`.

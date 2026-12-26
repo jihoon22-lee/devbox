@@ -83,6 +83,13 @@ pub(crate) fn pending(
     .collect()
 }
 
+#[derive(Clone)]
+pub(crate) struct Rejection {
+    pub stamp: String,
+    pub expected: State,
+}
+
+#[derive(Clone)]
 pub(crate) struct State {
     pub definition: String,
     pub cursor: i64,
@@ -269,18 +276,25 @@ pub(crate) fn settle_open(
 pub(crate) fn mark_trust_notice(
     tx: &Transaction<'_>,
     claim: &ScheduleClaim,
-    stamp: &str,
+    rejection: &Rejection,
 ) -> rusqlite::Result<bool> {
+    let expected = &rejection.expected;
     tx.execute(
         "UPDATE runtime_schedule_state SET trust_notice_at_ms=?3,approval_stamp=?4,
             legacy_notice_until_ms=NULL
-         WHERE owner=?1 AND id=?2 AND (trust_notice_at_ms IS NULL OR approval_stamp<>?4)
-           AND confirmed_digest IS NOT ?4",
+         WHERE owner=?1 AND id=?2 AND (trust_notice_at_ms IS NULL OR (trust_notice_at_ms<?3 AND approval_stamp<>?4))
+           AND confirmed_digest IS NOT ?4 AND definition=?5 AND approval_stamp=?6
+           AND confirmed_digest IS ?7 AND cursor_ms=?8 AND trust_notice_at_ms IS ?9",
         params![
             RunOwner::of(claim.project_id.as_deref()).key(),
             claim.schedule_id,
             claim.at,
-            stamp
+            rejection.stamp,
+            expected.definition,
+            expected.approval_stamp,
+            expected.confirmed,
+            expected.cursor,
+            expected.notice_at,
         ],
     )
     .map(|n| n != 0)

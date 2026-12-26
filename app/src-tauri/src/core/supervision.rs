@@ -1,8 +1,9 @@
 //! One worker owns each attempt until cancellation cleanup has finished. The first attempt is
 //! the automatic start; every later one answers `gate_retry`: a distro choice when it carries a
 //! distro, [다시 시도] otherwise. The attempt gets that as its `SetupTrigger`.
-use super::deploy::SetupTrigger;
+use super::{deploy::SetupTrigger, process::ShellError};
 use std::future::Future;
+use std::time::Duration;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 pub async fn run<F, Fut>(
@@ -30,12 +31,70 @@ pub async fn run<F, Fut>(
         let work = attempt(generation, forced, trigger, cancel.clone());
         tokio::pin!(work);
         tokio::select! {
+            // A pending user action wins even when the probe delay expires in the same poll.
+            biased;
             _=stop.cancelled()=>{cancel.cancel();work.await;return;}
             changed=retries.changed()=>{cancel.cancel();work.await;if changed.is_err(){return;}}
             _=&mut work=>{tokio::select!{_=stop.cancelled()=>return,changed=retries.changed()=>{if changed.is_err(){return;}}}}
         }
         // Only a retry request (`gate_retry`) gets here.
         retried = true;
+    }
+}
+
+/// Only the read-only systemd probe can be repeated. Once the deployment future is polled,
+/// even a WSL timeout may mean its script is still running.
+pub async fn prepare_wsl<P, W>(
+    trigger: SetupTrigger,
+    cancel: &CancellationToken,
+    mut probe: impl FnMut() -> P,
+    reconnecting: impl FnOnce(),
+    mut sleep: impl FnMut(Duration) -> W,
+    deploy: impl Future<Output = Result<(), ShellError>>,
+) -> Result<(), ShellError>
+where
+    P: Future<Output = Result<(), ShellError>>,
+    W: Future<Output = ()>,
+{
+    let mut result = probe().await;
+    if trigger == SetupTrigger::Launch && result.as_ref().is_err_and(transient_probe_error) {
+        reconnecting();
+        for seconds in [2, 5, 10] {
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return Err(ShellError::Cancelled),
+                _ = sleep(Duration::from_secs(seconds)) => {}
+            }
+            result = probe().await;
+            if !result.as_ref().is_err_and(transient_probe_error) {
+                break;
+            }
+        }
+    }
+    result?;
+    deploy.await
+}
+
+fn transient_probe_error(error: &ShellError) -> bool {
+    match error {
+        ShellError::Timeout => true,
+        ShellError::Exit {
+            code,
+            stdout,
+            stderr,
+        } => {
+            *code == Some(0x8007274c_u32 as i32)
+                || [stdout, stderr].iter().any(|text| {
+                    text.split(|c: char| !c.is_ascii_alphanumeric())
+                        .any(|word| {
+                            word.eq_ignore_ascii_case("0x8007274c")
+                                || word.eq_ignore_ascii_case("UtilAcceptVsock")
+                                || word.eq_ignore_ascii_case("UtilConnectVsock")
+                                || word.eq_ignore_ascii_case("vsock")
+                        })
+                })
+        }
+        _ => false,
     }
 }
 
@@ -109,5 +168,198 @@ mod tests {
         assert_eq!(runs.recv().await, Some((2, true)));
         stop.cancel();
         task.await.unwrap();
+    }
+    #[tokio::test]
+    async fn a_timeout_then_a_success_deploys_once_without_a_restart() {
+        let trigger = SetupTrigger::Launch;
+        let mut calls = 0;
+        let mut delays = vec![];
+        let mut notices = 0;
+        let mut installs = vec![];
+        prepare_wsl(
+            trigger,
+            &CancellationToken::new(),
+            || {
+                calls += 1;
+                std::future::ready(if calls == 1 {
+                    Err(ShellError::Timeout)
+                } else {
+                    Ok(())
+                })
+            },
+            || notices += 1,
+            |delay| {
+                delays.push(delay);
+                std::future::ready(())
+            },
+            async {
+                installs.push(trigger.forces_restart());
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(calls, 2);
+        assert_eq!(delays, [Duration::from_secs(2)]);
+        assert_eq!(notices, 1);
+        assert_eq!(installs, [false]);
+    }
+
+    fn exit(stdout: &str, stderr: &str) -> ShellError {
+        ShellError::Exit {
+            code: Some(1),
+            stdout: stdout.into(),
+            stderr: stderr.into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn three_failed_retries_return_the_last_error_for_setup_failed() {
+        let mut failures = [
+            ShellError::Timeout,
+            exit("Wsl/Service/0x8007274C", ""),
+            exit(
+                "",
+                "<3>WSL (123 - ) ERROR: UtilAcceptVsock:273: accept4 failed 110",
+            ),
+            ShellError::Timeout,
+        ]
+        .into_iter();
+        let mut delays = vec![];
+        let mut notices = 0;
+        let result = prepare_wsl(
+            SetupTrigger::Launch,
+            &CancellationToken::new(),
+            || std::future::ready(Err(failures.next().unwrap())),
+            || notices += 1,
+            |delay| {
+                delays.push(delay.as_secs());
+                std::future::ready(())
+            },
+            async { panic!("installation must not run") },
+        )
+        .await;
+        assert!(matches!(result, Err(ShellError::Timeout)));
+        assert_eq!(delays, [2, 5, 10]);
+        assert_eq!(notices, 1);
+        assert_eq!(failures.len(), 0);
+    }
+
+    #[tokio::test]
+    async fn deployment_timeout_is_final_even_after_a_probe_retry() {
+        let mut calls = 0;
+        let mut installs = 0;
+        let result = prepare_wsl(
+            SetupTrigger::Launch,
+            &CancellationToken::new(),
+            || {
+                calls += 1;
+                std::future::ready(if calls == 1 {
+                    Err(ShellError::Timeout)
+                } else {
+                    Ok(())
+                })
+            },
+            || {},
+            |_| std::future::ready(()),
+            async {
+                installs += 1;
+                Err(ShellError::Timeout)
+            },
+        )
+        .await;
+        assert!(matches!(result, Err(ShellError::Timeout)));
+        assert_eq!((calls, installs), (2, 1));
+    }
+
+    #[test]
+    fn the_connection_hresult_can_be_the_exit_code_or_the_diagnostic() {
+        assert!(transient_probe_error(&ShellError::Exit {
+            code: Some(0x8007274c_u32 as i32),
+            stdout: String::new(),
+            stderr: String::new(),
+        }));
+        assert!(transient_probe_error(&exit("", "Wsl/Service/0x8007274c")));
+        assert!(transient_probe_error(&exit("", "VSock connection failed")));
+    }
+
+    #[tokio::test]
+    async fn permanent_failures_and_explicit_attempts_do_not_wait() {
+        for (trigger, error) in [
+            (
+                SetupTrigger::Launch,
+                exit("Wsl/Service/WSL_E_DISTRO_NOT_FOUND", ""),
+            ),
+            (SetupTrigger::Launch, exit("", "Failed to connect to bus")),
+            (SetupTrigger::Launch, exit("", "Wsl/Service/0x8007274ca")),
+            (SetupTrigger::Launch, ShellError::Invalid("vsock".into())),
+            (SetupTrigger::Launch, ShellError::Cancelled),
+            (SetupTrigger::Launch, ShellError::SystemdOff),
+            (SetupTrigger::Retry, ShellError::Timeout),
+            (SetupTrigger::DistroChoice, ShellError::Timeout),
+        ] {
+            let mut failure = Some(error);
+            let result = prepare_wsl(
+                trigger,
+                &CancellationToken::new(),
+                || std::future::ready(Err(failure.take().unwrap())),
+                || panic!("unexpected reconnect"),
+                |_| std::future::ready(()),
+                async { panic!("unexpected installation") },
+            )
+            .await;
+            assert!(result.is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn retry_choice_or_exit_interrupts_the_wait_without_an_extra_attempt() {
+        for action in [
+            Some(SetupTrigger::Retry),
+            Some(SetupTrigger::DistroChoice),
+            None,
+        ] {
+            let (tx, rx) = watch::channel(None);
+            let stop = CancellationToken::new();
+            let choice = (action == Some(SetupTrigger::DistroChoice)).then(|| "Debian".to_owned());
+            let mut seen = vec![];
+            let task = run(rx, stop.clone(), |generation, distro, trigger, cancel| {
+                seen.push((generation, distro, trigger));
+                let tx = tx.clone();
+                let stop = stop.clone();
+                let choice = choice.clone();
+                async move {
+                    if generation == 2 {
+                        stop.cancel();
+                        return;
+                    }
+                    let result = prepare_wsl(
+                        trigger,
+                        &cancel,
+                        || std::future::ready(Err(ShellError::Timeout)),
+                        || {},
+                        |_| {
+                            if action.is_none() {
+                                stop.cancel();
+                            } else {
+                                tx.send_replace(choice.clone());
+                            }
+                            std::future::pending()
+                        },
+                        async { panic!("unexpected installation") },
+                    )
+                    .await;
+                    assert!(matches!(result, Err(ShellError::Cancelled)));
+                }
+            });
+            tokio::time::timeout(Duration::from_secs(1), task)
+                .await
+                .unwrap();
+            let mut expected = vec![(1, None, SetupTrigger::Launch)];
+            if let Some(action) = action {
+                expected.push((2, choice, action));
+            }
+            assert_eq!(seen, expected);
+        }
     }
 }

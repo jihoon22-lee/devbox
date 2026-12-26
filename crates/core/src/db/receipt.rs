@@ -4,7 +4,7 @@ use super::*;
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(super) struct Source {
     pub(super) id: i64,
-    rev: u64,
+    pub(super) rev: u64,
     pub(super) ticket: i64,
 }
 
@@ -26,7 +26,7 @@ impl Source {
         })
     }
 
-    pub(super) fn resumes(&self, conn: &Connection, prior: &Self) -> rusqlite::Result<bool> {
+    pub(super) fn matches_ticket(&self, conn: &Connection, prior: &Self) -> rusqlite::Result<bool> {
         let pending: Option<i64> = conn
             .query_row(
                 "SELECT value FROM core_meta WHERE key='migration_ticket'",
@@ -34,7 +34,7 @@ impl Source {
                 |r| r.get(0),
             )
             .optional()?;
-        Ok(self.id == prior.id && self.rev == prior.rev && pending == Some(prior.ticket))
+        Ok(self.id == prior.id && pending == Some(prior.ticket))
     }
 
     /// Keep the old inode under its own name before replacing the conventional name.
@@ -56,4 +56,10 @@ pub(super) fn mark(tx: &Transaction<'_>, ticket: i64, done: bool) -> rusqlite::R
         )?;
     }
     Ok(())
+}
+
+// An old receipt is the only authority for which backup to tighten.
+pub(crate) fn owned_backup(file: std::fs::File) -> Option<String> {
+    let prior = serde_json::from_reader::<_, Receipt>(std::io::BufReader::new(file)).ok()?;
+    valid_backup(&prior.name).then_some(prior.name)
 }

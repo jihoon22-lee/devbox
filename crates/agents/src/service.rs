@@ -91,9 +91,8 @@ pub(crate) enum CodexTurnEnd {
         from_launch: bool,
         instruction: (usize, Option<String>),
     },
-    /// A launch that resumed Codex's session, before any turn, sat at Codex's prompt (see
-    /// `watch::shows_prompt`) while the task and binding were as the output watcher saw them.
-    /// Codex waits for the next instruction and has no message of its own.
+    /// The watcher saw a stable prompt after a resume or an unconfirmed turn end.
+    /// The writer rechecks the task and binding before accepting this snapshot.
     Ready(Box<crate::watch::Snapshot>),
 }
 impl AgentsService {
@@ -531,6 +530,7 @@ impl AgentsService {
                                 candidate,
                                 from_launch,
                                 instruction,
+                                now_ms(),
                             ) else {
                                 return Ok(Err(None));
                             };
@@ -539,17 +539,17 @@ impl AgentsService {
                                 return Ok(Ok(None));
                             }
                         }
-                        // Judged once: the launch no longer waits for its first instruction.
+                        // Consume the same evidence that the watcher judged.
                         CodexTurnEnd::Ready(seen) => {
                             if !seen.current(&task, &binding) || !crate::watch::eligible(&task) {
                                 return Ok(Err(None));
                             }
-                            let Some(mut binding) =
-                                binding.filter(|b| b.awaits_first_instruction(&task))
-                            else {
+                            let Some(mut binding) = binding else {
                                 return Ok(Err(None));
                             };
-                            binding.resumed_session = false;
+                            if !binding.quiet_end(&mut task) {
+                                return Ok(Err(None));
+                            }
                             store::put_binding(tx, &id, &binding)?;
                             if !apply_event(
                                 &mut task,

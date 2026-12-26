@@ -1,5 +1,8 @@
 //! The rows of conversations. Writing goes through `AgentsService::chat_write`.
 
+mod first_send;
+pub(crate) use first_send::before_first_send;
+
 use super::apply::process_over;
 use super::model::*;
 use super::wire::TrustChoice;

@@ -201,6 +201,96 @@ test("every snapshot moves focus to review and rejects a repeated Enter and seco
   expect(wire.requests(method).map((p) => p.seen)).toEqual([[], [first], [second]]);
 });
 
+function showDatabase() {
+  render(
+    <RpcProvider client={wire.client}>
+      <DatabaseBlock path="ops.md" text={() => ""} onOpen={vi.fn()} onSource={vi.fn()} />
+    </RpcProvider>,
+  );
+}
+async function press(name: string | RegExp) {
+  const button = await screen.findByRole("button", { name });
+  await waitFor(() => expect(button).toHaveAttribute("aria-disabled", "false"));
+  await act(async () => {
+    fireEvent.click(button);
+  });
+}
+async function chooseNote() {
+  await press("기존 노트 추가…");
+  const query = await screen.findByRole("textbox", { name: "노트 찾기" });
+  fireEvent.change(query, { target: { value: "점검" } });
+  await press(/old.md/);
+  return query;
+}
+
+test("row dialogs wait for the saved field while the refreshed view is in flight", async () => {
+  const page = databasePage("ops.md", "empty");
+  const definition = {
+    ...page.definition!,
+    rev: "b",
+    fieldsRev: "b",
+    fields: [{ key: "due", name: "기한", type: "text" }],
+  };
+  wire.handlers["notes.database_view"] = () => page;
+  wire.handlers["notes.database_update"] = () => ({ definition });
+  showDatabase();
+  fireEvent.click(await screen.findByRole("button", { name: "속성…" }));
+  fireEvent.click(screen.getByRole("button", { name: "속성 추가" }));
+  fireEvent.change(screen.getByLabelText("이름"), { target: { value: "기한" } });
+  fireEvent.change(screen.getByLabelText("키"), { target: { value: "due" } });
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  wire.handlers["notes.database_view"] = async () => {
+    await held;
+    return { ...page, definition };
+  };
+  fireEvent.click(screen.getByRole("button", { name: "적용" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  act(() => wire.emit("notes.changed", { rev: "2", paths: ["ops.md"], databases: true }));
+  for (const name of ["기존 노트 추가…", "새 행"]) {
+    const button = screen.getByRole("button", { name });
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(button);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  }
+  await act(async () => release());
+  await chooseNote();
+  const saved = { ...database, fieldsRev: "b" };
+  expect(wire.requests("notes.row_preview")).toEqual([{ path: made.path, database: saved }]);
+  await press("추가");
+  await waitFor(() => expect(wire.requests(method)).toEqual([expect.objectContaining({ database: saved })]));
+});
+
+test("a foreign change before preview blocks attachment until explicit review, even across reconnect", async () => {
+  const page = databasePage("ops.md", "empty");
+  wire.handlers["notes.database_view"] = () => page;
+  const preview = wire.handlers["notes.row_preview"]!;
+  wire.handlers["notes.row_preview"] = (params) => {
+    if ((params.database as typeof database | null)?.fieldsRev === "a")
+      throw new RpcError("notes.state_changed", { what: "definition", current: null });
+    return preview(params);
+  };
+  showDatabase();
+  await chooseNote();
+  const review = await screen.findByRole("button", { name: "새 정의 확인" });
+  expect(review).toHaveAttribute("aria-disabled", "false");
+  act(() => wire.close());
+  expect(review).toHaveAttribute("aria-disabled", "true");
+  page.definition!.fieldsRev = "b";
+  await act(async () => wire.connect());
+  await waitFor(() => expect(review).toHaveAttribute("aria-disabled", "false"));
+  const add = screen.getByRole("button", { name: "추가" });
+  expect(add).toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(add);
+  expect(wire.requests(method)).toHaveLength(0);
+  fireEvent.click(review);
+  await press("추가");
+  await waitFor(() => expect(wire.requests(method)).toHaveLength(1));
+  expect(wire.requests(method)[0]?.database).toEqual({ ...database, fieldsRev: "b" });
+});
+
 test("reviewing a new definition retains the search but clears old attachment consent", async () => {
   let rev = "a";
   wire.handlers["notes.database_view"] = () => {
@@ -222,24 +312,8 @@ test("reviewing a new definition retains the search but clears old attachment co
     if (count < 4) throw new RpcError("notes.row_has_values", { values: [first] });
     return made;
   };
-  render(
-    <RpcProvider client={wire.client}>
-      <DatabaseBlock path="ops.md" text={() => ""} onOpen={vi.fn()} onSource={vi.fn()} />
-    </RpcProvider>,
-  );
-  const trigger = await screen.findByRole("button", { name: "기존 노트 추가…" });
-  await waitFor(() => expect(trigger).toHaveAttribute("aria-disabled", "false"));
-  fireEvent.click(trigger);
-  const query = await screen.findByRole("textbox", { name: "노트 찾기" });
-  fireEvent.change(query, { target: { value: "점검" } });
-  const item = await screen.findByRole("button", { name: /old.md/ });
-  await waitFor(() => expect(item).toHaveAttribute("aria-disabled", "false"));
-  fireEvent.click(item);
-  const press = async (name: string) => {
-    const button = await screen.findByRole("button", { name });
-    await waitFor(() => expect(button).toHaveAttribute("aria-disabled", "false"));
-    fireEvent.click(button);
-  };
+  showDatabase();
+  const query = await chooseNote();
   await press("추가");
   await press("그대로 추가");
   await screen.findByText(/새 정의를 확인한 뒤/);

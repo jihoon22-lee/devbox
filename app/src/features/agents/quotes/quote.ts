@@ -1,7 +1,7 @@
 // What is picked somewhere and goes along with an instruction: where it is from and its text, in which the stored
 // secrets are masked. Pure.
 import { shown } from "../chat/unseen";
-import { fenced, quoteForPrompt } from "../detail/quote";
+import { fenced, quoteForPrompt, showControls } from "../detail/quote";
 
 /** Claude can expand a file word even inside copied text. Never rewrite the instruction. */
 export function claudeFiles(text: string) {
@@ -103,6 +103,12 @@ export function canChange(source: QuoteSource): boolean {
   return source.kind === "note" || (source.kind === "diff" && source.side === "new");
 }
 
+function quoted(source: QuoteSource, text: string) {
+  const label = showControls("title" in source ? source.title : source.path);
+  const visible = "title" in source ? { ...source, title: label.text } : { ...source, path: label.text };
+  return { where: sourceText(visible), body: fenced(text, label.names) };
+}
+
 /** The one text that is sent: what the user wrote, then each quote with what the user says about it. */
 export function instructionOf(text: string, quotes: Quote[], confirmed: boolean | "terminal" = false): string {
   if (!quotes.length) return text;
@@ -111,9 +117,10 @@ export function instructionOf(text: string, quotes: Quote[], confirmed: boolean 
     if (confirmed === "terminal" && changed !== "changed") return " (인용한 때의 내용. 지금 내용과 견주지 못했음)";
     return " (인용한 때의 내용. 지금은 바뀌었음)";
   };
-  const parts = quotes.map(({ source, text, note, changed }, at) =>
-    [`[인용 ${at + 1}] ${sourceText(source)}${status(changed)}`, fenced(text), note.trim()].filter(Boolean).join("\n"),
-  );
+  const parts = quotes.map(({ source, text, note, changed }, at) => {
+    const { where, body } = quoted(source, text);
+    return [`[인용 ${at + 1}] ${where}${status(changed)}`, body, note.trim()].filter(Boolean).join("\n");
+  });
   return [text.trimEnd(), ...parts].filter(Boolean).join("\n\n");
 }
 
@@ -129,9 +136,10 @@ export function terminalText(source: QuoteSource, text: string): string {
   if ("from" in source && source.from !== undefined) {
     const { path, from, to = from } = source;
     const side = source.kind === "diff" || source.kind === "turn" ? (source.side ?? "new") : "new";
-    return quoteForPrompt(shown(path), { side, from, to, text });
+    return quoteForPrompt(path, { side, from, to, text }, shown);
   }
-  return `${sourceText(source)}:\n${fenced(text)}\n`;
+  const { where, body } = quoted(source, text);
+  return `${where}:\n${body}\n`;
 }
 
 /** The SHA-256 of a text, in hexadecimal digits. */

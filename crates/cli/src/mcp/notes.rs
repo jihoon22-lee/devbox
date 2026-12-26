@@ -6,7 +6,7 @@ pub(super) fn tools(write: bool) -> Vec<Tool> {
     let mut out = vec![
         tool(
             "devbox_notes_search",
-            "노트 본문에서 검색합니다(최대 20개).",
+            "노트 제목과 본문에서 최대 20개를 찾습니다. 본문에서 찾은 글(found.text)은 결과마다 최대 256자입니다.",
             &["text"],
         ),
         tool(

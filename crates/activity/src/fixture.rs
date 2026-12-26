@@ -62,6 +62,10 @@ pub fn fixture() -> Ax {
 
 /// `activity` is the `[activity]` table text in `config.toml`.
 pub fn fixture_with(activity: &str) -> Ax {
+    fixture_with_machine(activity, None)
+}
+
+pub fn fixture_with_machine(activity: &str, machine: Option<ThisMachine>) -> Ax {
     let tmp = tempfile::tempdir().expect("owned fixture directory");
     let base = tmp.path().canonicalize().expect("canonical fixture");
     let config_dir = base.join("config");
@@ -80,7 +84,7 @@ pub fn fixture_with(activity: &str) -> Ax {
         calls: AtomicUsize::new(0),
     });
     let projects: Arc<Mutex<Vec<ProjectMatch>>> = Arc::default();
-    let svc = service(&db, &hub, &sink, &projects, &config_dir, &base, activity);
+    let svc = service(&db, &hub, &sink, &projects, &config_dir, machine, activity);
     Ax {
         _tmp: tmp,
         exports_dir: base.join("exports"),
@@ -100,12 +104,12 @@ fn service(
     sink: &Arc<FlakySink>,
     projects: &Arc<Mutex<Vec<ProjectMatch>>>,
     config_dir: &std::path::Path,
-    base: &std::path::Path,
+    machine: Option<ThisMachine>,
     activity: &str,
 ) -> Arc<ActivityService> {
     let table: toml::Table = activity.parse().expect("fixture [activity] toml");
     let list = projects.clone();
-    let names: ProjectNames = Arc::new(move || {
+    let names: ProjectNames = Arc::new(move |_| {
         let list = list.lock().expect("fixture projects").clone();
         Box::pin(async move { list })
     });
@@ -114,9 +118,12 @@ fn service(
         hub.clone(),
         ActivitySettings::from_table(&table),
         config_dir.to_path_buf(),
-        base.join("exports"),
+        config_dir.with_file_name("exports"),
         names,
     );
+    if let Some(machine) = machine {
+        config.machine = machine;
+    }
     config.sink = Some(sink.clone());
     Arc::new(ActivityService::new(config))
 }
@@ -124,18 +131,13 @@ fn service(
 impl Ax {
     /// A new service on the same database and config (a daemon restart).
     pub fn restart(&mut self) {
-        let base = self
-            .config_dir
-            .parent()
-            .expect("fixture base")
-            .to_path_buf();
         self.svc = service(
             &self.db,
             &self.hub,
             &self.sink,
             &self.projects,
             &self.config_dir,
-            &base,
+            None,
             "",
         );
     }

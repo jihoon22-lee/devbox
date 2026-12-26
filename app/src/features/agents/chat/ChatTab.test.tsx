@@ -425,6 +425,43 @@ test("the_boxes_that_speak_are_there_first", async () => {
   for (const box of said()) expect(boxes).toContain(box);
 });
 
+test.each(["send", "allow"])("a press of %s during reconnection never leaves after welcome", async (action) => {
+  fakeLayout();
+  const approving = action === "allow";
+  const state = approving ? { turn: running, requests: [2] } : {};
+  const rows = approving ? { ...history, items: [...history.items, requestRow(2)] } : history;
+  const wire = await mount(state, undefined, rows);
+  typeText("다음 지시");
+  const button = () => screen.getByRole("button", { name: approving ? "이번만 허용" : /^보내기/ });
+  const ready = () =>
+    waitFor(() => {
+      expect(button()).toBeEnabled();
+      expect(button()).not.toHaveAttribute("aria-disabled", "true");
+    });
+  await ready();
+  await act(async () => wire.close());
+  let welcome: unknown;
+  vi.spyOn(wire, "deliver").mockImplementationOnce((msg) => {
+    welcome = msg;
+  });
+  await act(async () => wire.connect());
+  expect(welcome).toMatchObject({ type: "welcome" });
+  expect(wire.client.state).toBe("reconnecting");
+  if (approving) expect(button()).toHaveAttribute("aria-disabled", "true");
+  else expect(button()).toBeDisabled();
+  fireEvent.click(button());
+  await act(async () => wire.deliver(welcome));
+  await waitFor(() => expect(wire.requests("agents.timeline")).toHaveLength(2));
+  await act(async () => wire.reply("agents.timeline", rows));
+  await waitFor(() => expect(wire.requests("agents.conversation")).toHaveLength(2));
+  await act(async () => wire.reply("agents.conversation", conversation("c", state)));
+  await ready();
+  expect(boxText()).toBe("다음 지시");
+  for (const method of ["agents.submit", "agents.respond"]) expect(wire.requests(method)).toHaveLength(0);
+  fireEvent.click(button());
+  await waitFor(() => expect(wire.requests(approving ? "agents.respond" : "agents.submit")).toHaveLength(1));
+});
+
 test("a_card_tells_what_it_asks", async () => {
   fakeLayout();
   const files = {

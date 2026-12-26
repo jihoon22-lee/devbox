@@ -402,3 +402,6 @@ fn an_expired_sample_keeps_an_older_start_and_new_report_separate() {
         },
     );
 }
+
+#[path = "send_codex_evidence_tests.rs"]
+mod evidence;

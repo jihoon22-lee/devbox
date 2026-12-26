@@ -382,3 +382,113 @@ async fn a_turn_that_begins_before_the_end_is_named() {
     }
     begins_meanwhile("agents.discard", true).await;
 }
+
+#[tokio::test]
+async fn closing_before_launch_withdraws_only_a_known_unsent_instruction() {
+    let mut chat = Chat::new();
+    chat.daemon
+        .extra_env
+        .push(("DEVBOX_TEST_FAULT".into(), "before.launch".into()));
+    chat.daemon.launch();
+    let client = chat.daemon.client().await;
+    let request = chat.request("wait");
+    let id = start(&client, request.clone()).await;
+    let params = json!({"id":id,"stopRunning":false});
+    assert_eq!(get(&client, &id).await["chat"]["generation"], 0);
+    let instruction = "SELECT state||':'||body FROM agents_instructions";
+    for (state, marker) in [("unknown", "null"), ("accepted", "null"), ("queued", "42")] {
+        chat.execute(&format!(
+            "UPDATE agents_instructions SET state='{state}', body=json_set(body,'$.sentMs',{marker})"
+        )).await;
+        let before = chat.query(instruction).await;
+        assert_eq!(before.len(), 1);
+        assert!(before[0].starts_with(state) && before[0].contains("wait"));
+        assert_eq!(
+            refused(&client, "agents.close", params.clone()).await.0,
+            "agents.bad_state"
+        );
+        assert_eq!(chat.query(instruction).await, before);
+        assert_eq!(get(&client, &id).await["state"], "preparing");
+    }
+    chat.execute("UPDATE agents_instructions SET body=json_set(body,'$.sentMs',null)")
+        .await;
+    let closed = call(&client, "agents.close", params).await;
+    assert_eq!(closed["chat"]["process"], "off");
+    assert_eq!(closed["state"], "closed");
+    std::fs::write(chat.daemon.home.path().join("launch"), "").expect("release");
+    until("the late launch was refused", || {
+        chat.log().contains("conversation closed before launch")
+    })
+    .await;
+    assert_eq!(start(&client, request).await, id);
+    assert_eq!(
+        chat.query("SELECT state FROM agents_instructions").await,
+        ["withdrawn"]
+    );
+    assert_eq!(chat.query("SELECT id FROM agents_tasks").await, [id]);
+    assert!(chat.told().is_empty() && nothing_runs(&chat));
+}
+
+#[tokio::test]
+async fn closing_before_launch_keeps_the_new_worktree_and_branch() {
+    let chat = Chat::faulted("before.launch");
+    let client = chat.daemon.client().await;
+    let config = "[agent]\ncopy=['local.txt']\n";
+    let project = project(&chat, &client, &[(".devbox/devbox.toml", config)]).await;
+    let repo = chat.daemon.home.path().join("projects/app");
+    std::fs::write(repo.join("local.txt"), "keep").expect("source");
+    let request = in_worktree(&project);
+    let id = start(&client, request.clone()).await;
+    let task = get(&client, &id).await;
+    let path = Path::new(task["worktreePath"].as_str().expect("worktree"));
+    let copied = path.join("local.txt");
+    until("worktree preparation", || copied.exists()).await;
+    let trees = || {
+        let out = chat
+            .daemon
+            .environment("git")
+            .current_dir(&repo)
+            .args(["worktree", "list", "--porcelain", "-z"])
+            .stdout(std::process::Stdio::piped())
+            .output()
+            .expect("worktree list");
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).expect("worktrees")
+    };
+    let before = trees();
+    assert!(before.contains(task["worktreePath"].as_str().expect("path")));
+    assert!(before.contains(task["branch"].as_str().expect("branch")));
+    let discard = ending(&client, "agents.discard", &id, false).await;
+    assert_eq!(
+        refused(&client, "agents.discard", discard).await.0,
+        "agents.bad_state"
+    );
+    let closed = ends(&client, "agents.close", &id, false).await;
+    assert_eq!(closed["closedHow"], "ended");
+    assert_eq!(closed["branch"], task["branch"]);
+    assert_eq!(closed["worktreePath"], task["worktreePath"]);
+    assert!(closed["closedHeadOid"].is_null());
+    std::fs::write(chat.daemon.home.path().join("launch"), "").expect("release");
+    until("the late launch was refused", || {
+        chat.log().contains("conversation closed before launch")
+    })
+    .await;
+    assert_eq!(start(&client, request).await, id);
+    let after = get(&client, &id).await;
+    assert_eq!(after["state"], "closed");
+    assert_eq!(after["chat"]["generation"], 0);
+    assert_eq!(after["chat"]["process"], "off");
+    assert_eq!(chat.query("SELECT id FROM agents_tasks").await, [id]);
+    assert_eq!(
+        chat.query("SELECT state FROM agents_instructions").await,
+        ["withdrawn"]
+    );
+    assert!(
+        chat.received()
+            .iter()
+            .all(|line| line.get("argv").is_none())
+    );
+    assert!(chat.told().is_empty() && nothing_runs(&chat));
+    assert_eq!(trees(), before);
+    assert_eq!(std::fs::read_to_string(copied).expect("copy"), "keep");
+}

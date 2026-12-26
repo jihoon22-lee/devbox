@@ -1,12 +1,44 @@
 //! Codex draws its composer and shortcuts while working too. Waiting patterns
 //! are checked separately, before a send or a resumed Ready judgement.
-use super::last_rows;
+use super::{Observation, codex_composer, last_rows};
+use std::time::{Duration, Instant};
+
+pub(super) const TURN_QUIET: Duration = Duration::from_secs(10);
+
+impl Observation {
+    pub(super) fn quiet_turn(&self, now: Instant) -> bool {
+        let task = &self.snapshot.task;
+        now.saturating_duration_since(self.since) >= TURN_QUIET
+            && self
+                .snapshot
+                .binding
+                .as_ref()
+                .is_some_and(|b| b.unproven_end(task))
+            && idle_after(&self.tail, task.follow_ups.last().map(|f| f.text.as_str()))
+    }
+}
+
+/// A pasted instruction may linger in the box while the tool processes Enter.
+pub(crate) fn idle_after(capture: &str, sent: Option<&str>) -> bool {
+    let Some(composer) = codex_composer(capture).filter(|c| c.ready) else {
+        return false;
+    };
+    let draft = composer.draft.trim();
+    if draft.starts_with("[Pasted Content ") {
+        return false;
+    }
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    draft.is_empty() || sent.is_none_or(|text| !words(text).starts_with(&words(draft)))
+}
 
 /// The last input row separates the transcript and progress area from the footer.
 /// Its own text can quote the status verbatim (codex-0.167.0/resume-ready.txt).
 pub(crate) fn shows_prompt(capture: &str) -> bool {
     let rows = last_rows(capture);
-    let Some(input) = rows.iter().rposition(|row| row.starts_with("› ")) else {
+    let Some(input) = rows
+        .iter()
+        .rposition(|row| *row == "›" || row.starts_with("› "))
+    else {
         return false;
     };
     let footer = &rows[input + 1..];

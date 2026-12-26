@@ -46,6 +46,33 @@ test("retry rejection is actionable and pending listeners clean up after unmount
   await act(async () => resolve(off));
   expect(off).toHaveBeenCalledOnce();
 });
+test.each([
+  ["다시 시도", null],
+  ["Debian 사용", "Debian"],
+])("WSL recovery announces once and accepts %s immediately", async (button, distro) => {
+  const reconnecting = {
+    ...status("reconnectingWsl", "2"),
+    distros: [
+      { name: "Ubuntu", version: 2, default: true },
+      { name: "Debian", version: 2, default: false },
+    ],
+  };
+  mocks.invoke.mockImplementation(async (cmd) => (cmd === "gate_status" ? status("checking") : undefined));
+  render(<ConnectionGate>native child</ConnectionGate>);
+  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("gate_status"));
+  const publish = mocks.listen.mock.calls[0]?.[1];
+  const notice = screen.getByRole("status");
+  act(() => publish({ payload: reconnecting }));
+  expect(notice).toHaveTextContent(/^WSL에 다시 연결하는 중$/);
+  act(() => publish({ payload: { ...reconnecting, revision: "3" } }));
+  expect(screen.getByRole("status")).toBe(notice);
+  await userEvent.click(screen.getByRole("button", { name: button }));
+  expect(mocks.invoke.mock.calls.filter(([cmd]) => cmd === "gate_retry")).toEqual([["gate_retry", { distro }]]);
+  await waitFor(() => expect(mocks.listen).toHaveBeenCalledTimes(2));
+  act(() => mocks.listen.mock.calls[1]?.[1]({ payload: status("setupFailed", "4") }));
+  expect(screen.queryByText("WSL에 다시 연결하는 중")).toBeNull();
+  expect(screen.getByText("WSL 쪽 설치에 실패했습니다")).toBeInTheDocument();
+});
 test("systemd instructions warn that shutdown ends running programs", () => {
   render(
     <GateView
@@ -155,6 +182,7 @@ test("an unreadable settings file names the file and the way back to defaults; i
 test("no pre-connection copy says 데몬, including details and an unreadable log", async () => {
   const states = [
     "checking",
+    "reconnectingWsl",
     "connecting",
     "deploying",
     "noWsl",

@@ -86,10 +86,6 @@ thread_local!(static FAIL_COPY: std::cell::Cell<bool> = const { std::cell::Cell:
 // Directory fsync makes publication and retention ordering durable on the WSL host.
 #[cfg(unix)]
 fn sync_directory(dir: &Path) -> Result<(), CoreError> {
-    #[cfg(test)]
-    if FAIL_SYNC.get() {
-        return Err(invalid("injected sync failure"));
-    }
     std::fs::File::open(dir)
         .and_then(|f| f.sync_all())
         .map_err(crate::io_err("sync backups directory"))
@@ -98,7 +94,9 @@ fn sync_directory(dir: &Path) -> Result<(), CoreError> {
 fn sync_directory(_: &Path) -> Result<(), CoreError> {
     Ok(())
 }
-mod receipt;
+mod publication;
+pub(crate) mod receipt;
+use publication::Cleanup;
 use receipt::Source;
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Receipt {
@@ -106,66 +104,15 @@ struct Receipt {
     batch: Vec<(String, u32)>,
     #[serde(default)]
     source: Option<Source>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    published: Option<publication::Published>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cleanup: Option<Cleanup>,
 }
-/// A stop right after the link leaves `name` without its receipt. The staged receipt
-/// and the staged copy that is the very same file prove Devbox made it; a file of that
-/// name alone proves nothing. Removes all three: the copy may predate work done since,
-/// so it is taken again, and the backup before stays until that one is published.
-#[cfg(unix)]
-fn discard_publication(dir: &Path, name: &str) -> Result<(), CoreError> {
-    use std::os::unix::fs::MetadataExt;
-    let identity = |path: &Path| {
-        std::fs::symlink_metadata(path)
-            .ok()
-            .filter(|m| m.file_type().is_file())
-            .map(|m| (m.dev(), m.ino()))
-    };
-    let Some(target) = identity(&dir.join(name)) else {
-        return Ok(());
-    };
-    for entry in std::fs::read_dir(dir).map_err(crate::io_err("read backups dir"))? {
-        let staged = entry.map_err(crate::io_err("read backups dir"))?.path();
-        let ours = staged
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.starts_with(".devbox-backup-") && n.ends_with(".receipt"));
-        let temporary = staged.with_extension("tmp");
-        if !ours || identity(&temporary) != Some(target) || identity(&staged).is_none() {
-            continue;
-        }
-        let names_target = std::fs::read(&staged)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Receipt>(&bytes).ok())
-            .is_some_and(|receipt| receipt.name == name);
-        if names_target {
-            // The copy goes first: the pair without it is only two leftover files.
-            std::fs::remove_file(dir.join(name))
-                .map_err(crate::io_err("remove unreceipted backup"))?;
-            let _ = std::fs::remove_file(staged);
-            let _ = std::fs::remove_file(temporary);
-            return sync_directory(dir);
-        }
-    }
-    Ok(())
-}
-#[cfg(not(unix))]
-fn discard_publication(_: &Path, _: &str) -> Result<(), CoreError> {
-    Ok(())
-}
-fn remove_previous(dir: &Path, old: &str, name: &str) -> Result<(), CoreError> {
-    if let Some(v) = old
-        .strip_prefix("devbox-pre-")
+fn valid_backup(name: &str) -> bool {
+    name.strip_prefix("devbox-pre-")
         .and_then(|s| s.strip_suffix(".db"))
-        && valid_version(v)
-        && old != name
-    {
-        match std::fs::remove_file(dir.join(old)) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(crate::io_err("remove previous owned backup")(e)),
-        }
-    }
-    Ok(())
+        .is_some_and(valid_version)
 }
 fn backup(
     conn: &Connection,
@@ -173,12 +120,7 @@ fn backup(
     version: &str,
     migrations: &[Migration],
 ) -> Result<i64, CoreError> {
-    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    let temporary = dir.join(format!(
-        ".devbox-backup-{}-{}.tmp",
-        std::process::id(),
-        SEQUENCE.fetch_add(1, Ordering::Relaxed)
-    ));
+    let temporary = publication::staging_path(dir);
     backup_at(conn, dir, version, migrations, &temporary)
 }
 fn backup_at(
@@ -191,7 +133,10 @@ fn backup_at(
     if std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink()) {
         return Err(invalid("backups directory must not be a symlink"));
     }
-    std::fs::create_dir_all(dir).map_err(crate::io_err("create backups dir"))?;
+    if !dir.exists() {
+        crate::permissions::directory(dir, "backups")
+            .map_err(crate::io_err("create backups dir"))?;
+    }
     let name = format!("devbox-pre-{version}.db");
     let target = dir.join(&name);
     // The ownership receipt prevents deleting unrelated prefix matches and identifies
@@ -215,43 +160,55 @@ fn backup_at(
     };
     if let Some(prior) = &previous {
         let old = &prior.name;
-        let valid = old
-            .strip_prefix("devbox-pre-")
-            .and_then(|s| s.strip_suffix(".db"))
-            .is_some_and(valid_version);
-        if !valid {
+        if !valid_backup(old) {
             return Err(invalid("invalid backup ownership receipt"));
         }
         if std::fs::symlink_metadata(dir.join(old)).is_ok_and(|m| !m.file_type().is_file()) {
             return Err(invalid("owned backup must be a regular file"));
         }
+        if let Some(cleanup) = &prior.cleanup {
+            // A restart can see the rename before its directory sync.
+            sync_directory(dir)?;
+            cleanup.finish(dir, old)?;
+        }
+    }
+    // The ticket belongs to the unfinished upgrade, even across releases.
+    let source = Source::read(conn)?;
+    let mut retire = previous.as_ref();
+    if let Some(old) = &previous
+        && let Some(prior) = &old.source
+        && source.matches_ticket(conn, prior)?
+        && dir.join(&old.name).is_file()
+    {
+        if source.rev == prior.rev {
+            return Ok(prior.ticket);
+        }
+        // An intermediate release wrote to the migrated prefix. Keep both rollback points.
+        retire = None;
     }
     if previous.as_ref().is_none_or(|r| r.name != name) {
-        discard_publication(dir, &name)?;
+        publication::discard_publication(dir, &name)?;
     }
     let owned_target = previous.as_ref().is_some_and(|r| r.name == name) && target.is_file();
-    let source = Source::read(conn)?;
-    let prior_source = previous.as_ref().and_then(|r| r.source.as_ref());
-    if owned_target
-        && previous.as_ref().is_some_and(|r| r.batch == batch)
-        && let Some(prior) = prior_source
-        && source.resumes(conn, prior)?
-    {
-        return Ok(prior.ticket);
-    }
     if !owned_target && std::fs::symlink_metadata(&target).is_ok() {
         return Err(invalid(
             "backup destination already exists without ownership receipt",
         ));
     }
-    let reserved = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(temporary)
-        .map_err(crate::io_err("reserve backup"))?;
+    let mut pending = Receipt {
+        name: name.clone(),
+        batch,
+        source: Some(source),
+        published: None,
+        cleanup: (!owned_target).then(|| Cleanup::new(dir, temporary, retire, source)),
+    };
+    let reserved =
+        crate::permissions::reserve(temporary).map_err(crate::io_err("reserve backup"))?;
     drop(reserved);
-    // The new name is linked but has no receipt: the staged files are its only proof.
-    let mut unproven = false;
+    #[cfg(test)]
+    backup_stop_tests::at(Stop::Reserve);
+    // Keep the proof from link until retention is durably complete.
+    let mut linked = false;
     let result = (|| {
         #[cfg(test)]
         if FAIL_COPY.get() {
@@ -263,24 +220,21 @@ fn backup_at(
                 .to_str()
                 .ok_or_else(|| invalid("backup path is not UTF-8"))?],
         )?;
-        std::fs::File::open(temporary)
-            .and_then(|f| f.sync_all())
-            .map_err(crate::io_err("sync backup"))?;
+        #[cfg(test)]
+        backup_stop_tests::at(Stop::Copy);
+        pending.published = Some(publication::sync_snapshot(temporary)?);
+        #[cfg(test)]
+        backup_stop_tests::at(Stop::Sync);
         let receipt_temp = temporary.with_extension("receipt");
         // Only clean up staging files after successful create_new ownership.
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&receipt_temp)
+        let mut file = crate::permissions::reserve(&receipt_temp)
             .map_err(crate::io_err("reserve backup receipt"))?;
         let receipt_result = (|| {
-            let bytes = serde_json::to_vec(&Receipt {
-                name: name.clone(),
-                batch,
-                source: Some(source),
-            })
-            .map_err(|_| std::io::Error::other("serialize backup receipt"))?;
+            let bytes = serde_json::to_vec(&pending)
+                .map_err(|_| std::io::Error::other("serialize backup receipt"))?;
             std::io::Write::write_all(&mut file, &bytes)?;
+            #[cfg(test)]
+            backup_stop_tests::at(Stop::Receipt);
             file.sync_all()
         })();
         drop(file);
@@ -293,30 +247,38 @@ fn backup_at(
                 source.archive(&target, dir)?;
                 std::fs::rename(temporary, &target)
                     .map_err(crate::io_err("replace owned backup"))?;
+                #[cfg(test)]
+                backup_stop_tests::at(Stop::Replace);
             } else {
+                // Both proof names must survive any crash that leaves the link.
+                sync_directory(dir)?;
                 std::fs::hard_link(temporary, &target).map_err(crate::io_err("publish backup"))?;
-                unproven = true;
+                linked = true;
+                #[cfg(test)]
+                backup_stop_tests::at(Stop::Link);
+            }
+            #[cfg(test)]
+            if FAIL_SYNC.get() {
+                return Err(invalid("injected sync failure"));
             }
             sync_directory(dir)?;
             std::fs::rename(&receipt_temp, &receipt)
                 .map_err(crate::io_err("publish backup receipt"))?;
-            unproven = false;
+            #[cfg(test)]
+            backup_stop_tests::at(Stop::Publish);
             Ok(())
         })();
-        if publish.is_err() && !unproven {
+        if publish.is_err() && !linked {
             let _ = std::fs::remove_file(&receipt_temp);
         }
         publish?;
         sync_directory(dir)?;
-        if let Some(prior) = previous
-            && prior.source.is_some_and(|old| old.id == source.id)
-        {
-            remove_previous(dir, &prior.name, &name)?;
+        if let Some(cleanup) = &pending.cleanup {
+            cleanup.finish(dir, &name)?;
         }
-        sync_directory(dir)?;
         Ok(source.ticket)
     })();
-    if !unproven {
+    if !linked {
         let _ = std::fs::remove_file(temporary);
     }
     result
@@ -378,6 +340,16 @@ impl Db {
             versions.insert(m.domain, m.version);
         }
         let existed = path.exists();
+        if !path.metadata().is_ok_and(|m| m.len() > 0) {
+            let mut wal = path.as_os_str().to_owned();
+            wal.push("-wal");
+            if std::fs::metadata(wal).is_ok_and(|m| m.len() > 0) {
+                return Err(invalid(
+                    "database missing or empty with a nonempty WAL; restore the database, WAL and SHM together",
+                ));
+            }
+        }
+        crate::permissions::prepare_database(path).map_err(crate::io_err("prepare database"))?;
         let mut conn = Connection::open(path)?;
         // A rejected connection may be the last WAL reader after a crash. Its
         // close must not checkpoint newer data into the database or remove WAL.
@@ -523,6 +495,10 @@ impl Db {
     }
 }
 impl DbConnections {
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub(crate) fn new(path: &Path, mut conn: Connection) -> Result<Self, CoreError> {
         let (writer, receiver) = mpsc::channel::<Job>();
         std::thread::Builder::new()
@@ -592,6 +568,10 @@ impl DbConnections {
 }
 #[cfg(test)]
 mod backup_resume_tests;
+#[cfg(test)]
+mod backup_stop_tests;
+#[cfg(test)]
+use backup_stop_tests::Stop;
 #[cfg(test)]
 mod durable_tests;
 #[cfg(test)]

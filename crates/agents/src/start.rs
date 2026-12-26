@@ -40,6 +40,14 @@ pub struct StartPlan {
     pub port: u16,
 }
 
+pub(crate) fn write_start_script(
+    script: &std::path::Path,
+    plan: &StartPlan,
+) -> std::io::Result<opencode::PolicyFile> {
+    crate::prepare::private_file(script, &render_start_script(plan), true)?;
+    opencode::write_policy(plan)
+}
+
 pub fn render_start_script(p: &StartPlan) -> String {
     let dv = sh_quote(&p.devbox);
     let mut s = String::from("#!/usr/bin/env bash\n# devbox 에이전트 시작 스크립트(자동 생성)\n");
@@ -52,6 +60,9 @@ pub fn render_start_script(p: &StartPlan) -> String {
         ("DEVBOX_PROMPT_FILE", p.prompt_file.as_deref().unwrap_or("")),
     ] {
         s.push_str(&format!("export {key}={}\n", sh_quote(value)));
+    }
+    if p.variables.iter().any(|(key, _)| *key == opencode::CONTENT) {
+        s.push_str(&opencode::load_policy(p));
     }
     let phase = sh_quote(&p.phase_file);
     s.push_str("hold_terminal() { echo '[devbox] 작업이 끝났습니다. 에이전트 화면에서 다음 동작을 선택하세요.'; while IFS= read -r discarded; do :; done; exit 0; }\n");
@@ -87,6 +98,10 @@ pub fn render_start_script(p: &StartPlan) -> String {
         None => {}
     }
     for (name, value) in &p.variables {
+        if *name == opencode::CONTENT {
+            s.push_str("export OPENCODE_CONFIG_CONTENT=\"$devbox_before\"\nunset devbox_before\n");
+            continue;
+        }
         s.push_str(&format!("export {name}={}\n", sh_quote(value)));
     }
     // Asked before the plugin is configured, so the question loads nothing of devbox's.
@@ -96,17 +111,7 @@ pub fn render_start_script(p: &StartPlan) -> String {
         tool.push_str(option);
     }
     if let (Hooks::Opencode, Some(plugin)) = (p.hooks, &p.hook_file) {
-        // opencode merges this into the user's own config, so their plugins still load.
-        let content = p
-            .variables
-            .iter()
-            .find(|(name, _)| *name == "OPENCODE_CONFIG_CONTENT");
-        let config =
-            opencode::with_plugin(content.map(|(_, value)| value.as_str()), file_url(plugin));
-        s.push_str(&format!(
-            "export OPENCODE_CONFIG_CONTENT={}\n",
-            sh_quote(&config)
-        ));
+        s.push_str(&opencode::plugin_lines(p, &file_url(plugin), &dv));
     }
     match p.hooks {
         Hooks::Claude => {

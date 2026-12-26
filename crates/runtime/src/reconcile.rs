@@ -45,7 +45,7 @@ impl RuntimeService {
     /// going off included, left no more than its files.
     async fn reconcile(&self, id: &str, starting: bool) -> R<Run> {
         let _guard = self.run_lock(id).await;
-        self.observe_locked(id, starting, false).await
+        self.observe_locked(id, starting, None).await
     }
 
     /// Retry observation alone. systemd may have received the request even
@@ -60,7 +60,7 @@ impl RuntimeService {
                 tokio::time::sleep(Duration::from_millis(delay)).await;
             }
             if let Ok(run) = self
-                .observe_locked(&submitted.run.id, false, ambiguous)
+                .observe_locked(&submitted.run.id, false, Some(ambiguous))
                 .await
             {
                 return Ok(run);
@@ -68,12 +68,26 @@ impl RuntimeService {
         }
         // No trustworthy observation. Preserve the unit for Stop and later
         // reconciliation; the schedule itself must not report a failure.
-        self.save_run_as(submitted, ScheduleOutcome::Unknown)
-            .await?;
+        if let Some(claim) = &submitted.schedule {
+            // The starting row is already durable. A failed claim write is queued
+            // by finish_schedule and must not replace the observation error.
+            let _ = self
+                .finish_schedule(
+                    claim.clone(),
+                    ScheduleOutcome::Unknown,
+                    Some(submitted.run.id.clone()),
+                )
+                .await;
+        }
         Err(RuntimeError::OutcomeUnknown.into())
     }
 
-    async fn observe_locked(&self, id: &str, starting: bool, ambiguous: bool) -> R<Run> {
+    async fn observe_locked(
+        &self,
+        id: &str,
+        starting: bool,
+        submission_ambiguous: Option<bool>,
+    ) -> R<Run> {
         let mut value = self.stored(id).await?;
         self.verify_unit(&value.run)?;
         let before = value.clone();
@@ -105,9 +119,9 @@ impl RuntimeService {
                 _ => tracing::warn!("the end of a run without its folder is not recorded"),
             }
         }
-        let record = store.read().internal("read execution exit")?.filter(|r| {
-            Some(&r.attempt_id) == current.as_ref() && r.ended_ms >= value.run.started_ms
-        });
+        let record = store
+            .current_exit(current.as_deref())
+            .internal("read execution exit")?;
         let active = matches!(
             unit.active_state.as_str(),
             "active" | "activating" | "deactivating"
@@ -169,7 +183,7 @@ impl RuntimeService {
                 value.run.state = RunState::Running;
                 value.run.ended_ms = None;
             } else {
-                if ambiguous {
+                if submission_ambiguous == Some(true) {
                     return Err(RuntimeError::OutcomeUnknown.into());
                 }
                 value.run.state = RunState::Failed;
@@ -208,7 +222,18 @@ impl RuntimeService {
             } else {
                 ScheduleOutcome::from_run_state(value.run.state)
             };
-            let rev = self.save_run_as(&value, outcome).await?;
+            let rev = match self.save_run_as(&value, outcome).await {
+                // Initialization starts the worker that will persist this queued exit.
+                Err(_) if starting && self.schedule_results.queued_exit(&value) => {
+                    return Ok(value.run);
+                }
+                // The scheduled start already has a durable row and claim. A failed write
+                // cannot undo the observation or make the worker finish it as unknown.
+                Err(_) if submission_ambiguous.is_some() && value.schedule.is_some() => {
+                    return Ok(value.run);
+                }
+                result => result?,
+            };
             if let Some(reason) = alert {
                 raise(&self.hub, rev, &service_notification(&value.run, reason));
             }

@@ -273,8 +273,12 @@
     min-height: 0;
   }
 }
-/* Half a pane of a window of 1280x800, and one alone in it: there would be little room for the messages. */
-@container (height < 760px) {
+/* Keep the title, metrics and actions behind one disclosure on ordinary screens.
+   Alerts remain visible and scroll together when several arrive at once. */
+@container (height < 840px) {
+  .about:not([data-open]) {
+    max-height: min(25cqh, 10rem);
+  }
   .detail .unfold {
     display: inline-flex;
   }

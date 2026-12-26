@@ -52,7 +52,8 @@ const look = EditorView.theme({
   "&.cm-focused": { outline: "none" },
   ".cm-scroller": { fontFamily: "inherit", lineHeight: "20px", maxHeight: "212px", overflowY: "auto" },
   // Not as wide as the line of an empty box would like to be.
-  ".cm-content": { minWidth: "0", padding: "6px 0", caretColor: "var(--fg)" },
+  // The enclosing editor already has a focus outline.
+  ".cm-content": { boxShadow: "none", outline: "none", minWidth: "0", padding: "6px 0", caretColor: "var(--fg)" },
   ".cm-line": { padding: "0 var(--space-2)" },
   // One line: an empty box is no higher for it. All of it is in `aria-placeholder`.
   ".cm-placeholder": {

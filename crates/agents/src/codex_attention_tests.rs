@@ -323,6 +323,7 @@ async fn unscoped_notify_can_discover_the_primary_but_cannot_switch_conversation
             turn_id: "one".into(),
             cwd: f.workdir.clone(),
             message: Some("done".into()),
+            last_input: None,
         },
         verified: Box::new(verified.clone()),
         from_launch,

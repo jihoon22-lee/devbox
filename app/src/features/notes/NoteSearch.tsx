@@ -63,6 +63,7 @@ export function NoteResults() {
               path={hit.path}
               title={hit.title}
               folder={folderOf(hit.path)}
+              hit={hit}
               snippet={hit.snippet}
               menuLabel={`${hit.title} 메뉴`}
               menu={menuOf(hit.path)}

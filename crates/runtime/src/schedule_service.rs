@@ -124,29 +124,37 @@ impl RuntimeService {
                 captured = Some(std::sync::Arc::new(open));
             }
             let snapshot = captured.clone().expect("startup claims");
-            let settled = self
-                .db
-                .write_checked(move |tx| {
-                    let owners = schedule_store::settle_open(tx, &snapshot)?;
-                    Ok(if owners.is_empty() {
-                        Err(())
-                    } else {
-                        Ok(owners)
-                    })
-                })
-                .await;
-            match settled {
-                Ok(Ok((owners, rev))) => {
-                    for owner in owners {
-                        self.changed(&owner, rev);
-                    }
-                    return;
-                }
-                Ok(Err(())) => return,
-                Err(_) => continue,
+            if self.settle_captured(snapshot).await.is_ok() {
+                return;
             }
         }
+        if let Some(snapshot) = captured {
+            self.schedule_results.defer_open(snapshot);
+        }
         tracing::warn!("open schedule claims are not settled");
+    }
+
+    pub(crate) async fn settle_captured(
+        &self,
+        snapshot: std::sync::Arc<Vec<schedule_store::Open>>,
+    ) -> Result<(), CoreError> {
+        let settled = self
+            .db
+            .write_checked(move |tx| {
+                let owners = schedule_store::settle_open(tx, &snapshot)?;
+                Ok(if owners.is_empty() {
+                    Err(())
+                } else {
+                    Ok(owners)
+                })
+            })
+            .await?;
+        if let Ok((owners, rev)) = settled {
+            for owner in owners {
+                self.changed(&owner, rev);
+            }
+        }
+        Ok(())
     }
 
     /// A read-only view of unresolved skips. No timers, authorization, launch
@@ -271,6 +279,10 @@ impl RuntimeService {
         outcome: ScheduleOutcome,
         run: Option<String>,
     ) -> Result<(), ScheduleFailure> {
+        if self.schedule_results.terminal(&claim) {
+            // A runner and its worker can report the same occurrence. The first result wins.
+            return Ok(());
+        }
         self.record_schedule_result(claim, outcome, run, None).await
     }
 
@@ -279,7 +291,18 @@ impl RuntimeService {
         claim: ScheduleClaim,
         stamp: String,
     ) -> Result<(), ScheduleFailure> {
-        self.record_schedule_result(claim, ScheduleOutcome::SkippedTrust, None, Some(stamp))
+        // A delayed write still settles this claim, but may only publish against
+        // the definition and consent in place when the rejection was observed.
+        let owner = RunOwner::of(claim.project_id.as_deref());
+        let id = claim.schedule_id.clone();
+        let rejection = self
+            .db
+            .read(move |tx| schedule_store::state(tx, &owner, &id))
+            .await
+            .ok()
+            .flatten()
+            .map(|expected| schedule_store::Rejection { stamp, expected });
+        self.record_schedule_result(claim, ScheduleOutcome::SkippedTrust, None, rejection)
             .await
     }
 
@@ -288,7 +311,30 @@ impl RuntimeService {
         claim: ScheduleClaim,
         outcome: ScheduleOutcome,
         run: Option<String>,
-        rejected_stamp: Option<String>,
+        rejection: Option<schedule_store::Rejection>,
+    ) -> Result<(), ScheduleFailure> {
+        let result = self
+            .persist_schedule_result(claim.clone(), outcome, run.clone(), rejection.clone())
+            .await;
+        if result.is_err() {
+            self.schedule_results.defer(
+                claim,
+                crate::schedule_results::ResultWrite::Claim {
+                    outcome,
+                    run,
+                    rejection,
+                },
+            );
+        }
+        result
+    }
+
+    pub(crate) async fn persist_schedule_result(
+        &self,
+        claim: ScheduleClaim,
+        outcome: ScheduleOutcome,
+        run: Option<String>,
+        rejection: Option<schedule_store::Rejection>,
     ) -> Result<(), ScheduleFailure> {
         let event_claim = claim.clone();
         let event_run = run.clone();
@@ -299,8 +345,8 @@ impl RuntimeService {
                 move |tx| {
                     let (changed, mut alert) =
                         schedule_store::finish(tx, &claim, outcome, run.as_deref())?;
-                    if changed && let Some(stamp) = rejected_stamp {
-                        alert = schedule_store::mark_trust_notice(tx, &claim, &stamp)?;
+                    if changed && let Some(rejection) = rejection {
+                        alert = schedule_store::mark_trust_notice(tx, &claim, &rejection)?;
                     }
                     Ok(Ok::<_, RuntimeError>((changed, alert)))
                 },

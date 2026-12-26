@@ -278,7 +278,7 @@ impl SearchService {
             && let Some(q) = fts_query(text)
         {
             let marks = compile(&q.highlight, true, false).internal("compile note highlight")?;
-            return Ok(Mode::Fts(q.expr, marks));
+            return Ok(Mode::Fts(q.expr, marks, text.to_owned()));
         }
         Ok(Mode::Scan(matcher.clone()))
     }
@@ -443,6 +443,9 @@ impl SearchService {
                 line: None,
                 snippet: h.snippet,
                 ranges_utf16: h.ranges_utf16,
+                title_ranges_utf16: h.title_ranges_utf16,
+                found: h.found,
+                column_utf16: None,
             })
             .collect();
         chunks.whole(Scope::Notes, items, truncated, last).await

@@ -11,6 +11,7 @@ mod history;
 pub mod hooks;
 mod import;
 pub mod model;
+pub mod opencode_config;
 mod past;
 pub mod plan;
 pub mod plugin_event;

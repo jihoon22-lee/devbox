@@ -4,6 +4,7 @@
 pub mod attribution;
 pub mod event;
 pub mod idle;
+pub mod place;
 pub mod privacy;
 pub mod sessionizer;
 

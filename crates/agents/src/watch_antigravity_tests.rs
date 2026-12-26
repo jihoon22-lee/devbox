@@ -62,7 +62,7 @@ fn only(index: usize) -> WaitingPatterns {
     let all = patterns();
     WaitingPatterns {
         tail: vec![all.tail[index].clone()],
-        screen: Vec::new(),
+        ..Default::default()
     }
 }
 

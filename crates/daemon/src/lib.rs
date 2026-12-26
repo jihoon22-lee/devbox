@@ -2,6 +2,7 @@ mod agent_test;
 mod app_only;
 mod debug;
 mod dedupe;
+mod distro;
 pub mod doctor;
 pub mod env_file;
 mod exe;
@@ -264,19 +265,37 @@ fn build_services_with_runtime(
                 })
         })
     }));
-    let index = devbox_core::IndexDb::open(&paths.index_db_path)?;
+    let (index, (knowledge, api)) = devbox_core::IndexDb::open_with_domains(
+        &paths.index_db_path,
+        |index| -> anyhow::Result<_> {
+            let knowledge = knowledge::build(
+                &paths,
+                (
+                    notes.clone(),
+                    search.clone().unwrap_or_default(),
+                    config.pc.name.clone(),
+                ),
+                &db,
+                index,
+                &hub,
+                &projects,
+            )?;
+            // API starts its background writer immediately, so construct it last.
+            let api = Arc::new(devbox_api::ApiService::new(
+                db.clone(),
+                index.clone(),
+                paths.clone(),
+                projects.clone(),
+                secrets.clone(),
+            )?);
+            Ok((knowledge, api))
+        },
+    )?;
     let webhooks = Arc::new(devbox_webhooks::WebhooksService::new(
         db.clone(),
         hub.clone(),
         paths.data_dir.join("webhooks"),
     ));
-    let api = Arc::new(devbox_api::ApiService::new(
-        db.clone(),
-        index.clone(),
-        paths.clone(),
-        projects.clone(),
-        secrets.clone(),
-    )?);
     let api_collections = Arc::new(devbox_api::CollectionsService::new(
         db.clone(),
         hub.clone(),
@@ -288,14 +307,6 @@ fn build_services_with_runtime(
             .with_execution(execution)
             .with_secrets(secrets.clone()),
     );
-    let knowledge = knowledge::build(
-        &paths,
-        (notes, search.unwrap_or_default(), config.pc.name.clone()),
-        &db,
-        &index,
-        &hub,
-        &projects,
-    )?;
     let activity = knowledge::activity(&paths, activity, &db, &hub, &projects);
     let folders = devbox_folders::FoldersService::new(paths.private_dirs());
     let git = source_git::service(&hub);
