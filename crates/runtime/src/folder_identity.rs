@@ -46,6 +46,62 @@ fn identity(at: &Path) -> Option<String> {
     Some(parts)
 }
 
+use std::sync::{LazyLock, Mutex};
+use tokio::sync::{Semaphore, watch};
+
+type Key = (std::path::PathBuf, Vec<std::path::PathBuf>);
+type Probe = Option<Result<(String, Option<String>), RuntimeError>>;
+static PROBES: LazyLock<Mutex<HashMap<Key, watch::Receiver<Probe>>>> =
+    LazyLock::new(Default::default);
+static READERS: Semaphore = Semaphore::const_new(2);
+
+// A timed out waiter cannot cancel an OS call. The blocking worker owns both
+// the permit and the entry until it returns, including when every waiter left.
+async fn probe(paths: &Paths, dir: &Path) -> Probe {
+    let key = (dir.to_owned(), paths.private_dirs());
+    let existing = PROBES.lock().expect("folder reads").get(&key).cloned();
+    let mut result = if let Some(result) = existing {
+        result
+    } else {
+        let permit = READERS.acquire().await.ok()?;
+        let mut probes = PROBES.lock().expect("folder reads");
+        probes
+            .entry(key.clone())
+            .or_insert_with(|| {
+                let paths = paths.clone();
+                let (send, receive) = watch::channel(None);
+                tokio::task::spawn_blocking(move || {
+                    let _permit = permit;
+                    let answer = read(&paths, &key.0);
+                    PROBES.lock().expect("folder reads").remove(&key);
+                    send.send_replace(answer);
+                });
+                receive
+            })
+            .clone()
+    };
+    result.changed().await.ok()?;
+    result.borrow_and_update().clone()
+}
+
+fn read(paths: &Paths, dir: &Path) -> Probe {
+    #[cfg(test)]
+    probes::block(dir);
+    let resolved = dir.canonicalize().ok()?;
+    let text = resolved
+        .to_str()
+        .filter(|s| !s.chars().any(char::is_control))?;
+    if !dir.join(".").metadata().ok()?.is_dir() {
+        return None;
+    }
+    if paths.is_private(&resolved) {
+        return Some(Err(RuntimeError::FolderPrivate {
+            path: dir.display().to_string(),
+        }));
+    }
+    Some(Ok((text.to_owned(), identity(dir))))
+}
+
 impl FolderCheck {
     /// Keep every potentially blocking operation, including the private roots, under
     /// the same deadline. For the wrapper, inspect "." itself, even after a rename.
@@ -58,43 +114,22 @@ impl FolderCheck {
         let invalid = || RuntimeError::FolderInvalid {
             path: at.display().to_string(),
         };
-        let dir = at.to_owned();
-        let paths = paths.clone();
-        let check = async move {
+        let check = async {
             #[cfg(test)]
             if self.silent || crate::personal::SILENT_FOLDER.try_with(|()| ()).is_ok() {
                 std::future::pending::<()>().await;
             }
-            tokio::task::spawn_blocking(move || {
-                let resolved = dir.canonicalize().ok()?;
-                let text = resolved
-                    .to_str()
-                    .filter(|s| !s.chars().any(char::is_control))?;
-                // Stat of dir/. needs search permission on the final directory itself.
-                if !dir.join(".").metadata().ok()?.is_dir() {
-                    return None;
-                }
-                if paths.is_private(&resolved) {
-                    return Some(Err(RuntimeError::FolderPrivate {
-                        path: dir.display().to_string(),
-                    }));
-                }
-                let id = if identify {
-                    Some(identity(&dir)?)
-                } else {
-                    None
-                };
-                Some(Ok((text.to_owned(), id)))
-            })
-            .await
-            .ok()
-            .flatten()
+            probe(paths, at).await
         };
-        tokio::time::timeout(self.wait, check)
+        let (path, id) = tokio::time::timeout(self.wait, check)
             .await
             .ok()
             .flatten()
-            .ok_or_else(invalid)?
+            .ok_or_else(invalid)??;
+        if identify && id.is_none() {
+            return Err(invalid());
+        }
+        Ok((path, if identify { id } else { None }))
     }
 
     pub(crate) async fn unchanged(
@@ -177,3 +212,7 @@ impl RuntimeService {
         .await
     }
 }
+
+#[cfg(test)]
+#[path = "folder_probe_tests.rs"]
+pub(crate) mod probes;
