@@ -168,17 +168,26 @@ impl Tmux {
             other => other.map(drop),
         }
     }
-    /// Whether the running server carries Shift+Enter as an extended key, by its `#{version}`
-    /// and [`supports_extended_keys`]. Not `tmux -V`: that names the binary on PATH, and the
-    /// server can be older after an upgrade or a PATH change. It starts no server, and any
-    /// failure is false. `name` only gives the query a target, as `capture_history` does.
+    /// The server can outlive a binary upgrade, so ask it directly instead of using `tmux -V`.
     pub async fn extended_keys(&self, name: &str) -> bool {
-        let Ok(target) = Self::target(name) else {
-            return false;
-        };
-        self.run(&["display-message", "-p", "-t", &target, "#{version}"])
-            .await
-            .is_ok_and(|version| supports_extended_keys(&version))
+        matches!(self.attach_keys(name, false).await, Ok(Some(true)))
+    }
+    /// None means the session is missing. Even then display-message can print the version.
+    pub(crate) async fn attach_keys(
+        &self,
+        name: &str,
+        read_only: bool,
+    ) -> Result<Option<bool>, TmuxError> {
+        if !read_only {
+            let fields = "#{session_name} #{version}";
+            let query = ["display-message", "-p", "-t", &Self::target(name)?, fields];
+            if let Ok(answer) = self.run(&query).await {
+                let (session, version) = answer.split_once(' ').unwrap_or_default();
+                return Ok((session == name).then(|| supports_extended_keys(version)));
+            }
+        }
+        // A version query failure disables extended keys but must still check the session.
+        Ok(self.session_present(name).await?.then_some(false))
     }
     async fn wait_ready(&self, deadline: Duration) -> Result<(), TmuxError> {
         tokio::time::timeout(deadline, async {

@@ -111,18 +111,17 @@ impl TerminalService {
             .await
             .internal("find terminal")?
             .is_none()
-            || !self
-                .tmux
-                .list()
-                .await
-                .map_err(tmux_error)?
-                .iter()
-                .any(|session| session.name == p.id)
         {
             return Err(TerminalError::NotFound { id: p.id }.into());
         }
-        // Asked on every writable attach and never kept: the server can be replaced while the daemon runs.
-        let extended_keys = !p.read_only && self.tmux.extended_keys(&p.id).await;
+        let Some(extended_keys) = self
+            .tmux
+            .attach_keys(&p.id, p.read_only)
+            .await
+            .map_err(tmux_error)?
+        else {
+            return Err(TerminalError::NotFound { id: p.id }.into());
+        };
         if ctx.cancel.is_cancelled() {
             return Err(TerminalError::StreamUnavailable {}.into());
         }

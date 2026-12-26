@@ -313,15 +313,18 @@ async fn only_writable_attachments_query_the_running_server_for_extended_keys() 
         &wrapper,
         &format!(
             r#"#!/bin/sh
+case "$5" in
+    list-sessions|has-session|display-message)
+        echo "$5" >> "$DEVBOX_TEST_TERMINAL_SERVER_VERSION/checks" ;;
+esac
 for arg in "$@"; do
     case "$arg" in
         -V) exec cat "$DEVBOX_TEST_TERMINAL_SERVER_VERSION/client-version" ;;
-        '#{{version}}')
+        '#{{session_name}} #{{version}}')
             touch "$DEVBOX_TEST_TERMINAL_SERVER_VERSION/queried"
             read -r version < "$DEVBOX_TEST_TERMINAL_SERVER_VERSION/server-version"
             if [ "$version" = fail ]; then echo 'fixture: no version' >&2; exit 1; fi
-            echo "$version"
-            exit 0 ;;
+            exec {real} "$1" "$2" "$3" "$4" display-message -p -t "$8" '#{{session_name}} '"$version" ;;
     esac
 done
 exec {real} "$@"
@@ -378,6 +381,8 @@ async fn server_version_child(dir: std::path::PathBuf) {
     ] {
         std::fs::write(dir.join("client-version"), format!("{client}\n")).expect("version");
         std::fs::write(dir.join("server-version"), format!("{server}\n")).expect("version");
+        let checks = dir.join("checks");
+        std::fs::write(&checks, "").expect("reset checks");
         let closed = CancellationToken::new();
         let (_input, input) = tokio::sync::mpsc::channel(4);
         let ctx = devbox_protocol::Ctx {
@@ -417,6 +422,39 @@ async fn server_version_child(dir: std::path::PathBuf) {
             attached.extended_keys, expected,
             "tmux -V {client:?}, server {server:?}"
         );
+        let probes = std::fs::read_to_string(checks).expect("attach checks");
+        if server != "fail" {
+            assert_eq!(probes.lines().count(), 1, "attach preflight: {probes}");
+        }
+        assert!(!probes.contains("list-sessions"), "{probes}");
         closed.cancel();
+    }
+    h.terminal
+        .tmux()
+        .kill_session(&terminal.id)
+        .await
+        .expect("end session");
+    for read_only in [false, true] {
+        let error = h
+            .terminal
+            .attach(
+                devbox_protocol::Ctx {
+                    channel: 0,
+                    cancel: Default::default(),
+                    streams: None,
+                },
+                AttachSession {
+                    id: terminal.id.clone(),
+                    cols: 80,
+                    rows: 24,
+                    read_only,
+                },
+            )
+            .await
+            .expect_err("ended session");
+        assert!(matches!(
+            error,
+            devbox_protocol::Fail::Domain(TerminalError::NotFound { .. })
+        ));
     }
 }
