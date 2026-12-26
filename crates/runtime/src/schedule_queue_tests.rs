@@ -119,3 +119,53 @@ async fn review_project_read_cannot_suspend_personal_timers() {
     gate[1].notify_one();
     watch.await.expect("watch").expect("started").stop().await;
 }
+
+#[tokio::test]
+async fn look_restored_project_is_scheduled_after_watcher_baseline() {
+    if !crate::fake_manager_test_support::in_a_fake_manager(
+        module_path!(),
+        "look_restored_project_is_scheduled_after_watcher_baseline",
+    ) {
+        return;
+    }
+    static CONFIG: OnceLock<std::path::PathBuf> = OnceLock::new();
+    let f = fixture().await;
+    f.define("task", "true", SaveTo::ThisPc).await;
+    define_schedule(&f, "0 12 1 1 *", MissedPolicy::RunOnce).await;
+    f.write("invalid = [");
+    CONFIG
+        .set(f.root.path().join("repo/.devbox/devbox.toml"))
+        .expect("config");
+    f.runs
+        .initialize_with(
+            |send, paths| {
+                std::fs::remove_file(CONFIG.get().expect("config")).expect("restored");
+                crate::watch::create_watcher(send, paths)
+            },
+            Duration::from_secs(60),
+        )
+        .await
+        .expect("initialize");
+    let ready = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if f.db
+                .read(|tx| {
+                    tx.query_row(
+                        "SELECT count(*) FROM runtime_schedule_state WHERE id='daily'",
+                        [],
+                        |r| r.get::<_, i64>(0),
+                    )
+                })
+                .await
+                .expect("state")
+                == 1
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await;
+    f.runs.shutdown().await;
+    ready.expect("the restored project received a timer without another edit");
+}

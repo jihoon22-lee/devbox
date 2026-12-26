@@ -553,6 +553,7 @@ impl Scheduler {
                 let wake = tokio::select! {
                     _ = stopped.cancelled() => break,
                     wake = timers.wait(now) => wake,
+                    _ = scheduler.service.watcher_ready.notified(), if scheduler.scope == Scope::Projects => Wake::All,
                     event = changes.recv() => match event {
                         None => break,
                         Some(HubMessage::Event { payload, .. }) => {

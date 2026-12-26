@@ -187,6 +187,9 @@ impl RuntimeService {
         };
         let mut project_events = self.hub.subscribe("projects.changed");
         let initial = self.refresh(&mut state, &interesting, false).await;
+        // The first successful watcher read can be the baseline, not a change.
+        // Revisit projects with the original startup cutoffs still in their timers.
+        self.watcher_ready.notify_one();
         let mut backoff = Duration::from_secs(1);
         let mut rearm = state.next_scan(initial, retry, &mut backoff);
         let cancel = CancellationToken::new();
