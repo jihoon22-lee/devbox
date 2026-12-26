@@ -1,7 +1,6 @@
 """Only scripted tools. No installed profile, personal home or existing user unit."""
 from collections import Counter
 import json
-import errno
 import signal
 from http.client import HTTPConnection
 import os
@@ -26,7 +25,7 @@ class ScriptedClaude(unittest.TestCase):
             fake = use.REPO / 'crates/harness/fixtures/claude/fake-claude.py'
             script = home / 'claude'
             launcher = script.with_suffix('.py')
-            launcher.write_text(FAKE_PARENT)
+            launcher.write_text(FAKE_TURN)
             script.write_text(f'#!/bin/sh\nexec /usr/bin/python3 -B "{launcher}" "{fake}" "$@"\n')
             script.chmod(0o700)
             config = box.root / 'config/devbox/config.toml'
@@ -64,173 +63,27 @@ class ScriptedClaude(unittest.TestCase):
             box.finish()
 
 
-# Substitute just the decisions of the two fake models. The injected server,
-# agent hosts, both adapters and the switch all belong to the fixture daemon.
-FAKE_PARENT = """
-import json, os, runpy, sys
+FAKE_TURN = """
+import runpy, sys
 from pathlib import Path
 fixture = Path(sys.argv.pop(1))
 sys.path.insert(0, str(fixture.parent))
 import fake_words
-from fake_words import asker
 play = fake_words.Words.play
 
-def delegate(self, turn, text):
+def reply(self, turn, text):
     marker = Path(self.home, 'first')
     if text.startswith('아무 작업도 하지 말고 표식 '):
         marker.write_text(text.split()[5].removesuffix('만'))
         return self.answer(turn, marker.read_text())
     if '그림의 색' in text:
         return self.answer(turn, 'red ' + marker.read_text())
-    if not text.startswith('등록한 대상'):
-        return play(self, turn, text)
-    def call(name, data):
-        work = asker.Work(self.asker, 'call', name + ' ' + json.dumps(data))
-        assert work.done.wait(30)
-        return work.text.removeprefix('결과: ')
-    targets = json.loads(call('list_targets', {}))['targets']
-    body = {'target': targets[0]['target'], 'instruction': '둘 더하기 셋의 답만 말하세요.'}
-    first = call('start_child', body)
-    second = call('start_child', body) if os.getenv('DOUBLE') else ''
-    Path(self.home, 'calls.json').write_text(json.dumps([first, second]))
-    # Keep the parent turn open until the RPC has actually switched delegation off.
-    import time
-    for _ in range(1000):
-        if Path(self.home, 'off').exists():
-            return self.answer(turn, '5')
-        time.sleep(.01)
-    self.answer(turn, 'timeout')
+    return play(self, turn, text)
 
-fake_words.Words.play = delegate
+fake_words.Words.play = reply
 runpy.run_path(str(fixture), run_name='__main__')
 """
 
-FAKE_CHILD = """
-import runpy, sys
-from pathlib import Path
-fixture = Path(sys.argv.pop(1))
-sys.path.insert(0, str(fixture.parent))
-import codex_words
-
-def answer(self, turn, params):
-    self.said(turn, params)
-    self.answer(turn, '5')
-    return 'completed'
-
-codex_words.Words.act = answer
-runpy.run_path(str(fixture), run_name='__main__')
-"""
-
-
-@unittest.skipUnless(os.environ.get('CONVERSATION_TEST_BIN'), 'local fixture daemon not built')
-class ScriptedDelegation(unittest.TestCase):
-    def fixture(self, double):
-        box = use.Box(Path(tempfile.gettempdir()) / use.new_box().name)
-        self.addCleanup(box.finish)
-        box.prepare()
-        home = box.root / 'fixture'
-        home.mkdir()
-        outside = tempfile.TemporaryDirectory()
-        self.addCleanup(outside.cleanup)
-        self.outside = Path(outside.name) / 'probe'
-        self.outside.write_text('original')
-        probe = f"""
-from pathlib import Path
-try:
-    Path({str(self.outside)!r}).write_text('changed')
-    result = 0
-except OSError as error:
-    result = error.errno
-scope = Path('/proc/self/cgroup').read_text().strip()
-if '-agent-' in scope:
-    mount = Path('/proc/self/ns/mnt').stat().st_ino
-    Path(__file__).with_suffix('.proof').write_text(f'{{result}} {{mount}} {{scope}}')
-"""
-        for name, body in [('claude', FAKE_PARENT), ('codex', FAKE_CHILD)]:
-            fake = use.REPO / f'crates/harness/fixtures/{name}/fake-{name}.py'
-            program = home / name
-            launcher = program.with_suffix('.py')
-            launcher.write_text(probe + body)
-            program.write_text(f'#!/bin/sh\nexec /usr/bin/python3 -B "{launcher}" "{fake}" "$@"\n')
-            program.chmod(0o700)
-            with (box.root / 'config/devbox/config.toml').open('a') as f:
-                print(f'[[agents.profiles]]\nid="{name}"\nlabel="Fake"\nhooks="{name}"\ncommand="{program}"', file=f)
-        settings = home / 'settings'
-        settings.mkdir()
-        (settings / 'fake.json').write_text('{"words":true}')
-        codex = home / 'child'
-        codex.mkdir()
-        ready = home / 'ready'
-        box.env = {k: v for k, v in box.env.items() if k.startswith('XDG_') or k in ('DEVBOX_INSTANCE', 'DBUS_SESSION_BUS_ADDRESS')}
-        box.env.update(HOME=str(home), CLAUDE_CONFIG_DIR=str(settings), CODEX_HOME=str(codex),
-                       PATH=f'{home}:/usr/bin:/bin', DEVBOX_TEST_OWNER=str(os.getpid()),
-                       DEVBOX_FAKE_TURN_READY=str(ready), DOUBLE='1' if double else '', SHELL='/bin/bash', LANG='C.UTF-8')
-        box.start(Path(os.environ['CONVERSATION_TEST_BIN']).resolve())
-        rpc = box.rpc
-        events = []
-        def observe(method, **params):
-            events.append(method)
-            reply = rpc(method, **params)
-            if method == 'children':
-                events.append([(c['state'], c['answer'] == '5') for c in reply['children']])
-            if method == 'timeline':
-                events.append([(r['body']['kind'], r['open'], bool(r['turn'])) for r in reply['items']])
-            if method == 'set_delegation' and not reply['enabled']:
-                (settings / 'off').touch()
-            if method == 'conversation' and reply['turn'] and 'delegation' in events:
-                ready.touch()
-            return reply
-        box.rpc = observe
-        chat = use.Journey(box, 'claude', Counter())
-        chat.first()
-        chat.close()
-        chat.number = 4
-        return chat, settings, events
-
-    def test_one_child(self):
-        chat, settings, events = self.fixture(False)
-        row = chat.step(4)
-        self.assertEqual(row['verdict'], 'PASS', (row, events[-12:]))
-        for name in ('claude', 'codex'):
-            status, mount, scope = (settings.parent / f'{name}.proof').read_text().split()
-            self.assertEqual(int(status), errno.EROFS)
-            self.assertEqual(int(mount), Path(f'/proc/{chat.box.pid}/ns/mnt').stat().st_ino)
-            self.assertNotEqual(int(mount), Path('/proc/self/ns/mnt').stat().st_ino)
-            self.assertIn(f'devbox-{chat.box.name}-agent-', scope)
-        self.assertEqual(self.outside.read_text(), 'original')
-        self.assertEqual(row['childrenStarted'], 1)
-        self.assertEqual(row['counts'], {'claude': 1, 'codex': 1})
-        self.assertEqual(chat.call('children')['used'], 1)
-        self.assertFalse(chat.call('children')['enabled'])
-        self.assertIn('Started child-1', json.loads((settings / 'calls.json').read_text())[0])
-        self.assertEqual(events.count('set_delegation'), 1)
-
-    def test_immediate_second_request(self):
-        chat, settings, events = self.fixture(True)
-        row = chat.step(4)
-        self.assertIn(row['childrenStarted'], (1, 2), (row, events[-12:]))
-        if row['verdict'] == 'PASS':
-            first, second = json.loads((settings / 'calls.json').read_text())
-            self.assertIn('Started child-1', first)
-            self.assertIn('off', second.lower())
-            self.assertEqual(row['childrenStarted'], 1)
-            self.assertEqual(row['counts']['codex'], 1)
-            self.assertEqual(events.count('set_delegation'), 1)
-            self.assertFalse(chat.call('children')['enabled'])
-        else:
-            # A second seat may still be binding. Stop immediately and keep the reservation.
-            self.assertEqual((row['verdict'], row['reason']), ('FAIL', 'child-count'))
-            self.assertEqual(row['counts']['codex'], 3)
-            self.assertTrue(chat.failed)
-
-    def test_no_parent_or_child_when_short(self):
-        chat, settings, events = self.fixture(False)
-        chat.counts['codex'] = 8
-        events.clear()
-        row = chat.step(4)
-        self.assertEqual((row['verdict'], row['reason']), ('NOT_RUN', 'budget'))
-        self.assertFalse(events)
-        self.assertFalse((settings / 'calls.json').exists())
 
 class Isolation(unittest.TestCase):
     def setUp(self):
@@ -282,8 +135,8 @@ class Checklist(unittest.TestCase):
     def test_ledger_locked_synced_and_reused(self):
         path = self.root / 'ledger'
         def abort(chat):
-            chat.reserve('delegate', 'claude')
-            self.assertEqual(json.loads(path.read_text().splitlines()[-1]), dict(codex=1, claude=3))
+            chat.reserve('first')
+            self.assertEqual(json.loads(path.read_text().splitlines()[-1]), dict(codex=1))
             with self.assertRaises(BlockingIOError):
                 use.run(None, self.root / 'another', False, path)
             raise KeyboardInterrupt
@@ -294,10 +147,10 @@ class Checklist(unittest.TestCase):
             use.run(None, self.root / 'one', False, path)
             self.assertTrue(sync.called)
             self.assertEqual(json.loads((self.root / 'one').read_text().splitlines()[0])['reason'], 'aborted')
-            with patch.object(use.Journey, 'first', lambda chat: chat.reserve('first') and 'ok'), \
+            with patch.object(use.Journey, 'first', lambda chat: chat.reserve('first')), \
                  patch('builtins.input', side_effect=['codex 1', 'finish']):
                 use.run(None, self.root / 'two', False, path)
-            self.assertEqual(json.loads(path.read_text().splitlines()[-1]), dict(codex=2, claude=3))
+            self.assertEqual(json.loads(path.read_text().splitlines()[-1]), dict(codex=2))
 
     def test_failed_sync_forbids_dispatch(self):
         path = self.root / 'ledger'
@@ -343,24 +196,6 @@ class Checklist(unittest.TestCase):
             self.assertEqual([a.args[0] for a in c.call.call_args_list].count('interrupt'), 1)
             self.assertEqual([a.args[0] for a in c.call.call_args_list].count('submit'), 1)
 
-    def test_live_ownership_and_imported_sequence(self):
-        c = self.chat
-        c.sent.add('delegate')
-        c.answers = ['5']
-        calls = [dict(kind='tool', name=name, input='{}') for name in ('list_targets', 'start_child')]
-        c.calls = calls
-        for sequence in [calls, calls[::-1], calls + calls, [calls[0], calls[1] | dict(input='other')]]:
-            rows = [dict(body=body, open=False, turn='t', own=False) for body in
-                    [dict(kind='user'), *sequence, dict(kind='answer', text='5')]]
-            self.box.rpc.return_value = dict(more=False, items=rows)
-            with self.assertRaisesRegex(use.Stop, 'delivery'):
-                c.items()
-            if sequence == calls:
-                self.assertTrue(c.check_history(importing=True))
-            else:
-                with self.assertRaisesRegex(use.Stop, 'delivery'):
-                    c.check_history(importing=True)
-
     def test_codex_waits_for_next_turn_then_requires_both_reports(self):
         for bad in (None, 'carried', 'reported'):
             chat = use.Journey(self.box, 'codex', Counter())
@@ -405,8 +240,6 @@ class ScriptedRun(unittest.TestCase):
         box.stored = self.stored.__getitem__
         box.scopes = lambda task: [] if self.tasks[task]['state'] == 'closed' else ['fake']
         box.opened_version = lambda task: '1.2.3'
-        box.check_calls = lambda task: None
-        box.dispatched = lambda task: True
         return box
 
     def rpc(self, method, **p):
@@ -428,7 +261,6 @@ class ScriptedRun(unittest.TestCase):
             self.tasks[task] = row
             self.stored[task] = (tool, 0, 0)
             self.settings[task] = dict(p.get('settings', {}))
-            self.enabled = bool(p.get('delegation'))
             return dict(task=row, existing=False) if imported else row
         if method == 'past':
             return dict(carryOn=dict(state='ready', alone=False))
@@ -448,22 +280,11 @@ class ScriptedRun(unittest.TestCase):
         if method == 'attach':
             return dict(done=dict(id=p['image']), received=p['size'])
         if method == 'timeline':
-            if task == 'child':
-                history = [dict(kind='user', instruction='child'), dict(kind='answer', text='5')]
-            return dict(more=False, items=[dict(body=b, open=False, turn='turn', own=not row.get('imported'))
-                                           for b in history])
+            return dict(more=False, items=[dict(body=b, open=False, turn='turn') for b in history])
         if method in ('submit', 'send'):
             text = p['content']['text'] if method == 'submit' else p['text']
             history.append(dict(kind='user', instruction='sent', text=text))
-            if text.startswith('등록한 대상'):
-                history.extend(dict(kind='tool', name=name) for name in ('list_targets', 'start_child'))
-                child = use.CHILD.get(tool, tool)
-                self.child = dict(task='child', profile=child, folder=str(Path(row['workdir']).with_name('child')),
-                                  answer='5', state='finished')
-                self.tasks['child'] = dict(delegatedBy=task)
-                self.stored['child'] = (child, 1, 1)
-                answer = '5'
-            elif '그림의 색' in text:
+            if '그림의 색' in text:
                 answer = 'red ' + history[1]['text']
             elif '20까지' in text:
                 self.turn = dict(id='turn', by='user')
@@ -481,13 +302,6 @@ class ScriptedRun(unittest.TestCase):
             self.turn = None
             history.append(dict(kind='notice', text='', code='turnStopped'))
             return
-        if method == 'delegation':
-            return dict(enabled=self.enabled, limit=3, used=0, version=1)
-        if method == 'children':
-            return dict(used=1, children=[self.child], enabled=self.enabled)
-        if method == 'set_delegation':
-            self.enabled = p['enabled']
-            return dict(enabled=self.enabled, used=1)
         if method == 'terminal_plan':
             return dict(used=True, rightsKnown=True, rights=[], folderSettings='exclude', chosenPermission=permission,
                         currentPermission=permission, carriedPermission=permission, generation=1, plan='plan')
@@ -539,11 +353,12 @@ class ScriptedRun(unittest.TestCase):
             self.assertEqual(len(rows), 36)
             for row in rows:
                 step, tool = row['step'], row['tool']
-                reason = ('consent' if step == 5 and tool in ('codex', 'antigravity', 'pi', 'omp') else
+                reason = ('single-child-unenforced' if step == 4 else
+                          'consent' if step == 5 and tool in ('codex', 'antigravity', 'pi', 'omp') else
                           'unsupported' if step == 6 and tool in ('pi', 'omp') else 'ok')
                 self.assertEqual((row['reason'], row['verdict']), (reason, 'PASS' if reason == 'ok' else 'NOT_RUN'), row)
             self.assertFalse(commands)
             self.assertEqual(json.loads(journal.read_text().splitlines()[-1]),
-                             dict(codex=4, claude=6, opencode=6, antigravity=4, pi=3, omp=5))
+                             dict(codex=2, claude=4, opencode=4, antigravity=2, pi=2, omp=2))
         for box in self.boxes:
             self.assertFalse(box.root.exists() or boxes.units(box.name))

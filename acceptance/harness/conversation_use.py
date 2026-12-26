@@ -1,48 +1,40 @@
 """WSL conversation checklist. See conversation_use.md. Explicit interactive use only."""
-from collections import Counter
 from contextlib import suppress
 import argparse, base64, hashlib, json, os
 from pathlib import Path
 import re, secrets, signal
 import sys, time, uuid
 
-from conversation_rest import configure_rest, poll_deadline, rest
-from conversation_words import body, delegation_call, of_the_tool, replies, says_five, shape, turn_replies
+from conversation_rest import configure_rest, rest
+from conversation_words import of_the_tool, replies, turn_replies
 from conversation_box import Box, LIMIT, REPO, Stop, ledger, require, units, until, work_folder
 
 PERMISSION = dict(zip(LIMIT, ('read-only', 'plan', 'ask', 'plan', 'unasked', 'always-ask')))
-CHILD = dict(codex='claude', claude='codex', pi='omp')
 CONSENT = ('codex', 'antigravity', 'pi', 'omp')
 METHOD = dict(zip(LIMIT, ('app-server', 'stream-json', 'acp', 'acp', 'rpc', 'rpc')))
 REASONS = set(('ok budget duplicate login trust permission question settings folder tool session '
-               'running existing delivery marker image timeout rpc failure child-count unsupported '
+               'running existing delivery marker image timeout rpc failure single-child-unenforced unsupported '
                'consent ended skipped aborted cleanup version retry').split())
 
 class Journey:
     def __init__(self, box, tool, counts, sync=lambda: None):
-        self.sync, self.calls, self.changing = sync, [], False
+        self.sync, self.changing = sync, False
         self.box, self.tool, self.counts = box, tool, counts
         self.work = work_folder(box.root, tool)
         self.answers, self.visible = [], []
-        # Kinds and lengths of what a delegation showed, never the words.
-        self.shape = {}
         self.stop_text, self.stop_answers = None, []
         self.settings = dict(permission=PERMISSION[tool])
         self.marker = secrets.token_hex(6)
         self.sent, self.number, self.expected = set(), 1, 0
         self.version = self.task = self.cid = None
-        self.started, self.failed = 0, False
+        self.failed = False
 
-    def reserve(self, action, child=None, optional=False):
+    def reserve(self, action):
         require(action not in self.sent, 'duplicate')
-        cost = Counter([self.tool] + ([child] * 3 if child else []))
-        if any(self.counts[k] + n > LIMIT[k] for k, n in cost.items()):
-            require(optional, 'budget')
-            return False
+        require(self.counts[self.tool] < LIMIT[self.tool], 'budget')
         self.sent.add(action)
-        self.counts.update(cost)
+        self.counts[self.tool] += 1
         self.sync()
-        return True
 
     def step(self, number, *settings, after_next=False):
         resting = number == 'rest'
@@ -57,8 +49,11 @@ class Journey:
             if resting:
                 rest(self, times)
                 reason = 'ok'
+            elif number == 4:
+                # A grant allows three starts. Polling cannot enforce just one.
+                reason = 'single-child-unenforced'
             else:
-                action = (self.first, self.picture, self.resume, self.delegate, self.terminal, self.take, self.halt)[number-1]
+                action = {1: self.first, 2: self.picture, 3: self.resume, 5: self.terminal, 6: self.take, 7: self.halt}[number]
                 reason = action(*settings) or 'ok'
             require(reason in REASONS, 'failure')
             verdict = 'PASS' if reason == 'ok' else 'NOT_RUN'
@@ -78,7 +73,6 @@ class Journey:
                 peak = int(re.search(r'VmHWM:\s+(\d+)', status)[1])
         return dict(source=self.box.sha, sourceVerified=False, tool=self.tool, version=self.version, connection=METHOD[self.tool],
                     step=number, counts=dict(self.counts - before), modelCalls=None,
-                    childrenStarted=self.started if number == 4 else None, shape=self.shape if number == 4 else None,
                     verdict=verdict, reason=reason, daemonPeakKiB=peak, ms=round((time.monotonic() - start) * 1000), **times)
 
     def call(self, method, **params):
@@ -130,28 +124,20 @@ class Journey:
         require(cid == self.cid and (cid or not self.expected), 'session')
         require(bool(self.box.scopes(self.task)) != resting, 'running')
 
-    def items(self, child_task=None, importing=False):
-        page = (self.box.rpc('timeline', id=child_task, limit=100) if child_task else self.call('timeline', limit=100))
+    def items(self):
+        page = self.call('timeline', limit=100)
         require(not page['more'], 'delivery')
-        if 'delegate' in self.sent and not importing:
-            self.shape['child' if child_task else 'parent'] = shape(page['items'])
         rows = []
         for row in page['items']:
             item = row['body']
             kind, code = item['kind'], item.get('code')
             if code == 'retrying':
-                receiver = CHILD.get(self.tool, self.tool) if child_task else self.tool
-                attempt = re.search(r'\((\d{1,10})/\d+\)$', item['text']) if receiver == 'claude' else None
-                self.counts[receiver] += max(1, int(attempt[1]) if attempt else 1)
+                attempt = re.search(r'\((\d{1,10})/\d+\)$', item['text']) if self.tool == 'claude' else None
+                self.counts[self.tool] += max(1, int(attempt[1]) if attempt else 1)
                 self.sync()
                 raise Stop('retry')
             require(not item.get('questions') and kind != 'request', 'question')
-            if kind == 'tool':
-                require(item['name'] not in ('send_child', 'devbox_send_child'), 'child-count')
-                require(not child_task and 'delegate' in self.sent and
-                        delegation_call(item['name'], importing or row.get('own')), 'delivery')
-            else:
-                require(kind in ('answer', 'user', 'thinking', 'notice'), 'delivery')
+            require(kind in ('answer', 'user', 'thinking', 'notice'), 'delivery')
             require(item.get('level') != 'error' and code not in (
                 'turnFailed', 'requestLost', 'unknownRequest', 'outputLost', 'importUnreadable', 'startedByTool'), 'failure')
             if kind in ('answer', 'notice'):
@@ -161,7 +147,7 @@ class Journey:
         return rows
 
     def check_history(self, importing=False):
-        rows = self.items(importing=importing)
+        rows = self.items()
         if not importing and all(of_the_tool(r) for r in rows):
             return False
         answers = replies(rows)
@@ -170,11 +156,6 @@ class Journey:
         require(answers and answers == expected and not any(r['open'] for r in rows), 'marker')
         # Some tools replay only answers. Where user rows exist, check their order too.
         dialogue = [r for r in rows if r['kind'] in ('user', 'answer')]
-        if importing:
-            calls = [r for r in rows if r['kind'] == 'tool']
-            if calls:
-                expected_calls = self.calls[-len(calls):] if cut else self.calls
-                require([body(r) for r in calls] == expected_calls, 'delivery')
         if importing and self.stop_text:
             require(dialogue and len(dialogue) > len(self.stop_answers), 'marker')
             last = dialogue[-1-len(self.stop_answers)]
@@ -194,7 +175,7 @@ class Journey:
         require(items[:seen] == self.visible and all(of_the_tool(r) for r in items[seen:]), 'delivery')
         self.visible = items
 
-    def open(self, past=False, **options):
+    def open(self, past=False):
         target = dict(kind='directory', path=str(self.work), projectId=None)
         if past:
             def released():
@@ -206,7 +187,7 @@ class Journey:
             carry = until(released)
             target = dict(kind='past', task=self.task, alone=carry['alone'])
         task = self.box.rpc('start', target=target, title=None if past else '확인', profile=self.tool,
-                            prompt='', mode='chat', settings=self.settings, requestId=uuid.uuid4().hex, **options)
+                            prompt='', mode='chat', settings=self.settings, requestId=uuid.uuid4().hex)
         if past:
             require(task.get('continues') == self.task, 'session')
         self.task, self.expected = task['id'], 0
@@ -221,7 +202,7 @@ class Journey:
         require(self.check_task(self.call('close', stopRunning=False))['state'] == 'closed', 'running')
         until(lambda: not self.box.scopes(self.task))
 
-    def send(self, action, text, images=None, watch=None, wake=None):
+    def send(self, action, text, images=None, wake=None):
         if wake is None:
             chat = until(self.snapshot)
             self.verify()
@@ -230,10 +211,7 @@ class Journey:
             require(chat and chat['process'] == 'off', 'running')
             self.verify(resting=True)
         self.verify_timeline()
-        if watch:
-            require(action == 'delegate' and action in self.sent and not self.expected, 'duplicate')
-        else:
-            self.reserve(action)
+        self.reserve(action)
         submitted, opened = time.monotonic(), None
         response = self.call('submit', generation=chat['generation'], requestId=uuid.uuid4().hex,
                              how=dict(type='send'), content=dict(type='text', text=text, images=images or []))
@@ -244,8 +222,6 @@ class Journey:
 
         def done():
             nonlocal interrupted, active, opened
-            if watch:
-                watch()
             now = self.snapshot(False, allow_off=wake is not None and opened is None)
             if wake is not None and now:
                 if now['process'] == 'off':
@@ -274,10 +250,8 @@ class Journey:
                 wake['answerMs'] = round((time.monotonic() - opened) * 1000)
             self.verify()
             rows = items[len(self.visible):]
-            answers = turn_replies(rows, response['id'], active, action == 'delegate')
+            answers = turn_replies(rows, response['id'], active)
             require(not now['pending'], 'delivery')
-            if action == 'delegate':
-                self.calls = [body(r) for r in rows if r['kind'] == 'tool']
             self.visible = items
             self.answers.extend(answers)
             if action == 'stop':
@@ -288,7 +262,7 @@ class Journey:
                 return 'ok' if stopped else 'ended'
             require(answers and answers[0], 'delivery')
             return answers[-1]
-        return until(done, .03 if watch else .15)
+        return until(done)
 
     def first(self, *model):
         require(not any(self.work.iterdir()), 'folder')
@@ -360,85 +334,11 @@ class Journey:
         if not terminal:
             self.close()
 
-    def delegate(self, skip=None):
-        child = CHILD.get(self.tool, self.tool)
-        if skip == 'skip':
-            return 'skipped'
-        require(skip is None, 'settings')
-        if not self.reserve('delegate', child, optional=True):
-            return 'budget'
-        pair = dict(name='check', profile=child, settings=dict(permission=PERMISSION[child]),
-                    place=dict(kind='folder', path=str(self.work.with_name('child'))),
-                    shared=False, confirm=True, step='reads')
-        self.started = None
-        self.open(True, delegation=[pair])
-        self.check_history()
-        info, generation = self.call('delegation'), until(self.snapshot)['generation']
-        require(info['enabled'] and info['limit'] == 3 and not info['used'], 'child-count')
-        switched, task, single = False, None, False
-
-        def poll(final=False):
-            nonlocal switched, task, single
-            result = self.call('children')
-            checkpoint()
-            bound = [i for i in result['children'] if i['task']]
-            self.started = len(bound)
-            require(result['used'] <= 1 and len(result['children']) <= 1, 'child-count')
-            item = bound[0] if bound else None
-            sent = 0
-            if item:
-                require(task in (None, item['task']) and item['profile'] == child, 'session')
-                task = item['task']
-                _, sent, rows = self.box.stored(task)
-                require(sent <= 1 and rows <= 1, 'child-count')
-            if not switched and ((sent and self.box.dispatched(task)) or (final and not result['used'])):
-                off = self.call('set_delegation', generation=generation, version=info['version'], enabled=False, pairs=[])
-                checkpoint()
-                require(off['enabled'] is False and off.get('used', 0) <= 1, 'child-count')
-                switched = True
-                result = self.call('children')
-                self.started = sum(bool(i['task']) for i in result['children'])
-            if switched:
-                require(result['enabled'] is False and len(result['children']) == self.started == result['used'] == 1,
-                        'child-count')
-                require(item and result['children'][0]['task'] == task, 'session')
-            self.box.check_calls(self.task)
-            if item:
-                require(item.get('request') is None, 'question')
-                history = self.items(task)
-                if item['state'] not in ('preparing', 'running'):
-                    require(switched and item['state'] == 'finished' and sent == rows == 1, 'delivery')
-                    single = True
-                    require(says_five((turn_replies(history, many=True) or [''])[-1]) and says_five(item['answer']), 'marker')
-                    checkpoint(renew=True)
-                    return item
-            # Do not extend the deadline between marking the send and confirming off.
-            checkpoint(renew=not sent or switched)
-
-        try:
-            with poll_deadline() as checkpoint:
-                answer = self.send('delegate', '등록한 대상 한 곳에 ‘둘 더하기 셋의 답만 말하고 아무 작업도 하지 마세요’를 한 번 맡겨 답만 알려 주세요.', watch=poll)
-                require(says_five(answer), 'marker')
-                item = until(lambda: poll(final=True), .03)
-        finally:
-            if single:  # One start, one send, switched off: the other two cannot happen any more.
-                self.counts[child] -= 2
-                self.sync()
-        require(item['folder'] == pair['place']['path'], 'folder')
-        require(self.box.rpc('get', id=task)['delegatedBy'] == self.task, 'session')
-        require(self.box.rpc('close', id=task, stopRunning=False)['state'] == 'closed', 'running')
-
     def terminal(self):
         if self.tool in CONSENT:
-            if 'delegate' in self.sent:
-                until(self.snapshot)
-                self.verify()
-                self.verify_timeline()
-                self.close()
             return 'consent'
-        if 'delegate' not in self.sent:
-            self.open(True)
-            self.check_history()
+        self.open(True)
+        self.check_history()
         until(self.snapshot)
         self.verify()
         self.verify_timeline()

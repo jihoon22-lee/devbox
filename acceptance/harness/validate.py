@@ -69,7 +69,7 @@ TRUST_PROBE = ('agent_pane.py', 'trust_probe')
 # The separate real-use run binds existing tool state and starts its own foreground tmux.
 # Pin the entire supervisor, including the mount arguments, private instance and socket checks.
 CONVERSATION_BOX = 'conversation_box.py'
-CONVERSATION_BOX_SHA256 = 'a5021b9d824251cd1b814c825de6838855abaa0b77c4247e8179782ad1e21b7e'
+CONVERSATION_BOX_SHA256 = 'a6fbd7d7b78acacdb8a11a1468f6a814f6ba0bacefd4292d6751bb5c96e37a47'
 WRITES = {'write_text', 'write_bytes', 'unlink', 'rmtree', 'rename', 'replace', 'touch', 'symlink_to', 'chmod', 'mkdir', 'copyfile', 'copy', 'move'}
 TMUX_SUBCOMMANDS = {'capture-pane', 'has-session', 'list-buffers', 'display-message', 'show-options',
                     'send-keys', 'set-buffer', 'paste-buffer', 'resize-window', 'delete-buffer'}

@@ -76,7 +76,7 @@ class Rest(unittest.TestCase):
                 self.fixture.stored[task] = ('codex', 2, 1)
         return result
 
-    def play(self, commands=('next', 'codex rest', 'codex 4 skip', 'finish')):
+    def play(self, commands=('next', 'codex rest', 'codex 4', 'finish')):
         def read(prompt):
             command = next(inputs)
             if command == 'next':
@@ -91,7 +91,7 @@ class Rest(unittest.TestCase):
         rows = self.play()
         row = rows[3]
         self.assertEqual((row['step'], row['verdict'], row['counts']), ('rest', 'PASS', {'codex': 1}))
-        self.assertEqual((rows[4]['step'], rows[4]['reason']), (4, 'skipped'))
+        self.assertEqual((rows[4]['step'], rows[4]['reason']), (4, 'single-child-unenforced'))
         self.assertEqual((self.sent, self.prepaid), (1, {'codex': 3}))
         self.assertNotIn(self.marker, self.prompt)
         self.assertNotIn(self.marker, json.dumps(rows))

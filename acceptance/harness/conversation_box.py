@@ -165,9 +165,7 @@ class Box:
         shutil.copyfile(REPO / 'crates/terminal/assets/tmux.conf', config / name / 'tmux.conf')
         (root / 'red.png').write_bytes(red_png())
         for tool in LIMIT:
-            work = work_folder(root, tool)
-            work.mkdir(parents=True)
-            work.with_name('child').mkdir()
+            work_folder(root, tool).mkdir(parents=True)
 
     @defer_interrupt()
     def start(self, binary, watch=False):
@@ -203,24 +201,6 @@ class Box:
             return db.execute("""SELECT json_extract(body,'$.conversation.id'),json_extract(body,'$.sends'),
                                  (SELECT count(*) FROM agents_instructions WHERE chat=?)
                                  FROM agents_chats WHERE id=?""", (task, task)).fetchone()
-
-    def dispatched(self, task):
-        # mark_sending increments sends before write_parent checks the grant again.
-        # Off can still withdraw it until the host has taken the instruction.
-        with closing(sqlite3.connect(self.db.as_uri() + '?mode=ro', uri=True)) as db:
-            state, sent, written = db.execute("""
-                SELECT i.state, json_extract(c.body,'$.sentWrite'), json_extract(c.body,'$.written')
-                FROM agents_chats c JOIN agents_instructions i ON i.chat=c.id WHERE c.id=?
-            """, (task,)).fetchone()
-        require(state in ('sending', 'accepted'), 'delivery')
-        return state == 'accepted' or written == sent > 0
-
-    def check_calls(self, parent):
-        # An outstanding host call may not have reached the parent's timeline yet.
-        with closing(sqlite3.connect(self.db.as_uri() + '?mode=ro', uri=True)) as db:
-            pending = db.execute("""SELECT 1 FROM agents_calls WHERE parent=? AND state='asked'
-                                    AND json_extract(body,'$.name')='send_child'""", (parent,))
-            require(not pending.fetchone(), 'child-count')
 
     def opened_version(self, task):
         with closing(sqlite3.connect(self.db.as_uri() + '?mode=ro', uri=True)) as db:
