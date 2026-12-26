@@ -76,26 +76,10 @@ fn a_stable_codex_composer_accepts_a_followup() {
     with_fake_tmux(
         "codex_redraw::a_stable_codex_composer_accepts_a_followup",
         || async {
-            let f = idle_pane::idle_showing(READY).await;
-            fs::write(
-                idle_pane::fake("screen"),
+            assert_sent_once(
                 "──────────────────\n› existing draft\n──────────────────\n  fixture · /owned",
             )
-            .expect("draft");
-            let sent = f.send().await;
-            assert_eq!(sent.follow_ups.len(), 1);
-            assert_eq!(
-                idle_pane::calls(),
-                [
-                    "list-sessions",
-                    "capture-pane",
-                    "capture-pane",
-                    "load-buffer",
-                    "paste-buffer",
-                    "send-keys"
-                ]
-            );
-            f.close().await;
+            .await;
         },
     );
 }
@@ -156,6 +140,69 @@ fn a_codex_launch_change_during_redraw_cannot_authorize_a_paste() {
             );
             assert!(f.task().await.follow_ups.is_empty());
             f.close().await;
+        },
+    );
+}
+
+async fn assert_sent_once(capture: &str) {
+    let f = idle_pane::idle_showing(READY).await;
+    fs::write(idle_pane::fake("screen"), capture).expect("stable input");
+    assert_eq!(f.send().await.follow_ups.len(), 1);
+    assert_eq!(
+        idle_pane::calls(),
+        [
+            "list-sessions",
+            "capture-pane",
+            "capture-pane",
+            "load-buffer",
+            "paste-buffer",
+            "send-keys"
+        ]
+    );
+    f.close().await;
+}
+
+#[test]
+fn a_divider_above_the_plain_prompt_allows_both_send_reads() {
+    with_fake_tmux(
+        "codex_redraw::a_divider_above_the_plain_prompt_allows_both_send_reads",
+        || async {
+            let ready = READY
+                .split_once("\n---\n")
+                .expect("screen")
+                .1
+                .replace("› Ask", "────────────\n• Answer\n› Ask");
+            assert_sent_once(&ready).await;
+        },
+    );
+}
+
+#[test]
+fn an_approval_choice_in_a_draft_only_blocks_sending_in_the_dialog() {
+    with_fake_tmux(
+        "codex_redraw::an_approval_choice_in_a_draft_only_blocks_sending_in_the_dialog",
+        || async {
+            let approval = include_str!("../tests/fixtures/codex-0.166.0/approval-exec.txt");
+            for text in [
+                "Yes, proceed with the tests",
+                "1. Yes, proceed (y)",
+                "explain how to submit",
+            ] {
+                let dialog = approval.replace("1. Yes, proceed (y)", text);
+                let f = idle_pane::idle_showing(&dialog).await;
+                assert!(matches!(
+                    f.try_send().await,
+                    Err(devbox_protocol::Fail::Domain(AgentsError::AwaitingInput))
+                ));
+                assert_eq!(idle_pane::calls(), ["list-sessions", "capture-pane"]);
+                f.close().await;
+                for draft in [
+                    format!("────────────\n› {text}\n────────────\n  fixture · /owned"),
+                    format!("› {text}\n  ? for shortcuts"),
+                ] {
+                    assert_sent_once(&draft).await;
+                }
+            }
         },
     );
 }

@@ -247,6 +247,8 @@ impl Binding {
             task.tokens = None;
             task.tokens_truncated = false;
         }
+        // A different report may have occupied the pending send's held slot.
+        self.remember_turn(&ended.thread, &ended.turn);
         ended.bind(self);
         // The report's start clock is untrusted, even if it is far in the future.
         self.turn_started_ms = self.turn_started_ms.max(Some(ready.checked_ms));

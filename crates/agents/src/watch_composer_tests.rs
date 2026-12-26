@@ -147,11 +147,15 @@ fn the_codex_box_without_rules_hides_the_rows_above_it() {
 fn a_question_above_an_intact_box_is_waiting() {
     let rules = builtin_patterns("codex");
     for input in [BOXES[1].2, "›\n  model · /owned"] {
-        let hint = "  enter submit   ⌃] skip   ⇧→ main prompt";
-        assert_eq!(
-            match_waiting_reason(&rules, &format!("{hint}\n{input}")),
-            Some(Some("질문 응답을 기다립니다"))
-        );
+        for hint in [
+            "  enter submit   ⌃] skip   ⇧→ main prompt",
+            "  enter submit",
+        ] {
+            assert_eq!(
+                match_waiting_reason(&rules, &format!("{hint}\n{input}")),
+                Some(Some("질문 응답을 기다립니다"))
+            );
+        }
         assert!(!matches_waiting(
             &rules,
             &format!("• Return to the main prompt.\n{input}")
@@ -252,4 +256,107 @@ fn every_captured_screen_keeps_its_verdict() {
         }
     }
     assert!(checked >= 124);
+}
+
+#[test]
+fn plain_and_ruled_special_drafts_keep_their_reasons() {
+    let rules = builtin_patterns("codex");
+    for (capture, reason) in [
+        (
+            include_str!("../tests/fixtures/codex-0.177.3/slash.txt"),
+            "입력창에 작성 중인 내용이 있습니다",
+        ),
+        (
+            include_str!("../tests/fixtures/codex-0.177.3/mention.txt"),
+            "입력창에 작성 중인 내용이 있습니다",
+        ),
+        (
+            include_str!("../tests/fixtures/codex-0.177.3/editor.txt"),
+            "확인 화면이 열려 있습니다",
+        ),
+        (
+            include_str!("../tests/fixtures/codex-0.177.3/editor-narrow.txt"),
+            "확인 화면이 열려 있습니다",
+        ),
+    ] {
+        let shown = screen(capture);
+        for pane in [shown, &plain(shown)] {
+            assert_eq!(match_waiting_reason(&rules, pane), Some(Some(reason)));
+        }
+    }
+}
+
+#[test]
+fn a_ready_field_alone_identifies_a_plain_command_or_mention() {
+    let rules = builtin_patterns("codex");
+    for command in ["/re", "@file"] {
+        for status in [
+            "  model · Ready",
+            "  Ready · model",
+            "  Ready",
+            "  model · Ready · high",
+        ] {
+            assert_eq!(
+                match_waiting_reason(&rules, &format!("› {command}\n{status}")),
+                Some(Some("입력창에 작성 중인 내용이 있습니다"))
+            );
+        }
+        assert!(!matches_waiting(
+            &rules,
+            &format!("› {command}\n  Not Ready")
+        ));
+    }
+}
+
+#[test]
+fn only_approval_and_question_rules_skip_the_ordinary_draft_rows() {
+    let mut rules = builtin_patterns("codex");
+    for text in [
+        "Yes, proceed with the tests",
+        "how to submit",
+        "first\n  Yes, proceed",
+        "first\n  enter submit",
+    ] {
+        for input in [format!("› {text}"), format!("{RULE}\n› {text}\n{RULE}")] {
+            let pane = format!("{input}\n  ? for shortcuts");
+            assert_eq!(match_waiting_reason(&rules, &pane), None);
+            for (hint, reason) in [
+                ("  Yes, proceed", "명령·권한 승인을 기다립니다"),
+                ("  enter submit", "질문 응답을 기다립니다"),
+            ] {
+                assert_eq!(
+                    match_waiting_reason(&rules, &format!("{pane}\n{hint}")),
+                    Some(Some(reason))
+                );
+            }
+        }
+    }
+    for (text, reason) in [
+        ("Input disabled.", "선택을 기다립니다"),
+        (
+            "Viewing sub-agent — direct input is disabled",
+            "다른 스레드를 보고 있습니다",
+        ),
+        ("draft  Shell mode", "터미널이 셸 모드 입력 상태입니다"),
+        (
+            "draft  Side from main thread",
+            "다른 스레드를 보고 있습니다",
+        ),
+        ("draft  enter select · esc back", "선택을 기다립니다"),
+    ] {
+        for input in [format!("› {text}"), format!("{RULE}\n› {text}\n{RULE}")] {
+            assert_eq!(
+                match_waiting_reason(&rules, &format!("{input}\n  ? for shortcuts")),
+                Some(Some(reason))
+            );
+        }
+    }
+    rules.tail.push(WaitingRule {
+        regex: regex::Regex::new("Yes, proceed").expect("pattern"),
+        reason: None,
+    });
+    assert_eq!(
+        match_waiting_reason(&rules, "› Yes, proceed\n  ? for shortcuts"),
+        Some(None)
+    );
 }

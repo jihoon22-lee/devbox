@@ -117,3 +117,65 @@ async fn a_resumed_codex_without_the_shortcuts_hint_becomes_idle() {
     assert_eq!(watched.task().await.state, AgentState::Idle);
     assert!(!watched.binding().await.resumed_session);
 }
+
+#[tokio::test]
+async fn a_divider_above_the_plain_prompt_allows_resume_and_quiet_completion() {
+    let ready = screen(include_str!(
+        "../tests/fixtures/codex-0.167.0/resume-ready.txt"
+    ))
+    .replace("› Ask", "────────────\n• Answer\n› Ask");
+    let start = Instant::now();
+    let mut resumed = fixture::Watched::new(true, None).await;
+    resumed.read(&ready, start).await;
+    resumed.read(&ready, start + QUIET).await;
+    assert_eq!(resumed.task().await.state, AgentState::Idle);
+    assert!(!resumed.binding().await.resumed_session);
+    let mut watched = running(true).await;
+    for sec in [0, 2, 9, 10] {
+        watched.read(&ready, start + Duration::from_secs(sec)).await;
+        assert_eq!(
+            watched.task().await.state,
+            if sec < 10 {
+                AgentState::Running
+            } else {
+                AgentState::Idle
+            }
+        );
+    }
+}
+
+#[tokio::test]
+async fn ordinary_drafts_allow_quiet_completion_but_an_approval_still_waits() {
+    let approval = screen(include_str!(
+        "../tests/fixtures/codex-0.166.0/approval-exec.txt"
+    ));
+    let start = Instant::now();
+    for text in [
+        "Yes, proceed with the tests",
+        "1. Yes, proceed (y)",
+        "explain how to submit",
+    ] {
+        let dialog = approval.replace("1. Yes, proceed (y)", text);
+        for capture in [
+            RULED.replace('›', &format!("› {text}")),
+            format!("› {text}\n  ? for shortcuts"),
+        ] {
+            let mut watched = running(true).await;
+            watched.read(&capture, start).await;
+            watched.read(&capture, start + QUIET).await;
+            assert_eq!(watched.task().await.state, AgentState::Running);
+            watched
+                .read(&capture, start + Duration::from_secs(10))
+                .await;
+            assert_eq!(watched.task().await.state, AgentState::Idle);
+        }
+        let mut watched = running(true).await;
+        for sec in [0, 2, 10] {
+            watched
+                .read(&dialog, start + Duration::from_secs(sec))
+                .await;
+        }
+        assert_eq!(watched.task().await.state, AgentState::Waiting);
+        assert!(watched.binding().await.codex_ready.is_some());
+    }
+}

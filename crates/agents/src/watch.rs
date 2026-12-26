@@ -1,5 +1,6 @@
 //! Quiet terminal output is secondary evidence; hook attention always wins.
 use crate::{
+    family_patterns::{REASON_APPROVAL, REASON_QUESTION},
     model::{AgentTask, InstructionDelivery},
     profile::{self, ProfileError},
     service::{AgentsService, CodexTurnEnd, Result, apply_event, changed, now_ms},
@@ -78,27 +79,36 @@ pub fn match_waiting_reason(
     let region = patterns
         .composer
         .map_or(Region::LastRows, |read| read(capture));
+    let from = |start| {
+        let count = capture
+            .lines()
+            .skip(start)
+            .filter(|r| !r.trim().is_empty())
+            .take(rows.len())
+            .count();
+        rows[rows.len() - count..].join("\n")
+    };
     let narrowed;
-    let tool = match region {
-        Region::LastRows => Some(last.as_str()),
-        Region::Nothing => None,
+    let footer;
+    let (tool, prompts) = match region {
+        Region::LastRows => (Some(last.as_str()), Some(last.as_str())),
+        Region::Nothing => (None, None),
         Region::From(start) => {
-            let count = capture
-                .lines()
-                .skip(start)
-                .filter(|r| !r.trim().is_empty())
-                .take(rows.len())
-                .count();
-            narrowed = rows[rows.len() - count..].join("\n");
-            Some(narrowed.as_str())
+            narrowed = from(start);
+            (Some(narrowed.as_str()), Some(narrowed.as_str()))
+        }
+        Region::CodexDraft { top, end } => {
+            narrowed = from(top);
+            footer = from(end);
+            (Some(narrowed.as_str()), Some(footer.as_str()))
         }
     };
     for rule in &patterns.tail {
         // A profile's own patterns keep the entire visible tail, in the original order.
-        let text = if rule.reason.is_some() {
-            tool
-        } else {
-            Some(last.as_str())
+        let text = match rule.reason {
+            None => Some(last.as_str()),
+            Some(REASON_APPROVAL | REASON_QUESTION) => prompts,
+            Some(_) => tool,
         };
         if text.is_some_and(|s| rule.regex.is_match(s)) {
             return Some(rule.reason);

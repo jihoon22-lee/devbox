@@ -71,8 +71,8 @@ pub(crate) fn family_patterns(hooks: Hooks) -> FamilyPatterns {
 
 const REASON_TRUST: &str = "폴더 신뢰를 확인하고 있습니다";
 const REASON_SHELL: &str = "터미널이 셸 모드 입력 상태입니다";
-const REASON_APPROVAL: &str = "명령·권한 승인을 기다립니다";
-const REASON_QUESTION: &str = "질문 응답을 기다립니다";
+pub(crate) const REASON_APPROVAL: &str = "명령·권한 승인을 기다립니다";
+pub(crate) const REASON_QUESTION: &str = "질문 응답을 기다립니다";
 const REASON_CHOICE: &str = "선택을 기다립니다";
 const REASON_HOOKS: &str = "훅 실행 검토를 기다립니다";
 const REASON_OVERLAY: &str = "확인 화면이 열려 있습니다";
@@ -124,13 +124,13 @@ const CODEX: &[StaticPattern] = &[
     // no Enter hint. The composer has a lower rule or a status footer.
     // See codex-0.177.3/{slash,mention,editor,editor-narrow}.txt.
     StaticPattern {
-        pattern: r"(?m)^›[ \t]+[/@][^\n]*\n─{8,}[ \t]*$|^›[ \t]+[/@][^\n]*\n(?:  [^\n]*\n)*  [^\n]*(?:\? for shortcuts| · ~?/|% context left)[^\n]*\z",
+        pattern: r"(?m)^›[ \t]+[/@][^\n]*\n─{8,}[ \t]*$|^›[ \t]+[/@][^\n]*\n(?:  [^\n]*\n)*  (?:[^\n]*(?:\? for shortcuts| · ~?/|% context left)[^\n]*|[ \t]*(?:[^\n]* · )?Ready(?: · [^\n]*)?[ \t]*)\z",
         reason: REASON_DRAFT,
     },
     // Ctrl+G can leave the regular prompt on screen while the editor owns input.
     // Its footer is clipped to the available width, down to 'Save and close e' at 18.
     StaticPattern {
-        pattern: r"(?m)^[ \t]*Save and close external editor\b|^─{8,}\n(?:  [^\n]*\n)?[ \t]+Save and close e",
+        pattern: r"(?m)^[ \t]*Save and close external editor\b|^(?:─{8,}|›(?: [^\n]*)?)\n(?:  [^\n]*\n)?[ \t]+Save and close e",
         reason: REASON_OVERLAY,
     },
     StaticPattern {

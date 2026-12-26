@@ -327,3 +327,41 @@ fn a_boundary_of_1_0_5_still_ends_its_turn() {
         },
     );
 }
+
+#[test]
+fn the_second_fast_report_cannot_repeat_a_quiet_end() {
+    with_fake_tmux(
+        "codex_order::boundary::reflow::evidence::the_second_fast_report_cannot_repeat_a_quiet_end",
+        || async {
+            let f = shared_launch().await;
+            start(&rollout(&f, "primary"), "old", SAME);
+            let mut rx = f.svc.hub.subscribe(crate::AgentsAttentionTopic::NAME);
+            let send = while_pending(&f, "send-keys", async {
+                f.svc
+                    .event(report(&f, "primary", "old"))
+                    .await
+                    .expect("held");
+                start(&rollout(&f, "next"), "hand", SAME);
+                f.svc
+                    .event(input(&f, "next", "hand", None))
+                    .await
+                    .expect("fast end");
+            });
+            Samples::with_test_budget(OBSERVE, send)
+                .await
+                .expect("delivery");
+            assert_eq!(notices(&mut rx), 0);
+            quiet(&f).await;
+            assert!(f.binding().await.matches("next", "hand"));
+            assert_eq!(notices(&mut rx), 1);
+            let idle = f.task().await;
+            f.svc
+                .event(input(&f, "next", "hand", None))
+                .await
+                .expect("retry");
+            assert_eq!(notices(&mut rx), 0);
+            assert_eq!(f.task().await, idle);
+            f.close().await;
+        },
+    );
+}

@@ -7,6 +7,11 @@ pub(crate) enum Region {
     LastRows,
     /// First physical row to include, before taking the last six non-empty rows.
     From(usize),
+    /// Other hints can occur inside the box. Approvals and questions start below the draft.
+    CodexDraft {
+        top: usize,
+        end: usize,
+    },
     Nothing,
 }
 
@@ -104,7 +109,7 @@ fn codex_region(capture: &str) -> Region {
         .rev()
         .filter(|r| !r.trim().is_empty())
         .take(6)
-        .any(|r| r.contains("main prompt"));
+        .any(|r| r.contains("main prompt") || r.trim() == "enter submit");
     let first = rows[input].strip_prefix('›').unwrap_or_default();
     let mut words = std::iter::once(first)
         .chain(rows[input + 1..end].iter().copied())
@@ -116,12 +121,12 @@ fn codex_region(capture: &str) -> Region {
     if question || menu {
         Region::LastRows
     } else {
-        Region::From(top)
+        Region::CodexDraft { top, end }
     }
 }
 
-/// Only a visible, ordinary Codex composer is safe to recheck. The current UI
-/// draws rules around it. Earlier versions instead show a shortcut footer.
+/// Only a visible, ordinary Codex composer is safe to recheck. Without a frame,
+/// require a shortcuts hint below the latest input.
 /// Do not mistake a transcript row above a clipped shell, overlay or editor for input.
 pub(crate) fn codex_composer(capture: &str) -> Option<CodexComposer> {
     let rows: Vec<_> = capture
@@ -131,16 +136,16 @@ pub(crate) fn codex_composer(capture: &str) -> Option<CodexComposer> {
         .filter(|row| !row.is_empty())
         .take(10)
         .collect();
-    let rule = |row: &str| row.starts_with("────────") && row.chars().all(|c| c == '─');
-    let (draft, ready) = if let Some(bottom) = rows.iter().position(|row| rule(row)) {
-        let upper = rows.get(bottom + 2)?;
-        if !rule(upper) || upper.len() != rows[bottom].len() {
+    // Rows are newest first. A divider above the input belongs to the answer.
+    let input = rows
+        .iter()
+        .position(|row| *row == "›" || row.starts_with("› "))?;
+    let (draft, ready) = if let Some(bottom) = rows[..input].iter().position(|row| rule(row)) {
+        let upper = rows.get(input + 1)?;
+        if input != bottom + 1 || !rule(upper) || *upper != rows[bottom] {
             return None;
         }
-        let draft = match rows[bottom + 1] {
-            "›" => "",
-            input => input.strip_prefix("› ")?,
-        };
+        let draft = rows[input].strip_prefix("› ").unwrap_or_default();
         // The ruled composer can omit shortcuts and trim an empty draft to just ›.
         // Require a status footer below the box. Activity above or below it still
         // owns this send, and the draft itself cannot supply either signal.
@@ -154,13 +159,13 @@ pub(crate) fn codex_composer(capture: &str) -> Option<CodexComposer> {
         let working = codex::ruled_busy(&rows[bottom + 3..], footer);
         (draft, status && !working)
     } else {
-        let footer = rows
+        if !rows[..input]
             .iter()
-            .position(|row| row.contains("? for shortcuts"))?;
-        let input = rows[footer + 1..]
-            .iter()
-            .find(|row| row.starts_with("› "))?;
-        (input.strip_prefix("› ")?, shows_prompt(capture))
+            .any(|row| row.contains("? for shortcuts"))
+        {
+            return None;
+        }
+        (rows[input].strip_prefix("› ")?, shows_prompt(capture))
     };
     let leading = draft.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
     (!leading.starts_with(['!', '/', '@', '?'])).then(|| CodexComposer {
