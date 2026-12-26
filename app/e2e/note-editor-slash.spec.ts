@@ -330,10 +330,13 @@ test("Esc and a press elsewhere close the list of [+], and the cursor is where i
   expect(await marked(editor)).toBe(note.replace("¦", "글¦"));
   expect(await editor.read()).toMatchObject({ starts: 1, ends: 1, failed: 0 });
   await put(editor, note);
-  // Text from outside: the place may be another one now.
-  await expect.poll(async () => (await editor.read()).saved).toBe(lines(note).replace("¦", ""));
+  // The earlier save can have the same bytes while the edit undoing 글 is still dirty.
+  const saved = lines(note).replace("¦", "");
+  await expect.poll(() => call(editor, "read")).toMatchObject({ state: "Clean", saved });
   await add(editor, 5);
-  await editor.outside(`${lines(note).replace("¦", "")}\n밖에서 온 글\n`);
+  const outside = `${saved}\n밖에서 온 글\n`;
+  await editor.outside(outside);
+  await expect.poll(() => call(editor, "read")).toMatchObject({ state: "Clean", text: outside });
   await expect(list(editor)).toHaveCount(0);
   await expect(content(editor)).toBeFocused();
 });
