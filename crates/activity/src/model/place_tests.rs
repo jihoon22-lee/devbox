@@ -134,6 +134,19 @@ fn a_version_before_a_path_is_not_a_machine() {
     }
 }
 
+#[test]
+fn bracketed_ipv6_ssh_destinations_are_remote() {
+    for (i, title) in [
+        "main.rs - x [SSH: ops@[2001:db8::7]] - Visual Studio Code",
+        "설정.rs - /opt/x [SSH: [2001:db8::7]] - Visual Studio Code",
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert!(!matches(title, &here()), "case {i}");
+    }
+}
+
 const KNOWN_LIMITS: &[&str] = &[
     "devbox | kim@corp.example /team",
     "devbox - deploy@railhost:/srv 배포 방법.md - Visual Studio Code",
@@ -148,7 +161,12 @@ const KNOWN_LIMITS: &[&str] = &[
     "ssh operator@railhost: ~/x · devbox",
 ];
 
-fn check_review(rows: &[(&str, &str)]) {
+#[test]
+fn review_exceptions_match_both_complete_sets() {
+    assert_eq!(OWN.len(), 33);
+    assert_eq!(FOREIGN.len(), 18);
+    let mut remaining: std::collections::HashSet<_> = KNOWN_LIMITS.iter().copied().collect();
+    assert_eq!(remaining.len(), 11);
     let profiles = [
         ("devbox", "/home/operator/projects/devbox"),
         ("northwind", "/mnt/c/work/northwind"),
@@ -160,110 +178,107 @@ fn check_review(rows: &[(&str, &str)]) {
     });
     let machine = here();
     let matcher = Matcher::new(&profiles, &machine);
-    for (i, &(title, expected)) in rows.iter().enumerate() {
+    for (i, &(title, expected)) in OWN.iter().chain(FOREIGN).enumerate() {
         let actual = matcher.find(title).map_or("-", |p| p.project_id.as_str());
-        assert_eq!(actual != expected, KNOWN_LIMITS.contains(&title), "row {i}");
+        if actual != expected {
+            assert!(remaining.remove(title), "row {}", i + 1);
+        }
     }
+    assert_eq!(remaining.len(), 0);
 }
 
-#[test]
-fn a_title_that_only_mentions_a_machine_keeps_its_project() {
-    check_review(&[
-        ("devbox@1.0.5 /home/operator/projects/devbox", "devbox"),
-        (
-            "> devbox@1.0.5 dev /home/operator/projects/devbox",
-            "devbox",
-        ),
-        ("vite@7.1.2 /home/operator/projects/devbox/app", "devbox"),
-        (
-            "rsync -a operator@railhost:/srv/logs /home/operator/projects/devbox/logs",
-            "devbox",
-        ),
-        (
-            "scp operator@railhost:/tmp/dump.sql /opt/northlight/cedar",
-            "cedar",
-        ),
-        (
-            "scp operator@railhost:~/dump.sql /opt/northlight/cedar",
-            "cedar",
-        ),
-        ("northwind | ssh -N deploy@railhost ~/x", "northwind"),
-        ("kim@corp.example / 보드 — devbox - Linear", "devbox"),
-        ("devbox 회의 kim@corp.example ~ 15:00", "devbox"),
-        ("kim@corp.example ~ 오후 3시 | devbox 점검", "devbox"),
-        ("devbox | kim@corp.example /team", "devbox"),
-        (
-            "devbox - deploy@railhost:/srv 배포 방법.md - Visual Studio Code",
-            "devbox",
-        ),
-        (
-            "fix: use git@railhost:/srv/git/x.git · devbox · Pull Request",
-            "devbox",
-        ),
-        ("✳ deploy to ops@railhost:/srv · devbox", "devbox"),
-        (
-            "devbox [Dev Container: Rust] - Visual Studio Code",
-            "devbox",
-        ),
-        (
-            "devbox [Codespaces: shiny space] - Visual Studio Code",
-            "devbox",
-        ),
-        ("main.rs - devbox [SSH: wsl] - Visual Studio Code", "devbox"),
-        (
-            "main.rs - devbox [SSH: localhost] - Visual Studio Code",
-            "devbox",
-        ),
-        (
-            "main.rs - devbox [WSL: Ubuntu] - Visual Studio Code",
-            "devbox",
-        ),
-        (
-            "main.rs - devbox [Tunnel: workbox] - Visual Studio Code",
-            "devbox",
-        ),
-        ("operator@workbox:~/projects/devbox", "devbox"),
-        ("operator@workbox: ~/projects/api", "api"),
-        ("operator@workbox: ~/projects/devbox$ cargo test", "devbox"),
-        ("operator@workbox: ~/projects/devbox (main)", "devbox"),
-        ("operator@WORKBOX MINGW64 /c/work/northwind", "northwind"),
-        ("operator@workbox:/opt/northlight/cedar$ vim a.rs", "cedar"),
-        ("root@workbox: ~", "-"),
-        ("operator@railhost: ~/projects/devbox", "-"),
-        ("ssh operator@railhost — devbox", "-"),
-        ("railhost:/home/operator/projects/devbox", "-"),
-        ("railhost: /home/operator/projects/devbox", "-"),
-        ("operator@railhost:/opt/northlight/cedar$ make", "-"),
-        (
-            "operator@workbox: ~/projects/devbox · operator@workbox: ~/projects/api",
-            "-",
-        ),
-    ]);
-}
+const OWN: &[(&str, &str)] = &[
+    ("devbox@1.0.5 /home/operator/projects/devbox", "devbox"),
+    (
+        "> devbox@1.0.5 dev /home/operator/projects/devbox",
+        "devbox",
+    ),
+    ("vite@7.1.2 /home/operator/projects/devbox/app", "devbox"),
+    (
+        "rsync -a operator@railhost:/srv/logs /home/operator/projects/devbox/logs",
+        "devbox",
+    ),
+    (
+        "scp operator@railhost:/tmp/dump.sql /opt/northlight/cedar",
+        "cedar",
+    ),
+    (
+        "scp operator@railhost:~/dump.sql /opt/northlight/cedar",
+        "cedar",
+    ),
+    ("northwind | ssh -N deploy@railhost ~/x", "northwind"),
+    ("kim@corp.example / 보드 — devbox - Linear", "devbox"),
+    ("devbox 회의 kim@corp.example ~ 15:00", "devbox"),
+    ("kim@corp.example ~ 오후 3시 | devbox 점검", "devbox"),
+    ("devbox | kim@corp.example /team", "devbox"),
+    (
+        "devbox - deploy@railhost:/srv 배포 방법.md - Visual Studio Code",
+        "devbox",
+    ),
+    (
+        "fix: use git@railhost:/srv/git/x.git · devbox · Pull Request",
+        "devbox",
+    ),
+    ("✳ deploy to ops@railhost:/srv · devbox", "devbox"),
+    (
+        "devbox [Dev Container: Rust] - Visual Studio Code",
+        "devbox",
+    ),
+    (
+        "devbox [Codespaces: shiny space] - Visual Studio Code",
+        "devbox",
+    ),
+    ("main.rs - devbox [SSH: wsl] - Visual Studio Code", "devbox"),
+    (
+        "main.rs - devbox [SSH: localhost] - Visual Studio Code",
+        "devbox",
+    ),
+    (
+        "main.rs - devbox [WSL: Ubuntu] - Visual Studio Code",
+        "devbox",
+    ),
+    (
+        "main.rs - devbox [Tunnel: workbox] - Visual Studio Code",
+        "devbox",
+    ),
+    ("operator@workbox:~/projects/devbox", "devbox"),
+    ("operator@workbox: ~/projects/api", "api"),
+    ("operator@workbox: ~/projects/devbox$ cargo test", "devbox"),
+    ("operator@workbox: ~/projects/devbox (main)", "devbox"),
+    ("operator@WORKBOX MINGW64 /c/work/northwind", "northwind"),
+    ("operator@workbox:/opt/northlight/cedar$ vim a.rs", "cedar"),
+    ("root@workbox: ~", "-"),
+    ("operator@railhost: ~/projects/devbox", "-"),
+    ("ssh operator@railhost — devbox", "-"),
+    ("railhost:/home/operator/projects/devbox", "-"),
+    ("railhost: /home/operator/projects/devbox", "-"),
+    ("operator@railhost:/opt/northlight/cedar$ make", "-"),
+    (
+        "operator@workbox: ~/projects/devbox · operator@workbox: ~/projects/api",
+        "-",
+    ),
+];
 
-#[test]
-fn a_prompt_with_something_in_front_is_another_machine() {
-    check_review(&[
-        ("3. operator@railhost: /opt/northlight/cedar", "-"),
-        ("3. operator@railhost:/opt/northlight/cedar", "-"),
-        ("2: operator@railhost: /opt/northlight/cedar", "-"),
-        ("Ubuntu operator@railhost: /opt/northlight/cedar", "-"),
-        ("ssh operator@railhost: /opt/northlight/cedar", "-"),
-        ("ssh operator@railhost /opt/northlight/cedar", "-"),
-        ("● operator@railhost: /opt/northlight/cedar", "-"),
-        ("● operator@railhost: ~/projects/devbox", "-"),
-        ("⠋ operator@railhost: /opt/northlight/cedar", "-"),
-        ("🔔 operator@railhost: /opt/northlight/cedar", "-"),
-        ("(venv) operator@railhost: /opt/northlight/cedar", "-"),
-        ("관리자: operator@railhost: /opt/northlight/cedar", "-"),
-        (
-            "Administrator operator@railhost: /opt/northlight/cedar",
-            "-",
-        ),
-        ("0:bash* operator@railhost: /opt/northlight/cedar", "-"),
-        ("* operator@railhost: /opt/northlight/cedar", "-"),
-        ("[mosh] operator@railhost: /opt/northlight/cedar", "-"),
-        ("ssh operator@railhost: ~/x · devbox", "-"),
-        ("Select operator@railhost: /opt/northlight/cedar", "-"),
-    ]);
-}
+const FOREIGN: &[(&str, &str)] = &[
+    ("3. operator@railhost: /opt/northlight/cedar", "-"),
+    ("3. operator@railhost:/opt/northlight/cedar", "-"),
+    ("2: operator@railhost: /opt/northlight/cedar", "-"),
+    ("Ubuntu operator@railhost: /opt/northlight/cedar", "-"),
+    ("ssh operator@railhost: /opt/northlight/cedar", "-"),
+    ("ssh operator@railhost /opt/northlight/cedar", "-"),
+    ("● operator@railhost: /opt/northlight/cedar", "-"),
+    ("● operator@railhost: ~/projects/devbox", "-"),
+    ("⠋ operator@railhost: /opt/northlight/cedar", "-"),
+    ("🔔 operator@railhost: /opt/northlight/cedar", "-"),
+    ("(venv) operator@railhost: /opt/northlight/cedar", "-"),
+    ("관리자: operator@railhost: /opt/northlight/cedar", "-"),
+    (
+        "Administrator operator@railhost: /opt/northlight/cedar",
+        "-",
+    ),
+    ("0:bash* operator@railhost: /opt/northlight/cedar", "-"),
+    ("* operator@railhost: /opt/northlight/cedar", "-"),
+    ("[mosh] operator@railhost: /opt/northlight/cedar", "-"),
+    ("ssh operator@railhost: ~/x · devbox", "-"),
+    ("Select operator@railhost: /opt/northlight/cedar", "-"),
+];

@@ -39,11 +39,15 @@ impl Machine {
 }
 
 fn local_editor(title: &str, machine: &Machine) -> bool {
-    for tail in title.split('[').skip(1) {
-        let Some((tag, value)) = tail
-            .split_once(']')
-            .and_then(|(label, _)| label.split_once(':'))
-        else {
+    for tail in title.split_inclusive('[').skip(1) {
+        let Some((tag, rest)) = tail.split_once(':') else {
+            continue;
+        };
+        let Some((value, _)) = rest.split_once(']') else {
+            // A nested '[' can start a bracketed SSH destination.
+            if tag.eq_ignore_ascii_case("SSH") && rest.ends_with('[') {
+                return false;
+            }
             continue;
         };
         let value = value.trim();

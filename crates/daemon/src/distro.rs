@@ -4,17 +4,26 @@ use tokio::{process::Command, sync::OnceCell};
 
 pub(super) async fn local_distro() -> Option<String> {
     static NAME: OnceCell<String> = OnceCell::const_new();
-    NAME.get_or_try_init(|| async {
+    cached(&NAME, async {
         resolve(
             std::env::var("WSL_DISTRO_NAME").ok(),
             Path::new("/usr/bin/wslpath"),
         )
         .await
-        .ok_or(())
     })
     .await
-    .ok()
-    .cloned()
+}
+
+async fn cached(
+    cell: &OnceCell<String>,
+    lookup: impl Future<Output = Option<String>>,
+) -> Option<String> {
+    let init = cell.get_or_try_init(|| async { lookup.await.ok_or(()) });
+    tokio::time::timeout(Duration::from_secs(2), init)
+        .await
+        .ok()?
+        .ok()
+        .cloned()
 }
 
 fn valid_name(name: &str) -> bool {
@@ -36,18 +45,14 @@ async fn resolve(env: Option<String>, program: &Path) -> Option<String> {
     if let Some(name) = env.filter(|name| valid_name(name)) {
         return Some(name);
     }
-    let output = tokio::time::timeout(
-        Duration::from_secs(2),
-        Command::new(program)
-            .args(["-w", "/"])
-            .kill_on_drop(true)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output(),
-    )
-    .await
-    .ok()?
-    .ok()?;
+    let output = Command::new(program)
+        .args(["-w", "/"])
+        .kill_on_drop(true)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .await
+        .ok()?;
     if !output.status.success() {
         return None;
     }
@@ -96,12 +101,38 @@ mod tests {
         assert!(resolve(Some("Other".into()), &program).await.as_deref() == Some("Other"));
         script(r#"printf '%s\n' '\\wsl$\Ubuntu\'; exit 1"#);
         assert!(resolve(None, &program).await.is_none());
-        script(r#"exec sleep 10"#);
-        assert!(
-            tokio::time::timeout(Duration::from_secs(4), resolve(None, &program))
-                .await
-                .expect("two-second deadline")
-                .is_none()
-        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn waiting_for_a_shared_lookup_counts_toward_each_deadline() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::task::Poll;
+        use tokio::time::{advance, resume};
+        let dir = tempfile::tempdir().expect("fixture");
+        let program = dir.path().join("wslpath");
+        std::fs::write(
+            &program,
+            r#"#!/bin/sh
+[ -f "$0.ready" ] || exec sleep infinity
+printf '%s\n' '\\wsl$\Ubuntu\'
+"#,
+        )
+        .expect("write");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).expect("mode");
+        let cell = OnceCell::new();
+        let call = || cached(&cell, resolve(None, &program));
+        let mut first = std::pin::pin!(call());
+        assert!(futures::poll!(&mut first).is_pending());
+        advance(Duration::from_secs(1)).await;
+        let mut second = std::pin::pin!(call());
+        assert!(futures::poll!(&mut second).is_pending());
+        advance(Duration::from_secs(1)).await;
+        assert!(matches!(futures::poll!(&mut first), Poll::Ready(None)));
+        assert!(futures::poll!(&mut second).is_pending());
+        advance(Duration::from_secs(1)).await;
+        assert!(matches!(futures::poll!(&mut second), Poll::Ready(None)));
+        resume();
+        std::fs::write(program.with_extension("ready"), "").expect("ready");
+        assert!(call().await.as_deref() == Some("Ubuntu"));
     }
 }
