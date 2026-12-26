@@ -58,8 +58,10 @@ const read = (state: EditorState, node: SyntaxNode): Written | undefined => {
     const goesOn = /^\S*[\\*_~`[]/.test(state.sliceDoc(to, to + 300));
     return /^https?:/i.test(href) ? { from, to, text: goesOn ? undefined : href, href } : undefined;
   }
+  // The document is also an ancestor of the cursor. Asking it for marks visits every block.
+  if (name !== "Link") return undefined;
   const [opening, closing] = node.getChildren("LinkMark");
-  if (name !== "Link" || !opening || !closing) return undefined;
+  if (!opening || !closing) return undefined;
   const url = addressOf(node);
   if (url) return { from, to, href: plain(slice(url)) };
   const reference = node.getChild("LinkLabel");
