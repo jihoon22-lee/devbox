@@ -50,7 +50,7 @@ use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 
-const DELEGATION_VERIFIED: bool = false;
+const DELEGATION_VERIFIED: bool = true;
 const VERSION: u32 = 1;
 pub const PI_MIN_VERSION: &str = "1.10.0";
 /// The only value of the permission: Pi asks before nothing.

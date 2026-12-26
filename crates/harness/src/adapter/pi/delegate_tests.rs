@@ -134,10 +134,16 @@ fn only_our_server_marks_a_call_even_after_an_abort_or_server_exit() {
 #[test]
 fn delegation_is_told_as_it_is() {
     use crate::rights::{Reach, Rights::All, reach};
-    assert_eq!(Pi.delegates(), DelegateWay::No);
+    assert_eq!(
+        Pi.delegates(),
+        DelegateWay::Server {
+            parent: crate::delegate::ServerParent::Tool,
+            again: true
+        }
+    );
     assert!(
         Pi.support()
-            .contains(&(SupportItem::Delegation, Support::Unknown))
+            .contains(&(SupportItem::Delegation, Support::Yes))
     );
     assert_eq!(
         reach(Family::Pi, "unasked"),

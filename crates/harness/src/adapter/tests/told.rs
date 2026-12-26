@@ -74,6 +74,14 @@ fn every_tool_tells_each_item_once() {
             .support()
             .contains(&(SupportItem::Delegation, Support::Yes))
     );
+    assert_eq!(
+        unknown(Family::Pi),
+        [
+            (SupportItem::Approval, Support::No),
+            (SupportItem::History, Support::No),
+            (SupportItem::Work, Support::No)
+        ]
+    );
     assert_eq!(unknown(Family::Omp), [(SupportItem::History, Support::No)]);
     assert_eq!(unknown(Family::Synthetic), delegation);
     assert_eq!(tool(Family::Codex).resume_proven(), None);
