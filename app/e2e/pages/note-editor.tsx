@@ -297,6 +297,9 @@ const noteEditor = {
       useDocuments.getState().connect(daemon, { journal: memoryJournal(), windowId: "main" });
       useDocuments.getState().open(other, { kind: "note" });
     }
+    // Picture widgets can request a render during the first layout, before
+    // the provider's passive effect. The app has a session before opening a note.
+    if (options.views) wire.client.start();
     if (options.made) useNoteViews.getState().settle(key.path, true);
     daemon.write(key, text);
     useDocuments.getState().open(key, { kind: "note" });

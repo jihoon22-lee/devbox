@@ -72,6 +72,9 @@ const SIZES = ["24px", "20px", "16px", "14px", "14px", "14px"];
 
 /** The box is the browser's own: only its pixels tell its colours. */
 async function expectVisibleBox(page: Page, box: Locator, label: string) {
+  // Reading resumes near the editor cursor. A database below the tasks can
+  // leave a checkbox clipped by the scroll container when we sample the page.
+  await box.evaluate((node) => node.scrollIntoView({ block: "center", behavior: "instant" }));
   const fill = backdrop((await look(box.locator(".."))).layers);
   const seen = each(await pixelsOf(page, box));
   const apart = seen.filter((color) => contrast(color as Rgba, fill) >= 3).length / seen.length;

@@ -25,6 +25,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: mocks.label }) }));
 vi.mock("../features/documents/store", () => ({
   useDocuments: {
+    subscribe: () => () => {},
     getState: () => ({
       prepareWindowClose: mocks.prepare,
       cancelWindowClose: mocks.cancel,
