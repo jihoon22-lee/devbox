@@ -137,7 +137,7 @@ async fn an_answer_has_no_control_character_but_tabs_and_line_feeds() {
 #[tokio::test]
 async fn a_value_of_several_lines_is_found_in_both_line_endings() {
     let store = store(&["one\r\ntwo\r\nsix"]).await;
-    for text in ["one\r\ntwo\r\nsix", "one\ntwo\nsix"] {
+    for text in ["one\r\ntwo\r\nsix", "one\ntwo\nsix", "one\ntw\ro\nsix"] {
         let expected = (format!("<{MASK}>"), 1);
         assert_eq!(mask(&store, &format!("<{text}>")).await, expected);
     }
@@ -241,5 +241,15 @@ async fn a_value_inside_a_removed_title_still_counts() {
     assert_eq!(
         mask(&store, &format!("ok\x1b]0;{SECRET}\x07")).await,
         (format!("ok{MASK}"), 1)
+    );
+}
+
+#[tokio::test]
+async fn the_whole_handover_source_is_masked_before_the_section_cut() {
+    let value = "v".repeat(14 * 1024);
+    let store = store(&[&value]).await;
+    assert_eq!(
+        mask(&store, &format!("goal {value}")).await,
+        (format!("goal {MASK}"), 1)
     );
 }

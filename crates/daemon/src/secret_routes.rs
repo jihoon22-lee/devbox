@@ -217,7 +217,7 @@ fn mask_plain(known: &Known, text: &str) -> MaskedText {
         *place = start..end;
     }
     // Tokens start and end at visible boundaries, including tabs and line breaks.
-    found.extend(known.find_in(&visible.text, Search::Tokens));
+    found.extend(known.find_in(&visible.text, Search::Both));
     found.sort_unstable_by_key(|place| place.start);
     let mut out = String::with_capacity(visible.text.len());
     let (mut from, mut count) = (0, 0);

@@ -17,12 +17,13 @@ use crate::{
     service::{AgentsService, Result, now_ms},
     store,
 };
-use data_encoding::BASE64;
+use data_encoding::{BASE64, HEXLOWER};
 use devbox_core::Paths;
 use devbox_harness::model::ChatImage;
 use devbox_protocol::{Done, Fail, Internal};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     fs::File,
@@ -409,7 +410,9 @@ impl AgentsService {
         let read_row = self.db.read(move |tx| Row::read(tx, &asked));
         let row = read_row.await.internal("read image")?;
         let row = row.filter(|row| row.task == p.id);
-        let image = row.and_then(|row| row.done(&p.image)).ok_or_else(missing)?;
+        let row = row.ok_or_else(missing)?;
+        let expected = row.sha256.clone();
+        let image = row.done(&p.image).ok_or_else(missing)?;
         let reads = self.chats.image_reads.0.clone();
         let one = reads.acquire_owned().await.internal("read image")?;
         let (own, id) = (own_folder(&self.paths, &p.id), p.image.clone());
@@ -419,7 +422,9 @@ impl AgentsService {
             let Some(folder) = Folder::open(&own)? else {
                 return Ok(None);
             };
-            let bytes = folder.read(&id)?;
+            let bytes = folder
+                .read(&id)?
+                .filter(|bytes| HEXLOWER.encode(&Sha256::digest(bytes)) == expected);
             Ok::<_, io::Error>(bytes.map(|bytes| (bytes.len() as u64, BASE64.encode(&bytes))))
         });
         match read.await.internal("read image")?.internal("read image")? {

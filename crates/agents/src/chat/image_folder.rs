@@ -15,7 +15,7 @@ use std::{
     collections::HashSet,
     fs::{File, Permissions},
     io::{self, Read, Write},
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::Path,
 };
 
@@ -81,10 +81,18 @@ impl Folder {
             return Ok(None);
         };
         let file = File::from(file);
-        if file.metadata()?.is_file() {
+        let meta = file.metadata()?;
+        if meta.is_file()
+            && (!flags.contains(OFlag::O_APPEND)
+                || (meta.nlink() == 1
+                    && meta.uid() == devbox_harness::client::own_uid()
+                    && meta.mode() & 0o077 == 0))
+        {
             Ok(Some(file))
         } else {
-            Err(io::Error::other("not a file"))
+            Err(io::Error::other(
+                "not a private staging file or regular image",
+            ))
         }
     }
 

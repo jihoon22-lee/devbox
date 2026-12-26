@@ -241,3 +241,36 @@ async fn whole_images_are_read_two_at_a_time() {
     assert_eq!(read.image.id, image);
     assert_eq!(f.svc.chats.image_reads.0.available_permits(), 2);
 }
+
+#[tokio::test]
+async fn resuming_requires_a_private_single_link_and_preview_checks_the_digest() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let task = conversation(&f).await;
+    let images = folder(&f, &task).join("images");
+    let image = small(&f, &task).await;
+    let mut changed = png(100);
+    changed[99] ^= 1;
+    fs::write(images.join(&image), changed).expect("replace");
+    refused(
+        f.svc.attachment(get(&task, &image)).await,
+        AgentsError::ImageMissing { id: image },
+    );
+    let bytes = png(PIECE_BYTES + 1);
+    for linked in [true, false] {
+        let image = uuid();
+        let send = |offset| f.svc.attach(piece(&task, &image, "a.png", &bytes, offset));
+        send(0).await.expect("begin");
+        let path = images.join(format!("{image}.part"));
+        if linked {
+            fs::hard_link(&path, images.join("other")).expect("link");
+        } else {
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("mode");
+        }
+        assert!(send(PIECE_BYTES).await.is_err());
+        assert_eq!(
+            fs::metadata(path).expect("untouched").len(),
+            PIECE_BYTES as u64
+        );
+    }
+}
