@@ -514,6 +514,7 @@ fn acp_approval(family: Family, option: &str) {
     let log = place.home.path().join("list.jsonl");
     let hook = Hook {
         delegate: Some(devbox_harness::delegate::Delegate {
+            file: None,
             server: NAME.into(),
             program: "python3".into(),
             arguments: vec![

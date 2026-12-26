@@ -20,6 +20,7 @@ async fn a_waiting_send_cannot_claim_between_two_replayed_cancellations() {
         chat.record.open = Some(Open {
             generation: 1,
             delegate: Some(Delegate {
+                file: None,
                 server: "test".into(),
                 program: "fixture".into(),
                 arguments: vec![],

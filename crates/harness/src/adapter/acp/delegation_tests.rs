@@ -17,6 +17,7 @@ fn opening() -> Open {
         generation: 1,
         folder: "/w".into(),
         delegate: Some(Delegate {
+            file: None,
             server: SERVER.into(),
             program: "/bin/devbox".into(),
             arguments: vec!["agent-tools".into(), "sock".into()],
