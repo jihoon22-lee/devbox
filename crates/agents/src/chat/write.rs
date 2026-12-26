@@ -126,6 +126,13 @@ fn write<T>(
     if before.record.turn.is_some() != chat.record.turn.is_some() {
         chat.record.announce |= news::pending(tx, id)?;
     }
+    if chat.generation > before.generation {
+        // Retries can still arrive from the current host. Its keys must survive.
+        tx.execute(
+            "DELETE FROM agents_calls WHERE parent=?1 AND generation<?2",
+            rusqlite::params![id, chat.generation],
+        )?;
+    }
     let mut reported = std::mem::take(&mut chat.record.new_child_news);
     if task.state != before_task.state || chat.generation != before.generation {
         let failed = chat.record.child_loss_generation.unwrap_or(chat.generation);

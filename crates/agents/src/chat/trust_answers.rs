@@ -6,7 +6,7 @@ use super::*;
 pub(crate) struct Answers {
     pub(crate) pending: Option<TrustAnswer>,
     /// Only set while inspecting a target. The parent's own opening has no slot.
-    pub(crate) target: Option<usize>,
+    pub(crate) target: Option<(usize, String)>,
 }
 
 impl Answers {
@@ -128,7 +128,15 @@ impl AgentsService {
         let answer = answer.filter(|_| !last || found.files.ask_each_time);
         let multiple = route.is_some();
         // Profiles can share a durable folder answer but ask about different files.
-        let digest = if let Some(slot) = route.as_ref().and_then(|r| r.target) {
+        let digest = if let Some((slot, target)) = route.as_ref().and_then(|r| r.target.as_ref()) {
+            if found.files.ask_each_time {
+                return Err(AgentsError::PairInvalid {
+                    name: target.clone(),
+                    why: crate::PairProblem::AskEveryTime,
+                    folder: None,
+                }
+                .into());
+            }
             let origin = serde_json::to_string(&(slot, open.profile, &name))
                 .internal("encode the target of a folder question")?;
             found.digest(&origin)?

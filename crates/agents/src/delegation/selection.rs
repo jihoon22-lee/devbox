@@ -26,7 +26,10 @@ fn invalid(name: &str, why: PairProblem) -> AgentsError {
 }
 
 fn problem(name: &str, (reason, error): (Recheck, Fail<AgentsError>)) -> Fail<AgentsError> {
-    if matches!(error, Fail::Domain(AgentsError::FolderTrust { .. })) {
+    if matches!(
+        error,
+        Fail::Domain(AgentsError::FolderTrust { .. } | AgentsError::PairInvalid { .. })
+    ) {
         return error;
     }
     let why = match reason {
@@ -167,7 +170,7 @@ impl AgentsService {
             {
                 return Err(AgentsError::InvalidInput.into());
             }
-            route.target = Some(slot);
+            route.target = Some((slot, name.clone()));
             let inspected = self
                 .look_with_worktrees(choice, Some(route), &worktrees)
                 .await;

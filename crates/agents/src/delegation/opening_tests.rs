@@ -160,6 +160,99 @@ async fn reopen(f: &Fixture, generation: u32) -> Open {
 }
 
 #[tokio::test]
+async fn one_opening_consent_cannot_grant_automatic_starts() {
+    let mut f = Fixture::new();
+    let mut profile = crate::profile::resolve(&[], "claude").expect("profile");
+    profile.command = r#"claude --add-dir="./$MORE""#.into();
+    std::sync::Arc::get_mut(&mut f.svc)
+        .expect("service")
+        .profiles
+        .push(profile);
+    let dir = &f.svc.paths.home;
+    let mut target = choice(dir, "claude", "default");
+    target.step = Some(Rights::All);
+    let result = f
+        .svc
+        .prepare_targets(&[target], None, Rights::All, None, None, None)
+        .await;
+    let Err(Fail::Domain(AgentsError::PairInvalid { why, .. })) = result else {
+        panic!("cannot use a one-time answer for a target: {result:?}");
+    };
+    assert_eq!(why, PairProblem::AskEveryTime);
+}
+
+#[tokio::test]
+async fn a_reopening_retires_only_the_previous_call_keys() {
+    let (f, dir) = parent("narrow").await;
+    switch(&f, &dir, true).await;
+    f.write("p", |tx, _, _| {
+        tx.execute_batch(
+            "INSERT INTO agents_calls VALUES
+         ('p',1,'first','one','hash','told','{}'),
+         ('p',1,'second','one','hash','over','{}'),
+         ('p',2,'first','two','hash','told','{}');",
+        )
+    })
+    .await;
+    reopen(&f, 1).await;
+    let keys = f
+        .svc
+        .db
+        .read(|tx| {
+            tx.prepare("SELECT generation FROM agents_calls WHERE parent='p' ORDER BY generation")?
+                .query_map([], |r| r.get::<_, u32>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .await
+        .expect("keys");
+    assert_eq!(keys, [2]);
+}
+
+#[tokio::test]
+async fn the_probe_logs_only_the_tool_family() {
+    // The logging subscriber is process-wide. Install it only in the isolated test.
+    if std::env::var_os("DEVBOX_TEST_PROBE_LOG").is_none() {
+        let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args(["the_probe_logs_only_the_tool_family", "--test-threads=2"])
+            .env("DEVBOX_TEST_PROBE_LOG", "1")
+            .env("RUST_LOG", "info")
+            .output()
+            .expect("isolated probe");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        return;
+    }
+    let mut f = Fixture::new();
+    let id = "private-profile-label";
+    std::sync::Arc::get_mut(&mut f.svc)
+        .expect("service")
+        .profiles[0]
+        .id = id.into();
+    probe(&f, Some("1.0.0"));
+    let guard = devbox_core::log::init_logging(&f.svc.paths, false).expect("log");
+    f.svc
+        .capabilities(GetCapabilities {
+            profile: id.into(),
+            fresh: true,
+        })
+        .await
+        .expect("probe");
+    drop(guard);
+    let log = fs::read_dir(&f.svc.paths.log_dir)
+        .expect("logs")
+        .map(|entry| fs::read_to_string(entry.expect("file").path()).expect("log"))
+        .collect::<String>();
+    let line = log
+        .lines()
+        .find(|line| line.contains("asked a tool"))
+        .expect("probe log");
+    assert!(!line.contains(id) && line.contains("Synthetic"), "{line}");
+}
+
+#[tokio::test]
 async fn the_same_conversation_keeps_it() {
     let (f, dir) = parent("narrow").await;
     switch(&f, &dir, true).await;

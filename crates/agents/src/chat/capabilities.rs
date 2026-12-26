@@ -365,7 +365,7 @@ impl AgentsService {
             Probed::Failed { .. } => "failed",
         };
         let ms = started.elapsed().as_millis() as u64;
-        tracing::info!(profile = %profile.id, ms, state, "asked a tool what it can do");
+        tracing::info!(?family, ms, state, "asked a tool what it can do");
         let mut told = super::locked(&slot.told);
         told.count += 1;
         told.answer = Some((probed.clone(), Instant::now()));
