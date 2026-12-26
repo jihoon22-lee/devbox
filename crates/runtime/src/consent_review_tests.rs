@@ -174,7 +174,6 @@ async fn review_prepared_attempt_rechecks_its_directory() {
             &expected,
             runs.owner_lock(&RunOwner::Personal).await,
             &claim_daily(&h, &expected).await,
-            BASE + MINUTE,
         )
         .await
         .expect("authorized");
@@ -222,7 +221,6 @@ async fn reviewed_port_is_the_one_passed_to_the_child() {
             &expected,
             runs.owner_lock(&RunOwner::Personal).await,
             &claim_daily(&h, &expected).await,
-            BASE + MINUTE,
         )
         .await
         .expect("authorized");

@@ -311,13 +311,12 @@ pub(crate) fn clear_restored(
     stamp: &str,
     notice: i64,
     digest: &str,
-    through: i64,
 ) -> rusqlite::Result<bool> {
     tx.execute(
         "UPDATE runtime_schedule_state SET trust_notice_at_ms=NULL,legacy_notice_until_ms=NULL,approval_stamp=?4
          WHERE owner='personal' AND id=?1 AND approval_stamp=?2 AND trust_notice_at_ms=?3
-           AND confirmed_digest=?4 AND cursor_ms=?5",
-        params![id,stamp,notice,digest,through],
+           AND confirmed_digest=?4",
+        params![id,stamp,notice,digest],
     ).map(|n| n != 0)
 }
 

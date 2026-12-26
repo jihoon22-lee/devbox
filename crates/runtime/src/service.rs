@@ -24,6 +24,8 @@ pub struct RuntimeService {
     pub(crate) run_locks: Mutex<HashMap<String, Weak<AsyncMutex<()>>>>,
     /// The wait for a personal folder.
     pub(crate) folders: crate::FolderCheck,
+    // Only in-flight comparisons need a generation. Restart settles all old claims.
+    pub(crate) confirmations: Arc<Mutex<HashMap<String, u64>>>,
     locks: Mutex<HashMap<String, Weak<AsyncMutex<()>>>>,
     pub(crate) observation: AsyncMutex<HashMap<String, crate::watch::ConfigObservation>>,
     pub(crate) run_watcher: AsyncMutex<Option<crate::watch::WatchHandle>>,
@@ -51,6 +53,7 @@ impl RuntimeService {
             secrets: None,
             run_locks: Mutex::default(),
             folders: Default::default(),
+            confirmations: Default::default(),
             locks: Mutex::default(),
             observation: AsyncMutex::default(),
             watcher: AsyncMutex::default(),
@@ -291,6 +294,7 @@ impl RuntimeService {
     }
 
     pub(crate) async fn drop_local(&self, owner: &RunOwner, id: String) -> R<u64> {
+        let confirmations = self.confirmations.clone();
         let stored = owner.clone();
         let hub = self.hub.clone();
         let area = self.area_rev.clone();
@@ -303,9 +307,17 @@ impl RuntimeService {
                     store::undefine(tx, &stored, &id)?;
                     // With what is kept of a schedule: the same one again starts anew.
                     schedule_store::remove(tx, &stored, &id)?;
-                    Ok(Ok::<_, RuntimeError>(()))
+                    Ok(Ok::<_, RuntimeError>(id))
                 },
-                move |_, rev| publish_changed(&hub, &area, &changed, rev),
+                move |id, rev| {
+                    if changed == RunOwner::Personal {
+                        confirmations
+                            .lock()
+                            .expect("schedule confirmations")
+                            .remove(id);
+                    }
+                    publish_changed(&hub, &area, &changed, rev);
+                },
             )
             .await
             .internal("delete local execution definition")??;

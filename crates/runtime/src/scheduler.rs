@@ -459,12 +459,8 @@ impl Scheduler {
                                 #[cfg(test)]
                                 let gate = personal_schedule::COMPARED.try_with(Arc::clone).ok();
                                 self.workers.lock().await.spawn(async move {
-                                    let prepare = service.authorize_confirmed(
-                                        &definition,
-                                        held,
-                                        &claim,
-                                        through,
-                                    );
+                                    let prepare =
+                                        service.authorize_confirmed(&definition, held, &claim);
                                     #[cfg(test)]
                                     let prepare = async {
                                         match gate {

@@ -169,3 +169,41 @@ async fn look_restored_project_is_scheduled_after_watcher_baseline() {
     f.runs.shutdown().await;
     ready.expect("the restored project received a timer without another edit");
 }
+
+#[tokio::test]
+async fn look_successive_ticks_share_a_slow_probe_but_each_claim_starts() {
+    let f = fixture().await;
+    let work = folder(&f, "work");
+    save(&f, "task", &work, &[]).await;
+    scheduled(&f, "daily", "task").await;
+    let now = Arc::new(AtomicI64::new(BASE + 1000));
+    let started = Arc::new(Mutex::new(Vec::new()));
+    let clock = now.clone();
+    let seen = started.clone();
+    let scheduler = test_scheduler(
+        f.runs.clone(),
+        Arc::new(move || clock.load(Ordering::SeqCst)),
+        Arc::new(move |graph| {
+            seen.lock()
+                .expect("starts")
+                .push(graph.schedule.as_ref().expect("claim").at);
+            Box::pin(async move { Ok(fake_run(&graph, RunState::Running)) })
+        }),
+    );
+    let gate = crate::folder_identity::probes::Gate::new(work.into());
+    scheduler.tick(false).await.expect("first");
+    gate.entered().await;
+    now.store(BASE + 2000, Ordering::SeqCst);
+    scheduler.tick(false).await.expect("second");
+    drop(gate);
+    scheduler.drain().await;
+    let mut starts = started.lock().expect("starts").clone();
+    starts.sort();
+    assert_eq!(starts, [BASE + 1000, BASE + 2000]);
+    assert!(
+        restart::claims(&f)
+            .await
+            .iter()
+            .all(|c| c.2 == ScheduleOutcome::Running)
+    );
+}

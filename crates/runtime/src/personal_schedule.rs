@@ -235,7 +235,7 @@ impl RuntimeService {
             .filter(|found| found.digest == seen.digest)
             .ok_or_else(|| changed(&p.id))?;
         let (id, digest) = (p.id.clone(), p.digest.clone());
-        let written = if ScheduleUse::of(found.state, &digest) == ScheduleUse::On {
+        let ((), rev) = if ScheduleUse::of(found.state, &digest) == ScheduleUse::On {
             // Its next time stays: one that just came must not be passed over.
             if found.state.is_none_or(|state| state.notice_at.is_none()) {
                 return Ok(Done {
@@ -247,17 +247,30 @@ impl RuntimeService {
                     schedule_store::clear_notice(tx, &RunOwner::Personal, &id, &digest)
                 })
                 .await
+                .internal("clear personal schedule notice")?
         } else {
             let definition =
                 serde_json::to_string(found.definition).internal("encode confirmed schedule")?;
             let now = now();
+            let confirmations = self.confirmations.clone();
+            let schedule = id.clone();
             self.db
-                .write_durable(move |tx| {
-                    schedule_store::confirm(tx, &id, &definition, now, &digest)
-                })
+                .write_checked_with_durability(
+                    true,
+                    move |tx| {
+                        schedule_store::confirm(tx, &id, &definition, now, &digest)?;
+                        Ok(Ok::<_, RuntimeError>(()))
+                    },
+                    move |_, rev| {
+                        confirmations
+                            .lock()
+                            .expect("schedule confirmations")
+                            .insert(schedule, rev);
+                    },
+                )
                 .await
+                .internal("confirm personal schedule")??
         };
-        let ((), rev) = written.internal("confirm personal schedule")?;
         self.changed(&owner, rev);
         Ok(Done {
             rev: rev.to_string(),
@@ -272,8 +285,17 @@ impl RuntimeService {
         expected: &Definition,
         held: OwnedMutexGuard<()>,
         claim: &ScheduleClaim,
-        through: i64,
     ) -> Result<PreparedGraph, GraphFailure> {
+        // Another occurrence can advance the cursor while the folder is
+        // opening. Only a new confirmation supersedes this consent.
+        let generation = || {
+            self.confirmations
+                .lock()
+                .expect("schedule confirmations")
+                .get(&claim.schedule_id)
+                .copied()
+        };
+        let before = generation();
         let stored = self.stored_schedules().await?;
         drop(held);
         // A deleted one has no digest, and no row that a notice could be kept in.
@@ -295,7 +317,7 @@ impl RuntimeService {
             || found.validate(&folders).is_err()
             || ScheduleUse::of(seen.state, &digest) != ScheduleUse::On
             || ScheduleUse::of(found.state, &digest) != ScheduleUse::On
-            || found.state.is_none_or(|s| s.cursor != through)
+            || generation() != before
             || found.schedule.task != claim.task
             || found.schedule.id != claim.schedule_id
         {
@@ -317,9 +339,7 @@ impl RuntimeService {
             let id = claim.schedule_id.clone();
             let (cleared, rev) = self
                 .db
-                .write(move |tx| {
-                    schedule_store::clear_restored(tx, &id, &stamp, notice, &digest, through)
-                })
+                .write(move |tx| schedule_store::clear_restored(tx, &id, &stamp, notice, &digest))
                 .await
                 .internal("clear restored schedule notice")?;
             if cleared {
