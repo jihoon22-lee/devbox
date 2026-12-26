@@ -267,7 +267,8 @@ for (const [head, next, above, below] of HEADS) {
       check("up in the first column", await from(`앞\n\n${first}\n¦`, "ArrowUp"), `${head}¦${mark} 글`);
       await put(`앞¦\n\n${first}\n`);
       const start = await call(editor, "letter", `앞\n\n${first}`.indexOf(word));
-      await clickAt(start.left - 3, start.middle);
+      // The block grip ends two pixels before unindented text once the hover is painted.
+      await clickAt(start.left - 1, start.middle);
       check("a click in front of the text", await line(editor), `${head}¦${mark} 글`);
       expect.soft(seen, mark).toEqual(want);
     }
