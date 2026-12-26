@@ -8,7 +8,7 @@ use super::{
     tool::{self, Proc},
 };
 use crate::{
-    ask_wire::{ASK_PROTOCOL, FromServer, ToServer},
+    ask_wire::{ASK_PROTOCOL, FromServer, MAX_ASKS, ToServer},
     client::{own_uid, same_user},
     wire::{AskerRefusal, AskerState, Entry, read_frame, write_frame},
 };
@@ -24,13 +24,12 @@ use std::{
 use tokio::{
     net::{UnixListener, UnixStream},
     process::ChildStdin,
-    sync::{Semaphore, mpsc},
+    sync::{Semaphore, mpsc, oneshot},
     task::JoinSet,
     time::timeout,
 };
 
 const WAIT: Duration = Duration::from_secs(2);
-const MAX_ASKS: usize = 8;
 const FULL: &[u8] = b"Too many calls are waiting. Wait for one of them.";
 
 struct Files {
@@ -68,6 +67,13 @@ impl Drop for Files {
 }
 
 pub(super) fn start_tool(start: &StartFile) -> io::Result<(Proc, ChildStdin, Option<Asks>)> {
+    start_with_stat(start, |stdin| rustix::fs::fstat(stdin))
+}
+
+pub(super) fn start_with_stat(
+    start: &StartFile,
+    stat: impl FnOnce(&ChildStdin) -> rustix::io::Result<rustix::fs::Stat>,
+) -> io::Result<(Proc, ChildStdin, Option<Asks>)> {
     let Some(ask) = &start.ask else {
         let (proc, stdin) = tool::tool(start)?;
         return Ok((proc, stdin, None));
@@ -76,7 +82,7 @@ pub(super) fn start_tool(start: &StartFile) -> io::Result<(Proc, ChildStdin, Opt
     let (proc, stdin) = tool::tool(start)?;
     let (send, events) = mpsc::channel(MAX_ASKS);
     let mut tasks = JoinSet::new();
-    if let Ok(pipe) = rustix::fs::fstat(&stdin) {
+    let files = if let Ok(pipe) = stat(&stdin) {
         let ours = Ours {
             stdin: (pipe.st_dev, pipe.st_ino),
             program: ask.program.clone(),
@@ -84,7 +90,14 @@ pub(super) fn start_tool(start: &StartFile) -> io::Result<(Proc, ChildStdin, Opt
             started: caller::started,
         };
         tasks.spawn(listen(listener, Arc::new(ours), send));
-    }
+        Some(files)
+    } else {
+        // The tool is running. Leave its lifecycle to the host and retire the endpoint.
+        let _ = send.try_send(Event::State(AskerState::Refused {
+            why: AskerRefusal::Input,
+        }));
+        None
+    };
     let asks = Asks {
         events,
         _tasks: tasks,
@@ -107,6 +120,7 @@ pub(super) enum Event {
         name: String,
         body: Vec<u8>,
         reply: Reply,
+        checked: oneshot::Sender<()>,
     },
     Told(u64),
     Cancel(u64),
@@ -122,7 +136,7 @@ struct Call {
 pub(super) struct Asks {
     events: mpsc::Receiver<Event>,
     _tasks: JoinSet<()>,
-    _files: Files,
+    _files: Option<Files>,
     connected: bool,
     refused: Vec<AskerRefusal>,
     next: u64,
@@ -172,7 +186,13 @@ impl Asks {
                 name,
                 body,
                 reply,
+                checked,
             } => {
+                // Dropping checked ends this exchange. Left settles the original calls.
+                if self.calls.iter().any(|call| call.id == id) {
+                    return;
+                }
+                let _ = checked.send(());
                 if self.calls.len() >= MAX_ASKS {
                     reply.send((ToServer::Answer { id, error: true }, FULL.to_vec()));
                     return;
@@ -290,12 +310,18 @@ async fn exchange(socket: UnixStream, send: &mpsc::Sender<Event>) {
                     let Ok(reply) = replies.clone().reserve_owned().await else {
                         break;
                     };
-                    Event::Call {
+                    let (checked, decision) = oneshot::channel();
+                    let call = Event::Call {
                         id,
                         name,
                         body,
                         reply,
+                        checked,
+                    };
+                    if send.send(call).await.is_err() || decision.await.is_err() {
+                        break;
                     }
+                    continue;
                 }
                 FromServer::Told { id } => Event::Told(id),
                 FromServer::Cancel { id } => Event::Cancel(id),

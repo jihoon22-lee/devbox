@@ -1,4 +1,5 @@
 use super::{
+    buffer::Buffer,
     conn, serve,
     start::{self, AskFile, AskStart, StartFile, ToolCommand},
 };
@@ -87,6 +88,10 @@ impl Fixture {
 }
 
 async fn run(test: impl AsyncFnOnce(&mut Fixture)) {
+    run_with_buffer(Buffer::default(), test).await;
+}
+
+async fn run_with_buffer(buffer: Buffer, test: impl AsyncFnOnce(&mut Fixture)) {
     let dir = tempfile::tempdir().expect("work");
     let folder = dir.path();
     let private = folder.join("private");
@@ -149,18 +154,21 @@ async fn run(test: impl AsyncFnOnce(&mut Fixture)) {
         drop(f);
         loop {
             let got = next(&mut client).await;
+            client
+                .send(ToHost::Ack { seq: got.seq }, vec![])
+                .expect("ack");
             if let Entry::End { code, .. } = got.entry {
                 assert_eq!(code, Some(0));
-                client
-                    .send(ToHost::Ack { seq: got.seq }, vec![])
-                    .expect("ack");
                 assert!(client.next().await.is_none());
                 break;
             }
         }
     };
     timeout(Duration::from_secs(60), async {
-        tokio::join!(serve::serve(&spec, "a", 1, taken, stopped), exercise);
+        tokio::join!(
+            serve::serve_with_buffer(&spec, "a", 1, taken, stopped, buffer),
+            exercise
+        );
     })
     .await
     .expect("host finished");
@@ -395,4 +403,158 @@ async fn a_silent_peer_times_out_and_refusals_are_recorded_once_per_reason() {
         state(&mut client, AskerState::Came).await;
     })
     .await;
+}
+
+#[tokio::test]
+async fn offline_cancellations_wait_for_replay_space() {
+    let mut bounded = false;
+    run_with_buffer(Buffer::with_limit(1024), async |f| {
+        let mut server = f.welcome().await;
+        for id in 1..=12 {
+            call(&mut server, id).await;
+            write_frame(&mut server, &FromServer::Cancel { id }, &[])
+                .await
+                .expect("cancel");
+        }
+        // The ninth refusal is a marker after all twelve pairs. No room for it yet.
+        for id in 13..=21 {
+            call(&mut server, id).await;
+        }
+        let mut marker = Box::pin(reply(&mut server));
+        let early = timeout(Duration::from_secs(1), &mut marker).await.ok();
+        let paused = early.is_none();
+        let (mut client, hello) = HostClient::connect(&f.target, 0).await.expect("attach");
+        assert!(matches!(
+            next(&mut client).await.entry,
+            Entry::Started { .. }
+        ));
+        state(&mut client, AskerState::Came).await;
+        let mut seq = 2;
+        for number in 1..=20 {
+            assert_eq!(asked(&mut client, number).await, seq + 1);
+            seq += 1;
+            client.send(ToHost::Ack { seq }, vec![]).expect("ack call");
+            if number <= 12 {
+                let over = next(&mut client).await;
+                assert_eq!(over.seq, seq + 1);
+                assert_eq!(
+                    over.entry,
+                    Entry::AskOver {
+                        call: number.to_string()
+                    }
+                );
+                seq = over.seq;
+                client
+                    .send(ToHost::Ack { seq }, vec![])
+                    .expect("ack cancel");
+            }
+        }
+        let refusal = match early {
+            Some(reply) => reply,
+            None => marker.as_mut().await,
+        };
+        drop(marker);
+        assert_eq!(
+            refusal.0,
+            ToServer::Answer {
+                id: 21,
+                error: true
+            }
+        );
+        drop(client);
+        let mut resumed = f.attach(seq).await;
+        write_frame(&mut server, &FromServer::Cancel { id: 13 }, &[])
+            .await
+            .expect("cancel");
+        assert_eq!(
+            next(&mut resumed).await.entry,
+            Entry::AskOver { call: "13".into() }
+        );
+        bounded = paused && hello.next_seq <= 9;
+    })
+    .await;
+    assert!(
+        bounded,
+        "offline calls continued after the replay budget filled"
+    );
+}
+
+#[tokio::test]
+async fn a_second_live_call_with_the_same_number_ends_the_exchange() {
+    for count in [1, 8] {
+        let mut disconnected = false;
+        run(async |f| {
+            let mut server = f.welcome().await;
+            for id in 1..=count {
+                call(&mut server, id).await;
+            }
+            call(&mut server, 1).await;
+            // A duplicate must close even at capacity, never send an ambiguous refusal.
+            let closed = read_frame::<ToServer>(&mut server).await.expect("socket");
+            drop(server);
+            let mut client = daemon(f).await;
+            for number in 1..=count {
+                asked(&mut client, number).await;
+            }
+            for number in 1..=count {
+                assert_eq!(
+                    next(&mut client).await.entry,
+                    Entry::AskOver {
+                        call: number.to_string()
+                    }
+                );
+            }
+            state(&mut client, AskerState::Left).await;
+            let mut server = f.welcome().await;
+            state(&mut client, AskerState::Came).await;
+            call(&mut server, 1).await;
+            asked(&mut client, count + 1).await;
+            disconnected = closed.is_none();
+        })
+        .await;
+        assert!(disconnected, "duplicate live ID received a reply");
+    }
+}
+
+#[tokio::test]
+async fn an_unreadable_tool_pipe_refuses_once_and_drops_the_endpoint() {
+    let dir = tempfile::tempdir().expect("fixture");
+    let socket = dir.path().join("ask");
+    let extension = dir.path().join("extension");
+    let spec = StartFile {
+        protocol: PROTOCOL,
+        socket: dir.path().join("host"),
+        folder: dir.path().into(),
+        prepare: vec![],
+        tool: ToolCommand::Program("/bin/true".into(), vec![]),
+        path: None,
+        environment: vec![],
+        check: None,
+        ask: Some(AskStart {
+            socket: socket.clone(),
+            program: dir.path().join("missing"),
+            parent: ServerParent::Tool,
+            file: Some(AskFile {
+                path: extension.clone(),
+                text: "extension".into(),
+            }),
+        }),
+    };
+    let (mut proc, stdin, asks) =
+        super::asks::start_with_stat(&spec, |_| Err(rustix::io::Errno::BADF)).expect("tool");
+    drop(stdin);
+    assert!(proc.child.wait().await.expect("reap").success());
+    let mut buffer = Buffer::default();
+    let absent = !socket.exists() && !extension.exists();
+    asks.expect("refusal").finish(&mut buffer, 0);
+    assert_eq!(buffer.len(), 1);
+    assert_eq!(
+        buffer.after(0).expect("record").entry,
+        Entry::Asker {
+            state: AskerState::Refused {
+                why: AskerRefusal::Input
+            }
+        }
+    );
+    assert!(absent);
 }

@@ -157,14 +157,25 @@ pub async fn serve(
     start: &StartFile,
     task: &str,
     generation: u32,
+    greetings: mpsc::Receiver<Greeting>,
+    stop: mpsc::Receiver<Stop>,
+) {
+    serve_with_buffer(start, task, generation, greetings, stop, Buffer::default()).await;
+}
+
+pub(super) async fn serve_with_buffer(
+    start: &StartFile,
+    task: &str,
+    generation: u32,
     mut greetings: mpsc::Receiver<Greeting>,
     mut stop: mpsc::Receiver<Stop>,
+    buffer: Buffer,
 ) {
     let mut host = Host {
         start,
         task,
         generation,
-        buffer: Buffer::default(),
+        buffer,
         conn: None,
         asks: None,
         writes: Writes::default(),
@@ -264,7 +275,8 @@ impl Host<'_> {
                     None => pending().await,
                 }
             } => Event::Room(permit),
-            event = asks::next(&mut self.asks), if !paused => Event::Ask(event),
+            // Asked records cannot be evicted, even if the call has since been cancelled.
+            event = asks::next(&mut self.asks), if !self.buffer.full() => Event::Ask(event),
             status = async {
                 match child {
                     Some(child) => child.wait().await.ok(),

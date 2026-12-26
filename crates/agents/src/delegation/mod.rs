@@ -46,7 +46,7 @@ pub const PAIRS: usize = 8;
 pub const INSTRUCTION: usize = 32 * 1024;
 pub const RESULT: usize = 32 * 1024;
 pub const MAX_ASK: usize = 128 * 1024;
-pub const MAX_ASKS: usize = 8;
+pub use devbox_harness::ask_wire::MAX_ASKS;
 pub const HOLD: Duration = Duration::from_secs(45);
 pub const CONNECT: Duration = Duration::from_secs(20);
 

@@ -87,7 +87,23 @@ async fn check(shape: &str, parent: ServerParent, reuse: bool) -> Result<(), Ask
     assert_eq!(prove(&peer, &input, &ours), Err(AskerRefusal::Program));
     symlink("updated", here.join("new")).expect("new link");
     fs::rename(here.join("new"), program).expect("update");
+    let mut failed_reads = None;
     if shape == "pipe" && !reuse {
+        let without = |missing: &std::path::Path| {
+            super::caller::prove_with(&peer, &input, &ours, |path| {
+                if path == missing {
+                    None
+                } else {
+                    super::caller::identity(path)
+                }
+            })
+        };
+        let program = without(std::path::Path::new("/proc/self/exe"));
+        let descriptor = without(std::path::Path::new(&format!(
+            "/proc/{}/fd/1",
+            tool.id().expect("tool")
+        )));
+        failed_reads = Some((program, descriptor));
         // A different chat or generation owns another pipe.
         let (other, _) = std::io::pipe().expect("another pipe");
         let other = rustix::fs::fstat(other).expect("stat");
@@ -105,6 +121,12 @@ async fn check(shape: &str, parent: ServerParent, reuse: bool) -> Result<(), Ask
     let result = prove(&peer, &input, &ours);
     drop(server);
     assert!(tool.wait().await.expect("reap").success());
+    if let Some(failures) = failed_reads {
+        assert_eq!(
+            failures,
+            (Err(AskerRefusal::Program), Err(AskerRefusal::Input))
+        );
+    }
     result
 }
 
@@ -144,4 +166,75 @@ async fn a_reused_number_is_not_the_same_process() {
         check("pipe", ServerParent::Tool, true).await,
         Err(AskerRefusal::Parent)
     );
+}
+
+#[test]
+fn separate_host() {
+    if std::env::var_os("TEST_FOREIGN_TOOL_PIPE").is_none() {
+        return;
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .build()
+        .expect("runtime");
+    runtime.block_on(async {
+        let listener = UnixListener::bind("ask").expect("foreign listener");
+        println!("ready");
+        let (mut server, _) = listener.accept().await.expect("connection");
+        assert_eq!(server.read_u32_le().await.expect("pipe"), 0);
+        let peer = server.peer_cred().expect("cred");
+        let stat = rustix::fs::fstat(std::io::stdin()).expect("shared pipe");
+        let stdin = (stat.st_dev, stat.st_ino);
+        let ours = Ours {
+            stdin,
+            program: "/usr/bin/python3".into(),
+            parent: ServerParent::Tool,
+            started,
+        };
+        assert_eq!(
+            prove(&peer, &InputKind::Pipe, &ours),
+            Err(AskerRefusal::Parent)
+        );
+    });
+}
+
+#[tokio::test]
+async fn the_right_pipe_in_another_hosts_tree_is_refused() {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let folder = tempfile::tempdir().expect("fixture");
+    let here = folder.path();
+    fs::write(here.join("fixture.py"), FIXTURE).expect("script");
+    symlink("/usr/bin/python3", here.join("updated")).expect("server");
+    let (input, writer) = std::io::pipe().expect("tool pipe");
+    let mut host = Command::new(std::env::current_exe().expect("exe"))
+        .args([
+            "--exact",
+            "host::caller_tests::separate_host",
+            "--nocapture",
+        ])
+        .env("TEST_FOREIGN_TOOL_PIPE", "1")
+        .stdin(writer)
+        .current_dir(here)
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("other host");
+    let mut lines = BufReader::new(host.stdout.take().expect("stdout")).lines();
+    while !lines
+        .next_line()
+        .await
+        .expect("read")
+        .expect("host ready")
+        .ends_with("ready")
+    {}
+    let tool = Command::new("/usr/bin/python3")
+        .args(["fixture.py", "pipe"])
+        .current_dir(here)
+        .stdin(input)
+        .kill_on_drop(true)
+        .status()
+        .await
+        .expect("tool");
+    let status = host.wait().await.expect("other host");
+    assert!(tool.success() && status.success());
 }
