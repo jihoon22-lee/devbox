@@ -1,8 +1,9 @@
 /** The chat screen, measured with the synthetic tool only. */
 
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
+import budgets from "../acceptance/budgets.json" with { type: "json" };
 import {
   attachJson,
   type Batch,
@@ -232,29 +233,28 @@ test("a conversation of 10,000 items opens", async ({ page, stack }, info) => {
   measured("open-10000", summary);
 });
 
-/**
- * When the card with this marker, the task's row as waiting and one more notification were each
- * first on screen, on the Unix clock. Start it before asking.
- */
-const requestShown = (page: Page, number: number, title: string) =>
+/** Observe the list and the unread count from a cleared bell, before triggering either event. */
+const stateShown = (page: Page, title: string, number: number | null) =>
   page.evaluate(
     async ({ number, title, wait }) => {
       const bellButton = () => document.querySelector('button[aria-label^="알림 "]');
       const unread = () => Number(bellButton()?.getAttribute("aria-label")?.match(/\d+/)?.[0]);
-      const before = unread();
+      const state = number === null ? "idle" : "waiting";
       const marked = new RegExp(`⟦${number}:\\d+⟧`);
       const [card, row, bell] = await Promise.all([
+        number === null
+          ? null
+          : window.seen(() => {
+              for (const root of document.querySelectorAll("[data-card], [data-request]")) {
+                const text = root.textContent?.match(marked)?.[0];
+                if (text) return { root, text };
+              }
+            }, wait),
         window.seen(() => {
-          for (const root of document.querySelectorAll("[data-card], [data-request]")) {
-            const text = root.textContent?.match(marked)?.[0];
-            if (text) return { root, text };
-          }
-        }, wait),
-        window.seen(() => {
-          const rows = document.querySelectorAll('[aria-label="목록"] [data-state="waiting"]');
+          const rows = document.querySelectorAll('[aria-label="목록"] [data-state="' + state + '"]');
           return { root: [...rows].find((r) => r.textContent?.includes(title)) ?? null, text: title };
         }, wait),
-        window.seen(() => (unread() > before ? { root: bellButton() } : undefined), wait),
+        window.seen(() => (unread() === 1 ? { root: bellButton() } : undefined), wait),
       ]);
       const mark = [...window.marks.received.keys()].find((mark) => mark.startsWith(`${number}:`));
       const unix = (at: number | null) => (at === null ? null : performance.timeOrigin + at);
@@ -265,7 +265,7 @@ const requestShown = (page: Page, number: number, title: string) =>
 
 test("an approval request is shown", async ({ page, stack }, info) => {
   test.setTimeout(30 * 60_000);
-  useWords(stack);
+  writeFileSync(stack.chatScript, JSON.stringify([{ on: "words", timeTurns: true }]));
   const id = await startChat(stack, join(stack.home, "requests"), "requests", "hello");
   await idle(stack, id);
   await page.addInitScript(watchMarks);
@@ -283,7 +283,7 @@ test("an approval request is shown", async ({ page, stack }, info) => {
   let number = 0;
   const sets = await sampleSets(async () => {
     number++;
-    const shown = requestShown(page, number, "requests");
+    const shown = stateShown(page, "requests", number);
     await submit(stack, id, `run: true ⟦${number}:$now⟧`);
     const { asked, ...times } = await shown;
     const { generation } = await stack.rpc("agents.conversation", { id });
@@ -291,21 +291,46 @@ test("an approval request is shown", async ({ page, stack }, info) => {
     const card = items.findLast((item) => item.body.kind === "request" && item.body.state.type === "open");
     if (card?.body.kind !== "request" || !card.shown) throw new Error("No open request");
     const answer = { type: "choice" as const, choice: "refuse" as const };
-    await stack.rpc("agents.respond", { id, generation, request: card.body.id, shown: card.shown, answer });
-    await idle(stack, id);
-    await expect(list(page).locator('[data-state="idle"]').filter({ hasText: "requests" })).toBeVisible();
     await readAll();
-    const after = (time: number | null) => (time === null || asked === null ? null : time - asked);
-    return { card: after(times.card), row: after(times.row), bell: after(times.bell) };
+    const done = stateShown(page, "requests", null);
+    await stack.rpc("agents.respond", { id, generation, request: card.body.id, shown: card.shown, answer });
+    const completed = await done;
+    await idle(stack, id);
+    const ends = readFileSync(stack.chatScript + ".received.jsonl", "utf8")
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+      .filter((entry) => entry.ended === card.turn);
+    const ended: number | null = ends.length === 1 ? ends[0].ms : null;
+    await readAll();
+    const after = (time: number | null, start: number | null) =>
+      time === null || start === null || time < start ? null : time - start;
+    return {
+      card: after(times.card, asked),
+      row: after(times.row, asked),
+      bell: after(times.bell, asked),
+      doneRow: after(completed.row, ended),
+      doneBell: after(completed.bell, ended),
+    };
   });
-  const of = (name: "card" | "row" | "bell") => summarize(sets, (s) => s[name]);
-  const summary = { card: of("card"), row: of("row"), bell: of("bell") };
-  await attachJson(
-    info,
-    "request-shown",
-    Object.fromEntries(Object.entries(summary).map(([k, v]) => ["request-shown-" + k, v])),
-  );
-  for (const [name, part] of Object.entries(summary)) measured(`request-shown ${name}`, part);
+  // Completion uses the first 20 turns of each set. Short fixture runs stay short.
+  const completion = sets.map((set) => ({
+    ...set,
+    samples: set.samples.slice(0, budgets.runsByName["done-shown-row"]),
+  }));
+  const summary = {
+    "request-shown-card": summarize(sets, (s) => s.card),
+    "request-shown-row": summarize(sets, (s) => s.row),
+    "request-shown-bell": summarize(sets, (s) => s.bell),
+    "done-shown-row": summarize(completion, (s) => s.doneRow),
+    "done-shown-bell": summarize(completion, (s) => s.doneBell),
+  };
+  await attachJson(info, "request-shown", summary);
+  // A missing completion timestamp is local to that surface. A failed
+  // browser outcome would instead invalidate every approval in this run.
+  for (const [name, part] of Object.entries(summary)) {
+    if (name.startsWith("request-shown-")) measured(name, part);
+  }
 });
 
 /**

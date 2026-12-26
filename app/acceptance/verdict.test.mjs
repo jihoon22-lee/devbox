@@ -159,3 +159,30 @@ test("missing clock observations stay local, shared failures affect both rows", 
   assert.deepEqual(statuses(success), ["NOT_RUN", "PASS"]);
   assert.deepEqual(statuses({ ...success, failures: 1 }), ["FAIL", "FAIL"]);
 });
+
+test("SC3 checks each completion surface independently of approval", (t) => {
+  const row = "done-shown-row",
+    bell = "done-shown-bell";
+  const request = "request-shown-row";
+  const file = sample(request);
+  const statuses = () => {
+    const table = run(t, file, success);
+    return [request, row, bell].map((name) => table.find((r) => r.name === name)?.status);
+  };
+  assert.deepEqual(statuses(), ["PASS", "NOT_RUN", "NOT_RUN"]);
+  for (const name of [row, bell]) {
+    file.rows[name] = sample(name).rows[name];
+    for (const set of file.rows[name].sets) {
+      set.samples.length = 20;
+      for (const s of set.samples) s.ms = 2000;
+    }
+  }
+  assert.deepEqual(statuses(), ["PASS", "PASS", "PASS"]);
+  for (const name of [row, bell]) {
+    for (const set of file.rows[name].sets) for (const s of set.samples) s.ms++;
+    assert.deepEqual(statuses(), name === row ? ["PASS", "FAIL", "PASS"] : ["PASS", "PASS", "FAIL"]);
+    for (const set of file.rows[name].sets) for (const s of set.samples) s.ms--;
+  }
+  file.rows[row].sets[1].samples.pop();
+  assert.deepEqual(statuses(), ["PASS", "NOT_RUN", "PASS"]);
+});

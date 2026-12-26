@@ -132,7 +132,13 @@ class Tool(Words):
             self.emit("context", {"used": 120000, "size": 258000})
         if isinstance(value, dict):
             self.follow(kind, value)
-        self.write(json.dumps({"event": {"type": kind, "value": value}}, ensure_ascii=False))
+        line = json.dumps({"event": {"type": kind, "value": value}}, ensure_ascii=False)
+        # Timestamp the actual end event. Keep receipt I/O out of its path.
+        timed = kind == "turnEnded" and self.words and self.words.get("timeTurns")
+        at = now_ms() if timed else None
+        self.write(line)
+        if timed:
+            self.record(json.dumps({"ended": value["turn"], "ms": int(at)}))
 
     def follow(self, kind, value):
         if kind == "opened":

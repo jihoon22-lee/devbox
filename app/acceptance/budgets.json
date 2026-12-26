@@ -2,6 +2,7 @@
   "unit": "ms",
   "sets": 3,
   "runs": 30,
+  "runsByName": { "done-shown-row": 20, "done-shown-bell": 20 },
   "statistic": "median of set p95",
   "limits": {
     "tab-shell": 100,
@@ -24,6 +25,8 @@
     "request-shown-card": 2000,
     "request-shown-bell": 2000,
     "request-shown-row": 2000,
+    "done-shown-row": 2000,
+    "done-shown-bell": 2000,
     "type-while-4-stream-latin": 50,
     "type-while-4-stream-hangul": 50,
     "history-rare": 300,

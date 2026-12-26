@@ -6,7 +6,10 @@ import budgets from "./budgets.json" with { type: "json" };
 const rank = (values, p) => values.toSorted((a, b) => a - b)[Math.ceil(p * values.length) - 1];
 const rules = {
   ...Object.fromEntries(
-    Object.entries(budgets.limits).map(([name, limit]) => [name, { sets: budgets.sets, runs: budgets.runs, limit }]),
+    Object.entries(budgets.limits).map(([name, limit]) => [
+      name,
+      { sets: budgets.sets, runs: budgets.runsByName[name] ?? budgets.runs, limit },
+    ]),
   ),
   ...budgets.singleSet,
 };
