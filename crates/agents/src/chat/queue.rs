@@ -313,6 +313,11 @@ pub(super) fn mark_sending(
     chat: &mut ChatRow,
     row: &mut InstructionRow,
 ) -> rusqlite::Result<()> {
+    // A new instruction can finish or be refused before it ever opens a turn.
+    // A steer belongs to the open turn. A quiet compaction sends no instruction.
+    if chat.record.turn.is_none() {
+        chat.record.last_child_turn = None;
+    }
     chat.record.sends += 1;
     row.state = InstructionState::Sending;
     row.place = i64::try_from(chat.record.sends).unwrap_or(SENT) - SENT;

@@ -261,6 +261,15 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         .register::<devbox_agents::AgentsHandoverChanges, _, _>(|s, _, p| async move {
             s.agents.handover_changes(&p.id).await
         })
+        .register::<devbox_agents::AgentsChildren, _, _>(|s, _, p| async move {
+            s.agents.children(p).await
+        })
+        .register::<devbox_agents::AgentsChildResult, _, _>(|s, _, p| async move {
+            s.agents.child_result(p).await
+        })
+        .register::<devbox_agents::AgentsNewsTaken, _, _>(|s, _, p| async move {
+            s.agents.news_taken(p).await
+        })
         .register::<devbox_agents::AgentsDelegation, _, _>(|s, _, p| async move {
             s.agents.delegation(p).await
         })

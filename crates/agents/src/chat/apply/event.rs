@@ -271,6 +271,7 @@ impl Applying<'_, '_> {
         )?;
         if !open.quiet && self.task.delegated_by.is_some() {
             self.chat.record.last_child_turn = Some((self.chat.generation, id.clone()));
+            crate::delegation::news::ended(self.tx, self.task, self.chat, &id, &end, at_ms)?;
         }
         self.compacted(&open);
         for row in chats::open_requests(self.tx, &self.chat.id)? {

@@ -559,9 +559,17 @@ impl AgentsService {
                     }
                     crate::store::put(tx, &task)?;
                     crate::delegation::stop::settled(tx, &task)?;
-                    Ok(Ok((task, previous, queued)))
+                    let news = if let Some(chat) = &task.chat {
+                        crate::delegation::news::failure(tx, &task, chat.generation, now_ms())?
+                    } else {
+                        false
+                    };
+                    Ok(Ok((task, previous, queued, news)))
                 },
-                move |(task, previous, queued), rev| {
+                move |(task, previous, queued, news), rev| {
+                    if *news && let Some(id) = &task.delegated_by {
+                        crate::events::changed_id(&hub, id, rev);
+                    }
                     crate::first_instruction::log_ended(*queued, task);
                     changed(&hub, task, rev, task.state != *previous)
                 },

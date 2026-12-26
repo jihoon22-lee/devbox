@@ -294,6 +294,8 @@ pub struct ChatRecord {
     pub(crate) halts: Option<Vec<String>>,
     #[serde(skip)]
     pub(crate) tells: Vec<String>,
+    #[serde(skip)]
+    pub(crate) new_child_news: bool,
     /// Only this turn's final answer can be given to the parent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) last_child_turn: Option<(u32, String)>,

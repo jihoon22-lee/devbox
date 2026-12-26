@@ -5,6 +5,7 @@ use super::model::*;
 use super::store::{self as chats, ChatRow, ReadChat};
 use crate::{
     AgentsTimelineChangedTopic,
+    delegation::news,
     events::{announce, changed},
     model::{AgentTask, AgentsError},
     service::{AgentsService, Result, now_ms},
@@ -41,6 +42,7 @@ struct Written<T> {
     /// `None` for a conversation that cannot be read.
     value: Option<T>,
     task: Option<AgentTask>,
+    parent: Option<String>,
     attention: bool,
     timeline: Option<TimelineChanged>,
 }
@@ -49,6 +51,9 @@ impl<T> Written<T> {
     fn announce(&self, hub: &Hub, rev: u64) {
         if let Some(task) = &self.task {
             changed(hub, task, rev, false);
+        }
+        if let Some(parent) = &self.parent {
+            crate::events::changed_id(hub, parent, rev);
         }
         if let Some(timeline) = &self.timeline {
             hub.publish::<AgentsTimelineChangedTopic>(rev, timeline);
@@ -96,6 +101,7 @@ fn write<T>(
             return Ok(Ok(Written {
                 value: None,
                 task: Some(task),
+                parent: None,
                 attention: false,
                 timeline: None,
             }));
@@ -103,6 +109,7 @@ fn write<T>(
         ReadChat::Found(chat) if chat.generation != generation => return Ok(Err(Stop::Over)),
         ReadChat::Found(chat) => *chat,
     };
+    let pending = news::pending(tx, id)?;
     let before = chat.clone();
     let result = {
         // A panic's text can quote the conversation; this runs on the database thread.
@@ -114,6 +121,16 @@ fn write<T>(
         Ok(Err(error)) => return Ok(Err(Stop::Failed(error))),
         Err(_) => return Ok(Err(Stop::Panicked)),
     };
+    if pending > 0 {
+        let hidden = |r: &ChatRecord| r.turn.is_some() || r.awaiting_turn.is_some();
+        chat.record.announce |=
+            hidden(&before.record) != hidden(&chat.record) || pending != news::pending(tx, id)?;
+    }
+    let mut reported = std::mem::take(&mut chat.record.new_child_news);
+    if task.state != before_task.state || chat.generation != before.generation {
+        reported |= news::failure(tx, &task, chat.generation, now_ms())?;
+    }
+    let parent = task.delegated_by.clone().filter(|_| reported);
     let announce = std::mem::take(&mut chat.record.announce);
     // The head only grows, and grows with every change of the record.
     let head = chat.record.head.max(before.record.head);
@@ -150,6 +167,7 @@ fn write<T>(
         });
     Ok(Ok(Written {
         value: Some(value),
+        parent,
         task: (task_changed || announce).then_some(task),
         attention,
         timeline,

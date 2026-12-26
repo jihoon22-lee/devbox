@@ -3,6 +3,7 @@
 pub(crate) mod again;
 pub(crate) mod calls;
 pub(crate) mod ends;
+pub(crate) mod news;
 pub(crate) mod opening;
 pub(crate) mod pairs;
 pub(crate) mod result;
@@ -15,6 +16,7 @@ pub(crate) mod start;
 pub(crate) mod stop;
 pub(crate) mod store;
 pub(crate) mod text;
+pub(crate) mod view;
 pub(crate) mod workers;
 
 #[cfg(test)]

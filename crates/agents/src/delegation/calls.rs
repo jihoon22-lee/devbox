@@ -270,6 +270,11 @@ pub(crate) fn told(
     generation: u32,
     call: &str,
 ) -> rusqlite::Result<()> {
+    if let Some(reply) = pending(tx, parent, generation, call)?
+        && let Some(id) = reply.gave
+    {
+        super::news::take(tx, parent, id)?;
+    }
     tx.execute(
         "UPDATE agents_calls SET state='told',body='{}'
         WHERE parent=?1 AND generation=?2 AND call=?3 AND state='answered'",

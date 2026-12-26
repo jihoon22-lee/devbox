@@ -308,3 +308,33 @@ async fn steering_the_parent_stops_nothing() {
     assert_eq!(interrupted(&f.script), 0);
     assert_eq!(conversation(&f.app, &f.child).await["turn"], before["turn"]);
 }
+
+#[tokio::test]
+async fn children_and_result_are_for_the_app() {
+    let family = family(false, false).await;
+    let daemon = &family.chat.daemon;
+    let calls = [
+        ("agents.children", json!({"id":family.parent})),
+        (
+            "agents.child_result",
+            json!({"id":family.parent,"number":1}),
+        ),
+        ("agents.news_taken", json!({"id":family.parent,"news":[1]})),
+    ];
+    for kind in [ClientKind::Cli, ClientKind::Mcp] {
+        let client = Client::connect(&daemon.socket, kind, &daemon.instance)
+            .await
+            .expect("client");
+        for (method, params) in &calls {
+            assert_eq!(
+                refused(&client, method, params.clone()).await.0,
+                "method_not_found"
+            );
+        }
+    }
+    let list = call(&family.app, calls[0].0, calls[0].1.clone()).await;
+    assert_eq!(list["children"][0]["task"], family.child);
+    let result = call(&family.app, calls[1].0, calls[1].1.clone()).await;
+    assert!(result["text"].is_null());
+    call(&family.app, calls[2].0, calls[2].1.clone()).await;
+}

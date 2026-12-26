@@ -88,9 +88,9 @@ impl AgentsService {
                 let held = seats::hold(tx, chat, &caller, id).internal("hold delegated seat")?;
                 if let Ok(seat) = &held {
                     tx.execute(
-                        "UPDATE agents_children SET body=json_set(body,'$.agent',?2)
+                        "UPDATE agents_children SET body=json_set(body,'$.agent',?2,'$.sinceMs',?3)
                          WHERE request=?1",
-                        [&seat.request, agent],
+                        rusqlite::params![seat.request, agent, crate::service::now_ms()],
                     )
                     .internal("name delegated tool")?;
                 }

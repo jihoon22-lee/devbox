@@ -288,6 +288,9 @@ mod images_tests;
 #[cfg(test)]
 mod launch_tests;
 #[cfg(test)]
+#[path = "../delegation/news_tests.rs"]
+mod news_tests;
+#[cfg(test)]
 mod next_tests;
 #[cfg(test)]
 mod probe_past_tests;
@@ -341,6 +344,9 @@ mod trust_registered_tests;
 mod trust_tests;
 #[cfg(test)]
 mod turn_changes_tests;
+#[cfg(test)]
+#[path = "../delegation/view_tests.rs"]
+mod view_tests;
 #[cfg(test)]
 mod wire_tests;
 #[cfg(test)]
