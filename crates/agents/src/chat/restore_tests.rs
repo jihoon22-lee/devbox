@@ -101,6 +101,14 @@ fn queued(id: &str, place: i64) -> InstructionRow {
 }
 
 #[tokio::test]
+async fn a_start_without_delegation_work_keeps_the_database_revision() {
+    let f = Fixture::new();
+    let before = f.svc.db.rev();
+    f.svc.restore_chats().await.expect("restore");
+    assert_eq!(f.svc.db.rev(), before);
+}
+
+#[tokio::test]
 async fn a_start_stops_what_waits_also_without_a_process() {
     let f = Fixture::new();
     f.chat(ID, AgentState::Idle).await;

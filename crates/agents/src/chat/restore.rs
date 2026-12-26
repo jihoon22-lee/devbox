@@ -188,11 +188,18 @@ impl AgentsService {
     /// Before the daemon serves requests: stops what waits to be sent and gives each
     /// conversation that may have a host its actor, without waiting for it.
     pub async fn restore_chats(self: &Arc<Self>) -> Result<()> {
-        self.db
-            .write(|tx| {
+        // An empty recovery must leave the shared revision for the first real write.
+        // Count changes across both repairs on the same writer, including earlier statements.
+        let _ = self
+            .db
+            .write_checked(|tx| {
+                let before = tx.total_changes();
                 crate::delegation::calls::restore(tx)?;
                 crate::delegation::seats::restore(tx)?;
-                Ok(())
+                if tx.total_changes() == before {
+                    return Ok(Err(()));
+                }
+                Ok(Ok(()))
             })
             .await
             .internal("settle delegation calls")?;
