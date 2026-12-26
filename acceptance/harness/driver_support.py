@@ -66,7 +66,10 @@ def timed_out(error):
 def selected_cases(flow, value=None):
     """A unique, flow-ordered subset of the flow's case list whose NEEDS are selected too (changes §8.0)."""
     allowed = FLOWS[flow]
-    cases = [case for case in allowed if case not in ('SC10', 'DRAFT')] if not value else value.split(',')
+    cases = [case for case in allowed if case not in ('SC10', 'DRAFT', *ev.PF_CASES)] if not value else value.split(',')
+    for case in ev.PF_CASES:
+        if case in cases and (flow != 'fresh' or cases != ['A1', 'A2', case, 'A6', 'A7', 'M4']):
+            raise ValueError(case + ' needs a dedicated fresh run with cleanup')
     if 'DRAFT' in cases and (flow != 'fresh' or tuple(cases) != ev.DRAFT_CASES):
         raise ValueError('DRAFT requires its own explicit fresh run with installation and cleanup')
     if 'SC10' in cases:
@@ -322,6 +325,9 @@ class NativeOps:
 
     def stop_owned(self):
         return self.s.native('native-lifecycle.ps1', Action='stop-owned', Ownership=self.s.windows(self.s.ownership))
+
+    def assert_stopped(self):
+        return self.s.native('native-lifecycle.ps1', Action='assert-stopped', Ownership=self.s.windows(self.s.ownership))
 
     def launch(self):
         self.s.launched = True

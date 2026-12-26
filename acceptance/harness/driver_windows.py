@@ -165,6 +165,11 @@ class WindowsFlows:
                          measurement={'firstDataPainted': first, 'startPhases': sc2['startPhases'], 'instrumented': 'CdpPort' in launch_params,
                                       'condition': 'cold app process, WSL running, accept daemon first start after setup'})
         self.sc2 = (self.binding['candidate']['version'], first)
+        if 'firstView' in self.cases:
+            import pf_windows
+            if first:
+                self.run_case('firstView', lambda: pf_windows.first_view(self, NativeOps(self), sc2))
+            return
         if draft:
             import draft_probe
             if first:

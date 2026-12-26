@@ -1,0 +1,102 @@
+"""Dedicated performance cases, with no live app, service or helper process."""
+import json
+from pathlib import Path
+from types import SimpleNamespace
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+import driver_support
+import evidence
+from driver_windows import WindowsFlows
+
+
+def launch(index):
+    return dict(pid=100 + index, startedUtc=str(index), cdpPort=0, executable='owned', updateFixture='')
+
+
+def paint(record):
+    return dict(firstDataPainted=[dict(run=str(record['pid']), visible='true', elapsed_ms=2181 + record['pid'] - 100)],
+                startPhases=[])
+
+
+class FirstView(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        (root / 'cases').mkdir()
+        self.session = SimpleNamespace(cases=['A1', 'A2', 'firstView', 'A6', 'A7', 'M4'], evidence=root,
+                                       flow_name='fresh', answers={'Q0': True}, args=SimpleNamespace(candidate_sha='a' * 40),
+                                       case_result=Mock(), matrix={'gates': {}}, chains={'candidate': {'installerSha256': 'a'}},
+                                       binding={'candidate': {'version': '1'}}, install=Mock(return_value=({'bundledLinuxSha256': 'a'}, {})),
+                                       launch_and_prove=Mock(return_value=({}, paint(launch(0)))), run_case=Mock(side_effect=lambda _, fn: fn()))
+        (root / 'native-launch-candidate.json').write_text(json.dumps(launch(0)))
+        self.win = Mock(launch=Mock(side_effect=[launch(i) for i in range(1, 21)]), sc2=Mock(side_effect=paint))
+        self.win.stop_owned.side_effect = [dict(stopped=True, pids=[100 + i]) for i in range(20)]
+        self.win.assert_stopped = Mock(return_value={'stopped': True})
+
+    def run_flow(self):
+        with patch('pf_windows.require_lock'), patch('driver_windows.NativeOps', return_value=self.win):
+            WindowsFlows.fresh_flow(self.session, None, None)
+
+    def test_opt_in_only(self):
+        cases = self.session.cases
+        self.assertEqual(driver_support.selected_cases('fresh', ','.join(cases)), cases)
+        for flow in evidence.FLOWS:
+            self.assertNotIn('firstView', driver_support.selected_cases(flow))
+            if flow != 'fresh':
+                with self.assertRaises(ValueError):
+                    driver_support.selected_cases(flow, ','.join(cases))
+        with self.assertRaises(ValueError):
+            driver_support.selected_cases('fresh', 'A1,A2,firstView')
+
+    def test_first_install_is_separate_from_twenty_plain_relaunches(self):
+        self.run_flow()
+        self.session.launch_and_prove.assert_called_once_with('candidate')
+        self.assertEqual(self.win.assert_stopped.call_count, 20)
+        self.assertEqual(self.session.case_result.call_args.args[:2], ('firstView', 'PASS'))
+        data = json.loads((self.session.evidence / 'cases/firstView.json').read_text())
+        self.assertEqual(data['sha'], 'a' * 40)
+        self.assertEqual(data['initial']['ms'], 2181)
+        row = data['rows']['first-view']
+        self.assertEqual(row['sets'], [dict(set=0, samples=[dict(index=i, ms=2182 + i) for i in range(20)])])
+        self.assertEqual((row['p50'], row['p95']), (2191, 2200))
+        self.assertEqual(row, data['rows']['sc2-first'])
+
+    def test_invalid_samples(self):
+        import pf_windows as pf
+        self.win.sc2.side_effect = lambda row: paint(launch(30))
+        with self.assertRaises(ValueError):
+            self.run_flow()
+        self.assertFalse((self.session.evidence / 'cases/firstView.json').exists())
+        for change in [dict(visible='false'), dict(visible=True), dict(elapsed_ms=True), dict(elapsed_ms=-1)]:
+            trace = paint(launch(1))
+            trace['firstDataPainted'][0].update(change)
+            with self.assertRaises(ValueError):
+                pf.sample(launch(1), trace)
+        for record in [dict(launch(1), cdpPort=39001), dict(launch(1), updateFixture='other')]:
+            with self.assertRaises(ValueError):
+                pf.sample(record, paint(record))
+        for rows in ([], paint(launch(1))['firstDataPainted'] * 2):
+            with self.assertRaises(ValueError):
+                pf.sample(launch(1), dict(firstDataPainted=rows))
+
+    def test_wrong_stop_or_repeated_launch_cannot_continue(self):
+        self.win.stop_owned.side_effect = [dict(stopped=True, pids=[99])]
+        with self.assertRaises(ValueError):
+            self.run_flow()
+        self.win.launch.assert_not_called()
+        self.win.stop_owned.side_effect = [dict(stopped=True, pids=[100])]
+        self.win.launch.side_effect = [launch(0)]
+        with self.assertRaises(ValueError):
+            self.run_flow()
+
+    def test_over_budget_fails(self):
+        def slow(record):
+            row = paint(record)
+            row['firstDataPainted'][0]['elapsed_ms'] += 1
+            return row
+        self.win.sc2.side_effect = slow
+        self.run_flow()
+        self.assertEqual(self.session.case_result.call_args.args[:2], ('firstView', 'FAIL'))

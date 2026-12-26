@@ -31,13 +31,14 @@ NOT_RUN = TEXT['notRun']
 STATUSES = ('PASS', 'FAIL', 'NOT_RUN')
 
 # Case lists per flow (changes §8.0), in run order.
+PF_CASES = ('firstView',)
 FLOWS = {
     'wsl-fresh': ['CS3', 'CS4', 'SV1', 'NT1', 'H3', 'H3X-CONFIG', 'H3X-ENV', 'H3X-REPORT', 'H3X-NEST', 'H3X-SHELL', 'H3X-EXIT', 'SN1',
                   'H4', 'K1X-SEND', 'H1X-TRUST', 'H2X-TRUST', 'H1', 'H1X-SHELL', 'H1X-HELP', 'P1', 'H2', 'H2X-RESUME', 'H2X-RESUME1S',
                   'H2X-FEEDBACK', 'H2X-SCREENS', 'H2X-SHELLMARK', 'P1X', 'SN2', 'CL1', 'CL2', 'CL3', 'C1', 'K1X-TMUXUP', 'M4'],
     'wsl-upgrade': ['U1', 'U1X', 'CS5'],
     # 1.0.1 (#678): A8 runs right after A2, on the window as A2 left it, and leaves it so.
-    'fresh': ['G1', 'G2', 'A1', 'A2', 'A8', 'SC10', 'DRAFT', 'W1-AB', 'W1-G', 'W1-F', 'W1-E', 'W1-H', 'W1-D', 'A4', 'N1-ACCEPT', 'CS3', 'CS10', 'C1',
+    'fresh': ['G1', 'G2', 'A1', 'A2', 'A8', 'SC10', 'DRAFT', *PF_CASES, 'W1-AB', 'W1-G', 'W1-F', 'W1-E', 'W1-H', 'W1-D', 'A4', 'N1-ACCEPT', 'CS3', 'CS10', 'C1',
               'A6', 'A7', 'R-SC2', 'M4'],
     'upgrade': ['U1', 'U1X', 'CS5', 'R-SC2'],
     # 1.0.1 (D5): the app's own update from the baseline install to the candidate installer (UP1), the foreign files
@@ -54,7 +55,7 @@ CASES = list(dict.fromkeys(c for flow in FLOWS.values() for c in flow))
 # Case prerequisites inside one flow (changes §8.0). In the fresh flow every installed case needs the
 # install (A1) and the launch (A2); the WSL flows start their daemon before any case.
 DRAFT_CASES = ('A1', 'A2', 'DRAFT', 'A6', 'A7', 'M4')
-_INSTALLED = {'DRAFT', 'SC10', 'A8', 'W1-AB', 'W1-G', 'W1-F', 'W1-E', 'W1-H', 'W1-D', 'A4', 'N1-ACCEPT', 'CS3', 'CS10', 'C1', 'R-SC2'}
+_INSTALLED = {*PF_CASES, 'DRAFT', 'SC10', 'A8', 'W1-AB', 'W1-G', 'W1-F', 'W1-E', 'W1-H', 'W1-D', 'A4', 'N1-ACCEPT', 'CS3', 'CS10', 'C1', 'R-SC2'}
 NEEDS = {
     'fresh': {'A2': {'A1'}, 'A6': {'A1'}, 'A7': {'A1'}, 'M4': {'A1'}, **{case: {'A1', 'A2'} for case in _INSTALLED}},
     'upgrade': {},
@@ -65,11 +66,11 @@ NEEDS = {
 }
 # Cases that PASS only on the installed Windows app (changes §2, evidence.py:58-69).
 REQUIRES_NATIVE = {'A1', 'A2', 'A4', 'A6', 'A7', 'A8', 'W1-AB', 'W1-G', 'W1-F', 'W1-E', 'W1-H', 'W1-D', 'CS10', 'SC10', 'N1-ACCEPT', 'R-SC2', 'UP1',
-                   'UP2', 'DRAFT'}
+                   'UP2', 'DRAFT', *PF_CASES}
 # The user answers a PASS needs (matrix Q1, Q2, Q5 and Q0 for DRAFT).
 TRUST_GATED = {'H1': ('Q1',), 'H1X-SHELL': ('Q1',), 'H1X-HELP': ('Q1',), 'P1': ('Q1',), 'H2': ('Q2',), 'H2X-RESUME': ('Q2',),
                'H2X-RESUME1S': ('Q2',), 'H2X-FEEDBACK': ('Q2',), 'H2X-SCREENS': ('Q2',), 'H2X-SHELLMARK': ('Q2',), 'P1X': ('Q2',),
-               'SN2': ('Q1', 'Q2'), 'U1': ('Q1', 'Q2'), 'U1X': ('Q1', 'Q5'), 'CS5': ('Q1',), 'DRAFT': ('Q0',)}
+               'SN2': ('Q1', 'Q2'), 'U1': ('Q1', 'Q2'), 'U1X': ('Q1', 'Q5'), 'CS5': ('Q1',), 'DRAFT': ('Q0',), **{case: ('Q0',) for case in PF_CASES}}
 ANSWER_KEYS = ('Q0', 'Q1', 'Q2', 'Q3', 'Q4', 'Q5')
 ISO = re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})')
 TIMEOUT_TEXT = re.compile(r'timed out|시한을 초과')
