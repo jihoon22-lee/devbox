@@ -141,13 +141,16 @@ impl AgentsService {
                     also(tx, &mut task)?;
                     apply_event(&mut task, &AgentEvent::Closed { how }, now_ms());
                     approvals.forget(&id);
-                    crate::chat::store::withdraw(tx, &mut task)?;
+                    let reported = crate::chat::store::withdraw(tx, &mut task)?;
                     crate::delegation::ends::parent_ends(tx, &id)?;
                     store::put(tx, &task)?;
                     crate::delegation::stop::settled(tx, &task)?;
-                    Ok(Ok((task, previous, queued)))
+                    Ok(Ok((task, previous, queued, reported)))
                 },
-                move |(task, previous, queued), rev| {
+                move |(task, previous, queued, reported), rev| {
+                    if *reported && let Some(parent) = &task.delegated_by {
+                        crate::events::changed_id(&hub, parent, rev);
+                    }
                     first_instruction::log_ended(*queued, task);
                     changed(&hub, task, rev, task.state != *previous)
                 },

@@ -77,9 +77,9 @@ fn the_seventh_schema_keeps_every_row() {
                 &db,
                 "SELECT count(*) FROM sqlite_master WHERE name IN
             ('agents_lines','agents_delegation','agents_children','agents_calls','agents_news',
-            'agents_delegation_line','agents_children_line')"
+            'agents_delegation_line','agents_children_line','agents_news_task','agents_news_unread')"
             ),
-            7
+            9
         );
     }
     let refused = owned.open(six).err().expect("old daemon refused");

@@ -150,7 +150,7 @@ async fn cancelling_an_undelivered_status_does_not_delay_the_next() {
     let f = child("default").await;
     f.apply("a", vec![started("turn")]).await;
     assert!(status(&f, "1").await.contains("running"));
-    f.write("p", |tx, _, _| calls::over(tx, "p", 1, Some("1")))
+    f.write("p", |tx, chat, _| calls::over(tx, chat, 1, Some("1")))
         .await;
     let before = tokio::time::Instant::now();
     assert!(status(&f, "2").await.contains("running"));
@@ -165,7 +165,7 @@ async fn cancellation_of_a_held_seat_announces_the_return() {
     let job = tokio::spawn(f.svc.clone().run_call(start(&f, "1").await));
     held.reached().await;
     let mut events = f.svc.hub.subscribe("agents.changed");
-    f.write("p", |tx, _, _| calls::over(tx, "p", 1, Some("1")))
+    f.write("p", |tx, chat, _| calls::over(tx, chat, 1, Some("1")))
         .await;
     let Some(Some(devbox_core::HubMessage::Event { payload, .. })) = events.recv().now_or_never()
     else {
@@ -294,7 +294,7 @@ pub(super) async fn foreign_child(f: &Fixture) {
 
 pub(super) async fn delivered(f: &Fixture, id: &str) {
     let id = id.to_owned();
-    f.write("p", move |tx, _, _| calls::told(tx, "p", 1, &id))
+    f.write("p", move |tx, chat, _| calls::told(tx, chat, 1, &id))
         .await;
 }
 

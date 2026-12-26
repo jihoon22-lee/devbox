@@ -16,7 +16,7 @@ pub(crate) struct Reply {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gave: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub status: Option<(u32, super::result::ChildState)>,
+    pub status: Option<(u32, Option<String>, super::result::ChildState)>,
 }
 
 pub(crate) enum AskedAs {
@@ -282,17 +282,18 @@ fn refuse(tx: &Transaction<'_>, from: &Caller, text: &str) -> rusqlite::Result<b
 
 pub(crate) fn over(
     tx: &Transaction<'_>,
-    parent: &str,
+    chat: &mut ChatRow,
     generation: u32,
     call: Option<&str>,
 ) -> rusqlite::Result<()> {
+    let parent = &chat.id;
     tx.execute(
         "UPDATE agents_calls SET state='over',body='{}' WHERE parent=?1 AND generation=?2
         AND (?3 IS NULL OR call=?3) AND state IN ('asked','answered')",
         params![parent, generation, call],
     )?;
     for number in held(tx, parent, generation, call)? {
-        seats::give_back(tx, parent, Some(number))?;
+        chat.record.announce |= seats::give_back(tx, parent, Some(number))? != 0;
     }
     Ok(())
 }
@@ -312,21 +313,22 @@ fn held(
 
 pub(crate) fn told(
     tx: &Transaction<'_>,
-    parent: &str,
+    chat: &mut ChatRow,
     generation: u32,
     call: &str,
 ) -> rusqlite::Result<()> {
+    let parent = &chat.id;
     let Some(reply) = pending(tx, parent, generation, call)? else {
         return Ok(());
     };
     if let Some(id) = reply.gave {
-        super::news::take(tx, parent, id)?;
+        chat.record.announce |= super::news::take(tx, parent, id)?;
     }
-    if let Some((number, state)) = reply.status {
+    if let Some((number, task, state)) = reply.status {
         tx.execute(
             "UPDATE agents_children SET body=json_set(body,'$.told',?3)
-             WHERE parent=?1 AND number=?2 AND state<>'returned'",
-            params![parent, number, state.label()],
+             WHERE parent=?1 AND number=?2 AND state<>'returned' AND task IS ?4",
+            params![parent, number, state.label(), task],
         )?;
     }
     tx.execute(

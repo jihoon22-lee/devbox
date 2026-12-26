@@ -293,6 +293,9 @@ mod news_tests;
 #[cfg(test)]
 mod next_tests;
 #[cfg(test)]
+#[path = "../delegation/outcome_tests.rs"]
+mod outcome_tests;
+#[cfg(test)]
 mod probe_past_tests;
 #[cfg(test)]
 mod probe_tests;

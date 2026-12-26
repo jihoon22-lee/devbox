@@ -13,7 +13,7 @@ use crate::{
     store,
 };
 use devbox_core::HubMessage;
-use devbox_harness::model::text::middle;
+use devbox_harness::model::{ChatItemBody, text::middle};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
@@ -124,13 +124,11 @@ pub(crate) fn state_of(
     } else if let Some((generation, turn)) = &r.last_child_turn {
         // A stopped tool turn need not have sent an instruction. Its end,
         // not a send counter or a dismissible alert, says what happened.
-        let sql = "SELECT what FROM agents_news WHERE parent=?1 AND number=?2 AND mark=?3 ORDER BY id DESC LIMIT 1";
+        let sql = "SELECT what FROM agents_news WHERE parent=?1 AND number=?2 AND task=?3 AND generation=?4 AND turn=?5 ORDER BY id DESC LIMIT 1";
         let kind = tx
-            .query_row(
-                sql,
-                params![parent, number, format!("{generation}:{turn}")],
-                |row| row.get::<_, String>(0),
-            )
+            .query_row(sql, params![parent, number, id, generation, turn], |row| {
+                row.get::<_, String>(0)
+            })
             .optional()?;
         match kind.as_deref() {
             Some("failed") => Failed,
@@ -146,14 +144,125 @@ pub(crate) fn state_of(
     }))
 }
 
-pub(super) fn last(
+/// A recorded key that cannot be read never means the turn was answerless.
+pub(super) enum Answer {
+    Text(String),
+    Empty,
+    Unreadable,
+}
+
+impl Answer {
+    pub(super) fn text(self) -> Option<String> {
+        match self {
+            Self::Text(text) => Some(text),
+            _ => None,
+        }
+    }
+}
+
+struct Outcome {
+    id: i64,
+    task: String,
+    generation: u32,
+    turn: Option<String>,
+    key: Option<String>,
+    what: String,
+}
+
+impl Outcome {
+    fn find(
+        tx: &Transaction<'_>,
+        condition: &str,
+        values: impl rusqlite::Params,
+    ) -> rusqlite::Result<Option<Self>> {
+        let sql = format!(
+            "SELECT id,task,generation,turn,answer,what FROM agents_news
+            WHERE parent=?1 AND number=?2 AND {condition} ORDER BY id DESC LIMIT 1"
+        );
+        let mut stmt = tx.prepare_cached(&sql)?;
+        stmt.query_row(values, |r| {
+            Ok(Self {
+                id: r.get(0)?,
+                task: r.get(1)?,
+                generation: r.get(2)?,
+                turn: r.get(3)?,
+                key: r.get(4)?,
+                what: r.get(5)?,
+            })
+        })
+        .optional()
+    }
+
+    fn read(self, tx: &Transaction<'_>) -> rusqlite::Result<Answer> {
+        let Some(key) = self.key else {
+            return Ok(Answer::Empty);
+        };
+        let Some(item) = chats::item(tx, &self.task, &key)? else {
+            return Ok(Answer::Unreadable);
+        };
+        let stored = item.stored;
+        Ok(match stored.item {
+            ChatItemBody::Answer { text, .. }
+                if stored.generation == self.generation
+                    && self.turn.is_some()
+                    && stored.turn == self.turn =>
+            {
+                Answer::Text(text)
+            }
+            _ => Answer::Unreadable,
+        })
+    }
+}
+
+fn current(
     tx: &Transaction<'_>,
+    parent: &str,
+    number: u32,
     chat: &chats::ChatRow,
-) -> rusqlite::Result<Option<String>> {
+    failed: bool,
+) -> rusqlite::Result<Option<Outcome>> {
+    if failed {
+        return Outcome::find(
+            tx,
+            "task=?3 AND mark=?4 AND what='failed'",
+            params![parent, number, chat.id, format!("{}:end", chat.generation)],
+        );
+    }
     let Some((generation, turn)) = &chat.record.last_child_turn else {
         return Ok(None);
     };
-    chats::last_answer_in(tx, &chat.id, turn, Some(*generation))
+    Outcome::find(
+        tx,
+        "task=?3 AND generation=?4 AND turn=?5",
+        params![parent, number, chat.id, generation, turn],
+    )
+}
+
+pub(super) fn last(
+    tx: &Transaction<'_>,
+    parent: &str,
+    number: u32,
+    chat: &chats::ChatRow,
+) -> rusqlite::Result<Answer> {
+    match current(tx, parent, number, chat, chat.record.failure.is_some())? {
+        Some(row) => row.read(tx),
+        None => Ok(Answer::Empty),
+    }
+}
+
+pub(super) fn original(
+    tx: &Transaction<'_>,
+    parent: &str,
+    number: u32,
+    news: i64,
+) -> rusqlite::Result<Option<Answer>> {
+    let Some(row) = Outcome::find(tx, "id=?3", params![parent, number, news])? else {
+        return Ok(None);
+    };
+    if store::get(tx, &row.task)?.is_none_or(|task| task.delegated_by.as_deref() != Some(parent)) {
+        return Ok(None);
+    }
+    row.read(tx).map(Some)
 }
 
 struct Status {
@@ -161,7 +270,7 @@ struct Status {
     state: ChildState,
     last: Option<String>,
     name: String,
-    answer: Option<String>,
+    answer: Answer,
     gave: Option<i64>,
 }
 
@@ -191,32 +300,24 @@ impl Status {
             state,
             last,
             name,
-            answer: None,
+            answer: Answer::Empty,
             gave: None,
         };
         if state.has_result()
             && let Some(id) = &result.task
             && let ReadChat::Found(chat) = chats::read(tx, id)?
         {
-            let mark = match &chat.record.last_child_turn {
-                Some((generation, turn)) if chat.record.failure.is_none() => {
-                    result.answer = self::last(tx, &chat)?;
-                    Some(format!("{generation}:{turn}"))
+            let failed = chat.record.failure.is_some()
+                || (state == ChildState::Failed
+                    && store::get(tx, id)?.is_some_and(|task| task.state == AgentState::Failed));
+            if let Some(outcome) = current(tx, parent, n, &chat, failed)?
+                && outcome.what == state.label()
+            {
+                let news = outcome.id;
+                result.answer = outcome.read(tx)?;
+                if !matches!(result.answer, Answer::Unreadable) {
+                    result.gave = Some(news);
                 }
-                _ if state == ChildState::Failed
-                    && (chat.record.failure.is_some()
-                        || store::get(tx, id)?
-                            .is_some_and(|task| task.state == AgentState::Failed)) =>
-                {
-                    Some(format!("{}:end", chat.generation))
-                }
-                _ => None,
-            };
-            if let Some(mark) = mark {
-                let sql = "SELECT id FROM agents_news WHERE parent=?1 AND number=?2 AND mark=?3 AND what=?4";
-                result.gave = tx
-                    .query_row(sql, params![parent, n, mark, state.label()], |r| r.get(0))
-                    .optional()?;
             }
         }
         Ok(Some(result))
@@ -238,7 +339,12 @@ impl Status {
         };
         let mut gave = self.gave;
         let mut suffix = info.map_or_else(String::new, |s| format!("\n{s}"));
-        if let Some(raw) = self.answer {
+        if matches!(self.answer, Answer::Unreadable) {
+            suffix.push_str(
+                "\nThe child's answer could not be read. The user can check it in Devbox.",
+            );
+        }
+        if let Answer::Text(raw) = self.answer {
             let bytes = raw.len();
             if let Some(masked) = (svc.mask)(raw).await {
                 let tag = loop {
@@ -268,7 +374,7 @@ impl Status {
             text,
             error: false,
             gave,
-            status: Some((number, self.state)),
+            status: Some((number, self.task, self.state)),
         }
     }
 }

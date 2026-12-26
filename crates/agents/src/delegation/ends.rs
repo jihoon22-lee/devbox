@@ -122,7 +122,7 @@ pub(crate) fn carried_on(
     let (tool, talk) = identity(tx, &now.id)?;
     if let Some(holder) = terminal_seat(tx, before, &tool, &talk)? {
         let moved = tx.execute(
-            "UPDATE agents_children SET task=?1,halt_ms=NULL,waking=NULL
+            "UPDATE agents_children SET task=?1,halt_ms=NULL,waking=NULL,body=json_remove(body,'$.told')
              WHERE parent=?2 AND task=?3 AND state='bound'",
             params![now.id, before.delegated_by, holder],
         )?;
@@ -209,11 +209,7 @@ pub(crate) fn forget(tx: &Transaction<'_>, task: &str) -> rusqlite::Result<Vec<S
         )?
         .query_map([task], |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    tx.execute(
-        "DELETE FROM agents_news WHERE parent=?1 OR (parent,number) IN
-         (SELECT parent,number FROM agents_children WHERE task=?1)",
-        [task],
-    )?;
+    tx.execute("DELETE FROM agents_news WHERE parent=?1 OR task=?1", [task])?;
     tx.execute("DELETE FROM agents_calls WHERE parent=?1", [task])?;
     for id in tx
         .prepare(

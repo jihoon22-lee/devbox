@@ -220,6 +220,7 @@ impl Applying<'_, '_> {
             self.stop_over()?;
         }
         crate::delegation::calls::opened_turn(self.tx, &self.chat.id, self.chat.generation, &id)?;
+        self.chat.record.child_answer = None;
         if !quiet {
             self.chat.record.last_child_turn = None;
         }
@@ -275,7 +276,6 @@ impl Applying<'_, '_> {
             crate::delegation::calls::Why::NoTurn,
         )?;
         if !open.quiet && self.task.delegated_by.is_some() {
-            self.chat.record.last_child_turn = Some((self.chat.generation, id.clone()));
             crate::delegation::news::ended(self.tx, self.task, self.chat, &id, &end, at_ms)?;
         }
         self.compacted(&open);
@@ -563,6 +563,17 @@ impl Applying<'_, '_> {
 
     fn item(&mut self, at_ms: i64, update: ItemUpdate) -> rusqlite::Result<()> {
         let earlier = chats::item(self.tx, &self.chat.id, &update.key)?;
+        if self.task.delegated_by.is_some()
+            && matches!(update.body, ChatItemBody::Answer { .. })
+            && self
+                .chat
+                .record
+                .turn
+                .as_ref()
+                .is_some_and(|turn| !turn.quiet && update.turn.as_ref() == Some(&turn.id))
+        {
+            self.chat.record.child_answer = Some(update.key.clone());
+        }
         let mut body = update.body;
         body.bound();
         // A request told again changes what is asked, not what became of it.

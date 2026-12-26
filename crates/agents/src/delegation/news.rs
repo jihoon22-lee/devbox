@@ -17,6 +17,7 @@ use ts_rs::TS;
 pub struct ChildNews {
     pub id: i64,
     pub number: u32,
+    pub task: String,
     pub what: NewsKind,
     pub at_ms: i64,
 }
@@ -36,23 +37,62 @@ pub struct TakeNews {
     pub news: Vec<i64>,
 }
 
-fn record(
+/// A task can leave its seat to a continuation that reuses its generation
+/// and turn numbers. The item key is meaningful only in the original task.
+struct Outcome<'a> {
+    task: &'a str,
+    generation: u32,
+    turn: Option<&'a str>,
+    answer: Option<&'a str>,
+}
+
+impl Outcome<'_> {
+    fn record(
+        &self,
+        tx: &Transaction<'_>,
+        parent: &str,
+        what: &str,
+        mark: &str,
+        at_ms: i64,
+    ) -> rusqlite::Result<bool> {
+        Ok(tx.execute(
+            "INSERT INTO agents_news(parent,number,task,generation,turn,answer,what,mark,at_ms)
+             SELECT parent,number,task,?3,?4,?5,?6,?7,?8 FROM agents_children
+             WHERE parent=?1 AND task=?2 AND state='bound'
+             ON CONFLICT(parent,number,task,what,mark) DO NOTHING",
+            params![
+                parent,
+                self.task,
+                self.generation,
+                self.turn,
+                self.answer,
+                what,
+                format!("{}:{mark}", self.generation),
+                at_ms
+            ],
+        )? == 1)
+    }
+}
+
+fn remember(
     tx: &Transaction<'_>,
-    task: &AgentTask,
+    parent: &str,
+    chat: &mut ChatRow,
+    turn: &str,
     what: &str,
-    mark: String,
+    mark: &str,
     at_ms: i64,
-) -> rusqlite::Result<bool> {
-    let Some(parent) = &task.delegated_by else {
-        return Ok(false);
+) -> rusqlite::Result<()> {
+    let outcome = Outcome {
+        task: &chat.id,
+        generation: chat.generation,
+        turn: Some(turn),
+        answer: chat.record.child_answer.as_deref(),
     };
-    Ok(tx.execute(
-        "INSERT INTO agents_news(parent,number,what,mark,at_ms)
-         SELECT parent,number,?3,?4,?5 FROM agents_children
-         WHERE parent=?1 AND task=?2 AND state='bound'
-         ON CONFLICT(parent,number,what,mark) DO NOTHING",
-        params![parent, task.id, what, mark, at_ms],
-    )? == 1)
+    chat.record.new_child_news |= outcome.record(tx, parent, what, mark, at_ms)?;
+    chat.record.last_child_turn = Some((chat.generation, turn.into()));
+    chat.record.child_answer = None;
+    Ok(())
 }
 
 pub(crate) fn ended(
@@ -63,14 +103,41 @@ pub(crate) fn ended(
     end: &TurnEnd,
     at_ms: i64,
 ) -> rusqlite::Result<()> {
+    let Some(parent) = &task.delegated_by else {
+        return Ok(());
+    };
     let what = match end {
         TurnEnd::Completed | TurnEnd::Quiet => "finished",
         TurnEnd::Interrupted => "stopped",
         TurnEnd::Failed { .. } => "failed",
     };
-    let mark = format!("{}:{turn}", chat.generation);
-    chat.record.new_child_news |= record(tx, task, what, mark, at_ms)?;
-    Ok(())
+    remember(tx, parent, chat, turn, what, turn, at_ms)
+}
+
+/// Before process_over clears an open turn, keep the item the user or model
+/// could still read. A crash is the same failure as the generation's end.
+pub(crate) fn leaving(
+    tx: &Transaction<'_>,
+    parent: Option<&str>,
+    chat: &mut ChatRow,
+    asked: bool,
+    at_ms: i64,
+) -> rusqlite::Result<()> {
+    let Some(parent) = parent else { return Ok(()) };
+    let Some(turn) = chat
+        .record
+        .turn
+        .as_ref()
+        .filter(|t| !t.quiet)
+        .map(|t| t.id.clone())
+    else {
+        return Ok(());
+    };
+    if asked {
+        remember(tx, parent, chat, &turn, "stopped", &turn, at_ms)
+    } else {
+        remember(tx, parent, chat, &turn, "failed", "end", at_ms)
+    }
 }
 
 pub(crate) fn failure(
@@ -79,15 +146,25 @@ pub(crate) fn failure(
     generation: u32,
     at_ms: i64,
 ) -> rusqlite::Result<bool> {
-    if task.state != AgentState::Failed || task.delegated_by.is_none() {
+    let Some(parent) = task
+        .delegated_by
+        .as_ref()
+        .filter(|_| task.state == AgentState::Failed)
+    else {
         return Ok(false);
+    };
+    Outcome {
+        task: &task.id,
+        generation,
+        turn: None,
+        answer: None,
     }
-    record(tx, task, "failed", format!("{generation}:end"), at_ms)
+    .record(tx, parent, "failed", "end", at_ms)
 }
 
 pub(super) fn visible(tx: &Transaction<'_>, parent: &str) -> rusqlite::Result<Vec<ChildNews>> {
     tx.prepare(
-        "SELECT id,number,what,at_ms FROM agents_news WHERE parent=?1 AND taken=0 ORDER BY id",
+        "SELECT id,number,what,at_ms,task FROM agents_news WHERE parent=?1 AND taken=0 ORDER BY id",
     )?
     .query_map([parent], |row| {
         let what = match row.get::<_, String>(2)?.as_str() {
@@ -101,26 +178,22 @@ pub(super) fn visible(tx: &Transaction<'_>, parent: &str) -> rusqlite::Result<Ve
             number: row.get(1)?,
             what,
             at_ms: row.get(3)?,
+            task: row.get(4)?,
         })
     })?
     .collect()
 }
 
-/// The receipt hook only knows the call key. Detect a change even when no
-/// other property of the parent's chat changed in that write.
-/// Changes to unread news and to held seats both affect the parent's screen.
-pub(crate) fn pending(tx: &Transaction<'_>, parent: &str) -> rusqlite::Result<(u64, u64)> {
-    tx.prepare_cached(
-        "SELECT (SELECT count(*) FROM agents_news WHERE parent=?1 AND taken=0),
-        (SELECT count(*) FROM agents_children WHERE parent=?1 AND state='held')",
-    )?
-    .query_row([parent], |r| Ok((r.get(0)?, r.get(1)?)))
+pub(crate) fn pending(tx: &Transaction<'_>, parent: &str) -> rusqlite::Result<bool> {
+    tx.prepare_cached("SELECT 1 FROM agents_news WHERE parent=?1 AND taken=0")?
+        .exists([parent])
 }
 
-pub(super) fn take(tx: &Transaction<'_>, parent: &str, id: i64) -> rusqlite::Result<()> {
-    tx.prepare_cached("UPDATE agents_news SET taken=1 WHERE parent=?1 AND id=?2 AND taken=0")?
-        .execute(params![parent, id])?;
-    Ok(())
+pub(super) fn take(tx: &Transaction<'_>, parent: &str, id: i64) -> rusqlite::Result<bool> {
+    Ok(tx
+        .prepare_cached("UPDATE agents_news SET taken=1 WHERE parent=?1 AND id=?2 AND taken=0")?
+        .execute(params![parent, id])?
+        == 1)
 }
 
 impl AgentsService {
@@ -130,7 +203,7 @@ impl AgentsService {
         let result = self
             .chat_write(&p.id, generation, move |tx, chat, _| {
                 for id in p.news {
-                    take(tx, &chat.id, id).internal("take child news")?;
+                    chat.record.announce |= take(tx, &chat.id, id).internal("take child news")?;
                 }
                 Ok(())
             })
@@ -167,10 +240,8 @@ pub(crate) fn busy_child(tx: &Transaction<'_>, parent: &str) -> rusqlite::Result
 
 pub(crate) fn keeps_result(tx: &Transaction<'_>, child: &str) -> rusqlite::Result<bool> {
     tx.prepare_cached(
-        "SELECT 1 FROM agents_children c JOIN agents_tasks t ON t.id=c.parent
-        JOIN agents_news n ON n.parent=c.parent AND n.number=c.number
-        WHERE c.task=?1 AND c.state='bound' AND t.state<>'closed'
-          AND n.taken=0 AND n.what IN ('finished','failed','stopped')",
+        "SELECT 1 FROM agents_news n JOIN agents_tasks t ON t.id=n.parent
+        WHERE n.task=?1 AND t.state<>'closed' AND n.taken=0",
     )?
     .exists([child])
 }

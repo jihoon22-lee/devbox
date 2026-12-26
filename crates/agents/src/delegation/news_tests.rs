@@ -53,7 +53,7 @@ use devbox_harness::adapter::{FailReason, TurnEnd};
 use serde_json::json;
 use std::sync::Arc;
 
-async fn news(f: &Fixture) -> Vec<ChildNews> {
+pub(super) async fn news(f: &Fixture) -> Vec<ChildNews> {
     f.svc
         .children(GetAgent { id: "p".into() })
         .await
@@ -61,7 +61,7 @@ async fn news(f: &Fixture) -> Vec<ChildNews> {
         .news
 }
 
-async fn take(f: &Fixture, ids: Vec<i64>) {
+pub(super) async fn take(f: &Fixture, ids: Vec<i64>) {
     f.svc
         .news_taken(TakeNews {
             id: "p".into(),
@@ -71,17 +71,17 @@ async fn take(f: &Fixture, ids: Vec<i64>) {
         .expect("taken");
 }
 
-async fn status(f: &Fixture, id: &str) -> String {
+pub(super) async fn status(f: &Fixture, id: &str) -> String {
     run(f, id, "child_status", json!({"child":"child-2"})).await
 }
 
-async fn told(f: &Fixture, id: &str) {
+pub(super) async fn told(f: &Fixture, id: &str) {
     let id = id.to_owned();
-    f.write("p", move |tx, _, _| calls::told(tx, "p", 1, &id))
+    f.write("p", move |tx, chat, _| calls::told(tx, chat, 1, &id))
         .await;
 }
 
-async fn close(f: &Fixture, id: &str) {
+pub(super) async fn close(f: &Fixture, id: &str) {
     f.write(id, |_, chat, task| {
         chat.record.process = ChatProcess::Off;
         chat.record.turn = None;
@@ -147,7 +147,7 @@ async fn an_answer_that_did_not_arrive_leaves_the_news() {
     finish(&f, "b", "answer").await;
     f.apply("p", vec![started("parent")]).await;
     assert!(status(&f, "1").await.contains("the answer"));
-    f.write("p", |tx, _, _| calls::over(tx, "p", 1, Some("1")))
+    f.write("p", |tx, chat, _| calls::over(tx, chat, 1, Some("1")))
         .await;
     told(&f, "1").await;
     f.apply("p", vec![completed("parent")]).await;
@@ -169,6 +169,7 @@ async fn a_held_back_answer_is_still_news() {
     let app = f
         .svc
         .child_result(GetChild {
+            news: None,
             id: "p".into(),
             number: 2,
         })
@@ -256,6 +257,7 @@ async fn a_result_nobody_took_keeps_its_record() {
         assert_eq!(
             f.svc
                 .child_result(GetChild {
+                    news: None,
                     id: "p".into(),
                     number: 2
                 })

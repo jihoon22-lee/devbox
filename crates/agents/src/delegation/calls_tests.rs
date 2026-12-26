@@ -149,9 +149,9 @@ async fn another_content_is_refused() {
 async fn an_answered_text_is_not_kept() {
     let f = setup().await;
     let from = start(&f, "1").await;
-    f.write("p", move |tx, _, _| {
+    f.write("p", move |tx, chat, _| {
         assert!(calls::answer(tx, &from, "hidden")?);
-        calls::told(tx, "p", 1, "1")?;
+        calls::told(tx, chat, 1, "1")?;
         assert!(!calls::answer(tx, &from, "late")?);
         let body: String = tx.query_row(
             "SELECT body FROM agents_calls WHERE state='told'",
@@ -524,10 +524,10 @@ async fn an_actor_is_told_only_after_commit() {
     let Some(super::actor::ActorMessage::Tell { call }) = messages.recv().await else {
         panic!("no answer")
     };
-    f.write("p", move |tx, _, _| {
+    f.write("p", move |tx, chat, _| {
         let reply = calls::pending(tx, "p", 1, &call)?.expect("committed");
         assert!(!reply.error);
-        calls::told(tx, "p", 1, &call)
+        calls::told(tx, chat, 1, &call)
     })
     .await;
     job.await.expect("call");

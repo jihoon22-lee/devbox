@@ -200,8 +200,11 @@ pub(super) fn restarted(
 pub fn process_over(
     tx: &Transaction<'_>,
     chat: &mut ChatRow,
+    parent: Option<&str>,
+    asked: bool,
     at_ms: i64,
 ) -> rusqlite::Result<Left> {
+    crate::delegation::news::leaving(tx, parent, chat, asked, at_ms)?;
     let mut left = Left {
         turn: chat.record.turn.is_some(),
         sending: chat.record.awaiting_turn.is_some(),
@@ -459,7 +462,13 @@ impl<'a, 't> Applying<'a, 't> {
             }
             self.turn_ended(at_ms, id, TurnEnd::Interrupted)?;
         }
-        let left = process_over(self.tx, self.chat, at_ms)?;
+        let left = process_over(
+            self.tx,
+            self.chat,
+            self.task.delegated_by.as_deref(),
+            asked,
+            at_ms,
+        )?;
         self.broke_off |= !asked;
         self.over_ms = at_ms;
         if asked || self.chat.record.failure.is_some() {

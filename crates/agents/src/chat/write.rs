@@ -109,7 +109,6 @@ fn write<T>(
         ReadChat::Found(chat) if chat.generation != generation => return Ok(Err(Stop::Over)),
         ReadChat::Found(chat) => *chat,
     };
-    let pending = news::pending(tx, id)?;
     let before = chat.clone();
     let result = {
         // A panic's text can quote the conversation; this runs on the database thread.
@@ -121,10 +120,8 @@ fn write<T>(
         Ok(Err(error)) => return Ok(Err(Stop::Failed(error))),
         Err(_) => return Ok(Err(Stop::Panicked)),
     };
-    if pending != (0, 0) {
-        let hidden = |r: &ChatRecord| r.turn.is_some() || r.awaiting_turn.is_some();
-        chat.record.announce |= (pending.0 > 0 && hidden(&before.record) != hidden(&chat.record))
-            || pending != news::pending(tx, id)?;
+    if before.record.turn.is_some() != chat.record.turn.is_some() {
+        chat.record.announce |= news::pending(tx, id)?;
     }
     let mut reported = std::mem::take(&mut chat.record.new_child_news);
     if task.state != before_task.state || chat.generation != before.generation {

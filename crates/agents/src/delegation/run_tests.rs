@@ -278,7 +278,7 @@ async fn a_cancelled_status_has_no_late_answer() {
     let f = running().await;
     let from = ask(&f, "2", "child_status", json!({"child":"child-1"})).await;
     let job = tokio::spawn(f.svc.clone().run_call(from));
-    f.write("p", |tx, _, _| calls::over(tx, "p", 1, Some("2")))
+    f.write("p", |tx, chat, _| calls::over(tx, chat, 1, Some("2")))
         .await;
     job.await.expect("done");
     assert!(

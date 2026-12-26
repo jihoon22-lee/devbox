@@ -467,7 +467,7 @@ async fn nothing_shows_it_any_more() {
         "숲에 숨은참새둥지가 있습니다",
     )
     .await;
-    delegated::seed_child(&f, &id).await;
+    let other = delegated::seed_child(&f, &id).await;
     let every = [
         "agents_calls",
         "agents_chats",
@@ -496,6 +496,7 @@ async fn nothing_shows_it_any_more() {
     assert!(!left[0].1.contains('숲'), "{left:?}");
     assert_eq!(everywhere(&f, "숨은참새둥지").await, []);
     assert_eq!(nests(&f).await, 0);
+    assert_eq!(delete(&f, &[&other]).await, all_deleted(&[&other]));
     assert!(!folder(&f, &id).exists());
     for text in ["", "참새"] {
         let page = f.svc.history(words(text)).await.expect("history");

@@ -399,6 +399,7 @@ fn answers(record: &ChatRecord) -> bool {
 
 /// What the write that moves a task told.
 pub(super) struct Moved {
+    reported: bool,
     answer: MovedToTerminal,
     timeline: TimelineChanged,
 }
@@ -440,7 +441,7 @@ pub(super) fn put_moved(
         .collect();
     chat.record.head += 1;
     chats::update(tx, &chat)?;
-    chats::withdraw(tx, &mut task)?;
+    let reported = chats::withdraw(tx, &mut task)?;
 
     let now = now_ms();
     let before = store::binding(tx, &p.id)?.unwrap_or_else(|| Binding::new(now));
@@ -475,6 +476,7 @@ pub(super) fn put_moved(
         chat = *now;
     }
     Ok(Ok(Moved {
+        reported,
         timeline: TimelineChanged {
             id: p.id.clone(),
             change: chat.change,
@@ -565,6 +567,11 @@ impl AgentsService {
             .write_checked_with_commit(
                 move |tx| put_moved(tx, &p, launch, &profile, family, &home),
                 move |moved: &Moved, rev| {
+                    if moved.reported
+                        && let Some(parent) = &moved.answer.task.delegated_by
+                    {
+                        crate::events::changed_id(&hub, parent, rev);
+                    }
                     changed(&hub, &moved.answer.task, rev, false);
                     hub.publish::<AgentsTimelineChangedTopic>(rev, &moved.timeline);
                 },

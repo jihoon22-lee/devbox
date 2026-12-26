@@ -482,8 +482,8 @@ async fn a_child_in_the_terminal_is_the_users() {
 #[tokio::test]
 async fn deleting_a_child_leaves_its_number_and_cost() {
     let f = family(&["a", "b", "c"], 3).await;
-    let news = "INSERT INTO agents_news(parent,number,what,mark,at_ms,taken)
-              VALUES ('parent',1,'done','mark',1,1)";
+    let news = "INSERT INTO agents_news(parent,number,task,generation,what,mark,at_ms,taken)
+              VALUES ('parent',1,'a',1,'finished','mark',1,1)";
     f.write("parent", move |tx, _, _| tx.execute(news, []))
         .await;
     close(&f, "a", CloseHow::Ended).await;

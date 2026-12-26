@@ -107,8 +107,11 @@ CREATE TABLE agents_calls (
   body TEXT NOT NULL, PRIMARY KEY (parent, generation, call)) WITHOUT ROWID;
 CREATE TABLE agents_news (
   id INTEGER PRIMARY KEY AUTOINCREMENT, parent TEXT NOT NULL REFERENCES agents_tasks(id), number INTEGER NOT NULL,
+  task TEXT NOT NULL REFERENCES agents_tasks(id), generation INTEGER NOT NULL, turn TEXT, answer TEXT,
   what TEXT NOT NULL, mark TEXT NOT NULL, at_ms INTEGER NOT NULL, taken INTEGER NOT NULL DEFAULT 0,
-  UNIQUE (parent, number, what, mark));";
+  UNIQUE (parent, number, task, what, mark));
+CREATE INDEX agents_news_unread ON agents_news(parent,id) WHERE taken=0;
+CREATE INDEX agents_news_task ON agents_news(task,generation,turn);";
 
 pub fn put(tx: &Transaction<'_>, task: &AgentTask) -> rusqlite::Result<()> {
     let body = serde_json::to_string(task)

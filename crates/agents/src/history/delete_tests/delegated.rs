@@ -1,7 +1,10 @@
 //! The history fixture also has an enabled parent and a deleted child.
 use super::*;
 
-pub(super) async fn seed_child(f: &Fixture, id: &str) {
+pub(super) async fn seed_child(f: &Fixture, id: &str) -> String {
+    // Leave the second child's news in place until the parent is deleted.
+    let other = seed(f, "other", Path::new("/owned/other"), "second answer").await;
+    let remaining = other.clone();
     let child = seed(f, "child", Path::new("/owned/work"), "answer").await;
     let (parent, bound) = (id.to_owned(), child.clone());
     f.svc
@@ -18,17 +21,18 @@ pub(super) async fn seed_child(f: &Fixture, id: &str) {
             )?;
             tx.execute(
                 "INSERT INTO agents_children(parent,number,line,state,task,request,body)
-                VALUES (?1,1,'line','bound',?2,'request',json_object('child',?2))",
-                [&parent, &bound],
+                VALUES (?1,1,'line','bound',?2,'request',json_object('child',?2)),
+                       (?1,2,'line','bound',?3,'second',json_object('child',?3))",
+                [&parent, &bound, &remaining],
             )?;
             tx.execute(
-                "INSERT INTO agents_news(parent,number,what,mark,at_ms,taken)
-                VALUES (?1,1,'done','child',1,1),(?1,2,'done','other',2,1)",
-                [&parent],
+                "INSERT INTO agents_news(parent,number,task,generation,what,mark,at_ms,taken)
+                VALUES (?1,1,?2,1,'finished','child',1,1),(?1,2,?3,1,'finished','other',2,1)",
+                [&parent, &bound, &remaining],
             )?;
             tx.execute(
-                "UPDATE agents_tasks SET body=json_set(body,'$.delegatedBy',?1) WHERE id=?2",
-                [&parent, &bound],
+                "UPDATE agents_tasks SET body=json_set(body,'$.delegatedBy',?1) WHERE id IN (?2,?3)",
+                [&parent, &bound, &remaining],
             )
         })
         .await
@@ -40,4 +44,5 @@ pub(super) async fn seed_child(f: &Fixture, id: &str) {
         .db
         .read(|tx| tx.query_row("SELECT used FROM agents_lines", [], |r| r.get::<_, u32>(0)));
     assert_eq!(used.await.expect("used"), 3);
+    other
 }

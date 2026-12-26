@@ -146,6 +146,7 @@ async fn the_budget_is_shared_but_the_results_are_not() {
     assert!(
         f.svc
             .child_result(GetChild {
+                news: None,
                 id: "next".into(),
                 number: 1
             })
@@ -155,6 +156,7 @@ async fn the_budget_is_shared_but_the_results_are_not() {
     assert!(
         f.svc
             .child_result(GetChild {
+                news: None,
                 id: "p".into(),
                 number: 4
             })
@@ -190,6 +192,7 @@ async fn the_oldest_request_and_only_the_final_answer_are_shown() {
     let result = f
         .svc
         .child_result(GetChild {
+            news: None,
             id: "p".into(),
             number: 1,
         })

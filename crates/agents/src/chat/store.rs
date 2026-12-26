@@ -427,7 +427,8 @@ pub(crate) fn sending(c: &Connection, chat: &str) -> rusqlite::Result<bool> {
 /// end was not stored yet, nothing may stay open for good: no later write would close it. One that
 /// cannot be read closes too: of what waits only the rows' state changes. A command-line task has
 /// nothing of it.
-pub(crate) fn withdraw(tx: &Transaction<'_>, task: &mut AgentTask) -> rusqlite::Result<()> {
+pub(crate) fn withdraw(tx: &Transaction<'_>, task: &mut AgentTask) -> rusqlite::Result<bool> {
+    let mut reported = false;
     if let Some(chat) = &mut task.chat {
         tx.execute(
             "UPDATE agents_instructions SET state='withdrawn' WHERE chat=?1 AND state='queued'",
@@ -438,14 +439,15 @@ pub(crate) fn withdraw(tx: &Transaction<'_>, task: &mut AgentTask) -> rusqlite::
             && row.record.process != ChatProcess::Off
         {
             // An end that was asked for. The caller has settled the task's state and its alert.
-            process_over(tx, &mut row, now_ms())?;
+            process_over(tx, &mut row, task.delegated_by.as_deref(), true, now_ms())?;
+            reported = row.record.new_child_news;
             row.record.untold = None;
             row.record.head += 1;
             update(tx, &row)?;
         }
         (chat.waiting, chat.unknown) = waiting(tx, &task.id)?;
     }
-    Ok(())
+    Ok(reported)
 }
 
 /// What the user answered about the settings files of a folder.

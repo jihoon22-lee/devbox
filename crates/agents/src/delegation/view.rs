@@ -56,6 +56,10 @@ pub struct AgentChild {
 pub struct GetChild {
     pub id: String,
     pub number: u32,
+    // Select the precise outcome even when its seat has moved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub news: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -112,7 +116,9 @@ fn entry(tx: &Transaction<'_>, parent: &str, n: u32) -> rusqlite::Result<Option<
         if let ReadChat::Found(chat) = chats::read(tx, &id)? {
             row.generation = Some(chat.generation);
             row.request = chats::open_requests(tx, &id)?.first().map(|r| r.position);
-            row.answer = result::last(tx, &chat)?.map(|text| text.chars().take(200).collect());
+            row.answer = result::last(tx, parent, n, &chat)?
+                .text()
+                .map(|text| text.chars().take(200).collect());
         }
         row.task = Some(id);
     }
@@ -161,7 +167,7 @@ fn read(
             list.children.push(row);
         }
     }
-    if chat.record.turn.is_none() && chat.record.awaiting_turn.is_none() {
+    if chat.record.turn.is_none() {
         list.news = news::visible(tx, id)?;
     }
     Ok(Ok(list))
@@ -181,6 +187,13 @@ impl AgentsService {
         let raw = self
             .db
             .read(move |tx| {
+                if let Some(news) = p.news {
+                    return Ok(match result::original(tx, &p.id, p.number, news)? {
+                        Some(result::Answer::Unreadable) => Err(AgentsError::ChatUnreadable {}),
+                        Some(answer) => Ok(answer.text()),
+                        None => Err(AgentsError::InvalidInput),
+                    });
+                }
                 let Some(state) = state_of(tx, &p.id, p.number)? else {
                     return Ok(Err(AgentsError::InvalidInput));
                 };
@@ -193,7 +206,10 @@ impl AgentsService {
                 let ReadChat::Found(chat) = chats::read(tx, &id)? else {
                     return Ok(Err(AgentsError::ChatUnreadable {}));
                 };
-                Ok(Ok(result::last(tx, &chat)?))
+                Ok(match result::last(tx, &p.id, p.number, &chat)? {
+                    result::Answer::Unreadable => Err(AgentsError::ChatUnreadable {}),
+                    answer => Ok(answer.text()),
+                })
             })
             .await
             .internal("read child answer")??;
