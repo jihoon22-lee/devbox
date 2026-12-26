@@ -943,14 +943,14 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 
 **누가 묻는가**
 
-세대마다 하나인 host가 연결에서 부모를 정하고 호출에 번호를 붙인다. 서버 이름은 열 때마다 `devbox_delegate_` 뒤에 임의의 16진수 여덟 자리를 붙인다. 프로필 명령에 이미 있는 이름은 다시 뽑는다. 다음은 각 도구에서 위임을 켤 수 있을 때의 경로다.
+세대마다 하나인 host가 연결에서 부모를 정하고 호출에 번호를 붙인다. 서버 이름은 열 때마다 `devbox_delegate_` 뒤에 임의의 16진수 여덟 자리를 붙인다. 프로필 명령에 이미 있는 이름은 다시 뽑는다. 다음 여섯 도구에서 위임을 켤 수 있다. 직접 등록한 ACP 도구에는 위임 도구를 주지 않는다.
 
 | 도구 | host가 확인하는 경로 | 도구가 만든 내부 작업 |
 |---|---|---|
 | Codex | `app-server`가 띄운 `devbox agent-tools`의 입력 파이프 | 첫 연결 뒤에는 같은 세대의 다른 서버에 도구를 주지 않는다 |
 | Claude Code | `claude`가 띄운 서버의 입력 소켓 | 같은 서버를 써서 부모의 호출로 센다 |
 | OpenCode | `opencode acp`의 자식인 `opencode serve`가 띄운 서버의 입력 소켓. 두 프로세스의 실행 파일도 같아야 한다 | 부모의 호출로 센다 |
-| Antigravity | `agy`가 띄운 서버의 입력 파이프 | 부모의 호출로 센다 |
+| Antigravity | `agy acp --process-per-session`의 자식인 `agy acp --worker`가 띄운 서버의 입력 파이프. 두 프로세스의 실행 파일도 같아야 한다 | 부모의 호출로 센다 |
 | Pi | `-e` 확장에서 `registerMcpServer`로 등록한 서버의 입력 소켓 | 내부 작업이 없다 |
 | omp | host가 직접 읽는 표준 출력의 `host_tool_call` | 위임 도구가 없다 |
 
