@@ -117,6 +117,16 @@ test("projects, tasks and runs are told apart, and the name filters them", async
   expect(group("프로젝트").getByText("고를 것이 없습니다.")).toBeVisible();
 });
 
+test("a personal run shows its owner and links to its own run ID", async () => {
+  wire.handlers["runtime.runs"] = () => ({
+    rev: "1",
+    items: [run("a1", "test", 1), { ...run("b2", "test", 1), projectId: null }],
+  });
+  await openDialog();
+  await choose("실행", /test 실행.*개인/);
+  expect(text()).toBe("앞 [test 실행](devbox:run/b2)뒤");
+});
+
 test("the link goes to the cursor with its name as text, and one undo takes it away", async () => {
   await openDialog();
   act(() =>

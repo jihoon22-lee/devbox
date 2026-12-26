@@ -67,7 +67,9 @@ function useGroups(): Group[] {
         items: runs.data?.items.map((run) => ({
           link: { kind: "run", id: run.id },
           name: `${run.defId} 실행`,
-          detail: [resultLabel(run), started(run.startedMs), names.get(run.projectId)].filter(Boolean).join(" · "),
+          detail: [resultLabel(run), started(run.startedMs), run.projectId === null ? "개인" : names.get(run.projectId)]
+            .filter(Boolean)
+            .join(" · "),
         })),
       },
     ];
