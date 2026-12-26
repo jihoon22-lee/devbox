@@ -90,6 +90,7 @@ it("formats the tail first while keeping distant code searchable", async () => {
   expect(view.container.textContent).toContain("x = 0;");
   expect(view.container.textContent).toContain("x = 299;");
   expect(view.container.querySelectorAll("pre").length).toBeLessThanOrEqual(50);
+  expect(view.container.querySelectorAll("p").length).toBeLessThanOrEqual(50);
   await waitFor(() => expect(view.container.querySelectorAll("pre")).toHaveLength(300), { timeout: 20000 });
   expect([...view.container.querySelectorAll("pre")].map((node) => node.textContent)).toEqual(
     Array.from({ length: 300 }, (_, i) => `x = ${i};`),
@@ -166,6 +167,7 @@ it("keeps all headings, links and searchable text in order before presentation f
     "https://three.example",
   ]);
   expect(view.container.textContent).toContain("x = 149;");
+  expect(view.container.textContent).toContain("word word word");
 });
 
 it("does not replace selected plain text when its formatting is due", async () => {
