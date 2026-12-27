@@ -32,6 +32,28 @@ afterEach(() => {
 });
 
 const settle = () => Promise.all([a.settled(), b.settled()]);
+
+test("a failed read after moving an undecided draft stays retryable", async () => {
+  const to = { ...key, path: "moved.ts" };
+  const draft = { kind: "draft", seq: 3, baseRev: null, text: "only on device" } as const;
+  await journal.put(key, draft);
+  const id = a.open(key, policy);
+  await a.settled();
+  expect(a.find(key)?.state).toBe("Recovering");
+  vi.spyOn(journal, "get").mockRejectedValueOnce(new Error("aborted read")).mockRejectedValueOnce(new Error("again"));
+  daemon.move(key, to);
+  await settle();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    expect(a.find(to)).toMatchObject({ state: "Loading", error: "internal" });
+    a.dispatch(id, { type: "reconnected" });
+    await settle();
+  }
+  expect(a.find(to)).toMatchObject({ state: "Recovering", recovery: { text: draft.text } });
+  expect(await journal.get(to)).toEqual(draft);
+  expect(daemon.count("documents.save")).toBe(0);
+  expect(daemon.count("documents.journal_drop")).toBe(0);
+});
+
 const tick = async (store: DocumentsStore) => {
   store.dispatch(store.find(key)!.id, { type: "journalTick" });
   await store.settled();

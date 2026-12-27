@@ -1,5 +1,6 @@
 import { type ErrorCode, RpcError } from "../../rpc/client";
 import type { DiskRev, DocKey, LeaseLoss } from "../../rpc/gen/rpc";
+import { reopenAfterMove } from "./drafts";
 import { durableClose } from "./durableClose";
 import { journalWriter } from "./journalWriter";
 import { type Doc, type DocEvent, type Effect, sameRev } from "./machine";
@@ -392,7 +393,9 @@ export function createEffectRunner(deps: EffectDeps) {
       if (pending?.handoff) {
         pending.handoff.movedTo = key;
         pending.handoff.refresh?.finish();
-      } else if (pending) track(claim(doc.id, { type: "claim", key, policy: doc.policy, take: false }, moved), doc.id);
+      } else if (pending || reopenAfterMove(doc)) {
+        track(claim(doc.id, { type: "claim", key, policy: doc.policy, take: false }, moved), doc.id);
+      }
     },
     claimForHandoff(doc: Doc, handoff: Handoff) {
       const work = claim(doc.id, { type: "claim", key: doc.key, policy: doc.policy, take: false }, undefined, handoff);
