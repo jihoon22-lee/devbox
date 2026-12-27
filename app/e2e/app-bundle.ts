@@ -21,6 +21,46 @@ export const bindings = {
 
 export type AppFiles = ReadonlyMap<string, Buffer>;
 
+function verifyPage(index: Buffer, manifest: Manifest, files: AppFiles) {
+  // Vite can inline an import-only entry as several module scripts. In
+  // that case there is no separate manifest entry for index.html.
+  const emitted = new Map<string, Manifest[string]>();
+  for (const chunk of Object.values(manifest)) {
+    emitted.set("/" + chunk.file, chunk);
+    for (const name of [chunk.file, ...(chunk.css ?? []), ...(chunk.assets ?? [])]) {
+      const url = "/" + name;
+      if (!files.has(url)) throw new Error("Missing E2E build asset: " + name);
+    }
+    for (const dependency of [...(chunk.imports ?? []), ...(chunk.dynamicImports ?? [])])
+      if (!Object.hasOwn(manifest, dependency)) throw new Error("Missing E2E import: " + dependency);
+  }
+  const html = index.toString();
+  const scripts = Array.from(html.matchAll(/<script\b[^>]*\ssrc="([^"]+)"/g), (match) => match[1]!);
+  const links = Array.from(html.matchAll(/<link\b[^>]*\shref="([^"]+)"/g), (match) => match[1]!);
+  if (
+    !scripts.length ||
+    scripts.some((url) => !url.endsWith(".js") || !emitted.has(url) || !files.get(url)?.length) ||
+    links.some((url) => !files.has(url))
+  )
+    throw new Error("Wrong E2E index");
+  const primary = manifest["index.html"];
+  if (
+    primary?.file.endsWith(".js") &&
+    (!primary.isEntry || primary.src !== "index.html" || !scripts.includes("/" + primary.file))
+  )
+    throw new Error("Wrong E2E entry");
+  // Both values must be available to the first mount. An unused or lazy
+  // chunk containing the same strings does not establish that.
+  const expressions = new Set(Object.values(bindings));
+  const reachable = new Set(scripts);
+  for (const url of reachable) {
+    const body = files.get(url)!;
+    for (const expression of expressions) if (body.includes(expression)) expressions.delete(expression);
+    for (const key of emitted.get(url)!.imports ?? []) reachable.add("/" + manifest[key]!.file);
+  }
+  if (expressions.size) throw new Error("Unbound E2E application");
+}
+
 function readSite(cache: string) {
   const site = join(cache, "site");
   const assets = join(site, "assets");
@@ -38,17 +78,12 @@ function readSite(cache: string) {
   const manifest: Manifest = JSON.parse(read("manifest.json").toString());
   const index = read("index.html");
   const files = new Map([["/index.html", index]]);
-  const expressions = new Set(Object.values(bindings));
   // A worker emitted by Vite need not have its own manifest key. Include all
   // generated assets from this otherwise empty, private output directory.
   for (const name of readdirSync(assets).sort()) {
     const body = read("assets/" + name);
     files.set("/assets/" + name, body);
-    if (name.endsWith(".js")) {
-      for (const expression of expressions) if (body.includes(expression)) expressions.delete(expression);
-    }
   }
-  if (expressions.size) throw new Error("Unbound E2E application");
   const entry = (src: string) => {
     const target = manifest[src];
     const url = "/" + target?.file;
@@ -56,7 +91,7 @@ function readSite(cache: string) {
       throw new Error("Missing E2E application entry: " + src);
     return url;
   };
-  if (!index.includes(entry("index.html"))) throw new Error("Wrong E2E index");
+  verifyPage(index, manifest, files);
   for (const src of modules) {
     // Import the very same URL used by App. Serving a second copy of that JS
     // under /src would create a second editor registry or workbench store.

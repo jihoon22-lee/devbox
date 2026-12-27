@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { FullConfig } from "@playwright/test";
 import { appFiles } from "../e2e/app-bundle";
@@ -82,6 +82,68 @@ test("global setup builds one app for both workers and removes it after the run"
   expect(existsSync(cache)).toBe(false);
 });
 
+test.each(["complete", "missing chunk", "unlisted chunk", "missing css", "external"])(
+  "an import-only HTML entry validates each linked module without an index manifest row: %s",
+  (mode) => {
+    run.build.mockImplementationOnce((_args, env) => {
+      const cache = env.DEVBOX_E2E_VITE_CACHE!;
+      output(cache);
+      const site = join(cache, "site");
+      const path = join(site, "manifest.json");
+      const manifest = JSON.parse(readFileSync(path, "utf8"));
+      delete manifest["index.html"];
+      if (mode !== "unlisted chunk") manifest["_app.js"] = { file: "assets/chunk-0.js" };
+      if (mode === "missing chunk") unlinkSync(join(site, "assets/chunk-0.js"));
+      if (mode === "missing css") manifest["_app.js"].css = ["assets/missing.css"];
+      writeFileSync(path, JSON.stringify(manifest));
+      const source = mode === "external" ? "https://example.invalid/app.js" : "/assets/chunk-0.js";
+      writeFileSync(
+        join(site, "index.html"),
+        `<script type="module" crossorigin src="${source}"></script>\n<script type="module" crossorigin src="/assets/chunk-1.js"></script>`,
+      );
+    });
+    if (mode !== "complete") {
+      expect(() => setup()?.()).toThrow();
+      return;
+    }
+    const done = setup();
+    try {
+      expect(appFiles().get("/index.html")?.toString()).toContain("/assets/chunk-0.js");
+    } finally {
+      done?.();
+    }
+  },
+);
+
+test.each(["direct import", "not imported", "dynamic only", "unknown dependency", "wrong entry"])(
+  "the page can reach both runtime bindings on initial load: %s",
+  (mode) => {
+    run.build.mockImplementationOnce((_args, env) => {
+      const cache = env.DEVBOX_E2E_VITE_CACHE!;
+      output(cache);
+      const site = join(cache, "site");
+      const path = join(site, "manifest.json");
+      const manifest = JSON.parse(readFileSync(path, "utf8"));
+      const entry = manifest["index.html"];
+      if (mode === "wrong entry") entry.src = "old.html";
+      manifest["_app.js"] = { file: "assets/chunk-0.js", imports: ["index.html"] };
+      writeFileSync(join(site, "assets/bootstrap.js"), "import './chunk-0.js'");
+      entry.file = "assets/bootstrap.js";
+      if (mode === "direct import" || mode === "wrong entry") entry.imports = ["_app.js"];
+      if (mode === "dynamic only") entry.dynamicImports = ["_app.js"];
+      if (mode === "unknown dependency") entry.imports = ["_missing.js"];
+      writeFileSync(path, JSON.stringify(manifest));
+      writeFileSync(join(site, "index.html"), '<script type="module" src="/assets/bootstrap.js"></script>');
+    });
+    if (mode === "direct import") {
+      const done = setup();
+      done?.();
+    } else {
+      expect(() => setup()?.()).toThrow();
+    }
+  },
+);
+
 test("the Vite build preserves browser imports and binds only per-page globals", async () => {
   vi.stubEnv("DEVBOX_E2E_VITE_CACHE", resolve("node_modules/test-app-cache"));
   const { default: config } = await import("../e2e/app.config");
@@ -137,7 +199,7 @@ test.each(["failed build", "missing module", "missing binding", "wrong index", "
       if (failure === "wrong index") writeFileSync(join(site, "index.html"), "old app");
       if (failure === "wrong manifest") writeFileSync(join(site, "manifest.json"), "{}");
     });
-    expect(() => setup()).toThrow();
+    expect(() => setup()?.()).toThrow();
     expect(cache).not.toBe("");
     expect(existsSync(cache)).toBe(false);
     expect(process.env.DEVBOX_E2E_APP).toBeUndefined();
