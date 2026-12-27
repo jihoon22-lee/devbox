@@ -271,6 +271,19 @@ describe.each<[string, Props["state"], string]>([
     expect(said.endsWith(" 앞의 글은 지금 쓰던 글 끝에 넣었습니다.")).toBe(kept !== draft);
   });
 
+  test("keeps a refused instruction separately while the new draft is composing", async () => {
+    const chat = await sent();
+    chat.type("다시 쓴 글");
+    fireEvent.compositionStart(chat.box());
+    composeText("하");
+    await chat.refuse(`agents.${code}`);
+    expect(boxText()).toBe("다시 쓴 글하");
+    fireEvent.compositionEnd(chat.box());
+    expect(returns("c")).toMatchObject([{ text: "보낼 글", notSent: true }]);
+    expect(screen.getByRole("alert")).toHaveTextContent("앞의 글은 따로 보관했습니다.");
+    expect(screen.getByRole("alert")).not.toHaveTextContent("이미 보냈을 수 있으니");
+  });
+
   test("may have arrived after a lost answer, and is not added to another draft", async () => {
     const chat = await sent();
     chat.type("다시 쓴 글");

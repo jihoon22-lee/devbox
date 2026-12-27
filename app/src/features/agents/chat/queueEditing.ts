@@ -21,20 +21,20 @@ const own = new Set<string>();
 /** One for each task. Stored beside the drafts, so that what was written is there again after a reload. */
 export const useQueueEdits = create<{
   edits: Record<string, QueueEditing>;
+  unsaved: Record<string, QueueEditing | undefined>;
   set(task: string, edit?: QueueEditing): void;
 }>()((set, get) => ({
   edits: storedEdits(),
+  unsaved: {},
   set: (task, edit) => {
     const { [task]: before, ...others } = get().edits;
     if (!edit && before) {
-      const other = otherEdits()[task];
-      if (other) {
-        const next = sameEdit(other, before) ? storedEdits()[task] : other;
-        if (next && !sameEdit(next, before)) {
-          set({ edits: { ...others, [task]: next } });
-          storeEdit(task, undefined, before);
-          return;
-        }
+      const rest = otherEdits()[task];
+      const next = rest && [storedEdits()[task], ...rest].find((row) => row && !sameEdit(row, before));
+      if (next) {
+        set({ edits: { ...others, [task]: next } });
+        void storeEdit(task, undefined, before);
+        return;
       }
     }
     // An edit begun in another window has no box here until this row is opened.
@@ -45,7 +45,16 @@ export const useQueueEdits = create<{
     set({ edits: next ? { ...others, [task]: next } : others });
     if (edit) own.add(task);
     else own.delete(task);
-    if (!sameEdit(next, seen)) storeEdit(task, next, seen);
+    if (!sameEdit(next, seen)) {
+      void storeEdit(task, next, seen).then((saved) => {
+        if (get().edits[task] !== next) return;
+        if (!saved && next) set({ unsaved: { ...get().unsaved, [task]: next } });
+        else if (get().unsaved[task]) {
+          const { [task]: _, ...unsaved } = get().unsaved;
+          set({ unsaved });
+        }
+      });
+    }
   },
 }));
 

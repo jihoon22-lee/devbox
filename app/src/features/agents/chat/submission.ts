@@ -11,8 +11,6 @@ import {
   type Draft,
   draftOf,
   endsIn,
-  latestDraft,
-  putLast,
   sharedDraft,
   stampOf,
   takeSent,
@@ -23,7 +21,11 @@ import { writing } from "../detail/writing";
 import { instructionOf } from "../quotes/quote";
 import { contentKey, contentOf } from "./content";
 import type { Feed } from "./feed";
-import { partsOf, persistedImages, settleParts, storedParts, unsavedParts, useParts, wasDeleted } from "./parts/parts";
+import { intoDraft } from "./intoDraft";
+
+export { intoDraft };
+
+import { partsOf, persistedImages, settleParts, storedParts, unsavedParts, wasDeleted } from "./parts/parts";
 import { dropUploads, uploadTasks } from "./parts/upload";
 import { type Attempt, activeAttempts, changed, forgetTimers, type SentParts, stopAttempt } from "./submitAttempts";
 import {
@@ -212,12 +214,14 @@ export function returning(
   command?: string,
   images?: string[],
   owner?: string,
+  notSent?: true,
 ): boolean {
   if (wasDeleted(task) || (owner && !sharedBook())) return false;
   const book = read();
   if (!owner && book.back.some((row) => row.task === task && row.instruction === instruction && row.owner)) return true;
   const back = book.back.filter((entry) => entry.task !== task || entry.instruction !== instruction);
-  if (!write({ ...book, back: [...back, { task, instruction, text, command, images, owner }] }, !!owner)) return false;
+  if (!write({ ...book, back: [...back, { task, instruction, text, command, images, owner, notSent }] }, !!owner))
+    return false;
   asked.set(instruction, owner);
   return true;
 }
@@ -255,7 +259,7 @@ export function returns(task: string): Recovery[] {
       rows.push({ ...copy, task, instruction: requestId });
     }
   }
-  return rows.map(({ instruction, text, command, images, owner }) => ({ instruction, text, command, images, owner }));
+  return rows.map(({ task: _, ...row }) => row);
 }
 
 /** The tasks a request or a text of is on its way. */
@@ -276,34 +280,6 @@ export function dropSubmits(tasks: ReadonlySet<string>): void {
     for (const row of activeAttempts(true)) if (tasks.has(row.task)) stopAttempt(row.id);
     removeSubmissions(book, tasks);
   });
-}
-
-/**
- * The one way a text comes back into the draft: from the queue, or because it did not go. Only an empty draft can take
- * it as a command.
- */
-export function intoDraft(
-  task: string,
-  text: string,
-  command?: string,
-  images?: string[],
-  current = latestDraft(task),
-): void {
-  if (wasDeleted(task)) return;
-  // A queue row holds only IDs. The composer reads the metadata before sending is allowed.
-  if (images?.length)
-    useParts.getState().change(task, (now) => ({
-      ...now,
-      images: [
-        ...now.images,
-        ...images
-          .filter((id) => !now.images.some((i) => i.id === id))
-          .map((id) => ({ id, name: "그림", size: 0, mime: "" })),
-      ],
-    }));
-  const drafts = useDrafts.getState();
-  if (current.trim()) putLast(task, text, current);
-  else drafts.write(task, text, command === undefined ? { origin: "outside" } : { name: command, origin: "typed" });
 }
 
 const plain = ({ text }: Draft) => contentOf({ text });
@@ -381,7 +357,8 @@ export function keep(
   submitted?: string,
 ): Kept | undefined {
   if (requestId !== undefined) feed.missed(requestId);
-  const checked = checkedDraft(feed.id);
+  // A composing syllable may be cancelled. Keep a separate recovery row until it settles.
+  const checked = composingDrafts.has(feed.id) ? undefined : checkedDraft(feed.id);
   const now = checked?.trim();
   if (now !== undefined && covered(now, text)) return undefined;
   const command = content.type === "command" ? content.name : undefined;
@@ -396,8 +373,9 @@ export function keep(
     return "listed";
   }
   // A failed read cannot prove that the visible draft is still recoverable.
-  returning(feed.id, requestId ?? submitted ?? crypto.randomUUID(), text, command, images);
-  return "listed";
+  const notSent = !requestId && submitted ? true : undefined;
+  returning(feed.id, requestId ?? submitted ?? crypto.randomUUID(), text, command, images, undefined, notSent);
+  return notSent ? "separate" : "listed";
 }
 
 /**
@@ -542,7 +520,8 @@ export async function post(
         const pending = read().sent.find((row) => row.requestId === requestId);
         if (!pending) return;
         const kept = keep(feed, out, pending.unresolved ? requestId : undefined, requestId);
-        if (pending.unresolved === 0 && kept !== "listed") returned(task, requestId, "submission");
+        if (pending.unresolved === 0 && kept !== "listed" && kept !== "separate")
+          returned(task, requestId, "submission");
       });
       return undefined;
     }
@@ -588,7 +567,7 @@ export async function post(
       const kept = keep(feed, out, pending ? requestId : undefined, requestId);
       if (!pending) {
         settled(requestId);
-        if (kept !== "listed") returned(task, requestId, "submission");
+        if (kept !== "listed" && kept !== "separate") returned(task, requestId, "submission");
       }
       return { notice: { why, requestId, kept } };
     });

@@ -84,8 +84,11 @@ function Box({ feed, id, edit }: { feed: Feed; id: string; edit: QueueEditing })
   // Outside this screen: after a look at another tab it is still on its way.
   const saving = useSending(({ keys }) => !!keys[key]);
   const [failure, setFailure] = useKept<RpcError | string | undefined>(`chat.queueEdit:${key}`, undefined);
-  const alternative = useDrafts((state) => state.alternatives[id]);
-  const other = alternative && (sameEdit(alternative, edit) ? storedEdits()[id] : alternative);
+  const alternatives = useDrafts((state) => state.alternatives[id]);
+  const others = alternatives
+    ? [storedEdits()[id], ...alternatives].filter((row): row is QueueEditing => !!row && !sameEdit(row, edit))
+    : [];
+  const unsaved = useQueueEdits((state) => state.unsaved[id] === edit);
   /** The edit as it is now, unless it was closed. */
   const held = () => {
     const now = useQueueEdits.getState().edits[id];
@@ -233,29 +236,36 @@ function Box({ feed, id, edit }: { feed: Feed; id: string; edit: QueueEditing })
           field.onCompositionEnd(event);
         }}
       />
-      {other && !sameEdit(other, edit) && (
+      {others.length > 0 && (
         <details>
           <summary>다른 창에서 고친 글도 보관했습니다</summary>
-          <pre>{other.text.replace(HIDDEN, (char) => codeOf(char.codePointAt(0)!))}</pre>
-          <Images task={id} images={other.images} />
-          <PassingButton
-            size="sm"
-            off={saving}
-            onClick={async () => {
-              const moved = await writing(() => {
-                if (held() !== edit || composingDrafts.has(key) || useSending.getState().keys[key]) return;
-                if (!editStored(id, edit) || !editStored(id, other)) return false;
-                setFailure(undefined);
-                useQueueEdits.setState(({ edits }) => ({ edits: { ...edits, [id]: other } }));
-                return true;
-              });
-              if (!moved && held() === edit)
-                setFailure("두 편집본의 저장을 확인하지 못했습니다. 다른 창의 글과 저장 공간을 확인하세요.");
-            }}
-          >
-            다른 편집본 열기
-          </PassingButton>
+          {others.map((other) => (
+            <div key={JSON.stringify(other)}>
+              <pre>{other.text.replace(HIDDEN, (char) => codeOf(char.codePointAt(0)!))}</pre>
+              <Images task={id} images={other.images} />
+              <PassingButton
+                size="sm"
+                off={saving}
+                onClick={async () => {
+                  const moved = await writing(() => {
+                    if (held() !== edit || composingDrafts.has(key) || useSending.getState().keys[key]) return;
+                    if (!editStored(id, edit) || !editStored(id, other)) return false;
+                    setFailure(undefined);
+                    useQueueEdits.setState(({ edits }) => ({ edits: { ...edits, [id]: other } }));
+                    return true;
+                  });
+                  if (!moved && held() === edit)
+                    setFailure("두 편집본의 저장을 확인하지 못했습니다. 다른 창의 글과 저장 공간을 확인하세요.");
+                }}
+              >
+                다른 편집본 열기
+              </PassingButton>
+            </div>
+          ))}
         </details>
+      )}
+      {unsaved && !failure && (
+        <p role="alert">예약 편집본을 저장하지 못했습니다. 창을 닫기 전에 저장 공간을 확인하세요.</p>
       )}
       {typeof failure === "string" ? (
         <p role="alert">{failure}</p>

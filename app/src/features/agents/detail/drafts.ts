@@ -13,13 +13,13 @@ import {
   type Syllable,
 } from "./draftInput";
 import {
+  type Alternatives,
   appended,
   appendLast,
   type Draft,
   type Drafts,
   draftsIn,
   type Edits,
-  editedState,
   filled,
   firstWord,
   type Mark,
@@ -30,7 +30,6 @@ import {
   parsed,
   type QueueEditing,
   type Stored,
-  sameEdit,
   sameMark,
   sameMove,
   stored,
@@ -117,7 +116,7 @@ export const useDrafts = create<
   Drafts & {
     stamps: Record<string, string>;
     moves: Moves;
-    alternatives: Edits;
+    alternatives: Alternatives;
     revisions: Record<string, number>;
     /** Since which version of a draft the app only put texts behind it. Not there after any other change. */
     added: Record<string, number>;
@@ -414,29 +413,18 @@ export function sharedDraft(task: string, settling?: { stamp?: string }): "same"
 /** A moved task can drop the local quote parts only after the terminal draft reached storage. */
 export const draftStored = (id: string, text: string) => stored()?.text[id] === text;
 
-export const storedEdits = () => stored()?.edits ?? {};
-export const otherEdits = () => stored()?.alternatives ?? {};
-export const editStored = (id: string, edit: QueueEditing) => {
-  const saved = stored();
-  return sameEdit(saved?.edits?.[id], edit) || sameEdit(saved?.alternatives?.[id], edit);
-};
-/** Keep an edit written elsewhere since this box last read it, even before its storage event. */
+export { editStored, otherEdits, storedEdits } from "./editStorage";
+
+import { writeEdit } from "./editStorage";
 export function storeEdit(task: string, edit: QueueEditing | undefined, before?: QueueEditing) {
-  void writing(() => {
-    if (wasDeleted(task)) return;
-    try {
-      const raw = localStorage.getItem(NAME);
-      const saved = parsed(raw);
-      if (raw !== null && !saved) return;
-      const updated = editedState(task, saved, edit, before);
-      if (!updated) return;
-      const { state, second, alternatives } = updated;
-      localStorage.setItem(NAME, JSON.stringify({ state, version: 0 }));
-      if (second || alternatives[task] || useDrafts.getState().alternatives[task]) useDrafts.setState({ alternatives });
-    } catch {
-      // Keep the independent local edit and require a durable copy on save.
-    }
-  });
+  return writeEdit(
+    (alternatives) => {
+      if (alternatives[task] || useDrafts.getState().alternatives[task]) useDrafts.setState({ alternatives });
+    },
+    task,
+    edit,
+    before,
+  );
 }
 
 /** The tasks something is written for here or in the storage. */
@@ -539,7 +527,7 @@ window.addEventListener("storage", (event) => {
   if (JSON.stringify(before.moves) !== JSON.stringify(after.moves))
     useDrafts.setState({ moves: stored()?.moves ?? {} });
   if (Object.keys(before.alternatives ?? {}).length || Object.keys(after.alternatives ?? {}).length)
-    useDrafts.setState({ alternatives: otherEdits() });
+    useDrafts.setState({ alternatives: stored()?.alternatives ?? {} });
   edited(before.edits ?? {}, after.edits ?? {});
 });
 
@@ -551,14 +539,25 @@ export const useSending = create<{ keys: Record<string, boolean> }>(() => ({ key
 export const markSending = (key: string, on: boolean) =>
   useSending.setState(({ keys }) => ({ keys: { ...keys, [key]: on } }));
 
+// A text on its way leaves the draft soon. The same words at its end are not this text.
+function withLast(task: string, now: string, text: string) {
+  return useSending.getState().keys[task] && now.trim()
+    ? `${now.replace(/\n+$/, "")}\n\n${text}`
+    : appendLast(now, text);
+}
+
+/** Keep the start dialog and the other task independent until the joined draft is durable. */
+export function continueInDraft(task: string, text: string) {
+  const join = (now: string) => withLast(task, now, text);
+  return writing(() => appendQuote(task, text, () => true, join) === "added");
+}
+
 /** Puts a text at the end of the draft: one that did not go or was taken back, or an answer that is quoted. */
 export function putLast(task: string, text: string, checked?: string): void {
+  const locked = writingNow();
   void writing(() => {
-    const now = checked ?? checkedDraft(task);
-    if (now === undefined) return;
-    // A text on its way leaves the draft soon. The same words at its end are not this text.
-    const apart = useSending.getState().keys[task] && now.trim();
-    useDrafts.getState().set(task, apart ? `${now.replace(/\n+$/, "")}\n\n${text}` : appendLast(now, text), true);
+    const now = locked && checked !== undefined ? checked : checkedDraft(task);
+    if (now !== undefined && !wasDeleted(task)) useDrafts.getState().set(task, withLast(task, now, text), true);
   });
 }
 

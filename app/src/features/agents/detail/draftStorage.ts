@@ -31,6 +31,7 @@ export interface QueueEditing {
   command?: string;
 }
 export type Edits = Record<string, QueueEditing>;
+export type Alternatives = Record<string, QueueEditing[]>;
 export interface MoveCopy {
   text: string;
   owner: string;
@@ -52,8 +53,8 @@ export interface Stored extends Drafts {
   copies?: DraftCopies;
   /** One for each task, once there was one. */
   edits?: Edits;
-  /** A simultaneous edit made against the same saved row in the other window. */
-  alternatives?: Edits;
+  /** A saved conflict can itself be edited concurrently after reopening both windows. */
+  alternatives?: Alternatives;
 }
 
 function moveMap(value: unknown): Moves {
@@ -103,6 +104,16 @@ function editMap(value: unknown): Edits {
   }
   return edits;
 }
+function otherEditsIn(value: unknown): Alternatives {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const result: Alternatives = {};
+  for (const [id, item] of Object.entries(value)) {
+    // Older drafts allowed only one alternative.
+    const edits = Object.values(editMap(Array.isArray(item) ? item : [item]));
+    if (edits.length) result[id] = edits;
+  }
+  return result;
+}
 /** Missing on older installs. A damaged attempt marker is not proof that the draft was never submitted. */
 function attemptMap(value: unknown, stamps: Record<string, string>): Record<string, string> {
   if (value === undefined) return {};
@@ -125,7 +136,7 @@ export function draftsIn(state: unknown) {
     stamps: versions,
     cliAttempts: attemptMap(cliAttempts, versions),
     moves: moveMap(moves),
-    alternatives: editMap(alternatives),
+    alternatives: otherEditsIn(alternatives),
   };
 }
 export function parsed(raw: string | null): Stored | undefined {
@@ -225,22 +236,17 @@ export function filled<T>(all: Record<string, T>, text: Record<string, string>):
 export function editedState(task: string, saved?: Stored, edit?: QueueEditing, before?: QueueEditing) {
   const { edits = {}, alternatives = {}, ...others } = saved ?? { text: {}, marks: {} };
   const primary = edits[task];
-  const second = alternatives[task];
-  if (sameEdit(primary, before) || (!primary && edit)) {
-    if (edit) edits[task] = edit;
-    else if (second) {
-      edits[task] = second;
-      delete alternatives[task];
-    } else delete edits[task];
-  } else if (second && sameEdit(second, before)) {
-    if (edit) alternatives[task] = edit;
-    else delete alternatives[task];
-  } else if (edit && !second && before && before.instruction === edit.instruction) {
-    // The other writer changed our base before we saw its event. Keep
-    // both versions even after both windows close.
-    alternatives[task] = edit;
-  } else return;
-  if (sameEdit(edits[task], alternatives[task])) delete alternatives[task];
-  const state: Stored = { ...others, edits, alternatives };
-  return { state, second, alternatives };
+  const versions = [...(primary ? [primary] : []), ...(alternatives[task] ?? [])];
+  const index = versions.findIndex((row) => sameEdit(row, before));
+  // A delayed close is never permission to drop a replacement. A delayed
+  // keystroke starts a separate branch only if it really changed a row.
+  if (index < 0 && (!edit || (primary && before?.instruction !== edit.instruction))) return;
+  if (index >= 0) versions.splice(index, 1);
+  if (edit && !versions.some((row) => sameEdit(row, edit)))
+    versions.splice(index < 0 ? versions.length : index, 0, edit);
+  if (versions[0]) edits[task] = versions[0];
+  else delete edits[task];
+  if (versions.length > 1) alternatives[task] = versions.slice(1);
+  else delete alternatives[task];
+  return { ...others, edits, alternatives };
 }

@@ -13,7 +13,9 @@ export function forgetEnded(task: string): void {
   void writing(() => {
     const { edits, set } = useQueueEdits.getState();
     // An edit that was begun in another window is only in the storage.
-    const edited = [edits[task], storedEdits()[task], otherEdits()[task]].some((edit) => edit && isEdited(edit));
+    const edited = [edits[task], storedEdits()[task], ...(otherEdits()[task] ?? [])].some(
+      (edit) => edit && isEdited(edit),
+    );
     if (draftOf(task).text || latestDraft(task) || returns(task).length > 0 || edited) return;
     if (edits[task]) set(task);
     forgetNumbers(task);

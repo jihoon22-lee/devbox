@@ -111,14 +111,15 @@ export interface Back {
 }
 // A withdrawal and the original submission can be awaiting replies at the
 // same time. Only the owner of a refused withdrawal may undo its backup.
-export type Recovery = Back & { instruction: string; owner?: string };
+export type Recovery = Back & { instruction: string; owner?: string; notSent?: true };
 type Returning = Recovery & { task: string };
 
 /** An edited reservation may have the same instruction number as a lost
  * submission. A second withdrawal has a new owner even if the words match. */
 export const sameBody = (a: Back, b: Back) =>
   a.text === b.text && a.command === b.command && JSON.stringify(a.images ?? []) === JSON.stringify(b.images ?? []);
-export const sameRecovery = (a: Back & { owner?: string }, b: Recovery) => a.owner === b.owner && sameBody(a, b);
+export const sameRecovery = (a: Back & { owner?: string; notSent?: true }, b: Recovery) =>
+  a.owner === b.owner && a.notSent === b.notSent && sameBody(a, b);
 export interface Book {
   sent: Sent[];
   back: Returning[];
@@ -251,7 +252,12 @@ export function reserveCall(book: Book, sent: Sent, active: { requestId: string 
   const stops = book.stops?.filter(
     (s) => s.task !== task || s.hash !== hash || (s.stamp !== sent.stamp && (!before || s.stamp !== before.stamp)),
   );
-  if (!write({ ...book, sent: latest(next), stops }, true)) {
+  // The number survives a cancelled confirmation. Its negative receipt
+  // described the earlier call only, even if the new answer never arrives.
+  const back = book.back.map((row) =>
+    row.task === task && row.instruction === requestId && row.notSent ? { ...row, notSent: undefined } : row,
+  );
+  if (!write({ ...book, back, sent: latest(next), stops }, true)) {
     if (attempt) stopAttempt(attempt.id);
     return;
   }

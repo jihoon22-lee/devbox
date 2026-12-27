@@ -22,7 +22,7 @@ export function reservations(chat: ChatConversation) {
 }
 
 function changed(task: string) {
-  return [useQueueEdits.getState().edits[task], storedEdits()[task], otherEdits()[task]].filter(
+  return [useQueueEdits.getState().edits[task], storedEdits()[task], ...(otherEdits()[task] ?? [])].filter(
     (edit) => !!edit && isEdited(edit),
   );
 }

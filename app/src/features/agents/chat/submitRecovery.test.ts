@@ -384,6 +384,31 @@ test.each(["full", "unwritable"])(
   },
 );
 
+test("reusing a cancelled confirmation forgets the previous not-sent label before delivery", async () => {
+  const a = await open();
+  a.write(first);
+  let original = "";
+  await a.post(feed, a.outgoing(task), "send", async ({ requestId }) => {
+    original = requestId;
+    a.write(other);
+    a.composingDrafts.add(task);
+    return undefined;
+  });
+  a.composingDrafts.delete(task);
+  const b = await open();
+  expect(b.returns(task)).toMatchObject([{ instruction: original, notSent: true }]);
+  b.write(first);
+  const retry = await b.begin();
+  expect(retry.id).toBe(original);
+  const waiting = b.returns(task)[0]?.notSent;
+  b.write(other);
+  await retry.fail("connection_lost");
+  const restored = (await open()).returns(task);
+  expect(waiting).toBeUndefined();
+  expect(restored).toMatchObject([{ instruction: original, text: first }]);
+  expect(restored[0]?.notSent).toBeUndefined();
+});
+
 test("a cancellation at quota keeps the original number and words beside another draft", async () => {
   const a = await open();
   a.write(first);

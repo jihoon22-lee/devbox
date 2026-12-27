@@ -5,7 +5,7 @@ import { messageText } from "../../../rpc/messages";
  * Where a text went that the draft does not have any more: to the list of those that may have arrived, or to the end
  * of what the draft holds now.
  */
-export type Kept = "listed" | "behind";
+export type Kept = "listed" | "separate" | "behind";
 /** Why the last press did not send. `requestId`: of a request that may still have arrived. */
 export interface Notice {
   why: RpcError | "changed" | "uncertain" | "withdrawn" | "repeated" | "storage" | "checking";
@@ -24,4 +24,8 @@ export function unsentText({ why, kept }: Notice): string {
 }
 /** Says as well that the draft has more in it than was written there. */
 export const withKept = (said: string, kept?: Kept) =>
-  kept === "behind" ? `${said} 앞의 글은 지금 쓰던 글 끝에 넣었습니다.` : said;
+  kept === "separate"
+    ? `${said} 앞의 글은 따로 보관했습니다.`
+    : kept === "behind"
+      ? `${said} 앞의 글은 지금 쓰던 글 끝에 넣었습니다.`
+      : said;

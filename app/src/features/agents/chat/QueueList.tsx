@@ -77,10 +77,24 @@ function CheckedLine({ task, check }: { task: string; check?: RecordCheck }) {
 }
 
 /** Of an instruction that is not listed and was not seen to arrive. `off`: no connection, so it may arrive unseen. */
-function LostNote({ off, restore, close }: { off: boolean; restore(): void; close(): void }) {
+function LostNote({
+  off,
+  notSent,
+  restore,
+  close,
+}: {
+  off: boolean;
+  notSent?: boolean;
+  restore(): void;
+  close(): void;
+}) {
   return (
     <>
-      <p className={s.note}>이 지시가 목록에 없습니다. 이미 보냈을 수 있으니 대화에서 확인하세요.</p>
+      <p className={s.note}>
+        {notSent
+          ? "보내지 않은 지시를 따로 보관했습니다."
+          : "이 지시가 목록에 없습니다. 이미 보냈을 수 있으니 대화에서 확인하세요."}
+      </p>
       <div className={s.status}>
         <PassingButton size="sm" off={off} onClick={restore}>
           초안으로 옮기기
@@ -298,11 +312,12 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
                     <QueueRow key={entry.owner ?? entry.instruction} instruction={entry.instruction}>
                       <div className={s.text}>{entry.text}</div>
                       <Images task={id} images={entry.images} />
-                      {entry.fate === "reading" ? (
+                      {entry.fate === "reading" && !entry.notSent ? (
                         <p className={s.note}>지시가 어떻게 되었는지 확인하는 중…</p>
                       ) : (
                         <LostNote
-                          off={state !== "ready"}
+                          notSent={entry.notSent}
+                          off={state !== "ready" && !entry.notSent}
                           restore={() => {
                             void restore(id, entry.instruction, entry).then((ok) => afterRestore(!!ok));
                           }}

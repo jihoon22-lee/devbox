@@ -109,7 +109,8 @@ export function useLostReturns(feed: Feed, items: QueuedInstruction[], settled: 
   useEffect(() => {
     for (const entry of away) {
       const { instruction, fate } = entry;
-      if (fate === "notSent" && askedHere(entry)) void restore(id, instruction, entry).then((ok) => settled(!!ok));
+      if (!entry.notSent && fate === "notSent" && askedHere(entry))
+        void restore(id, instruction, entry).then((ok) => settled(!!ok));
       else if (fate === "sent")
         void writing(() => returned(id, instruction, entry)).then((row) => {
           if (row) settled(true);
@@ -118,5 +119,7 @@ export function useLostReturns(feed: Feed, items: QueuedInstruction[], settled: 
   });
   // Shown instead: what is still being read, what this window cannot tell, and what another window asked for, whose
   // draft the text is meant for. That window may be closed by now.
-  return away.filter((entry) => entry.fate !== "sent" && !(entry.fate === "notSent" && askedHere(entry)));
+  return away.filter(
+    (entry) => entry.fate !== "sent" && !(!entry.notSent && entry.fate === "notSent" && askedHere(entry)),
+  );
 }
