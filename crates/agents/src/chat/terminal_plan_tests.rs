@@ -73,6 +73,7 @@ async fn a_changed_permission_in_the_same_generation_invalidates_the_confirmed_m
         plan: before.plan,
         stop_running: false,
         confirmed: None,
+        reservations: None,
     };
     assert!(matches!(
         domain(svc.to_terminal(stale).await),
@@ -534,4 +535,34 @@ async fn pi_and_omp_need_consent_again_for_the_same_dangling_settings_link() {
         ));
         assert!(place.starts(tool).is_empty());
     }
+}
+
+#[tokio::test]
+async fn a_move_cannot_withdraw_a_reservation_the_window_did_not_back_up() {
+    use super::{
+        model::SubmitHow,
+        queue_tests::{asked as reserve, queue},
+    };
+    let place = Place::new().await;
+    let svc = &place.f.svc;
+    place.chat("a", &CODEX).await;
+    reserve(&place.f, "a", "one", SubmitHow::Queue).await;
+    let mut confirmed = serde_json::to_value(asked(svc, "a").await.expect("plan")).expect("encode");
+    for reservations in [
+        serde_json::Value::Null,
+        serde_json::json!([]),
+        serde_json::json!([["other", 1]]),
+        serde_json::json!([["one", 2]]),
+    ] {
+        confirmed["reservations"] = reservations;
+        let p = serde_json::from_value(confirmed.clone()).expect("reservation versions");
+        assert!(matches!(
+            domain(svc.leave_chat(&p).await),
+            AgentsError::InstructionChanged {}
+        ));
+        assert_eq!(queue(&place.f, "a").await.items[0].id, "one");
+    }
+    confirmed["reservations"] = serde_json::json!([["one", 1]]);
+    let p = serde_json::from_value(confirmed).expect("reservation versions");
+    assert_eq!(svc.leave_chat(&p).await.expect("move").withdrawn.len(), 1);
 }
