@@ -16,7 +16,10 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-const PROBE: Duration = Duration::from_secs(15);
+// A stalled first wsl.exe has not seen a digest and cannot install.
+// Subsequent attempts and explicit choices keep the full cold boot window.
+const FIRST_PROBE: Duration = Duration::from_secs(3);
+const COLD_PROBE: Duration = Duration::from_secs(15);
 const INSTALL: Duration = Duration::from_secs(120);
 const SETUP: Duration = Duration::from_secs(120);
 // The JSON reports cannot contain a literal NUL. The shell emits this
@@ -268,6 +271,7 @@ impl Progress {
 pub async fn run(
     command: Command,
     trigger: SetupTrigger,
+    first_probe: bool,
     cancel: CancellationToken,
     bundle: impl AsyncFnOnce() -> Result<BundledBinary, ShellError>,
     mark: impl Fn(StartPhase),
@@ -275,7 +279,12 @@ pub async fn run(
     if cancel.is_cancelled() {
         return Err(PreparationError::Probe(ShellError::Cancelled));
     }
-    let (timer, mut deadline) = watch::channel(Instant::now() + PROBE);
+    let probe = if first_probe && trigger == SetupTrigger::Launch {
+        FIRST_PROBE
+    } else {
+        COLD_PROBE
+    };
+    let (timer, mut deadline) = watch::channel(Instant::now() + probe);
     let mut owned = PipedChild::spawn(command)
         .await
         .map_err(PreparationError::Probe)?;
@@ -287,7 +296,7 @@ pub async fn run(
     };
     let result = {
         let work = tokio::time::timeout(
-            PROBE + INSTALL + SETUP,
+            probe + INSTALL + SETUP,
             progress.prepare(&mut owned.child, bundle, &mark),
         );
         tokio::pin!(work);

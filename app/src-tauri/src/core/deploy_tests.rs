@@ -65,6 +65,7 @@ fn each_setup_call_site_passes_its_trigger() {
     let supervisor = flat(include_str!("../platform/supervisor.rs"));
     assert!(connection.contains("supervisor::run(&app,&conn,generation,forced,trigger,cancel)"));
     assert!(supervisor.contains("deploy::launch(app,&distro,INSTANCE,trigger,"));
+    assert!(supervisor.contains("trigger,std::mem::take(&mutfirst_probe),cancel.clone(),"));
     let launch = &deploy[deploy.find("pubasyncfnlaunch(").expect("launch")..];
     let launch = launch.split("pubasyncfninstall(").next().unwrap();
     assert_eq!(launch.matches("wsl::command(distro)").count(), 1);
@@ -73,6 +74,7 @@ fn each_setup_call_site_passes_its_trigger() {
     assert!(launch.contains("bundled_binary(app)"));
     assert!(launch.contains(".args(setup_args(trigger)).args(STARTUP_DOCTOR_ARGS)"));
     assert!(launch.contains("startup::run("));
+    assert!(launch.contains("startup::run(cmd,trigger,first_probe,cancel.clone(),"));
     assert!(!supervisor.contains("wsl::systemd("));
     assert!(!supervisor.contains("deploy::apply("));
     for source in [&connection, &supervisor] {

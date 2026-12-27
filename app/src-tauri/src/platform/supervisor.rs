@@ -97,13 +97,20 @@ pub async fn run(
         return;
     }
     start_phase(StartPhase::Distro);
+    let mut first_probe = true;
     let setup = crate::core::supervision::prepare_wsl(
         trigger,
         &cancel,
         || {
-            deploy::launch(app, &distro, INSTANCE, trigger, cancel.clone(), || {
-                conn.gate(app, generation, "deploying", None, None);
-            })
+            deploy::launch(
+                app,
+                &distro,
+                INSTANCE,
+                trigger,
+                std::mem::take(&mut first_probe),
+                cancel.clone(),
+                || conn.gate(app, generation, "deploying", None, None),
+            )
         },
         || conn.gate(app, generation, "reconnectingWsl", None, Some(list)),
         tokio::time::sleep,

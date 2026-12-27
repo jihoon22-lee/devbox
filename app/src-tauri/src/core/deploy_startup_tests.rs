@@ -62,6 +62,7 @@ async fn kept_script_requires_ack_then_execs_the_bridge_with_the_original_pipes(
     startup::run(
         command(home, trigger, ":"),
         trigger,
+        true,
         CancellationToken::new(),
         async || Ok(binary(home, Some(PAYLOAD.to_vec()))),
         |_| {},
@@ -120,6 +121,7 @@ async fn startup_installs_then_rechecks_the_same_binary_without_loading_it_again
                 "if IFS= read -r data; then exit 91; fi; printf 'manager ready\\n'",
             ),
             trigger,
+            true,
             CancellationToken::new(),
             async || Ok(binary(&source, None)),
             |phase| phases.lock().unwrap().push(phase),
@@ -183,6 +185,7 @@ async fn cancelling_or_discarding_a_prepared_launch_reaps_it_without_executing_a
         startup::run(
             command(home, trigger, "printf '%s' \"$$\" > \"$HOME/launch.pid\""),
             trigger,
+            true,
             CancellationToken::new(),
             async || Ok(binary(home, Some(PAYLOAD.to_vec()))),
             |_| {},
@@ -221,6 +224,7 @@ async fn failed_probe_or_bundle_never_approves_deployment() {
         let error = startup::run(
             command(home, trigger, probe),
             trigger,
+            true,
             CancellationToken::new(),
             async || panic!("read before probe"),
             |_| {},
@@ -238,6 +242,7 @@ async fn failed_probe_or_bundle_never_approves_deployment() {
     let result = startup::run(
         command(home, trigger, ":"),
         trigger,
+        true,
         CancellationToken::new(),
         async || Err(std::io::Error::from(ErrorKind::NotFound).into()),
         |_| {},
@@ -259,6 +264,7 @@ async fn wrong_install_identity_prevents_setup_and_retry_still_checks_full_diges
         startup::run(
             command(home, trigger, ":"),
             trigger,
+            true,
             CancellationToken::new(),
             async || Ok(binary(home, Some(PAYLOAD.to_vec()))),
             |_| {},
@@ -305,6 +311,7 @@ async fn startup_preserves_setup_and_doctor_diagnostics() {
         let result = startup::run(
             command(home, trigger, ":"),
             trigger,
+            true,
             CancellationToken::new(),
             async || Ok(binary(home, Some(PAYLOAD.to_vec()))),
             |_| {},
@@ -339,6 +346,7 @@ async fn malformed_or_cancelled_handshakes_do_not_advance_the_install() {
         let result = startup::run(
             cmd,
             SetupTrigger::Launch,
+            true,
             CancellationToken::new(),
             async || Ok(binary(home, None)),
             |_| {},
@@ -357,6 +365,7 @@ async fn malformed_or_cancelled_handshakes_do_not_advance_the_install() {
         startup::run(
             cmd,
             SetupTrigger::Launch,
+            true,
             stop.clone(),
             async || {
                 stop.cancel();
@@ -385,6 +394,7 @@ async fn a_large_unexpected_response_cannot_deadlock_a_transfer() {
         startup::run(
             cmd,
             SetupTrigger::Launch,
+            true,
             CancellationToken::new(),
             async || {
                 Ok(binary(
@@ -406,6 +416,76 @@ async fn a_large_unexpected_response_cannot_deadlock_a_transfer() {
 }
 
 #[tokio::test]
+async fn a_stalled_first_probe_returns_before_the_next_cold_start_window() {
+    let mut cmd = Command::new("sh");
+    cmd.args(["-c", "exec sleep 30"]);
+    let work = startup::run(
+        cmd,
+        SetupTrigger::Launch,
+        true,
+        CancellationToken::new(),
+        async || panic!("no install before the systemd confirmation"),
+        |_| panic!("no completed phases"),
+    );
+    tokio::pin!(work);
+    tokio::time::pause();
+    tokio::select! {
+        biased;
+        result=&mut work=>panic!("unexpected return {result:?}"),
+        _=std::future::ready(())=>{},
+    }
+    tokio::time::advance(Duration::from_secs(3)).await;
+    tokio::time::resume();
+    let result = tokio::time::timeout(Duration::from_secs(2), work)
+        .await
+        .expect("stalled probe");
+    assert!(matches!(
+        result,
+        Err(PreparationError::Probe(ShellError::Timeout))
+    ));
+}
+
+#[tokio::test]
+async fn cold_probe_window_is_kept_on_a_second_attempt_and_on_explicit_choices() {
+    for (trigger, first) in [
+        (SetupTrigger::Launch, false),
+        (SetupTrigger::DistroChoice, true),
+        (SetupTrigger::Retry, true),
+    ] {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "exec sleep 30"]);
+        let cancel = CancellationToken::new();
+        let work = startup::run(
+            cmd,
+            trigger,
+            first,
+            cancel.clone(),
+            async || panic!("no installation"),
+            |_| panic!("no completed phases"),
+        );
+        tokio::pin!(work);
+        tokio::time::pause();
+        tokio::select! {
+            biased;
+            result=&mut work=>panic!("unexpected return {result:?}"),
+            _=std::future::ready(())=>{},
+        }
+        tokio::time::advance(Duration::from_secs(14)).await;
+        tokio::select! {
+            biased;
+            result=&mut work=>panic!("cold probe cut short {result:?}"),
+            _=std::future::ready(())=>{},
+        }
+        tokio::time::resume();
+        cancel.cancel();
+        assert!(matches!(
+            work.await,
+            Err(PreparationError::Probe(ShellError::Cancelled))
+        ));
+    }
+}
+
+#[tokio::test]
 async fn the_install_has_its_own_deadline_and_a_timeout_is_final() {
     let temp = tempfile::tempdir().unwrap();
     let mut cmd = Command::new("sh");
@@ -417,6 +497,7 @@ async fn the_install_has_its_own_deadline_and_a_timeout_is_final() {
     let work = startup::run(
         cmd,
         SetupTrigger::Launch,
+        true,
         CancellationToken::new(),
         async || Ok(binary(temp.path(), None)),
         |phase| {
@@ -463,6 +544,7 @@ async fn handoff_guard_waits_after_the_probe_and_releases_after_doctor() {
             let result = startup::run(
                 command(home, trigger, ":"),
                 trigger,
+                true,
                 stop.clone(),
                 async || {
                     offered.send(()).unwrap();

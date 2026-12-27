@@ -20,6 +20,7 @@ pub async fn launch(
     distro: &str,
     instance: &str,
     trigger: SetupTrigger,
+    first_probe: bool,
     cancel: CancellationToken,
     deploying: impl FnOnce(),
 ) -> Result<Option<startup::ReadyBridge>, PreparationError> {
@@ -43,6 +44,7 @@ pub async fn launch(
     let result = startup::run(
         cmd,
         trigger,
+        first_probe,
         cancel.clone(),
         async || {
             guard = Some(maintenance_wait(cancel.clone()).await?);
