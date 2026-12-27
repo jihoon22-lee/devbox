@@ -103,18 +103,18 @@ impl RuntimeService {
             .ok_or_else(|| Fail::Internal("execution runtime is not configured".into()))
     }
     pub(crate) async fn run_lock(&self, id: &str) -> OwnedMutexGuard<()> {
-        let lock = {
-            let mut locks = self.run_locks.lock().expect("run locks");
-            locks.retain(|_, lock| lock.strong_count() > 0);
-            if let Some(lock) = locks.get(id).and_then(std::sync::Weak::upgrade) {
-                lock
-            } else {
-                let lock = Arc::new(Mutex::new(()));
-                locks.insert(id.into(), Arc::downgrade(&lock));
-                lock
-            }
-        };
-        lock.lock_owned().await
+        self.run_gate(id).lock_owned().await
+    }
+    pub(crate) fn run_gate(&self, id: &str) -> Arc<Mutex<()>> {
+        let mut locks = self.run_locks.lock().expect("run locks");
+        locks.retain(|_, lock| lock.strong_count() > 0);
+        if let Some(lock) = locks.get(id).and_then(std::sync::Weak::upgrade) {
+            lock
+        } else {
+            let lock = Arc::new(Mutex::new(()));
+            locks.insert(id.into(), Arc::downgrade(&lock));
+            lock
+        }
     }
     pub async fn start(&self, p: StartRun) -> R<Run> {
         let prepared = self.authorize_run_graph(&p).await?;

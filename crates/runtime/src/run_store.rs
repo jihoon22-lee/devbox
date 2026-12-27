@@ -194,6 +194,16 @@ pub(crate) fn live_service_ids(tx: &Transaction<'_>) -> rusqlite::Result<Vec<Str
         .collect()
 }
 
+/// Only commands need the independent lost-notice path. Long-lived services
+/// already have a probe with restart and readiness semantics of its own.
+pub(crate) fn live_command_ids(tx: &Transaction<'_>) -> rusqlite::Result<Vec<String>> {
+    tx.prepare_cached(
+        "SELECT id FROM runtime_runs INDEXED BY runtime_runs_live
+         WHERE live=1 AND json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.kind')!='service'
+         ORDER BY started_ms DESC,id",
+    )?.query_map([], |row| row.get(0))?.collect()
+}
+
 pub(crate) fn has_any(tx: &Transaction<'_>) -> rusqlite::Result<bool> {
     tx.query_row("SELECT EXISTS(SELECT 1 FROM runtime_runs)", [], |row| {
         row.get(0)

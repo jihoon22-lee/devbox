@@ -10,28 +10,20 @@ use devbox_protocol::{Done, Internal};
 use std::{sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
+#[path = "watch_exits.rs"]
+mod watch_exits;
+
+// Services may restart in systemd. A command stays bound to one invocation
+// until an explicit restart creates a starting row without an attempt ID.
+fn other_invocation(run: &Run, observed: &str) -> bool {
+    run.kind != RunKind::Service && run.attempt_id.as_deref().is_some_and(|id| id != observed)
+}
+
 impl RuntimeService {
     pub async fn exited(&self, p: Exited) -> R<Done> {
         exit_record::validate_identity(&p.run_id).internal("validate exit run identity")?;
         exit_record::validate_identity(&p.attempt_id).internal("validate exit attempt identity")?;
-        let paths = &self.execution()?.paths;
-        let store = ExitStore::new(&paths.data_dir.join("runs"), &p.run_id)
-            .internal("resolve exit result")?;
-        // The notification cannot supply or replace the exit code. Late invocations are ignored.
-        if store
-            .current_attempt()
-            .internal("read current invocation")?
-            .as_deref()
-            == Some(&p.attempt_id)
-        {
-            let run = self.reconcile_one(&p.run_id).await?;
-            if run.windows.is_some() {
-                let value = self.stored(&p.run_id).await?;
-                if let Some(reference) = value.windows.as_ref().and_then(|w| w.copy.as_ref()) {
-                    self.reconcile_windows_target(&reference.key).await?;
-                }
-            }
-        }
+        self.recorded_exit(&p.run_id, Some(&p.attempt_id)).await?;
         Ok(Done {
             rev: self.db.rev().to_string(),
         })
@@ -88,11 +80,21 @@ impl RuntimeService {
         starting: bool,
         submission_ambiguous: Option<bool>,
     ) -> R<Run> {
-        let mut value = self.stored(id).await?;
+        let value = self.stored(id).await?;
+        self.observe_value(value, starting, submission_ambiguous)
+            .await
+    }
+
+    async fn observe_value(
+        &self,
+        mut value: run_store::StoredRun,
+        starting: bool,
+        submission_ambiguous: Option<bool>,
+    ) -> R<Run> {
         self.verify_unit(&value.run)?;
         let before = value.clone();
         let paths = &self.execution()?.paths;
-        let store = ExitStore::new(&paths.data_dir.join("runs"), id)
+        let store = ExitStore::new(&paths.data_dir.join("runs"), &value.run.id)
             .internal("resolve execution result")?;
         let unit = Systemd
             .show(&value.run.unit)
@@ -131,6 +133,14 @@ impl RuntimeService {
         } else {
             current
         };
+        // Startup and dependency checks also reconcile without a notification.
+        // Do not let a stale file replace a known invocation or settle its claim.
+        if attempt
+            .as_deref()
+            .is_some_and(|id| other_invocation(&value.run, id))
+        {
+            return Ok(value.run);
+        }
         let record = record.filter(|r| Some(&r.attempt_id) == attempt.as_ref());
         let new_attempt = value.run.attempt_id != attempt;
         value.run.attempt_id = attempt;
@@ -281,41 +291,41 @@ impl RuntimeService {
         let service = self.clone();
         let mut changes = self.hub.subscribe("runtime.changed");
         let join = tokio::spawn(async move {
-            let mut next_poll = None;
-            loop {
-                let has_services = service
-                    .db
-                    .read(run_store::has_live_services)
-                    .await
-                    .unwrap_or(false);
-                let has_windows = service
-                    .db
-                    .read(crate::windows_copy_store::needs_reconcile)
-                    .await
-                    .unwrap_or(true);
-                let needs_poll = has_services || has_windows;
-                let deadline =
-                    polling_deadline(&mut next_poll, needs_poll, tokio::time::Instant::now())
-                        .unwrap_or_else(|| {
-                            tokio::time::Instant::now() + Duration::from_secs(86400)
-                        });
-                tokio::select! {
-                    _ = stopped.cancelled() => break,
-                    event = changes.recv() => { if event.is_none() { break; } },
-                    _ = tokio::time::sleep_until(deadline), if needs_poll => {
-                        let started = std::time::Instant::now();
-                        if service.reconcile_windows_copies().await.is_err() {tracing::warn!("Windows copy reconciliation unavailable");}
-                        next_poll = Some(service.probe_cadence.next_poll(started).into());
-                        if let Ok(ids) = service.db.read(run_store::live_service_ids).await {
-                            for id in ids {
-                                if service.reconcile_one(&id).await.is_err() {
-                                    tracing::warn!("service state reconciliation failed");
+            let probes = async {
+                let mut next_poll = None;
+                loop {
+                    let needs_poll = service
+                        .db
+                        .read(|tx| {
+                            Ok(run_store::has_live_services(tx)?
+                                || crate::windows_copy_store::needs_reconcile(tx)?)
+                        })
+                        .await
+                        .unwrap_or(true);
+                    let deadline =
+                        polling_deadline(&mut next_poll, needs_poll, tokio::time::Instant::now())
+                            .unwrap_or_else(|| {
+                                tokio::time::Instant::now() + Duration::from_secs(86400)
+                            });
+                    tokio::select! {
+                        _ = stopped.cancelled() => break,
+                        event = changes.recv() => { if event.is_none() { break; } },
+                        _ = tokio::time::sleep_until(deadline), if needs_poll => {
+                            let started = std::time::Instant::now();
+                            if service.reconcile_windows_copies().await.is_err() {tracing::warn!("Windows copy reconciliation unavailable");}
+                            next_poll = Some(service.probe_cadence.next_poll(started).into());
+                            if let Ok(ids) = service.db.read(run_store::live_service_ids).await {
+                                for id in ids {
+                                    if service.reconcile_one(&id).await.is_err() {
+                                        tracing::warn!("service state reconciliation failed");
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
+            };
+            tokio::join!(probes, service.watch_exits(&stopped));
         });
         *watcher_slot = Some(crate::watch::WatchHandle { cancel, join });
         Ok(())

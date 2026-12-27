@@ -293,7 +293,7 @@ Windows 11                                        WSL2 (배포판 하나, system
   - 자식의 stdout·stderr를 줄 단위로 읽어 `<시각>\t<o|e>\t<줄>` 형식으로 `runs/<runId>.log`에 쓴다.
   - 64MiB를 넘으면 앞부분을 잘라내고 표시를 남긴다.
   - 종료 코드를 `runs/<runId>.exit`에 쓰고, 데몬에 `runtime.exited`로 알린다. 데몬이 없으면 파일만 쓴다(`ExecStopPost`가 보충).
-- **데몬 시작 시 맞춤:** 데몬이 시작할 때 `systemctl --user list-units 'devbox-<i>-run-*'`와 `.exit` 파일로 실행 상태를 맞춘다. 평소에는 래퍼 보고를 받으므로 폴링하지 않는다.
+- **실행 상태 맞춤** — 데몬 시작 시 `systemctl --user list-units 'devbox-<i>-run-*'`와 `.exit` 파일로 실행 상태를 맞춘다. 일반 작업이 실행 중일 때만 종료 파일 변경을 감시하고, 1초마다 실행 중인 일반 작업의 종료 파일도 확인한다. 래퍼 보고와 파일 감시는 같은 잠금에서 실행 ID와 시도 번호가 맞을 때만 상태를 반영한다. 복구 과정에서 작업을 다시 실행하지 않는다.
 
 **터미널·에이전트 세션**
 - tmux 서버는 setup이 쓰는 `devbox-tmux@<i>.service`로 띄워 데몬 재시작과 무관하게 유지한다. tmux가 `-D`(포그라운드 서버)를 지원하면 `Type=exec` + `tmux -D -L devbox-<i> -f <conf>`로, 아니면 `Type=forking`으로 띄운다(S0a에서 배포판 tmux 버전 확인). 서버의 전역 환경은 잡아 둔 사용자 환경으로 채운다(`set-environment -g`). 설정 파일은 devbox 소유이다.
@@ -398,6 +398,8 @@ set -sq extended-keys-format csi-u
 | 5 뒤 명령이 도는 중에 PC가 꺼짐 | 시작 표식만 있고 unit과 종료 기록이 없음 | 실행은 `failed`, 예약은 `unknown` |
 
 ### 4.5 로그와 진단
+
+- 문제 패널은 프로젝트마다 최근 완료 실행 128개와 실행 중이거나 따로 선택한 실행을 읽는다. 관측 대상에서 빠지면 진단과 읽던 위치만 비우고, 로그와 DB 기록은 남겨 둔다. 한 프로젝트의 로그를 읽지 못해도 다른 프로젝트의 갱신은 계속한다.
 
 - `tracing` + `tracing-appender`(일 단위 회전, 7일): `~/.local/state/devbox/<i>/logs/daemon.log`.
 - 기록하는 것: 메서드·소요 시간·오류 코드·진행 작업 ID. 인자·본문·비밀·파일 내용은 기록하지 않는다.
