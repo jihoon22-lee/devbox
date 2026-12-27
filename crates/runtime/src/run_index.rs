@@ -44,6 +44,9 @@ pub(crate) const HAS_LIVE_SERVICES: &str = "SELECT EXISTS(SELECT 1 FROM runtime_
 pub(crate) const LIVE_SERVICE_IDS: &str = "SELECT id FROM runtime_runs WHERE live=1 AND json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.kind')='service' ORDER BY started_ms DESC,id";
 pub(crate) const LIVE_RUNS: &str =
     "SELECT id,body,owner,project_id FROM runtime_runs WHERE live=1 ORDER BY started_ms DESC,id";
+pub(crate) const RECONCILE_LIVE: &str = "SELECT id,body,owner,project_id,started_ms FROM runtime_runs INDEXED BY runtime_runs_live WHERE live=1 ORDER BY started_ms DESC,id";
+pub(crate) const RECONCILE_LOADED: &str =
+    "SELECT id,body,owner,project_id,started_ms FROM runtime_runs WHERE id=?1 AND live=0";
 // Ordering by id would make SQLite walk the whole table in primary key order.
 pub(crate) const LIVE_UNIT_RUNS: &str = "SELECT json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.unit'),id,project_id,json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.defId') FROM runtime_runs WHERE live=1 AND json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.id')=id AND json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.projectId') IS project_id ORDER BY started_ms DESC,id";
 pub(crate) const SUMMARY: &str = "SELECT count(*),count(CASE WHEN json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.kind')='service' THEN 1 END) FROM runtime_runs WHERE live=1";

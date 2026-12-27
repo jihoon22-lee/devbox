@@ -180,7 +180,9 @@ export class RpcClient {
     if (!this.running || !this.live || !this.welcomed || this.state !== "ready")
       return Promise.reject(new RpcError("connection_lost"));
     const id = this.allocateId();
-    const probe = method === "system.performance";
+    const probe =
+      method === "system.performance" ||
+      (method === "runtime.summary" && "storage" in params && params.storage === true);
     return new Promise((resolve, reject) => {
       const abort = () => {
         // A read-only CPU probe can be forgotten even if the daemon never replies.

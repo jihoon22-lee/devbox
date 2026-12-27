@@ -10,6 +10,7 @@ import { useOptionalProjectData } from "../projects/ProjectData";
 import { useCurrentProject } from "../projects/store";
 import { searchTimings } from "../search/timings";
 import s from "./PerformanceSettings.module.css";
+import { RunStoragePanel, useStorageSample } from "./RunStoragePanel";
 import { useStartupTimings } from "./startupTimings";
 
 const stateNames: Record<ClientState, string> = {
@@ -175,6 +176,7 @@ export function PerformanceSettings() {
   const visible = usePageVisible();
   const daemon = useRpcQuery("system.performance", {}, { enabled: visible, staleTime: 0, refetchOnWindowFocus: false });
   const native = useStartupTimings(visible);
+  const storage = useStorageSample(visible);
   const [delayed, setDelayed] = useState(false);
   useEffect(() => {
     if (!daemon.isFetching || state !== "ready") return;
@@ -203,7 +205,10 @@ export function PerformanceSettings() {
   const online = snapshot.state === "ready";
   const refresh = () => {
     setRequested(Date.now());
-    if (online && visible) void daemon.refetch();
+    if (online && visible) {
+      void daemon.refetch();
+      storage.measure();
+    }
     if (native.main && visible) void native.timings.refetch();
   };
   return (
@@ -212,7 +217,7 @@ export function PerformanceSettings() {
         <h3>성능 진단</h3>
         <Badge tone={online ? "ok" : "warn"}>{stateNames[state]}</Badge>
         <span className={s.time}>{new Date(snapshot.at).toLocaleTimeString("ko-KR")} 기준</span>
-        <Button onClick={refresh} disabled={daemon.isFetching}>
+        <Button onClick={refresh} disabled={daemon.isFetching || storage.sample.loading}>
           <RefreshCw size={14} aria-hidden="true" />
           다시 측정
         </Button>
@@ -251,7 +256,7 @@ export function PerformanceSettings() {
             <span>실패 {rpc.failed}건</span>
             <span>취소 {rpc.cancelled}건</span>
           </div>
-          <p>최근 성공 {rpc.samples}건 기준입니다. 데몬 자원 측정은 제외합니다.</p>
+          <p>최근 성공 {rpc.samples}건 기준입니다. 데몬 자원과 실행 기록 용량 측정은 제외합니다.</p>
         </section>
         <section className={s.wide} aria-label="연결과 구독">
           <h4>
@@ -279,6 +284,7 @@ export function PerformanceSettings() {
           </p>
         </section>
         <SearchTimes rows={snapshot.searches} />
+        <RunStoragePanel sample={storage.sample} />
         <Startup firstReady={connection.firstReadyMs} native={native} />
       </div>
       <p>응답과 검색은 최근 성공한 최대 256건씩 집계합니다. p95는 이 시간 안에 95% 이상의 요청이 끝났다는 뜻입니다.</p>
