@@ -87,8 +87,10 @@ export async function withSite(cache: ViteCache, web: Web, files: AppFiles, use:
     let path = request.url?.split("?", 1)[0] ?? "";
     // Only page navigations get the SPA fallback. A missing asset or module
     // must fail, never return index.html with a successful script status.
-    if (path === "/" || (request.headers["sec-fetch-mode"] === "navigate" && /^\/[\w/-]+$/.test(path)))
-      path = "/index.html";
+    // Note and source keys are single URI-encoded segments. They can
+    // include dots, spaces or a folder separator encoded as %2F.
+    const page = /^\/[\w/-]+$/.test(path) || /^\/popout\/(?:note|code)\/[^/?#]+$/.test(path);
+    if (path === "/" || (request.headers["sec-fetch-mode"] === "navigate" && page)) path = "/index.html";
     const body = files.get(path);
     if (!body) {
       response.writeHead(404).end();

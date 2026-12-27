@@ -465,7 +465,16 @@ test("the app listener only exposes generated assets, import aliases and page na
   const cache = new ViteCache();
   try {
     await withSite(cache, web, files, async () => {
-      for (const path of ["/", "/notes?gateway=fixture", "/settings", "/index.html"]) {
+      const popout = "/popout/note/" + encodeURIComponent("폴더/일지.md");
+      for (const path of [
+        "/",
+        "/notes?gateway=fixture",
+        "/settings",
+        "/index.html",
+        "/popout/note/Page.md",
+        popout,
+        "/popout/code/" + encodeURIComponent("src/names with spaces.ts:34"),
+      ]) {
         expect(await reply(path).text()).toBe("<html>app</html>");
       }
       expect(await reply("/assets/abc.js").text()).toBe("export const x = 1");
@@ -476,6 +485,9 @@ test("the app listener only exposes generated assets, import aliases and page na
       for (const path of ["/src/main.tsx", "/@vite/client", "/manifest.json", "/assets/../.env", "/assets/missing.js"])
         expect(reply(path).status).toBe(404);
       expect(reply("/notes", "GET", undefined, "cors").status).toBe(404);
+      expect(reply(popout, "GET", undefined, "cors").status).toBe(404);
+      expect(reply("/popout/note/extra/Page.md").status).toBe(404);
+      expect(reply("/assets/unknown.js", "GET", undefined, "cors").status).toBe(404);
     });
   } finally {
     cache.close();
