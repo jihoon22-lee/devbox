@@ -1,3 +1,4 @@
+import { timeoutManager } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect, useRef } from "react";
@@ -136,6 +137,8 @@ test("the active shell's folder is asked of the daemon and used as it is", async
 });
 
 test("a split opens where the split pane is even while the bottom terminal has the focus", async () => {
+  // Count the initial and post-create reads independently of periodic refreshes.
+  vi.spyOn(timeoutManager, "setInterval").mockReturnValue(0);
   openShell("s1");
   const { wire } = mount({ page: true, bottom: true });
   await listed(wire, [session("s1"), session("under")]);
@@ -203,6 +206,7 @@ async function pickProjectFolder(wire: ProjectWire) {
 }
 
 test("a folder that is gone asks again and then splits the pane it was pressed on", async () => {
+  vi.spyOn(timeoutManager, "setInterval").mockReturnValue(0);
   const { wire, dialog } = await refusedSplit("terminal.cwd_invalid", { path: "/removed" });
   expect(dialog).toHaveTextContent("마지막 경로: /removed");
   // The dialog read the list once more when it opened.
