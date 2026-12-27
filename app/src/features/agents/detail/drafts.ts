@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { wasDeleted } from "../history/deleted";
 import { omit, safeStorage, stringMap } from "./storage";
+import { writing } from "./writing";
 
 export function appended(previous: string, text: string): string {
   return `${previous}${previous && !previous.endsWith("\n") ? "\n" : ""}${text}`;
@@ -43,6 +45,10 @@ export interface Draft {
 const NAME = "devbox.agentDrafts";
 /** The value last taken from or successfully written to the shared store. */
 const synchronized = new Map<string, string>();
+const localEdits = new Map<string, number>();
+/** An interrupt can outlive the box it was confirmed in. Only this window's
+ * later writing allows its original, already confirmed words to go through. */
+export const wroteHereSince = (id: string, version: number) => (localEdits.get(id) ?? 0) > version;
 /** The drafts this window is composing (Korean input) in a text box right now. */
 export const composingDrafts = new Set<string>();
 
@@ -53,6 +59,8 @@ interface Drafts {
 /** A reserved instruction that is being edited. `original`: the `contentKey` it had as the edit began. */
 export interface QueueEditing {
   instruction: string;
+  /** Version shown at the start of editing. Absent on older drafts. */
+  version?: number;
   original: string;
   images?: string[];
   text: string;
@@ -60,10 +68,32 @@ export interface QueueEditing {
   command?: string;
 }
 type Edits = Record<string, QueueEditing>;
+export interface MoveCopy {
+  text: string;
+  owner: string;
+}
+type Moves = Record<string, MoveCopy>;
+export const sameMove = (a?: MoveCopy, b?: MoveCopy) => !!a && !!b && a.owner === b.owner && a.text === b.text;
+
+function moveMap(value: unknown): Moves {
+  const moves: Moves = {};
+  for (const [id, copy] of Object.entries((value ?? {}) as Record<string, Partial<MoveCopy> | string | null>)) {
+    if (typeof copy === "string") moves[id] = { text: copy, owner: "" };
+    else if (typeof copy?.text === "string" && typeof copy.owner === "string")
+      moves[id] = { text: copy.text, owner: copy.owner };
+  }
+  return moves;
+}
 /** What is written and not sent, as it is stored. */
 interface Stored extends Drafts {
+  /** Shared across windows. Unlike the in-memory counter, this survives a reload. */
+  stamps?: Record<string, string>;
+  /** Reservations the daemon may have withdrawn while moving the task. */
+  moves?: Moves;
   /** One for each task, once there was one. */
   edits?: Edits;
+  /** A simultaneous edit made against the same saved row in the other window. */
+  alternatives?: Edits;
 }
 /** What is behind `/name` at the start of a text, "" if nothing is. Nothing if the text starts with another word. */
 export function behindName(text: string, name: string): string | undefined {
@@ -78,6 +108,7 @@ export const samePictures = (a?: QueueEditing, b?: QueueEditing) =>
   JSON.stringify(a?.images ?? []) === JSON.stringify(b?.images ?? []);
 export const sameEdit = (a?: QueueEditing, b?: QueueEditing) =>
   a?.instruction === b?.instruction &&
+  a?.version === b?.version &&
   a?.original === b?.original &&
   a?.text === b?.text &&
   a?.command === b?.command &&
@@ -109,11 +140,12 @@ function markMap(value: unknown): Record<string, Mark> {
 function editMap(value: unknown): Edits {
   const edits: Edits = {};
   for (const [id, edit] of Object.entries((value ?? {}) as Record<string, Partial<QueueEditing> | null>)) {
-    const { instruction, original, text, command, images } = edit ?? {};
+    const { instruction, original, text, command, images, version } = edit ?? {};
     if (typeof instruction !== "string" || typeof original !== "string" || typeof text !== "string") continue;
     if (images !== undefined && (!Array.isArray(images) || !images.every((id) => typeof id === "string"))) continue;
     edits[id] = {
       instruction,
+      ...(typeof version === "number" && Number.isSafeInteger(version) && { version }),
       original,
       text,
       ...(images && { images }),
@@ -123,9 +155,15 @@ function editMap(value: unknown): Edits {
   return edits;
 }
 /** Drafts stored before commands were marked have no `marks`. */
-function draftsIn(state: unknown): Drafts {
-  const { text, marks } = (state ?? {}) as { text?: unknown; marks?: unknown };
-  return { text: stringMap(text), marks: markMap(marks) };
+function draftsIn(state: unknown) {
+  const { text, marks, stamps, moves, alternatives } = (state ?? {}) as Partial<Stored>;
+  return {
+    text: stringMap(text),
+    marks: markMap(marks),
+    stamps: stringMap(stamps),
+    moves: moveMap(moves),
+    alternatives: editMap(alternatives),
+  };
 }
 function parsed(raw: string | null): Stored | undefined {
   try {
@@ -142,11 +180,14 @@ const kept = safeStorage!;
 
 export const useDrafts = create<
   Drafts & {
+    stamps: Record<string, string>;
+    moves: Moves;
+    alternatives: Edits;
     revisions: Record<string, number>;
     /** Since which version of a draft the app only put texts behind it. Not there after any other change. */
     added: Record<string, number>;
     /** The mark stays while the first word does. `added`: only something behind the draft is new. */
-    set: (id: string, text: string, added?: boolean) => void;
+    set: (id: string, text: string, added?: boolean, move?: MoveCopy) => void;
     /** Of an editor, which knows the mark. */
     write: (id: string, text: string, mark: Mark) => void;
     append: (id: string, text: string) => void;
@@ -156,26 +197,32 @@ export const useDrafts = create<
 >()(
   persist(
     (set, get) => {
-      const put = (id: string, text: string, mark: Mark | undefined, more = false) => {
+      const put = (id: string, text: string, mark: Mark | undefined, more = false, move?: MoveCopy) => {
         const { added, revisions } = get();
         const version = revisions[id] ?? 0;
+        localEdits.set(id, version + 1);
         set({
           text: { ...get().text, [id]: text },
+          stamps: text ? { ...get().stamps, [id]: crypto.randomUUID() } : without(get().stamps, id),
           marks: withMark(get().marks, id, mark),
           revisions: { ...revisions, [id]: version + 1 },
           added: more ? { ...added, [id]: added[id] ?? version } : without(added, id),
         });
-        store(id, get());
+        const snapshot = get();
+        void writing(() => store(id, snapshot, move));
       };
       return {
         text: {},
+        stamps: {},
+        moves: {},
+        alternatives: {},
         marks: {},
         revisions: {},
         added: {},
-        set: (id, text, added) => {
+        set: (id, text, added, move) => {
           const name = get().marks[id]?.name;
           const same = firstWord(text, name) === firstWord(get().text[id] ?? "", name);
-          put(id, text, same ? get().marks[id] : undefined, added);
+          put(id, text, same ? get().marks[id] : undefined, added, move);
         },
         write: (id, text, mark) => {
           const now = draftOf(id);
@@ -198,6 +245,7 @@ export const useDrafts = create<
       merge: (saved, current) => {
         const drafts = draftsIn(saved);
         synchronized.clear();
+        localEdits.clear();
         for (const [id, value] of Object.entries(drafts.text)) synchronized.set(id, value);
         return { ...current, ...drafts };
       },
@@ -236,19 +284,97 @@ export function latestDraft(id: string): string {
   return shared.startsWith(here) ? shared : appendLast(here, shared);
 }
 /** Changes what is stored of one draft and leaves the others as another window may have written them. */
-function store(id: string, { text, marks }: Drafts) {
-  const others = stored() ?? { text, marks };
+function store(id: string, { text, marks, stamps }: Stored, move?: MoveCopy) {
+  if (wasDeleted(id)) return;
+  let others: Stored;
+  try {
+    const raw = localStorage.getItem(NAME);
+    const prior = parsed(raw);
+    if (raw !== null && !prior) return;
+    others = prior ?? { text, marks, stamps };
+  } catch {
+    return;
+  }
   const texts = { ...others.text, [id]: text[id] ?? "" };
   const state: Stored = {
     ...others,
     text: filled(texts, texts),
+    stamps: filled({ ...others.stamps, [id]: stamps?.[id] ?? "" }, texts),
     marks: filled(withMark(others.marks, id, marks[id]), texts),
   };
+  if (!Object.keys(state.stamps ?? {}).length) delete state.stamps;
+  // Remove the recovery copy in the same atomic write that saves its words.
+  if (move) {
+    if (!state.moves || !sameMove(state.moves[id], move)) return false;
+    state.moves = without(state.moves, id);
+  }
+  if (!Object.keys(state.moves ?? {}).length) delete state.moves;
+  if (!Object.keys(state.alternatives ?? {}).length) delete state.alternatives;
   try {
     localStorage.setItem(NAME, JSON.stringify({ state, version: 0 }));
     synchronized.set(id, state.text[id] ?? "");
+    if (move) useDrafts.setState({ moves: state.moves ?? {} });
+    return true;
   } catch {
     // The unsaved local revision still belongs to this window.
+  }
+}
+
+/** Called under the shared writing lock, before the first RPC. Never replace
+ * a recovery copy whose fate another window has not acknowledged yet. */
+export function reserveMove(id: string, copy?: MoveCopy): boolean {
+  if (wasDeleted(id)) return false;
+  try {
+    const raw = localStorage.getItem(NAME);
+    const saved = parsed(raw);
+    if (raw !== null && !saved) return false;
+    if (saved?.moves?.[id]) return sameMove(saved.moves[id], copy);
+    if (!copy) return true;
+    const moves = { ...saved?.moves, [id]: copy };
+    const state = { text: {}, marks: {}, ...saved, moves };
+    localStorage.setItem(NAME, JSON.stringify({ state, version: 0 }));
+    if (!sameMove(stored()?.moves?.[id], copy)) return false;
+    useDrafts.setState({ moves });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export const moveOf = (id: string) => stored()?.moves?.[id];
+
+export function dismissMove(id: string, copy: MoveCopy) {
+  const state = stored();
+  if (!state?.moves || !sameMove(state.moves[id], copy)) return false;
+  state.moves = without(state.moves, id);
+  try {
+    localStorage.setItem(NAME, JSON.stringify({ state, version: 0 }));
+    useDrafts.setState({ moves: state.moves });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export const stampOf = (task: string) => {
+  const { text, stamps } = useDrafts.getState();
+  return text[task] ? stamps[task] : undefined;
+};
+
+/** Must be checked under the writing lock. The storage event for a different
+ * revision (even with identical text) may still be in transit. */
+export function sharedDraft(task: string): "same" | "changed" | "storage" {
+  const { text, marks } = useDrafts.getState();
+  try {
+    const raw = localStorage.getItem(NAME);
+    const saved = parsed(raw);
+    if (raw !== null && !saved) return "storage";
+    if (wasDeleted(task)) return "changed";
+    if ((saved?.text[task] ?? "") !== (text[task] ?? "") || saved?.stamps?.[task] !== stampOf(task)) return "changed";
+    const mark = text[task] ? marks[task] : undefined;
+    return !mark?.late && !sameMark(saved?.marks[task], mark) ? "changed" : "same";
+  } catch {
+    return "storage";
   }
 }
 
@@ -256,34 +382,78 @@ function store(id: string, { text, marks }: Drafts) {
 export const draftStored = (id: string, text: string) => stored()?.text[id] === text;
 
 export const storedEdits = () => stored()?.edits ?? {};
+export const otherEdits = () => stored()?.alternatives ?? {};
+export const editStored = (id: string, edit: QueueEditing) => {
+  const saved = stored();
+  return sameEdit(saved?.edits?.[id], edit) || sameEdit(saved?.alternatives?.[id], edit);
+};
 /** Keep an edit written elsewhere since this box last read it, even before its storage event. */
 export function storeEdit(task: string, edit: QueueEditing | undefined, before?: QueueEditing) {
-  const { text, marks } = useDrafts.getState();
-  const { edits = {}, ...others } = stored() ?? { text, marks };
-  if (!sameEdit(edits[task], before)) return;
-  const state: Stored = { ...others, edits: edit ? { ...edits, [task]: edit } : without(edits, task) };
-  void kept.setItem(NAME, { state, version: 0 });
+  void writing(() => {
+    if (wasDeleted(task)) return;
+    try {
+      const raw = localStorage.getItem(NAME);
+      const saved = parsed(raw);
+      if (raw !== null && !saved) return;
+      const { edits = {}, alternatives = {}, ...others } = saved ?? { text: {}, marks: {} };
+      const primary = edits[task];
+      const second = alternatives[task];
+      if (sameEdit(primary, before) || (!primary && edit)) {
+        if (edit) edits[task] = edit;
+        else if (second) {
+          edits[task] = second;
+          delete alternatives[task];
+        } else delete edits[task];
+      } else if (second && sameEdit(second, before)) {
+        if (edit) alternatives[task] = edit;
+        else delete alternatives[task];
+      } else if (edit && !second && before && before.instruction === edit.instruction) {
+        // The other writer changed our base before we saw its event. Keep
+        // both versions even after both windows close.
+        alternatives[task] = edit;
+      } else return;
+      if (sameEdit(edits[task], alternatives[task])) delete alternatives[task];
+      const state: Stored = { ...others, edits, alternatives };
+      localStorage.setItem(NAME, JSON.stringify({ state, version: 0 }));
+      if (second || alternatives[task] || useDrafts.getState().alternatives[task]) useDrafts.setState({ alternatives });
+    } catch {
+      // Keep the independent local edit and require a durable copy on save.
+    }
+  });
 }
 
 /** The tasks something is written for here or in the storage. */
 export function draftTasks(): string[] {
-  const { text, marks, edits = {} } = stored() ?? { text: {}, marks: {} };
-  return [useDrafts.getState().text, text, marks, edits].flatMap((all) => Object.keys(all));
+  const { text, marks, edits = {}, moves = {} } = stored() ?? { text: {}, marks: {} };
+  return [useDrafts.getState().text, text, marks, edits, moves].flatMap((all) => Object.keys(all));
 }
 /** Takes away all that was written for these tasks, also an edit. Their records were deleted. */
 export function dropDrafts(tasks: ReadonlySet<string>): void {
   for (const id of tasks) synchronized.delete(id);
-  useDrafts.setState(({ text, marks, revisions, added }) => ({
+  for (const id of tasks) localEdits.delete(id);
+  useDrafts.setState(({ text, marks, stamps, moves, alternatives, revisions, added }) => ({
     text: omit(text, tasks),
+    stamps: omit(stamps, tasks),
+    moves: omit(moves, tasks),
+    alternatives: omit(alternatives, tasks),
     marks: omit(marks, tasks),
     revisions: omit(revisions, tasks),
     added: omit(added, tasks),
   }));
-  const saved = stored();
-  if (!saved) return;
-  const { text, marks, edits } = saved;
-  const state = { text: omit(text, tasks), marks: omit(marks, tasks), edits: edits && omit(edits, tasks) };
-  void kept.setItem(NAME, { state, version: 0 });
+  void writing(() => {
+    const saved = stored();
+    if (!saved) return;
+    const { text, marks, stamps, edits, moves, alternatives } = saved;
+    const state = {
+      text: omit(text, tasks),
+      marks: omit(marks, tasks),
+      stamps: stamps && omit(stamps, tasks),
+      edits: edits && omit(edits, tasks),
+      moves: moves && omit(moves, tasks),
+      alternatives: alternatives && omit(alternatives, tasks),
+    };
+    void kept.setItem(NAME, { state, version: 0 });
+  });
 }
 
 /** The draft as an editor or a text box holds it. */
@@ -304,19 +474,30 @@ export function followEdits(follow: typeof edited) {
 // takes over a change only while it holds what was stored before: what was written here wins.
 window.addEventListener("storage", (event) => {
   if (event.key !== NAME) return;
-  const before = parsed(event.oldValue) ?? { text: {}, marks: {} };
-  const after = parsed(event.newValue) ?? { text: {}, marks: {} };
-  const { text, marks, revisions, added } = useDrafts.getState();
-  const next = { text: { ...text }, marks, revisions: { ...revisions }, added };
+  const before: Stored = parsed(event.oldValue) ?? { text: {}, marks: {} };
+  const after: Stored = parsed(event.newValue) ?? { text: {}, marks: {} };
+  const { text, marks, stamps, revisions, added } = useDrafts.getState();
+  const next = { text: { ...text }, marks, stamps: { ...stamps }, revisions: { ...revisions }, added };
   let changed = false;
   for (const id of new Set([...Object.keys(before.text), ...Object.keys(after.text)])) {
     const was = before.text[id] ?? "";
     const value = after.text[id] ?? "";
     const mark = after.marks[id];
-    if (was === value && sameMark(before.marks[id], mark)) continue;
+    const stamp = after.stamps?.[id];
+    if (was === value && sameMark(before.marks[id], mark) && before.stamps?.[id] === stamp) continue;
     const held = text[id] ?? "";
-    if (held !== was || composingDrafts.has(id) || (held === value && sameMark(marks[id], mark))) continue;
+    if (
+      wasDeleted(id) ||
+      held !== was ||
+      composingDrafts.has(id) ||
+      (before.stamps?.[id] && before.stamps[id] !== stamps[id])
+    )
+      continue;
+    if (held === value && sameMark(marks[id], mark) && stamps[id] === stamp) continue;
     synchronized.set(id, value);
+    localEdits.delete(id);
+    if (stamp) next.stamps[id] = stamp;
+    else delete next.stamps[id];
     next.text[id] = value;
     next.marks = withMark(next.marks, id, mark);
     next.revisions[id] = (revisions[id] ?? 0) + 1;
@@ -324,6 +505,10 @@ window.addEventListener("storage", (event) => {
     changed = true;
   }
   if (changed) useDrafts.setState(next);
+  if (JSON.stringify(before.moves) !== JSON.stringify(after.moves))
+    useDrafts.setState({ moves: stored()?.moves ?? {} });
+  if (Object.keys(before.alternatives ?? {}).length || Object.keys(after.alternatives ?? {}).length)
+    useDrafts.setState({ alternatives: otherEdits() });
   edited(before.edits ?? {}, after.edits ?? {});
 });
 
@@ -347,13 +532,28 @@ export function putLast(task: string, text: string, now = useDrafts.getState().t
  * Takes `text`, which went out with the draft of `version`, from the draft. What the app put behind it since stays. A
  * draft that was changed in any other way stays as it is.
  */
-export function takeSent(task: string, text: string, version: number): void {
+export function takeSent(task: string, text: string, version: number, stamp?: string): boolean {
+  const shared = sharedDraft(task);
+  if (shared === "storage") return false;
+  if (composingDrafts.has(task) || shared !== "same") return true;
   const drafts = useDrafts.getState();
   const now = draftOf(task);
-  if (now.version === version) return drafts.set(task, "");
+  if (now.version === version && stamp && stampOf(task) !== stamp) return true;
   const since = drafts.added[task];
   const held = now.text.trimStart();
-  if (since === undefined || since > version || !held.startsWith(text)) return;
-  // Not a command any more, as behind another text.
-  drafts.write(task, held.slice(text.length).replace(/^\s*\n/, ""), { origin: "outside" });
+  if (now.version !== version && (since === undefined || since > version || !held.startsWith(text))) return true;
+  // Change memory only after storage accepted the new value. Otherwise the
+  // status check after a reload still needs both the original and its number.
+  const left = now.version === version ? "" : held.slice(text.length).replace(/^\s*\n/, "");
+  const next = {
+    text: { ...drafts.text, [task]: left },
+    marks: withMark(drafts.marks, task, left ? { origin: "outside" } : undefined),
+    stamps: left ? { ...drafts.stamps, [task]: crypto.randomUUID() } : without(drafts.stamps, task),
+    added: without(drafts.added, task),
+    revisions: { ...drafts.revisions, [task]: now.version + 1 },
+  };
+  if (!store(task, next)) return false;
+  localEdits.delete(task);
+  useDrafts.setState(next);
+  return true;
 }

@@ -1,50 +1,51 @@
 import { RpcError } from "../../../rpc/client";
 import type { ChatContent, QueuedInstruction, SubmitInstruction } from "../../../rpc/gen/rpc";
 import { messageText } from "../../../rpc/messages";
-import { type Draft, draftOf, endsIn, putLast, takeSent, useDrafts } from "../detail/drafts";
+import {
+  composingDrafts,
+  type Draft,
+  draftOf,
+  endsIn,
+  latestDraft,
+  putLast,
+  sharedDraft,
+  stampOf,
+  takeSent,
+  useDrafts,
+  wroteHereSince,
+} from "../detail/drafts";
+import { writing } from "../detail/writing";
 import { instructionOf } from "../quotes/quote";
 import { contentKey, contentOf } from "./content";
 import type { Feed } from "./feed";
-import { partsOf, useParts } from "./parts/parts";
+import { partsOf, settleParts, storedParts, unsavedParts, useParts, wasDeleted } from "./parts/parts";
 import { dropUploads, uploadTasks } from "./parts/upload";
 import {
   type Attempt,
   activeAttempts,
   changed,
   forgetTimers,
-  SUBMISSIONS_KEY as KEY,
   type SentParts,
   startAttempt,
   stopAttempt,
 } from "./submitAttempts";
+import {
+  type Back,
+  type Book,
+  forgetBook,
+  latest,
+  read,
+  type Sent,
+  type Submission,
+  sharedBook,
+  textHash,
+  write,
+} from "./submitBook";
 import type { SendHow } from "./useSend";
 
 export { subscribeSubmissions } from "./submitAttempts";
+export { type Submission, textHash } from "./submitBook";
 
-/**
- * The requests of a conversation that have no answer yet. Pressing again with the same text must
- * carry the same number, or the daemon would take it for a second instruction, also after the
- * window was closed. Every window shares the store, so each call reads it anew and changes only
- * its own entry.
- */
-export interface Submission {
-  requestId: string;
-  how: SendHow;
-}
-type Sent = Submission & { task: string; hash: string; parts?: SentParts; outcome?: "unknown" | "dismissed" };
-/** A text on its way back to the draft, with the name of the command it was. */
-interface Back {
-  images?: string[];
-  text: string;
-  command?: string;
-}
-type Returning = Back & { task: string; instruction: string };
-interface Book {
-  sent: Sent[];
-  back: Returning[];
-}
-
-const KEEP_TASKS = 100;
 /**
  * The unanswered numbers this window asked with. Another window that sees one arrive forgets it
  * in the shared store, while the draft of this window still has to be emptied.
@@ -54,31 +55,6 @@ const mine = new Map<string, Sent>();
 const firstSent = new Map<string, { text: string; version: number }>();
 /** The instructions this window asked to take back: only it puts their text into a draft by itself. */
 const asked = new Set<string>();
-/** What the storage did not take: this window goes on from it. */
-let unsaved: { book: Book; answered: Set<string> } | null = null;
-
-function sharedBook(): Book | undefined {
-  try {
-    const book = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<Book> | null;
-    return {
-      sent: Array.isArray(book?.sent) ? book.sent : [],
-      back: Array.isArray(book?.back) ? book.back : [],
-    };
-  } catch {
-    return undefined;
-  }
-}
-function read(): Book {
-  const shared = sharedBook();
-  if (!unsaved) return shared ?? { sent: [], back: [] };
-  const { book, answered } = unsaved;
-  if (!shared) return book;
-  // A request with parts is always recorded before sending. Even a window with local changes
-  // must see new reservations in other windows, without restoring a number it has settled.
-  const sent = book.sent.filter((entry) => !entry.parts);
-  for (const entry of shared.sent) if (entry.parts && !answered.has(entry.requestId)) sent.push(entry);
-  return { ...book, sent };
-}
 /** Unknown requests keep their numbers but no longer block a press. */
 export function unknownRequests(task: string) {
   const pending = read().sent.filter((row) => row.task === task && row.parts && row.outcome !== "dismissed");
@@ -86,50 +62,18 @@ export function unknownRequests(task: string) {
   const active = activeAttempts();
   return pending.filter((row) => !active.some((a) => a.requestId === row.requestId)).map((row) => row.requestId);
 }
-function write(book: Book, requireShared = false) {
-  const raw = JSON.stringify(book);
-  try {
-    localStorage.setItem(KEY, raw);
-    unsaved = null;
-  } catch {
-    if (requireShared) return false;
-    const kept = new Set(book.sent.map((entry) => entry.requestId));
-    const answered = unsaved?.answered ?? new Set<string>();
-    for (const entry of sharedBook()?.sent ?? []) {
-      if (entry.parts && !kept.has(entry.requestId)) answered.add(entry.requestId);
-    }
-    unsaved = { book, answered };
-  }
-  changed();
-  return true;
-}
 
+export const pendingText = (task: string) =>
+  read().sent.some((entry) => entry.task === task && !entry.parts && entry.outcome === "unknown");
 /** What a window that is opened anew starts without. For tests, which share one module. */
 export const forgetWindow = () => {
   forgetTimers();
   dropUploads(uploadTasks());
-  unsaved = null;
+  forgetBook();
   mine.clear();
   firstSent.clear();
   asked.clear();
 };
-
-/** Tells texts apart without keeping them: two FNV-1a runs and the length. */
-export function textHash(text: string): string {
-  let a = 0x811c9dc5;
-  let b = 0x01000193;
-  for (let i = 0; i < text.length; i++) {
-    a = Math.imul(a ^ text.charCodeAt(i), 0x01000193);
-    b = Math.imul(b ^ text.charCodeAt(text.length - 1 - i), 0x01000193);
-  }
-  return `${text.length}.${(a >>> 0).toString(36)}.${(b >>> 0).toString(36)}`;
-}
-
-/** Keep unanswered attachments until the queue or history resolves them. */
-function latest(sent: Sent[]): Sent[] {
-  const tasks = [...new Set(sent.map(({ task }) => task).reverse())].slice(0, KEEP_TASKS);
-  return sent.filter(({ task, parts }) => !!parts || tasks.includes(task));
-}
 
 function sameParts(a: SentParts, b: SentParts) {
   return JSON.stringify([a.images, a.quotes]) === JSON.stringify([b.images, b.quotes]);
@@ -153,10 +97,15 @@ export function checking(task: string, draft?: Outgoing, attempts = activeAttemp
   return false;
 }
 
+// An unanswered send must keep its number even when the user retyped the
+// same words to check whether it arrived. Once confirmed, the entry is gone.
 const heldFor = (book: Book, task: string, hash: string, parts?: SentParts, active?: Attempt[]) => {
   const same = (sent: Sent) =>
     sent.task === task && sent.hash === hash && (!parts || (!!sent.parts && sameParts(sent.parts, parts)));
-  const known = book.sent.find(same) ?? [...mine.values()].find(same);
+  // Another window can confirm an entry and remove it from the shared book
+  // before this window reads the conversation. Its local fallback belongs
+  // only to the original revision. A new copy of those words is a new send.
+  const known = book.sent.find(same) ?? [...mine.values()].find((s) => same(s) && s.stamp === stampOf(task));
   if (known || !parts) return known;
   const live = active?.find(same);
   return live && { task, hash, parts, requestId: live.requestId, how: live.how };
@@ -165,17 +114,18 @@ const heldFor = (book: Book, task: string, hash: string, parts?: SentParts, acti
 export const outAs = (task: string, key: string) => heldFor(read(), task, textHash(key))?.requestId;
 
 /** An unanswered request keeps its number. Each call using it owns only its own attempt. */
-function start(book: Book, sent: Sent, active: Attempt[]) {
+function start(book: Book, sent: Sent, active: Attempt[], requireShared = true) {
   const { task, parts, requestId } = sent;
   const attempt = parts ? startAttempt({ ...sent, parts }) : undefined;
   if (parts && !attempt) return;
   // A new send dismisses the warning. An exact retry may itself lose its answer.
   const next = book.sent.map((row): Sent => {
-    if (row.task !== task || !row.parts || active.some((a) => a.requestId === row.requestId)) return row;
+    if (row.task !== task || active.some((a) => a.requestId === row.requestId)) return row;
     return { ...row, outcome: row.requestId === requestId ? "unknown" : "dismissed" };
   });
-  if (!next.some((s) => s.requestId === requestId)) next.push(sent);
-  if (!write({ ...book, sent: latest(next) }, !!parts)) {
+  if (!next.some((s) => s.requestId === requestId))
+    next.push(requireShared && !parts ? { ...sent, outcome: "unknown" } : sent);
+  if (!write({ ...book, sent: latest(next) }, requireShared)) {
     if (attempt) stopAttempt(attempt.id);
     return;
   }
@@ -183,7 +133,7 @@ function start(book: Book, sent: Sent, active: Attempt[]) {
   return { attempt };
 }
 class Blocked extends Error {
-  constructor(readonly why: "checking" | "storage") {
+  constructor(readonly why: "checking" | "storage" | "changed") {
     super(why);
   }
 }
@@ -210,7 +160,7 @@ export function submission(task: string, key: string, how: SendHow): Submission 
   const book = read();
   const hash = textHash(key);
   const sent = heldFor(book, task, hash) ?? { task, hash, how, requestId: crypto.randomUUID() };
-  start(book, sent, activeAttempts());
+  start(book, sent, activeAttempts(), false);
   return { requestId: sent.requestId, how: sent.how };
 }
 
@@ -236,40 +186,76 @@ export function forgetNumbers(task: string): void {
   if (sent.length !== book.sent.length) write({ ...book, sent });
 }
 
+function consume(task: string, parts?: SentParts, first?: { text: string; version: number }, stamp?: string) {
+  const clear = () => !first || takeSent(task, first.text, first.version, stamp);
+  return parts ? settleParts(task, parts, clear) : clear();
+}
+
 /** Of the numbers the daemon was seen to have, those remembered here. They are forgotten. `first`: sent from here. */
 export function known(
   task: string,
   ids: string[],
+  waitForDraft?: () => void,
 ): { requestId: string; hash: string; parts?: SentParts; first?: { text: string; version: number } }[] {
   const book = read();
   const seen = new Set(ids);
   const found = new Map<string, Sent>();
   for (const entry of [...mine.values(), ...book.sent])
     if (entry.task === task && seen.has(entry.requestId)) found.set(entry.requestId, entry);
-  const sent = book.sent.filter((entry) => !found.has(entry.requestId));
-  if (sent.length !== book.sent.length) write({ ...book, sent });
-  return [...found.values()].map(({ requestId, hash, parts }) => {
-    const first = firstSent.get(requestId);
+  // A queue update can beat the storage event with the original draft.
+  // Never forget the number in a window that cannot settle that revision.
+  if (found.size && (sharedDraft(task) !== "same" || composingDrafts.has(task))) {
+    waitForDraft?.();
+    return [];
+  }
+  const ready = [...found.values()].flatMap(({ requestId, hash, parts, stamp }) => {
+    const here = draftOf(task);
+    const first =
+      firstSent.get(requestId) ??
+      (stamp && stampOf(task) === stamp ? { text: here.text, version: here.version } : undefined);
+    // A pre-version receipt and draft give no proof that this is the
+    // original. Keep both until the user checks with that same number.
+    const legacy =
+      !stamp && !first && !stampOf(task) && here.text && hash === textHash(contentKey(outgoing(task).content));
+    if (legacy || !consume(task, parts, first, stamp)) {
+      found.delete(requestId);
+      return [];
+    }
     mine.delete(requestId);
     firstSent.delete(requestId);
-    return { requestId, hash, first, parts };
+    return [{ requestId, hash, first, parts }];
   });
+  const sent = book.sent.filter((entry) => !found.has(entry.requestId));
+  if (sent.length !== book.sent.length) write({ ...book, sent });
+  return ready;
 }
 
 /** Kept before the daemon is asked to take an instruction back: afterwards its text is nowhere else. */
-export function returning(task: string, instruction: string, text: string, command?: string, images?: string[]): void {
+export function returning(
+  task: string,
+  instruction: string,
+  text: string,
+  command?: string,
+  images?: string[],
+  owner?: string,
+): boolean {
+  if (wasDeleted(task) || (owner && !sharedBook())) return false;
   const book = read();
+  if (!owner && book.back.some((row) => row.task === task && row.instruction === instruction && row.owner)) return true;
   const back = book.back.filter((entry) => entry.task !== task || entry.instruction !== instruction);
-  write({ ...book, back: [...back, { task, instruction, text, command, images }] });
+  if (!write({ ...book, back: [...back, { task, instruction, text, command, images, owner }] }, !!owner)) return false;
   asked.add(instruction);
+  return true;
 }
 
 export const askedHere = (instruction: string) => asked.has(instruction);
+export const checkReturn = (instruction: string) => asked.delete(instruction);
 
 /** Takes the text out. */
-export function returned(task: string, instruction: string): Back | undefined {
+export function returned(task: string, instruction: string, by?: "submission" | { owner: string }): Back | undefined {
   const book = read();
   const found = book.back.find((entry) => entry.task === task && entry.instruction === instruction);
+  if (by === "submission" ? !!found?.owner : by && by.owner !== found?.owner) return;
   if (found) write({ ...book, back: book.back.filter((entry) => entry !== found) });
   asked.delete(instruction);
   return found && { text: found.text, command: found.command, images: found.images };
@@ -307,6 +293,7 @@ export function dropSubmits(tasks: ReadonlySet<string>): void {
  * it as a command.
  */
 export function intoDraft(task: string, text: string, command?: string, images?: string[]): void {
+  if (wasDeleted(task)) return;
   // A queue row holds only IDs. The composer reads the metadata before sending is allowed.
   if (images?.length)
     useParts.getState().change(task, (now) => ({
@@ -319,7 +306,8 @@ export function intoDraft(task: string, text: string, command?: string, images?:
       ],
     }));
   const drafts = useDrafts.getState();
-  if (drafts.text[task]?.trim()) putLast(task, text);
+  const current = latestDraft(task);
+  if (current.trim()) putLast(task, text, current);
   else drafts.write(task, text, command === undefined ? { origin: "outside" } : { name: command, origin: "typed" });
 }
 
@@ -330,11 +318,13 @@ export function intoDraft(task: string, text: string, command?: string, images?:
 export type Kept = "listed" | "behind";
 /** Why the last press did not send. `requestId`: of a request that may still have arrived. */
 export interface Notice {
-  why: RpcError | "withdrawn" | "repeated" | "storage" | "checking";
+  why: RpcError | "changed" | "uncertain" | "withdrawn" | "repeated" | "storage" | "checking";
   requestId?: string;
   kept?: Kept;
 }
 export function unsentText({ why, kept }: Notice): string {
+  if (why === "changed") return "다른 창에서 초안이 바뀌었습니다. 최신 초안을 확인한 뒤 다시 보내세요.";
+  if (why === "uncertain") return "결과 확인 필요. 대화에서 지시가 전달됐는지 먼저 확인하세요.";
   if (kept === "listed") return "앞의 지시를 보냈는지 확인하지 못했습니다. 이미 보냈을 수 있으니 대화에서 확인하세요.";
   if (why === "checking") return withKept("앞의 지시를 보냈는지 확인하는 중이라 보내지 않았습니다.", kept);
   if (why === "storage") return withKept("보낼 지시를 저장하지 못했습니다. 저장 공간을 확인한 뒤 다시 보내세요.", kept);
@@ -364,6 +354,7 @@ export const isOutAsText = (task: string, draft = draftOf(task)) =>
   !!draft.late && !!outAs(task, contentKey(withParts(task, plain(draft))));
 
 export interface Outgoing {
+  stamp?: string;
   parts?: SentParts;
   content: ChatContent;
   /** The draft it was taken from. */
@@ -378,7 +369,30 @@ export function outgoing(task: string): Outgoing {
   const parts: SentParts | undefined =
     images.length || quotes.length ? { images: images.map((i) => i.id), quotes: quotes.map((q) => q.id) } : undefined;
   if (parts && quotes.length) parts.edits = Object.fromEntries(quotes.map((q) => [q.id, q.edit]));
-  return { content: withParts(task, content), text: draft.text.trim(), version: draft.version, parts };
+  return {
+    content: withParts(task, content),
+    text: draft.text.trim(),
+    version: draft.version,
+    parts,
+    stamp: stampOf(task),
+  };
+}
+
+function sameSnapshot(task: string, out: Omit<Outgoing, "version">, version: number, afterStop = false) {
+  const draft = draftOf(task);
+  if (
+    (!afterStop || !wroteHereSince(task, version)) &&
+    (out.stamp !== stampOf(task) || draft.version !== version || draft.text.trim() !== out.text)
+  )
+    return false;
+  const saved = storedParts(task);
+  if (!saved || saved.pending.length) return false;
+  const { images, quotes } = saved;
+  if (!out.parts) return !images.length && !quotes.length;
+  return (
+    sameParts(out.parts, { images: images.map((i) => i.id), quotes: quotes.map((q) => q.id) }) &&
+    quotes.every((q) => q.edit === out.parts?.edits?.[q.id])
+  );
 }
 
 const startsWith = (draft: string, text: string) => draft.startsWith(text) && /^(\s|$)/.test(draft.slice(text.length));
@@ -419,30 +433,47 @@ export async function post(
     request: Pick<SubmitInstruction, "requestId" | "content" | "how">,
     during: (rpc: () => Promise<QueuedInstruction>) => Promise<QueuedInstruction>,
   ) => Promise<QueuedInstruction | undefined>,
+  afterStop = false,
 ): Promise<{ how: SendHow } | { notice: Notice } | undefined> {
   const { content } = out;
   const task = feed.id;
-  const draft = draftOf(task);
-  if (content.type === "command" && draft.late && draft.version === version) {
-    // From here on the mark is the draft's own: a window that is opened anew repeats the command too.
-    useDrafts.getState().write(task, draft.text, { name: content.name, origin: draft.origin });
-    version = draftOf(task).version;
-  }
-  const book = read();
-  const active = activeAttempts();
-  const blocked = (why: "checking" | "storage") => ({ notice: { why, kept: keep(feed, out) } });
-  if (out.parts && checking(task, { ...out, version }, active)) {
-    changed();
-    return blocked("checking");
-  }
   const hash = textHash(contentKey(content));
-  const prior = heldFor(book, task, hash, out.parts, active);
-  const sent: Sent = prior ?? { task, hash, how, parts: out.parts, requestId: crypto.randomUUID() };
-  let running = start(book, sent, active);
-  if (!running) return blocked("storage");
+  const blocked = (why: "checking" | "storage") => ({ notice: { why, kept: keep(feed, out) } });
+  const prepare = () => {
+    const shared = sharedDraft(task);
+    if (shared === "storage" || !sharedBook() || unsavedParts(task)) return blocked("storage");
+    if (shared !== "same" || composingDrafts.has(task) || !sameSnapshot(task, out, version, afterStop))
+      return { notice: { why: "changed" as const } };
+    const draft = draftOf(task);
+    const command = content.type === "command" && draft.late ? content.name : undefined;
+    if (draft.version === version && (command || (draft.text && !out.stamp))) {
+      // Stamp legacy drafts before recording their number. A late command
+      // must also survive a reload before the command list arrives.
+      if (command) useDrafts.getState().write(task, draft.text, { name: command, origin: draft.origin });
+      else useDrafts.getState().set(task, draft.text);
+      version = draftOf(task).version;
+      out.stamp = stampOf(task);
+      if (sharedDraft(task) !== "same") return blocked("storage");
+    }
+    const book = read();
+    const active = activeAttempts();
+    if (out.parts && checking(task, { ...out, version }, active)) {
+      changed();
+      return blocked("checking");
+    }
+    const prior = heldFor(book, task, hash, out.parts, active);
+    const sent: Sent = prior ?? { task, hash, how, stamp: out.stamp, parts: out.parts, requestId: crypto.randomUUID() };
+    const running = start(book, sent, active);
+    if (!running) return blocked("storage");
+    if (!prior) firstSent.set(sent.requestId, { text: out.text, version });
+    return { sent, running, prior, first: firstSent.get(sent.requestId) };
+  };
+  const prepared = await writing(prepare);
+  if (!prepared) return { notice: { why: "storage" } };
+  if (prepared.notice) return { notice: prepared.notice };
+  const { sent, prior, first } = prepared;
+  let running: ReturnType<typeof start> = prepared.running;
   const { requestId, parts: sentParts } = sent;
-  if (!prior) firstSent.set(requestId, { text: out.text, version });
-  const first = firstSent.get(requestId);
   const anew = !!prior && first?.version !== version;
   const finish = (result: Result) => {
     finishAttempt(running?.attempt, result);
@@ -451,60 +482,100 @@ export async function post(
   // A question is an answer to the RPC. Its dialog may be left open indefinitely.
   const during = async (rpc: () => Promise<QueuedInstruction>) => {
     if (!running) {
-      const current = read();
-      const live = activeAttempts();
-      const retry = heldFor(current, task, hash, out.parts, live);
-      if (checking(task, { ...out, version }, live) || (retry && retry.requestId !== requestId))
-        throw new Blocked("checking");
-      running = start(current, sent, live);
+      running = await writing(() => {
+        if (unsavedParts(task) || !sharedBook()) throw new Blocked("storage");
+        if (composingDrafts.has(task)) throw new Blocked("changed");
+        const current = read();
+        const live = activeAttempts();
+        const retry = heldFor(current, task, hash, out.parts, live);
+        if (
+          sharedDraft(task) !== "same" ||
+          !sameSnapshot(task, out, version) ||
+          checking(task, { ...out, version }, live) ||
+          (retry && retry.requestId !== requestId)
+        )
+          throw new Blocked("checking");
+        return start(current, sent, live);
+      });
       if (!running) throw new Blocked("storage");
     }
     try {
       return await rpc();
     } catch (error) {
       if (
-        sentParts &&
         error instanceof RpcError &&
         (error.code === "agents.folder_trust" ||
           error.code === "agents.work_running" ||
           error.code === "agents.seats_full")
       )
-        finish("cancel");
+        await writing(() => finish("cancel"));
       throw error;
     }
   };
   const answered = () => {
     if (!sentParts) settled(requestId);
     firstSent.delete(requestId);
-    returned(task, requestId);
+    returned(task, requestId, "submission");
   };
   const way: SubmitInstruction["how"] =
     typeof sent.how === "string" ? { type: sent.how } : { type: "steer", turn: sent.how.steer };
   try {
     const row = await call({ requestId, content, how: way }, during);
     if (!row) {
-      finish("cancel");
-      if (sentParts) firstSent.delete(requestId);
-      keep(feed, out, prior?.requestId);
+      await writing(() => {
+        finish("cancel");
+        if (sentParts) firstSent.delete(requestId);
+        else if (prior?.outcome !== "unknown") {
+          const book = read();
+          const held = book.sent.find((row) => row.requestId === requestId);
+          if (held) {
+            held.outcome = "dismissed";
+            write(book);
+          }
+        }
+        keep(feed, out, prior?.requestId);
+      });
       return undefined;
     }
-    finish("answered");
-    answered();
-    const why = row.state === "withdrawn" ? "withdrawn" : anew && row.state === "accepted" ? "repeated" : undefined;
-    if (sentParts && why !== "withdrawn") useParts.getState().sent(task, sentParts);
-    if (why) return { notice: { why, kept: keep(feed, out) } };
-    if (!sentParts) takeSent(task, out.text, version);
-    else if (first) takeSent(task, first.text, first.version);
-    return { how: sent.how };
+    const result = await writing(() => {
+      // Two windows can receive the same answer in either order. Once the
+      // original has been consumed, do not restore it as a failed retry.
+      const consumed = sent.stamp === out.stamp && (stampOf(task) !== out.stamp || sharedDraft(task) === "changed");
+      const why =
+        row.state === "withdrawn"
+          ? "withdrawn"
+          : anew && !consumed && row.state === "accepted"
+            ? "repeated"
+            : undefined;
+      // A deliberate retry can be from a later edit. Clear that press only
+      // when the daemon took it and it wasn't an already accepted instruction.
+      const original = !sentParts || (sent.stamp && sent.stamp === out.stamp) ? { text: out.text, version } : first;
+      if (
+        why !== "withdrawn" &&
+        !consume(task, sentParts, why ? undefined : original, sentParts ? sent.stamp : out.stamp)
+      ) {
+        finish("lost");
+        return { notice: { why: "uncertain", requestId } } as const;
+      }
+      finish("answered");
+      answered();
+      if (why) return { notice: { why, kept: keep(feed, out) } } as const;
+      return { how: sent.how };
+    });
+    return result ?? { notice: { why: "uncertain", requestId } };
   } catch (failed) {
-    if (failed instanceof Blocked) {
-      firstSent.delete(requestId);
-      return blocked(failed.why);
-    }
-    const why = asRpcError(failed);
-    const lost = unanswered(why);
-    finish(lost ? "lost" : "refused");
-    if (!lost) answered();
-    return { notice: { why, requestId, kept: keep(feed, out, lost ? requestId : undefined) } };
+    const result = await writing(() => {
+      if (failed instanceof Blocked) {
+        firstSent.delete(requestId);
+        if (failed.why === "changed") return { notice: { why: "changed" } } as const;
+        return blocked(failed.why);
+      }
+      const why = asRpcError(failed);
+      const lost = unanswered(why);
+      finish(lost ? "lost" : "refused");
+      if (!lost) answered();
+      return { notice: { why, requestId, kept: keep(feed, out, lost ? requestId : undefined) } };
+    });
+    return result ?? { notice: { why: "uncertain", requestId } };
   }
 }

@@ -20,7 +20,8 @@ const MAYBE = "앞의 지시를 보냈는지 확인하지 못했습니다. 이�
 beforeEach(() => {
   localStorage.clear();
   useParts.setState({ parts: {} });
-  useDrafts.setState({ text: { c: "대신 할 일" }, marks: {}, revisions: {}, added: {} });
+  useDrafts.setState({ text: {}, marks: {}, revisions: {}, added: {} });
+  useDrafts.getState().set("c", "대신 할 일");
   useSending.setState({ keys: {} });
   forgetWindow();
   forgetMessage("c");

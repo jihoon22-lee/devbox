@@ -4,6 +4,7 @@ import { type RpcClient, RpcError } from "../../../rpc/client";
 import type { MaskedText } from "../../../rpc/gen/rpc";
 import { sameChildAnswer, savedChildAnswer, useParts, wasDeleted } from "../chat/parts/parts";
 import { appended, draftOf, useDrafts } from "../detail/drafts";
+import { writing } from "../detail/writing";
 import { INPUT_BYTES, MASK_BYTES, QUOTES } from "../limits";
 import { type AgentTask, isChat } from "../model";
 import { bytesOf, canChange, hashOf, type Quote, type QuoteSource, sameFile, terminalText } from "./quote";
@@ -140,11 +141,12 @@ export async function addQuote(
   try {
     const quote = await prepareQuote(client, from);
     if (typeof quote === "string") return quote;
-    if (replace && !replace.active()) return "closed";
-    // Serialize the shared draft read and write, even in separate webviews.
-    if (quote.source.kind === "child" && navigator.locks)
-      return await navigator.locks.request("devbox.childQuote", () => putQuote(task, quote));
-    return putQuote(task, quote, replace?.id);
+    return (
+      (await writing(() => {
+        if (replace && !replace.active()) return "closed";
+        return putQuote(task, quote, replace?.id);
+      })) ?? "storage"
+    );
   } finally {
     pending(-1);
   }

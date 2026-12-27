@@ -21,6 +21,7 @@ import { useDeleted } from "../history/deleted";
 import { useAgentsData } from "../hooks";
 import { type AgentTask, isChat, stateLabel, taskFolder, taskPlace, toolLabel } from "../model";
 import { RecoverQuotes } from "../past/MoveNotices";
+import { RecoverMove } from "../past/RecoverMove";
 import { useAgentsUi } from "../ui";
 import { AgentActions } from "./AgentActions";
 import { AgentHeader } from "./AgentHeader";
@@ -203,6 +204,9 @@ export function AgentDetail({
         popout={popout}
       />
       {task.wasChat && task.mode === "cli" && <RecoverQuotes key={id} id={id} closed={task.state === "closed"} />}
+      {(isChat(task) || task.wasChat) && (
+        <RecoverMove id={id} terminal={task.mode === "cli" && task.state !== "closed"} />
+      )}
       <QueryError query={detail} />
       <QueryError query={sessions} />
       <AgentActions

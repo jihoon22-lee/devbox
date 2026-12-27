@@ -1,19 +1,30 @@
 import { useSyncExternalStore } from "react";
 import { create } from "zustand";
 import type { ChatConversation } from "../../../rpc/gen/rpc";
+import { contentText } from "../chat/content";
 import { partsOf, useParts } from "../chat/parts/parts";
 import { subscribeParts } from "../chat/parts/status";
 import { uploadsOf } from "../chat/parts/upload";
 import { isEdited, useQueueEdits } from "../chat/queueEditing";
 import { returns } from "../chat/submission";
 import { activeAttempts } from "../chat/submitAttempts";
-import { storedEdits, useSending } from "../detail/drafts";
+import { otherEdits, storedEdits, useSending } from "../detail/drafts";
 import { usePendingQuotes } from "../quotes/addQuote";
 
 export const useQueueVisit = create<{ request?: { task: string } }>(() => ({}));
 
+export function reservations(chat: ChatConversation) {
+  const rows = chat.queue.items.filter((r) => r.state === "queued");
+  return {
+    versions: rows.map(({ id, version }): [string, number] => [id, version]),
+    text: rows.map(({ content }) => contentText(content)).join("\n\n"),
+  };
+}
+
 function changed(task: string) {
-  return [useQueueEdits.getState().edits[task], storedEdits()[task]].filter((edit) => !!edit && isEdited(edit));
+  return [useQueueEdits.getState().edits[task], storedEdits()[task], otherEdits()[task]].filter(
+    (edit) => !!edit && isEdited(edit),
+  );
 }
 
 /** Picks not yet inserted have no masked text to carry across. */

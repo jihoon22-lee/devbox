@@ -3,6 +3,7 @@ import type { ChatContent, QueuedInstruction } from "../../../rpc/gen/rpc";
 import {
   composingDrafts,
   followEdits,
+  otherEdits,
   type QueueEditing,
   sameEdit,
   storedEdits,
@@ -25,6 +26,17 @@ export const useQueueEdits = create<{
   edits: storedEdits(),
   set: (task, edit) => {
     const { [task]: before, ...others } = get().edits;
+    if (!edit && before) {
+      const other = otherEdits()[task];
+      if (other) {
+        const next = sameEdit(other, before) ? storedEdits()[task] : other;
+        if (next && !sameEdit(next, before)) {
+          set({ edits: { ...others, [task]: next } });
+          storeEdit(task, undefined, before);
+          return;
+        }
+      }
+    }
     // An edit begun in another window has no box here until this row is opened.
     const opening = edit && edit.instruction !== before?.instruction;
     const seen = opening ? storedEdits()[task] : before;
@@ -83,8 +95,8 @@ export type EditPlace =
 
 /**
  * Where an instruction that is being edited is now. `gone`: what `Feed.gone` says of it. `sentText`: what went
- * out, as far as its row is held. Texts are compared, not versions: one that was to go out and came back has
- * another version and the same text.
+ * out, as far as its row is held. A reservation can have been edited back to the
+ * original text. Only pre-versioned drafts need the text-only comparison.
  */
 export function editPlace(
   edit: QueueEditing,
@@ -103,7 +115,8 @@ export function editPlace(
     if (edited && key === contentKey(mine)) return { state: "saved" };
     if (row.state === "sending" || row.state === "unknown") return { state: row.state };
     const { version, content } = row;
-    return key === edit.original ? { state: "open", version } : { state: "changed", version, content };
+    const unchanged = key === edit.original && (edit.version === undefined || edit.version === version);
+    return unchanged ? { state: "open", version } : { state: "changed", version, content };
   }
   switch (gone) {
     case "sent":

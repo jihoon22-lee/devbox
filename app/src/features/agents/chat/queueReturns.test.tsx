@@ -115,7 +115,7 @@ test.each(["초안으로 옮기기", "닫기"])("a window drawn anew only offers
   await screen.findByText(LOST);
   expect(screen.getByText("u의 글")).toBeInTheDocument();
   expect(useDrafts.getState().text.c).toBe("초안");
-  fireEvent.click(screen.getByRole("button", { name }));
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name })));
   expect(screen.queryByText(LOST)).not.toBeInTheDocument();
   expect(useDrafts.getState().text.c).toBe(name === "닫기" ? "초안" : "초안\n\nu의 글");
 });
@@ -128,7 +128,7 @@ test("a window that did not ask only offers a returned text", async () => {
   await chat.read([]);
   await screen.findByText(LOST);
   expect(useDrafts.getState().text.c).toBe("초안");
-  fireEvent.click(screen.getByRole("button", { name: "초안으로 옮기기" }));
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: "초안으로 옮기기" })));
   expect(useDrafts.getState().text.c).toBe("초안\n\nu의 글");
 });
 

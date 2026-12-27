@@ -7,6 +7,7 @@ import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Button } from "../../../ui";
 import { useKept } from "../../../workbench/kept";
 import { useAgentResult } from "../detail/data";
+import { writing } from "../detail/writing";
 import { type AgentTask, ownWorktree } from "../model";
 import { useQueueVisit } from "../past/moveWriting";
 import s from "./Chat.module.css";
@@ -22,7 +23,7 @@ import { QueueItem } from "./QueueItem";
 import { queueOrder, useQueueEdits } from "./queueEditing";
 import { usePassedFocus } from "./queueFocus";
 import { QueueButton, QueueContext, QueueRow, type QueueWork } from "./queueParts";
-import { restore, takeBack, useLostReturns } from "./queueReturns";
+import { ReturnStorage, restore, takeBack, useLostReturns } from "./queueReturns";
 import { checkRecord, forgetCheck, type RecordCheck, useRecordCheck } from "./recordCheck";
 import { asRpcError, returned } from "./submission";
 import { PassingButton } from "./toComposer";
@@ -103,7 +104,7 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
   const apply = useAgentResult();
   const ask = useAskFirst();
   const { state } = useRpcSession();
-  const [failure, setFailure] = useKept<RpcError | undefined>(`chat.queue:${id}`, undefined);
+  const [failure, setFailure] = useKept<RpcError | string | undefined>(`chat.queue:${id}`, undefined);
   const listId = useId();
   /** The user opened the line that a low pane has for the list while a request waits. */
   const [opened, setOpened] = useState(false);
@@ -112,7 +113,11 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
   // The texts on their way back are in the storage, which tells nobody.
   const [, setDrawn] = useState(0);
   const redraw = () => setDrawn((drawn) => drawn + 1);
-  const lost = useLostReturns(feed, items, () => setFailure(undefined));
+  const afterRestore = (ok: boolean) => {
+    setFailure(ok ? undefined : "결과 확인 필요. 초안에 저장하지 못해 예약한 글을 따로 보관했습니다.");
+    redraw();
+  };
+  const lost = useLostReturns(feed, items, afterRestore);
   const check = useRecordCheck(id);
   const edited = useQueueEdits(({ edits }) => edits[id]?.instruction);
   const { ahead, behind } = useSplit(items, edited);
@@ -141,7 +146,7 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
         // Until the list is read again it is drawn as it was, and a second press would come too late.
         if (await run()) await feed.restate();
       } catch (failed) {
-        setFailure(asRpcError(failed));
+        setFailure(failed instanceof ReturnStorage ? failed.message : asRpcError(failed));
       } finally {
         setBusy(undefined);
       }
@@ -187,10 +192,11 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
         feed.retry();
         return true;
       }),
-    edit: ({ id: instruction, content }) => {
+    edit: ({ id: instruction, content, version }) => {
       const command = content.type === "command" ? content.name : undefined;
       useQueueEdits.getState().set(id, {
         instruction,
+        version,
         original: contentKey(content),
         text: contentText(content),
         command,
@@ -298,12 +304,10 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
                         <LostNote
                           off={state !== "ready"}
                           restore={() => {
-                            restore(id, instruction);
-                            redraw();
+                            void restore(id, instruction).then((ok) => afterRestore(!!ok));
                           }}
                           close={() => {
-                            returned(id, instruction);
-                            redraw();
+                            void writing(() => returned(id, instruction)).then(redraw);
                           }}
                         />
                       )}
@@ -312,7 +316,13 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
                 </ul>
               )}
               <CheckedLine task={id} check={check} />
-              {failure && <p role="alert">{messageText(failure.code, failure.detail, failure.diagnosticId)}</p>}
+              {failure && (
+                <p role="alert">
+                  {typeof failure === "string"
+                    ? failure
+                    : messageText(failure.code, failure.detail, failure.diagnosticId)}
+                </p>
+              )}
             </section>
           </OpenedContext.Provider>
         </QueueContext.Provider>

@@ -3,6 +3,7 @@ import { type RpcClient, RpcError } from "../../../rpc/client";
 import type { AgentsError, TaskRef } from "../../../rpc/gen/rpc";
 import type { Seats } from "../delegation/SeatsDialog";
 import { markSending, useSending } from "../detail/drafts";
+import { writing } from "../detail/writing";
 import { contentKey } from "./content";
 import type { Feed } from "./feed";
 import { canPost, written } from "./parts/status";
@@ -91,8 +92,14 @@ export async function stopAndSend(
       last = { running: false, message: NOT_SENT };
       const checked = recheck ? await recheck() : draft;
       if (!checked) return;
-      const done = await post(feed, checked, "send", (request) =>
-        client.call("agents.submit", { id: task, generation, ...request }),
+      // The user confirmed the captured draft before the interrupt. An edit
+      // made in this box while the tool was stopping stays for the next send.
+      const done = await post(
+        feed,
+        checked,
+        "send",
+        (request) => client.call("agents.submit", { id: task, generation, ...request }),
+        true,
       );
       if (done && "notice" in done) {
         const { notice } = done;
@@ -118,7 +125,11 @@ export async function stopAndSend(
         .conversation()
         ?.queue.items.some(({ id, content }) => !listed.has(id) && contentKey(content) === key);
       // It was not sent now, but may have been before.
-      if (!reserved) last = { running: false, message: withKept(last.message, keep(feed, draft, outAs(task, key))) };
+      if (!reserved)
+        last = {
+          running: false,
+          message: withKept(last.message, await writing(() => keep(feed, draft, outAs(task, key)))),
+        };
     }
     release();
     markSending(task, false);
