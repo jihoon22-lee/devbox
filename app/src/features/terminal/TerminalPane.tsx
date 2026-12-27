@@ -4,11 +4,11 @@ import { Button, EmptyState } from "../../ui";
 import { closeTargets, requestFocus } from "../../workbench/open";
 import { usePane } from "../../workbench/pane";
 import { targetKey } from "../../workbench/target";
+import { TerminalView } from "./deferredTerminal";
 import { useBells } from "./focus";
 import { ShellElsewhere } from "./ShellElsewhere";
 import { useShellPlace } from "./shown";
 import s from "./TerminalPage.module.css";
-import { TerminalView } from "./TerminalView";
 import { useSessions } from "./useSessions";
 
 export function TerminalPane({ id }: { id: string }) {

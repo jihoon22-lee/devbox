@@ -40,7 +40,10 @@ it("narrow_width_stacks_response_below", async () => {
   });
   await setup();
   const split = () => screen.getByRole("separator", { name: "요청·응답 크기 조절" });
-  expect(split()).toHaveAttribute("aria-orientation", "vertical");
+  expect(await screen.findByRole("separator", { name: "요청·응답 크기 조절" })).toHaveAttribute(
+    "aria-orientation",
+    "vertical",
+  );
   pane.resize(700);
   expect(split()).toHaveAttribute("aria-orientation", "horizontal");
   expect(split().parentElement).toHaveAttribute("data-dir", "column");

@@ -9,10 +9,10 @@ import { startedHere } from "../../workbench/input";
 import { interrupted } from "../../workbench/open";
 import { useCurrentProject } from "../projects/store";
 import { ensureBottomSession, projectKey, readBottomSession, rememberBottomSession } from "./bottomSession";
+import { TerminalView } from "./deferredTerminal";
 import { ShellElsewhere } from "./ShellElsewhere";
 import { useShellPlace } from "./shown";
 import { demoteBottom } from "./shownPlaces";
-import { TerminalView } from "./TerminalView";
 import { useCreateSession, useSessions } from "./useSessions";
 
 /** Everything and unlinked share the one shell that belongs to no project. */

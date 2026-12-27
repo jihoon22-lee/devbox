@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { useRpcQuery } from "../../../rpc/query";
 import { useStartSource } from "../../../shell/startSource";
 import { Button, EmptyState, Tabs, useToasts } from "../../../ui";
+import { deferredScreen } from "../../../ui/deferredScreen";
 import { useKept, useKeptScroll } from "../../../workbench/kept";
 import { usePane } from "../../../workbench/pane";
 import { FolderView } from "../../folders/FolderView";
@@ -12,7 +13,6 @@ import { openPopout } from "../../terminal/popout";
 import { takePane } from "../../terminal/shownPlaces";
 import { usePopoutTitle } from "../../terminal/usePopoutTitle";
 import { useSessions } from "../../terminal/useSessions";
-import { ChatTab } from "../chat/ChatTab";
 import { requestHandled, useDueRequest } from "../chat/requested";
 import { TaskFilesProvider } from "../chat/taskFiles";
 import { forgetJump, useJump } from "../chat/useJumpTo";
@@ -36,6 +36,8 @@ import { type Review, ReviewTab } from "./ReviewTab";
 import { RunTab, useAgentRuns } from "./RunTab";
 import { TaskFold, UnfoldButton, useTaskFold } from "./TaskFold";
 import { TerminalTab } from "./TerminalTab";
+
+const ChatTab = deferredScreen("대화", async () => (await import("../chat/ChatTab")).ChatTab);
 
 /** The tab with what was said in a task: a conversation, or one that went on in a terminal. */
 const talkOf = (task?: AgentTask) => (!task ? undefined : isChat(task) ? "chat" : task.wasChat ? "past" : undefined);
@@ -81,7 +83,7 @@ export function AgentDetail({
   const tab = storedTab && tabs.some((item) => item.id === storedTab) ? storedTab : (tabs[0]?.id ?? "terminal");
   const setTab = (next: string) => useAgentsUi.getState().setDetailTab(id, next);
   const [review, setReview] = useKept<Review | undefined>(`review:${id}`, undefined);
-  const [focus, setFocus] = useState<number>();
+  const [focus, setFocus] = useState<{ request: number; mayFocus?: () => boolean }>();
   /** The last file a row of the conversation led to, and the tab that shows it. */
   const [asked, setAsked] = useState<{ tab: string; open: OpenRequest }>();
   if (asked?.open.replaceId && tab !== "files") setAsked(undefined);
@@ -133,18 +135,20 @@ export function AgentDetail({
     );
   // Asks the composer for the focus: the conversation's in its tab, or the one under the tabs.
   const instruct = () => {
+    const allowed = chat ? holdUser(paneKey) : undefined;
     if (chat) setTab("chat");
     // The box is not there while the conversation of before is read.
     else if (tab === "past") setTab("terminal");
-    setFocus((previous) => (previous ?? 0) + 1);
+    setFocus((previous) => ({ request: (previous?.request ?? 0) + 1, mayFocus: allowed }));
   };
   // Going to the terminal tab asks for the shell here, as opening the task does.
   const takeTerminal = () => {
     if (paneId !== undefined) takePane(paneId);
   };
   const showTerminal = () => {
-    mayFocus.current = undefined;
     takeTerminal();
+    // Taking this pane is itself a new shell selection. Watch for changes after it.
+    mayFocus.current = holdUser(paneKey);
     setTab("terminal");
     setTerminalFocus((previous) => (previous ?? 0) + 1);
   };
@@ -263,7 +267,7 @@ export function AgentDetail({
                 : undefined
             }
           >
-            <ChatTab onMoved={showTerminal} task={task} focusRequest={focus} popout={popout} />
+            <ChatTab onMoved={showTerminal} task={task} focusRequest={focus?.mayFocus} popout={popout} />
           </TaskFilesProvider>
         )}
         {tab === "terminal" && (
@@ -299,7 +303,7 @@ export function AgentDetail({
           agentId={id}
           agentState={task.state}
           disabled={!sessionAlive || task.toolExited}
-          focusRequest={focus}
+          focusRequest={focus?.request}
           onShowTerminal={showTerminal}
         />
       )}

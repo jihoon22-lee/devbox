@@ -12,7 +12,7 @@ import { documentTarget, targetKey } from "../../workbench/target";
 import { keyId } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { useProjectList } from "../projects/ProjectData";
-import { CodeEditor } from "./editor/CodeEditor";
+import { CodeEditor } from "./editor/deferredEditor";
 import { rememberPosition } from "./positions";
 import { useSource } from "./store";
 

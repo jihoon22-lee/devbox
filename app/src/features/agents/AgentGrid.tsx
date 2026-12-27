@@ -1,12 +1,12 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { Methods } from "../../rpc/gen/rpc";
 import { useRpcQuery } from "../../rpc/query";
-import { Button, EmptyState, useToasts } from "../../ui";
+import { Banner, Button, EmptyState, useToasts } from "../../ui";
 import { openTarget } from "../../workbench/open";
 import { useOptionalProjectData } from "../projects/ProjectData";
 import { scopeOf, useCurrentProject } from "../projects/store";
+import { TerminalView } from "../terminal/deferredTerminal";
 import { openPopout } from "../terminal/popout";
-import { TerminalView } from "../terminal/TerminalView";
 import { usePopoutTitle } from "../terminal/usePopoutTitle";
 import { useAgentSummary } from "./AgentData";
 import { AgentEmpty } from "./AgentEmpty";
@@ -22,12 +22,14 @@ type GitStat = Methods["agents.git_stats"]["result"]["items"][number];
 
 function Tile({
   task,
+  Preview,
   place,
   toolName,
   stat,
   onOpen,
 }: {
   task: AgentTask;
+  Preview: ReturnType<typeof TerminalView.useScreen>["View"];
   place: string;
   toolName: string;
   stat?: GitStat;
@@ -57,7 +59,7 @@ function Tile({
         {isChat(task) ? (
           <p>대화로 실행하는 작업입니다</p>
         ) : task.terminalId ? (
-          <TerminalView id={task.terminalId} readOnly scale={Math.max(0.75, width / 1000)} />
+          Preview && <Preview id={task.terminalId} readOnly scale={Math.max(0.75, width / 1000)} />
         ) : (
           <p>{task.state === "preparing" ? "터미널을 준비하는 중…" : "연결된 터미널이 없습니다"}</p>
         )}
@@ -111,6 +113,8 @@ export function AgentGrid({
   const openTasks = tasks.filter((task) => task.state !== "closed");
   const filterActive = isAgentFilterActive(filter, scope);
   const visibleTasks = filterActive ? filterTasks(openTasks, filter, scope) : openTasks;
+  const previews = visibleTasks.some((task) => !isChat(task) && !!task.terminalId);
+  const { View: Preview, retry } = TerminalView.useScreen(previews);
   const columns = visibleTasks.length < 5 ? 2 : visibleTasks.length < 10 ? 3 : 4;
   return (
     <div className={s.wrap}>
@@ -118,6 +122,7 @@ export function AgentGrid({
         {(openTasks.length > 0 || filterActive) && (
           <AgentFilterBar tasks={openTasks} profiles={profiles} includeClosed={false} />
         )}
+        {previews && !Preview && !retry && <span role="status">터미널 미리보기를 여는 중…</span>}
         <Button
           size="sm"
           onClick={() =>
@@ -129,6 +134,18 @@ export function AgentGrid({
           새 창으로
         </Button>
       </div>
+      {previews && retry && (
+        <Banner
+          tone="danger"
+          actions={
+            <Button size="sm" onClick={retry}>
+              터미널 미리보기 다시 시도
+            </Button>
+          }
+        >
+          터미널 미리보기를 불러오지 못했습니다.
+        </Banner>
+      )}
       {!openTasks.length ? (
         // It reads the shared lists, so only an empty grid needs them.
         <AgentEmpty />
@@ -151,6 +168,7 @@ export function AgentGrid({
             <Tile
               key={task.id}
               task={task}
+              Preview={Preview}
               place={taskPlace(task, projects?.data?.items, home)}
               toolName={toolLabel(profiles, task.profile)}
               stat={stats?.get(task.id)}

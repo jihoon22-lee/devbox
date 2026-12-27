@@ -2,6 +2,7 @@ import { ExternalLink, Link2, ListTree, MoveHorizontal, SquareSplitHorizontal, S
 import { useMemo, useRef } from "react";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Banner, Button, EmptyState, IconButton } from "../../ui";
+import { deferredScreen } from "../../ui/deferredScreen";
 import { useKept } from "../../workbench/kept";
 import { requestFocus } from "../../workbench/open";
 import { usePane } from "../../workbench/pane";
@@ -11,7 +12,6 @@ import { setFavorite } from "./actions";
 import { CompareView } from "./CompareView";
 import { InsertSummary } from "./InsertSummary";
 import { useLinkRelated } from "./LinkRelatedDialog";
-import { NoteBody } from "./NoteBody";
 import { NoteTaskButton } from "./NoteTaskButton";
 import { useVaultNotes } from "./noteMemory";
 import { EDIT_FAILED, useNoteMode, whyNotView } from "./noteMode";
@@ -27,6 +27,8 @@ import { SaveStatus } from "./SaveStatus";
 import { useSubPage } from "./SubPageDialog";
 import { useNoteTree } from "./useNoteTree";
 import { ViewSwitch } from "./ViewSwitch";
+
+const NoteBody = deferredScreen("노트", async () => (await import("./NoteBody")).NoteBody);
 
 /** What the user chose last: a new pane starts with it, so a preview stays on while going through notes. */
 const last = { preview: false, ratio: 0.5, outline: true, backlinks: true };

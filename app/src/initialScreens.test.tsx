@@ -1,0 +1,49 @@
+import { act, render, screen } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
+import { App } from "./App";
+import { ApiBackendProvider } from "./features/tools/api/backend";
+import { FakeBackend } from "./features/tools/api/test-backend";
+import { useToolsView } from "./features/tools/toolsView";
+import { KINDS } from "./workbench/kinds";
+
+// Measure module evaluation, not just whether a screen happened to draw an element.
+const { evaluated, screenModule } = vi.hoisted(() => {
+  const evaluated: string[] = [];
+  const screenModule = (name: string) => {
+    evaluated.push(name);
+    return { [name]: () => <p>{name}</p> };
+  };
+  return { evaluated, screenModule };
+});
+vi.mock("./features/terminal/TerminalView", () => screenModule("TerminalView"));
+vi.mock("./features/agents/chat/ChatTab", () => screenModule("ChatTab"));
+vi.mock("./features/tools/api/ApiWorkspace", () => screenModule("ApiWorkspace"));
+vi.mock("./features/tools/api/realtime/WsPanel", () => screenModule("WsPanel"));
+vi.mock("./features/tools/api/ImportDialog", () => screenModule("ImportDialog"));
+vi.mock("./features/settings/SettingsPage", () => screenModule("SettingsPage"));
+vi.mock("./features/source/editor/CodeEditor", () => screenModule("CodeEditor"));
+vi.mock("./features/source/GitPane", () => screenModule("GitPane"));
+vi.mock("./features/notes/NoteBody", () => screenModule("NoteBody"));
+
+test("loading the application and its pane registry never evaluates inactive screens", async () => {
+  expect(App).toBeTypeOf("function");
+  expect(evaluated).toEqual([]);
+  const page = KINDS.page!;
+  const view = render(<>{page.render({ kind: "page", name: "settings" })}</>);
+  await screen.findByText("SettingsPage");
+  expect(evaluated).toEqual(["SettingsPage"]);
+  useToolsView.getState().show({ view: "api", tool: "websocket" });
+  view.rerender(
+    <ApiBackendProvider backend={new FakeBackend()}>{page.render({ kind: "page", name: "tools" })}</ApiBackendProvider>,
+  );
+  await screen.findByText("WsPanel");
+  expect(evaluated).toEqual(["SettingsPage", "WsPanel"]);
+  act(() => useToolsView.getState().show({ view: "api" }));
+  await screen.findByText("ApiWorkspace");
+  expect(evaluated).toEqual(["SettingsPage", "WsPanel", "ApiWorkspace"]);
+  act(() => useToolsView.getState().show({ view: "api", tool: "import" }));
+  await screen.findByText("ImportDialog");
+  expect(evaluated).toEqual(["SettingsPage", "WsPanel", "ApiWorkspace", "ImportDialog"]);
+  view.rerender(<>{page.render({ kind: "page", name: "settings" })}</>);
+  expect(screen.getByText("SettingsPage")).toBeVisible();
+});

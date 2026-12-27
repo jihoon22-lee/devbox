@@ -3,8 +3,8 @@ import { useState } from "react";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { useStartSource } from "../../shell/startSource";
 import { EmptyState } from "../../ui";
+import { TerminalView } from "./deferredTerminal";
 import s from "./TerminalPage.module.css";
-import { TerminalView } from "./TerminalView";
 import { usePopoutTitle } from "./usePopoutTitle";
 export function PopoutTerminal() {
   const { id } = useParams({ strict: false }) as { id?: string };

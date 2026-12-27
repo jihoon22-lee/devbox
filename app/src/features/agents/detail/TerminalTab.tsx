@@ -1,9 +1,9 @@
 import { EmptyState } from "../../../ui";
 import { requestFocus } from "../../../workbench/open";
 import { usePane } from "../../../workbench/pane";
+import { TerminalView } from "../../terminal/deferredTerminal";
 import { ShellElsewhere } from "../../terminal/ShellElsewhere";
 import { useShellPlace } from "../../terminal/shown";
-import { TerminalView } from "../../terminal/TerminalView";
 import type { AgentTask } from "../model";
 import s from "./Detail.module.css";
 
