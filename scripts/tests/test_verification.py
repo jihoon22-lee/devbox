@@ -12,6 +12,7 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -171,6 +172,73 @@ raise SystemExit(7)
             self.assertNotIn(f'run-{i:032x}.json', remaining)
         for i in range(6, 25):
             self.assertIn(f'run-{i:032x}.json', remaining)
+
+
+class CheckTempDir(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.temp = self.root / 'parent' / 'tmp'
+        self.temp.mkdir(parents=True)
+        self.other = self.root / 'other'
+        self.other.mkdir()
+        self.boundary = self.root.parent
+
+    def check_children(self, expected):
+        main = runpy.run_path(str(ROOT / 'scripts/check-inner.py'))['main']
+        used = {}
+        stat = Path.stat
+
+        def device(path, *args, **kwargs):
+            if path == self.boundary:
+                return SimpleNamespace(st_dev=-1)
+            return stat(path, *args, **kwargs)
+
+        def capture(command, *, env=None, **_):
+            used[tuple(command)] = (os.environ if env is None else env).get('TMPDIR')
+            raise OSError('stub all children')
+
+        with (patch.dict(os.environ, TMPDIR=str(self.temp)),
+              patch.dict(main.__globals__, FALLBACK_TMP=self.other),
+              patch.object(Path, 'stat', device), patch.object(subprocess, 'Popen', capture),
+              patch.object(signal, 'signal'), patch('builtins.print')):
+            self.assertEqual(main(), 1)
+            self.assertEqual(os.environ['TMPDIR'], str(self.temp))
+        workspace, = [c for c in used if c[:3] == ('cargo', 'test', '--workspace')]
+        self.assertEqual(used.pop(workspace), str(expected))
+        self.assertEqual(set(used.values()), {str(self.temp)})
+
+    def test_only_workspace_tests_move_out_of_a_repository(self):
+        (self.temp.parent / '.git').touch()
+        self.check_children(self.other)
+        self.boundary = self.temp.parent
+        self.check_children(self.temp)
+
+    def test_unset_tmpdir_uses_linux_default_even_with_temp_set(self):
+        choose = runpy.run_path(str(ROOT / 'scripts/check-inner.py'))['workspace_env']
+        with (patch.dict(os.environ, TEMP=str(self.temp)),
+              patch.dict(choose.__globals__, FALLBACK_TMP=self.other, under_git=lambda p: p == Path('/tmp'))):
+            os.environ.pop('TMPDIR', None)
+            self.assertEqual(choose()['TMPDIR'], str(self.other))
+            self.assertNotIn('TMPDIR', os.environ)
+
+    def test_resolves_temp_links_and_counts_a_dangling_git_link(self):
+        (self.temp / '.git').symlink_to('absent')
+        alias = self.root / 'link'
+        alias.symlink_to(self.temp)
+        self.temp = alias
+        self.check_children(self.other)
+
+    def test_keeps_clean_temp_or_an_unusable_fallback(self):
+        self.check_children(self.temp)
+        (self.temp / '.git').mkdir()
+        with patch.object(os, 'access', return_value=False):
+            self.check_children(self.temp)
+        (self.other / '.git').mkdir()
+        self.check_children(self.temp)
+        self.other = self.root / 'missing'
+        self.check_children(self.temp)
 
 
 class CheckSequence(unittest.TestCase):
