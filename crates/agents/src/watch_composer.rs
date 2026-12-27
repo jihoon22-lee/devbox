@@ -13,6 +13,10 @@ pub(crate) enum Region {
         end: usize,
     },
     Nothing,
+    /// A focused choice or shell picker is visible, but its last row
+    /// has not finished painting yet. This can block a send, never grant one.
+    Redrawing(&'static str),
+    Picker,
 }
 
 pub(crate) fn composer(hooks: Hooks) -> Option<fn(&str) -> Region> {
@@ -36,19 +40,61 @@ fn frame(rows: &[&str]) -> Option<(usize, usize)> {
     (top.trim_end() == bottom.trim_end()).then_some((upper, lower))
 }
 
+fn unfinished(last: &str, full: &str) -> bool {
+    let last = last.trim();
+    last.len() >= 4 && last.len() < full.len() && full.starts_with(last)
+}
+
+fn selected_trust(rows: &[&str], title: &str, choice: &str, next: &str) -> bool {
+    let mut tail = rows
+        .iter()
+        .rev()
+        .map(|row| row.trim())
+        .filter(|row| !row.is_empty());
+    tail.next().is_some_and(|last| unfinished(last, next))
+        && tail.next() == Some(choice)
+        && tail.take(20).any(|row| row == title)
+}
+
 fn claude(capture: &str) -> Region {
     let rows: Vec<_> = capture.lines().collect();
-    if let Some((top, _)) = frame(&rows)
+    if selected_trust(
+        &rows,
+        "Accessing workspace:",
+        "❯ No, exit",
+        "Yes, I trust this folder",
+    ) {
+        return Region::Redrawing(crate::family_patterns::REASON_TRUST);
+    }
+    if let Some((top, bottom)) = frame(&rows)
         && let Some(rest) = rows[top + 1].strip_prefix(['>', '❯'])
-        && rest.trim_matches([' ', '\t', '\u{a0}']).is_empty()
     {
-        return Region::Nothing;
+        if rest.trim_matches([' ', '\t', '\u{a0}']).is_empty() {
+            return Region::Nothing;
+        }
+        // An intact ordinary composer with its shortcut footer separates
+        // quoted choices and examples in the transcript from a live prompt.
+        if rest.starts_with(char::is_whitespace)
+            && rows[bottom + 1..]
+                .iter()
+                .any(|row| row.trim() == "? for shortcuts")
+        {
+            return Region::From(bottom + 1);
+        }
     }
     Region::LastRows
 }
 
 fn pi(capture: &str) -> Region {
     let rows: Vec<_> = capture.lines().collect();
+    if selected_trust(
+        &rows,
+        "Trust project folder?",
+        "→ Trust",
+        "Trust parent folder",
+    ) {
+        return Region::Redrawing(crate::family_patterns::REASON_TRUST);
+    }
     if let Some((top, bottom)) = frame(&rows)
         && rows[bottom + 1..].iter().any(|s| !s.trim().is_empty())
     {
@@ -65,6 +111,21 @@ fn opencode(capture: &str) -> Region {
         && end > 0
         && rows[end - 1].trim_start().starts_with('┃')
     {
+        if rows[end - 1]
+            .trim()
+            .strip_prefix('┃')
+            .is_some_and(|row| row.trim() == "Shell")
+            && rows[end + 1..]
+                .iter()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .next_back()
+                .is_some_and(|last| {
+                    last.starts_with("esc exit ") && unfinished(last, "esc exit shell mode")
+                })
+        {
+            return Region::Redrawing(crate::family_patterns::REASON_SHELL);
+        }
         return Region::From(end + 1);
     }
     Region::LastRows
@@ -77,6 +138,26 @@ fn status(row: &str) -> bool {
             || row.contains(" · ~/")
             || row.contains("% context left")
             || row.trim().split(" · ").any(|item| item == "Ready"))
+}
+
+// A centered picker can have a normal-looking composer below it.
+// Require both the adjacent control footer and a focused numbered choice.
+// An older picker followed by transcript output no longer owns the prompt.
+fn picker_above(rows: &[&str]) -> bool {
+    let mut lines = rows
+        .iter()
+        .rev()
+        .map(|r| r.trim())
+        .filter(|r| !r.is_empty());
+    if lines.next() != Some("enter select · esc back") {
+        return false;
+    }
+    // The selected row may be followed by several wrapped explanations.
+    lines.take(24).any(|r| {
+        r.strip_prefix("› ")
+            .and_then(|word| word.split_once(". "))
+            .is_some_and(|(number, label)| number.parse::<u16>().is_ok() && !label.is_empty())
+    })
 }
 
 fn codex_region(capture: &str) -> Region {
@@ -118,7 +199,9 @@ fn codex_region(capture: &str) -> Region {
         .next()
         .is_some_and(|word| word.starts_with(['!', '/', '?', '#', '@', '$']))
         || words.any(|word| word.starts_with(['@', '$']));
-    if question || menu {
+    if picker_above(&rows[..top]) {
+        Region::Picker
+    } else if question || menu {
         Region::LastRows
     } else {
         Region::CodexDraft { top, end }

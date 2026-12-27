@@ -199,7 +199,8 @@ fn regression_screens_are_judged_as_labelled() {
 
 #[test]
 fn regression_v110_screens_keep_their_verdicts() {
-    const KNOWN_MISSES: &[&str] = &[
+    // The former misses may improve independently. No other answer may regress.
+    const PREVIOUS_MISSES: &[&str] = &[
         "claude-claude-history-03",
         "claude-claude-history-06",
         "claude-half-drawn-01",
@@ -216,7 +217,66 @@ fn regression_v110_screens_keep_their_verdicts() {
     ];
     let rows = read(&fixtures().join("v110"), "screens.jsonl");
     assert_eq!(rows.len(), 360);
-    assert_eq!(count(&rows).misses, KNOWN_MISSES);
+    let result = count(&rows);
+    for id in &result.misses {
+        assert!(PREVIOUS_MISSES.contains(&id.as_str()), "new error: {id}");
+    }
+    let [tp, fp, missed, _] = result.total;
+    assert!(100 * tp >= 98 * (tp + fp), "precision");
+    assert!(100 * tp >= 98 * (tp + missed), "recall");
+    for (form, required) in [("plain", 100), ("ruled", 98)] {
+        let mut right = 0;
+        let mut total = 0;
+        for row in rows
+            .iter()
+            .filter(|row| row.waiting && row.box_type == form)
+        {
+            total += 1;
+            right += usize::from(!result.misses.contains(&row.id));
+        }
+        assert!(total > 0 && 100 * right >= required * total, "{form}");
+    }
+}
+
+#[test]
+fn a_wrapped_picker_owns_the_composer_only_until_the_tool_moves_on() {
+    let modal = "  Implement this plan?\n    › 1. Yes, implement this plan\n         Switch to Default\n         and start coding\n    2. Yes, clear context and implement\n         Fresh thread with this plan\n    3. No, stay in Plan mode\n         Continue planning\n    enter select · esc back";
+    let codex = builtin_patterns("codex");
+    for draft in ["Ask", "Ask\n  one\n  two\n  three\n  four\n  five"] {
+        let editor = format!("────────────\n› {draft}\n────────────\n  engine · /test");
+        assert!(matches_waiting(&codex, &format!("{modal}\n\n{editor}")));
+        assert!(!matches_waiting(
+            &codex,
+            &format!("{modal}\nworking\n{editor}")
+        ));
+    }
+}
+
+#[test]
+fn a_partial_picker_needs_its_own_context_and_a_followup_sample() {
+    for (tool, screen, quoted) in [
+        (
+            "claude",
+            " Accessing workspace:\n /tmp/example\n ❯ No, exit\n   Yes, I trust",
+            " ❯ No, exit\n   Yes, I trust",
+        ),
+        (
+            "pi",
+            "Trust project folder?\n /tmp/example\n → Trust\n Trust parent f",
+            "→ Trust\nTrust parent f",
+        ),
+        (
+            "opencode",
+            "┃ git status\n┃ Shell\n╹▀▀▀▀▀\n esc exit she",
+            "┃ Build\n╹▀▀▀▀▀\n esc exit she",
+        ),
+    ] {
+        let patterns = builtin_patterns(tool);
+        assert!(patterns.redrawing(screen), "{tool}");
+        assert!(matches_waiting(&patterns, screen), "{tool}");
+        assert!(!patterns.redrawing(quoted), "{tool}");
+        assert!(!matches_waiting(&patterns, quoted), "{tool}");
+    }
 }
 
 #[test]

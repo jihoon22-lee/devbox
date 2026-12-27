@@ -52,6 +52,11 @@ pub struct WaitingPatterns {
     pub(crate) composer: Option<fn(&str) -> Region>,
 }
 impl WaitingPatterns {
+    pub(crate) fn redrawing(&self, tail: &str) -> bool {
+        self.composer
+            .is_some_and(|read| matches!(read(tail), Region::Redrawing(_)))
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.tail.is_empty() && self.screen.is_empty()
     }
@@ -92,7 +97,8 @@ pub fn match_waiting_reason(
     let footer;
     let (tool, prompts) = match region {
         Region::LastRows => (Some(last.as_str()), Some(last.as_str())),
-        Region::Nothing => (None, None),
+        Region::Redrawing(reason) => return Some(Some(reason)),
+        Region::Picker | Region::Nothing => (None, None),
         Region::From(start) => {
             narrowed = from(start);
             (Some(narrowed.as_str()), Some(narrowed.as_str()))
@@ -119,6 +125,9 @@ pub fn match_waiting_reason(
         .iter()
         .find(|rule| rule.regex.is_match(capture))
         .map(|rule| rule.reason)
+        .or_else(|| {
+            matches!(region, Region::Picker).then_some(Some(crate::family_patterns::REASON_CHOICE))
+        })
 }
 /// Whether the captured rows show a prompt.
 pub fn matches_waiting(patterns: &WaitingPatterns, capture: &str) -> bool {
@@ -497,6 +506,7 @@ impl Watcher {
             tasks.push(idle);
         }
         self.keep(&tasks);
+        let mut redrawing = Vec::new();
         for task in tasks {
             if !self.reads(&task.profile) {
                 continue;
@@ -511,22 +521,55 @@ impl Watcher {
                 self.unread(svc, &task).await;
                 continue;
             };
-            let sampled = now();
-            if task.state == AgentState::Idle {
-                // An ordinary idle pane needs no write or saved snapshot. Confirm a matching
-                // frame on the next quiet pass, then release the slot even if the pane changed.
-                if !matches_waiting(&self.patterns[&task.profile], &tail) {
-                    self.observations.remove(&task.id);
-                    continue;
-                }
-                if !confirming {
-                    self.confirm_idle = Some((task.id.clone(), sampled + QUIET));
-                }
-            }
             let snapshot = Snapshot { task, binding };
-            self.read(svc, snapshot, tail, sampled).await;
+            if self.patterns[&snapshot.task.profile].redrawing(&tail) {
+                redrawing.push(snapshot);
+            } else {
+                self.sample(svc, snapshot, tail, now(), confirming).await;
+            }
+        }
+        // Only the second sample of a partial picker enters the quiet
+        // period. One pause for every affected pane, after ordinary reads.
+        if !redrawing.is_empty() {
+            tokio::select! {
+                _ = svc.stop.cancelled() => return false,
+                _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+            }
+        }
+        for snapshot in redrawing {
+            let task = &snapshot.task;
+            let session = task.terminal_id.as_deref().expect("eligible terminal");
+            let again = tokio::select! {
+                _ = svc.stop.cancelled() => return false,
+                value = svc.terminal.tmux().capture_tail(session, waiting_history_rows(task)) => value,
+            };
+            match again {
+                Ok(tail) => self.sample(svc, snapshot, tail, now(), confirming).await,
+                Err(_) => self.unread(svc, task).await,
+            }
         }
         true
+    }
+
+    async fn sample(
+        &mut self,
+        svc: &Arc<AgentsService>,
+        snapshot: Snapshot,
+        tail: String,
+        sampled: Instant,
+        confirming: bool,
+    ) {
+        let task = &snapshot.task;
+        if task.state == AgentState::Idle {
+            if !matches_waiting(&self.patterns[&task.profile], &tail) {
+                self.observations.remove(&task.id);
+                return;
+            }
+            if !confirming {
+                self.confirm_idle = Some((task.id.clone(), sampled + QUIET));
+            }
+        }
+        self.read(svc, snapshot, tail, sampled).await;
     }
 }
 pub(crate) fn spawn(service: &Arc<AgentsService>) -> std::result::Result<(), ProfileError> {
