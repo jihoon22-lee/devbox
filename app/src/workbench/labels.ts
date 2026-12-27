@@ -7,7 +7,7 @@ import { useOptionalProjectData, useProjectList } from "../features/projects/Pro
 import { ownerOf, projectOf } from "../features/runs/owner";
 import { useBells } from "../features/terminal/focus";
 import { linkName } from "../features/terminal/linkName";
-import { type Session, useSessions } from "../features/terminal/useSessions";
+import { type Session, useSessionItems } from "../features/terminal/useSessions";
 import type { RpcClient, RpcError } from "../rpc/client";
 import type { AgentTask } from "../rpc/gen/rpc";
 import { useRpcSession } from "../rpc/RpcProvider";
@@ -119,7 +119,7 @@ export function useLabels(targets: Target[]): Map<string, Label> {
   });
   const titles = new Map(read.map((target, index) => [targetKey(target), names[index]!.data?.title]));
   const shells = targets.some((target) => shellOf(target) !== undefined);
-  const sessions = useSessions({ enabled: shells, poll: false });
+  const sessions = useSessionItems(shells);
   const shared = useOptionalProjectData();
   const ofProject = (target: Target) =>
     target.kind === "source" || (target.kind === "document" && target.root !== "vault");
@@ -143,7 +143,7 @@ export function useLabels(targets: Target[]): Map<string, Label> {
   });
   return new Map(
     targets.map((target) => {
-      const session = sessions.items.find((item) => item.id === shellOf(target));
+      const session = sessions.find((item) => item.id === shellOf(target));
       let label = session ? shellLabel(session, shared ?? own, !!bells[session.id]) : labelOf(target);
       if (session && target.kind === "folder") label = { title: `${session.title || "터미널"} 폴더` };
       if (ofProject(target)) {

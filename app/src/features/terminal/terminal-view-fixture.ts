@@ -41,6 +41,7 @@ vi.mock("./useSessions", async (importOriginal) => {
   }));
   return {
     ...(await importOriginal<typeof import("./useSessions")>()),
+    useSessionItems: () => items,
     useSessions: () => ({ data: { rev: "1", items }, dataUpdatedAt: 1, items, isError: false, isFetching: false }),
     useCreateSession: () => mock.create,
   };

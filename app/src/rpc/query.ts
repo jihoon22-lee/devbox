@@ -3,6 +3,7 @@ import {
   partialMatchKey,
   type QueryClient,
   type QueryKey,
+  type UseQueryOptions,
   useMutation,
   useQuery,
   useQueryClient,
@@ -35,7 +36,7 @@ export function useRpcQuery<M extends QueryMethod>(
   params: Methods[M]["params"],
   opts: {
     enabled?: boolean;
-    staleTime?: number;
+    staleTime?: UseQueryOptions<Methods[M]["result"], RpcError>["staleTime"];
     refetchInterval?: number | false;
     refetchIntervalInBackground?: boolean;
     refetchOnWindowFocus?: boolean | "always";

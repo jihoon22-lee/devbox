@@ -13,7 +13,7 @@ import { useSessions } from "./useSessions";
 
 export function TerminalPane({ id }: { id: string }) {
   const { key: paneKey, active, focusRequest, holdsFocus } = usePane();
-  const list = useSessions({ poll: false });
+  const list = useSessions({ poll: false, shownId: id });
   // Attach only once the list says the shell is alive, and stay attached while the list is read again.
   const [confirmed, setConfirmed] = useState<string>();
   const alive = list.items.some((session) => session.id === id && session.alive);
