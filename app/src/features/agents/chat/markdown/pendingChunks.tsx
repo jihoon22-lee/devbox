@@ -7,20 +7,21 @@ import type { Block } from "./read";
 
 type Enter = (button: HTMLButtonElement, index: number, copy: boolean) => void;
 type Chunks = readonly (readonly Block[])[];
+type Heading = { tag: ReturnType<typeof headingTag>; index: number; text: string };
 
 interface Words {
   chunks: Chunks;
   start: number;
   starts?: string;
   list: boolean;
-  plain: ReactNode[];
+  plain: (string | Heading)[];
+  compact?: { text: string; starts?: string };
   firstCode?: number;
   lastCode: number;
 }
 
-// A development JSX element can retain its owner's entire render. Let the mounted preview
-// own these words, never a chunk or the reading cache. A miss just rebuilds this small group.
-const recent = new WeakMap<readonly Block[], WeakRef<Words>>();
+// Only data from this group. A development JSX element would retain its owner's entire render.
+const recent = new WeakMap<readonly Block[], Words>();
 
 /** A Tab from either side must land on the same Copy button as in the formatted part. */
 function enterCode(first: number, last: number, enter: Enter) {
@@ -40,16 +41,24 @@ function enterCode(first: number, last: number, enter: Enter) {
   );
 }
 
-function PendingText({ words, enter }: { words: Words; enter: Enter }) {
+function PendingText({ words, enter, brief }: { words: Words; enter: Enter; brief: boolean }) {
   const { start, starts, list, plain, firstCode, lastCode } = words;
+  const compact = brief ? words.compact : undefined;
   return (
     <div
       data-plain-chunk
+      data-compact={compact ? true : undefined}
+      aria-busy={compact ? true : undefined}
       data-chunk={start}
-      data-chunk-starts={starts}
+      data-chunk-starts={compact?.starts ?? starts}
       className={list ? `${s.text} ${s.listText}` : s.text}
     >
-      {plain}
+      {compact?.text ??
+        plain.map((word) => {
+          if (typeof word === "string") return word;
+          const Tag = word.tag;
+          return <Tag key={word.index}>{word.text}</Tag>;
+        })}
       {firstCode !== undefined && enterCode(firstCode, lastCode, enter)}
     </div>
   );
@@ -64,22 +73,25 @@ export function pendingChunks(
   from: number,
   draw: (chunk: readonly Block[], index: number) => ReactNode,
   enter: Enter,
+  brief = false,
 ) {
   const key = chunks[0];
   const observed = typeof IntersectionObserver !== "undefined";
-  const prior = key && observed && recent.get(key)?.deref();
+  const prior = key && observed && recent.get(key);
   if (
     prior &&
     prior.start === from &&
     prior.chunks.length === chunks.length &&
     chunks.every((chunk, i) => chunk === prior.chunks[i])
   )
-    return [<PendingText key={`text.${from}`} words={prior} enter={enter} />];
+    return [<PendingText key={`text.${from}`} words={prior} enter={enter} brief={brief} />];
+  if (prior) recent.delete(key);
   const out: ReactNode[] = [];
   let start = from;
-  let plain: ReactNode[] = [];
+  let plain: Words["plain"] = [];
   let lines: string[] = [];
   let starts: number[] = [];
+  let compactStarts: number[] = [];
   let chars = 0;
   let list = false;
   let firstCode: number | undefined;
@@ -97,14 +109,22 @@ export function pendingChunks(
       starts: starts.length > 1 ? starts.join(",") : undefined,
       list,
       plain,
+      compact:
+        plain.length > 1
+          ? {
+              text: plain.map((word) => (typeof word === "string" ? word : word.text)).join("\n"),
+              starts: starts.length > 1 ? compactStarts.join(",") : undefined,
+            }
+          : undefined,
       firstCode,
       lastCode,
     };
     // Only an entirely plain part can be reused. Links and controls always belong to this view.
-    if (key && starts.length > 1 && starts.length === chunks.length) recent.set(key, new WeakRef(group));
-    out.push(<PendingText key={`text.${start}`} words={group} enter={enter} />);
+    if (key && starts.length > 1 && starts.length === chunks.length) recent.set(key, group);
+    out.push(<PendingText key={`text.${start}`} words={group} enter={enter} brief={brief} />);
     plain = [];
     starts = [];
+    compactStarts = [];
     chars = 0;
     firstCode = undefined;
   };
@@ -125,9 +145,10 @@ export function pendingChunks(
     if (simple.heading) words();
     if (lines.length && simple.text) chars++; // The newline between two chunks.
     starts.push(chars);
+    // In one text node a newline stands for each block boundary around a heading.
+    compactStarts.push(chars + plain.length);
     if (simple.heading) {
-      const Heading = headingTag(simple.heading.name);
-      plain.push(<Heading key={index}>{simple.heading.text}</Heading>);
+      plain.push({ tag: headingTag(simple.heading.name), index, text: simple.heading.text });
       chars += simple.heading.text.length;
     }
     if (simple.text) {

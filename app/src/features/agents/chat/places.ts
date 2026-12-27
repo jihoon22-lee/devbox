@@ -24,7 +24,8 @@ const isPlace = (value: unknown): value is Place => {
   const place = value as Place | null;
   return (
     typeof place === "object" &&
-    [place?.position, place?.offset, place?.last, place?.atMs, place?.chunk ?? 0].every(Number.isFinite) &&
+    [place?.position, place?.offset, place?.last, place?.atMs].every(Number.isFinite) &&
+    (place?.chunk === undefined || (Number.isSafeInteger(place.chunk) && place.chunk >= 0)) &&
     (place?.source === undefined || (Number.isSafeInteger(place.source) && place.source >= 0))
   );
 };

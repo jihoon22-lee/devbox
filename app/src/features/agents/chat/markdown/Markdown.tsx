@@ -41,8 +41,21 @@ const Chunk = memo(function Chunk({
 /** A chunk of a long list can contain 40 paragraphs, a chunk of code only one line. */
 const TOGETHER = 50;
 const ITEMS = 120;
+// Several hundred distant headings can produce thousands of DOM nodes before the first paint.
+const MANY_CHUNKS = 1024;
 
 type ChunksOfText = readonly (readonly Block[])[];
+
+/** A short tail can start halfway down the last screen. The saved line can also be at a part's end. */
+function fitsScreen(chunks: ChunksOfText, from: number, end: number) {
+  if (end - from > TOGETHER) return false;
+  let room = window.innerHeight;
+  for (let at = from; at < end; at++) {
+    room -= guessedHeight(chunks[at]!);
+    if (room < 0) return false;
+  }
+  return true;
+}
 
 function endOf(chunks: ChunksOfText, from: number) {
   let count = 0;
@@ -57,6 +70,8 @@ function endOf(chunks: ChunksOfText, from: number) {
 
 interface Part extends ChunkContext {
   defer?: ReturnType<typeof deferredParts>;
+  /** Only a new mount can start in this mode. Growing past the threshold leaves existing text alone. */
+  initial?: "rich" | "brief";
   /** Only the chunks in this part. A memoized part must not hold the rest of an old answer. */
   chunks: ChunksOfText;
   from: number;
@@ -82,12 +97,17 @@ const samePart = (before: Part, after: Part) => {
 
 const Chunks = memo((part: Part) => {
   const { chunks, full, defer, from, growing, open, keep, onPath, goesOn } = part;
-  const [shown, setShown] = useState<{ active: boolean; height?: number }>(() => ({ active: !defer }));
+  const [shown, setShown] = useState<{ active: boolean; height?: number; brief?: boolean }>(() => ({
+    active: !defer || part.initial === "rich",
+    brief:
+      part.initial === "brief" &&
+      chunks.some(([first]) => first?.kind === "node" && first.node.name.includes("Heading")),
+  }));
   const queue = useCallback(
     (el: HTMLDivElement | null) => {
       if (!el || !defer) return;
       return defer(el, (active, height) => {
-        setShown((before) => (active === before.active ? before : { active, height }));
+        setShown((before) => (active === before.active && !before.brief ? before : { active, height }));
       });
     },
     [defer],
@@ -130,13 +150,14 @@ const Chunks = memo((part: Part) => {
       data-full={full || undefined}
       ref={defer ? queue : undefined}
       data-pending-part={pending || undefined}
+      data-restoring-headings={(pending && shown.brief) || undefined}
       style={
         full
           ? { containIntrinsicSize: `auto ${height}px`, height: pending ? shown.height || height : undefined }
           : undefined
       }
     >
-      {pending ? pendingChunks(chunks, from, draw, enter) : chunks.map(draw)}
+      {pending ? pendingChunks(chunks, from, draw, enter, shown.brief) : chunks.map(draw)}
     </div>
   );
 }, samePart);
@@ -191,15 +212,23 @@ export function Markdown({
     );
   const catchingUp = reading.text !== text;
   const { chunks } = reading;
+  const many = chunks.length >= MANY_CHUNKS && typeof IntersectionObserver !== "undefined";
   const parts: ReactNode[] = [];
   for (let from = 0; from < chunks.length; ) {
     const end = endOf(chunks, from);
     const full = end < chunks.length;
     const saved = anchor !== undefined && anchor >= from && anchor < end;
+    const adjacent =
+      many &&
+      full &&
+      !saved &&
+      (fitsScreen(chunks, end, chunks.length) ||
+        (anchor !== undefined && anchor < from && fitsScreen(chunks, anchor + 1, from)));
     parts.push(
       <Chunks
         key={from}
         defer={full && !saved ? queue : undefined}
+        initial={adjacent ? "rich" : many && full && !saved ? "brief" : undefined}
         chunks={chunks.slice(from, end)}
         full={full}
         goesOn={continues(chunks[end])}

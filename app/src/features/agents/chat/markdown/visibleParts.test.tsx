@@ -1,6 +1,8 @@
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { OpenedContext, rememberReading } from "../opened";
 import { insideOf, placeInChunk } from "../rowPlace";
+import { sourceTop } from "../sourcePlace";
 import * as blocks from "./Blocks";
 import { ReadingPlace } from "./deferredParts";
 import * as highlight from "./highlight";
@@ -32,6 +34,7 @@ beforeEach(() => {
 afterEach(() => {
   getSelection()!.removeAllRanges();
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   expect(watched.size).toBe(0);
@@ -48,6 +51,174 @@ const mixed = Array.from(
   (_, n) =>
     `## 제목 ${n}\n\n${"body ".repeat(40)}\n\n- one\n- two\n\n| a | b |\n|---|---|\n| ${n} | 2 |\n\n~~~\nx = ${n};\n~~~\n\n`,
 ).join("");
+
+// A returning conversation already owns this parse. Its next append is a short paragraph.
+function reopen() {
+  const task = new Map<string, unknown>();
+  const text = Array.from({ length: 768 }, (_, n) => {
+    const title = "#".repeat(1 + (n % 4));
+    const body = n === 422 ? "[링크](https://example.org) src/test.ts" : "본문";
+    return `${title} **제목** ${n}\n\n${body} ${n}\n\n| 이름 |\n|---|\n| 값 ${n} |\n\n~~~\nx = ${n};\n~~~\n\n`;
+  }).join("");
+  const reading = read(text, true);
+  const chunk = reading.chunks.findIndex(([block]) => block?.kind === "code" && block.code === "x = 255;");
+  rememberReading(task, "27:answer", reading);
+  vi.useFakeTimers();
+  const result = render(
+    <OpenedContext.Provider value={task}>
+      <ReadingPlace.Provider value={{ position: 27, chunk, offset: 3, last: 27, atMs: 1 }}>
+        <Markdown text={text + "**마지막**"} open keep="27:answer" onPath={() => {}} />
+      </ReadingPlace.Provider>
+    </OpenedContext.Provider>,
+  );
+  return { ...result, text };
+}
+
+it("restores distant headings in batches with all text, the saved code, links and the rich tail already available", () => {
+  const { container } = reopen();
+  const headings = () => [...container.querySelectorAll("h3,h4,h5,h6")];
+  expect(container.querySelector("p:last-child strong")?.textContent).toBe("마지막");
+  // A short last part starts in the middle of a section. Its heading is in the preceding part.
+  expect(container.querySelector('[data-chunk="2298"] strong')?.textContent).toBe("제목");
+  expect([...container.querySelectorAll("pre")].some((el) => el.textContent === "x = 255;")).toBe(true);
+  expect(container.querySelector("a")?.title).toBe("https://example.org");
+  expect(container.querySelector("button[data-selectable]")?.textContent).toContain("src/test.ts");
+  const words = container.textContent!;
+  for (const n of [0, 65, 331, 575, 767]) {
+    expect(words).toContain(`제목 ${n}`);
+    expect(words).toContain(`본문 ${n}`);
+    expect(words).toContain(`값 ${n}`);
+    expect(words).toContain(`x = ${n};`);
+  }
+  const initial = headings().length;
+  expect(initial).toBeLessThan(150);
+  const selection = getSelection()!;
+  selection.selectAllChildren(container);
+  act(() => {
+    vi.runAllTimers();
+  });
+  expect(headings().length).toBe(initial);
+  selection.removeAllRanges();
+  fireEvent(document, new Event("selectionchange"));
+  // Releasing a whole-row selection must not commit every delayed heading at once.
+  expect(headings().length).toBe(initial);
+  for (let i = 0; i < 8 && headings().length === initial; i++)
+    act(() => {
+      vi.advanceTimersToNextFrame();
+    });
+  expect(headings().length).toBeGreaterThan(initial);
+  expect(headings().length).toBeLessThan(768);
+  act(() => {
+    vi.runAllTimers();
+  });
+  expect(headings().map((el) => [el.tagName, el.textContent])).toEqual(
+    Array.from({ length: 768 }, (_, n) => [`H${3 + (n % 4)}`, `제목 ${n}`]),
+  );
+});
+
+it("keeps a selected run stable while a nearby part and keyboard target take priority", () => {
+  const { container } = reopen();
+  const [first, next, other] = container.querySelectorAll<HTMLElement>("[data-compact]");
+  const run = first!.firstChild as Text;
+  const start = run.data.indexOf("제목 1\n본문 1");
+  expect(start).toBeGreaterThan(0);
+  expect(first!.dataset.chunkStarts?.split(",")[3]).toBe(String(start));
+  const code = other!.textContent!.match(/x = \d+;/)?.[0];
+  act(() => {
+    other!.querySelector("button")!.focus();
+  });
+  const focused = document.activeElement;
+  expect(focused?.closest("[data-chunk]")?.querySelector("pre")?.textContent).toBe(code);
+  const selection = getSelection()!;
+  selection.setBaseAndExtent(run, start, run, start + 4);
+  show(first!.parentElement!, true);
+  const nearby = next!.parentElement!;
+  show(nearby, true);
+  expect(nearby.querySelector("table")).not.toBeNull();
+  act(() => {
+    vi.runAllTimers();
+  });
+  expect(document.activeElement === focused).toBe(true);
+  expect(selection.anchorNode === run).toBe(true);
+  expect(selection.toString()).toBe("제목 1");
+  selection.removeAllRanges();
+  fireEvent(document, new Event("selectionchange"));
+  expect(run.isConnected).toBe(false);
+  expect(container.querySelector('[data-chunk="0"] strong')?.textContent).toBe("제목");
+});
+
+it("keeps a selection begun as soon as an idle restoration returns", () => {
+  const { container } = reopen();
+  const idle = vi.fn((_work: IdleRequestCallback) => 28);
+  vi.stubGlobal("requestIdleCallback", idle);
+  vi.stubGlobal("cancelIdleCallback", vi.fn());
+  act(() => {
+    vi.advanceTimersToNextFrame();
+  });
+  const first = container.querySelector<HTMLElement>("[data-compact]")!;
+  const selection = getSelection()!;
+  let selected: Node | null = null;
+  act(() => {
+    idle.mock.calls[0]![0]({ didTimeout: false, timeRemaining: () => 8 });
+    // Native Find can select the text the browser still displays before React commits a transition.
+    selected = document.createTreeWalker(first, NodeFilter.SHOW_TEXT).nextNode()!;
+    selection.setBaseAndExtent(selected, 0, selected, 4);
+    fireEvent(document, new Event("selectionchange"));
+  });
+  expect(selection.toString()).toBe("제목 0");
+  expect(selection.anchorNode === selected).toBe(true);
+  selection.removeAllRanges();
+  fireEvent(document, new Event("selectionchange"));
+  vi.stubGlobal("requestIdleCallback", undefined);
+  act(() => {
+    vi.runAllTimers();
+  });
+  expect(first.querySelector("h3")?.textContent).toBe("제목 0");
+});
+
+it("locates a paragraph after a distant heading before and after restoring the outline", () => {
+  const { container, text } = reopen();
+  const create = document.createRange.bind(document);
+  vi.spyOn(document, "createRange").mockImplementation(() => {
+    const range = create();
+    range.getBoundingClientRect = () => {
+      const found = range.startContainer.textContent?.startsWith("본문 11", range.startOffset);
+      return new DOMRect(0, found ? 245 : 0, 10, 18);
+    };
+    return range;
+  });
+  const source = text.indexOf("본문 11\n");
+  expect(sourceTop(container, source)).toBe(245);
+  act(() => {
+    vi.runAllTimers();
+  });
+  expect(sourceTop(container, source)).toBe(245);
+});
+
+it("does not undo a keyboard entry between frames and cancels the pending idle callback on exit", () => {
+  const { container, unmount } = reopen();
+  const idle = vi.fn((_work: IdleRequestCallback) => 28);
+  const cancel = vi.fn();
+  vi.stubGlobal("requestIdleCallback", idle);
+  vi.stubGlobal("cancelIdleCallback", cancel);
+  act(() => {
+    vi.advanceTimersToNextFrame();
+  });
+  expect(idle).toHaveBeenCalledTimes(1);
+  const first = container.querySelector<HTMLButtonElement>("[data-compact] button")!;
+  act(() => first.focus());
+  const copy = document.activeElement as HTMLButtonElement;
+  expect(copy.textContent).toBe("복사");
+  act(() => idle.mock.calls[0]![0]({ didTimeout: false, timeRemaining: () => 8 }));
+  act(() => copy.blur());
+  expect(copy.isConnected).toBe(true);
+  act(() => {
+    vi.advanceTimersToNextFrame();
+  });
+  expect(idle).toHaveBeenCalledTimes(2);
+  unmount();
+  expect(cancel).toHaveBeenCalledExactlyOnceWith(28);
+});
 
 it.each([true, false])("draws only the near list groups and preserves their measured height (open=%s)", (open) => {
   const { container, unmount } = render(<Markdown text={list} open={open} keep="15:answer" />);

@@ -1,6 +1,7 @@
 import type { SyntaxNode } from "@lezer/common";
 import { codeOffset } from "./markdown/codeLines";
 import { inlineOffset } from "./markdown/inline";
+import { preview } from "./markdown/plain";
 import type { Block, Reading } from "./markdown/read";
 
 // The rendered document owns this entry only while it is mounted. No selected text or parser
@@ -161,7 +162,11 @@ function pending(box: HTMLElement, index: number, blocks: readonly Block[], bloc
   }
   if (block.kind === "text" || block.kind === "code") return glyph(box, start + at);
   const heading = blocks[0]?.kind === "node" && blocks[0].node.name.includes("Heading") && blockAt > 0;
-  const from = heading ? start + (box.querySelector("h3,h4,h5,h6")?.textContent?.length ?? 0) : start;
+  // Consecutive headings in the same run can have different lengths. Before its heading
+  // element is restored the preview separates the title from the paragraph by a newline.
+  const from = heading
+    ? start + (preview(blocks)?.heading?.text.length ?? 0) + Number(box.hasAttribute("data-compact"))
+    : start;
   return glyph(box, skip(text, from, blockAt - Number(heading), "\n\n"));
 }
 

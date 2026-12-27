@@ -35,6 +35,13 @@ test("a place in unformatted text keeps only the numeric offset and ignores brok
   }
 });
 
+test.each([-2, 0.5, null, "2", Number.MAX_SAFE_INTEGER + 1])("rejects an invalid saved chunk index %s", (chunk) => {
+  const valid = { ...place(2), chunk: 0, offset: 3.5 };
+  localStorage.setItem(MAIN, JSON.stringify({ broken: { ...place(7), chunk }, valid }));
+  expect(readPlace("broken", false)).toBeUndefined();
+  expect(readPlace("valid", false)).toEqual(valid);
+});
+
 test("the 101st task lets the oldest go", () => {
   // Not the first one written.
   savePlace("old", false, place(1, 0));

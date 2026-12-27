@@ -1,14 +1,13 @@
 import { createContext, startTransition } from "react";
+import { flushSync } from "react-dom";
 import type { Place } from "../places";
 
 /** When reopening the list, draw the saved chunk before the list measures it. */
 export const ReadingPlace = createContext<Place | undefined>(undefined);
 
 type Draw = (visible: boolean, height?: number) => void;
-interface Change {
-  visible: boolean;
-  height?: number;
-}
+type Change = { visible: boolean; height?: number } | "headings";
+const restoring = (part: Element) => part.hasAttribute("data-restoring-headings");
 
 /**
  * One observer per answer. A part keeps its text off screen, but only draws its formatting close to
@@ -21,11 +20,19 @@ export function deferredParts() {
   const waiting = new Set<Element>();
   let observer: IntersectionObserver | undefined;
   let frame: number | undefined;
+  let idle: number | undefined;
   let pressed: Node | null = null;
 
   const apply = (part: Element, change: Change) => {
     const draw = mounted.get(part);
     if (!draw) return;
+    // A viewport change takes precedence even if a selection delays it.
+    waiting.delete(part);
+    // Keyboard entry can already have opened the group between the frame and this callback.
+    if (change === "headings" && !restoring(part)) {
+      held.delete(part);
+      return;
+    }
     const selection = getSelection();
     const selected = selection?.rangeCount && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(part);
     if (selected || part.contains(pressed) || part.contains(document.activeElement)) {
@@ -33,10 +40,18 @@ export function deferredParts() {
       return;
     }
     held.delete(part);
-    draw(change.visible, change.height);
+    if (change === "headings") draw(false);
+    else draw(change.visible, change.height);
   };
   const retry = () => {
-    for (const [part, change] of held) apply(part, change);
+    for (const [part, change] of held) {
+      // A whole-row selection can hold thousands of headings. Keep their restoration interruptible.
+      if (change === "headings") {
+        held.delete(part);
+        waiting.add(part);
+      } else apply(part, change);
+    }
+    schedule();
   };
   const press = (event: PointerEvent) => {
     pressed = event.target instanceof Node ? event.target : null;
@@ -46,16 +61,30 @@ export function deferredParts() {
     retry();
   };
 
-  // Without viewport observations all parts must eventually be formatted.
+  // Without viewport observations all parts must eventually be formatted. Otherwise only
+  // restore headings in distant groups. Give the viewport and user input the first turn.
+  const restore = () => {
+    idle = undefined;
+    const draw = () => {
+      let count = observer ? 4 : 1;
+      for (const part of waiting) {
+        apply(part, observer ? "headings" : { visible: true });
+        if (--count === 0) break;
+      }
+    };
+    // Native Find can select a compact text node as soon as this callback returns.
+    // Commit a small batch of headings in the same turn as its selection check.
+    if (observer) flushSync(draw);
+    else startTransition(draw);
+    schedule();
+  };
   const schedule = () => {
-    if (waiting.size && frame === undefined)
+    if (waiting.size && frame === undefined && idle === undefined)
       frame = requestAnimationFrame(() => {
         frame = undefined;
-        const part = waiting.values().next().value;
-        if (!part) return;
-        waiting.delete(part);
-        startTransition(() => apply(part, { visible: true }));
-        schedule();
+        if (observer && typeof requestIdleCallback === "function")
+          idle = requestIdleCallback(restore, { timeout: 120 });
+        else restore();
       });
   };
 
@@ -85,7 +114,8 @@ export function deferredParts() {
       );
       first.add(part);
       observer.observe(part);
-    } else {
+    }
+    if (!observer || restoring(part)) {
       waiting.add(part);
       schedule();
     }
@@ -99,6 +129,8 @@ export function deferredParts() {
       observer = undefined;
       if (frame !== undefined) cancelAnimationFrame(frame);
       frame = undefined;
+      if (idle !== undefined) cancelIdleCallback(idle);
+      idle = undefined;
       pressed = null;
       document.removeEventListener("selectionchange", retry);
       document.removeEventListener("focusout", retry);
