@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcError } from "../../rpc/client";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { ToastHost, TooltipProvider, useToasts } from "../../ui";
+import { PaneContext } from "../../workbench/pane";
 import { useAgentsUi } from "../agents/ui";
 import { keyId, memoryJournal, type OfflineJournal } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
@@ -431,4 +432,52 @@ test("a restored connection checks the drawing again for an unchanged document",
   await asked(1);
   await waiting[0]?.answer();
   expect(page()).toHaveTextContent("처음");
+});
+
+test("a task in a displayed note edits the offline draft and reconnects with the edited text", async () => {
+  await openDrawn();
+  hold();
+  await act(async () => wire.close());
+  fireEvent.click(box("하나"));
+  const expected = NOTE.replace("[ ] 하나", "[x] 하나");
+  expect(textOf()).toBe(expected);
+  expect(viewOf().state.doc.toString()).toBe(expected);
+  expect(box("하나")).toBeChecked();
+  await waitFor(async () =>
+    expect(await journal.get(noteKey("a.md"))).toMatchObject({ kind: "draft", text: expected }),
+  );
+  await act(async () => wire.connect());
+  await asked(1);
+  expect(waiting[0]?.text).toBe(expected);
+  await waiting[0]?.answer();
+  expect(box("하나")).toBeChecked();
+});
+
+test("an offline task stays checked when the note tab is mounted again", async () => {
+  const source = NOTE + "\n" + ("긴 문단 " + "글".repeat(260) + "\n").repeat(360);
+  wire.docs.write(noteKey("a.md"), source);
+  const pane = { id: 7821, active: true, holdsFocus: () => true };
+  const tab = (active: boolean) => (
+    <TooltipProvider>
+      <RpcProvider client={wire.client}>
+        <NotesSession journal={journal} windowId="main" />
+        <PaneContext.Provider value={pane}>{active && <NoteView path="a.md" onOpen={() => {}} />}</PaneContext.Provider>
+      </RpcProvider>
+    </TooltipProvider>
+  );
+  const view = render(tab(true));
+  await waitFor(() => expect(box("하나")).toBeEnabled());
+  expect(page().querySelector("[data-resting]")).not.toBeNull();
+  await act(async () => wire.close());
+  fireEvent.click(box("하나"));
+  const expected = source.replace("[ ] 하나", "[x] 하나");
+  expect(textOf() === expected).toBe(true);
+  view.rerender(tab(false));
+  view.rerender(tab(true));
+  const again = within(page()).queryByRole<HTMLInputElement>("checkbox", { name: "하나" });
+  expect(again?.checked).toBe(true);
+  expect(textOf() === expected).toBe(true);
+  expect(wire.requests("notes.render")).toHaveLength(1);
+  fireEvent.click(again!);
+  expect(textOf() === source).toBe(true);
 });

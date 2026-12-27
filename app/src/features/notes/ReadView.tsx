@@ -150,6 +150,7 @@ export function ReadView({
         tabIndex={0}
         callouts
         result={drawing?.rendered}
+        checked={drawing?.checked}
         locked={locked}
         onNoteLink={follow}
         onTask={onTask}

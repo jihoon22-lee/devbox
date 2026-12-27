@@ -85,7 +85,7 @@ export function readWindow(
   function keep(box: HTMLElement) {
     return box.contains(host.ownerDocument.activeElement) || selected(box);
   }
-  const refresh = (first: number, last: number, anchor?: HTMLElement) => {
+  const refresh = (first: number, last: number, anchor?: HTMLElement, atEnd = false) => {
     const removed: number[] = [];
     const saved = anchor?.getBoundingClientRect().top;
     for (const index of active) {
@@ -116,17 +116,19 @@ export function readWindow(
       materialize(i);
       changed = true;
     }
-    if (!changed) return;
+    if (!changed) return false;
     marks.length = 0;
     for (const slot of slots) {
       if (slot.blocks?.length) for (const block of slot.blocks) marks.push(block);
       else marks.push({ at: slot.part.at, element: slot.box });
     }
     invalidateBlocks(marks);
-    if (anchor && saved !== undefined) {
+    if (atEnd) viewport.scrollTop = viewport.scrollHeight - viewport.clientHeight;
+    else if (anchor && saved !== undefined) {
       const height = viewport.getBoundingClientRect().height;
       if (height) viewport.scrollTop += ((anchor.getBoundingClientRect().top - saved) * viewport.offsetHeight) / height;
     }
+    return true;
   };
   /** Last source boundary no later than the requested line. */
   const prepare = (at: number) => {
@@ -137,7 +139,8 @@ export function readWindow(
       if (slots[mid]!.part.at <= at) low = mid;
       else high = mid;
     }
-    refresh(low - 1, low + 1);
+    // A late resize can ask for the same line again. Keep any other visible sections.
+    if (!active.has(low)) refresh(low - 1, low + 1);
   };
   const atScreen = (y: number) => {
     let lo = 0,
@@ -157,7 +160,10 @@ export function readWindow(
       const rect = viewport.getBoundingClientRect();
       if (!live || !rect.height) return;
       const first = atScreen(rect.top);
-      refresh(first - 1, atScreen(rect.bottom) + 1, slots[first]!.box);
+      const end = viewport.scrollHeight - viewport.clientHeight;
+      const atEnd = viewport.scrollTop > 0 && end - viewport.scrollTop <= 1;
+      // Shorter sections can expose more of the page without a scroll event.
+      if (refresh(first - 1, atScreen(rect.bottom) + 1, slots[first]!.box, atEnd)) moved();
     });
   };
   const focus = (event: FocusEvent) => {
@@ -181,6 +187,7 @@ export function readWindow(
   host.addEventListener("focusin", focus);
   const sizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(moved);
   sizes?.observe(viewport);
+  sizes?.observe(host);
   moved();
   return {
     marks,

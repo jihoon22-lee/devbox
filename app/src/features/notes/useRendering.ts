@@ -3,6 +3,7 @@ import { RpcError } from "../../rpc/client";
 import type { RenderedNote } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
 import { useRpcSession } from "../../rpc/RpcProvider";
+import { useKeptRef } from "../../workbench/kept";
 import { quiet } from "../documents/composition";
 import { activeEditors } from "../documents/editorStates";
 import { useDocuments } from "../documents/store";
@@ -19,6 +20,7 @@ interface Drawing {
   /** Follows a pressed box, so that the box alone changes and nothing is drawn again. */
   text: string;
   rendered: RenderedNote;
+  checked: Map<number, boolean>;
 }
 
 export interface Rendering {
@@ -56,13 +58,16 @@ export function useRendering(
   const online = state === "ready";
   const [shown, setShown] = useState<{ drawing?: Drawing; error?: { docId: string; text: string } }>({});
   const last = useRef<Drawing>(undefined);
-  const recent = useRef<{ drawing: Drawing; client: typeof client }>(undefined);
+  type Entry = { drawing: Drawing; client: typeof client };
+  const recent = useRef<Entry>(undefined);
+  const offline = useKeptRef<Entry | undefined>(now ? "offline-reader" : "offline-preview", undefined);
   useEffect(() => {
     const entry = recent.current;
     if (!online || entry?.client !== client || entry.drawing.docId !== docId || entry.drawing.path !== path) {
       recent.current = undefined;
-      last.current = undefined;
     }
+    // A displayed note is still editable offline. Only its reuse across modes expires.
+    if (last.current?.path !== path || last.current.docId !== docId) last.current = undefined;
   }, [docId, path, client, online]);
   const ask = useRef<() => void>(() => {});
 
@@ -75,16 +80,33 @@ export function useRendering(
   }, [on, docId]);
 
   useEffect(() => {
-    if (!on || !online || !docId) return;
+    if (!on || !docId) return;
+    const read = () => documentAt(path, docId)?.text;
+    // A tab switch unmounts the reader. While disconnected only the pane
+    // that edited a task may restore its exact drawing, including those edits.
+    const entry = offline.current;
+    if (
+      !online &&
+      entry?.client === client &&
+      entry.drawing.docId === docId &&
+      entry.drawing.path === path &&
+      entry.drawing.text === read()
+    ) {
+      last.current = entry.drawing;
+      setShown({ drawing: entry.drawing });
+      return;
+    }
+    offline.current = undefined;
+    if (!online) return;
     let live = true;
     let failed: string | undefined;
-    const read = () => documentAt(path, docId)?.text;
     const cached = recent.current?.drawing;
     const reuse = now && cached?.docId === docId && cached.path === path && cached.text === read() ? cached : undefined;
-    // A file referenced by this exact text can change independently. Show
-    // the drawing immediately but check it again if the view stays open.
-    let validate = reuse && reuse.text.includes("![") ? reuse : undefined;
+    // Reconnects refresh the drawing that stayed on screen while offline.
+    let validate = last.current;
     if (reuse) {
+      // Reopening an unchanged note still needs to check its local pictures.
+      validate = reuse.text.includes("![") ? reuse : undefined;
       last.current = reuse;
       setShown({ drawing: reuse });
     }
@@ -112,7 +134,7 @@ export function useRendering(
             return;
           }
           validate = undefined;
-          last.current = { docId, path, text, rendered };
+          last.current = { docId, path, text, rendered, checked: new Map() };
           recent.current = now && text.length >= 16 * 1024 ? { drawing: last.current, client } : undefined;
           setShown({ drawing: last.current });
         },
@@ -146,7 +168,7 @@ export function useRendering(
       off();
       turn.stop();
     };
-  }, [client, online, path, docId, on, now]);
+  }, [client, online, path, docId, on, now, offline]);
 
   const drawing = shown.drawing?.docId === docId ? shown.drawing : undefined;
   const why = useWhyLocked(path);
@@ -168,6 +190,8 @@ export function useRendering(
       // holds the old check mark. Do not cache it under the edited text.
       recent.current = undefined;
       drawing.text = change.newDoc.toString();
+      drawing.checked.set(at, checked);
+      if (!online) offline.current = { drawing, client };
       view.dispatch(change);
       return true;
     },

@@ -61,6 +61,7 @@ function sectionDiagrams(sources: string[]) {
 /** Shared inert HTML/Mermaid renderer; callers own data loading and relative links. */
 export function RenderedPreview({
   result,
+  checked,
   database,
   besideEditor = false,
   error,
@@ -75,6 +76,8 @@ export function RenderedPreview({
   scrollRef,
 }: {
   result?: RenderedNote;
+  /** Successful edits since this HTML was drawn, keyed by the source bracket. */
+  checked?: ReadonlyMap<number, boolean>;
   database?: DatabaseSlot;
   besideEditor?: boolean;
   error?: string;
@@ -115,12 +118,14 @@ export function RenderedPreview({
     setBoxes.current = (node) => {
       for (const box of (node ?? host.current)?.querySelectorAll<HTMLInputElement>("input[data-task]") ?? []) {
         if (box.closest("[data-database-host]")) continue;
+        const done = installed.current === result ? checked?.get(Number(box.dataset.task)) : undefined;
+        if (done !== undefined) box.checked = done;
         box.disabled = off || installed.current !== result;
         box.title = locked ?? "";
       }
     };
     setBoxes.current();
-  }, [off, locked, result]);
+  }, [off, locked, result, checked]);
   useLayoutEffect(() => {
     const el = host.current;
     if (!el) return;
