@@ -48,6 +48,7 @@ vi.mock("./useSessions", async (importOriginal) => {
 vi.mock("./link", () => ({
   TerminalLink: class {
     open = vi.fn(async () => this.options.onState("live"));
+    suspend = vi.fn(async () => {});
     extendedKeys = true;
     input = vi.fn();
     resize = vi.fn();

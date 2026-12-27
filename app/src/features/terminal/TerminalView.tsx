@@ -15,6 +15,7 @@ import { QuoteDialog } from "../agents/quotes/QuoteDialog";
 import { storedFontSize, usePreferences } from "../settings/preferences";
 import { sendToTransforms } from "../tools/transforms/handoff";
 import { SelectionMenu } from "../tools/transforms/SelectionMenu";
+import { terminalFont } from "./font";
 import { guardIme } from "./ime";
 import { preserveInitialHistory } from "./initial-history";
 import { type InputToken, trackInputToken } from "./inputToken";
@@ -23,6 +24,7 @@ import { TerminalSearch } from "./TerminalSearch";
 import s from "./TerminalView.module.css";
 import { attachTerminalActions } from "./terminalActions";
 import { terminalTheme } from "./theme";
+import { ownWriter } from "./writer";
 
 interface Grid {
   id: string;
@@ -63,7 +65,8 @@ export function TerminalView({
   const title = useRef(id);
   const [quote, pick] = useState<{ id: string; title: string; raw: string }>();
   const host = useRef<HTMLDivElement>(null);
-  const [state, setState] = useState<LinkState | "recovering">("connecting");
+  const [state, setState] = useState<ViewState>("connecting");
+  const writer = useRef<ReturnType<typeof ownWriter>>(undefined);
   const [searching, setSearching] = useState(false);
   const searchRef = useRef<SearchAddon | undefined>(undefined);
   const termRef = useRef<Terminal | undefined>(undefined);
@@ -131,6 +134,10 @@ export function TerminalView({
       },
       onState: (next, recovering) => {
         ime?.attached(next === "live");
+        if (next === "ended") {
+          writer.current?.dispose();
+          writer.current = undefined;
+        }
         if (!disposed) setState(recovering ? "recovering" : next);
       },
       onInputDropped: (reason) => warn(reason === "composition" ? UNSENT : "연결이 끊겨 입력을 보내지 못했습니다"),
@@ -200,19 +207,21 @@ export function TerminalView({
       fitView();
     });
     theme.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class", "style"] });
-    let fontTimer: ReturnType<typeof setTimeout> | undefined;
+    const font = terminalFont(el.ownerDocument.fonts, term.options.fontSize ?? storedFontSize());
     const cleanup = () => {
       if (disposed) return;
       warnPendingPaste();
       if (ime?.dispose()) warn(UNSENT);
       disposed = true;
-      if (fontTimer !== undefined) clearTimeout(fontTimer);
+      font.dispose();
       window.removeEventListener("devbox-terminal-font", updateFont);
       el.removeEventListener("paste", guardPaste, true);
       resize.disconnect();
       theme.disconnect();
       token?.dispose();
       link.dispose();
+      writer.current?.dispose();
+      writer.current = undefined;
       for (const subscription of subscriptions) subscription.dispose();
       termRef.current = undefined;
       openedRef.current = false;
@@ -220,42 +229,42 @@ export function TerminalView({
       term.dispose();
     };
     // Give bundled fonts a short head start, then remain usable on a stalled fetch.
-    const font = Promise.resolve()
-      .then(() => {
-        if (!disposed) return document.fonts?.load(`${term.options.fontSize}px D2Coding`);
-      })
-      .catch(() => undefined);
-    const deadline = new Promise<void>((resolve) => {
-      fontTimer = setTimeout(resolve, 1500);
-    });
-    void Promise.race([font, deadline])
+    void font.ready
       .then(() => {
         if (disposed) return;
-        if (fontTimer !== undefined) clearTimeout(fontTimer);
         term.open(el);
         if (term.textarea) token = trackInputToken(term.textarea, () => link.inputTarget);
         if (!preview) ime = guardIme(term, el, link);
         opened = true;
         openedRef.current = true;
-        if (new URLSearchParams(location.search).get("renderer") !== "dom") {
-          let webgl: WebglAddon | undefined;
-          try {
-            webgl = new WebglAddon();
-            const addon = webgl;
-            subscriptions.push(
-              addon.onContextLoss(() => {
-                if (!disposed) addon.dispose();
-              }),
-            );
-            term.loadAddon(addon);
-          } catch {
-            webgl?.dispose(); /* xterm 6 retains its default DOM renderer. */
-          }
-        }
+        loadRenderer(term, subscriptions, () => disposed);
         fitView();
-        void link.open(term.cols, term.rows);
-        const { autoFocus, focusRequest, mayFocus } = callbacks.current;
-        if ((autoFocus || focusRequest !== undefined) && !preview && (mayFocus?.() ?? true)) term.focus();
+        if (preview) return void link.open(term.cols, term.rows);
+        const start = () => {
+          term.options.disableStdin = false;
+          openedRef.current = true;
+          void link.open(term.cols, term.rows);
+          const { autoFocus, focusRequest, mayFocus } = callbacks.current;
+          if ((autoFocus || focusRequest !== undefined) && (mayFocus?.() ?? true)) term.focus();
+        };
+        writer.current = ownWriter(id, !mainWindow(), {
+          open: start,
+          suspend: async () => {
+            if (!disposed) {
+              term.options.disableStdin = true;
+              openedRef.current = false;
+              ime?.attached(false);
+            }
+            await link.suspend();
+          },
+          elsewhere: () => {
+            openedRef.current = false;
+            term.options.disableStdin = true;
+            setSearching(false);
+            setState("elsewhere");
+          },
+          failed: () => setState("lost"),
+        });
       })
       .catch(() => {
         if (disposed) return;
@@ -263,7 +272,7 @@ export function TerminalView({
         warn("터미널 화면을 준비하지 못했습니다");
         cleanup();
       });
-    void font
+    void font.loaded
       .then(() => {
         if (disposed || !opened) return;
         // Reset the font option to remeasure cells after a delayed font load.
@@ -318,23 +327,7 @@ export function TerminalView({
             }}
           />
         )}
-        {state !== "live" && (
-          <div className={s.overlay} role="status">
-            {state === "connecting" && "연결 중"}
-            {state === "recovering" && "다시 연결 중 · 입력 전송 안 됨"}
-            {state === "lost" && "연결 끊김 · 입력 전송 안 됨"}
-            {state === "ended" && (
-              <>
-                터미널이 끝났습니다
-                {onClose && (
-                  <Button size="sm" onClick={onClose}>
-                    닫기
-                  </Button>
-                )}
-              </>
-            )}
-          </div>
-        )}
+        <Connection state={state} onClose={onClose} take={() => writer.current?.take()} />
       </SelectionMenu>
       {quote?.id === id && (
         <QuoteDialog
@@ -345,4 +338,52 @@ export function TerminalView({
       )}
     </>
   );
+}
+
+type ViewState = LinkState | "recovering" | "elsewhere";
+function Connection({ state, onClose, take }: { state: ViewState; onClose?: () => void; take(): void }) {
+  if (state === "live") return null;
+  return (
+    <div className={s.overlay} role="status">
+      {state === "connecting" && "연결 중"}
+      {state === "recovering" && "다시 연결 중 · 입력 전송 안 됨"}
+      {state === "lost" && "연결 끊김 · 입력 전송 안 됨"}
+      {state === "elsewhere" && (
+        <>
+          다른 창에서 사용 중입니다
+          <Button size="sm" onClick={take}>
+            여기서 보기
+          </Button>
+        </>
+      )}
+      {state === "ended" && (
+        <>
+          터미널이 끝났습니다
+          {onClose && (
+            <Button size="sm" onClick={onClose}>
+              닫기
+            </Button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function loadRenderer(term: Terminal, subscriptions: Array<{ dispose(): void }>, disposed: () => boolean) {
+  if (new URLSearchParams(location.search).get("renderer") !== "dom") {
+    let webgl: WebglAddon | undefined;
+    try {
+      webgl = new WebglAddon();
+      const addon = webgl;
+      subscriptions.push(
+        addon.onContextLoss(() => {
+          if (!disposed()) addon.dispose();
+        }),
+      );
+      term.loadAddon(addon);
+    } catch {
+      webgl?.dispose(); /* xterm 6 retains its default DOM renderer. */
+    }
+  }
 }

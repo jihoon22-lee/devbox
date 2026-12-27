@@ -182,10 +182,15 @@ export class RpcClient {
     const id = this.allocateId();
     const probe = method === "system.performance";
     return new Promise((resolve, reject) => {
+      let cancelDeadline: ReturnType<typeof setTimeout> | undefined;
       const abort = () => {
         // A read-only CPU probe can be forgotten even if the daemon never replies.
         // Keep cooperative cancellation elsewhere: a mutation may still commit.
         if (probe) this.take(id, "cancelled")?.reject(new RpcError("cancelled"));
+        // A cancelled attach may have just succeeded. Keep its response so
+        // the view can close the numbered stream. If neither acknowledgement
+        // nor result arrives, release the old channel before another writer.
+        if (method === "terminal.attach") cancelDeadline = setTimeout(() => this.failConnection(), 10_000);
         this.send({ type: "cancel", id });
       };
       this.pending.set(id, {
@@ -193,7 +198,10 @@ export class RpcClient {
         started: probe ? undefined : performance.now(),
         resolve: resolve as (v: unknown) => void,
         reject,
-        cleanup: () => opts.signal?.removeEventListener("abort", abort),
+        cleanup: () => {
+          if (cancelDeadline !== undefined) clearTimeout(cancelDeadline);
+          opts.signal?.removeEventListener("abort", abort);
+        },
       });
       opts.signal?.addEventListener("abort", abort, { once: true });
       this.send({
@@ -208,14 +216,14 @@ export class RpcClient {
   async openStream<M extends StreamMethod>(
     method: M,
     params: Methods[M]["params"],
-    handlers: StreamHandlers & { onOpened?(result: Methods[M]["result"]): void },
+    handlers: StreamHandlers & { signal?: AbortSignal; onOpened?(result: Methods[M]["result"]): void },
   ): Promise<ClientStream & { result: Methods[M]["result"] }> {
     if (!this.running || !this.live || !this.welcomed || this.state !== "ready") throw new RpcError("connection_lost");
     const epoch = this.connectionEpoch;
     const entry = this.streams.begin(handlers);
     let result: Methods[M]["result"];
     try {
-      result = await this.call(method, params);
+      result = await this.call(method, params, { signal: handlers.signal });
     } catch (error) {
       this.streams.reject(entry);
       throw error;

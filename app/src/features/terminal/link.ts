@@ -16,6 +16,7 @@ interface Options {
 }
 interface Attachment {
   closed: boolean;
+  controller: AbortController;
   stream?: ClientStream;
   cols: number;
   rows: number;
@@ -33,6 +34,7 @@ export class TerminalLink {
   private started = false;
   private disposed = false;
   private attached = false;
+  private opening = new Set<Promise<void>>();
   private warned = false;
   private recoveries = 1;
   private resizeTimer?: ReturnType<typeof setTimeout>;
@@ -114,6 +116,13 @@ export class TerminalLink {
     this.off();
     this.invalidate();
   }
+  /** Stop recovery and input now, then wait for any not-yet-numbered stream
+   * to be closed. A subsequent open begins with a fresh screen. */
+  async suspend(): Promise<void> {
+    this.started = false;
+    this.invalidate();
+    await Promise.allSettled(this.opening);
+  }
   private current(a: Attachment): boolean {
     return !this.disposed && this.attachment === a && !a.closed;
   }
@@ -145,6 +154,7 @@ export class TerminalLink {
     this.attachment = undefined;
     if (!old) return;
     old.closed = true;
+    old.controller.abort();
     this.close(old.stream);
   }
   private attachmentLost(a: Attachment): void {
@@ -168,9 +178,16 @@ export class TerminalLink {
       void this.attach(true);
     }, 100);
   }
-  private async attach(reset: boolean): Promise<void> {
+  private attach(reset: boolean): Promise<void> {
+    const pending = this.attachNow(reset);
+    this.opening.add(pending);
+    const done = () => this.opening.delete(pending);
+    void pending.then(done, done);
+    return pending;
+  }
+  private async attachNow(reset: boolean): Promise<void> {
     this.invalidate();
-    const a: Attachment = { closed: false, cols: this.cols, rows: this.rows };
+    const a: Attachment = { controller: new AbortController(), closed: false, cols: this.cols, rows: this.rows };
     this.attachment = a;
     if (reset) {
       try {
@@ -195,6 +212,7 @@ export class TerminalLink {
           readOnly: this.options.readOnly,
         },
         {
+          signal: a.controller.signal,
           onOpened: ({ cols, rows, extendedKeys }) => {
             if (!this.current(a)) return;
             a.extendedKeys = extendedKeys;

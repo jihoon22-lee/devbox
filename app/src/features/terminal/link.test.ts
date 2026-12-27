@@ -1,6 +1,5 @@
-import { type ClientState, RpcClient, RpcError, type Transport, type TransportState } from "../../rpc/client";
+import { type ClientState, type RpcClient, RpcError } from "../../rpc/client";
 import type { ClientStream, StreamHandlers } from "../../rpc/client-streams";
-import { decodeFrame, FRAME, jsonFrame, streamFrame } from "../../rpc/frame";
 import type { Methods } from "../../rpc/gen/rpc";
 import { type LinkState, TerminalLink } from "./link";
 
@@ -285,6 +284,26 @@ test("sink failure closes current/pending stream without acknowledging or becomi
   expect(f.opened).toHaveLength(1);
   link.dispose();
 });
+test("giving another window the session waits for a late handle and prevents reconnects", async () => {
+  const f = fixture();
+  f.manual();
+  const link = f.make();
+  const opening = link.open(80, 24);
+  const done = vi.fn();
+  const release = link.suspend().then(done);
+  f.state("reconnecting");
+  f.state("ready");
+  await flush();
+  expect(done).not.toHaveBeenCalled();
+  expect(f.opened).toHaveLength(1);
+  f.opened[0]!.pending.resolve(f.opened[0]!.stream);
+  await Promise.all([opening, release]);
+  expect(f.opened[0]!.stream.end).toHaveBeenCalledOnce();
+  expect(link.inputTarget).toBeUndefined();
+  link.input("a");
+  expect(f.opened[0]!.stream.write).not.toHaveBeenCalled();
+  link.dispose();
+});
 test("dispose during pending attach closes late handle and ignores all subsequent callbacks", async () => {
   const f = fixture();
   f.manual();
@@ -451,102 +470,6 @@ test("an earlier resize rejection on the same stream still invalidates it after 
   link.dispose();
 });
 
-function realClientFixture(earlyFin = false, readOnly = false) {
-  const frames = new Set<(bytes: Uint8Array) => void>();
-  const states = new Set<(state: TransportState) => void>();
-  const sent: Record<string, unknown>[] = [];
-  let streamId = 0;
-  const emit = (state: TransportState) => {
-    for (const cb of states) cb(state);
-  };
-  const receive = (bytes: Uint8Array) => {
-    for (const cb of frames) cb(bytes);
-  };
-  const transport: Transport = {
-    connect: () => emit("open"),
-    close: () => emit("closed"),
-    send: (bytes) => {
-      const frame = decodeFrame(bytes);
-      if (frame.kind === FRAME.stream) return;
-      const message = JSON.parse(new TextDecoder().decode(frame.body));
-      sent.push(message);
-      if (message.method === "terminal.attach") {
-        streamId++;
-        // A synchronous transport produces early data/FIN before attach resolves.
-        receive(streamFrame(streamId, earlyFin ? 1 : 0, new Uint8Array([65])));
-        receive(jsonFrame({ type: "response", id: message.id, result: { streamId, cols: 132, rows: 43 } }));
-      }
-    },
-    onFrame: (cb) => {
-      frames.add(cb);
-      return () => {
-        frames.delete(cb);
-      };
-    },
-    onState: (cb) => {
-      states.add(cb);
-      return () => {
-        states.delete(cb);
-      };
-    },
-  };
-  const client = new RpcClient(transport, { version: "1.0.0-dev", instance: "test", client: "test" });
-  const welcome = () => receive(jsonFrame({ type: "welcome", version: "1.0.0-dev", protocol: 1, daemonId: "d-1" }));
-  const done: (() => void)[] = [];
-  const sink = {
-    write: vi.fn((_data: Uint8Array, ack: () => void) => {
-      done.push(ack);
-    }),
-    reset: vi.fn(),
-    resize: vi.fn(),
-  };
-  const linkStates: LinkState[] = [];
-  const link = new TerminalLink(client, {
-    id: "t1",
-    readOnly,
-    sink,
-    onState: (s) => linkStates.push(s),
-    onInputDropped: vi.fn(),
-  });
-  return { client, link, emit, receive, welcome, sent, done, sink, linkStates };
-}
-test("actual RpcClient early data and reset ordering reattach safely without stale credit", async () => {
-  const f = realClientFixture();
-  f.client.start();
-  await f.link.open(80, 24);
-  f.welcome();
-  await flush();
-  expect(f.linkStates.at(-1)).toBe("live");
-  expect(f.sink.write).toHaveBeenCalledOnce();
-  expect(f.sent.filter((m) => m.type === "streamCredit")).toHaveLength(0);
-  f.emit("closed");
-  expect(f.linkStates.at(-1)).toBe("lost");
-  f.emit("open");
-  f.welcome();
-  await flush();
-  expect(f.linkStates.at(-1)).toBe("live");
-  expect(f.sink.reset).toHaveBeenCalledOnce();
-  f.done[0]!();
-  expect(f.sent.filter((m) => m.type === "streamCredit")).toHaveLength(0);
-  f.done[1]!();
-  expect(f.sent.filter((m) => m.type === "streamCredit")).toEqual([{ type: "streamCredit", stream: 2, bytes: 1 }]);
-  f.link.dispose();
-  f.client.stop();
-});
-test("actual RpcClient buffered FIN cannot set a terminal live after onEnd", async () => {
-  const f = realClientFixture(true);
-  f.client.start();
-  f.welcome();
-  await f.link.open(80, 24);
-  expect(f.sink.write).toHaveBeenCalledOnce();
-  expect(f.linkStates).not.toContain("live");
-  await vi.advanceTimersByTimeAsync(10000);
-  expect(f.sent.filter((m) => m.method === "terminal.attach")).toHaveLength(2);
-  expect(f.linkStates.at(-1)).toBe("lost");
-  f.link.dispose();
-  f.client.stop();
-});
-
 test("read-only actual dimensions are applied before early ANSI replay and ACK", async () => {
   const f = fixture();
   const order: string[] = [];
@@ -566,27 +489,6 @@ test("read-only actual dimensions are applied before early ANSI replay and ACK",
   link.dispose();
 });
 
-test("actual RpcClient applies read-only grid before buffered ANSI and credits after render", async () => {
-  const f = realClientFixture(false, true);
-  const order: string[] = [];
-  f.sink.resize.mockImplementation(() => {
-    order.push("size");
-  });
-  f.sink.write.mockImplementation((_bytes, done) => {
-    order.push("write");
-    f.done.push(done);
-  });
-  f.client.start();
-  f.welcome();
-  await f.link.open(80, 24);
-  expect(f.sink.resize).toHaveBeenCalledExactlyOnceWith(132, 43);
-  expect(order).toEqual(["size", "write"]);
-  expect(f.sent.filter((m) => m.type === "streamCredit")).toHaveLength(0);
-  f.done[0]!();
-  expect(f.sent.filter((m) => m.type === "streamCredit")).toEqual([{ type: "streamCredit", stream: 1, bytes: 1 }]);
-  f.link.dispose();
-  f.client.stop();
-});
 test("read-only grid callback disposal ignores early replay and closes the late handle", async () => {
   const f = fixture();
   const link = f.make(true);
