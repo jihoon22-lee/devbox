@@ -43,8 +43,12 @@ export function deferredParts() {
     if (change === "headings") draw(false);
     else draw(change.visible, change.height);
   };
-  const retry = () => {
+  const retry = (event?: Event) => {
     for (const [part, change] of held) {
+      // During focusout activeElement can briefly be the body. Do not
+      // remove the next control between Tab and its focus event.
+      if (event instanceof FocusEvent && event.relatedTarget instanceof Node && part.contains(event.relatedTarget))
+        continue;
       // A whole-row selection can hold thousands of headings. Keep their restoration interruptible.
       if (change === "headings") {
         held.delete(part);
@@ -69,7 +73,7 @@ export function deferredParts() {
       let count = observer ? 4 : 1;
       for (const part of waiting) {
         apply(part, observer ? "headings" : { visible: true });
-        if (--count === 0) break;
+        if (part.hasAttribute("data-preview-group") || --count === 0) break;
       }
     };
     // Native Find can select a compact text node as soon as this callback returns.

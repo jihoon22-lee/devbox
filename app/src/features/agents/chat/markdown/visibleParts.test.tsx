@@ -507,6 +507,67 @@ it.each([1, 0.9, 1.5])("saves and restores the 100th line of a pending list at z
   expect(insideOf(container, expected)).toBe(inside);
 });
 
+it("keeps only coarse previews on a long return and opens one normal part at a time", () => {
+  vi.useFakeTimers();
+  const task = new Map<string, unknown>();
+  const text = Array.from(
+    { length: 1600 },
+    (_, n) => `## 제목 ${n}\n\n본문 ${n}\n\n| 항목 |\n|---|\n| 값 ${n} |\n\n~~~\nx = ${n};\n~~~\n\n`,
+  ).join("");
+  const reading = read(text, true);
+  rememberReading(task, "1:answer", reading);
+  const ui = (words: string) => (
+    <OpenedContext.Provider value={task}>
+      <Markdown text={words} open keep="1:answer" />
+    </OpenedContext.Provider>
+  );
+  const { container, rerender } = render(ui(text));
+  expect(reading.chunks.length).toBeGreaterThan(4096);
+  expect(watched.size).toBeLessThan(reading.chunks.length / 150);
+  expect(container.textContent).toContain("본문 954");
+  const parts = () => container.querySelectorAll("[data-part]");
+  const [first, second] = parts();
+  const selected = getSelection()!;
+  selected.selectAllChildren(first!);
+  show(first!, true);
+  expect(first!.isConnected).toBe(true);
+  const before = selected.toString();
+  rerender(ui(text + "도착한 글"));
+  expect(selected.toString()).toBe(before);
+  expect(container.textContent).toContain("도착한 글");
+  act(() => {
+    selected.removeAllRanges();
+    document.dispatchEvent(new Event("selectionchange"));
+  });
+  expect(first!.isConnected).toBe(false);
+  show(parts()[0]!, true);
+  expect(parts()[0]!.querySelectorAll("[data-chunk]").length).toBeLessThanOrEqual(50);
+  expect(parts()[0]!.querySelector("pre")?.textContent).toBe("x = 0;");
+  const expected = /x = \d+;/.exec(second!.textContent!)![0];
+  act(() => second!.querySelector("button")!.focus());
+  expect(document.activeElement?.textContent).toBe("복사");
+  expect(document.activeElement?.closest("[data-chunk]")?.querySelector("pre")?.textContent).toBe(expected);
+});
+
+it("keeps the next link when focus moves inside a preview awaiting expansion", () => {
+  const task = new Map<string, unknown>();
+  const text = "[왼쪽](https://example.org/a) [오른쪽](https://example.org/b)\n\n" + mixed.repeat(6);
+  rememberReading(task, "12:answer", read(text, true));
+  const { container } = render(
+    <OpenedContext.Provider value={task}>
+      <Markdown text={text} open keep="12:answer" />
+    </OpenedContext.Provider>,
+  );
+  const first = container.querySelector("[data-part]")!;
+  expect(first).toHaveAttribute("data-preview-group");
+  const [one, two] = first.querySelectorAll<HTMLElement>("[data-selectable]");
+  act(() => one!.focus());
+  show(first, true);
+  act(() => two!.focus());
+  expect(two).toHaveFocus();
+  expect(first).toHaveAttribute("data-pending-part");
+});
+
 it("resumes keyboard navigation at the first and last copy controls of an offscreen code group", () => {
   const { container } = render(
     <>

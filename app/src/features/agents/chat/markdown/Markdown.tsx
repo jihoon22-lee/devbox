@@ -1,4 +1,5 @@
 import { memo, type ReactNode, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { beforePreviewChange } from "../rowPlace";
 import { bindReading, sourceChunk } from "../sourcePlace";
 import { type ChunkContext, drawChunk, GrowingContext, guessedHeight } from "./Blocks";
 import { deferredParts, ReadingPlace } from "./deferredParts";
@@ -43,6 +44,9 @@ const TOGETHER = 50;
 const ITEMS = 120;
 // Several hundred distant headings can produce thousands of DOM nodes before the first paint.
 const MANY_CHUNKS = 1024;
+// A warm megabyte answer can otherwise create hundreds of observers' targets
+// before the first new line is shown. Split into normal parts on approach.
+const PREVIEW_GROUP = 6;
 
 type ChunksOfText = readonly (readonly Block[])[];
 
@@ -69,6 +73,7 @@ function endOf(chunks: ChunksOfText, from: number) {
 }
 
 interface Part extends ChunkContext {
+  grouped?: boolean;
   defer?: ReturnType<typeof deferredParts>;
   /** Only a new mount can start in this mode. Growing past the threshold leaves existing text alone. */
   initial?: "rich" | "brief";
@@ -86,6 +91,7 @@ const samePart = (before: Part, after: Part) => {
     return false;
   if (before.open !== after.open && after.chunks.some(leavesOut)) return false;
   return (
+    before.grouped === after.grouped &&
     before.defer === after.defer &&
     before.growing === after.growing &&
     before.full === after.full &&
@@ -95,18 +101,20 @@ const samePart = (before: Part, after: Part) => {
   );
 };
 
-const Chunks = memo((part: Part) => {
-  const { chunks, full, defer, from, growing, open, keep, onPath, goesOn } = part;
+const Chunks = memo(function ChunksOfPart(part: Part): ReactNode {
+  const { chunks, full, defer, from, growing, open, keep, onPath, goesOn, grouped } = part;
   const [shown, setShown] = useState<{ active: boolean; height?: number; brief?: boolean }>(() => ({
     active: !defer || part.initial === "rich",
     brief:
       part.initial === "brief" &&
       chunks.some(([first]) => first?.kind === "node" && first.node.name.includes("Heading")),
   }));
+  const restore = useRef<ReturnType<typeof beforePreviewChange>>(undefined);
   const queue = useCallback(
     (el: HTMLDivElement | null) => {
       if (!el || !defer) return;
       return defer(el, (active, height) => {
+        restore.current = active && el.hasAttribute("data-pending-part") ? beforePreviewChange(el) : undefined;
         setShown((before) => (active === before.active && !before.brief ? before : { active, height }));
       });
     },
@@ -116,19 +124,45 @@ const Chunks = memo((part: Part) => {
   const pending = !shown.active && !!defer;
   const entering = useRef<{ part: Element; index: number; copy: boolean }>(undefined);
   const enter = (button: HTMLButtonElement, index: number, copy: boolean) => {
-    const part = button.closest("[data-part]");
+    const box = button.closest("[data-part]");
+    const part = grouped ? box?.parentElement : box;
     if (!part) return;
     entering.current = { part, index, copy };
     setShown({ active: true });
   };
   useLayoutEffect(() => {
     const asked = entering.current;
+    if (!asked && !pending) restore.current?.();
+    restore.current = undefined;
     if (pending || !asked) return;
     entering.current = undefined;
     const button = asked.part.querySelector<HTMLButtonElement>(`[data-chunk="${asked.index}"] button`);
     button?.focus();
     if (asked.copy) button?.click();
   }, [pending]);
+  if (grouped && shown.active) {
+    // The placeholders and their replacements must be siblings: position
+    // lookup does a binary search over the direct children of the row.
+    const pieces: ReactNode[] = [];
+    const focus = entering.current?.index;
+    for (let start = 0; start < chunks.length; ) {
+      const end = endOf(chunks, start);
+      const focusHere = focus !== undefined && focus >= from + start && focus < from + end;
+      pieces.push(
+        <Chunks
+          {...part}
+          key={from + start}
+          grouped={false}
+          from={from + start}
+          chunks={chunks.slice(start, end)}
+          initial={focusHere ? "rich" : "brief"}
+          goesOn={end === chunks.length ? goesOn : continues(chunks[end])}
+        />,
+      );
+      start = end;
+    }
+    return pieces;
+  }
   const draw = (chunk: readonly Block[], at: number) => {
     const index = from + at;
     return (
@@ -150,6 +184,7 @@ const Chunks = memo((part: Part) => {
       data-full={full || undefined}
       ref={defer ? queue : undefined}
       data-pending-part={pending || undefined}
+      data-preview-group={grouped || undefined}
       data-restoring-headings={(pending && shown.brief) || undefined}
       style={
         full
@@ -199,6 +234,12 @@ export function Markdown({
   const windowed =
     typeof IntersectionObserver === "undefined" ? long && open : long || (reading?.chunks.length ?? 0) >= TOGETHER;
   const queue = useMemo(() => (windowed ? deferredParts() : undefined), [windowed]);
+  // Never regroup the live tail or the saved viewport as new text arrives.
+  const [groupUntil] = useState(() =>
+    reading && reading.chunks.length >= 4096 && typeof IntersectionObserver !== "undefined"
+      ? reading.chunks.length - 2 * TOGETHER
+      : 0,
+  );
   const latest = useRef(onPath);
   latest.current = onPath;
   const press = useCallback((path: string, line?: number) => latest.current?.(path, line), []);
@@ -215,7 +256,20 @@ export function Markdown({
   const many = chunks.length >= MANY_CHUNKS && typeof IntersectionObserver !== "undefined";
   const parts: ReactNode[] = [];
   for (let from = 0; from < chunks.length; ) {
-    const end = endOf(chunks, from);
+    const next = endOf(chunks, from);
+    let end = next;
+    if (from < groupUntil && (anchor === undefined || from > anchor + TOGETHER || next <= anchor)) {
+      const limit = Math.min(
+        groupUntil,
+        chunks.length - 2 * TOGETHER,
+        anchor !== undefined && from <= anchor ? anchor : Infinity,
+      );
+      for (let n = 1; n < PREVIEW_GROUP && end < limit; n++) {
+        const to = endOf(chunks, end);
+        if (to > limit) break;
+        end = to;
+      }
+    }
     const full = end < chunks.length;
     const saved = anchor !== undefined && anchor >= from && anchor < end;
     const adjacent =
@@ -227,6 +281,7 @@ export function Markdown({
     parts.push(
       <Chunks
         key={from}
+        grouped={end !== next}
         defer={full && !saved ? queue : undefined}
         initial={adjacent ? "rich" : many && full && !saved ? "brief" : undefined}
         chunks={chunks.slice(from, end)}
