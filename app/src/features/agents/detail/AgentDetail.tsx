@@ -32,6 +32,7 @@ import s from "./Detail.module.css";
 import { holdUser } from "./holdUser";
 import { InstructionsTab } from "./InstructionsTab";
 import { MissingTask } from "./MissingTask";
+import { OtherDrafts } from "./OtherDrafts";
 import { QueryError } from "./QueryError";
 import { type Review, ReviewTab } from "./ReviewTab";
 import { RunTab, useAgentRuns } from "./RunTab";
@@ -227,6 +228,7 @@ export function AgentDetail({
   return (
     <article className={chat ? `${s.detail} ${s.conversation}` : s.detail} aria-label="에이전트 작업 상세">
       {chat ? <TaskFold fold={fold}>{about}</TaskFold> : about}
+      <OtherDrafts key={id} id={id} />
       <Tabs
         items={tabs}
         active={tab}

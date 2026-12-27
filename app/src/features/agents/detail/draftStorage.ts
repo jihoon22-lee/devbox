@@ -36,15 +36,20 @@ export interface MoveCopy {
   owner: string;
 }
 export type Moves = Record<string, MoveCopy>;
+export type DraftCopies = Record<string, MoveCopy[]>;
 
 /** What is written and not sent, as it is stored. */
 export interface Stored extends Drafts {
   /** Which revision an unfinished syllable may revert to. */
   inputs?: Record<string, string>;
+  /** Last consumed stamp, including between syllables and before its storage event. */
+  cleared?: Record<string, string>;
   /** Shared across windows. Unlike the in-memory counter, this survives a reload. */
   stamps?: Record<string, string>;
   /** Reservations the daemon may have withdrawn while moving the task. */
   moves?: Moves;
+  /** Different texts that were still in flight in other editors. Never submitted automatically. */
+  copies?: DraftCopies;
   /** One for each task, once there was one. */
   edits?: Edits;
   /** A simultaneous edit made against the same saved row in the other window. */
@@ -59,6 +64,17 @@ function moveMap(value: unknown): Moves {
       moves[id] = { text: copy.text, owner: copy.owner };
   }
   return moves;
+}
+
+function copiesIn(value: unknown): DraftCopies | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return;
+  const copies: DraftCopies = {};
+  for (const [id, items] of Object.entries(value)) {
+    if (!Array.isArray(items)) continue;
+    const valid = items.filter((item) => typeof item?.text === "string" && typeof item?.owner === "string");
+    if (valid.length) copies[id] = valid;
+  }
+  return Object.keys(copies).length ? copies : undefined;
 }
 
 function markMap(value: unknown): Record<string, Mark> {
@@ -115,9 +131,11 @@ export function draftsIn(state: unknown) {
 export function parsed(raw: string | null): Stored | undefined {
   try {
     if (raw === null) return undefined;
-    const state = (JSON.parse(raw) as { state?: { edits?: unknown; inputs?: unknown } | null } | null)?.state;
+    const state = (JSON.parse(raw) as { state?: Partial<Stored> | null } | null)?.state;
     return {
       ...draftsIn(state),
+      copies: copiesIn(state?.copies),
+      cleared: state?.cleared ? stringMap(state.cleared) : undefined,
       inputs: state?.inputs ? stringMap(state.inputs) : undefined,
       edits: state?.edits ? editMap(state.edits) : undefined,
     };
@@ -200,4 +218,29 @@ export function stored(): Stored | undefined {
 /** An empty draft is no entry: it would stay for good, of each task there ever was. */
 export function filled<T>(all: Record<string, T>, text: Record<string, string>): Record<string, T> {
   return Object.fromEntries(Object.entries(all).filter(([id]) => text[id]));
+}
+
+/** Update the version the window actually saw. A second editor may already
+ * have written a replacement while this change was waiting for the lock. */
+export function editedState(task: string, saved?: Stored, edit?: QueueEditing, before?: QueueEditing) {
+  const { edits = {}, alternatives = {}, ...others } = saved ?? { text: {}, marks: {} };
+  const primary = edits[task];
+  const second = alternatives[task];
+  if (sameEdit(primary, before) || (!primary && edit)) {
+    if (edit) edits[task] = edit;
+    else if (second) {
+      edits[task] = second;
+      delete alternatives[task];
+    } else delete edits[task];
+  } else if (second && sameEdit(second, before)) {
+    if (edit) alternatives[task] = edit;
+    else delete alternatives[task];
+  } else if (edit && !second && before && before.instruction === edit.instruction) {
+    // The other writer changed our base before we saw its event. Keep
+    // both versions even after both windows close.
+    alternatives[task] = edit;
+  } else return;
+  if (sameEdit(edits[task], alternatives[task])) delete alternatives[task];
+  const state: Stored = { ...others, edits, alternatives };
+  return { state, second, alternatives };
 }

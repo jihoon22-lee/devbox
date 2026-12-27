@@ -1,10 +1,12 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { wasDeleted } from "../history/deleted";
+import { type Base, finishWriting, keepPeer, saveStatus, useDraftCopies } from "./draftCopies";
 import {
   acceptedBeforeInput,
   acknowledgeInput,
   activeEditors,
+  ending,
   finishInput,
   type Input,
   recordInput,
@@ -17,6 +19,7 @@ import {
   type Drafts,
   draftsIn,
   type Edits,
+  editedState,
   filled,
   firstWord,
   type Mark,
@@ -52,7 +55,7 @@ export {
   samePictures,
 } from "./draftStorage";
 
-import { writing } from "./writing";
+import { writing, writingNow } from "./writing";
 
 /** The value last taken from or successfully written to the shared store. */
 const synchronized = new Map<string, string>();
@@ -73,21 +76,20 @@ export function finishEditorInput(id: string, input: Input) {
   if (activeEditors.get(id) !== input) return;
   activeEditors.delete(id);
   composingDrafts.delete(id);
-  void writing(() => {
+  const revision = draftOf(id).version;
+  const stillHere = () => revision === draftOf(id).version && !!draftOf(id).text;
+  finishWriting(id, stillHere, () => {
     const saved = finishInput(id, input);
-    if (!saved || composingDrafts.has(id)) return;
+    if (composingDrafts.has(id) || revision !== draftOf(id).version) return;
+    const current = draftOf(id).text;
+    if (!saved) return saveStatus(id, !!current && (!input.saved || current !== input.text));
     const stamp = saved.stamps?.[id];
     const value = saved.text[id] ?? "";
-    const seen = synchronized.get(id);
-    const current = draftOf(id).text;
-    if (seen && value.startsWith(seen + "\n") && current !== seen && current !== value) {
-      useDrafts.getState().set(id, current + value.slice(seen.length), true);
-      return;
-    }
-    const appended = seen && current === seen && value.startsWith(seen + "\n");
-    const cancelled =
-      input.saved && input.stamp && stampOf(id) === input.stamp && stamp !== input.stamp && current === input.text;
-    if (!appended && !cancelled) return;
+    const now = { text: current, stamp: stampOf(id) };
+    const action = ending(input, now, { text: value, stamp, cleared: saved.cleared?.[id] }, synchronized.get(id));
+    if (action.append) return useDrafts.getState().set(id, action.append, true);
+    if (action.commit) return saveStatus(id, !store(id, useDrafts.getState(), { base: input, verify: true }));
+    if (!action.adopt) return;
     synchronized.set(id, value);
     localEdits.delete(id);
     useDrafts.setState(({ text, marks, stamps, revisions, added }) => ({
@@ -104,6 +106,8 @@ export function finishEditorInput(id: string, input: Input) {
 const kept = safeStorage!;
 
 interface Change {
+  base?: Base;
+  consumed?: string;
   added?: boolean;
   move?: MoveCopy;
   composing?: Syllable;
@@ -134,6 +138,7 @@ export const useDrafts = create<
         const { added, revisions, cliAttempts } = get();
         const version = revisions[id] ?? 0;
         const initial = change.composing;
+        if (!initial && !writingNow()) change.base = { text: get().text[id] ?? "", stamp: get().stamps[id] };
         const restored = initial?.text === text ? initial.stamp : undefined;
         localEdits.set(id, version + 1);
         set({
@@ -146,7 +151,9 @@ export const useDrafts = create<
         });
         const snapshot = get();
         const order = ++serial;
-        void writing(() => store(id, snapshot, change, order));
+        void writing(() => store(id, snapshot, change, order)).then((ok) => {
+          if (get().revisions[id] === version + 1 && !initial) saveStatus(id, !ok);
+        });
       };
       const edit = (id: string, text: string, change: Change) => {
         const name = get().marks[id]?.name;
@@ -264,7 +271,7 @@ export function appendQuote(
 function store(
   id: string,
   { text, marks, stamps, cliAttempts }: Stored,
-  { move, composing, verify }: Change & { verify?: boolean } = {},
+  { move, composing, verify, base, consumed }: Change & { verify?: boolean } = {},
   order = ++serial,
 ) {
   if (wasDeleted(id) || (published.get(id) ?? 0) > order) return;
@@ -294,7 +301,9 @@ function store(
     marks: filled(withMark(others.marks, id, marks[id]), texts),
   };
   if (!Object.keys(state.stamps ?? {}).length) delete state.stamps;
-  recordInput(state, id, composing, cleared);
+  keepPeer(id, state, others, base);
+  recordInput(state, id, composing, cleared, others.stamps?.[id]);
+  if (consumed) state.cleared = { ...state.cleared, [id]: consumed };
   const attempt = state.cliAttempts?.[id];
   if (attempt && attempt !== state.stamps?.[id] && attempt !== composing?.stamp && state.cliAttempts)
     state.cliAttempts = without(state.cliAttempts, id);
@@ -312,6 +321,8 @@ function store(
     if (verify && localStorage.getItem(NAME) !== raw) return false;
     published.set(id, order);
     synchronized.set(id, state.text[id] ?? "");
+    if (others.copies !== state.copies) useDraftCopies.setState({ copies: state.copies ?? {} });
+    saveStatus(id, false);
     if (move) useDrafts.setState({ moves: state.moves ?? {} });
     return true;
   } catch {
@@ -417,25 +428,9 @@ export function storeEdit(task: string, edit: QueueEditing | undefined, before?:
       const raw = localStorage.getItem(NAME);
       const saved = parsed(raw);
       if (raw !== null && !saved) return;
-      const { edits = {}, alternatives = {}, ...others } = saved ?? { text: {}, marks: {} };
-      const primary = edits[task];
-      const second = alternatives[task];
-      if (sameEdit(primary, before) || (!primary && edit)) {
-        if (edit) edits[task] = edit;
-        else if (second) {
-          edits[task] = second;
-          delete alternatives[task];
-        } else delete edits[task];
-      } else if (second && sameEdit(second, before)) {
-        if (edit) alternatives[task] = edit;
-        else delete alternatives[task];
-      } else if (edit && !second && before && before.instruction === edit.instruction) {
-        // The other writer changed our base before we saw its event. Keep
-        // both versions even after both windows close.
-        alternatives[task] = edit;
-      } else return;
-      if (sameEdit(edits[task], alternatives[task])) delete alternatives[task];
-      const state: Stored = { ...others, edits, alternatives };
+      const updated = editedState(task, saved, edit, before);
+      if (!updated) return;
+      const { state, second, alternatives } = updated;
       localStorage.setItem(NAME, JSON.stringify({ state, version: 0 }));
       if (second || alternatives[task] || useDrafts.getState().alternatives[task]) useDrafts.setState({ alternatives });
     } catch {
@@ -446,11 +441,14 @@ export function storeEdit(task: string, edit: QueueEditing | undefined, before?:
 
 /** The tasks something is written for here or in the storage. */
 export function draftTasks(): string[] {
-  const { text, marks, edits = {}, moves = {}, cliAttempts = {} } = stored() ?? { text: {}, marks: {} };
-  return [useDrafts.getState().text, text, marks, edits, moves, cliAttempts].flatMap((all) => Object.keys(all));
+  const { text, marks, edits, moves, cliAttempts, copies, cleared } = stored() ?? { text: {}, marks: {} };
+  return [useDrafts.getState().text, text, marks, edits, moves, cliAttempts, copies, cleared].flatMap((all) =>
+    Object.keys(all ?? {}),
+  );
 }
 /** Takes away all that was written for these tasks, also an edit. Their records were deleted. */
 export function dropDrafts(tasks: ReadonlySet<string>): void {
+  useDraftCopies.setState(({ copies, failed }) => ({ copies: omit(copies, tasks), failed: omit(failed, tasks) }));
   for (const id of tasks) synchronized.delete(id);
   for (const id of tasks) published.delete(id);
   for (const id of tasks) localEdits.delete(id);
@@ -470,7 +468,9 @@ export function dropDrafts(tasks: ReadonlySet<string>): void {
     const { text, marks, stamps, edits, moves, alternatives } = saved;
     const state = {
       text: omit(text, tasks),
+      copies: saved.copies && omit(saved.copies, tasks),
       inputs: saved.inputs && omit(saved.inputs, tasks),
+      cleared: saved.cleared && omit(saved.cleared, tasks),
       marks: omit(marks, tasks),
       stamps: stamps && omit(stamps, tasks),
       cliAttempts: saved.cliAttempts && omit(saved.cliAttempts, tasks),
@@ -512,6 +512,8 @@ window.addEventListener("storage", (event) => {
     const stamp = after.stamps?.[id];
     if (was === value && sameMark(before.marks[id], mark) && before.stamps?.[id] === stamp) continue;
     const held = text[id] ?? "";
+    const input = activeEditors.get(id);
+    if (input && !value && was && before.stamps?.[id]) input.cleared = before.stamps[id];
     if (
       wasDeleted(id) ||
       held !== was ||
@@ -531,6 +533,7 @@ window.addEventListener("storage", (event) => {
     changed = true;
   }
   if (changed) useDrafts.setState(next);
+  if (before.copies || after.copies) useDraftCopies.setState({ copies: stored()?.copies ?? {} });
   if (JSON.stringify(before.cliAttempts) !== JSON.stringify(after.cliAttempts))
     useDrafts.setState({ cliAttempts: stored()?.cliAttempts });
   if (JSON.stringify(before.moves) !== JSON.stringify(after.moves))
@@ -587,7 +590,7 @@ export function takeSent(task: string, text: string, version: number, stamp?: st
     added: without(drafts.added, task),
     revisions: { ...drafts.revisions, [task]: now.version + 1 },
   };
-  if (!store(task, next, { verify: true })) return false;
+  if (!store(task, next, { verify: true, consumed: stamp ?? stampOf(task) })) return false;
   localEdits.delete(task);
   useDrafts.setState(next);
   return true;
