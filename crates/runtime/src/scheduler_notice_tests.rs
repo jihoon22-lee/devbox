@@ -317,7 +317,7 @@ async fn scheduler_v4_upgrade_recovers_only_the_open_skip_and_preserves_history(
     let db = Db::open(
         &file,
         &backups,
-        "1.0.5",
+        "1.1.0",
         &[devbox_projects::MIGRATIONS, MIGRATIONS].concat(),
     )
     .expect("upgrade");
@@ -553,7 +553,7 @@ fn scheduler_runtime_schema_can_be_created_without_project_tables() {
     devbox_core::Db::open(
         &root.path().join("db"),
         &root.path().join("backups"),
-        "1.0.5",
+        "1.1.0",
         // Schema 7 rebuilds the tables and copies rows into ones that name projects.
         &MIGRATIONS[..6],
     )

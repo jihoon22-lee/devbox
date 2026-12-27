@@ -448,7 +448,7 @@ async fn schema_5_keeps_every_run_and_an_older_daemon_refuses() {
         let root = tempfile::tempdir().expect("owned fixture");
         let file = root.path().join("db");
         let backups = root.path().join("backups");
-        let old = Db::open(&file, &backups, "1.0.4", &old_schema).expect("old schema");
+        let old = Db::open(&file, &backups, "1.0.5", &old_schema).expect("old schema");
         old.write(move |tx| {
             tx.execute(
                 "INSERT INTO projects_projects(id,name,path,added_ms) VALUES('p','fixture','/fixture',0)",
@@ -484,7 +484,7 @@ async fn schema_5_keeps_every_run_and_an_older_daemon_refuses() {
         assert_eq!(before.len(), if filled { 7 } else { 0 });
         drop(old);
 
-        let db = Db::open(&file, &backups, "1.0.5", &new_schema).expect("upgrade");
+        let db = Db::open(&file, &backups, "1.1.0", &new_schema).expect("upgrade");
         let (after, computed, foreign_keys) = db
             .read(|tx| {
                 let computed = tx
@@ -565,7 +565,7 @@ async fn schema_5_keeps_every_run_and_an_older_daemon_refuses() {
         drop(db);
 
         let backup =
-            rusqlite::Connection::open(backups.join("devbox-pre-1.0.5.db")).expect("backup");
+            rusqlite::Connection::open(backups.join("devbox-pre-1.1.0.db")).expect("backup");
         assert_eq!(run_columns(&backup), before);
         let version: u32 = backup
             .query_row(
@@ -576,7 +576,7 @@ async fn schema_5_keeps_every_run_and_an_older_daemon_refuses() {
             .expect("backup version");
         assert_eq!(version, 5);
         assert!(backup.prepare("SELECT live FROM runtime_runs").is_err());
-        assert!(Db::open(&file, &backups, "1.0.4", &old_schema).is_err());
+        assert!(Db::open(&file, &backups, "1.0.5", &old_schema).is_err());
     }
 }
 
