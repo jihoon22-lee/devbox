@@ -376,7 +376,11 @@ pub(super) fn change(
         } => {
             let mut row = seen(instruction, Some(*version), &EDITABLE)?;
             check_content(content, features, chat.record.commands.as_deref())?;
-            check_room(tx, &chat.id, content, Some(instruction))?;
+            check_room(
+                &chats::unfinished(tx, &chat.id)?,
+                content,
+                Some(instruction),
+            )?;
             let takes = send_images::takes(chat, features.images);
             send_images::check(tx, paths, &chat.id, content, takes)?;
             row.state = InstructionState::Queued;

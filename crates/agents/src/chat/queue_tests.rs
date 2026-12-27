@@ -399,7 +399,13 @@ async fn a_delivery_the_user_confirms_becomes_an_item() {
 }
 
 /// What `submit` answers, with the write it was asked in.
-async fn answered(f: &Fixture, id: &str, request: &str, text: &str, how: SubmitHow) -> String {
+async fn answered(
+    f: &Fixture,
+    id: &str,
+    request: &str,
+    text: &str,
+    how: SubmitHow,
+) -> (String, i32) {
     let p = SubmitInstruction {
         id: id.into(),
         request_id: request.into(),
@@ -412,11 +418,21 @@ async fn answered(f: &Fixture, id: &str, request: &str, text: &str, how: SubmitH
     };
     let paths = f.svc.paths.clone();
     f.write(id, move |tx, chat, task| {
-        Ok(match submit(tx, chat, task, &p, FEATURES, &paths, true) {
+        // Checking capacity and choosing the next place must share the same
+        // queue snapshot, even when there is a full MiB of pending bodies.
+        let reads = || {
+            Ok::<_, rusqlite::Error>(
+                tx.prepare_cached(chats::UNFINISHED)?
+                    .reset_status(rusqlite::StatementStatus::Run),
+            )
+        };
+        reads()?;
+        let result = match submit(tx, chat, task, &p, FEATURES, &paths, true) {
             Ok(_) => "stored".to_owned(),
             Err(Refusal::Domain(error)) => format!("{error:?}"),
             Err(Refusal::Sql(error)) => return Err(error),
-        })
+        };
+        Ok((result, reads()?))
     })
     .await
 }
@@ -432,7 +448,7 @@ async fn a_quiet_turn_cannot_be_steered() {
     });
     f.apply("a", vec![quiet]).await;
     let steer = SubmitHow::Steer { turn: "t1".into() };
-    let answer = answered(&f, "a", "s", "go", steer).await;
+    let (answer, _) = answered(&f, "a", "s", "go", steer).await;
     assert!(answer.starts_with("SteerUnavailable"), "{answer}");
     assert!(queue(&f, "a").await.items.is_empty());
 }
@@ -444,11 +460,16 @@ async fn the_reservations_hold_one_mebibyte_together() {
     let most = "x".repeat(64 * 1024);
     for number in 0..16 {
         let request = format!("r{number}");
-        let answer = answered(&f, "a", &request, &most, SubmitHow::Queue).await;
+        let (answer, reads) = answered(&f, "a", &request, &most, SubmitHow::Queue).await;
         assert_eq!(answer, "stored", "{number}");
+        assert_eq!(reads, 1);
     }
-    let answer = answered(&f, "a", "over", "x", SubmitHow::Queue).await;
+    let (answer, reads) = answered(&f, "a", "r0", &most, SubmitHow::Queue).await;
+    assert_eq!(answer, "stored");
+    assert_eq!(reads, 0, "an existing request needs no size check");
+    let (answer, reads) = answered(&f, "a", "over", "x", SubmitHow::Queue).await;
     assert!(answer.starts_with("InputTooLarge"), "{answer}");
+    assert_eq!(reads, 1, "one read of a full queue");
     assert_eq!(queue(&f, "a").await.items.len(), 16);
 }
 
@@ -476,7 +497,7 @@ async fn a_row_that_cannot_be_read_holds_nothing_up() {
         Ok(())
     })
     .await;
-    let answer = answered(&f, "a", "typed", "go", SubmitHow::Send).await;
+    let (answer, _) = answered(&f, "a", "typed", "go", SubmitHow::Send).await;
     assert_eq!(answer, "stored");
     assert_eq!(send_next(&f, "a").await.as_deref(), Some("typed"));
     let shown = queue(&f, "a").await;

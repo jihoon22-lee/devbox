@@ -70,7 +70,7 @@ fn the_seventh_schema_keeps_every_row() {
     drop(db);
     for _ in 0..2 {
         let db = owned.upgrade();
-        assert_eq!(count(&db, AGENTS_VERSION), 7);
+        assert_eq!(count(&db, AGENTS_VERSION), 8);
         assert_eq!(rows(&db), before);
         assert_eq!(
             count(

@@ -448,10 +448,11 @@ pub(crate) fn stop_choice(
             turn: turn.id.clone(),
         }));
     }
-    let sending = tx.query_row(
-        "SELECT id FROM agents_instructions WHERE chat=?1 AND state='sending' ORDER BY place LIMIT 1",
-        [&chat.id], |row| row.get(0),
-    ).optional()?;
+    let sending = tx
+        .query_row(crate::chat::store::FIRST_SENDING, [&chat.id], |row| {
+            row.get(0)
+        })
+        .optional()?;
     let waiting = record
         .awaiting_turn
         .clone()
