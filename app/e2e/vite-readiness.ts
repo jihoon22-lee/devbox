@@ -2,10 +2,10 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer as createHttpServer } from "node:http";
 import type { Socket } from "node:net";
-import { resolve } from "node:path";
+import { extname, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import type { BrowserContext } from "@playwright/test";
-import type { InlineConfig, ViteDevServer } from "vite";
+import { type AppFiles, modules } from "./app-bundle";
 import type { Stack } from "./support";
 import type { endpoints, ViteCache } from "./workers";
 
@@ -52,28 +52,56 @@ export async function privateSite(stack: Stack, web: Web, cache: ViteCache, prev
   });
 }
 
-const entry = "/src/main.tsx";
+const entry = "/" + modules[0];
 const header = "X-Devbox-E2E-Site";
-const instance = "globalThis.__devboxInstance";
-const gateway = "globalThis.__devboxGateway";
+const types: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".ts": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".woff2": "font/woff2",
+  ".woff": "font/woff",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".wasm": "application/wasm",
+};
 
 export interface Site {
   probe(web: Web): Promise<void>;
   bind(context: BrowserContext, instance: string, gateway: string): ReturnType<BrowserContext["addInitScript"]>;
 }
 
-/** Reuse Vite's transformed modules and watcher, never a browser context or a
- * daemon. Tests that dynamically import /src/ need the same module graph as App. */
-export async function withSite(
-  cache: ViteCache,
-  web: Web,
-  create: (options: InlineConfig) => Promise<ViteDevServer>,
-  use: (site: Site) => Promise<void>,
-) {
+/** A worker owns only this loopback listener. Playwright keeps control of
+ * SIGTERM and can finish per-test fixture cleanup before the worker exits. */
+export async function withSite(cache: ViteCache, web: Web, files: AppFiles, use: (site: Site) => Promise<void>) {
   const owner = randomUUID();
-  // Vite's standalone server installs SIGTERM and stdin-end handlers that
-  // exit the whole process. Playwright must finish the per-test stack first.
+  const host = new URL(web.origin).host;
+  const expected = files.get(entry)?.toString();
+  if (!expected) throw new Error("Missing E2E entry");
   const listener = createHttpServer();
+  listener.on("request", (request, response) => {
+    if (request.headers.host !== host || (request.method !== "GET" && request.method !== "HEAD")) {
+      response.writeHead(403).end();
+      return;
+    }
+    let path = request.url?.split("?", 1)[0] ?? "";
+    // Only page navigations get the SPA fallback. A missing asset or module
+    // must fail, never return index.html with a successful script status.
+    if (path === "/" || (request.headers["sec-fetch-mode"] === "navigate" && /^\/[\w/-]+$/.test(path)))
+      path = "/index.html";
+    const body = files.get(path);
+    if (!body) {
+      response.writeHead(404).end();
+      return;
+    }
+    response.writeHead(200, {
+      [header]: owner,
+      "Content-Type": types[extname(path)] ?? "application/octet-stream",
+      "Content-Length": body.length,
+      "Cache-Control": path.startsWith("/assets/") ? "private, max-age=31536000, immutable" : "no-store",
+    });
+    response.end(request.method === "HEAD" ? undefined : body);
+  });
   const sockets = new Set<Socket>();
   listener.on("connection", (socket) => {
     sockets.add(socket);
@@ -85,33 +113,10 @@ export async function withSite(
     for (const socket of sockets) socket.destroy();
     await closed;
   };
-  const server = await create({
-    configFile: resolve("vite.config.ts"),
-    cacheDir: cache.ownedPath(),
-    server: {
-      host: web.host,
-      port: web.port,
-      strictPort: true,
-      middlewareMode: true,
-      // Also bind hot updates to this worker's port. Middleware mode would
-      // otherwise start a second WebSocket listener shared by all workers.
-      hmr: { server: listener },
-      headers: { [header]: owner },
-    },
-    // Vite resolves these expressions in the page. Neither fixture value
-    // enters the worker environment, the server, or the module cache.
-    define: { "import.meta.env.VITE_DEVBOX_INSTANCE": instance, "import.meta.env.VITE_DEVBOX_WS": gateway },
-  });
   try {
-    listener.on("request", server.middlewares);
     const bound = once(listener, "listening");
     listener.listen({ host: web.host, port: web.port, exclusive: true });
     await bound;
-    const client = server.environments.client;
-    if (!(await client.transformRequest(entry))?.code) throw new Error("Missing Vite entry module");
-    await client.waitForRequestsIdle();
-    const app = await client.transformRequest("/src/App.tsx");
-    if (!app?.code.includes(instance) || !app.code.includes(gateway)) throw new Error("Unbound Vite application");
 
     await use({
       async probe(slot) {
@@ -130,7 +135,7 @@ export async function withSite(
           !response.ok ||
           response.headers.get(header) !== owner ||
           !response.headers.get("Content-Type")?.includes("javascript") ||
-          !(await response.text()).trim()
+          (await response.text()) !== expected
         )
           throw new Error("Unexpected Vite entry module");
       },
@@ -149,11 +154,11 @@ export async function withSite(
       },
     });
   } finally {
-    const closed = await Promise.allSettled([stopListener(), server.close()]);
-    const failure = closed.find((result) => result.status === "rejected");
-    if (failure) {
+    try {
+      await stopListener();
+    } catch (error) {
       cache.preserve = true;
-      throw failure.reason;
+      throw error;
     }
   }
 }

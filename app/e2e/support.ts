@@ -10,6 +10,7 @@ import packageJson from "../package.json" with { type: "json" };
 import { decodeFrame, jsonFrame } from "../src/rpc/frame";
 import type { Methods } from "../src/rpc/gen/rpc";
 import { parseServerMessage } from "../src/rpc/server-message";
+import { appFiles } from "./app-bundle";
 import { measuring, pageInstance, recordOutcome, reservePage } from "./measure-fixtures";
 import { agentHosts, ownedSessions, type ProcessIdentity, stopFixtureGroup } from "./pane-shutdown";
 import { connectFixtureRpc } from "./rpc";
@@ -525,10 +526,9 @@ export const test = base.extend<{ stack: Stack; runtimeEnabled: boolean }, Worke
   site: [
     async ({ viteCache }, use, worker) => {
       if (measuring) return use(undefined);
-      const { createServer } = await import("vite");
-      await withSite(viteCache, endpoints(worker.parallelIndex), createServer, use);
+      await withSite(viteCache, endpoints(worker.parallelIndex), appFiles(), use);
     },
-    // As for the editor fixture, cold module transforms have a separate clock.
+    // The app is already built. Only the private listener belongs to this worker.
     { scope: "worker", timeout: 120_000 },
   ],
   baseURL: async ({}, use, info) => use(endpoints(info.parallelIndex).origin),
