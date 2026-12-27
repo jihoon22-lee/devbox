@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SearchQuery } from "../../../rpc/gen/rpc";
-import { messageText } from "../../../rpc/messages";
 import { Dialog } from "../../../ui";
 import { keyId } from "../../documents/offlineJournal";
+import { SearchFeedback } from "../../search/SearchFeedback";
 import { useSearchStream } from "../../search/useSearchStream";
 import { openFile } from "../openFile";
 import s from "../source.module.css";
@@ -21,31 +21,36 @@ function revealRow(list: HTMLUListElement | null, index: number) {
 
 export function QuickOpen({ projectId, onClose }: { projectId: string; onClose(): void }) {
   const [text, setText] = useState("");
+  const [composing, setComposing] = useState(false);
   const [query, setQuery] = useState<SearchQuery>();
   const [selection, setSelection] = useState<string>();
+  const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const recent = useSource((s) => s.recent);
   const searching = useMemo(() => !!trimFileQuery(text), [text]);
   useEffect(() => {
-    if (!searching) return;
+    if (composing || !searching) return;
     const timer = setTimeout(
       () =>
         setQuery({ text, scopes: ["files"], projectIds: [projectId], regex: false, caseSensitive: false, limit: 300 }),
-      120,
+      25,
     );
     return () => clearTimeout(timer);
-  }, [text, projectId, searching]);
+  }, [text, projectId, searching, composing]);
   // Disconnect the old stream on input, before the next debounce fires.
-  const current = query?.text === text && query.projectIds?.[0] === projectId;
+  const edit = (next: string) => {
+    setText(next);
+    setQuery(undefined);
+    setSelection(undefined);
+  };
+  const current = !composing && query?.text === text && query.projectIds?.[0] === projectId;
   const result = useSearchStream(current ? query : undefined);
-  const pending = searching && !current;
-  const refreshing = pending || (current && result.refreshing);
+  const pending = composing || (searching && !current);
+  const refreshing = pending || (current && (result.refreshing || result.waiting));
   const error = current && result.error;
-  const emptySearch = result.truncated.includes("files")
-    ? "검색 결과가 너무 많습니다. 검색어를 더 구체적으로 입력하세요."
-    : "일치하는 파일이 없습니다.";
-  const files = useMemo(
-    () => (pending ? [] : rankFiles(text, result.groups.files, recent, `project:${projectId}`)),
+  const { files, truncated } = useMemo(
+    () =>
+      pending ? { files: [], truncated: false } : rankFiles(text, result.groups.files, recent, `project:${projectId}`),
     [pending, text, result.groups.files, recent, projectId],
   );
   // Partial results can reorder. Pin only a completed default or an explicit arrow choice.
@@ -66,18 +71,23 @@ export function QuickOpen({ projectId, onClose }: { projectId: string; onClose()
   return (
     <Dialog open title="빠른 열기" onOpenChange={(open) => !open && onClose()}>
       <input
+        ref={input}
         className={s.quickInput}
         aria-label="파일 이름"
         aria-controls="source-quick-files"
         aria-activedescendant={files[selected] ? `source-quick-${selected}` : undefined}
         value={text}
-        onChange={(e) => {
-          setText(e.currentTarget.value);
-          setQuery(undefined);
-          setSelection(undefined);
+        onChange={(e) => edit(e.currentTarget.value)}
+        onCompositionStart={(e) => {
+          setComposing(true);
+          edit(e.currentTarget.value);
+        }}
+        onCompositionEnd={(e) => {
+          setComposing(false);
+          edit(e.currentTarget.value);
         }}
         onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+          if (composing || e.nativeEvent.isComposing || e.keyCode === 229) return;
           if (e.key === "ArrowDown" || e.key === "ArrowUp") {
             e.preventDefault();
             const next = selected + (e.key === "ArrowDown" ? 1 : -1);
@@ -94,8 +104,15 @@ export function QuickOpen({ projectId, onClose }: { projectId: string; onClose()
           }
         }}
       />
-      {refreshing && <p role="status">파일 찾는 중…</p>}
-      {error && <p role="alert">{messageText(error.code, error.detail, error.diagnosticId)}</p>}
+      {refreshing && !composing && !result.waiting && <p role="status">파일 찾는 중…</p>}
+      {current && (
+        <SearchFeedback
+          result={result}
+          input={input}
+          limited={truncated ? "files" : undefined}
+          empty={!files.length ? "일치하는 파일이 없습니다." : undefined}
+        />
+      )}
       <ul ref={list} id="source-quick-files" className={s.results} role="listbox" aria-label="파일 검색 결과">
         {files.map((file, index) => (
           <li key={keyId(file)}>
@@ -112,9 +129,7 @@ export function QuickOpen({ projectId, onClose }: { projectId: string; onClose()
           </li>
         ))}
       </ul>
-      {!files.length && !refreshing && !error && (
-        <p>{searching ? emptySearch : "최근에 연 파일이 없습니다. 파일 이름을 입력하세요."}</p>
-      )}
+      {!files.length && !searching && !composing && <p>최근에 연 파일이 없습니다. 파일 이름을 입력하세요.</p>}
     </Dialog>
   );
 }

@@ -14,6 +14,22 @@ test("accepts answers with and without places", () => {
   expect(read({ columnUtf16: 4 }).items[0]?.columnUtf16).toBe(4);
 });
 
+const withWarnings = (warnings: unknown) =>
+  readSearchChunk(JSON.stringify({ scope: "code", rev: "2", done: true, truncated: false, items: [], warnings }));
+
+test("accepts legacy chunks and multiple warnings for one scope", () => {
+  expect(withWarnings(undefined).warnings).toBeUndefined();
+  const warnings = ["listingUnavailable", "scanIncomplete"];
+  expect(withWarnings(warnings).warnings).toEqual(warnings);
+});
+
+test.each([null, "scanIncomplete", ["unknown"], ["indexUnavailable", null], [{}]].map((warnings) => ({ warnings })))(
+  "rejects malformed search warnings %j",
+  ({ warnings }) => {
+    expect(() => withWarnings(warnings)).toThrow("invalid search chunk");
+  },
+);
+
 test.each([
   { titleRangesUtf16: [[0, 3]] },
   { titleRangesUtf16: [[1, 0]] },

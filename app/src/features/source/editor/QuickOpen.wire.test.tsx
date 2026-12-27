@@ -32,19 +32,24 @@ const { a, b, other } = vi.hoisted(() => {
 const opened = () => useWorkbench.getState().layout.tabs.flatMap((tab) => targetsIn(tab.root));
 let unfollow = () => {};
 afterEach(() => {
+  vi.useRealTimers();
   unfollow();
   cleanup();
   localStorage.clear();
   resetWorkbench();
 });
 
-async function show(recent: DocKey[] = []) {
+async function show(recent: DocKey[] = [], firstOpen?: Promise<void>) {
   const wire = new NotesWire();
   for (const file of [a, b, other]) wire.docs.write(file, "fixture");
   const streams: StreamHandlers[] = [];
+  const ends: ReturnType<typeof vi.fn>[] = [];
   const open = vi.spyOn(wire.client, "openStream").mockImplementation(async (_method, _params, handlers) => {
-    streams.push(handlers);
-    return { streamId: streams.length, result: { streamId: streams.length }, write() {}, end() {} };
+    const streamId = streams.push(handlers);
+    const end = vi.fn();
+    ends.push(end);
+    if (streamId === 1 && firstOpen) await firstOpen;
+    return { streamId, result: { streamId }, write() {}, end };
   });
   useCurrentProject.setState({ id: "p" });
   useSource.setState({ recent, locations: {}, checks: {}, quickOpen: true });
@@ -59,12 +64,20 @@ async function show(recent: DocKey[] = []) {
   const input = () => screen.getByRole("textbox", { name: "파일 이름" });
   const change = (value: string) => fireEvent.change(input(), { target: { value } });
   const press = (key: string) => fireEvent.keyDown(input(), { key });
-  const deliver = (index: number, keys: DocKey[], rev = "1", done = true, truncated = false) => {
+  const deliver = (
+    index: number,
+    keys: DocKey[],
+    rev = "1",
+    done = true,
+    truncated = false,
+    warnings?: SearchChunk["warnings"],
+  ) => {
     const chunk: SearchChunk = {
       scope: "files",
       rev,
       done,
       truncated,
+      warnings,
       items: keys.map((key) => ({ ...key, title: null, line: null, snippet: key.path, rangesUtf16: [[0, 1]] })),
     };
     act(() => streams[index]!.onData(new TextEncoder().encode(`${JSON.stringify(chunk)}\n`), () => {}));
@@ -73,8 +86,153 @@ async function show(recent: DocKey[] = []) {
     await waitFor(() => expect(opened()).toStrictEqual([{ kind: "document", ...key }]));
     expect(screen.queryByRole("dialog")).toBeNull();
   };
-  return { wire, open, streams, change, press, deliver, claimed };
+  return { wire, open, streams, ends, input, change, press, deliver, claimed };
 }
+
+const advance = async (ms: number) => {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+};
+
+test("only the last edit starts a request at 25 ms and an edit ends an active stream immediately", async () => {
+  const { streams, ends, open, change, deliver, press } = await show([a]);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  change("s");
+  await advance(24);
+  change("sr");
+  await advance(24);
+  expect(streams).toHaveLength(0);
+  await advance(1);
+  expect(streams).toHaveLength(1);
+  expect(open.mock.calls[0]?.[1]).toMatchObject({ text: "sr" });
+  deliver(0, [b], "1", false);
+  change("src");
+  expect(ends[0]).toHaveBeenCalledTimes(1);
+  deliver(0, [a]);
+  press("Enter");
+  expect(opened()).toEqual([]);
+  expect(screen.queryByRole("option")).toBeNull();
+  await advance(25);
+  expect(streams).toHaveLength(2);
+});
+
+test("a late stream handle closes after a newer result, even when the user returns to the original text", async () => {
+  let release!: () => void;
+  const first = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const { streams, ends, change, deliver, press, claimed } = await show([], first);
+  change("ts");
+  await waitFor(() => expect(streams).toHaveLength(1));
+  change("tsx");
+  change("ts");
+  await waitFor(() => expect(streams).toHaveLength(2));
+  deliver(1, [b]);
+  await act(async () => {
+    release();
+  });
+  expect(ends[0]).toHaveBeenCalledTimes(1);
+  deliver(0, [a]);
+  press("Enter");
+  await claimed(b);
+});
+
+test("an IME session cancels the previous search and submits the committed text once", async () => {
+  const { streams, ends, open, input, change, press, deliver } = await show([a]);
+  change("ts");
+  await waitFor(() => expect(streams).toHaveLength(1));
+  deliver(0, [b], "1", false);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  fireEvent.compositionStart(input());
+  expect(ends[0]).toHaveBeenCalledTimes(1);
+  change("ㅎ");
+  await advance(200);
+  change("한");
+  await advance(200);
+  expect(streams).toHaveLength(1);
+  press("Enter");
+  expect(opened()).toEqual([]);
+  fireEvent.compositionEnd(input(), { data: "한" });
+  await advance(25);
+  expect(streams).toHaveLength(2);
+  expect(open.mock.calls[1]?.[1]).toMatchObject({ text: "한" });
+});
+
+test("a listing warning offers a retry instead of no matches and keeps truncated hits usable", async () => {
+  const { streams, change, deliver, press, claimed, input } = await show([a]);
+  change("ts");
+  await waitFor(() => expect(streams).toHaveLength(1));
+  deliver(0, [], "1", true, false, ["listingUnavailable"]);
+  expect(screen.queryByText("일치하는 파일이 없습니다.")).toBeNull();
+  expect(screen.getByRole("alert")).toHaveTextContent(/파일 이름.*목록/);
+  press("Enter");
+  expect(opened()).toEqual([]);
+  const retry = screen.getByRole("button", { name: "다시 시도" });
+  retry.focus();
+  fireEvent.click(retry);
+  expect(input()).toHaveFocus();
+  await waitFor(() => expect(streams).toHaveLength(2));
+  deliver(1, [b], "2", true, true, ["listingUnavailable"]);
+  expect(screen.getByRole("alert")).toHaveTextContent(/파일 이름.*목록/);
+  expect(screen.getByText(/검색어를 더 구체적으로 입력하세요/)).toBeVisible();
+  press("Enter");
+  await claimed(b);
+});
+
+test.each([
+  { count: 99, serverCut: false },
+  { count: 100, serverCut: false },
+  { count: 101, serverCut: false },
+  { count: 101, serverCut: true },
+])(
+  "the local cap counts $count unique valid files once with server truncation $serverCut",
+  async ({ count, serverCut }) => {
+    const keys = Array.from({ length: count }, (_, i) => ({ ...a, path: `src/file-${i}.ts` }));
+    const { streams, change, deliver } = await show(keys.slice(100));
+    change("file");
+    await waitFor(() => expect(streams).toHaveLength(1));
+    deliver(0, keys.slice(0, 50), "1", false);
+    deliver(0, keys.slice(50, 100), "1", false);
+    // A duplicate, a hit in another project and an invalid path do not consume the limit.
+    deliver(0, [keys[0]!, other, { ...a, path: "../file.ts" }, ...keys.slice(100)], "1", true, serverCut);
+    const list = screen.getByRole("listbox");
+    expect(list.children).toHaveLength(Math.min(count, 100));
+    expect(list.lastElementChild).toHaveTextContent(keys[Math.min(count, 100) - 1]!.path);
+    expect(screen.queryAllByText(/검색어를 더 구체적으로 입력하세요/)).toHaveLength(count > 100 ? 1 : 0);
+  },
+);
+
+test("a disconnected file search offers a retry without showing a recent file", async () => {
+  const { streams, change, deliver, input } = await show([a]);
+  change("ts");
+  await waitFor(() => expect(streams).toHaveLength(1));
+  act(() => streams[0]!.onEnd());
+  expect(screen.queryByRole("option")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "다시 시도" }));
+  await waitFor(() => expect(streams).toHaveLength(2));
+  deliver(1, [b]);
+  expect(input()).toHaveFocus();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("option", { selected: true })).toHaveTextContent(b.path);
+});
+
+test("losing the connection waits for a fresh search instead of reporting no matches", async () => {
+  const { streams, change, deliver, wire, press, claimed } = await show([a]);
+  change("ts");
+  await waitFor(() => expect(streams).toHaveLength(1));
+  await act(async () => wire.close());
+  expect(screen.queryByText("일치하는 파일이 없습니다.")).toBeNull();
+  expect(screen.getByRole("status")).toHaveTextContent(/연결/);
+  deliver(0, [a]);
+  press("Enter");
+  expect(opened()).toEqual([]);
+  await act(async () => wire.connect());
+  await waitFor(() => expect(streams).toHaveLength(2));
+  deliver(1, [b]);
+  press("Enter");
+  await claimed(b);
+});
 
 test.each(["Enter", "click"])("%s opens a pane and a recent record of a DocKey only", async (action) => {
   const { streams, change, press, deliver, claimed } = await show();

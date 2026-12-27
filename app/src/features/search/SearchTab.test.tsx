@@ -130,6 +130,96 @@ const savedQuery = {
   limit: 100,
 };
 
+function answer(handlers: StreamHandlers, ...chunks: SearchChunk[]) {
+  const lines = chunks.map((part) => JSON.stringify(part)).join("\n");
+  act(() => handlers.onData(new TextEncoder().encode(`${lines}\n`), () => {}));
+}
+
+test("disabled notes explain the setting and only a separate project failure offers retry", async () => {
+  const { opened } = await scoped(undefined);
+  const submit = screen.getByRole("button", { name: "검색" });
+  await userEvent.click(submit);
+  await waitFor(() => expect(opened).toHaveLength(1));
+  const empty = { ...chunk("1"), items: [], done: false };
+  answer(
+    opened[0]!.handlers,
+    { ...empty, warnings: ["notesDisabled"] },
+    { ...empty, scope: "files", warnings: ["notesDisabled"] },
+    codeChunk("p1"),
+  );
+  expect(screen.getByRole("alert")).toHaveTextContent(/노트 · 파일 이름 검색.*노트 설정.*\[notes\].*다시 설정/);
+  expect(screen.getByRole("alert").textContent?.match(/다시 설정/g)).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "다시 시도" })).toBeNull();
+  expect(screen.getByRole("button", { name: /src\/a\.ts/ })).toBeEnabled();
+  await userEvent.click(submit);
+  await waitFor(() => expect(opened).toHaveLength(2));
+  answer(
+    opened[1]!.handlers,
+    { ...empty, warnings: ["notesDisabled"] },
+    { ...empty, scope: "files", warnings: ["notesDisabled", "projectsUnavailable"] },
+    { ...empty, scope: "code", warnings: ["projectsUnavailable"], done: true },
+  );
+  expect(screen.getByRole("alert")).toHaveTextContent(/파일 이름.*프로젝트 목록.*코드.*프로젝트 목록/);
+  expect(screen.queryByText("검색 결과가 없습니다.")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "다시 시도" }));
+  await waitFor(() => expect(opened).toHaveLength(3));
+  answer(opened[2]!.handlers, chunk("2"));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText("owned result")).toBeVisible();
+});
+
+test("scope warnings keep other hits usable and remain distinct from truncation until a successful retry", async () => {
+  const { wire, opened } = await scoped("p1");
+  wire.docs.write(codeChunk("p1").items[0]!, "a\nb\nowned code");
+  await userEvent.click(screen.getByRole("button", { name: "검색" }));
+  await waitFor(() => expect(opened).toHaveLength(1));
+  const empty = { ...chunk("1"), items: [], done: false };
+  answer(
+    opened[0]!.handlers,
+    { ...empty, warnings: ["indexUnavailable"] },
+    { ...empty, scope: "files", warnings: ["listingUnavailable"], truncated: true },
+    { ...empty, scope: "files", warnings: ["listingUnavailable", "scanIncomplete"] },
+    codeChunk("p1"),
+  );
+  const alert = screen.getByRole("alert");
+  expect(alert).toHaveTextContent(/노트.*색인/);
+  expect(alert).toHaveTextContent(/파일 이름.*목록.*검사/);
+  expect(alert.textContent?.match(/목록/g)).toHaveLength(1);
+  expect(screen.getByText(/검색어를 더 구체적으로 입력하세요/)).toHaveTextContent("파일 이름");
+  const hit = screen.getByRole("button", { name: /src\/a\.ts/ });
+  await userEvent.click(hit);
+  expect(hit).toHaveAttribute("aria-pressed", "true");
+  await userEvent.click(screen.getByRole("button", { name: "다시 시도" }));
+  await waitFor(() => expect(opened).toHaveLength(2));
+  expect(opened[1]!.params).toEqual(opened[0]!.params);
+  expect(hit).toHaveAttribute("aria-pressed", "true");
+  answer(opened[1]!.handlers, { ...codeChunk("p1"), rev: "2" });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText(/검색어를 더 구체적으로 입력하세요/)).toBeNull();
+  expect(screen.getByRole("button", { name: /src\/a\.ts/ })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("unavailable or truncated empty scopes never claim a successful empty search", async () => {
+  const { opened } = await scoped("p1");
+  const submit = screen.getByRole("button", { name: "검색" });
+  await userEvent.click(submit);
+  await waitFor(() => expect(opened).toHaveLength(1));
+  const empty = { ...chunk("1"), items: [] };
+  answer(opened[0]!.handlers, { ...empty, warnings: ["indexUnavailable"] });
+  expect(screen.queryByText("검색 결과가 없습니다.")).toBeNull();
+  expect(screen.getByRole("alert")).toHaveTextContent(/노트.*색인/);
+  await userEvent.click(submit);
+  await waitFor(() => expect(opened).toHaveLength(2));
+  answer(opened[1]!.handlers, { ...empty, truncated: true });
+  expect(screen.queryByText("검색 결과가 없습니다.")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText(/검색어를 더 구체적으로 입력하세요/)).toHaveTextContent("노트");
+  await userEvent.click(submit);
+  await waitFor(() => expect(opened).toHaveLength(3));
+  answer(opened[2]!.handlers, empty);
+  expect(screen.getByText("검색 결과가 없습니다.")).toBeVisible();
+});
+
 test("a code result opens at its one-based UTF-16 column", async () => {
   const { wire, opened } = await scoped("p1");
   const open = vi.spyOn(source, "openFile").mockReturnValue(true);

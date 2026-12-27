@@ -1,6 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { Scope, SearchHit, SearchQuery } from "../../rpc/gen/rpc";
-import { messageText } from "../../rpc/messages";
+import type { SearchHit, SearchQuery } from "../../rpc/gen/rpc";
 import { useRpcQuery } from "../../rpc/query";
 import { Button } from "../../ui";
 import { useKept, useKeptRef } from "../../workbench/kept";
@@ -11,9 +10,10 @@ import { openFile } from "../source/openFile";
 import { CodePreview } from "./CodePreview";
 import { ProjectScope } from "./ProjectScope";
 import { SavedSearches } from "./SavedSearches";
+import { SearchFeedback } from "./SearchFeedback";
 import { SearchResults } from "./SearchResults";
 import s from "./search.module.css";
-import { hitKey, projectOf } from "./searchChunk";
+import { hitKey, projectOf, scopeNames } from "./searchChunk";
 import { useSearchStream } from "./useSearchStream";
 
 const initial: SearchQuery = {
@@ -58,9 +58,8 @@ export function SearchPage({ onOpenCode = openCode }: { onOpenCode?: (hit: Searc
   }, [currentId, scopedTo, setDraft]);
   const [query, setQuery] = useKept<SearchQuery | undefined>("search.query", undefined);
   const result = useSearchStream(query, useKept<string | undefined>("search.selected", undefined));
-  const selected = Object.values(result.groups)
-    .flat()
-    .find((hit) => hitKey(hit) === result.selection);
+  const groups = Object.values(result.groups);
+  const selected = result.selection ? groups.flat().find((hit) => hitKey(hit) === result.selection) : undefined;
   const apply = (next: SearchQuery) => {
     setDraft(next);
     setQuery(next);
@@ -91,13 +90,7 @@ export function SearchPage({ onOpenCode = openCode }: { onOpenCode?: (hit: Searc
           검색
         </Button>
         <div className={s.options}>
-          {(
-            [
-              ["notes", "노트"],
-              ["code", "코드"],
-              ["files", "파일 이름"],
-            ] as const
-          ).map(([scope, name]) => (
+          {(["notes", "code", "files"] as const).map((scope) => (
             <label key={scope}>
               <input
                 type="checkbox"
@@ -105,13 +98,11 @@ export function SearchPage({ onOpenCode = openCode }: { onOpenCode?: (hit: Searc
                 onChange={(event) =>
                   setDraft({
                     ...draft,
-                    scopes: event.target.checked
-                      ? [...draft.scopes, scope as Scope]
-                      : draft.scopes.filter((s) => s !== scope),
+                    scopes: event.target.checked ? [...draft.scopes, scope] : draft.scopes.filter((s) => s !== scope),
                   })
                 }
               />
-              {name}
+              {scopeNames[scope]}
             </label>
           ))}
           <ProjectScope
@@ -138,18 +129,14 @@ export function SearchPage({ onOpenCode = openCode }: { onOpenCode?: (hit: Searc
           </label>
         </div>
       </form>
-      {result.refreshing && <p role="status">검색 중… 이전 결과를 유지합니다.</p>}
-      {result.error && (
-        <p role="alert">
-          {messageText(result.error.code, result.error.detail, result.error.diagnosticId)}{" "}
-          {/* While search is off, the daemon answers every call with this until it restarts. */}
-          {result.error.code !== "search.disabled" && <Button onClick={result.retry}>다시 시도</Button>}
-        </p>
+      {result.refreshing && !result.waiting && <p role="status">검색 중… 이전 결과를 유지합니다.</p>}
+      {query && (
+        <SearchFeedback
+          result={result}
+          input={input}
+          empty={groups.some((items) => items.length) ? undefined : "검색 결과가 없습니다."}
+        />
       )}
-      {query && !result.refreshing && !result.error && !Object.values(result.groups).some((items) => items.length) && (
-        <p>검색 결과가 없습니다.</p>
-      )}
-      {result.truncated.length > 0 && <p>결과가 많아 일부만 표시했습니다. 검색어를 더 구체적으로 입력하세요.</p>}
       <div className={s.body}>
         <SearchResults
           groups={result.groups}

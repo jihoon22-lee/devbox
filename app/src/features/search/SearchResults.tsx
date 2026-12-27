@@ -1,10 +1,9 @@
 import type { SearchHit } from "../../rpc/gen/rpc";
 import { Marked } from "../../ui/Marked";
 import s from "./search.module.css";
-import { hitKey, projectOf } from "./searchChunk";
+import { hitKey, projectOf, scopeNames, scopes } from "./searchChunk";
 import type { SearchGroups } from "./useSearchStream";
 
-const names = { notes: "노트", files: "파일 이름", code: "코드" } as const;
 export function SearchResults({
   groups,
   selected,
@@ -18,12 +17,12 @@ export function SearchResults({
 }) {
   return (
     <div className={s.results}>
-      {(["notes", "files", "code"] as const).map(
+      {scopes.map(
         (scope) =>
           groups[scope].length > 0 && (
-            <section key={scope} aria-label={`${names[scope]} 검색 결과`}>
+            <section key={scope} aria-label={`${scopeNames[scope]} 검색 결과`}>
               <h3>
-                {names[scope]} · {groups[scope].length}
+                {scopeNames[scope]} · {groups[scope].length}
               </h3>
               {groups[scope].map((hit) => (
                 <button

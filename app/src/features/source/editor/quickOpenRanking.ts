@@ -24,17 +24,24 @@ function foldForFileSearch(value: string): string {
   return folded;
 }
 
-export function rankFiles(text: string, files: DocKey[], recent: DocKey[], root: string): DocKey[] {
+export function rankFiles(text: string, files: DocKey[], recent: DocKey[], root: string) {
   const trimmed = trimFileQuery(text);
   const searching = !!trimmed;
+  const limit = searching ? 100 : 50;
+  let truncated = false;
   const byPath = new Map<string, DocKey>();
   // The daemon has already ranked fuzzy matches. A recent file must also be a hit to appear.
   for (const file of searching ? files : recent) {
-    if (file.root === root && validCodeKey(file)) byPath.set(file.path, toDocKey(file));
-    if (byPath.size === (searching ? 100 : 50)) break;
+    if (file.root !== root || byPath.has(file.path) || !validCodeKey(file)) continue;
+    // Exactly reaching the cap is not truncation. Only another usable file counts.
+    if (byPath.size === limit) {
+      truncated = true;
+      break;
+    }
+    byPath.set(file.path, toDocKey(file));
   }
   const ranked = [...byPath.values()];
-  if (!searching || !recent.length) return ranked;
+  if (!searching || !recent.length) return { files: ranked, truncated };
   const known = new Set(recent.filter((file) => file.root === root).map((file) => file.path));
   const spaced = WHITE_SPACE.test(trimmed);
   const query = foldForFileSearch(trimmed);
@@ -56,5 +63,5 @@ export function rankFiles(text: string, files: DocKey[], recent: DocKey[], root:
       i++;
     }
   }
-  return ranked;
+  return { files: ranked, truncated };
 }

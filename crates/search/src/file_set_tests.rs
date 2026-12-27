@@ -137,17 +137,17 @@ fn read(dir: &Path, extra: bool) -> Set {
 }
 
 #[derive(Default)]
-struct Scores {
+struct Scores<'a> {
     first: usize,
     five: usize,
+    by_kind: BTreeMap<&'a str, [usize; 3]>,
     misses: Vec<usize>,
     lost: Vec<usize>,
     lost_first: Vec<usize>,
 }
 
-fn count(set: &Set) -> Scores {
+fn count(set: &Set) -> Scores<'_> {
     let mut scores = Scores::default();
-    let mut groups = BTreeMap::new();
     for q in &set.queries {
         let names = if q.new { &set.new } else { &set.old };
         let (top, _) = ranked(names, &q.text, 5);
@@ -164,13 +164,15 @@ fn count(set: &Set) -> Scores {
                 scores.lost.push(q.line)
             }
         }
-        let group = groups.entry(q.kind.as_str()).or_insert([0; 3]);
+        let group = scores.by_kind.entry(q.kind.as_str()).or_insert([0; 3]);
         group[0] += first;
         group[1] += five;
         group[2] += 1;
     }
-    groups.insert("total", [scores.first, scores.five, set.queries.len()]);
-    for (kind, [first, five, total]) in groups {
+    scores
+        .by_kind
+        .insert("total", [scores.first, scores.five, set.queries.len()]);
+    for (kind, [first, five, total]) in &scores.by_kind {
         eprintln!("{kind} first={first} five={five} total={total}");
     }
     eprintln!("misses {:?}", scores.misses);
@@ -205,6 +207,7 @@ fn regression(all: bool) {
         assert!(restored.contains(&line), "line {line}");
     }
     if all {
+        assert!(scores.first >= 881);
         assert!(scores.five >= 1492);
     }
 }
@@ -273,8 +276,23 @@ fn regression_v110_queries_keep_their_top_five_hits() {
     let set = read(&fixtures().join("v110"), false);
     assert_eq!(set.queries.len(), 2000);
     let scores = count(&set);
-    assert_eq!(scores.misses, KNOWN_MISSES);
+    let lost: Vec<_> = scores
+        .misses
+        .iter()
+        .filter(|line| !KNOWN_MISSES.contains(line))
+        .collect();
+    assert!(lost.is_empty(), "v1.1.0 hits lost on lines {lost:?}");
     assert!(scores.first >= 802);
+    assert!(
+        scores.five >= 1400,
+        "only {} in the first five",
+        scores.five
+    );
+    for (kind, target) in KINDS.into_iter().zip([350, 350, 450, 330]) {
+        let [_, hits, total] = scores.by_kind[kind];
+        assert_eq!(total, 500);
+        assert!(hits >= target, "{kind}: only {hits} in the first five");
+    }
 }
 
 #[test]

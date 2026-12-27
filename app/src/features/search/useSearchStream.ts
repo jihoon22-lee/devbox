@@ -1,7 +1,7 @@
 import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from "react";
 import { RpcError } from "../../rpc/client";
 import type { ClientStream } from "../../rpc/client-streams";
-import type { Scope, SearchHit, SearchQuery } from "../../rpc/gen/rpc";
+import type { Scope, SearchHit, SearchQuery, SearchWarning } from "../../rpc/gen/rpc";
 import { compareRev } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { hitKey, readSearchChunk } from "./searchChunk";
@@ -13,8 +13,9 @@ interface Snapshot {
   groups: SearchGroups;
   rev?: string;
   truncated: Scope[];
+  warnings: Partial<Record<Scope, SearchWarning[]>>;
 }
-const empty = (): Snapshot => ({ groups: groups(), truncated: [] });
+const empty = (): Snapshot => ({ groups: groups(), truncated: [], warnings: {} });
 /** `chosen` lets the caller keep the selected hit: a search run again for the same query keeps it. */
 export function useSearchStream(
   query: SearchQuery | undefined,
@@ -81,6 +82,14 @@ export function useSearchStream(
                 accumulated.groups[chunk.scope] = [...items, ...chunk.items];
                 if (chunk.truncated && !accumulated.truncated.includes(chunk.scope))
                   accumulated.truncated.push(chunk.scope);
+                // A later chunk can carry a second warning, or finish a different scope.
+                if (chunk.warnings?.length) {
+                  const previous = accumulated.warnings[chunk.scope] ?? [];
+                  accumulated.warnings = {
+                    ...accumulated.warnings,
+                    [chunk.scope]: [...new Set([...previous, ...chunk.warnings])],
+                  };
+                }
                 const snapshot = {
                   ...accumulated,
                   groups: { ...accumulated.groups },
@@ -90,14 +99,13 @@ export function useSearchStream(
                 if (chunk.done) {
                   own.done = true;
                   own.busy = false;
-                  recordSearch(client, query.scopes, query.projectIds, performance.now() - started);
+                  if (!Object.keys(snapshot.warnings).length)
+                    recordSearch(client, query.scopes, query.projectIds, performance.now() - started);
                   successful = snapshot;
                   own.stream?.end();
                   setRefreshing(false);
                   select((previous) =>
-                    Object.values(snapshot.groups)
-                      .flat()
-                      .some((h) => hitKey(h) === previous)
+                    previous && Object.values(snapshot.groups).some((hits) => hits.some((h) => hitKey(h) === previous))
                       ? previous
                       : undefined,
                   );
@@ -144,5 +152,13 @@ export function useSearchStream(
       run?.stream?.end();
     };
   }, [client, state, generation, identity]);
-  return { ...result, selection, select, refreshing, error, retry: () => restart.current() };
+  return {
+    ...result,
+    selection,
+    select,
+    refreshing,
+    waiting: !!query && state !== "ready",
+    error,
+    retry: () => restart.current(),
+  };
 }

@@ -45,7 +45,7 @@ pub fn fixture_with(
     let list = projects.clone();
     let roots: ProjectRoots = Arc::new(move || {
         let list = list.lock().expect("fixture projects").clone();
-        Box::pin(async move { list })
+        Box::pin(async move { Some(list) })
     });
     let mut config = SearchConfig::new(settings, index.clone(), db.clone(), hub.clone(), roots);
     config.git = git;
@@ -69,7 +69,7 @@ impl Sx {
         let list = self.projects.clone();
         let roots: ProjectRoots = Arc::new(move || {
             let list = list.lock().expect("fixture projects").clone();
-            Box::pin(async move { list })
+            Box::pin(async move { Some(list) })
         });
         let mut config = SearchConfig::new(
             SearchSettings::default(),
