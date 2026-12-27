@@ -86,6 +86,14 @@ export function feedOf(client: RpcClient, id: string): Feed {
   return feed;
 }
 
+/** A pane can take over the same reader in its layout effect. Never create
+ * a feed for an unseen task, or subscribe twice for a reader still in use. */
+export function resumeHeld(client: RpcClient, id: string) {
+  const feeds = windows.get(client);
+  const feed = feeds?.byId.get(id);
+  if (feed && feeds?.left.has(feed) && feed.open().length) return feed.retain();
+}
+
 /** Lets go of the conversations of these tasks. Their records were deleted. */
 export function dropFeeds(client: RpcClient, ids: ReadonlySet<string>): void {
   const feeds = windows.get(client);
