@@ -346,7 +346,7 @@ mod tests {
             &[
                 "mark(StartPhase::Systemd);",
                 "mark(StartPhase::UserManager);",
-                "letbinary=bundle()?;",
+                "letbinary=bundle().await?;",
                 "mark(StartPhase::BundleRead);",
                 "mark(StartPhase::BundleHash);",
                 "mark(transfer.phase());",

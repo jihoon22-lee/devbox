@@ -12,6 +12,11 @@ use tokio_util::sync::CancellationToken;
 const PAYLOAD: &[u8] = br#"#!/bin/sh
 set -eu
 [ "$DEVBOX_INSTANCE" = test-start ]
+if [ "$1" = bridge ]; then
+ printf '%s\n' "$$" > "$HOME/bridge.pid"
+ printf 'DEVBOX-BRIDGE/1\n'
+ exec cat
+fi
 if IFS= read -r unexpected; then exit 92; fi
 printf '%s\n' "$*" >> "$HOME/calls"
 if [ -f "$HOME/fail-setup" ]; then
@@ -50,6 +55,51 @@ fn command(home: &Path, trigger: SetupTrigger, probe: &str) -> Command {
 }
 
 #[tokio::test]
+async fn kept_script_requires_ack_then_execs_the_bridge_with_the_original_pipes() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let trigger = SetupTrigger::Launch;
+    startup::run(
+        command(home, trigger, ":"),
+        trigger,
+        CancellationToken::new(),
+        async || Ok(binary(home, Some(PAYLOAD.to_vec()))),
+        |_| {},
+    )
+    .await
+    .unwrap();
+    let pid = home.join("bridge.pid");
+    assert!(!pid.exists());
+    for ack in [
+        "",
+        "DEVBOX-START-BRIDGE/1",
+        "DEVBOX-BRIDGE/1\n",
+        "DEVBOX-START-BRIDGE/1\n",
+    ] {
+        let mut input = format!("{}\n{}\n{ack}", digest(PAYLOAD), PAYLOAD.len()).into_bytes();
+        let valid = ack == "DEVBOX-START-BRIDGE/1\n";
+        if valid {
+            input.extend_from_slice(b"\x00\xff\x01frame");
+        }
+        let result = process::run(
+            command(home, trigger, ":"),
+            input,
+            Duration::from_secs(3),
+            CancellationToken::new(),
+        )
+        .await;
+        assert_eq!(pid.exists(), valid, "bridge started only on a complete ACK");
+        if valid {
+            let out = result.unwrap();
+            assert!(
+                out.stdout
+                    .ends_with(b"DEVBOX-STARTED/1\nDEVBOX-BRIDGE/1\n\x00\xff\x01frame")
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn startup_installs_then_rechecks_the_same_binary_without_loading_it_again() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path();
@@ -71,13 +121,31 @@ async fn startup_installs_then_rechecks_the_same_binary_without_loading_it_again
             ),
             trigger,
             CancellationToken::new(),
-            || Ok(binary(&source, None)),
+            async || Ok(binary(&source, None)),
             |phase| phases.lock().unwrap().push(phase),
         );
         fn send<T: Send>(v: T) -> T {
             v
         }
-        send(work).await.unwrap();
+        let ready = send(work).await.unwrap();
+        assert_eq!(
+            ready.is_some(),
+            trigger == SetupTrigger::Launch && transfer == StartPhase::InstallKept
+        );
+        if let Some(bridge) = ready {
+            let pid = home.join("bridge.pid");
+            assert!(!pid.exists(), "must wait until the supervisor agrees");
+            let mut owned = bridge.start(&CancellationToken::new()).await.unwrap();
+            let child = &mut owned.child;
+            crate::core::bridge::handshake(child.stdout.as_mut().unwrap())
+                .await
+                .unwrap();
+            assert_eq!(
+                std::fs::read_to_string(pid).unwrap().trim(),
+                child.id().unwrap().to_string()
+            );
+            owned.reap().await;
+        }
         if transfer == StartPhase::InstallSent {
             std::fs::remove_file(&source).unwrap();
         }
@@ -107,6 +175,44 @@ async fn startup_installs_then_rechecks_the_same_binary_without_loading_it_again
 }
 
 #[tokio::test]
+async fn cancelling_or_discarding_a_prepared_launch_reaps_it_without_executing_a_bridge() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let trigger = SetupTrigger::Launch;
+    let launch = || {
+        startup::run(
+            command(home, trigger, "printf '%s' \"$$\" > \"$HOME/launch.pid\""),
+            trigger,
+            CancellationToken::new(),
+            async || Ok(binary(home, Some(PAYLOAD.to_vec()))),
+            |_| {},
+        )
+    };
+    assert!(launch().await.unwrap().is_none());
+    for discard in [true, false] {
+        let ready = launch().await.unwrap().unwrap();
+        let pid = std::fs::read_to_string(home.join("launch.pid")).unwrap();
+        if cfg!(target_os = "linux") {
+            assert!(Path::new(&format!("/proc/{pid}")).exists());
+        }
+        if discard {
+            ready.discard().await;
+        } else {
+            let stop = CancellationToken::new();
+            stop.cancel();
+            assert!(matches!(
+                ready.start(&stop).await,
+                Err(ShellError::Cancelled)
+            ));
+        }
+        if cfg!(target_os = "linux") {
+            assert!(!Path::new(&format!("/proc/{pid}")).exists());
+        }
+        assert!(!home.join("bridge.pid").exists());
+    }
+}
+
+#[tokio::test]
 async fn failed_probe_or_bundle_never_approves_deployment() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path();
@@ -116,7 +222,7 @@ async fn failed_probe_or_bundle_never_approves_deployment() {
             command(home, trigger, probe),
             trigger,
             CancellationToken::new(),
-            || panic!("read before probe"),
+            async || panic!("read before probe"),
             |_| {},
         )
         .await
@@ -133,7 +239,7 @@ async fn failed_probe_or_bundle_never_approves_deployment() {
         command(home, trigger, ":"),
         trigger,
         CancellationToken::new(),
-        || Err(std::io::Error::from(ErrorKind::NotFound).into()),
+        async || Err(std::io::Error::from(ErrorKind::NotFound).into()),
         |_| {},
     )
     .await;
@@ -154,7 +260,7 @@ async fn wrong_install_identity_prevents_setup_and_retry_still_checks_full_diges
             command(home, trigger, ":"),
             trigger,
             CancellationToken::new(),
-            || Ok(binary(home, Some(PAYLOAD.to_vec()))),
+            async || Ok(binary(home, Some(PAYLOAD.to_vec()))),
             |_| {},
         )
     };
@@ -200,7 +306,7 @@ async fn startup_preserves_setup_and_doctor_diagnostics() {
             command(home, trigger, ":"),
             trigger,
             CancellationToken::new(),
-            || Ok(binary(home, Some(PAYLOAD.to_vec()))),
+            async || Ok(binary(home, Some(PAYLOAD.to_vec()))),
             |_| {},
         )
         .await;
@@ -217,6 +323,10 @@ async fn malformed_or_cancelled_handshakes_do_not_advance_the_install() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path();
     for script in [
+        r"printf 'DEVBOX-PROBE/1\n'; read -r h; read -r size; printf 'kept\nDEVBOX-INSTALLED/1\n---DEVBOX-PHASE-DOCTOR---\n{}\n'",
+        r"printf 'DEVBOX-PROBE/1\n'; read -r h; read -r size; printf 'kept\nDEVBOX-INSTALLED/1\n\000DEVBOX-STARTED/1\n'",
+        r"printf 'DEVBOX-PROBE/1\n'; read -r h; read -r size; printf 'kept\nDEVBOX-INSTALLED/1\n---DEVBOX-PHASE-DOCTOR---\nDEVBOX-BRIDGE/1\n'",
+        r"printf 'DEVBOX-PROBE/1\n'; read -r h; read -r size; printf 'kept\nDEVBOX-INSTALLED/1\n---DEVBOX-PHASE-DOCTOR---\n\000DEVBOX-STARTED/1'",
         "printf 'DEVBOX-PROBE/1'",
         "printf 'unrecognized\\n'; cat > incoming",
         "printf 'DEVBOX-PROBE/1\\n'; read -r h; read -r size; printf 'unexpected\\n'; cat > incoming",
@@ -230,7 +340,7 @@ async fn malformed_or_cancelled_handshakes_do_not_advance_the_install() {
             cmd,
             SetupTrigger::Launch,
             CancellationToken::new(),
-            || Ok(binary(home, None)),
+            async || Ok(binary(home, None)),
             |_| {},
         )
         .await;
@@ -248,7 +358,7 @@ async fn malformed_or_cancelled_handshakes_do_not_advance_the_install() {
             cmd,
             SetupTrigger::Launch,
             stop.clone(),
-            || {
+            async || {
                 stop.cancel();
                 Ok(binary(home, None))
             },
@@ -276,7 +386,7 @@ async fn a_large_unexpected_response_cannot_deadlock_a_transfer() {
             cmd,
             SetupTrigger::Launch,
             CancellationToken::new(),
-            || {
+            async || {
                 Ok(binary(
                     temp.path(),
                     Some(vec![0; process::OUTPUT_LIMIT * 2]),
@@ -308,7 +418,7 @@ async fn the_install_has_its_own_deadline_and_a_timeout_is_final() {
         cmd,
         SetupTrigger::Launch,
         CancellationToken::new(),
-        || Ok(binary(temp.path(), None)),
+        async || Ok(binary(temp.path(), None)),
         |phase| {
             if phase == StartPhase::BundleHash {
                 tx.send(()).unwrap();
@@ -336,4 +446,70 @@ async fn the_install_has_its_own_deadline_and_a_timeout_is_final() {
         result,
         Err(PreparationError::Deployment(ShellError::Timeout))
     ));
+}
+
+#[tokio::test]
+async fn handoff_guard_waits_after_the_probe_and_releases_after_doctor() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let trigger = SetupTrigger::Launch;
+    let maintenance = tokio::sync::Mutex::new(());
+    for cancel in [true, false, false] {
+        let busy = maintenance.lock().await;
+        let stop = CancellationToken::new();
+        let (offered, waiting) = tokio::sync::oneshot::channel();
+        let launch = async {
+            let mut guard = None;
+            let result = startup::run(
+                command(home, trigger, ":"),
+                trigger,
+                stop.clone(),
+                async || {
+                    offered.send(()).unwrap();
+                    guard = Some(maintenance.lock().await);
+                    Ok(binary(home, Some(PAYLOAD.to_vec())))
+                },
+                |phase| {
+                    if matches!(
+                        phase,
+                        StartPhase::BundleRead | StartPhase::Setup | StartPhase::Doctor
+                    ) {
+                        assert!(maintenance.try_lock().is_err());
+                    }
+                },
+            )
+            .await;
+            drop(guard);
+            result
+        };
+        fn send<T: Send>(work: T) -> T {
+            work
+        }
+        let work = send(launch);
+        tokio::pin!(work);
+        tokio::select! {
+            done=&mut work=>panic!("unexpected return {done:?}"),
+            started=waiting=>started.unwrap(),
+        }
+        let first = !home.join("calls").exists();
+        if first {
+            assert!(!home.join(".local").exists());
+        }
+        if cancel {
+            stop.cancel();
+            assert!(matches!(
+                work.await,
+                Err(PreparationError::Deployment(ShellError::Cancelled))
+            ));
+            assert!(!home.join(".local").exists());
+            continue;
+        }
+        drop(busy);
+        let prepared = work.await.unwrap();
+        assert_eq!(prepared.is_some(), !first);
+        assert!(maintenance.try_lock().is_ok());
+        if let Some(bridge) = prepared {
+            bridge.discard().await;
+        }
+    }
 }

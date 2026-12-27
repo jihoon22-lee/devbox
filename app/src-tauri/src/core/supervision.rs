@@ -1,7 +1,10 @@
 //! One worker owns each attempt until cancellation cleanup has finished. The first attempt is
 //! the automatic start; every later one answers `gate_retry`: a distro choice when it carries a
 //! distro, [다시 시도] otherwise. The attempt gets that as its `SetupTrigger`.
-use super::{deploy::SetupTrigger, process::ShellError};
+use super::{
+    deploy::{SetupTrigger, startup::ReadyBridge},
+    process::ShellError,
+};
 use std::future::Future;
 use std::time::Duration;
 use tokio::sync::watch;
@@ -62,9 +65,9 @@ pub async fn prepare_wsl<P, W>(
     mut attempt: impl FnMut() -> P,
     reconnecting: impl FnOnce(),
     mut sleep: impl FnMut(Duration) -> W,
-) -> Result<(), ShellError>
+) -> Result<Option<ReadyBridge>, ShellError>
 where
-    P: Future<Output = Result<(), PreparationError>>,
+    P: Future<Output = Result<Option<ReadyBridge>, PreparationError>>,
     W: Future<Output = ()>,
 {
     let mut result = attempt().await;
@@ -197,7 +200,7 @@ mod tests {
                     Err(PreparationError::Probe(ShellError::Timeout))
                 } else {
                     installs.push(trigger.forces_restart());
-                    Ok(())
+                    Ok(None)
                 })
             },
             || notices += 1,

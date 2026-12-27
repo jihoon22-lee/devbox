@@ -13,7 +13,7 @@ use crate::platform::paint_trace::start_phase;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
-/// Supervised attempts keep one WSL process through the end of doctor.
+/// The first bridge may inherit this WSL process after doctor succeeds.
 /// The installer still waits for validated bundle metadata after the probe.
 pub async fn launch(
     app: &tauri::AppHandle,
@@ -22,10 +22,7 @@ pub async fn launch(
     trigger: SetupTrigger,
     cancel: CancellationToken,
     deploying: impl FnOnce(),
-) -> Result<(), PreparationError> {
-    let _guard = maintenance_wait(cancel.clone())
-        .await
-        .map_err(PreparationError::Deployment)?;
+) -> Result<Option<startup::ReadyBridge>, PreparationError> {
     let mut cmd = crate::platform::wsl::command(distro);
     let setup_count = setup_args(trigger).len().to_string();
     cmd.args([
@@ -40,17 +37,23 @@ pub async fn launch(
     ])
     .args(setup_args(trigger))
     .args(STARTUP_DOCTOR_ARGS);
-    startup::run(
+    // Keep gate_retry available throughout the read-only probe. Acquire
+    // before offering the digest and keep the lock through failure cleanup.
+    let mut guard = None;
+    let result = startup::run(
         cmd,
         trigger,
-        cancel,
-        || {
+        cancel.clone(),
+        async || {
+            guard = Some(maintenance_wait(cancel.clone()).await?);
             deploying();
             bundled_binary(app)
         },
         start_phase,
     )
-    .await
+    .await;
+    drop(guard);
+    result
 }
 
 /// Explicit redeployment runs the same install and setup scripts separately,

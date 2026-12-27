@@ -171,8 +171,16 @@ IFS= read -r size
 @INSTALL@
 )
 printf '%s\n' DEVBOX-INSTALLED/1
-exec </dev/null
+(
 @SETUP@
+) </dev/null
+# Both commands must have exited successfully before inviting the switch.
+# Only a kept launch leaves stdin open. No frame can arrive before the ACK.
+printf '\n\000DEVBOX-STARTED/1\n'
+IFS= read -r ack || exit 0
+[ "$ack" = DEVBOX-START-BRIDGE/1 ] || exit 61
+set -- bridge
+@EXEC@
 "#;
 
 pub fn startup_script() -> String {
@@ -180,6 +188,7 @@ pub fn startup_script() -> String {
         .replace("@SYSTEMD@", SYSTEMD_SCRIPT)
         .replace("@INSTALL@", &install_script())
         .replace("@SETUP@", &setup_and_doctor_script())
+        .replace("@EXEC@", &exec_script())
 }
 
 #[path = "deploy_startup.rs"]

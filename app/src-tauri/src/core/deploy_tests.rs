@@ -80,6 +80,24 @@ fn each_setup_call_site_passes_its_trigger() {
     }
 }
 #[test]
+fn handoff_guard_keeps_gate_retry_available_during_the_read_only_probe() {
+    // gate_retry uses try_lock. Do not hold the maintenance lock while the
+    // automatic reconnect still lets the user choose another distro.
+    let deploy = include_str!("../platform/deploy.rs")
+        .split_whitespace()
+        .collect::<String>();
+    let launch = deploy.split_once("pubasyncfnlaunch(").unwrap().1;
+    let launch = launch.split_once("pubasyncfninstall(").unwrap().0;
+    let probe = launch.find("startup::run(").unwrap();
+    let lock = launch.find("maintenance_wait(cancel.clone())").unwrap();
+    let binary = launch.find("bundled_binary(app)").unwrap();
+    assert!(
+        probe < lock && lock < binary,
+        "wait for the lock in the post-probe callback"
+    );
+}
+
+#[test]
 fn the_app_start_doctor_only_runs_checks_that_can_fail() {
     // Only failed rows are displayed by the app after setup.
     assert_eq!(STARTUP_DOCTOR_ARGS, ["doctor", "--json", "--launch-check"]);
