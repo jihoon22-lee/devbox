@@ -129,6 +129,22 @@ export function pendingLocal(d: Doc): Draft | undefined {
   return first.local ? first : other?.local ? other : undefined;
 }
 
+// An undecided recovery belongs to its path. Once it moves, compare the new
+// path's snapshots again before accepting a restore or discard. A live edit
+// (including a merge in progress) still belongs to its editor.
+export const reopenAfterMove = (d: Doc) =>
+  !!d.recovery && d.editSeq <= d.savedSeq && !d.mergeDraft && (d.state === "Recovering" || d.state === "ReadOnly");
+
+export function afterMove(d: Doc, key: Doc["key"]): Doc {
+  if (d.state === "Closed") return d;
+  if (!reopenAfterMove(d)) return { ...d, key };
+  return { ...d, key, state: "Loading", awaitingJournal: true, recovery: undefined };
+}
+
+export function retryRead(d: Doc, leaseId: string): Doc {
+  return { ...d, state: "Loading", readOnly: undefined, leaseId, awaitingJournal: true, error: "internal" };
+}
+
 /** A failed lookup cannot retire a recovery. Otherwise the same draft must still exist,
  * even if another renderer has since acknowledged its separate pending drop. */
 function retainedLocal(d: Doc, entry?: OfflineEntry | null) {
