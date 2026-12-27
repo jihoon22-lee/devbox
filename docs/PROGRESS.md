@@ -13,10 +13,10 @@ devbox의 진행 상태를 적는 **유일한 원장**이다. 계획 문서의 �
 ## 1. 현재 위치
 ### [Devbox v1.1.0 정식 공개](https://github.com/jihoon22-lee/devbox/releases/tag/v1.1.0) · 2026-12-27
 - 프로젝트 없이 셸과 에이전트 작업을 열고 탭을 나눠 쓴다. 여섯 도구와 대화하고 작업을 맡긴다. 개인 작업·서비스·예약을 관리하고 Markdown 노트를 표와 보드로 본다.
-- @RELEASE@
-- @ACCEPT@
-- @PROD@
-- [PR18 #787](https://github.com/jihoon22-lee/devbox/pull/787) · [개발·검증 원장 전문](https://github.com/jihoon22-lee/devbox/blob/@MAIN@/docs/PROGRESS.md#1-현재-위치) · [실행 계획](https://github.com/jihoon22-lee/devbox/blob/@MAIN@/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/00-roadmap.md) · [PR17 측정과 실기](https://github.com/jihoon22-lee/devbox/pull/786)
+- 공개 · main `1980f1ac`의 주석 태그 `v1.1.0`을 2026-12-27 13:27 KST에 정식으로 공개했다. [태그 빌드 52055109482](https://github.com/jihoon22-lee/devbox/actions/runs/52055109482)는 16분이 걸렸다(목표 40분). 익명으로 받은 `devbox-1.1.0-setup.exe`의 SHA-256(`8f4a263b…`)이 태그 빌드의 영수증과 같고 최신 정식판으로 표시된다. 릴리스 노트는 태그 메시지와 같다.
+- 공개 전 확인 · 같은 커밋의 [설치본 빌드 52050391429](https://github.com/jihoon22-lee/devbox/actions/runs/52050391429)를 `accept` 채널에서 세 번 따로 시험했고 모두 PASS다. 1.0.5 → 1.1.0 업데이트 `1980f1ac-e54c5235` 4건, 새 설치 `1980f1ac-595ba34a` 9건, 터미널 왕복 `1980f1ac-6f768119` 6건(SC10 p50 3.2 ms·p95 21.5 ms, 목표 25 ms)이다. 매번 정리를 마쳤고 운영 지문은 그대로였다.
+- 운영 · 이 PC 한 대에서 설정 → 정보의 업데이트로 1.0.5 → 1.1.0을 설치했다. 13:35:52에 한 번 요청했고 13:36:55에 앱과 데몬이 1.1.0으로 도는 것을 확인했다. 실행 파일은 공개한 설치본과 태그 빌드의 것과 같다. 프로젝트, 에이전트 작업 기록, 노트, 유휴 셸과 tmux 서버가 그대로였고 시작 문제와 오류 기록은 0건이다. 설정은 기본 `tmux.conf`만 새 판으로 바뀌었다. 이 PC에는 실행과 예약 기록이 없어 그 변환은 합성 자료로만 확인했다. 업데이트 전 사본은 `~/devbox-backup-1.0.5-20261227-1332`에 있고 사용자가 지울 때까지 둔다. 수용과 운영은 이 PC의 결과다.
+- [PR18 #787](https://github.com/jihoon22-lee/devbox/pull/787) · [개발·검증 원장 전문](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/PROGRESS.md#1-현재-위치) · [실행 계획](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/00-roadmap.md) · [PR17 측정과 실기](https://github.com/jihoon22-lee/devbox/pull/786)
 
 #### 남은 한계와 미실행 항목
 - **대화와 도구**
@@ -26,7 +26,7 @@ devbox의 진행 상태를 적는 **유일한 원장**이다. 계획 문서의 �
   - PR06 · 분리 창에는 [실행 보기]가 없다. 다시 불러온 뒤 한 줄이 사라진 적이 있다. 원인은 모른다.
   - PR07–09 · 대화에 필요한 최소 버전은 Claude Code 2.1.357, Antigravity 1.6.3, OpenCode 2.6.3, Pi 1.10.0, omp 19.8.0이다.
   - PR07 · 다른 실행기를 거치는 프로필은 터미널로만 쓴다. Claude Code는 답변 뒤 명령의 추가 출력을 주지 않는다.
-  - PR07 · NOT_RUN 실제 Claude Code의 기동 시간·메모리, 구독·권한·장시간 요청·압축·확장별 확인([목록](https://github.com/jihoon22-lee/devbox/blob/@MAIN@/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr07-ag-02.md#실제-도구와-로그인으로만-확인할-것)).
+  - PR07 · NOT_RUN 실제 Claude Code의 기동 시간·메모리, 구독·권한·장시간 요청·압축·확장별 확인([목록](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr07-ag-02.md#실제-도구와-로그인으로만-확인할-것)).
   - PR08·09 · Antigravity와 일부 omp 폴더에서는 설정을 뺄 수 없다. 두 도구와 OpenCode는 답변 중 새 설정을 묻기 전에 실행할 수 있다.
   - PR08·09 · Antigravity·OpenCode·Pi·omp는 기록으로 전달을 확인하지 못한다. 직접 다시 보내면 중복될 수 있다.
   - PR08 · Antigravity·OpenCode는 스스로 시작한 답변이 20초간 조용하면 끝으로 본다. OpenCode는 첫 대화를 열 때 나머지를 최대 100초간 대기시킨다.
@@ -81,7 +81,7 @@ devbox의 진행 상태를 적는 **유일한 원장**이다. 계획 문서의 �
   - PR17 · FAIL 1 MiB 답 표시 p95는 혼합 1,440 ms·목록 114 ms·코드 451 ms다. 100 KiB·1 MiB 답 복귀는 810·1,967 ms다(목표 100 ms).
   - PR17 · FAIL 설치 앱 첫 화면 20회에서 p50은 2.6초, p95는 3.5초로 p95 목표 2.2초와 SC2 3초를 모두 넘었다. 필수 CI는 15분 32초로 목표 15분을 넘었다. 구판과 짝지은 비교는 NOT_RUN이다.
   - PR14·17 · NOT_RUN 1 MiB 목록·혼합·문단의 변경 전후 비교와 2 MiB 노트 읽기·원문 비교. 읽기를 여는 데 5.4초가 걸렸다.
-  - PR17 · NOT_RUN 로컬 전체 검사 10분, WSL 정지 상태에서 기동 10초, 전역 단축키로 명령 팔레트 열기 300 ms, 릴리스 워크플로 40분.
+  - PR17 · NOT_RUN 로컬 전체 검사 10분, WSL 정지 상태에서 기동 10초, 전역 단축키로 명령 팔레트 열기 300 ms.
 - **검증 방법**
   - PR03·05·12·13·18 · 1.0.5는 변환한 DB를 열 수 없다. [백업으로 돌아가면](guide.md#105로-돌아가기) 이후 기록이 빠져 예약이 또 돌 수 있다.
   - PR16 · 전용 백업 폴더에 같은 이름으로 바꿔 넣은 파일은 다음 백업 때 덮어쓸 수 있다.
@@ -150,7 +150,7 @@ devbox의 진행 상태를 적는 **유일한 원장**이다. 계획 문서의 �
 열린 후속은 GitHub 이슈로 관리한다(사용자 결정 2026-11-25, [ADR 0018](adr/0018-v1-release-gate-and-scope.md) 결정 5). 여기에는 [차단] 항목과 이슈 링크만 둔다. v1.1.0의 [남은 한계와 미실행 항목](#남은-한계와-미실행-항목)은 §1에 있다. 2026-11-25에 옮기기 전의 전문은 `a09a9966`의 이 파일 §4에 있고, 그 전의 출처·근거·검토 판정은 [docs/history.md](history.md)가 가리킨다.
 
 - [#657](https://github.com/jihoon22-lee/devbox/issues/657) · [#658](https://github.com/jihoon22-lee/devbox/issues/658) · [#659](https://github.com/jihoon22-lee/devbox/issues/659) · [#663](https://github.com/jihoon22-lee/devbox/issues/663)
-- [#667](https://github.com/jihoon22-lee/devbox/issues/667) · [#678](https://github.com/jihoon22-lee/devbox/issues/678) · [#683](https://github.com/jihoon22-lee/devbox/issues/683) · [#760](https://github.com/jihoon22-lee/devbox/issues/760)
+- [#667](https://github.com/jihoon22-lee/devbox/issues/667) · [#678](https://github.com/jihoon22-lee/devbox/issues/678) · [#683](https://github.com/jihoon22-lee/devbox/issues/683) · [#760](https://github.com/jihoon22-lee/devbox/issues/760) · [#784](https://github.com/jihoon22-lee/devbox/issues/784)
 
 ## 5. 유효한 결정
 
@@ -158,7 +158,7 @@ devbox의 진행 상태를 적는 **유일한 원장**이다. 계획 문서의 �
 - PR 리뷰(결정 5)·릴리스(main에서, 2026-10-26)·브랜치와 커밋: [CONVENTIONS §8](../CONVENTIONS.md#8-git)
 - 검증·자원 제한·target 정리(결정 6)·Windows 수용(2026-10-13·14): [CONVENTIONS §5](../CONVENTIONS.md#5-검증)
 - 인계·먼저 물을 것·과제 검토 기준: [CONVENTIONS §11](../CONVENTIONS.md#11-기록과-인계) · [AGENTS](../AGENTS.md)
-- [v1.1.0 사용자 결정과 기본값](https://github.com/jihoon22-lee/devbox/blob/@MAIN@/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/00-roadmap.md#사용자-결정과-기본값)(2026-12-23) · 대화 화면을 앞당기고 개발 중 시험용 설치본은 내지 않기로 했다. 대화와 작업 위임, 노트와 데이터베이스의 현재 동작은 [설계 §8](01-design.md#8-화면)에 있다. 2026-12-24에 받은 공개와 이 PC 운영 배포 승인은 수용과 검사 뒤 v1.1.0에만 적용한다([원문 기록](https://github.com/jihoon22-lee/devbox/blob/@MAIN@/docs/PROGRESS.md#1-현재-위치)).
+- [v1.1.0 사용자 결정과 기본값](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/00-roadmap.md#사용자-결정과-기본값)(2026-12-23) · 대화 화면을 앞당기고 개발 중 시험용 설치본은 내지 않기로 했다. 대화와 작업 위임, 노트와 데이터베이스의 현재 동작은 [설계 §8](01-design.md#8-화면)에 있다. 2026-12-24에 받은 공개와 이 PC 운영 배포 승인은 수용과 검사 뒤 v1.1.0에만 적용한다([원문 기록](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/PROGRESS.md#1-현재-위치)).
 - 설계 결정 D1–D16과 설계 질문 Q1–Q4: [01-design §0](01-design.md#0-결정-요약) · 성공 기준 SC1–SC10: [01-design §1](01-design.md#1-목표와-성공-기준)
 - 2026-10-08–11-03 결정 표의 원문(rc.2 공개와 S8 의존성 포함 승인 포함): 이전 전문 §2([docs/history.md](history.md))
 - ADR: [목록](adr/README.md) · [0016 개인용 보안 범위](adr/0016-personal-security-scope.md) · [0017 v1 구조](adr/0017-rebuild-single-app-wsl-daemon.md) · [0018 1.0.0 공개 기준과 그 뒤의 범위·과정](adr/0018-v1-release-gate-and-scope.md)(사용자 결정 2026-11-25: 후보 근거 인정·harness 저장소 편입·업데이터 미확인 공개·F·G 동결·기록 간소화, `v1.0.0` 태그·Release 승인은 해당 버전 한 번)
@@ -167,6 +167,7 @@ devbox의 진행 상태를 적는 **유일한 원장**이다. 계획 문서의 �
 
 기록이 가리키는 근거는 **이 PC에만 있다**. 저장소와 GitHub에는 없고 Git common-dir `/home/jihoon/projects/devbox/.git` 아래에 둔다.
 
+- 1.1.0 작업 근거는 `devbox-verification/v110/`에 있다. `rulings/`는 PR별 결정, `accept/`는 수용 입력, `pr17/`–`pr19/`는 측정·검토·공개 기록, `prod-tool/`은 운영 업데이트의 단계별 기록이다.
 - 1.0.5 작업 근거는 `devbox-verification/v105/` 아래 `baseline/`(2026-12-19 리뷰의 합성 시험·측정값), `01`부터 작업별 검증 로그와 수용 입력에 있다. 설치본 원본과 수용 실행 근거는 `s7/windows-run-<버전>-<sha8>-<run>/`과 `s7/runs/<실행>/`에 둔다.
 - `devbox-verification/`: 실행 근거. S7은 `s7/`(`harness/`, `runs/<실행>/`, `release-v1.0.0-rc.2/`, `windows-run-rc2*/`, `windows-run-1.0.0-70b1b4f6/`(`70b1b4f6` 산출물, harness가 읽는다), `tmp-archive-2026-11-03/`). S8은 `s8/`(`windows-run-1.0.0-<SHA>/` 산출물 대조, `final-review/` 최종 교차 검토의 지침·보고·`final-report.md`·`SHA256SUMS`, `sdd-10-s7-s8-release/` S7·S8 SDD 원장, `rc3-review/` rc.3 세 단계 검토의 지침·원 보고(`w1`–`w3/<ID>/r1.md`·`r2.md`)·단계별 통합 보고와 범위 초안(`known/`)·화면 캡처(`shots/`), `harness-1.0.0/` 1.0.0 후보의 harness 수정·검토·실행 triage(직접 시험은 `wsl-fresh/`), `windows-run-1.0.0-70b1b4f6-logs/`·`w1-ra-*-70b1b4f6.log`·`interop-diagnosis-2026-11-0*.md`(S8-5 사전 확인)). 수용 harness의 원본은 2026-11-25부터 저장소 `acceptance/harness/`이고(편입 시점 `b027af18` 기준 실행한 사본과 바이트 동일), 실행 사본과 실행 상태 파일은 `s7/harness/`에 남는다. 2026-11-25 실행 근거는 `s7/runs/cc704e6f-a17b22a5`·`cc704e6f-282b323d`(후보 산출물 `s7/windows-run-1.0.0-rc.3-cc704e6f/`), 로그와 실행 입력 검토 기록은 `s8/harness-1.0.0/`(`run-fresh-cc704e6f.log`, `run-wsl-fresh-cc704e6f-2026-11-25.log`, `review-s8-5-fresh-cc704e6f.md`, `review-s8-5-wsl-fresh-cc704e6f.md`)다. `v1.0.0` 태그 커밋의 근거: `s7/runs/a09a9966-09253907`(후보 산출물 `s7/windows-run-1.0.0-a09a9966/`), `s8/harness-1.0.0/`의 `run-fresh-a09a9966.log`·`review-s8-5-fresh-a09a9966.md`·`harness-1.0.0-a09a9966.diff`(실행 사본 `evidence.py`의 후보 폴더 상수와 그 주석, 두 줄), 태그 노트 `s8/sdd-10-s7-s8-release/v1.0.0-tag-notes.md`.
 - 1.0.1(2026-11-25–26): `devbox-verification/s9-1.0.1/`(장부 `progress.md`, 실사용·측정·검토 기록, 게이트 실행 밖 관찰 `gate-monitor/`). 실행 근거는 `s7/runs/<sha8>-<hex8>/`, 후보 산출물은 `s7/windows-run-<버전>-<sha8>/`(이름의 버전은 표지일 뿐이다. 1.0.1 코드 후보들은 버전 1.0.0이라 `1.0.0`, 릴리스 squash 스모크는 `1.0.1`). `s9-1.0.1/`의 태그 메시지 `v1.0.1-tag-message.txt`(= 초안 `v1.0.1-tag-notes-draft.md`), 공개 확인 `verify-release.py`와 그 출력 `verify-release-v1.0.1.txt`, 태그 실행의 prod 영수증 사본 `tagrun-45780306208-prod-receipt.json`(영수증이 든 Actions 산출물 `devbox-setup`은 2026-12-10에 만료된다).
@@ -192,5 +193,5 @@ devbox의 진행 상태를 적는 **유일한 원장**이다. 계획 문서의 �
 | 2026-12-27 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR16(QA-01) 정확도와 안정성 | `fix/accuracy-and-safety` · `3fccda05` Windows 수용 PASS(`e3cec3ec`·`fd63a930`·`0e974c67`·`86a4f36a`), 운영 불변. PR #783으로 병합(`128d07a1`). |
 | 2026-12-27 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR11(DE-01) 대화의 작업 위임 | `feat/agent-delegation` · `7f71fc9b` Windows 수용 PASS(`7f71fc9b-f10dc090`·`-5630e026`·`-c64d888c`·`-2b4bc70e`), 운영 불변. PR #785로 병합(`2d5e17fb7`). |
 | 2026-12-27 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR17(PF-01) 성능 측정과 통합 수용 | `feat/measured-performance` · `94cc93ba` Windows 수용 PASS(`86a1d824-9289ee8e`·`-d6933a96`·`-0715d860`·`-298c4337`·`-2d4da494`, `94cc93ba-f1eecc07`·`-3bf92113`·`-f4635279`), 첫 화면 시간 FAIL(`86a1d824-ea0882d1`), 운영 불변. PR #786으로 병합(`26723794`). |
-| 2026-12-27 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR18(RL-01) 버전 변경과 복구 확인 | `release/1.1.0` · `bd34118b` Windows 수용 NOT_RUN(직전 코드 후보 결과 사용), 합성 자료의 변환과 복구 PASS. PR #787. 병합 뒤 main의 설치본을 확인하고 v1.1.0을 공개한다. |
-| 2026-12-27 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 정식 공개와 운영 배포, 계획 정리 | @SESSION@ |
+| 2026-12-27 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR18(RL-01) 버전 변경과 복구 확인 | `release/1.1.0` · `bd34118b` Windows 수용 NOT_RUN(직전 코드 후보 결과 사용), 합성 자료의 변환과 복구 PASS. PR #787로 병합(`1980f1ac`). |
+| 2026-12-27 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 정식 공개와 운영 배포, 계획 정리 | main `1980f1ac` · 공개 전 Windows 수용 PASS(`1980f1ac-e54c5235`·`-595ba34a`·`-6f768119`), v1.1.0 공개, 이 PC 업데이트 PASS. `docs/record-v1.1.0`에서 계획 원문을 [이력](history.md)에 고정했다. 문서만 바꿔 Windows 수용은 NOT_RUN이다. 진행 중인 계획은 없다. |
