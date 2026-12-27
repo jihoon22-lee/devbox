@@ -523,3 +523,30 @@ describe("a devbox: link", () => {
     expect(tabOf(run)).toMatchObject({ preview: true });
   });
 });
+
+test.each(["conflict", "failure"])("a move opens both recoveries without the old folder (%s)", async (reason) => {
+  const journal = memoryJournal();
+  const old = { root: "vault", path: "old" };
+  const moved = { root: "vault", path: "new" };
+  const from = { ...old, path: "old/kept.md" };
+  const to = { ...moved, path: "new/kept.md" };
+  const baseRev = wire.docs.write(from, "disk");
+  const first = { kind: "draft", seq: 2, baseRev, text: "original draft" } as const;
+  const second = { ...first, text: "different draft" };
+  await journal.put(from, first);
+  await journal.put(to, second);
+  if (reason === "failure") vi.spyOn(journal, "move").mockRejectedValueOnce(new Error("aborted"));
+  showNotes(wire, journal);
+  await screen.findByRole("button", { name: "Alpha" });
+  wire.docs.move(old, moved);
+  wire.emit("documents.moved", { from: old, to: moved });
+  await userEvent.click(await screen.findByRole("button", { name: "이전 위치의 초안 열기" }));
+  const docs = useDocuments.getState();
+  await waitFor(() => expect(docs.find(from)).toMatchObject({ state: "Recovering", recovery: { text: first.text } }));
+  act(() => void openTarget(noteTarget(to.path)));
+  await waitFor(() => expect(docs.find(to)).toMatchObject({ state: "Recovering", recovery: { text: second.text } }));
+  expect(await journal.get(from)).toEqual(first);
+  expect(await journal.get(to)).toEqual(second);
+  expect(wire.docs.count("documents.save")).toBe(0);
+  expect(wire.docs.count("documents.journal_drop")).toBe(0);
+});

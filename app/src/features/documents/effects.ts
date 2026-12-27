@@ -3,7 +3,15 @@ import type { DiskRev, DocKey, LeaseLoss } from "../../rpc/gen/rpc";
 import { durableClose } from "./durableClose";
 import { journalWriter } from "./journalWriter";
 import { type Doc, type DocEvent, type Effect, sameRev } from "./machine";
-import { entrySeq, keyId, type OfflineEntry, type OfflineJournal, pendingDrop, type Tombstone } from "./offlineJournal";
+import {
+  entrySeq,
+  keyId,
+  movedKey,
+  type OfflineEntry,
+  type OfflineJournal,
+  pendingDrop,
+  type Tombstone,
+} from "./offlineJournal";
 import type { DocumentsClient } from "./store";
 
 /** A late handoff can overlap the sender's own recovery claim. */
@@ -26,6 +34,8 @@ export interface SavedDocument {
   text: string;
 }
 
+export type MoveIssue = { status: "conflict"; kept: DocKey[] } | { status: "failed"; read: () => Promise<DocKey[]> };
+
 export interface EffectDeps {
   client: DocumentsClient;
   journal: OfflineJournal;
@@ -35,6 +45,7 @@ export interface EffectDeps {
   acceptsOffline(id: string): boolean | undefined;
   applyText(id: string, text: string): void;
   saved?(ack: SavedDocument): void;
+  moveIssue?(issue: MoveIssue): void;
 }
 
 const codeOf = (error: unknown): ErrorCode => (error instanceof RpcError ? error.code : "internal");
@@ -61,12 +72,8 @@ const revOf = (error: unknown): DiskRev | null => {
   const rev = detailOf(error).rev;
   return isRev(rev) ? rev : null;
 };
-const under = (key: DocKey, folder: DocKey) =>
-  key.root === folder.root && (key.path === folder.path || key.path.startsWith(`${folder.path}/`));
-/** `key` moved with `from` → `to` (a file, or a folder and everything below it). */
-export function movedKey(key: DocKey, from: DocKey, to: DocKey): DocKey | undefined {
-  return under(key, from) ? { root: to.root, path: to.path + key.path.slice(from.path.length) } : undefined;
-}
+
+export { movedKey };
 
 /** Runs reducer effects against the daemon and this device's journal, feeding results back as events. */
 export function createEffectRunner(deps: EffectDeps) {
@@ -414,15 +421,22 @@ export function createEffectRunner(deps: EffectDeps) {
       await Promise.all((await batch).values());
       if (replaying === batch) replaying = undefined;
     },
-    /** Carries this device's journal entries along a rename (CV-F03): new key first, then the old one goes. */
+    /** The daemon already moved the file. Leave unresolved drafts where the user can recover them. */
     async moveOffline(from: DocKey, to: DocKey) {
-      await journal
-        .move((key) => {
-          const moved = movedKey(key, from, to);
-          if (moved) writer.move(key, moved);
-          return moved;
-        })
-        .catch(() => undefined);
+      const conflicts = await writer.move(from, to).catch(() => undefined);
+      if (!conflicts) {
+        // Even listing the draft keys may have failed. Read them when the user asks to recover.
+        deps.moveIssue?.({
+          status: "failed",
+          read: async () =>
+            (await journal.list()).flatMap(({ key, entry }) =>
+              entry.kind === "draft" && movedKey(key, from, to) ? [key] : [],
+            ),
+        });
+      } else if (conflicts.length) {
+        const kept = conflicts.flatMap(({ key, entry }) => (entry.kind === "draft" ? [key] : []));
+        deps.moveIssue?.({ status: "conflict", kept });
+      }
     },
     track,
     cancel(id: string) {
