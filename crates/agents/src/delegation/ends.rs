@@ -1,5 +1,7 @@
 //! A line outlives any one parent. Its spent starts never belong to a task
 //! that can be deleted, and a continuation never inherits permission.
+mod legacy;
+
 use super::{
     again::{self, Full},
     settings,
@@ -12,10 +14,7 @@ use crate::{
     store,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
-use std::{
-    collections::BTreeSet,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 pub(crate) fn parent_ends(tx: &Transaction<'_>, parent: &str) -> rusqlite::Result<()> {
     settings::switch_off(tx, parent)?;
@@ -52,38 +51,117 @@ fn identity(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<(String, String)
     Ok((chat.record.tool, talk.id))
 }
 
-fn link_budget(tx: &Transaction<'_>, parent: &str, line: &str) -> rusqlite::Result<()> {
+// Version zero is a link to the counter before the first grant, not a grant.
+// No settings, instructions or tool permissions go to an earlier or later task.
+fn link_budget(
+    tx: &Transaction<'_>,
+    parent: &str,
+    line: &str,
+    version: u32,
+) -> rusqlite::Result<()> {
     tx.execute(
         r#"INSERT INTO agents_delegation(parent,line,version,enabled,body)
-           VALUES (?1,?2,1,0,'{"next":1,"pairs":[],"refused":null}')"#,
-        params![parent, line],
+           VALUES (?1,?2,?3,0,'{"next":1,"pairs":[],"refused":null}')"#,
+        params![parent, line, version],
     )?;
     Ok(())
 }
 
-// The first grant may have been made on a later entry. Keep the last
-// link to its spent starts while this tool conversation is still in history.
-fn keep_budget(tx: &Transaction<'_>, task: &str, line: &str) -> rusqlite::Result<Option<String>> {
-    let survivor = tx
-        .query_row(
-            "SELECT c.id FROM agents_chats old JOIN agents_chats c ON c.id<>old.id
-         JOIN agents_tasks t ON t.id=c.id
-         WHERE old.id=?1 AND json_valid(old.body) AND json_valid(c.body) AND json_valid(t.body)
-           AND json_extract(old.body,'$.conversation.id')<>''
-           AND json_extract(c.body,'$.tool')=json_extract(old.body,'$.tool')
-           AND json_extract(c.body,'$.conversation.id')=json_extract(old.body,'$.conversation.id')
+// Pi and omp use a shorter ID in the CLI. It cannot identify a record's
+// file and folder, so only the full stored value can match those tools.
+fn terminal_id<'a>(tool: &str, talk: &'a str) -> Option<&'a str> {
+    (crate::past::users::cli_id(tool, talk).as_deref() == Some(talk)).then_some(talk)
+}
+
+// Keep a durable, permission-free link even before the first grant. An intermediate
+// history entry can be deleted before a later terminal continuation spends a start.
+fn carry_budget(
+    tx: &Transaction<'_>,
+    before: &AgentTask,
+    now: &str,
+    tool: &str,
+    talk: &str,
+) -> rusqlite::Result<()> {
+    let ReadChat::Found(previous) = chats::read(tx, &before.id)? else {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    };
+    if previous.record.tool != tool
+        || before.was_chat && before.mode != AgentMode::Cli
+        || crate::past::present(before, &previous.record).is_none_or(|current| current.id != talk)
+    {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+    // An earlier entry can predate the first grant. A terminal may still
+    // name that conversation by the adapter's CLI spelling.
+    let lines = tx
+        .prepare(
+            "SELECT d.line, MAX(d.version>0 OR l.used>0) FROM agents_delegation d
+         JOIN agents_lines l ON l.line=d.line
+         JOIN agents_chats c ON c.id=d.parent
+         JOIN agents_tasks t ON t.id=d.parent
+         JOIN agents_tasks origin ON origin.id=?1
+         WHERE d.parent=?1 OR (json_valid(c.body) AND json_valid(t.body)
+           AND json_extract(t.body,'$.workdir') IS json_extract(origin.body,'$.workdir')
+           AND json_extract(t.body,'$.projectId') IS json_extract(origin.body,'$.projectId')
+           AND json_extract(t.body,'$.profile') IS json_extract(origin.body,'$.profile')
            AND json_extract(t.body,'$.delegatedBy') IS NULL
            AND NOT coalesce(json_extract(t.body,'$.imported'),0)
-           AND EXISTS (SELECT 1 FROM agents_lines WHERE line=?2 AND used>0)
-           AND NOT EXISTS (SELECT 1 FROM agents_delegation WHERE line=?2)
+           AND NOT EXISTS (SELECT 1 FROM agents_children WHERE task=d.parent)
+           AND json_extract(c.body,'$.tool')=?2 AND (
+             json_extract(c.body,'$.conversation.id')=?3 OR (
+               json_extract(t.body,'$.wasChat')=1 AND json_extract(t.body,'$.mode')='cli'
+               AND json_extract(t.body,'$.sessionId')=?4)))
+         GROUP BY d.line LIMIT 2",
+        )?
+        .query_map(
+            params![before.id, tool, talk, terminal_id(tool, talk)],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?)),
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    legacy::Family::continue_from(tx, &before.id, now, lines)
+}
+
+// An old installation may have deleted the predecessor already. As a final
+// fallback, keep a spent line with another entry for the same full identity.
+// Explicit predecessors were checked against the adapter by Family::preserve.
+fn keep_budget(tx: &Transaction<'_>, task: &str, line: &str) -> rusqlite::Result<Option<String>> {
+    let identity = tx
+        .query_row(
+            "SELECT json_extract(c.body,'$.tool'),json_extract(c.body,'$.conversation.id')
+         FROM agents_chats c JOIN agents_tasks t ON t.id=c.id
+         WHERE c.id=?1 AND json_valid(c.body) AND json_valid(t.body)
+         AND json_type(c.body,'$.tool')='text' AND json_type(c.body,'$.conversation.id')='text'
+         AND EXISTS (SELECT 1 FROM agents_lines WHERE line=?2 AND used>0)
+         AND NOT EXISTS (SELECT 1 FROM agents_delegation WHERE line=?2)",
+            params![task, line],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()?;
+    let Some((tool, talk)) = identity.filter(|(_, id)| !id.is_empty()) else {
+        return Ok(None);
+    };
+    let survivor = tx
+        .query_row(
+            "SELECT c.id FROM agents_tasks old JOIN agents_chats c ON c.id<>old.id
+         JOIN agents_tasks t ON t.id=c.id
+         WHERE old.id=?1 AND json_valid(old.body) AND json_valid(c.body) AND json_valid(t.body)
+           AND json_extract(t.body,'$.workdir') IS json_extract(old.body,'$.workdir')
+           AND json_extract(t.body,'$.projectId') IS json_extract(old.body,'$.projectId')
+           AND json_extract(t.body,'$.profile') IS json_extract(old.body,'$.profile')
+           AND json_extract(old.body,'$.continues') IS NOT c.id
+           AND json_extract(c.body,'$.tool')=?2
+           AND json_extract(c.body,'$.conversation.id')=?3
+           AND json_extract(t.body,'$.delegatedBy') IS NULL
+           AND NOT coalesce(json_extract(t.body,'$.imported'),0)
+           AND NOT EXISTS (SELECT 1 FROM agents_children WHERE task=c.id)
            AND NOT EXISTS (SELECT 1 FROM agents_delegation WHERE parent=c.id)
          LIMIT 1",
-            params![task, line],
+            params![task, tool, talk],
             |row| row.get::<_, String>(0),
         )
         .optional()?;
     if let Some(id) = &survivor {
-        link_budget(tx, id, line)?;
+        link_budget(tx, id, line, 1)?;
     }
     Ok(survivor)
 }
@@ -169,22 +247,8 @@ pub(crate) fn carried_on(
         store::put(tx, now)?;
         return again::room(tx, &now.id);
     }
-    if before.delegated_by.is_none() && !before.imported {
-        // An older entry can predate the first time delegation was enabled.
-        let mut lines = tx.prepare(
-            "SELECT DISTINCT d.line FROM agents_delegation d
-             JOIN agents_chats c ON c.id=d.parent
-             WHERE d.parent=?1 OR (json_valid(c.body) AND json_extract(c.body,'$.tool')=?2
-                AND json_extract(c.body,'$.conversation.id')=?3) LIMIT 2",
-        )?;
-        let lines = lines
-            .query_map(params![before.id, tool, talk], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        match lines.as_slice() {
-            [] => {}
-            [line] => link_budget(tx, &now.id, line)?,
-            _ => return Err(rusqlite::Error::QueryReturnedNoRows),
-        }
+    if !before.imported && !now.imported && !super::is_child(tx, before)? {
+        carry_budget(tx, before, &now.id, &tool, &talk)?;
     }
     Ok(Ok(()))
 }
@@ -216,7 +280,7 @@ pub(crate) fn start(
             let body = serde_json::to_string(stored)
                 .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
             if tx.execute(
-                "UPDATE agents_delegation SET enabled=1,body=?2 WHERE parent=?1",
+                "UPDATE agents_delegation SET enabled=1,version=1,body=?2 WHERE parent=?1",
                 params![now.id, body],
             )? != 0
             {
@@ -231,7 +295,8 @@ pub(crate) fn start(
 /// Remove dependants first. A deleted child's number still denotes a spent
 /// start. No instruction, settings or outstanding stop survives in that seat.
 pub(crate) fn forget(tx: &Transaction<'_>, task: &str) -> rusqlite::Result<Vec<Survivor>> {
-    let mut changed = BTreeSet::<String>::new();
+    // Resolve legacy edges before any deletion can sever a switched conversation.
+    let mut changed = legacy::Family::preserve(tx, task)?;
     let lines = tx
         .prepare(
             "SELECT line FROM agents_delegation WHERE parent=?1

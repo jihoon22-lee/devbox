@@ -1,4 +1,6 @@
 //! Exercise the writes that close, move, continue and delete a conversation.
+mod legacy;
+mod lineage;
 mod repairs;
 use repairs::{rest_child, still_spent};
 

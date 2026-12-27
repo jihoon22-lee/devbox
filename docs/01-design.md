@@ -373,7 +373,7 @@ set -sq extended-keys-format csi-u
   - `agents_folder_trust`: 폴더의 도구 설정을 쓸지 답한 것. 도구와 폴더마다 한 줄이고 그때 보인 파일 이름을 함께 둔다.
   - `agents_presets`는 시작 프로필, `agents_keep`은 보관 기간과 선택 시각(`chosen_ms`), 마지막 정리 시각(`ran_ms`), `agents_deleted`는 지운 작업을 다시 만들지 않기 위한 값이다.
   - `agents_images`는 그림의 이름·크기·해시·완료 여부와 사용 여부, `agents_images_upkeep`은 정리 시각이다. `agents_items.turn`은 본문에서 회차를 읽는 생성 열이다.
-  - 위임을 처음 켜면 `agents_lines`에 시작 횟수를 둔다. [이어서 하기]로 이어진 부모가 한 줄기를 쓴다. `agents_delegation`에는 부모별 줄기, 켜짐, 설정 버전과 확인한 대상을 둔다.
+  - 위임을 처음 켜거나 부모 대화를 이어서 할 때 `agents_lines`에 시작 횟수를 둔다. 터미널에서 대화를 바꾸거나 중간 기록을 지워도 이어진 부모가 한 줄기의 총 세 번과 동시 두 자리를 쓴다. `agents_delegation`에는 부모별 줄기, 켜짐, 설정 버전과 확인한 대상을 둔다. 위임 전 연결은 버전 0으로 끄고 대상을 비운다. 권한은 이어지지 않고 처음 켜면 버전 1이다. 기존에 빠진 연결은 작업 폴더·프로젝트·프로필·도구와 이어진 대화 기록이 맞는 경우에 복구한다. 가져온 기록과 맡긴 작업은 제외한다.
   - `agents_children`은 부모와 번호로 자리를 찾는다. 자리를 잡으면(`held`) 횟수를 쓰고 작업을 만드는 쓰기에서 연결한다(`bound`). 작업이 생기지 않아 돌려준 자리(`returned`)만 횟수에서 뺀다. 동시 사용량은 잡은 자리와 실행 중인 자식을 합해 구한다.
   - `agents_calls`는 부모·실행 세대·호출 번호마다 턴, 인자 해시와 처리 상태를 둔다. `agents_news`는 자식의 완료·실패·중단과 답의 위치, 소식을 받았는지를 기록한다.
 - `index.db`의 `history` 영역(버전 1)은 닫힌 작업의 제목·지시·답에서 모양을 아는 토큰을 가려 색인을 만든다. 기동 때 빠진 부분을 뒤에서 채운다. 결과의 글은 `devbox.db`에서 다시 읽는다. 채우는 동안 `filling`으로 결과가 더 있을 수 있음을 알린다.
@@ -1103,7 +1103,7 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
   5. 사용자가 "검토 시작"을 누른 작업 → `review`
   6. 그 밖 → `idle`. 도구가 꺼져 있어도 같고, 다음 지시가 같은 대화를 다시 연다.
 - **위치와 연결:** 작업이 도는 곳(`location`: `managed`·`directory`·`project`·`worktree`)과 목록에서 묶는 프로젝트(`projectId`, 없을 수 있음)는 따로다. 신뢰·복사·준비·정리 명령·테스트·병합·PR·정리는 `project`·`worktree`에만 적용한다. 앞의 둘은 연결한 프로젝트가 있어도 그 규칙이 없고, 시작할 때 Git을 보지 않는다.
-- **끝내기:** 작업 폴더가 없고 기준 브랜치도 없는 작업(`managed`·`directory`, Git 없는 `project`)과 기준 브랜치가 없어진 `project` 작업은 `agents.close`로 도구를 멈추고 `ended`로 닫는다. 폴더는 보지도 지우지도 않는다. 나머지는 병합·PR·폐기로 닫는다.
+- **끝내기:** 작업 폴더가 없고 기준 브랜치도 없는 작업(`managed`·`directory`, Git 없는 `project`)과 기준 브랜치가 없어진 `project` 작업은 `agents.close`로 도구를 멈추고 `ended`로 닫는다. 등록한 `project`·`worktree`의 폴더가 그대로이고 `.git`이 사라졌거나 첫 커밋이 없음을 확인한 경우에도 파일과 브랜치를 남겨 두고 세션만 닫을 수 있다. 비교하지 못한 변경의 폐기는 허용하지 않는다. 나머지는 병합·PR·폐기로 닫는다.
 - **재개의 폴더:** `managed`·`directory`는 저장한 `workdir`가 지금도 링크 없이 같은 폴더를 가리킬 때만 재개한다(`agents.folder_invalid`).
 - **전이 규칙:**
   - 도구 프로세스 종료는 scope unit 종료로 안다. 종료 코드가 128+신호이면 `failed(reason=killed:<신호>)`로 둔다. 다른 도구(이 PC의 wsl-resource-guard는 사용자 scope 프로세스를 화면에서 끝낼 수 있다)나 커널 OOM이 끝낸 경우다. 화면은 "외부에서 종료됨"과 [재개]를 보인다.

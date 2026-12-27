@@ -131,7 +131,7 @@ pub(crate) fn disable(tx: &Transaction<'_>, chat: &mut ChatRow) -> rusqlite::Res
 pub(super) fn switch_off(tx: &Transaction<'_>, parent: &str) -> rusqlite::Result<bool> {
     super::send::withhold(tx, Some(parent), None)?;
     let changed = tx.execute(
-        "UPDATE agents_delegation SET enabled=0,version=version+1 WHERE parent=?1",
+        "UPDATE agents_delegation SET enabled=0,version=version+1 WHERE parent=?1 AND version>0",
         [parent],
     )?;
     let returned = seats::give_back(tx, parent, None)?;
