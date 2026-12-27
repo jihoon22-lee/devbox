@@ -513,6 +513,7 @@ async fn nothing_shows_it_any_more() {
     };
     assert_eq!(missing(f.svc.get(&id).await.expect_err("no task")), id);
     let page = GetTimeline {
+        resume: vec![],
         id: id.clone(),
         before: None,
         after_change: None,

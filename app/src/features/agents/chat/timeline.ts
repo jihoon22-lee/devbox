@@ -1,4 +1,5 @@
 import type { ChatItemBody, ChatTimeline, LiveText, TimelineItem } from "../../../rpc/gen/rpc";
+import { appendedRow, sameSeries } from "./resume";
 
 /**
  * The rows held of one conversation, in position order and without a gap. `more`: there are older
@@ -12,7 +13,15 @@ export interface Timeline {
 }
 export const empty: Timeline = { items: [], change: 0, more: false, newer: false };
 
-const same = (a: TimelineItem, b: TimelineItem) => JSON.stringify(a) === JSON.stringify(b);
+// Comparing a different part by serializing the whole answer twice can
+// cost more than reading the suffix. An authoritative read can also
+// replace the middle of a live row at the size limit.
+const same = (a: TimelineItem, b: TimelineItem) =>
+  a === b ||
+  (a.part === b.part &&
+    a.open === b.open &&
+    a.turn === b.turn &&
+    (a.continuation || b.continuation ? sameSeries(a, b) : JSON.stringify(a) === JSON.stringify(b)));
 
 /** `next` in place of `held`, a row whose content did not change staying the same object. */
 export function keeping(held: Timeline, next: Timeline): Timeline {
@@ -97,7 +106,14 @@ export function withLive(now: Timeline, live: LiveText[]): { next: Timeline; mis
   for (const piece of live) {
     const index = places.get(piece.position);
     const row = index === undefined ? undefined : items[index];
-    if (index === undefined || !row || piece.part <= row.part) continue;
+    if (index === undefined || !row) continue;
+    // A replay or replacement can start at the old part number. An older
+    // daemon sends neither field and keeps the original ordering rules.
+    if (piece.continuation !== row.continuation) {
+      if (row.open) missed.add(piece.position);
+      continue;
+    }
+    if (piece.part <= row.part) continue;
     const body = appended(row.body, piece.text);
     if (!body) continue;
     if (piece.part > row.part + 1) {
@@ -105,7 +121,7 @@ export function withLive(now: Timeline, live: LiveText[]): { next: Timeline; mis
       continue;
     }
     if (items === now.items) items = [...items];
-    items[index] = { ...row, body, part: piece.part };
+    items[index] = appendedRow(row, { ...row, body, part: piece.part }, piece.text);
   }
   return { next: items === now.items ? now : { ...now, items }, missed: [...missed] };
 }

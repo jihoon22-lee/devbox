@@ -29,6 +29,7 @@ pub struct ChatRow {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ItemRow {
+    pub change: u64,
     pub position: u64,
     pub key: String,
     pub open: bool,
@@ -234,6 +235,7 @@ pub(crate) fn item_row(row: &Row<'_>) -> rusqlite::Result<(ItemRow, u64, usize)>
     let stored = match body.and_then(|body| serde_json::from_str::<StoredItem>(&body).ok()) {
         Some(stored) => stored,
         None => StoredItem {
+            tail: None,
             own: false,
             by_parent: false,
             at_ms: 0,
@@ -243,13 +245,15 @@ pub(crate) fn item_row(row: &Row<'_>) -> rusqlite::Result<(ItemRow, u64, usize)>
             item: ChatItemBody::Hidden { name: row.get(3)? },
         },
     };
+    let change = number(row, 2)?;
     let item = ItemRow {
+        change,
         position: number(row, 0)?,
         key: row.get(1)?,
         open: row.get(4)?,
         stored,
     };
-    Ok((item, number(row, 2)?, size))
+    Ok((item, change, size))
 }
 
 /// `open=1` is written out: a bound value cannot use the partial index.

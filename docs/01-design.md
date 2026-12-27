@@ -527,6 +527,7 @@ topic!(pub AgentsChanged = "agents.changed", AgentChanged);
   - R7: 데몬은 커밋 뒤에만 이벤트를 낸다.
   - R8: 관찰 시각(`observedMs`·`lastSyncedMs` 등)만 바뀐 상태는 rev를 올리지 않고 `*.changed`도 내지 않는다. 관찰 시각은 상태 표시용 별도 필드로만 보낸다(CV-F07).
 - **예외: 대화.** 대화의 항목과 상태는 공용 훅이 아니라 작업마다 하나인 `Feed`가 읽는다(`app/src/features/agents/chat/feed.ts`). 화면이 행마다 알림을 받아, 글 한 조각에 그 행 하나만 다시 그리려는 것이다. `agents.timeline`·`agents.conversation`을 따로 조회하지 않는다.
+- `agents.timeline`에 `afterChange`와 함께 보낼 수 있는 `resume`은 창이 가지고 있는 열린 본문 최대 16개의 위치(`position`)·마지막 조각 번호(`part`)·보유한 본문의 UTF-8 바이트 수(`bytes`)·`continuation`이다. 데몬 재시작이나 재생, 대화 세대·본문·순서 변경 없이 최근 64개 조각 안에서 이어질 때만 `afterPart` 뒤의 글을 보낸다. 나머지는 전체 행으로 읽으며 창도 조각을 합치기 전 같은 기준인지 확인한다. 대화 기록의 추가 위치 정보는 선택 사항이며 이를 읽지 못해도 원문을 읽는다.
 - 폴링은 기본적으로 쓰지 않는다. 이벤트 원천이 없는 관찰 대상(포트·프로세스·WSL 자원)만, 화면이 보일 때 2–5초 간격으로 조회한다. 창을 트레이로 닫거나 최소화한 동안은 보이지 않는 것으로 보고, 다시 보이면 곧바로 한 번 조회한다.
 - 실행 목록(`runtime.overview`)은 `runtime.changed`가 올 때(1초에 한 번까지) 읽고, 읽지 못한 프로젝트가 있을 때만 30초마다 다시 읽는다. 실행 목록이 보이는 동안 `runtime.containers`는 5초, `observe.units`는 10초마다 읽는다. 상태줄의 `observe.port_list`는 3초이며 그 안의 컨테이너 포트는 30초 안에 읽은 것(`containers: "recent"`)을 쓴다. 컨테이너 포트는 실행 목록이 보이면 10초 안에, Devbox가 시작·중지·재시작한 뒤에는 3초 안에 다시 읽는다. [포트 목록]이 보이면 `containers: "now"`로 읽어 3초마다 새로 읽는다(2초 안에 읽은 답은 다시 쓴다). 목록을 접거나 보이지 않으면 읽지 않는다.
 

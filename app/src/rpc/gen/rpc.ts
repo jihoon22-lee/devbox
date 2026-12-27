@@ -969,7 +969,7 @@ before?: number,
 /**
  * The rows written after this change.
  */
-afterChange?: number, limit?: number, };
+afterChange?: number, limit?: number, resume?: Array<ResumeText>, };
 export type GetTurnChanges = { id: string, turn?: string, };
 export type GitBranchDeleteParams = { target: SourceTarget, branch: string, oid: string, force: boolean, expect: SourceExpect, };
 export type GitChanged = { projectId: string, worktreeId: string | null, };
@@ -1205,7 +1205,7 @@ export type ListAgents = { includeClosedHours: number | null, afterId?: string, 
 export type ListProjects = Record<symbol, never>;
 export type ListRuns = { owner?: RunOwner, projectId?: string, cursor: DefinitionCursor | null, };
 export type ListSessions = { projectId: string | null, afterId?: string, };
-export type LiveText = { position: number, part: number, text: string, };
+export type LiveText = { position: number, part: number, continuation?: string, text: string, };
 export type LockKind = "pnpm" | "npm" | "yarn" | "cargo" | "go" | "poetry" | "uv";
 export type LogFilter = { text?: string, regex?: string, streams?: Array<LogStream>, };
 export type LogFrom = Tail | { offset: number, };
@@ -1625,6 +1625,7 @@ export type RestartPolicy = "no" | "onFailure" | "always";
 export type Restarted = { projectId: string, language: Language, failed: boolean, generation: number, };
 export type RestoreNote = { trashPath: string, path: string, };
 export type ResumeAgent = { id: string, plan?: string, };
+export type ResumeText = { position: number, part: number, bytes: number, continuation: string, };
 export type ReviewExpect = { headOid: string, baseOid?: string, unmergedCommits?: number, discardFingerprint?: string, };
 export type ReviewFile = { root: CollectionRoot, path: string, digest: string, };
 export type RewriteFailure = "conflict" | "open" | "missing" | "unsupported" | "too_large";
@@ -2034,11 +2035,7 @@ position: number, atMs: number, turn: string | null, open: boolean, body: ChatIt
 /**
  * The number of the last piece of text in the body.
  */
-part: number, 
-/**
- * Of an open request only: names what is shown here. An answer gives it back as it is.
- */
-shown: string | null, own?: true, byParent?: boolean, };
+part: number, continuation?: string, afterPart?: number, shown: string | null, own?: true, byParent?: boolean, };
 export type TitleExpect = { title: string, };
 export type TitleMs = { app: string, title: string, ms: number, };
 export type TlsOptions = { verify: boolean, caPath: string | null, clientCertPath: string | null, clientKeyPath: string | null, };

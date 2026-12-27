@@ -7,6 +7,7 @@ use devbox_protocol::Fail;
 
 fn page(before: Option<u64>, after_change: Option<u64>, limit: Option<u32>) -> GetTimeline {
     GetTimeline {
+        resume: vec![],
         id: "a".into(),
         before,
         after_change,
@@ -315,4 +316,249 @@ async fn an_item_too_large_for_a_frame_is_hidden_and_the_others_stay() {
         .await
         .expect("row");
     assert!(kept > 4 * 1024 * 1024, "the row itself stays");
+}
+
+fn returning(page: &ChatTimeline) -> GetTimeline {
+    let item = &page.items[0];
+    returning_with_bytes(page, text_of(&item.body).len())
+}
+
+fn returning_with_bytes(page: &ChatTimeline, bytes: usize) -> GetTimeline {
+    let item = &page.items[0];
+    GetTimeline {
+        resume: vec![ResumeText {
+            position: item.position,
+            part: item.part,
+            bytes: bytes as u32,
+            continuation: item.continuation.clone().expect("open text"),
+        }],
+        ..self::page(None, Some(page.change), None)
+    }
+}
+
+#[tokio::test]
+async fn wrong_saved_boundary_on_a_valid_codepoint_returns_the_entire_answer() {
+    use super::apply_fixture::{said, text};
+    let f = Fixture::new();
+    f.running("a").await;
+    f.apply("a", vec![said("k", "turn", true, "abc")]).await;
+    let first = f
+        .svc
+        .timeline(page(None, None, None))
+        .await
+        .expect("before");
+    f.apply("a", vec![text("k", 1, "def")]).await;
+    f.write("a", |tx, _, _| {
+        tx.execute(
+            "UPDATE agents_items SET body=json_set(body,'$.tail.sizes[0]',2) WHERE chat='a'",
+            [],
+        )
+    })
+    .await;
+    let full = f.svc.timeline(returning(&first)).await.expect("full");
+    assert_eq!(full.items[0].after_part, None);
+    assert_eq!(text_of(&full.items[0].body), "abcdef");
+}
+
+#[tokio::test]
+async fn resume_text_never_joins_pieces_taken_before_a_concurrent_replay() {
+    let f = Fixture::new();
+    f.chat("a", AgentState::Running).await;
+    save(&f, "base", 1).await;
+    let first = f.svc.timeline(page(None, None, None)).await.expect("start");
+    f.svc.live.push("a", 1, 2, "old");
+    let (copied, resume) = f.svc.live.pause_after_copy();
+    let svc = f.svc.clone();
+    let read = tokio::spawn(async move { svc.timeline(returning(&first)).await });
+    copied.await.expect("copy");
+    f.svc.live.clear("a");
+    f.svc.live.push("a", 1, 2, "new");
+    resume.send(()).expect("resume");
+    let row = read
+        .await
+        .expect("reading")
+        .expect("result")
+        .items
+        .remove(0);
+    assert_eq!(text_of(&row.body), "basenew");
+    assert_eq!(row.after_part, None);
+}
+
+#[tokio::test]
+async fn resume_text_returns_whole_row_when_the_boundary_has_expired() {
+    let f = Fixture::new();
+    f.chat("a", AgentState::Running).await;
+    save(&f, "start", 0).await;
+    let first = f.svc.timeline(page(None, None, None)).await.expect("start");
+    for part in 1..=64 {
+        f.svc.live.push("a", 1, part, "가");
+    }
+    let covered = f.svc.timeline(returning(&first)).await.expect("covered");
+    assert_eq!(covered.items[0].after_part, Some(0));
+    assert_eq!(text_of(&covered.items[0].body), "가".repeat(64));
+    f.svc.live.push("a", 1, 65, "끝");
+    let expired = f.svc.timeline(returning(&first)).await.expect("expired");
+    assert_eq!(expired.items[0].after_part, None);
+    assert_eq!(
+        text_of(&expired.items[0].body),
+        format!("start{}끝", "가".repeat(64))
+    );
+}
+
+#[tokio::test]
+async fn resume_text_is_scoped_to_one_chat_and_optional_metadata_can_be_lost() {
+    use super::apply_fixture::{said, text};
+    let f = Fixture::new();
+    for id in ["a", "b"] {
+        f.running(id).await;
+        f.apply(id, vec![said("k", "t", true, id), text("k", 1, "!")])
+            .await;
+    }
+    let first = f.svc.timeline(page(None, None, None)).await.expect("a");
+    let mut req = returning(&first);
+    req.id = "b".into();
+    let other = f.svc.timeline(req).await.expect("b");
+    assert_eq!(other.items[0].after_part, None);
+    assert_eq!(text_of(&other.items[0].body), "b!");
+    f.write("a", |tx, _, _| {
+        tx.execute(
+            "UPDATE agents_items SET body=json_set(body,'$.tail','unavailable') WHERE chat='a'",
+            [],
+        )
+    })
+    .await;
+    let row = f.svc.timeline(returning(&first)).await.expect("body");
+    assert_eq!(row.items[0].after_part, None);
+    assert_eq!(text_of(&row.items[0].body), "a!");
+}
+
+#[tokio::test]
+async fn resume_text_joins_saved_and_live_suffixes_once_with_a_small_reply() {
+    use super::apply_fixture::{said, text};
+    let f = Fixture::new();
+    f.running("a").await;
+    let prefix = "가".repeat(349_520);
+    f.apply("a", vec![said("k", "turn", true, &prefix)]).await;
+    let before = f
+        .svc
+        .timeline(page(None, None, None))
+        .await
+        .expect("snapshot");
+    assert_eq!(before.items.len(), 1);
+    f.svc.live.push("a", 1, 1, "abc");
+    let live = f.svc.timeline(returning(&before)).await.expect("live");
+    assert_eq!(live.items[0].after_part, Some(0));
+    assert_eq!(text_of(&live.items[0].body), "abc");
+    assert_eq!(live.change, before.change);
+    f.apply("a", vec![text("k", 1, "abc"), text("k", 2, "한글")])
+        .await;
+    f.svc.live.saved("a", 1, 2);
+    f.svc.live.push("a", 1, 3, "🧩");
+    let update = f
+        .svc
+        .timeline(returning_with_bytes(&live, prefix.len() + 3))
+        .await
+        .expect("resume");
+    assert!(serde_json::to_vec(&update).expect("json").len() < 4096);
+    assert_eq!(update.items[0].after_part, Some(1));
+    assert_eq!(update.items[0].part, 3);
+    assert_eq!(text_of(&update.items[0].body), "한글🧩");
+    let bytes = prefix.len() + "abc한글🧩".len();
+    let same = f
+        .svc
+        .timeline(returning_with_bytes(&update, bytes))
+        .await
+        .expect("same");
+    assert_eq!(same.items[0].after_part, Some(3));
+    assert_eq!(text_of(&same.items[0].body), "");
+    assert_eq!(read_joined(&f).await, (format!("{prefix}abc한글🧩"), 3));
+    // A bounded answer loses text in its middle. It cannot be an append.
+    f.svc.live.push("a", 1, 4, "more text");
+    let trimmed = f
+        .svc
+        .timeline(returning_with_bytes(&update, bytes))
+        .await
+        .expect("limit");
+    assert!(trimmed.items[0].after_part.is_none());
+    assert!(text_of(&trimmed.items[0].body).len() <= 1024 * 1024);
+    // Until the next commit the actor still emits the original series.
+    // Accept its next numbered notice without fetching the whole row for
+    // every piece, but never accept a suffix across the changed prefix.
+    assert_eq!(trimmed.items[0].continuation, before.items[0].continuation);
+    f.svc.live.push("a", 1, 5, "end");
+    let next = f
+        .svc
+        .timeline(returning(&trimmed))
+        .await
+        .expect("limit again");
+    assert_eq!(next.items[0].continuation, before.items[0].continuation);
+    assert!(next.items[0].after_part.is_none());
+    assert!(text_of(&next.items[0].body).ends_with("more textend"));
+    f.apply(
+        "a",
+        vec![
+            text("k", 3, "🧩"),
+            text("k", 4, "more text"),
+            text("k", 5, "end"),
+        ],
+    )
+    .await;
+    f.svc.live.saved("a", 1, 5);
+    let committed = f.svc.timeline(returning(&trimmed)).await.expect("saved");
+    assert_ne!(
+        committed.items[0].continuation,
+        before.items[0].continuation
+    );
+    assert!(committed.items[0].after_part.is_none());
+}
+
+#[tokio::test]
+async fn resume_text_falls_back_after_replacement_gap_replay_or_restart() {
+    use super::apply_fixture::{said, text};
+    let f = Fixture::new();
+    f.running("a").await;
+    f.apply("a", vec![said("k", "turn", true, "first")]).await;
+    let start = f.svc.timeline(page(None, None, None)).await.expect("start");
+    f.apply(
+        "a",
+        vec![said("k", "turn", true, "other"), text("k", 1, "!")],
+    )
+    .await;
+    let replaced = f.svc.timeline(returning(&start)).await.expect("replace");
+    assert_eq!(text_of(&replaced.items[0].body), "other!");
+    assert_eq!(replaced.items[0].after_part, None);
+    f.apply("a", vec![text("k", 3, "?")]).await;
+    let gap = f.svc.timeline(returning(&replaced)).await.expect("gap");
+    assert_eq!(gap.items[0].after_part, None);
+    assert_eq!(text_of(&gap.items[0].body), "other!?");
+    f.svc.live.push("a", 1, 4, "late");
+    let last = f.svc.timeline(returning(&gap)).await.expect("next");
+    assert_eq!(last.items[0].after_part, Some(3));
+    f.svc.live.clear("a");
+    f.svc.live.push("a", 1, 4, "new");
+    let replay = f
+        .svc
+        .timeline(returning_with_bytes(&last, "other!?late".len()))
+        .await
+        .expect("replay");
+    assert_eq!(replay.items[0].after_part, None);
+    assert_eq!(text_of(&replay.items[0].body), "other!?new");
+    let fresh = f
+        .again()
+        .timeline(returning(&replay))
+        .await
+        .expect("restart");
+    assert_eq!(fresh.items[0].after_part, None);
+    assert_eq!(text_of(&fresh.items[0].body), "other!?");
+    f.write("a", |_, chat, _| {
+        chat.generation += 1;
+        Ok(())
+    })
+    .await;
+    let changed = f
+        .svc
+        .timeline(returning(&replay))
+        .await
+        .expect("new generation");
+    assert_eq!(changed.items[0].after_part, None);
 }

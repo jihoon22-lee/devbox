@@ -184,6 +184,7 @@ impl Fixture {
 
     pub(super) async fn items(&self, id: &str) -> Vec<TimelineItem> {
         let request = GetTimeline {
+            resume: vec![],
             id: id.into(),
             before: None,
             after_change: None,
