@@ -7,7 +7,7 @@ import { RpcProvider } from "../../rpc/RpcProvider";
 import { ToastHost, TooltipProvider, useToasts } from "../../ui";
 import { memoryJournal } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
-import { askBlockMenu } from "./BlockMenu";
+import { askBlockMenu } from "./blockRequests";
 import { refusalText } from "./blocks/plan";
 import { NoteView } from "./NoteView";
 import { noteKey } from "./notePaths";

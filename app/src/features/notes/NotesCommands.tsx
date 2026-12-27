@@ -9,7 +9,7 @@ import { activePane } from "../../workbench/layout";
 import { openTarget } from "../../workbench/open";
 import { useWorkbench } from "../../workbench/store";
 import { createNote, openDaily } from "./actions";
-import { askBlockMenu, askInsert, whyNoBlockMenu } from "./BlockMenu";
+import { askBlockMenu, askInsert, whyNoBlockMenu } from "./blockRequests";
 import { CreateDatabase } from "./database/CreateDatabase";
 import { askRelated } from "./linkRelated";
 import { noteMemory, useVaultNotes } from "./noteMemory";

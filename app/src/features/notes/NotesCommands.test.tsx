@@ -5,6 +5,7 @@ import { useCommands } from "../../shell/commands";
 import { useToasts } from "../../ui";
 import { openTarget } from "../../workbench/open";
 import { resetWorkbench, useWorkbench } from "../../workbench/store";
+import { useBlockMenuAsk } from "./blockRequests";
 import { NotesCommands } from "./NotesCommands";
 import { noteTarget } from "./notePaths";
 import { useNoteViews } from "./noteViews";
@@ -12,6 +13,12 @@ import { useSubPageAsk } from "./subPage";
 import { noteSelection } from "./test-selection";
 import { holdNote, NotesWire } from "./test-wire";
 import { listShown, useNoteList } from "./useNoteList";
+
+const loadMenu = vi.hoisted(() => vi.fn());
+vi.mock(import("./BlockMenu"), async (load) => {
+  loadMenu();
+  return load();
+});
 
 // Preview dependencies probe canvas on import. These tests exercise DOM controls.
 vi.hoisted(() => {
@@ -148,6 +155,12 @@ test("the palette changes the view of the note pane in front, and its width", as
     "노트: 읽기로 보기",
     "노트: 넓게 보기",
   ]);
+  run("notes.blockMenu");
+  expect(useBlockMenuAsk.getState()).toMatchObject({ path: "a.md", insert: false });
+  run("notes.insertBlock");
+  expect(useBlockMenuAsk.getState()).toMatchObject({ path: "a.md", insert: true });
+  useBlockMenuAsk.setState({ path: undefined });
+  expect(loadMenu).not.toHaveBeenCalled();
   run("notes.view.source");
   expect(useNoteViews.getState().modes["a.md"]).toBe("source");
   run("notes.view.read");
