@@ -185,7 +185,6 @@ devbox의 진행 상태를 적는 **유일한 원장**이다. 계획 문서의 �
 
 | 날짜 | 하네스 | 한 일 | 남긴 상태(브랜치·커밋·다음 단계) |
 |---|---|---|---|
-| 2026-12-26 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR14(NT-01) 노트 편집기 | `feat/note-editor` · `174254fc` Windows 수용 PASS(`87f522da`·`669a0f7c`·`725b01ff`), SC10 NOT_RUN(`c3f0aa65`, 이 PC의 부하), 운영 불변. PR #778로 병합(`190ee7b1`). |
 | 2026-12-26 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR13(OP-02) 개인 작업과 예약 | `feat/personal-operations` · `e3ccae4b` Windows 수용 PASS(`e193df95`·`3c74a0a3`·`04165aed`·`b40a0ca4`), 운영 불변. PR #779로 병합(`4d64a098`). |
 | 2026-12-26 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR09(AG-04) Pi·omp·직접 등록한 도구의 대화 | `feat/pi-omp-chats` · `4575fccc` Windows 수용 PASS(`4bbb0729`·`75ffb70f`·`956e071a`), SC10만 FAIL(`64d841d6`, 이 PC의 부하), 운영 불변. PR #780으로 병합(`809453ce`). |
 | 2026-12-26 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR15(DB-01) 페이지 데이터베이스 | `feat/page-databases` · `bfd58246` Windows 수용 PASS(`15776178`·`57e602fa`·`ba916e94`·`b6b2637e`), 운영 불변. PR #781로 병합(`fe650ad0`). |
@@ -195,3 +194,4 @@ devbox의 진행 상태를 적는 **유일한 원장**이다. 계획 문서의 �
 | 2026-12-27 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR17(PF-01) 성능 측정과 통합 수용 | `feat/measured-performance` · `94cc93ba` Windows 수용 PASS(`86a1d824-9289ee8e`·`-d6933a96`·`-0715d860`·`-298c4337`·`-2d4da494`, `94cc93ba-f1eecc07`·`-3bf92113`·`-f4635279`), 첫 화면 시간 FAIL(`86a1d824-ea0882d1`), 운영 불변. PR #786으로 병합(`26723794`). |
 | 2026-12-27 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 PR18(RL-01) 버전 변경과 복구 확인 | `release/1.1.0` · `bd34118b` Windows 수용 NOT_RUN(직전 코드 후보 결과 사용), 합성 자료의 변환과 복구 PASS. PR #787로 병합(`1980f1ac`). |
 | 2026-12-27 | Claude Code · 하위 에이전트 구현·검토 | v1.1.0 정식 공개와 운영 배포, 계획 정리 | main `1980f1ac` · 공개 전 Windows 수용 PASS(`1980f1ac-e54c5235`·`-595ba34a`·`-6f768119`), v1.1.0 공개, 이 PC 업데이트 PASS. `docs/record-v1.1.0`에서 계획 원문을 [이력](history.md)에 고정했다. 문서만 바꿔 Windows 수용은 NOT_RUN이다. 진행 중인 계획은 없다. |
+| 2026-12-27 | Claude Code · 독립 검토 1회 | `main` 필수 검사에 `ci-ok` 추가(사용자 결정) | `docs/require-ci-ok` · GitHub 보호 규칙에 `ci-ok`를 더했고 나머지 규칙은 그대로다. 규약과 설계의 목록을 네 개로 맞췄다. 자동 리뷰 판정은 PR 본문에 적는다. Windows 수용은 NOT_RUN(문서 전용)이다. |

@@ -1213,7 +1213,7 @@ CV·AR이 확정한 v0.9.0 결함을 새 구조에서 어떻게 막는지 적는
 - **flaky 테스트:** 발견한 PR에서 고치거나 지운다. 재시도 래퍼·격리 목록은 만들지 않는다.
 - **PR 규칙:**
   - 1.0.0 뒤에는 작업 하나에 브랜치와 전용 worktree, PR을 하나씩 둔다([CONVENTIONS §8](../CONVENTIONS.md#8-git)).
-  - PR 전 작업 브랜치 전체를 별도 검토하고 PROGRESS에 결과를 남긴다. 최종 SHA의 `Frontend (pnpm)`·`Rust (Cargo workspace)`·`Rust (Windows)` 필수 CI와 PR 리뷰 규칙(자동 리뷰 3회 상한, 꺼지면 독립 검토 1회)을 마친 뒤 squash 머지한다([CONVENTIONS §8](../CONVENTIONS.md)).
+  - PR 전 작업 브랜치 전체를 별도 검토하고 PROGRESS에 결과를 남긴다. 최종 SHA의 `Frontend (pnpm)`·`Rust (Cargo workspace)`·`Rust (Windows)`·`ci-ok` 필수 CI와 PR 리뷰 규칙(자동 리뷰 3회 상한, 꺼지면 독립 검토 1회)을 마친 뒤 squash 머지한다([CONVENTIONS §8](../CONVENTIONS.md)).
   - 진행 상태의 유일한 원장은 PROGRESS.md다. PR과 각 계획 문서 머리의 "상태" 줄은 이에 맞춘다. 체크박스는 작업 보조일 뿐이다.
 - **에이전트 작업 규칙(새 AGENTS.md, S0b 첫 과제):**
   - 한 장 이내로 쓴다.
