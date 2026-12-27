@@ -265,9 +265,8 @@ for (const tool of CHAT_TOOLS) {
 
     await step("a press meant for the card before", async () => {
       await send(page, second);
-      await expect(queue(page)).toContainText("touch b.txt");
-      await allow(popup).focus();
-      const pressed = await pressTooSoon(popup, tool.card.allow);
+      for (const window of [page, popup]) await expect(queue(window)).toContainText("touch b.txt");
+      const pressed = await pressTooSoon(allow(popup));
       await tool.refuse(page);
       const buttons = await pressed();
       expect(buttons).toContain(tool.card.allow);
