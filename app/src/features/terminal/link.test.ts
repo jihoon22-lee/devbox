@@ -499,3 +499,32 @@ test("read-only grid callback disposal ignores early replay and closes the late 
   expect(f.opened[0]!.stream.end).toHaveBeenCalledOnce();
   expect(f.states).not.toContain("live");
 });
+
+test.each(["resolved", "rejected"])(
+  "handoff during a pending screen reset ignores a late %s result",
+  async (outcome) => {
+    const f = fixture();
+    const link = f.make();
+    await link.open(80, 24);
+    const reset = deferred<void>();
+    f.sink.reset.mockImplementationOnce(() => reset.promise);
+    f.state("reconnecting");
+    f.state("ready");
+    expect(f.opened).toHaveLength(1);
+    expect(link.inputTarget).toBeUndefined();
+    const handed = vi.fn();
+    void link.suspend().then(handed);
+    await flush();
+    expect(handed).toHaveBeenCalledOnce();
+    await link.open(96, 25);
+    const fresh = link.inputTarget;
+    expect(fresh).toBeDefined();
+    if (outcome === "resolved") reset.resolve();
+    else reset.reject(new Error("discarded"));
+    await flush();
+    expect(f.opened).toHaveLength(2);
+    expect(link.inputTarget).toBe(fresh);
+    expect(f.states.at(-1)).toBe("live");
+    link.dispose();
+  },
+);

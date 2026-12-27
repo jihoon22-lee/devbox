@@ -3,7 +3,7 @@ import type { ClientStream } from "../../rpc/client-streams";
 
 export interface TerminalSink {
   write(data: Uint8Array, done: () => void): void;
-  reset(): void;
+  reset(): void | Promise<void>;
   resize?(cols: number, rows: number): void;
 }
 export type LinkState = "connecting" | "live" | "lost" | "ended";
@@ -100,7 +100,7 @@ export class TerminalLink {
   }
   /** Delayed IME input can report a drop even after the attachment recovers. */
   inputDropped(reason: "connection" | "composition" = "connection"): void {
-    if (this.warned || this.disposed) return;
+    if (!this.started || this.state === "ended" || this.warned || this.disposed) return;
     this.warned = true;
     this.options.onInputDropped(this.inputTarget ? reason : "connection");
   }
@@ -120,6 +120,10 @@ export class TerminalLink {
    * to be closed. A subsequent open begins with a fresh screen. */
   async suspend(): Promise<void> {
     this.started = false;
+    // The next writer must publish its own connecting state and input warning
+    // even if the previous writer never reached live.
+    if (this.state !== "ended") this.state = undefined;
+    this.warned = false;
     this.invalidate();
     await Promise.allSettled(this.opening);
   }
@@ -178,29 +182,34 @@ export class TerminalLink {
       void this.attach(true);
     }, 100);
   }
-  private attach(reset: boolean): Promise<void> {
-    const pending = this.attachNow(reset);
-    this.opening.add(pending);
-    const done = () => this.opening.delete(pending);
-    void pending.then(done, done);
-    return pending;
-  }
-  private async attachNow(reset: boolean): Promise<void> {
+  private async attach(reset: boolean): Promise<void> {
     this.invalidate();
     const a: Attachment = { controller: new AbortController(), closed: false, cols: this.cols, rows: this.rows };
     this.attachment = a;
+    this.setState("connecting", reset);
+    if (!this.current(a)) return;
     if (reset) {
       try {
-        this.options.sink.reset();
+        const drained = this.options.sink.reset();
+        if (drained) await drained;
       } catch {
+        if (!this.current(a)) return;
         a.closed = true;
         this.setState("lost");
         return;
       }
+      if (!this.current(a)) return;
     }
-    if (!this.current(a)) return;
-    this.setState("connecting", reset);
-    if (!this.current(a)) return;
+    // Only an actual RPC can still return a stream after suspension.
+    const pending = this.attachNow(a);
+    this.opening.add(pending);
+    try {
+      await pending;
+    } finally {
+      this.opening.delete(pending);
+    }
+  }
+  private async attachNow(a: Attachment): Promise<void> {
     this.attached = true;
     try {
       const stream = await this.client.openStream(

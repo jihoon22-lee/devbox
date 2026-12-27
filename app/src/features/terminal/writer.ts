@@ -7,6 +7,10 @@ type View = {
   failed(): void;
 };
 
+// Each popout has its own document. Switching the agent's detail tab mounts
+// a new terminal view inside the same window.
+let openedPopout = false;
+
 export function ownWriter(id: string, popout: boolean, view: View) {
   if (!navigator.locks || typeof BroadcastChannel === "undefined") {
     // Clients without the WebView APIs still use the workbench's per-pane
@@ -46,14 +50,13 @@ export function ownWriter(id: string, popout: boolean, view: View) {
     }
   };
   const acquire = async () => {
-    let ask = popout;
+    let ask = popout && !openedPopout;
+    if (popout) openedPopout = true;
     const first = new AbortController();
     queued = first;
     await navigator.locks.request(name, { ifAvailable: true }, async (lock) => {
-      if (lock) {
-        ask = false;
-        await hold(first);
-      }
+      if (lock || first.signal.aborted) ask = false;
+      if (lock) await hold(first);
     });
     while (!disposed) {
       view.elsewhere();

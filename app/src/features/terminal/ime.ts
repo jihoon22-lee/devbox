@@ -6,7 +6,7 @@ interface Origin {
   target: object | undefined;
   offset: number;
   process: boolean;
-  /** Composed text so far: blurring or removing the textarea clears its value. */
+  /** Unsent text, retained across blur and cleared on delivery. */
   text?: string;
   next?: Origin;
   handled?: boolean;
@@ -14,7 +14,7 @@ interface Origin {
 }
 
 /** Preserve the attachment that owned each IME operation, including a missing attachment. */
-export function guardIme(term: Terminal, host: HTMLElement, link: TerminalLink) {
+export function guardIme(term: Terminal, host: HTMLElement, link: TerminalLink, warnUnsent: () => void) {
   const area = term.textarea;
   if (!area) return;
   // DOM compositionend can still follow a synchronous xterm keydown flush.
@@ -29,6 +29,9 @@ export function guardIme(term: Terminal, host: HTMLElement, link: TerminalLink) 
   let confirmation: { origin: Origin; text: string } | undefined;
   let held = "";
   let emptyLater = false;
+  let warnedOnSuspend = false;
+  const unsent = (origin?: Origin) =>
+    origin && !origin.handled && !origin.cleared && (origin.text ?? area.value.slice(origin.offset));
   const pending = new Set<Origin>();
   const queued = new WeakMap<Event, Origin>();
   const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -56,6 +59,12 @@ export function guardIme(term: Terminal, host: HTMLElement, link: TerminalLink) 
     if (!origin) return;
     next(() => {
       deferred = undefined;
+      // Disabled stdin suppresses xterm's onData. Report the previous writer's
+      // pending edit once, without spending the next attachment's warning.
+      if (origin.target && term.options.disableStdin && !warnedOnSuspend && unsent(origin)) {
+        warnedOnSuspend = true;
+        warnUnsent();
+      }
       pending.delete(origin);
       if (ending === origin) ending = undefined;
       // Never under a composition in progress: its offsets count the held text.
@@ -155,7 +164,9 @@ export function guardIme(term: Terminal, host: HTMLElement, link: TerminalLink) 
     emptyLater = true;
   };
   const typed = term.onKey(() => {
-    direct = true;
+    // xterm still fires onKey with disabled stdin, but no onData follows it.
+    direct = !term.options.disableStdin;
+    if (!direct) link.inputDropped();
   });
   host.addEventListener("compositionstart", start, true);
   host.addEventListener("compositionend", end, true);
@@ -171,6 +182,7 @@ export function guardIme(term: Terminal, host: HTMLElement, link: TerminalLink) 
     attached(live = true) {
       resetConfirmation();
       if (!live) return;
+      warnedOnSuspend = false;
       // Screen-reader mode leaves typed text here across reset(). Keep active
       // native edits and nonzero offsets until their callbacks have finished.
       const clear = !started && [...pending].every((origin) => origin.offset === 0);
@@ -183,7 +195,7 @@ export function guardIme(term: Terminal, host: HTMLElement, link: TerminalLink) 
       }
       if (clear) area.value = "";
     },
-    input(data: string) {
+    input(data: string, writing: boolean) {
       // Public onKey precedes the key's own data, after any composition flush.
       const fromKey = direct;
       direct = false;
@@ -196,8 +208,11 @@ export function guardIme(term: Terminal, host: HTMLElement, link: TerminalLink) 
       }
       if (fromKey) return link.input(data);
       const origin = immediate ?? deferred;
-      if (!origin) return link.input(data);
       const target = link.inputTarget;
+      // A reply parsed after FIN belongs to the old stream. A real key
+      // (above) or a composition (below) still owns its warning.
+      if (!origin && !target && writing) return;
+      if (!origin) return link.input(data);
       // The custom Shift+Enter handler bypasses xterm's composition helper.
       if (immediate && !shortcut) {
         composing = undefined;
@@ -224,6 +239,10 @@ export function guardIme(term: Terminal, host: HTMLElement, link: TerminalLink) 
       if (origin === deferred) {
         if ((!origin.process && !value.includes(data)) || (!value && !origin.offset && data)) return link.input(data);
         if (origin.handled) return;
+        // A take may arrive before the cleanup timer. Only retire the text
+        // used for warnings: an independent onData can precede the IME's own.
+        if (origin.target === target && data && data === value.slice(origin.offset, composing?.offset))
+          origin.text = "";
       }
       if (origin.target === target) return link.input(data);
       if (
@@ -244,9 +263,7 @@ export function guardIme(term: Terminal, host: HTMLElement, link: TerminalLink) 
     },
     /** True when composed text was still waiting to be sent. */
     dispose() {
-      const unsent = [composing, ...pending].some(
-        (origin) => origin && !origin.handled && !origin.cleared && (origin.text ?? area.value.slice(origin.offset)),
-      );
+      const dropped = !warnedOnSuspend && [composing, ...pending].some(unsent);
       resetConfirmation();
       typed.dispose();
       host.removeEventListener("compositionstart", start, true);
@@ -259,7 +276,7 @@ export function guardIme(term: Terminal, host: HTMLElement, link: TerminalLink) 
       host.removeEventListener("blur", hold, true);
       area.removeEventListener("blur", restore);
       for (const timer of timers) clearTimeout(timer);
-      return unsent;
+      return dropped;
     },
   };
 }

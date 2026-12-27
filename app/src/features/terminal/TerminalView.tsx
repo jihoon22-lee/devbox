@@ -15,9 +15,10 @@ import { QuoteDialog } from "../agents/quotes/QuoteDialog";
 import { storedFontSize, usePreferences } from "../settings/preferences";
 import { sendToTransforms } from "../tools/transforms/handoff";
 import { SelectionMenu } from "../tools/transforms/SelectionMenu";
+import { writerFocus } from "./focus";
 import { terminalFont } from "./font";
 import { guardIme } from "./ime";
-import { preserveInitialHistory } from "./initial-history";
+import { terminalSink } from "./initial-history";
 import { type InputToken, trackInputToken } from "./inputToken";
 import { type LinkState, TerminalLink } from "./link";
 import { TerminalSearch } from "./TerminalSearch";
@@ -70,9 +71,9 @@ export function TerminalView({
   const [searching, setSearching] = useState(false);
   const searchRef = useRef<SearchAddon | undefined>(undefined);
   const termRef = useRef<Terminal | undefined>(undefined);
-  const openedRef = useRef(false);
-  const callbacks = useRef({ onBell, onTitle, autoFocus, focusRequest, mayFocus });
-  callbacks.current = { onBell, onTitle, autoFocus, focusRequest, mayFocus };
+  const [focus] = useState(writerFocus);
+  const callbacks = useRef({ onBell, onTitle, mayFocus });
+  callbacks.current = { onBell, onTitle, mayFocus };
   // Scaled previews always use the upstream grid, even if readOnly was omitted.
   const preview = readOnly || scale !== undefined;
   useEffect(() => {
@@ -103,7 +104,7 @@ export function TerminalView({
       linkHandler: { activate: (_event, uri) => external(uri) },
     });
     const fit = new FitAddon();
-    const initialHistory = preserveInitialHistory(term);
+    const sink = terminalSink(term);
     const search = new SearchAddon();
     term.loadAddon(fit);
     term.loadAddon(search);
@@ -120,19 +121,10 @@ export function TerminalView({
     const link = new TerminalLink(client, {
       id,
       readOnly: preview,
-      sink: {
-        write: (bytes, done) =>
-          term.write(bytes, () => {
-            initialHistory.written();
-            done();
-          }),
-        reset: () => {
-          term.reset();
-          initialHistory.reset();
-        },
-        resize: (cols, rows) => term.resize(cols, rows),
-      },
+      sink,
       onState: (next, recovering) => {
+        // Keep a suspended writer silent until old parser replies have drained.
+        if (next === "live" && !preview) term.options.disableStdin = false;
         ime?.attached(next === "live");
         if (next === "ended") {
           writer.current?.dispose();
@@ -143,10 +135,10 @@ export function TerminalView({
       onInputDropped: (reason) => warn(reason === "composition" ? UNSENT : "연결이 끊겨 입력을 보내지 못했습니다"),
     });
     const subscriptions = [
-      initialHistory,
+      sink,
       term.onData((data) => {
         if (disposed || preview) return;
-        if (ime) ime.input(data);
+        if (ime) ime.input(data, sink.writing);
         else link.input(data);
       }),
       term.onBinary((data) => {
@@ -224,7 +216,8 @@ export function TerminalView({
       writer.current = undefined;
       for (const subscription of subscriptions) subscription.dispose();
       termRef.current = undefined;
-      openedRef.current = false;
+      focus.suspend();
+      focus.cancel();
       searchRef.current = undefined;
       term.dispose();
     };
@@ -234,31 +227,27 @@ export function TerminalView({
         if (disposed) return;
         term.open(el);
         if (term.textarea) token = trackInputToken(term.textarea, () => link.inputTarget);
-        if (!preview) ime = guardIme(term, el, link);
+        if (!preview) ime = guardIme(term, el, link, () => warn(UNSENT));
         opened = true;
-        openedRef.current = true;
         loadRenderer(term, subscriptions, () => disposed);
         fitView();
         if (preview) return void link.open(term.cols, term.rows);
         const start = () => {
-          term.options.disableStdin = false;
-          openedRef.current = true;
           void link.open(term.cols, term.rows);
-          const { autoFocus, focusRequest, mayFocus } = callbacks.current;
-          if ((autoFocus || focusRequest !== undefined) && (mayFocus?.() ?? true)) term.focus();
+          focus.open(term);
         };
         writer.current = ownWriter(id, !mainWindow(), {
           open: start,
           suspend: async () => {
             if (!disposed) {
               term.options.disableStdin = true;
-              openedRef.current = false;
+              focus.suspend();
               ime?.attached(false);
             }
             await link.suspend();
           },
           elsewhere: () => {
-            openedRef.current = false;
+            focus.suspend();
             term.options.disableStdin = true;
             setSearching(false);
             setState("elsewhere");
@@ -282,12 +271,17 @@ export function TerminalView({
       })
       .catch(() => warn("터미널 글꼴을 적용하지 못했습니다"));
     return cleanup;
-  }, [client, id, preview, grid]);
+  }, [client, id, preview, grid, focus]);
   useEffect(() => {
-    // Only an explicit selection should take focus from search or other controls.
-    if (focusRequest !== undefined && openedRef.current && !preview && (callbacks.current.mayFocus?.() ?? true))
-      termRef.current?.focus();
-  }, [focusRequest, preview]);
+    if (!preview && (autoFocus || focusRequest !== undefined))
+      focus.request(() => callbacks.current.mayFocus?.() ?? true);
+    return focus.cancel;
+  }, [autoFocus, focusRequest, preview, focus]);
+  const take = () => {
+    // The button itself holds focus, so the frame's earlier request does not apply.
+    focus.request();
+    writer.current?.take();
+  };
   const validScale = scale !== undefined && Number.isFinite(scale) && scale > 0 ? scale : undefined;
   return (
     <>
@@ -327,7 +321,7 @@ export function TerminalView({
             }}
           />
         )}
-        <Connection state={state} onClose={onClose} take={() => writer.current?.take()} />
+        <Connection state={state} onClose={onClose} take={take} />
       </SelectionMenu>
       {quote?.id === id && (
         <QuoteDialog

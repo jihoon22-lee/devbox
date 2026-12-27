@@ -5,9 +5,6 @@ import { TerminalView } from "./TerminalView";
 
 const mock = vi.hoisted(() => ({ selection: "", client: {}, focus: vi.fn(), dispose: vi.fn() }));
 vi.mock("../../rpc/RpcProvider", () => ({ useRpc: () => mock.client }));
-vi.mock("./initial-history", () => ({
-  preserveInitialHistory: () => ({ dispose: vi.fn(), written: vi.fn(), reset: vi.fn() }),
-}));
 vi.mock("./link", () => ({
   TerminalLink: class {
     open = vi.fn();
@@ -22,7 +19,7 @@ vi.mock("@xterm/xterm", () => ({
     cols = 80;
     rows = 24;
     unicode = { activeVersion: "" };
-    parser = {};
+    parser = { registerCsiHandler: () => ({ dispose: vi.fn() }) };
     open = vi.fn();
     dispose = vi.fn();
     focus = mock.focus;

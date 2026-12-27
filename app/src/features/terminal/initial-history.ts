@@ -1,4 +1,5 @@
 import type { Terminal } from "@xterm/xterm";
+import type { TerminalSink } from "./link";
 
 /** The first tmux redraw must not erase history left in a resized viewport. */
 export function preserveInitialHistory(term: Terminal) {
@@ -26,5 +27,39 @@ export function preserveInitialHistory(term: Terminal) {
       disposed = true;
       parser.dispose();
     },
+  };
+}
+
+export function terminalSink(term: Terminal): TerminalSink & { readonly writing: boolean; dispose(): void } {
+  const history = preserveInitialHistory(term);
+  let hasOutput = false;
+  let pending = 0;
+  return {
+    get writing() {
+      return pending > 0;
+    },
+    write(bytes, done) {
+      hasOutput = true;
+      pending++;
+      term.write(bytes, () => {
+        pending--;
+        history.written();
+        done();
+      });
+    },
+    reset() {
+      if (!hasOutput) return;
+      // xterm.reset() alone leaves queued writes, partial UTF-8 and escape
+      // sequences intact. Queue CAN then RIS behind the old bytes and wait
+      // for the parser before accepting any output from the next attachment.
+      return new Promise<void>((resolve) => {
+        term.write(Uint8Array.of(0x18, 0x1b, 0x63), () => {
+          history.reset();
+          resolve();
+        });
+      });
+    },
+    resize: (cols, rows) => term.resize(cols, rows),
+    dispose: history.dispose,
   };
 }
