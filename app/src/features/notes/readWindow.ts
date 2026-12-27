@@ -122,15 +122,6 @@ export function readWindow(
     active.add(i);
     slot.cancel = draw(box) || undefined;
   }
-  function selected(box: HTMLElement) {
-    const selection = host.ownerDocument.getSelection();
-    return !!(selection?.rangeCount && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(box));
-  }
-  function keep(box: HTMLElement) {
-    return box.contains(host.ownerDocument.activeElement) || selected(box);
-  }
-  // A selection can cover the entire destination and leave no active section.
-  // Rebuilding the resting text then would destroy the range endpoints.
   let initialized = false;
   const refresh = (first: number, last: number, anchor?: HTMLElement, atEnd = false) => {
     if (!initialized) {
@@ -139,9 +130,15 @@ export function readWindow(
     }
     const removed: number[] = [];
     const saved = anchor?.getBoundingClientRect().top;
+    // Replacing descendants between the two endpoints preserves the range.
+    // Pinning every section it crosses would grow the DOM with each drag.
+    const selection = host.ownerDocument.getSelection();
+    const endpoint = (box: HTMLElement) =>
+      selection && !selection.isCollapsed && (box.contains(selection.anchorNode) || box.contains(selection.focusNode));
     for (const index of active) {
       const { part, box } = slots[index]!;
-      if ((index >= first && index <= last) || keep(box)) continue;
+      if ((index >= first && index <= last) || box.contains(host.ownerDocument.activeElement) || endpoint(box))
+        continue;
       // Measure old sections together before changing the tree.
       if (box.offsetHeight) part.height = box.offsetHeight;
       removed.push(index);
@@ -163,7 +160,7 @@ export function readWindow(
       active.delete(index);
     }
     for (let i = Math.max(0, first); i <= Math.min(slots.length - 1, last); i++) {
-      if (active.has(i) || selected(slots[i]!.box)) continue;
+      if (active.has(i) || endpoint(slots[i]!.box)) continue;
       materialize(i);
       changed = true;
     }

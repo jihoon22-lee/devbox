@@ -4,7 +4,9 @@ import { RpcProvider } from "../../rpc/RpcProvider";
 import { createSlot } from "./database/slot";
 import { Preview } from "./Preview";
 import { RenderedPreview } from "./RenderedPreview";
+import type { ReadBlock } from "./readMarks";
 import { drawLines, holdNote, NotesWire } from "./test-wire";
+import { linesOf, readPlace, showPlace } from "./viewPlace";
 
 // The preview imports libraries that probe canvas. Only DOM geometry is used here.
 vi.hoisted(() => {
@@ -77,6 +79,52 @@ test("a jump to the end stays at the end when the last section is taller than es
   move(page.scrollHeight);
   expect(rows().at(-1)).not.toHaveAttribute("data-resting");
   expect(page.scrollHeight - page.scrollTop).toBe(page.clientHeight);
+});
+
+test("End brings the last section into view even when the whole page is selected", () => {
+  const view = render(<RenderedPreview callouts result={drawLines({ text: paragraphs })} />);
+  const page = view.getByRole("region");
+  const { move, rows } = layout(page, 800, 60);
+  const selection = window.getSelection()!;
+  selection.selectAllChildren(page);
+  try {
+    move(page.scrollHeight);
+    expect(rows().at(-1)).not.toHaveAttribute("data-resting");
+    expect(page.scrollHeight - page.scrollTop).toBe(page.clientHeight);
+    expect(selection.isCollapsed).toBe(false);
+  } finally {
+    selection.removeAllRanges();
+  }
+});
+
+test.each([0, 180])("the reader returns to a line inside the final raw HTML block after %i headings", (count) => {
+  const prefix = `# 앞 ${"글".repeat(100)}\n\n`.repeat(count);
+  const raw = Array.from({ length: 60 }, (_, i) => `<p>문단 ${i}</p>`).join("\n");
+  const doc = linesOf(prefix + raw);
+  const html = `${drawLines({ text: prefix }).html}<span data-at="${prefix.length}"></span>\n${raw}`;
+  let blocks: ReadBlock[] = [];
+  let prepare: ((at: number) => void) | undefined;
+  const view = render(
+    <RenderedPreview
+      result={{ html, mermaid: [] }}
+      callouts
+      onDrawn={(rows, show) => {
+        blocks = rows;
+        prepare = show;
+      }}
+    />,
+  );
+  const page = view.getByRole("region");
+  const { move, frames } = layout(page, 800, 60);
+  move(page.scrollHeight);
+  expect(view.getByText("문단 46").getBoundingClientRect().top).toBe(-40);
+  const saved = readPlace(page, blocks, doc);
+  expect(saved).toEqual({ pos: prefix.length + raw.indexOf("<p>문단 46"), y: -40 });
+  move(0);
+  prepare?.(saved.pos);
+  showPlace(page, blocks, doc, saved);
+  frames();
+  expect(view.getByText("문단 46").getBoundingClientRect().top).toBe(-40);
 });
 
 test.each([0, 80])("an image that loads late respects a move %i px from the end", (up) => {

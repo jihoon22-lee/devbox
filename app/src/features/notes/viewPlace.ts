@@ -131,8 +131,16 @@ function reader(scroller: HTMLElement, blocks: readonly ReadBlock[], doc: Text) 
     const rect = element.getBoundingClientRect();
     const next = blocks[index + 1]?.element;
     // What a raw HTML block opens can hold the blocks after it: its own part ends where they begin.
-    const inner = next && element.contains(next) ? next.getBoundingClientRect().top : rect.bottom;
-    return { top: rect.top - top, bottom: Math.max(rect.top, Math.min(rect.bottom, inner)) - top };
+    let bottom = rect.bottom;
+    if (next && element.contains(next)) bottom = Math.min(bottom, next.getBoundingClientRect().top);
+    else if (!next) {
+      // A final raw HTML block may have one mark followed by many sibling paragraphs.
+      // Its source lines occupy the entire block, even past the first element's bottom.
+      const head = element.parentElement?.hasAttribute("data-wide") ? element.parentElement : element;
+      const tail = head.parentElement?.lastElementChild;
+      if (tail && tail !== head) bottom = Math.max(bottom, tail.getBoundingClientRect().bottom);
+    }
+    return { top: rect.top - top, bottom: Math.max(rect.top, bottom) - top };
   };
   return {
     shown: (index: number) => (blocks[index]?.element.getBoundingClientRect().height ?? 0) > 0,
@@ -196,7 +204,7 @@ export function readPreviewPlace(
 
 /** The reading view needs a source position even when returning to the editor. */
 export function readPlace(scroller: HTMLElement, blocks: readonly ReadBlock[], doc: Text): SeenPlace {
-  return readMarkedPlace(scroller, blocks, doc) ?? { pos: 0, y: 0 };
+  return readPreviewPlace(scroller, blocks, doc) ?? { pos: 0, y: 0 };
 }
 
 /** Scrolls so that `place` is where it says. */

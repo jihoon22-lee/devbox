@@ -97,19 +97,19 @@ test.each<{ name: string; source: string; html: string; first?: boolean }>([
   selection.removeAllRanges();
   selection.addRange(range);
   try {
-    act(() => show(edge.first ? 0 : doc.length));
-    expect(resting).toHaveAttribute("data-resting");
     const picked = pickedBlocks(root, blocks, doc);
     expect(picked.length).toBe(doc.length);
     expect(picked).toBe(source);
+    range.selectNodeContents(resting);
     if (!edge.first) {
-      range.selectNodeContents(resting);
       expect(pickedBlocks(root, blocks, doc)).toBe(edge.source);
       const previous = resting.previousSibling!.lastChild!;
       range.setStart(previous, previous.textContent!.length - 1);
       range.setEnd(resting, 0);
-      expect(pickedBlocks(root, blocks, doc)).toBe(source.split("\n\n").at(-2));
     }
+    act(() => show(edge.first ? 0 : doc.length));
+    expect(resting).toHaveAttribute("data-resting");
+    if (!edge.first) expect(pickedBlocks(root, blocks, doc)).toBe(source.split("\n\n").at(-2));
   } finally {
     selection.removeAllRanges();
   }
@@ -221,6 +221,42 @@ test("a selection spanning an entire window keeps its endpoints when scrolling a
     act(() => show(299_700));
     expect(selection.anchorNode).toBe(from);
     expect(selection.focusNode).toBe(to);
+  } finally {
+    selection.removeAllRanges();
+  }
+});
+
+test("extending a selection through the note retires sections between its endpoints", () => {
+  const paragraphs = Array.from({ length: 432 }, (_, i) => `문단 ${i} ${"글".repeat(100)}`);
+  const doc = linesOf(paragraphs.join("\n\n"));
+  const position = (n: number) => doc.line(n * 2 + 1).from;
+  const html = paragraphs.map((p, n) => mark(position(n)) + `<p>${p}</p>\n`).join("");
+  let blocks: ReadBlock[] = [];
+  let show!: (at: number) => void;
+  const view = render(
+    <RenderedPreview
+      result={{ html, mermaid: [] }}
+      callouts
+      onDrawn={(rows, prepare) => {
+        blocks = rows;
+        show = prepare!;
+      }}
+    />,
+  );
+  const root = view.getByRole("region");
+  const first = root.querySelector("p")!.firstChild!;
+  const selection = window.getSelection()!;
+  try {
+    // Extend to the last paragraph already on screen, then bring in the next two sections.
+    for (let n = 72; n < paragraphs.length; n += 72) {
+      const last = view.getByText(paragraphs[n - 1]!).firstChild!;
+      selection.setBaseAndExtent(first, 0, last, last.textContent!.length);
+      act(() => show(position(n)));
+      expect(selection.anchorNode).toBe(first);
+      expect(selection.focusNode).toBe(last);
+      expect(root.querySelectorAll("[data-reading-section]:not([data-resting])").length).toBeLessThanOrEqual(4);
+      expect(pickedBlocks(root, blocks, doc) === paragraphs.slice(0, n).join("\n\n")).toBe(true);
+    }
   } finally {
     selection.removeAllRanges();
   }
