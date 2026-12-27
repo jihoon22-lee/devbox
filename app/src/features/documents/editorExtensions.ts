@@ -9,7 +9,8 @@ import { codePhrases } from "../../ui/code/phrases";
 import { codeColors, codeLook, codeTheme } from "../../ui/code/theme";
 import { watchComposition } from "./composition";
 import { layerSlot } from "./editorLayer";
-import { fullText, outsideText } from "./outsideText";
+import { editedText, forgetText } from "./editorText";
+import { fullText, heldChanges, outsideText } from "./outsideText";
 
 /** Marks text the store applied (external reload, restore, [disk]); it is not a user edit. */
 export const fromStore = Annotation.define<boolean>();
@@ -57,8 +58,16 @@ export function documentExtensions(handlers: DocumentHandlers, readOnly: boolean
     watchComposition,
     outsideText,
     EditorView.updateListener.of((update) => {
-      if (update.transactions.some((tr) => tr.docChanged && !tr.annotation(fromStore)))
-        handlers.edit(fullText(update.state));
+      const { transactions, state } = update;
+      if (!transactions.some((tr) => tr.docChanged)) return;
+      // Outside changes can be held during composition or applied in the same batch as a user edit.
+      // The visible positions alone do not describe what the store must save in either case.
+      if (transactions.some((tr) => tr.annotation(fromStore) || heldChanges(tr.startState) || heldChanges(tr.state))) {
+        forgetText(state);
+        if (transactions.some((tr) => tr.docChanged && !tr.annotation(fromStore))) handlers.edit(fullText(state));
+        return;
+      }
+      handlers.edit(editedText(update));
     }),
   ];
 }
