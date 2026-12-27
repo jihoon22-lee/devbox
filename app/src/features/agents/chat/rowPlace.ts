@@ -1,5 +1,6 @@
 // Places inside a drawn row, in CSS px that the scale of the display does not change.
 import type { Place } from "./places";
+import { sourceTop } from "./sourcePlace";
 
 export const rowAt = (box: HTMLElement, position: number) => box.querySelector<HTMLElement>(`[data-row="${position}"]`);
 
@@ -50,6 +51,7 @@ function startsIn(box: HTMLElement): number[] {
   const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
   const top = box.getBoundingClientRect().top;
+  const zoom = box.currentCSSZoom || 1;
   let text = walker.nextNode() as Text | null;
   let current = 0;
   return starts.split(",").map((at) => {
@@ -62,7 +64,7 @@ function startsIn(box: HTMLElement): number[] {
     if (!text) return box.offsetHeight;
     range.setStart(text, index - current);
     range.collapse(true);
-    return Math.max(0, range.getBoundingClientRect().top - top);
+    return Math.max(0, (range.getBoundingClientRect().top - top) / zoom);
   });
 }
 
@@ -79,7 +81,16 @@ export function placeInChunk(box: HTMLElement, offset: number) {
  * How far below the top of the row a kept place is. What was open in it then may be folded now, so it is
  * no further than the row, or the piece of its text, is high. `undefined`: its text is not drawn yet.
  */
-export function insideOf(row: HTMLElement, { chunk, offset }: Pick<Place, "chunk" | "offset">): number | undefined {
+export function insideOf(
+  row: HTMLElement,
+  { chunk, source, offset }: Pick<Place, "chunk" | "source" | "offset">,
+): number | undefined {
+  if (source !== undefined) {
+    const top = sourceTop(row, source);
+    if (top !== undefined) return Math.max(0, Math.min(top + offset, row.offsetHeight));
+    if (row.querySelector("[data-reading]")) return undefined;
+    return 0;
+  }
   if (chunk === undefined) return Math.min(offset, row.offsetHeight);
   const parts = partsOf(row);
   // A fold that is closed has no text to wait for.

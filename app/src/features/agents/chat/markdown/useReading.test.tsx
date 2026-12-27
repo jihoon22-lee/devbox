@@ -22,6 +22,20 @@ function mount(text: string, opened = owner, open = true) {
   });
 }
 
+it("resumes a dense list below 64 KiB from the same four-entry cache", async () => {
+  const text = "- x\n".repeat(12000);
+  const task = new Map<string, unknown>();
+  const first = mount(text, task, false);
+  await waitFor(() => expect(!!first.result.current).toBe(true), { timeout: 10_000 });
+  const saved = first.result.current;
+  first.unmount();
+  const next = mount(text, task, false);
+  expect(next.result.current === saved).toBe(true);
+  next.unmount();
+  for (let n = 0; n < 4; n++) mount(head, new Map()).unmount();
+  expect(mount(text, task, false).result.current === undefined).toBe(true);
+});
+
 it("resumes the same open answer after a tab switch without parsing its head again", () => {
   const first = mount(head);
   const block = first.result.current!.blocks[0];
@@ -67,6 +81,39 @@ it("yields while first reading a large open answer and catches up with its closi
   const expected = read(text + "\n\n**end", false);
   expect(view.result.current?.blocks.map((b) => b.key)).toEqual(expected.blocks.map((b) => b.key));
   expect(view.result.current?.blocks.at(-1)).toMatchObject({ text: expect.stringMatching(/end$/) });
+});
+
+it("yields before the first parse of many short mixed blocks and resumes the completed answer immediately", async () => {
+  const text =
+    "## Title\n\nSome words of a paragraph.\n\n- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n~~~\nlet x = 1;\n~~~\n\n".repeat(
+      800,
+    );
+  const task = new Map<string, unknown>();
+  const view = renderHook(({ text, open }) => useReading(text, open, "4:answer"), {
+    initialProps: { text, open: true },
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <OpenedContext.Provider value={task}>{children}</OpenedContext.Provider>
+    ),
+  });
+  expect(view.result.current === undefined).toBe(true);
+  const finished = text + "**마지막";
+  view.rerender({ text: finished, open: false });
+  await waitFor(() => expect(view.result.current?.text === finished).toBe(true), { timeout: 10000 });
+  const reading = view.result.current!;
+  expect(reading.blocks.at(-1)).toMatchObject({ text: "**마지막" });
+  view.unmount();
+  expect(mount(finished, task, false).result.current === reading).toBe(true);
+});
+
+it("does not finish a superseded slow read before starting the replacement", async () => {
+  const parse = vi.spyOn(parser, "startParse");
+  const view = renderHook((text) => useReading(text, true, "6:answer"), {
+    initialProps: "superseded\n\n~~~\n" + "a".repeat(300_000),
+  });
+  const replacement = "only the new answer\n\n~~~\n" + "b".repeat(300_000);
+  view.rerender(replacement);
+  await waitFor(() => expect(view.result.current?.text === replacement).toBe(true), { timeout: 10000 });
+  expect(parse.mock.calls.some(([input]) => String(input).startsWith("superseded"))).toBe(false);
 });
 
 it("returns a completed answer without parsing it again or hiding its unfinished marks", () => {

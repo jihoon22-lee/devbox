@@ -297,6 +297,23 @@ describe("read", () => {
     }
   });
 
+  it("yields while scanning many lines of one piece and scans only the added lines on append", () => {
+    const text = "~~~ts\n" + "let value = 1;\n".repeat(2048);
+    const steps = readSlowly(text, true);
+    let visits = 0;
+    let step = steps.next();
+    for (; !step.done; step = steps.next()) visits++;
+    expect(visits).toBeGreaterThanOrEqual(8);
+    expect(shapes(step.value)).toEqual(shapes(read(text, true)));
+
+    const more = readSlowly(text + "~~~\n", false, step.value);
+    let end = more.next();
+    visits = 0;
+    for (; !end.done; end = more.next()) visits++;
+    expect(visits).toBeLessThan(4);
+    expect(shapes(end.value)).toEqual(shapes(read(text + "~~~\n", false)));
+  });
+
   it("slowly_ends_the_same", () => {
     const text = Array.from({ length: 13_000 }, (_, i) => `- 항목 ${i} **굵게**`).join("\n");
     expect(new TextEncoder().encode(text).length).toBeGreaterThan(300 * 1024);

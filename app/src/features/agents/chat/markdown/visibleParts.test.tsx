@@ -85,6 +85,30 @@ it("restores the saved chunk, pins selection and releases it when the selection 
   expect(first.querySelector("ol")).toBeNull();
 });
 
+it.each([0.9, 1.5])("retains the layout height of a hidden part at zoom %s", (zoom) => {
+  const { container } = render(<Markdown text={list} open keep="15:answer" />);
+  const part = container.querySelector<HTMLElement>("[data-part]")!;
+  Object.defineProperty(part, "currentCSSZoom", { value: zoom });
+  show(part, true);
+  show(part, false, 2400 * zoom);
+  expect(part.style.height).toBe("2400px");
+});
+
+it.each([true, false])("keeps the selected text between two distant endpoints (formatted=%s)", (formatted) => {
+  const { container } = render(<Markdown text={mixed} open={false} keep="15:answer" />);
+  const [first, middle, last] = container.querySelectorAll("[data-part]");
+  show(middle!, formatted);
+  const selection = getSelection()!;
+  selection.setBaseAndExtent(first!.querySelector("h4")!.firstChild!, 0, last!.querySelector("h4")!.firstChild!, 1);
+  const before = selection.toString();
+  show(middle!, !formatted);
+  expect(Boolean(middle!.querySelector("table"))).toBe(formatted);
+  expect(selection.toString()).toBe(before);
+  selection.removeAllRanges();
+  fireEvent(document, new Event("selectionchange"));
+  expect(Boolean(middle!.querySelector("table"))).toBe(!formatted);
+});
+
 it("keeps headings, paths and links in order without mounting distant tables or code controls", () => {
   const text = "[first](https://first.example)\n\nsrc/a.ts\n\n" + mixed + "[last](https://last.example)";
   const { container } = render(<Markdown text={text} open keep="9:answer" onPath={() => {}} />);
@@ -231,16 +255,16 @@ it("keeps selected code when an append first enables line virtualization", async
   expect(first.querySelector(".tok-keyword")).toBeNull();
 });
 
-it("saves the logical chunk under the 100th line of a pending list and restores that chunk", () => {
+it.each([1, 0.9, 1.5])("saves and restores the 100th line of a pending list at zoom %s", (zoom) => {
   const { container } = render(<Markdown text={list} open keep="20:answer" />);
   const first = container.querySelector<HTMLElement>('[data-chunk="0"]')!;
-  Object.defineProperty(first, "offsetHeight", { value: 2400 });
+  Object.defineProperties(first, { offsetHeight: { value: 2400 }, currentCSSZoom: { value: zoom } });
   const create = document.createRange.bind(document);
   vi.spyOn(document, "createRange").mockImplementation(() => {
     const range = create();
     range.getBoundingClientRect = () => {
       const before = range.startContainer.textContent!.slice(0, range.startOffset);
-      return new DOMRect(0, (before.split("\n").length - 1) * 20, 5, 20);
+      return new DOMRect(0, (before.split("\n").length - 1) * 20 * zoom, 5, 20);
     };
     return range;
   });

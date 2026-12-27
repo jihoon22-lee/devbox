@@ -165,3 +165,18 @@
   color: var(--fg-muted);
   font-size: var(--text-xs);
 }
+.source {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.sourcePart {
+  display: inline-block;
+  width: 100%;
+  vertical-align: top;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 4200px;
+}
+/* Native Find can only match across adjacent inline text runs. */
+.source[data-finding] .sourcePart {
+  display: inline;
+}

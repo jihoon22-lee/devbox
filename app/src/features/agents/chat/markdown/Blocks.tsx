@@ -2,9 +2,9 @@
 import type { SyntaxNode } from "@lezer/common";
 import { type CSSProperties, createContext, Fragment, type ReactNode, useContext } from "react";
 import { CodeBlock } from "./CodeBlock";
-import { lineCount } from "./codeLines";
+import { codeText, lineCount } from "./codeLines";
 import { FOLD_OVER } from "./cut";
-import { DEPTH, type Draw, inline } from "./inline";
+import { content, DEPTH, type Draw } from "./inline";
 import s from "./Markdown.module.css";
 import { type Block, startOf } from "./read";
 import { TableBlock } from "./TableBlock";
@@ -27,22 +27,6 @@ function Code(props: { info: string; code: string; keep: string; source?: Block 
 
 function Table(props: { block: Block & { kind: "table" }; keep: string; onPath: Draw["onPath"] }) {
   return <TableBlock {...props} open={useContext(GrowingContext)} />;
-}
-
-/** The inline content of a block, without the blanks around it. */
-function content(node: SyntaxNode, place: Place, depth: number): ReactNode {
-  const marks = node.getChildren("HeaderMark");
-  let from = node.from;
-  let to = node.to;
-  const first = marks[0];
-  if (first?.from === from) from = first.to;
-  const last = marks.at(-1);
-  if (last && last.from > from && last.to === to) to = last.from;
-  const task = node.getChild("TaskMarker");
-  if (task) from = task.to;
-  while (from < to && /\s/.test(place.text.charAt(from))) from++;
-  while (to > from && /\s/.test(place.text.charAt(to - 1))) to--;
-  return inline(node, place, depth, from, to);
 }
 
 /** An ordered list with room for its numbers: a chunk clips what stands left of it. */
@@ -108,10 +92,10 @@ function element(node: SyntaxNode, place: Place, depth: number): ReactNode {
     case "Task": {
       const done = /x/i.test(place.text.slice(node.from, node.from + 3));
       return (
-        <>
+        <span>
           <input type="checkbox" disabled checked={done} aria-label={done ? "끝남" : "안 끝남"} />{" "}
           {content(node, place, depth)}
-        </>
+        </span>
       );
     }
     case "Table": {
@@ -122,14 +106,10 @@ function element(node: SyntaxNode, place: Place, depth: number): ReactNode {
     case "FencedCode":
     case "CodeBlock": {
       const info = node.getChild("CodeInfo");
-      const code = node
-        .getChildren("CodeText")
-        .map((part) => place.text.slice(part.from, part.to))
-        .join("");
       return (
         <Code
           info={info ? place.text.slice(info.from, info.to) : ""}
-          code={code.replace(/\n$/, "")}
+          code={codeText(node, place.text)}
           keep={`${place.keep}.${node.from}`}
         />
       );

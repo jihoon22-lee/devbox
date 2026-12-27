@@ -9,6 +9,7 @@ import type { JumpTo, ListHandle } from "./listHandle";
 import type { Place } from "./places";
 import { ReadingLine } from "./readingLine";
 import { answersIn, childrenOf, insideOf, placeInChunk, positionOf, rowAt, topIn } from "./rowPlace";
+import { sourcePending } from "./sourcePlace";
 import type { SelectedRows } from "./useSelectedRows";
 
 type Virtual = Virtualizer<HTMLDivElement, HTMLDivElement>;
@@ -43,7 +44,7 @@ const grows = (item: TimelineItem | undefined) =>
   !!item?.open && (item.body.kind === "answer" || item.body.kind === "thinking" || item.body.kind === "plan");
 
 /** Where the list is being taken. Heights are found out on the way, so it is aimed at again until it stands still. */
-interface Aim extends Pick<Place, "position" | "chunk" | "offset"> {
+interface Aim extends Pick<Place, "position" | "chunk" | "source" | "offset"> {
   hidden: boolean;
   since: number;
   /** The last `scrollTop` aimed at, and for how many frames it has been the same. */
@@ -185,7 +186,14 @@ export class ListScroll implements ListHandle {
     const place = this.wanted;
     if (!place || place === "end" || !this.feed.row(place.position)) return false;
     this.wanted = undefined;
-    this.aimAt({ position: place.position, chunk: place.chunk, offset: place.offset, hidden, back: place });
+    this.aimAt({
+      position: place.position,
+      chunk: place.chunk,
+      source: place.source,
+      offset: place.offset,
+      hidden,
+      back: place,
+    });
     return true;
   }
 
@@ -226,6 +234,8 @@ export class ListScroll implements ListHandle {
     // Rows are measured while they are put in: brings the places of all others up to date.
     virtual.getTotalSize();
     let changed = feed.edges().newer && this.follow(false);
+    const formatted = !this.following && !this.aim && line.formatted();
+    if (formatted) this.aimAt({ ...formatted, hidden: false });
     if (this.aim) this.takeAim();
     const card = this.following ? this.card() : undefined;
     const used = this.following && (this.inUse() || this.selected.dragging.current);
@@ -316,12 +326,17 @@ export class ListScroll implements ListHandle {
 
   /** Where the reader is. `undefined`: at the end. `null`: it is not known now. */
   place = (): Place | undefined | null => {
-    if (!this.box || this.hidden || this.aim || this.reading) return null;
+    if (!this.box || this.hidden || this.reading) return null;
+    if (this.aim) {
+      // Hiding a tab between the first formatting and the final measurement must keep the raw line.
+      const { position, offset, source, back } = this.aim;
+      return source === undefined || back ? null : { position, offset, source, last: this.left.last, atMs: Date.now() };
+    }
     if (this.following) return this.feed.positions().length ? undefined : null;
     const line = this.line?.now();
     if (!line) return null;
-    const { position, offset, chunk } = line;
-    const at = chunk ? { position, ...placeInChunk(chunk, offset) } : { position, offset };
+    const { position, offset, chunk, source } = line;
+    const at = chunk ? { position, ...placeInChunk(chunk, offset) } : { position, offset, source };
     // Not the last row of now: what came since the reader left the end is still to be read.
     return { ...at, last: this.left.last, atMs: Date.now() };
   };
@@ -463,6 +478,14 @@ export class ListScroll implements ListHandle {
     aim.top = row && aim.answers ? this.toAnswers(row, item) : item.start + (inside ?? 0);
     this.move(aim.top);
     if (!row || inside === undefined) return false;
+    // A source can change into a long row one drawing before the virtualizer extends the list.
+    // Measuring the first screen then would settle on the estimated height of the actual target.
+    if (
+      aim.source !== undefined &&
+      this.box!.scrollTop + 1 < aim.top &&
+      item.start + row.offsetHeight > this.box!.scrollHeight + 1
+    )
+      return false;
     if (!aim.near) {
       aim.near = this.layOut();
       return this.takeAim();
@@ -477,7 +500,7 @@ export class ListScroll implements ListHandle {
       }
       aim.from = undefined;
     }
-    return true;
+    return aim.source === undefined || !sourcePending(row, aim.source);
   }
 
   /** The shortest way to the answers of a card. The head of one that is higher than the list goes out of view. */
@@ -517,7 +540,8 @@ export class ListScroll implements ListHandle {
       const drawn = this.takeAim();
       aim.same = drawn && Math.abs((aim.top ?? 0) - (before ?? 0)) < 1 ? aim.same + 1 : 0;
       const waited = performance.now() - aim.since;
-      if (aim.same < SAME && waited < (aim.chunk === undefined ? SETTLE_MS : TEXT_MS)) {
+      const waitsForText = aim.chunk !== undefined || aim.source !== undefined;
+      if (aim.same < SAME && waited < (waitsForText ? TEXT_MS : SETTLE_MS)) {
         if (aim.hidden && waited >= SETTLE_MS) {
           aim.hidden = false;
           this.draw();

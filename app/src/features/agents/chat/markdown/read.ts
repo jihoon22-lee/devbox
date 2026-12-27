@@ -1,6 +1,6 @@
 // Turns an answer into the blocks to draw, parsing again only what a growing text changed.
 import { type SyntaxNode, Tree, TreeFragment } from "@lezer/common";
-import { type Cut, cut, finishedPieces, type Piece, source } from "./cut";
+import { type Cut, cutSlowly, finishedPieces, type Piece, source } from "./cut";
 import { hold } from "./hold";
 import { own } from "./own";
 import { parser } from "./parser";
@@ -424,7 +424,7 @@ function chunksOf(blocks: Block[], stayed: number, state: State | undefined, old
 export function* readSlowly(text: string, open: boolean, before?: Reading, long?: number): Generator<void, Reading> {
   const old = before && text.startsWith(before.text) ? before : undefined;
   const state = old && kept.get(old);
-  const pieces = cut(text, state?.cut, long);
+  const pieces = yield* cutSlowly(text, state?.cut, long);
   // A final fence can already be complete but still be the held end of an open answer.
   const finished = state ? Math.min(finishedPieces(state.cut), Math.max(0, state.parts.length - 1)) : 0;
   const known = new Map(state?.parts.slice(finished).map((found) => [found.piece.from, found]));

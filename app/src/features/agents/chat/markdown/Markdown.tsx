@@ -1,9 +1,11 @@
 import { memo, type ReactNode, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { bindReading, sourceChunk } from "../sourcePlace";
 import { type ChunkContext, drawChunk, GrowingContext, guessedHeight } from "./Blocks";
 import { deferredParts, ReadingPlace } from "./deferredParts";
 import s from "./Markdown.module.css";
 import { pendingChunks } from "./pendingChunks";
 import type { Block } from "./read";
+import { useReadingSource } from "./readingSource";
 import { useReading } from "./useReading";
 
 /** It goes on with the list of the chunk before it. */
@@ -161,7 +163,16 @@ export function Markdown({
 }): ReactNode {
   const reading = useReading(text, open, keep);
   const place = useContext(ReadingPlace);
-  const [anchor] = useState(() => (place && keep.startsWith(`${place.position}:`) ? (place.chunk ?? 0) : undefined));
+  const [savedPlace] = useState(() => (place && keep.startsWith(`${place.position}:`) ? place : undefined));
+  const anchor =
+    savedPlace &&
+    (reading && savedPlace.source !== undefined ? sourceChunk(reading, savedPlace.source) : (savedPlace.chunk ?? 0));
+  const bind = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (node && reading) return bindReading(node, reading);
+    },
+    [reading],
+  );
   // A list of very short items may have thousands of rows in only a few kilobytes.
   const long = text.length >= 64 * 1024;
   const windowed =
@@ -170,6 +181,8 @@ export function Markdown({
   const latest = useRef(onPath);
   latest.current = onPath;
   const press = useCallback((path: string, line?: number) => latest.current?.(path, line), []);
+  const source = useReadingSource(text, !reading && anchor === undefined, height);
+  if (source) return source;
   if (!reading)
     return (
       <div data-reading aria-busy="true" className={s.waiting} style={{ minHeight: height }}>
@@ -201,6 +214,8 @@ export function Markdown({
   }
   return (
     <div
+      data-markdown
+      ref={bind}
       data-reading={catchingUp || undefined}
       aria-busy={catchingUp || undefined}
       className={softBreaks ? `${s.markdown} ${s.soft}` : s.markdown}

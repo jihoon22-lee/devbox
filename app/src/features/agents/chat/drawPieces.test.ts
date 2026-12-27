@@ -123,6 +123,76 @@ it("while_nobody_types_every_piece_is_drawn_as_it_comes_however_long_a_drawing_t
   expect(slow!.drawn).toHaveLength(20);
 });
 
+it("a costly conversation leaves the next frame to the one waiting longest, even if it asks again", () => {
+  const drawn: number[] = [];
+  const request = (n: number) => {
+    const draw = () => {
+      drawn.push(n);
+      took += 12;
+      if (drawn.length <= 4) drawPieces(draw);
+    };
+    drawPieces(draw);
+  };
+  for (let n = 0; n < 4; n++) request(n);
+  const counts: number[] = [];
+  for (let frame = 0; frame < 8; frame++) {
+    vi.advanceTimersByTime(FRAME);
+    counts.push(drawn.length);
+  }
+  expect(counts).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  expect(drawn).toEqual([0, 1, 2, 3, 0, 1, 2, 3]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("counts the time spent rendering between the frame callbacks", () => {
+  const all = conversations(4);
+  drawPieces(all[0]!.draw);
+  // As with an external store: drawing can happen after publishing has returned.
+  requestAnimationFrame(() => {
+    took += 12;
+  });
+  for (const { draw } of all.slice(1)) drawPieces(draw);
+  vi.advanceTimersByTime(FRAME);
+  expect(all.map(({ drawn }) => drawn.length)).toEqual([1, 0, 0, 0]);
+  vi.advanceTimersByTime(FRAME);
+  expect(all.map(({ drawn }) => drawn.length)).toEqual([1, 1, 1, 1]);
+});
+
+it("a key during the first drawing goes before the remaining pieces", () => {
+  const [one] = conversations(1);
+  drawPieces(() => type());
+  drawPieces(one!.draw);
+  vi.advanceTimersByTime(FRAME + 99);
+  expect(one!.drawn).toHaveLength(0);
+  vi.advanceTimersByTime(1 + FRAME);
+  expect(one!.drawn).toHaveLength(1);
+});
+
+it("closing another conversation during a drawing cancels its pending frame", () => {
+  const [one, other] = conversations(2);
+  drawPieces(() => close());
+  const close = drawPieces(one!.draw);
+  drawPieces(other!.draw);
+  vi.advanceTimersByTime(FRAME);
+  expect([one!.drawn.length, other!.drawn.length]).toEqual([0, 1]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("a cancelled drawing cannot take or cancel a new request for the same conversation", () => {
+  const [one] = conversations(1);
+  drawPieces(() => {
+    close();
+    drawPieces(one!.draw);
+    close();
+  });
+  const close = drawPieces(one!.draw);
+  vi.advanceTimersByTime(FRAME);
+  expect(one!.drawn).toHaveLength(0);
+  vi.advanceTimersByTime(FRAME);
+  expect(one!.drawn).toHaveLength(1);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it("a drawing that throws holds up no other one, and its error comes out", () => {
   const [one, other, last] = conversations(3);
   drawPieces(one!.draw);

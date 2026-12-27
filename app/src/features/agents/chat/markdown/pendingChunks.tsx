@@ -54,6 +54,7 @@ export function pendingChunks(
     out.push(
       <div
         key={`text.${start}`}
+        data-plain-chunk
         data-chunk={start}
         data-chunk-starts={starts.length > 1 ? starts.join(",") : undefined}
         className={list ? `${s.text} ${s.listText}` : s.text}

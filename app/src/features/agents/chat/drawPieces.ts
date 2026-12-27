@@ -1,5 +1,4 @@
-// When the pieces of growing answers are drawn. All conversations of a window share it: one drawing for four of them
-// lays the page out once and not four times, and what is typed goes before them.
+// All conversations in a window share a frame while they can, and what is typed goes before them.
 
 /** After a letter the page stays free for so long: most often the next one comes in this time. */
 const TYPING = 100;
@@ -7,11 +6,23 @@ const TYPING = 100;
 const LATEST = 300;
 /** Someone types: the conversations are drawn one after the other, so that a letter waits for one of them at most. */
 const TYPES = 1000;
+/** Leave the other half of a 60 Hz frame for layout and paint. A single drawing may take longer. */
+const BUDGET = 8;
 
-/** What is to be drawn, the one that waits longest first, and since when. */
-const waiting = new Map<() => void, number>();
-/** Takes the timer or the frame back that will draw them. */
-let stop: (() => void) | undefined;
+interface Piece {
+  since: number;
+  asked?: number;
+}
+interface Frame {
+  before: number;
+  /** The frame before went to a letter. This one does not, or a key that is held would stop the pieces. */
+  gave: boolean;
+  started?: number;
+}
+
+const waiting = new Map<() => void, Piece>();
+let timer: ReturnType<typeof setTimeout> | undefined;
+let frame: Frame | undefined;
 let typed = Number.NEGATIVE_INFINITY;
 
 // A terminal takes the key and lets no input come of it; a step of a composition may come without a key.
@@ -24,45 +35,75 @@ for (const event of ["keydown", "input"])
     { capture: true, passive: true },
   );
 
-function wait() {
-  const [since = 0] = waiting.values();
-  return Math.min(typed + TYPING, since + LATEST) - performance.now();
+function arm(gave = false) {
+  const [first] = waiting.values();
+  if (!first || timer !== undefined || frame?.started !== undefined) return;
+  if (!frame) {
+    const ms = Math.min(typed + TYPING, first.since + LATEST) - performance.now();
+    if (ms > 0) {
+      timer = setTimeout(() => {
+        timer = undefined;
+        arm();
+      }, ms);
+      return;
+    }
+    frame = { before: typed, gave };
+  }
+  // The external store can commit React's work after draw() returns. Separate callbacks in the
+  // same frame let the browser run those microtasks before we decide whether another piece fits.
+  const current = frame;
+  for (const [draw, piece] of waiting) piece.asked ??= requestAnimationFrame(() => take(current, draw, piece));
 }
 
-/** `gave`: the frame before went to a letter. This one does not, or a key that is held would stop the pieces. */
-function arm(gave = false) {
-  const ms = wait();
-  if (ms > 0) {
-    const timer = setTimeout(() => arm(), ms);
-    stop = () => clearTimeout(timer);
-    return;
+function postpone(gave = false) {
+  for (const piece of waiting.values()) {
+    if (piece.asked !== undefined) cancelAnimationFrame(piece.asked);
+    piece.asked = undefined;
   }
-  const before = typed;
-  const asked = requestAnimationFrame(() => {
-    // A letter came since: this frame is its own.
-    if (typed !== before && !gave) return arm(true);
-    stop = undefined;
-    const all = [...waiting.keys()];
-    try {
-      for (const draw of performance.now() - typed < TYPES ? all.slice(0, 1) : all) {
-        waiting.delete(draw);
-        draw();
-      }
-    } finally {
-      // Also when one of them threw: the others are drawn in the next frame.
-      if (waiting.size && !stop) arm();
-    }
-  });
-  stop = () => cancelAnimationFrame(asked);
+  frame = undefined;
+  arm(gave);
+}
+
+function advance() {
+  const [first] = waiting.values();
+  if (first?.asked !== undefined) return;
+  // New requests made while drawing go to the end and begin in the next frame.
+  frame = undefined;
+  arm();
+}
+
+function take(current: Frame, draw: () => void, piece: Piece) {
+  if (frame !== current || waiting.get(draw) !== piece) return;
+  const now = performance.now();
+  if (current.started === undefined) {
+    if (current.before !== typed && !current.gave) return postpone(true);
+    current.started = now;
+  } else if (now - current.started >= BUDGET || now - typed < TYPES) return postpone();
+  waiting.delete(draw);
+  try {
+    draw();
+  } catch (error) {
+    postpone();
+    throw error;
+  }
+  advance();
 }
 
 /** Runs `draw` in one of the next frames, once however often it was asked for. Gives what takes it back. */
 export function drawPieces(draw: () => void): () => void {
-  if (!waiting.has(draw)) waiting.set(draw, performance.now());
-  if (!stop) arm();
+  const piece: Piece = waiting.get(draw) ?? { since: performance.now() };
+  if (!waiting.has(draw)) {
+    waiting.set(draw, piece);
+    arm();
+  }
   return () => {
-    if (!waiting.delete(draw) || waiting.size) return;
-    stop?.();
-    stop = undefined;
+    if (waiting.get(draw) !== piece) return;
+    waiting.delete(draw);
+    if (piece.asked !== undefined) cancelAnimationFrame(piece.asked);
+    if (!waiting.size) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    advance();
   };
 }

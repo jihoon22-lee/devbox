@@ -459,15 +459,18 @@ export const source = (text: string, { from, to }: Piece) =>
   text.slice(from, to < text.length && text[to - 1] === "\n" ? to - 1 : to);
 
 /** `long` is how long a piece of Markdown may grow before it is cut at the next place where nothing is open. */
-export function cut(text: string, before?: Cut, long = LONG): Cut {
+export function* cutSlowly(text: string, before?: Cut, long = LONG): Generator<void, Cut> {
   const old = before && text.startsWith(before.text) ? before : undefined;
   const resume = old && committed.get(old);
   let state = resume ? copy(resume.state) : start();
   const finished = state.done.length;
   let at = resume ? resume.at : 0;
+  let lines = 0;
   for (let end = text.indexOf("\n", at); end >= 0; end = text.indexOf("\n", at)) {
     read(state, text, at, end, long);
     at = end + 1;
+    // Even a single fence can span the whole answer. Yield before the parser sees its first piece.
+    if (++lines % 128 === 0) yield;
   }
   const kept = { state, at };
   const whole = state.done.length;
@@ -499,4 +502,11 @@ export function cut(text: string, before?: Cut, long = LONG): Cut {
   const result = { text, pieces };
   committed.set(result, kept);
   return result;
+}
+
+export function cut(text: string, before?: Cut, long?: number): Cut {
+  const steps = cutSlowly(text, before, long);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
 }

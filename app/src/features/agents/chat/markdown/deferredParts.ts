@@ -12,7 +12,7 @@ interface Change {
 
 /**
  * One observer per answer. A part keeps its text off screen, but only draws its formatting close to
- * the viewport. Replacing a selection endpoint or a focused control would lose it.
+ * the viewport. Changing any selected part can change the text copied between the endpoints.
  */
 export function deferredParts() {
   const mounted = new Map<Element, Draw>();
@@ -26,10 +26,7 @@ export function deferredParts() {
     const draw = mounted.get(part);
     if (!draw) return;
     const selection = getSelection();
-    const selected =
-      selection &&
-      !selection.isCollapsed &&
-      (part.contains(selection.anchorNode) || part.contains(selection.focusNode));
+    const selected = selection?.rangeCount && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(part);
     if (selected || part.contains(pressed) || part.contains(document.activeElement)) {
       held.set(part, change);
       return;
@@ -74,8 +71,11 @@ export function deferredParts() {
     if (typeof IntersectionObserver !== "undefined") {
       observer ??= new IntersectionObserver(
         (entries) => {
-          for (const { target, isIntersecting, boundingClientRect } of entries)
-            apply(target, { visible: isIntersecting, height: boundingClientRect.height });
+          for (const { target, isIntersecting, boundingClientRect } of entries) {
+            // The observer reports the scaled box. CSS height uses the unscaled measurement.
+            const height = boundingClientRect.height / (target.currentCSSZoom || 1);
+            apply(target, { visible: isIntersecting, height });
+          }
         },
         { root: part.closest('[role="log"]'), rootMargin: "100% 0px" },
       );

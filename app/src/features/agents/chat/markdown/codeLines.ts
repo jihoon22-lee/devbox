@@ -1,3 +1,25 @@
+import type { SyntaxNode } from "@lezer/common";
+
+/** Nested code leaves out indentation, quote marks and fence lines. */
+const pieces = (node: SyntaxNode) => node.getChildren("CodeText");
+
+export function codeText(node: SyntaxNode, text: string) {
+  return pieces(node)
+    .map((part) => text.slice(part.from, part.to))
+    .join("")
+    .replace(/\n$/, "");
+}
+
+/** Count only the characters that the renderer includes before the saved source position. */
+export function codeOffset(node: SyntaxNode, at: number) {
+  let offset = 0;
+  for (const part of pieces(node)) {
+    if (part.from >= at) break;
+    offset += Math.min(at, part.to) - part.from;
+  }
+  return offset;
+}
+
 /** Stop early where only a fold threshold or estimated height matters. */
 export function lineCount(code: string, limit = Infinity) {
   let lines = 1;
