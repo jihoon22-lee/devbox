@@ -94,13 +94,30 @@ export function startOf(list: SyntaxNode, text: string): number {
 const isList = (node: SyntaxNode) => node.name === "BulletList" || node.name === "OrderedList";
 export const name = (label: string) => label.replace(/\s+/g, " ").trim().toLowerCase();
 
-function looksUp(entry: Entry, tree: Tree, text: string) {
-  if (!text.slice(entry.from, entry.to).includes("[")) return;
-  tree.iterate({
-    from: entry.from,
-    to: entry.to,
+type Parsed = Extract<Block, { refs: Refs }>;
+
+/**
+ * Only the entry and its key use source offsets. A reused block must keep neither a previous
+ * version of the entire text nor a SyntaxNode whose parent still points at that version's tree.
+ */
+function localBlock(block: Parsed, from: number, to: number): Parsed {
+  const text = own(block.text.slice(from, to));
+  if (block.kind !== "items") return { ...block, text, node: block.node.toTree().topNode };
+  const list = new Tree(
+    block.list.type,
+    block.items.map((item) => item.toTree()),
+    block.items.map((item) => item.from - from),
+    to - from,
+  ).topNode;
+  return { ...block, text, list, items: list.getChildren("ListItem") };
+}
+
+function looksUp(entry: Entry, block: Parsed) {
+  const { text } = block;
+  if (!text.includes("[")) return;
+  const root = block.kind === "items" ? block.list : block.node;
+  root.toTree().iterate({
     enter(ref) {
-      if (ref.from < entry.from || ref.to > entry.to) return;
       if (ref.name === "LinkReference") {
         const node = ref.node;
         const label = node.getChild("LinkLabel");
@@ -170,7 +187,7 @@ function* markdown(piece: Piece, text: string, held: boolean, prior: Part | unde
   const parse = parser.startParse(content.slice(offset), fragments);
   let tree = parse.advance();
   for (; !tree; tree = parse.advance()) yield;
-  // Block keys, links and inline nodes all use positions in the original piece.
+  // The incremental reader compares entry offsets within the original piece.
   if (offset)
     tree = new Tree(
       tree.type,
@@ -182,13 +199,13 @@ function* markdown(piece: Piece, text: string, held: boolean, prior: Part | unde
   let entries = old.slice(0, count);
   const changing = new Map(old.slice(count).map((entry) => [entry.from, entry]));
 
-  const add = (from: number, to: number, make: () => Block) => {
-    const block = make();
+  const add = (from: number, to: number, found: Parsed) => {
     const known = changing.get(from);
-    if (known && known.to === to && to <= changed && sameKind(known.block, block)) entries.push(known);
+    if (known && known.to === to && to <= changed && sameKind(known.block, found)) entries.push(known);
     else {
+      const block = localBlock(found, from, to);
       const entry: Entry = { block, from, to, names: [], defines: [] };
-      looksUp(entry, tree, content);
+      looksUp(entry, block);
       entries.push(entry);
     }
   };
@@ -225,21 +242,18 @@ function* markdown(piece: Piece, text: string, held: boolean, prior: Part | unde
         item = item.nextSibling;
         if (items.length === GROUP || (!item && items.length)) {
           const group = items;
-          const isFirst = first;
           const from = (group[0] as SyntaxNode).from;
-          const start = number;
-          number += group.length;
-          // A block that is kept holds the `list` of an older tree: only its kind may be read from it.
-          add(from, (group.at(-1) as SyntaxNode).to, () => ({
+          add(from, (group.at(-1) as SyntaxNode).to, {
             kind: "items",
             key: key(from),
             text: content,
             list,
             items: group,
             refs: NO_REFS,
-            first: isFirst,
-            start,
-          }));
+            first,
+            start: number,
+          });
+          number += group.length;
           first = false;
           items = [];
           yield;
@@ -247,13 +261,13 @@ function* markdown(piece: Piece, text: string, held: boolean, prior: Part | unde
       }
     } else {
       const block = list;
-      add(block.from, block.to, () => ({
+      add(block.from, block.to, {
         kind: block.name === "Table" ? "table" : "node",
         key: key(block.from),
         text: content,
         node: block,
         refs: NO_REFS,
-      }));
+      });
       if (entries.length % GROUP === 0) yield;
     }
   }
@@ -263,7 +277,13 @@ function* markdown(piece: Piece, text: string, held: boolean, prior: Part | unde
 
 function sameKind(a: Block, b: Block): boolean {
   if (a.kind === "items")
-    return b.kind === "items" && a.first === b.first && a.start === b.start && a.items.length === b.items.length;
+    return (
+      b.kind === "items" &&
+      a.list.name === b.list.name &&
+      a.first === b.first &&
+      a.start === b.start &&
+      a.items.length === b.items.length
+    );
   if (a.kind === "node") return b.kind === "node" && a.node.name === b.node.name;
   return a.kind === b.kind;
 }

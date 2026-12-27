@@ -319,3 +319,28 @@ it("keeps the number of the first item of each group of an ordered list", () => 
   }
   expect(starts(reading)).toEqual([7, 47, 87, 127, 167]);
 });
+
+it("retained blocks have local trees and text but stable absolute keys", () => {
+  const before = read("머리말\n\n" + list(121), true);
+  const text = before.text + "\n\n| a | b |\n|---|---|\n| [가][ref] | 2 |\n\n[ref]: /target\n";
+  const after = read(text, false, before);
+  expect(after.blocks[1]).toBe(before.blocks[1]);
+  expect(told(after)).toEqual(bare(text));
+  for (const block of after.blocks) {
+    if (!("refs" in block)) throw Error("Missing source block");
+    const root = block.kind === "items" ? block.list : block.node;
+    const at = Number(block.key);
+    expect(root.parent === null).toBe(true);
+    expect(root.from).toBe(0);
+    expect(root.to).toBe(block.text.length);
+    expect(block.text).toBe(text.slice(at, at + root.to));
+    if (block.kind === "items") {
+      expect(block.items[0]?.from).toBe(0);
+      expect(block.items.at(-1)?.to).toBe(block.text.length);
+      expect(block.items.map((item) => item.toTree())).toEqual(
+        root.getChildren("ListItem").map((item) => item.toTree()),
+      );
+    }
+    if (block.kind === "table") expect(block.refs.get("ref")).toBe("/target");
+  }
+});
