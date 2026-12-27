@@ -114,6 +114,7 @@ export class RpcClient {
             type: "hello",
             version: this.opts.version,
             protocol: 1,
+            supportsLookup: true,
             client: this.opts.client,
             instance: this.opts.instance,
           });

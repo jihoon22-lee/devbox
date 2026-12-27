@@ -9,6 +9,7 @@ use tokio_util::codec::Framed;
 
 pub fn hello(instance: &str) -> ClientMessage {
     ClientMessage::Hello {
+        supports_lookup: true,
         version: devbox_cli::VERSION.into(),
         protocol: devbox_protocol::PROTOCOL_VERSION,
         client: ClientKind::Test,

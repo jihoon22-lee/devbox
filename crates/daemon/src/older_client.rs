@@ -1,6 +1,27 @@
 //! `devbox mcp` and the CLI of sessions started before an update keep running their older binary.
 //! It reads a whole list at once, so one item of a shape it does not know fails all of it.
+use devbox_protocol::{CommonError, DispatchError};
 use serde_json::{Value, value::RawValue};
+
+/// Older windows disconnect the whole channel on unrecognized errors.
+/// Filter a copy of the reply, leaving the shared receipt intact.
+pub(crate) fn compatible(
+    method: &str,
+    result: Result<Box<RawValue>, DispatchError>,
+    older: bool,
+    receipt_errors: bool,
+) -> Result<Box<RawValue>, DispatchError> {
+    match result {
+        Ok(answer) if older => Ok(readable(method, answer)),
+        Err(e)
+            if !receipt_errors
+                && matches!(e.error.code.as_str(), "request_capacity" | "result_unknown") =>
+        {
+            Err(DispatchError::common(CommonError::Internal))
+        }
+        other => other,
+    }
+}
 
 // Queries run directly in the connection task. Limit the compatibility
 // selection to that request, including when other clients share this daemon.

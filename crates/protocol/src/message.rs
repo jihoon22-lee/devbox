@@ -27,6 +27,11 @@ pub enum ClientMessage {
         protocol: u32,
         client: ClientKind,
         instance: String,
+        // The caller also understands the two receipt errors. Old
+        // decoders ignore unknown Hello fields but validate error codes.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        supports_lookup: bool,
     },
     Request {
         id: u32,
@@ -162,7 +167,7 @@ macro_rules! deserialize_envelope {
 }
 
 deserialize_envelope!(ClientMessage {
-    "hello" => Hello { version: String, protocol: u32, client: ClientKind, instance: String },
+    "hello" => Hello { version: String, protocol: u32, client: ClientKind, instance: String, #[serde(default)] supports_lookup: bool },
     "request" => Request { id: u32, method: String, params: Box<RawValue>, client_request_id: Option<String> },
     "lookup" => Lookup { id: u32, method: String, params: Box<RawValue>, client_request_id: Option<String> },
     "cancel" => Cancel { id: u32 },

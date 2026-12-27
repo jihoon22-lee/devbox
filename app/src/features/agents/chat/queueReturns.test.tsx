@@ -1,10 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { RpcError } from "../../../rpc/client";
 import type { ChatQueue, ChatTimeline, QueuedInstruction, TimelineItem } from "../../../rpc/gen/rpc";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { ProjectWire } from "../../projects/test-wire";
 import { useDrafts, useSending } from "../detail/drafts";
 import { chatTask, conversation, profiles } from "../test-fixtures";
 import { ChatTab } from "./ChatTab";
+import { takeBack } from "./queueReturns";
 import { forgetWindow, returned, returns } from "./submission";
 import { sizedList } from "./testing";
 
@@ -27,6 +29,18 @@ const row = (id: string, over: Partial<QueuedInstruction> = {}): QueuedInstructi
   ...over,
 });
 const queue = (items: QueuedInstruction[]): ChatQueue => ({ paused: null, direct: null, items });
+
+test("an unknown handler outcome preserves the queue copy, a refusal before admission does not", async () => {
+  const withdraw = (id: string, code: "result_unknown" | "request_capacity") =>
+    takeBack("c", row(id), async () => {
+      throw new RpcError(code);
+    });
+  await expect(withdraw("saved", "result_unknown")).rejects.toMatchObject({ code: "result_unknown" });
+  forgetWindow();
+  expect(returns("c")).toContainEqual(expect.objectContaining({ instruction: "saved", text: "saved의 글" }));
+  await expect(withdraw("not-run", "request_capacity")).rejects.toMatchObject({ code: "request_capacity" });
+  expect(returns("c").map((r) => r.instruction)).toEqual(["saved"]);
+});
 
 const user = (position: number, instruction: string): TimelineItem => ({
   position,

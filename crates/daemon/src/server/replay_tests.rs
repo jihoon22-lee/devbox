@@ -60,6 +60,28 @@ async fn search_save_after_4097_ids_and_a_daemon_restart_keeps_one_row() {
                 receive(&mut wire).await,
                 ServerMessage::Response { error: Some(error), .. } if error.code == "request_capacity"
             ));
+            // An app built before the new error codes validates every
+            // code against its own list. Preserve its other pending RPCs.
+            let mut legacy = serde_json::to_value(hello()).expect("hello");
+            legacy
+                .as_object_mut()
+                .expect("object")
+                .remove("supportsLookup");
+            wire.send(json_frame(8, &legacy)).await.expect("older app");
+            assert!(matches!(
+                receive(&mut wire).await,
+                ServerMessage::Welcome { .. }
+            ));
+            wire.send(json_frame(8, &extra))
+                .await
+                .expect("older request");
+            assert!(matches!(receive(&mut wire).await,
+                ServerMessage::Response { error: Some(error), .. } if error.code == "internal"));
+            wire.send(json_frame(8, &request))
+                .await
+                .expect("same channel");
+            assert!(matches!(receive(&mut wire).await,
+                ServerMessage::Response { result:Some(repeat), .. } if repeat.get()==value.get()));
             // A legacy Request reuses the receipt too.
             request["id"] = 4098.into();
             wire.send(json_frame(7, &request))

@@ -217,7 +217,8 @@ export function submission(task: string, key: string, how: SendHow): Submission 
 export const asRpcError = (error: unknown) => (error instanceof RpcError ? error : new RpcError("internal"));
 
 /** Whether a request that failed this way may still have been taken: its number is kept then. */
-export const unanswered = (error: RpcError) => error.code === "connection_lost" || error.code === "internal";
+export const unanswered = (error: RpcError) =>
+  error.code === "connection_lost" || error.code === "result_unknown" || error.code === "internal";
 
 /** The daemon answered this number. */
 export function settled(requestId: string): void {

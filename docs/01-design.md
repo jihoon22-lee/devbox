@@ -437,7 +437,7 @@ set -sq extended-keys-format csi-u
   - 데몬 송신기는 채널별 큐를 라운드로빈으로 돌리고, JSON 응답을 스트림보다 먼저 보낸다.
   - 입력 FIN은 입력만 닫고 남은 출력을 받을 수 있다. 클라이언트가 스트림을 폐기할 때는 `StreamClose{stream}`으로 해당 채널 소유 스트림만 취소·해제한다. 신용 대기 중인 생산자도 끝내되 다른 스트림과 RPC는 유지한다(S1 Task 1 누수 회귀 보정).
 - **메시지(JSON):**
-  - `Hello{version, protocol, client, instance}` → `Welcome{version, protocol, daemonId, supportsLookup?}`
+  - `Hello{version, protocol, client, instance, supportsLookup?}` → `Welcome{version, protocol, daemonId, supportsLookup?}`
   - `Request{id, method, params, clientRequestId?}` 또는 `Lookup{id, method, params, clientRequestId}` → `Response{id, result}` 또는 `Response{id, error, diagnosticId?}`
   - `Cancel{id}`
   - `Subscribe{id, topic, params}` → 응답 `{subId, rev}`, 이후 `Event{subId, rev, payload}` / `Resync{subId}` / `Unsubscribe{subId}`
@@ -499,6 +499,7 @@ topic!(pub AgentsChanged = "agents.changed", AgentChanged);
   - `internal`, `invalid_params`, `not_found`, `cancelled`
   - `daemon_restarting`(적용 안 됨)
   - `request_capacity`(새 요청을 실행하지 않음), `result_unknown`(이전 요청의 결과 확인 필요)
+  - `Hello`에서 `supportsLookup`을 켜지 않은 클라이언트에는 두 오류를 `internal`로 전달한다. 같은 버전의 이전 창이 모르는 코드로 연결 전체를 닫지 않도록 응답을 전송할 때만 바꾼다.
   - `secrets_locked`, `secrets.key_mismatch`
   - 클라이언트 전용 `connection_lost`(결과 불명)
 - **커밋 뒤 부분 실패:** Err로 돌려주지 않는다. `Ok({ value, warnings: Warning[] })`로 돌려준다(예: 저장은 됐고 색인은 미뤄짐).
