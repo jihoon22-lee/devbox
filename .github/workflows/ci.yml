@@ -62,7 +62,7 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
-      matrix: { part: [agents, cli, rest] }
+      matrix: { part: [agents, cli-a, cli-b, rest] }
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -74,10 +74,8 @@ jobs:
       - run: command -v systemd-analyze
       - if: matrix.part == 'agents'
         run: python3 scripts/verify-resources.py -- cargo test -p devbox-agents -p devbox-harness --locked --no-fail-fast
-      - if: matrix.part == 'cli'
-        run: python3 scripts/verify-resources.py -- cargo build -p devbox-lsp --locked --example fake_lsp
-      - if: matrix.part == 'cli'
-        run: python3 scripts/verify-resources.py -- cargo test -p devbox-cli --locked --no-fail-fast
+      - if: matrix.part == 'cli-a' || matrix.part == 'cli-b'
+        run: python3 scripts/verify-resources.py -- python3 -B scripts/ci-cli.py ${{ matrix.part }}
       - if: matrix.part == 'rest'
         run: python3 scripts/verify-resources.py -- cargo test --workspace --locked --no-fail-fast --exclude devbox-agents --exclude devbox-harness --exclude devbox-cli
       - if: matrix.part == 'agents'
