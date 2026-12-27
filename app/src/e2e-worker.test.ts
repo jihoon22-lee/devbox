@@ -1,5 +1,6 @@
 // @vitest-environment node
 import * as childProcess from "node:child_process";
+import { EventEmitter } from "node:events";
 import {
   closeSync,
   constants,
@@ -13,11 +14,15 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
-import type { FullConfig } from "@playwright/test";
+import { runInNewContext } from "node:vm";
+import type { BrowserContext, FullConfig } from "@playwright/test";
+import type { InlineConfig, ViteDevServer } from "vite";
 import globalSetup from "../e2e/global-setup";
 import { test as fixtureTest, Stack } from "../e2e/support";
+import { type Site, withSite } from "../e2e/vite-readiness";
 import { endpoints, ViteCache, workerLimit } from "../e2e/workers";
 
 const cargo = vi.hoisted(() =>
@@ -40,6 +45,7 @@ vi.mock("node:fs", async (load) => {
   const original = await load<typeof import("node:fs")>();
   return { ...original, openSync: vi.fn(original.openSync), closeSync: vi.fn(original.closeSync) };
 });
+vi.mock("node:http", async (load) => ({ ...(await load<typeof import("node:http")>()), createServer: vi.fn() }));
 vi.mock("@playwright/test", () => ({
   defineConfig: (value: unknown) => value,
   test: { extend: (fixtures: unknown) => fixtures },
@@ -50,8 +56,9 @@ type Use<T> = (value: T) => Promise<void>;
 const fixtures = fixtureTest as unknown as {
   baseURL: (args: object, use: Use<string>, info: { parallelIndex: number }) => Promise<void>;
   viteCache: [(args: object, use: Use<ViteCache>) => Promise<void>, { scope: string }];
+  site: [unknown, { scope: string; timeout?: number }];
   stack: (
-    args: { viteCache: ViteCache; runtimeEnabled: boolean },
+    args: { viteCache: ViteCache; runtimeEnabled: boolean; site?: Site; context?: BrowserContext },
     use: Use<Stack>,
     info: { parallelIndex: number; attach: () => Promise<void> },
   ) => Promise<void>;
@@ -74,6 +81,7 @@ test("file parallelism uses two slots and refuses larger CLI overrides before bu
   expect(config.fullyParallel).toBe(false);
   expect(config.retries).toBe(0);
   expect(config.timeout).toBe(45_000);
+  expect(fixtures.site[1]).toEqual({ scope: "worker", timeout: 120_000 });
   expect(config.use?.locale).toBe("ko-KR");
   expect(() => globalSetup({ workers: 3 } as FullConfig)).toThrow(/workers/);
   expect(() => endpoints(2)).toThrow(/worker slot/);
@@ -385,4 +393,189 @@ test("occupied ports fail startup and close the fixture before exposing it to a 
   expect(use).not.toHaveBeenCalled();
   expect(fetch).not.toHaveBeenCalled();
   expect(attach).toHaveBeenCalledOnce();
+});
+
+function devServer() {
+  const web = endpoints(1);
+  const events = new EventEmitter();
+  const listen = vi.fn(() => queueMicrotask(() => events.emit("listening")));
+  const close = vi.fn(async () => {});
+  const stop = vi.fn((done: (error?: Error) => void) => done());
+  const address = vi.fn(() => ({ address: web.host, port: web.port }));
+  const listener = Object.assign(events, { listen, close: stop, address, listening: true });
+  vi.mocked(createHttpServer).mockReturnValue(listener as unknown as ReturnType<typeof createHttpServer>);
+  const idle = vi.fn(async () => {});
+  const code = "globalThis.__devboxInstance; globalThis.__devboxGateway";
+  const transform = vi.fn(
+    async (name: string): Promise<{ code: string } | null> => ({
+      code: name === "/src/main.tsx" ? "import '/src/App.tsx'" : code,
+    }),
+  );
+  const create = vi.fn(
+    async (_options?: InlineConfig) =>
+      ({
+        listen,
+        close,
+        middlewares: vi.fn(),
+        httpServer: { address },
+        environments: { client: { transformRequest: transform, waitForRequestsIdle: idle } },
+      }) as unknown as ViteDevServer,
+  );
+  const header = () => new Headers(create.mock.calls[0]?.[0]?.server?.headers as HeadersInit).get("X-Devbox-E2E-Site");
+  const reply = (identity = header(), type = "text/javascript") =>
+    new Response("import '/src/App.tsx'", { headers: { "X-Devbox-E2E-Site": identity!, "Content-Type": type } });
+  return { web, create, close, listen, address, transform, idle, reply, listener, stop };
+}
+
+test("the Playwright worker owns signal handling and closes both servers on interruption", async () => {
+  const server = devServer();
+  const cache = new ViteCache();
+  const destroy = vi.fn();
+  try {
+    await expect(
+      withSite(cache, server.web, server.create, async () => {
+        const config = server.create.mock.calls[0]![0]?.server;
+        expect(config?.middlewareMode).toBe(true);
+        expect(config?.hmr && typeof config.hmr === "object" && config.hmr.server).toBe(server.listener);
+        expect(server.listen).toHaveBeenCalledWith({ host: server.web.host, port: server.web.port, exclusive: true });
+        server.listener.emit("connection", Object.assign(new EventEmitter(), { destroy }));
+        throw new Error("worker interrupted");
+      }),
+    ).rejects.toThrow("worker interrupted");
+    expect(destroy).toHaveBeenCalledOnce();
+    expect(server.stop).toHaveBeenCalledOnce();
+    expect(server.close).toHaveBeenCalledOnce();
+  } finally {
+    cache.close();
+  }
+});
+
+test("a worker that fails to bind its slot never exposes a stack or closes a foreign listener", async () => {
+  const server = devServer();
+  server.listener.listening = false;
+  server.listen.mockImplementation(() => queueMicrotask(() => server.listener.emit("error", new Error("occupied"))));
+  const cache = new ViteCache();
+  const expose = vi.fn();
+  try {
+    await expect(withSite(cache, server.web, server.create, expose)).rejects.toThrow("occupied");
+    expect(expose).not.toHaveBeenCalled();
+    expect(server.stop).not.toHaveBeenCalled();
+    expect(server.close).toHaveBeenCalledOnce();
+  } finally {
+    cache.close();
+  }
+});
+
+test("one warmed dev server serves two fresh stacks without storing test identities or tokens", async () => {
+  const server = devServer();
+  const cache = new ViteCache();
+  try {
+    await withSite(cache, server.web, server.create, async (site) => {
+      expect(server.listen).toHaveBeenCalledOnce();
+      expect(server.transform).toHaveBeenCalledWith("/src/main.tsx");
+      expect(server.idle).toHaveBeenCalledOnce();
+      const options = server.create.mock.calls[0]![0]!;
+      expect(options.server).toMatchObject({ host: "127.0.0.1", port: 1462, strictPort: true });
+      expect(options.cacheDir).toBe(cache.path);
+      expect(options.define).toMatchObject({
+        "import.meta.env.VITE_DEVBOX_INSTANCE": "globalThis.__devboxInstance",
+        "import.meta.env.VITE_DEVBOX_WS": "globalThis.__devboxGateway",
+      });
+      vi.mocked(fetch).mockImplementation(async () => server.reply());
+      const seen = new Set<string>();
+      for (let turn = 0; turn < 2; turn++) {
+        const stack = new Stack({ parallelIndex: 1, viteCache: cache });
+        const start = simulateLaunch(stack, stack.gatewayUrl, server.web.port);
+        const addInitScript = vi.fn();
+        try {
+          await stack.launch(site);
+          await stack.bindContext({ addInitScript } as unknown as BrowserContext);
+          expect(start.mock.calls.map(([name]) => name)).toEqual(["gateway"]);
+          expect(fetch).toHaveBeenLastCalledWith(
+            server.web.origin + "/src/main.tsx",
+            expect.objectContaining({ redirect: "error" }),
+          );
+          const [install, data] = addInitScript.mock.calls[0]!;
+          const script = "(" + install.toString() + ")(" + JSON.stringify(data) + ")";
+          for (const origin of [server.web.origin, endpoints(0).origin, "https://unrelated.invalid"]) {
+            const window = { location: { origin } };
+            runInNewContext(script, window);
+            if (origin === server.web.origin) {
+              expect(window).toMatchObject({ __devboxInstance: stack.instance, __devboxGateway: stack.gatewayUrl });
+            } else {
+              expect(window).not.toHaveProperty("__devboxInstance");
+              expect(window).not.toHaveProperty("__devboxGateway");
+            }
+          }
+          for (const value of [stack.instance, stack.token]) {
+            expect(seen.has(value)).toBe(false);
+            seen.add(value);
+            expect(JSON.stringify(options)).not.toContain(value);
+          }
+        } finally {
+          await stack.close();
+        }
+      }
+      expect(server.close).not.toHaveBeenCalled();
+    });
+    expect(server.create).toHaveBeenCalledOnce();
+    expect(server.close).toHaveBeenCalledOnce();
+  } finally {
+    cache.close();
+  }
+});
+
+test.each(["wrong port", "missing module", "broken graph", "foreign identity", "HTML fallback"])(
+  "the worker rejects %s and closes its own server",
+  async (problem) => {
+    const server = devServer();
+    const cache = new ViteCache();
+    if (problem === "wrong port") server.address.mockReturnValue({ address: server.web.host, port: 1460 });
+    if (problem === "missing module") server.transform.mockResolvedValue(null);
+    if (problem === "broken graph") server.idle.mockRejectedValue(new Error("transform failed"));
+    if (problem === "foreign identity") vi.mocked(fetch).mockResolvedValue(server.reply("foreign"));
+    if (problem === "HTML fallback")
+      vi.mocked(fetch).mockImplementation(async () => server.reply(undefined, "text/html"));
+    const expose = vi.fn();
+    try {
+      await expect(
+        withSite(cache, server.web, server.create, async (site) => {
+          await site.probe(server.web);
+          expose();
+        }),
+      ).rejects.toThrow();
+      expect(expose).not.toHaveBeenCalled();
+      expect(server.close).toHaveBeenCalledOnce();
+    } finally {
+      cache.close();
+    }
+  },
+);
+
+test("a failed stack releases its own browser script before the next test", async () => {
+  const cache = new ViteCache();
+  vi.spyOn(Stack.prototype, "startDaemon").mockResolvedValue();
+  vi.spyOn(Stack.prototype, "start").mockImplementation(function (this: Stack) {
+    this.logs.set("gateway", "dev-gateway " + this.gatewayUrl);
+    return {} as childProcess.ChildProcess;
+  });
+  const dispose = vi.fn().mockResolvedValue(undefined);
+  const site = { probe: vi.fn().mockResolvedValue(undefined), bind: vi.fn().mockResolvedValue({ dispose }) };
+  const context = {} as BrowserContext;
+  try {
+    await expect(
+      fixtures.stack(
+        { site, runtimeEnabled: false, viteCache: cache, context },
+        async (stack) => {
+          expect(site.bind).toHaveBeenCalledExactlyOnceWith(context, stack.instance, stack.gatewayUrl);
+          expect(dispose).not.toHaveBeenCalled();
+          throw new Error("interrupted test");
+        },
+        { parallelIndex: 0, attach: vi.fn() },
+      ),
+    ).rejects.toThrow("interrupted test");
+    expect(dispose).toHaveBeenCalledOnce();
+  } finally {
+    cache.close();
+  }
 });
