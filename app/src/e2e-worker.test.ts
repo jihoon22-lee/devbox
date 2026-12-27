@@ -494,7 +494,7 @@ test("the app listener only exposes generated assets, import aliases and page na
   }
 });
 
-test("one built site serves two fresh stacks without storing test identities or tokens", async () => {
+test("only each stack's origin and its initial about:blank popouts get the browser bindings", async () => {
   const server = siteServer();
   const cache = new ViteCache();
   try {
@@ -516,14 +516,13 @@ test("one built site serves two fresh stacks without storing test identities or 
           );
           const [install, data] = addInitScript.mock.calls[0]!;
           const script = "(" + install.toString() + ")(" + JSON.stringify(data) + ")";
-          for (const origin of [server.web.origin, endpoints(0).origin, "https://unrelated.invalid"]) {
-            const window = { location: { origin } };
-            runInNewContext(script, window);
-            if (origin === server.web.origin) {
-              expect(window).toMatchObject({ __devboxInstance: stack.instance, __devboxGateway: stack.gatewayUrl });
-            } else {
-              expect(window).not.toHaveProperty("__devboxInstance");
-              expect(window).not.toHaveProperty("__devboxGateway");
+          for (const origin of [server.web.origin, endpoints(0).origin, "https://unrelated.invalid", "null"]) {
+            for (const address of [origin, "null", server.web.origin]) {
+              const page = { origin, location: { origin: address } };
+              runInNewContext(script, page);
+              const bound = origin === server.web.origin;
+              expect(Reflect.get(page, "__devboxInstance")).toBe(bound ? stack.instance : undefined);
+              expect(Reflect.get(page, "__devboxGateway")).toBe(bound ? stack.gatewayUrl : undefined);
             }
           }
           for (const value of [stack.instance, stack.token]) {

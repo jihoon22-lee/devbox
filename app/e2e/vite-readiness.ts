@@ -142,10 +142,11 @@ export async function withSite(cache: ViteCache, web: Web, files: AppFiles, use:
           throw new Error("Unexpected Vite entry module");
       },
       bind(context, instance, gateway) {
-        // Runs before app modules on every page, including reloads and popouts.
         return context.addInitScript(
           ({ origin, instance, gateway }) => {
-            if (location.origin !== origin) return;
+            // Chromium can run this in a popout's initial about:blank.
+            // Its Window inherits the opener's origin while location.origin is "null".
+            if (globalThis.origin !== origin) return;
             Object.defineProperties(globalThis, {
               __devboxInstance: { value: instance },
               __devboxGateway: { value: gateway },
