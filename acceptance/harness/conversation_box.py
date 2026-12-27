@@ -36,7 +36,7 @@ def defer_interrupt():
             signal.raise_signal(pending[0])
 
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(os.environ['S7_WORKTREE']).resolve() if 'S7_WORKTREE' in os.environ else Path(__file__).resolve().parents[2]
 LIMIT = dict(codex=10, claude=10, opencode=8, antigravity=8, pi=8, omp=9)
 
 @contextmanager

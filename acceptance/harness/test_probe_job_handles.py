@@ -11,13 +11,14 @@ from unittest.mock import Mock, patch
 import common
 import g1_live_member
 import g2_probe_timing
+from test_s7_support import WORKTREE
 
 
 class ProbeJobHandles(unittest.TestCase):
     def test_both_root_scripts_assign_the_created_handle_and_protect_its_lifetime(self):
         binding = common.BASE / 'source-binding.json'
         bound = json.loads(binding.read_bytes()).get('candidate') if binding.is_file() else None
-        native = common.native_class_source(common.BASE, bound['sha'] if bound else 'HEAD')
+        native = common.native_class_source(WORKTREE, bound['sha'] if bound else 'HEAD')
         self.assertRegex(native, r'public static IntPtr CreateFresh\(string \w+\)')
         self.assertRegex(native, r'public static void AssociateFresh\(IntPtr \w+\)')
 
