@@ -9,7 +9,9 @@ Devbox 1.1.0의 설정 파일은 아래 네 가지다. 경로는 prod 채널 기
 | `.devbox/devbox.toml` | 각 프로젝트 저장소 | 작업·서비스·예약, 에이전트 작업의 준비·테스트·정리 명령, 시작 구성 |
 | `settings.json` | `%LOCALAPPDATA%\io.github.jihoon22lee.devbox\settings.json` | Windows 앱 설정: 배포판, 전역 단축키, 활동 기록 동의 |
 
-1.0.5에서 올릴 때 기존 설정 파일을 그대로 쓴다. [1.0.5로 돌아가면](guide.md#105로-돌아가기) Devbox는 `[conversations]`를 모르는 영역이라고 알리고 무시한다. 개인 작업·서비스·예약은 이 PC의 `~/.local/share/devbox/prod/devbox.db`에 있어 설정 파일만 복사하면 옮겨지지 않는다.
+1.0.5에서 올릴 때 기존 설정 파일을 그대로 쓴다. [1.0.5로 돌아가면](guide.md#105로-돌아가기) Devbox는 `[conversations]`를 모르는 영역이라고 알리고 무시한다. `acp`를 적었거나 `hooks = "omp"`인 도구 프로필은 항목 전체를 건너뛴다. 설정 파일은 그대로 남는다.
+
+앱을 끄기 전에 설정 → 정보 → 데몬 정보에서 ‘데이터’ 경로를 확인한다. 기본값은 WSL의 `~/.local/share/devbox/prod`다. PC마다 표시된 경로를 쓴다. 개인 작업·서비스·예약은 그 폴더의 `devbox.db`에 있어 설정 파일만 복사하면 옮겨지지 않는다.
 
 아래 `toml` 예시의 첫 줄은 그 예시가 들어갈 파일 이름이다. 저장소의 `crates/cli/tests/docs_config_examples.rs`가 이 문서의 `toml` 예시를 모두 devbox가 쓰는 읽기 함수로 읽어 문제가 없는지 확인한다.
 
@@ -126,7 +128,7 @@ idle_stop_minutes = 60
 | `none` | 없음 | 인자로 넘기지 않는다. `promptArg`가 있으면 그 형식으로 넘긴다 | 없음(명령을 다시 실행한다. `promptArg`가 있어도 지시문은 다시 넘기지 않는다) |
 
 - 실행 환경에는 `DEVBOX_PROMPT_FILE`(지시문 파일 경로)·`DEVBOX_AGENT_ID`·`DEVBOX_INSTANCE` 등이 들어간다. `hooks`가 `none`이나 `omp`인 도구는 지시문을 이 파일에서 읽거나 `promptArg`로 인자로 받을 수 있다. opencode만 예외로, devbox 플러그인이 시작할 때 `DEVBOX_AGENT_ID`와 `DEVBOX_AGENT_LAUNCH`를 opencode의 환경에서 지우므로 opencode가 환경의 복사본으로 시작하는 프로세스(bash 도구로 실행한 명령 등)에는 이 둘이 보이지 않고(2.x에서는 명령에 빈 값으로 넘긴다) `DEVBOX_BIN`·`DEVBOX_INSTANCE`·`DEVBOX_PORT`·`DEVBOX_PROMPT_FILE`은 그대로 보인다(실제 opencode에서는 아직 확인하지 않았다).
-- opencode의 터미널 작업이 준비에 실패했는데 화면에 까닭이 없으면 데몬 로그를 본다. devbox는 플러그인을 `~/.local/share/devbox/prod/agent-hooks/opencode-plugin-<해시>/`에 놓고, 그 폴더의 내용이 바뀌었으면 쓰지 않는다. 그 폴더를 지우고 다시 시작하면 새로 만든다.
+- opencode의 터미널 작업이 준비에 실패했는데 화면에 까닭이 없으면 데몬 로그를 본다. devbox는 플러그인을 데이터 폴더의 `agent-hooks/opencode-plugin-<해시>/`에 놓고, 그 폴더의 내용이 바뀌었으면 쓰지 않는다. 그 폴더를 지우고 다시 시작하면 새로 만든다.
 - devbox는 입력 대기를 확인할 때 터미널에 보이는 줄만 읽는다. 사용자가 정한 `waitingPatterns`는 입력창이 보여도 비어 있지 않은 마지막 6줄 전체를 줄바꿈으로 이어 맞춰 본다. 보이는 줄이 그보다 적으면 그 줄만 본다. Antigravity의 첫 지시가 예약된 동안에는 앞서 보낸 지시가 있는지 확인하려고 위쪽 기록을 최대 15줄 더 읽는다. 맞은 화면이 2초 넘게 그대로면 "입력 대기"로 표시한다. 화면이나 MCP에서 보내기를 할 때도 먼저 확인하고, 맞으면 보내지 않는다.
 - 보낼 때 devbox는 도구 입력창에 남아 있는 글 뒤에 붙여 넣고 Enter를 누른다. Codex에서는 약 0.2초 간격으로 입력창을 두 번 확인한다. 입력 줄을 찾을 수 없거나 내용이 달라지면 보내지 않는다. 작성 중인 줄이 `!`·`/`·`@`·`?`로 시작하거나 외부 편집기 대기 안내가 보일 때도 보내지 않는다. 입력창이 여러 줄로 접히거나 가려졌다면 터미널에서 입력을 마치고 다시 보낸다. 마지막 확인 직후에도 입력 상태가 달라질 수 있으므로 보내는 중에는 터미널에 동시에 입력하지 않는다. `!`로 시작해 셸 모드가 된 Codex·opencode·Claude Code·Antigravity 입력창은 아래 기본 패턴이 알아보고 보내지 않는다. pi는 셸 모드에서 테두리 색만 바뀌어 알아보지 못한다. 보낸 글 자체가 `!`나 `/`로 시작해도 도구가 그것을 셸 명령이나 도구 명령으로 실행할 수 있다. 앱에서 보낸 그런 글은 쓴 그대로 넘기고, MCP로 보낸 그런 글은 보내지 않는다(아래 MCP 절).
 - `hooks`가 `claude`·`codex`·`opencode`·`pi`·`antigravity`인 프로필에는 `id`와 상관없이 그 도구의 기본 대기 화면 패턴(폴더 신뢰 화면, Codex·Antigravity 승인·선택 화면, 보낸 글이 입력창 대신 들어가는 Codex 입력 상자·설정·목록, 보낸 글이 에이전트에게 지시로 가지 않는 입력창 상태 등)이 늘 붙고, `waitingPatterns`는 거기에 더해진다. 그 입력창 상태는 Codex 입력창 글이 `!`로 시작해 셸 모드(`Shell mode`)가 된 때(Enter가 붙여 넣은 글까지 셸 명령으로 실행한다), Codex에서 하위 에이전트 대화(`Viewing sub-agent — direct input is disabled`)나 `/side` 대화(`Side from main thread`)를 보는 때, opencode 입력창이 셸 모드(`esc exit shell mode`)인 때, Claude Code 입력창이 셸 모드(`! for shell mode`)인 때, Antigravity 입력창 첫 줄이 `!`(셸 모드)나 `/`로 시작하는 때다. 기본 패턴을 끄는 설정은 없다. Codex가 화면 가운데에 띄우는 확인 상자(멈춘 goal을 이어 갈지 묻는 상자 등)와 화면을 덮는 보기(대화 기록 보기 등)는 마지막 6줄이 아니라 읽은 줄 전부에서 찾는다. `hooks = "none"`인 프로필에는 `id`가 `codex`여도 도구 패턴이 하나도 붙지 않고 `waitingPatterns`만 쓴다.
