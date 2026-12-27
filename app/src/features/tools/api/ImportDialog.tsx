@@ -4,16 +4,21 @@
  * 검토는 기록하지 않는다. 미리보기는 파일 내용을 보여 주지 않으므로, 비밀 참조·파일 경로가 있는 프로젝트 파일은
  * 사용자가 열어 확인([검토하고 보내기]·[검토하고 저장])하기 전까지 송신·실행에 쓰이지 않는다(07b 34행).
  */
-import { useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { CollectionRoot } from "../../../rpc/gen/rpc";
 import { messageText } from "../../../rpc/messages";
 import { Banner, Button, Dialog } from "../../../ui";
+import { deferredLoad } from "../../../ui/deferredScreen";
 import s from "./Api.module.css";
 import { SendFailure, useApiBackend } from "./backend";
-import { fetchOpenApi, type ImportPlan, importErrorText, planImport } from "./importPlan";
+import type { ImportPlan } from "./importPlan";
 import { rollbackImport, type WrittenFile, writeImport } from "./lib/importTransaction";
 import type { OpenApiFormat } from "./lib/openapi/shared";
 import { bumpCollections } from "./useCollections";
+
+// Open the cancellable modal immediately. A late parser must never open a
+// second modal or move focus back from another pane.
+const useParser = deferredLoad(() => import("./importPlan"));
 
 interface Failed {
   root: CollectionRoot;
@@ -36,6 +41,7 @@ export function ImportDialog({
   roots: { id: string; label: string; root: CollectionRoot }[];
 }) {
   const backend = useApiBackend();
+  const { value: parser, retry } = useParser(open);
   const [text, setText] = useState("");
   const [fileName, setFileName] = useState("");
   const [openApi, setOpenApi] = useState<OpenApiFormat>();
@@ -43,36 +49,65 @@ export function ImportDialog({
   const [plan, setPlan] = useState<ImportPlan>();
   const [rootId, setRootId] = useState(roots[0]?.id ?? "");
   const [busy, setBusy] = useState(false);
+  const readRequest = useRef<AbortController>(undefined);
+  const [reading, setReading] = useState<"file" | "url">();
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const [failed, setFailed] = useState<Failed>();
   const root = roots.find((item) => item.id === rootId)?.root ?? roots[0]?.root;
 
+  // File.text() cannot be interrupted. Its signal also identifies which read still owns the draft.
+  // A confirmed write has its own lifetime and continues if the dialog closes.
+  const cancelRead = useCallback(() => {
+    if (!readRequest.current) return;
+    readRequest.current.abort();
+    readRequest.current = undefined;
+    setReading(undefined);
+  }, []);
+  useLayoutEffect(() => {
+    if (open) return cancelRead;
+  }, [open, cancelRead]);
+  const changeOpen = (next: boolean) => {
+    if (!next) cancelRead();
+    onOpenChange(next);
+  };
   const reset = () => {
     setPlan(undefined);
     setError(undefined);
     setNotice(undefined);
   };
   const preview = () => {
+    if (!parser) return;
     reset();
     try {
-      setPlan(planImport(text, fileName, openApi));
+      setPlan(parser.planImport(text, fileName, openApi));
     } catch (cause) {
-      setError(importErrorText(cause));
+      setError(parser.importErrorText(cause));
     }
   };
-  const fromUrl = async () => {
+  const read = async (file?: File) => {
+    cancelRead();
+    const request = new AbortController();
+    readRequest.current = request;
+    setReading(file ? "file" : "url");
     reset();
-    setBusy(true);
     try {
-      const fetched = await fetchOpenApi(backend, url, new AbortController().signal);
+      const fetched = file
+        ? { text: await file.text(), format: undefined }
+        : await parser?.fetchOpenApi(backend, url, request.signal);
+      if (request.signal.aborted || !fetched) return;
       setText(fetched.text);
-      setFileName("");
+      setFileName(file?.name ?? "");
       setOpenApi(fetched.format);
     } catch (cause) {
-      setError(cause instanceof SendFailure ? failureText(cause) : importErrorText(cause));
+      if (request.signal.aborted) return;
+      if (file || !parser) setError("파일을 읽지 못했습니다.");
+      else setError(cause instanceof SendFailure ? failureText(cause) : parser.importErrorText(cause));
     } finally {
-      setBusy(false);
+      if (readRequest.current === request) {
+        readRequest.current = undefined;
+        setReading(undefined);
+      }
     }
   };
   const run = async () => {
@@ -123,13 +158,13 @@ export function ImportDialog({
   return (
     <Dialog
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={changeOpen}
       title="가져오기"
       description="cURL·Postman·Insomnia·HAR·Bruno·OpenAPI를 요청 파일로 만듭니다. 직접 입력한 비밀은 가려서 저장합니다."
       width={640}
       footer={
         <>
-          <Button onClick={() => onOpenChange(false)}>닫기</Button>
+          <Button onClick={() => changeOpen(false)}>닫기</Button>
           <Button variant="primary" disabled={!plan || busy || !root} onClick={() => void run()}>
             가져오기
           </Button>
@@ -143,6 +178,7 @@ export function ImportDialog({
           aria-label="가져올 내용"
           value={text}
           onChange={(event) => {
+            cancelRead();
             setText(event.target.value);
             setOpenApi(undefined);
             setPlan(undefined);
@@ -152,13 +188,9 @@ export function ImportDialog({
           <input
             type="file"
             aria-label="파일에서 읽기"
-            onChange={async (event) => {
+            onChange={(event) => {
               const file = event.target.files?.[0];
-              if (!file) return;
-              setText(await file.text());
-              setFileName(file.name);
-              setOpenApi(undefined);
-              setPlan(undefined);
+              if (file) void read(file);
             }}
           />
           <input
@@ -166,15 +198,26 @@ export function ImportDialog({
             aria-label="OpenAPI URL"
             placeholder="https://…/openapi.json"
             value={url}
-            onChange={(event) => setUrl(event.target.value)}
+            onChange={(event) => {
+              cancelRead();
+              setUrl(event.target.value);
+            }}
           />
-          <Button size="sm" disabled={!url || busy} onClick={() => void fromUrl()}>
+          <Button size="sm" disabled={!parser || !url || busy || reading === "url"} onClick={() => void read()}>
             URL에서 받기
           </Button>
-          <Button size="sm" disabled={!text.trim() || busy} onClick={preview}>
+          <Button size="sm" disabled={!parser || !text.trim() || busy || !!reading} onClick={preview}>
             미리보기
           </Button>
         </div>
+        {!parser &&
+          (retry ? (
+            <Banner tone="danger" actions={<Button onClick={retry}>다시 시도</Button>}>
+              가져오기 도구를 불러오지 못했습니다.
+            </Banner>
+          ) : (
+            <p role="status">가져오기 도구를 불러오는 중…</p>
+          ))}
         {error && <Banner tone="danger">{error}</Banner>}
         {notice && <p role="status">{notice}</p>}
         {plan && (

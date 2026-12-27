@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { App } from "./App";
 import { ApiBackendProvider } from "./features/tools/api/backend";
@@ -19,7 +19,10 @@ vi.mock("./features/terminal/TerminalView", () => screenModule("TerminalView"));
 vi.mock("./features/agents/chat/ChatTab", () => screenModule("ChatTab"));
 vi.mock("./features/tools/api/ApiWorkspace", () => screenModule("ApiWorkspace"));
 vi.mock("./features/tools/api/realtime/WsPanel", () => screenModule("WsPanel"));
-vi.mock("./features/tools/api/ImportDialog", () => screenModule("ImportDialog"));
+vi.mock("./features/tools/api/importPlan", () => {
+  evaluated.push("importPlan");
+  return {};
+});
 vi.mock("./features/settings/SettingsPage", () => screenModule("SettingsPage"));
 vi.mock("./features/source/editor/CodeEditor", () => screenModule("CodeEditor"));
 vi.mock("./features/source/GitPane", () => screenModule("GitPane"));
@@ -42,8 +45,8 @@ test("loading the application and its pane registry never evaluates inactive scr
   await screen.findByText("ApiWorkspace");
   expect(evaluated).toEqual(["SettingsPage", "WsPanel", "ApiWorkspace"]);
   act(() => useToolsView.getState().show({ view: "api", tool: "import" }));
-  await screen.findByText("ImportDialog");
-  expect(evaluated).toEqual(["SettingsPage", "WsPanel", "ApiWorkspace", "ImportDialog"]);
+  expect(screen.getByRole("dialog", { name: "가져오기" })).toBeVisible();
+  await waitFor(() => expect(evaluated).toEqual(["SettingsPage", "WsPanel", "ApiWorkspace", "importPlan"]));
   view.rerender(<>{page.render({ kind: "page", name: "settings" })}</>);
   expect(screen.getByText("SettingsPage")).toBeVisible();
 });

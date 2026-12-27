@@ -2,14 +2,9 @@ import { type ComponentType, useEffect, useState, useSyncExternalStore } from "r
 import { Button } from "./Button";
 import { ErrorState } from "./ErrorState";
 
-/** Share the import across panes. A returning pane mounts synchronously with its
- * current props, and an import finishing after a tab switch mounts nothing. */
-export function deferredScreen<P extends object>(
-  name: string,
-  load: () => Promise<ComponentType<P>>,
-  needed?: (props: P) => boolean,
-) {
-  type State = { View?: ComponentType<P>; retry?: () => void };
+/** Share one on-demand import and its retry state across open panes. */
+export function deferredLoad<T extends object>(load: () => Promise<T>) {
+  type State = { value?: T; retry?: () => void };
   let state: State = {};
   let loading = false;
   const listeners = new Set<() => void>();
@@ -23,13 +18,13 @@ export function deferredScreen<P extends object>(
     for (const update of listeners) update();
   };
   function start() {
-    if (loading || state.View) return;
+    if (loading || state.value) return;
     loading = true;
     if (state.retry) publish({});
     void load().then(
-      (View) => {
+      (value) => {
         loading = false;
-        publish({ View });
+        publish({ value });
       },
       () => {
         loading = false;
@@ -37,13 +32,27 @@ export function deferredScreen<P extends object>(
       },
     );
   }
-  // A grid uses one subscription and one retry outside its inert previews.
-  function useScreen(active: boolean) {
+  return function useLoad(active: boolean) {
     const current = useSyncExternalStore(subscribe, snapshot);
     useEffect(() => {
-      if (active && !current.View && !current.retry) start();
+      if (active && !current.value && !current.retry) start();
     }, [active, current]);
     return current;
+  };
+}
+
+/** A returning pane mounts synchronously with its current props, and an import
+ * finishing after a tab switch mounts nothing. */
+export function deferredScreen<P extends object>(
+  name: string,
+  load: () => Promise<ComponentType<P>>,
+  needed?: (props: P) => boolean,
+) {
+  const useLoad = deferredLoad(load);
+  // A grid uses one subscription and one retry outside its inert previews.
+  function useScreen(active: boolean) {
+    const { value: View, retry } = useLoad(active);
+    return { View, retry };
   }
   function DeferredScreen(props: P) {
     const active = needed?.(props) ?? true;

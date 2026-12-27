@@ -1,9 +1,10 @@
 /** The one tools pane: the API workspace and its clients, webhooks, converters and diagnostics. */
-import { lazy, Suspense, useEffect, useLayoutEffect } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useState } from "react";
 import { deferredScreen } from "../../ui/deferredScreen";
 import { useCurrentProject } from "../projects/store";
 import { useApiBackend } from "./api/backend";
 import { useApiClosing } from "./api/editLock";
+import { ImportDialog } from "./api/ImportDialog";
 import { rootKey, useApiTabs } from "./api/store";
 import { useCollectionRevision } from "./api/useCollections";
 import { rootOf } from "./ToolsList";
@@ -20,11 +21,6 @@ const RunnerView = deferredScreen("실행기", async () => (await import("./api/
 const DiagnosticsSettings = deferredScreen(
   "개발 환경 점검",
   async () => (await import("../settings/DiagnosticsSettings")).DiagnosticsSettings,
-);
-const ImportDialog = deferredScreen(
-  "가져오기",
-  async () => (await import("./api/ImportDialog")).ImportDialog,
-  (props) => props.open,
 );
 
 const TransformsPage = lazy(() =>
@@ -65,6 +61,10 @@ export function ToolsPane() {
   useNamedFile();
   const { view = "api", tool, root } = useToolsView((state) => state.view);
   const show = useToolsView((state) => state.show);
+  const importing = view === "api" && tool === "import";
+  // Capture the current collection on first open and retain the draft on dismissal.
+  const [opened, setOpened] = useState(importing);
+  if (importing && !opened) setOpened(true);
   const projectId = useCurrentProject((state) => state.id) ?? undefined;
   const roots = [
     ...(projectId ? [{ id: projectId, label: "프로젝트 컬렉션", root: { kind: "project" as const, projectId } }] : []),
@@ -96,11 +96,9 @@ export function ToolsPane() {
   return (
     <>
       {body}
-      <ImportDialog
-        open={view === "api" && tool === "import"}
-        onOpenChange={(open) => !open && show({ view: "api" })}
-        roots={roots}
-      />
+      {opened && (
+        <ImportDialog open={importing} onOpenChange={(open) => !open && show({ view: "api" })} roots={roots} />
+      )}
     </>
   );
 }
