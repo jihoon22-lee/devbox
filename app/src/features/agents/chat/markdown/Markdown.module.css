@@ -7,6 +7,16 @@
   /* Without it the frame of a focused link, which is so wide, is cut off at the side. */
   overflow-clip-margin: 3px;
 }
+/* Tab can reach a link or path below the estimated height of a wrapped preview. */
+.part[data-pending-part]:focus-within {
+  min-height: max-content;
+}
+/* A code button replaces its keyboard placeholder before nearby chunks have been measured.
+   Lay out this part when the browser scrolls to the focused control. */
+.part[data-full]:focus-within > .chunk {
+  content-visibility: visible;
+  contain: content;
+}
 /* Each list item has one paragraph margin between it and the next item. A place kept
    in plain text should still be at the same line when that list is drawn. */
 .listText {
