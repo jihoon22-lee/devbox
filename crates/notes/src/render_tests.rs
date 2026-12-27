@@ -135,6 +135,46 @@ async fn note_images_inline_only_from_the_vault() -> T {
 }
 
 #[tokio::test]
+async fn reading_preserves_offsets_and_blocks_remote_references() -> T {
+    let n = fixture(&[("d/note.md", "x\n")]).await;
+    n.write("d/asset.png", png(64));
+    let text = "---\r\ntitle: '![ignored](missing.png) [[ignore]]'\r\n---\r\n\r\n# 제목 😀\r\n\r\n\
+        - [ ] 할 일 \r\n\r\n![첫째][local] ![둘째][local] \\![문자](missing.png) [^pic]\r\n\r\n\
+        [[대상|이름]] `[[코드]]` <!-- [[주석]] -->\r\n\r\n\
+        [^pic]: ![바깥][remote]\r\n\r\n[local]: asset.png\r\n[remote]: https://example.invalid/outside.png\r\n";
+    let out = n
+        .svc
+        .render(RenderNote {
+            path: Some("d/note.md".into()),
+            text: Some(text.into()),
+        })
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    let html = out.html;
+    let normalized = text.replace("\r\n", "\n");
+    let at = normalized[..normalized.find("[ ]").expect("checkbox")]
+        .encode_utf16()
+        .count();
+    assert!(html.contains(&format!("data-task=\"{at}:0\"")), "{html}");
+    assert_eq!(
+        html.matches("src=\"data:image/png;base64,").count(),
+        2,
+        "{html}"
+    );
+    assert_eq!(
+        html.matches("data-reason=\"remote-blocked\"").count(),
+        1,
+        "{html}"
+    );
+    assert!(
+        !html.contains("not-found") && !html.contains("ignored") && !html.contains("src=\"https:")
+    );
+    assert_eq!(html.matches("data-wiki=").count(), 1, "{html}");
+    assert!(html.contains("data-wiki=\"대상\""), "{html}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn note_render_marks_images_past_the_budget_and_the_count_limit() -> T {
     let n = fixture(&[("note.md", "x\n")]).await;
     for i in 0..5 {
