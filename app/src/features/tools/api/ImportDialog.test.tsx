@@ -130,6 +130,27 @@ it.each(["typing", "a newer file", "closing the dialog"])("a file read loses pri
   expect(backend.write).not.toHaveBeenCalled();
 });
 
+it("the same file can be selected again after editing cancels its read", async () => {
+  const backend = new FakeBackend();
+  setup(backend);
+  const first = pending<string>();
+  const user = userEvent.setup();
+  const file = new File(["다시 읽은 글"], "retry.txt", { type: "text/plain" });
+  let reads = 0;
+  Object.defineProperty(file, "text", {
+    value: () => (++reads === 1 ? first.promise : Promise.resolve("다시 읽은 글")),
+  });
+  const input = screen.getByLabelText("파일에서 읽기");
+  await user.upload(input, file);
+  expect(reads).toBe(1);
+  edit("직접 입력");
+  await user.upload(input, file);
+  expect(reads).toBe(2);
+  await act(async () => first.finish("늦은 첫 번째 결과"));
+  expect(area()).toHaveValue("다시 읽은 글");
+  expect(backend.write).not.toHaveBeenCalled();
+});
+
 it("a failed file read leaves the draft in place, hides paths and ignores stale errors", async () => {
   setup(new FakeBackend());
   edit("최신 글");

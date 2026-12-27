@@ -189,7 +189,9 @@ export function ImportDialog({
             type="file"
             aria-label="파일에서 읽기"
             onChange={(event) => {
-              const file = event.target.files?.[0];
+              const file = event.currentTarget.files?.[0];
+              // A cancelled or failed read can be retried with the same file.
+              event.currentTarget.value = "";
               if (file) void read(file);
             }}
           />

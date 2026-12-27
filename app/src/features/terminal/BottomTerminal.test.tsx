@@ -209,13 +209,14 @@ test("global focus reaches the retained bottom terminal without creating another
   expect(wire.requests("terminal.create")).toHaveLength(0);
 });
 
-test.each([true, false])("the shortcut's late bottom shell and a press into a pane meanwhile: %s", async (moved) => {
+test.each(["pane", "sidebar", "stay"])("the shortcut's late bottom shell respects a later choice: %s", async (to) => {
+  const moved = to !== "stay";
   const { useNativeRuntime } = await import("../../shell/nativeRuntime");
   forgetBottomPress();
   useNativeRuntime.setState({ bottomFocus: 0 });
   const unwatch = watchInput(window);
   const pane = document.body.appendChild(document.createElement("div"));
-  pane.setAttribute("data-pane-target", "terminal:other");
+  if (to === "pane") pane.setAttribute("data-pane-target", "terminal:other");
   const field = pane.appendChild(document.createElement("textarea"));
   try {
     const wire = mount();
