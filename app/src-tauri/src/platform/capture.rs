@@ -1,30 +1,42 @@
 //! A preloaded hidden window; showing capture never focuses the main application.
 use super::quit::QuitState;
 pub use crate::core::quit::CAPTURE as LABEL;
-use crate::core::{connection::IpcError, presence::Signal, quit::CaptureDraft};
+use crate::core::{
+    capture_load::{CaptureLoad, Request},
+    connection::IpcError,
+    presence::Signal,
+    quit::CaptureDraft,
+};
 use std::{sync::Mutex, time::Instant};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 #[derive(Default)]
 pub struct Capture {
     shown: Mutex<Option<Instant>>,
+    load: CaptureLoad,
 }
 
-pub fn initialize(app: &AppHandle) {
-    if let Err(error) = ensure(app) {
-        eprintln!("Cannot preload quick capture: {error}");
-    }
+pub fn preload(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        app.state::<Capture>().load.wait_for_paint().await;
+        request(&app, Request::Preload);
+    });
+}
+pub(super) fn first_paint(app: &AppHandle) {
+    app.state::<Capture>().load.first_paint();
 }
 fn ensure(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     if let Some(window) = app.get_webview_window(LABEL) {
         return Ok(window);
     }
-    super::quit::window_admission(app, || {
+    super::quit::capture_admission(app, || {
         let window =
             WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("/popout/capture".into()))
                 .title("빠른 캡처")
                 .inner_size(520.0, 220.0)
                 .visible(false)
+                .focused(false)
                 .always_on_top(true)
                 .decorations(false)
                 .resizable(false)
@@ -43,18 +55,40 @@ pub(crate) fn can_show(app: &AppHandle) -> bool {
         .can_show_capture()
 }
 pub fn show(app: &AppHandle) {
+    request(app, Request::Show);
+}
+fn request(app: &AppHandle, action: Request) {
     if !can_show(app) {
         return;
     }
-    *app.state::<Capture>()
-        .shown
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
-    let result = ensure(app).and_then(|window| {
-        super::window::disable_browser_accelerators_and_show(&window, true, true)
+    let capture = app.state::<Capture>();
+    if action == Request::Show {
+        *capture.shown.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    }
+    if !capture.load.begin(action) {
+        return;
+    }
+    if let Some(window) = app.get_webview_window(LABEL) {
+        complete(app, Ok(window));
+        return;
+    }
+    // A shortcut or tray event can arrive before preload. Building a WebView
+    // in a synchronous Windows event handler can deadlock WebView2.
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        complete(&app, ensure(&app));
+    });
+}
+fn complete(app: &AppHandle, result: tauri::Result<WebviewWindow>) {
+    let action = app.state::<Capture>().load.finish();
+    let result = result.and_then(|window| {
+        if action == Request::Show {
+            super::window::disable_browser_accelerators_and_show(&window, true, true)?;
+        }
+        Ok(())
     });
     if let Err(error) = result {
-        eprintln!("Cannot show quick capture: {error}");
+        eprintln!("Cannot open quick capture: {error}");
     }
 }
 pub(super) fn shown(app: &AppHandle) {
@@ -123,8 +157,7 @@ pub fn capture_has_draft(window: WebviewWindow) -> Result<CaptureDraft, IpcError
     quit.capture_draft(window.get_webview_window(LABEL).is_some())
         .ok_or_else(|| IpcError::new("빠른 캡처 초안을 확인하지 못했습니다"))
 }
-/// [캡처 열기] in the quit confirmation. Async: showing may build the window, which deadlocks
-/// in a synchronous command on Windows.
+/// [캡처 열기] in the quit confirmation.
 #[tauri::command]
 pub async fn capture_open(window: WebviewWindow, app: AppHandle) -> Result<(), IpcError> {
     super::preferences::main_only(&window)?;

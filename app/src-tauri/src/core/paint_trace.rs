@@ -4,6 +4,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "paint_trace_output.rs"]
+pub mod output;
+
 pub const PENDING_LIMIT: usize = 16;
 
 #[derive(Default)]
@@ -301,8 +304,8 @@ mod tests {
             "platform::update::initialize(app.handle())",
             "letstartup=connection::start(app.handle().clone());",
             "main.build()?;",
-            "platform::capture::initialize(app.handle())",
             "window::configure_main(app.handle(),focus,minimized)?;",
+            "platform::capture::preload(app.handle());",
             "startup.disarm();",
         ] {
             rest = rest

@@ -127,11 +127,10 @@ pub fn run() {
             platform::shortcuts::initialize(app.handle());
             platform::activity::initialize(app.handle());
             let reveal_after_update = platform::update::initialize(app.handle());
-            // WSL can start while the two WebViews are created. A late renderer reads
+            // WSL can start while the main WebView is created. A late renderer reads
             // gate_status after subscribing. A setup error cancels the supervisor.
             let startup = connection::start(app.handle().clone());
             main.build()?;
-            platform::capture::initialize(app.handle());
             let focus = platform::notify::handle_arguments(
                 app.handle(),
                 &std::env::args().collect::<Vec<_>>(),
@@ -140,6 +139,7 @@ pub fn run() {
             let minimized =
                 std::env::args_os().any(|arg| arg == "--minimized") && !reveal_after_update;
             window::configure_main(app.handle(), focus, minimized)?;
+            platform::capture::preload(app.handle());
             startup.disarm();
             Ok(())
         })
@@ -198,7 +198,9 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("devbox app failed to start")
         .run(|app, event| {
-            if let tauri::RunEvent::ExitRequested { api, .. } = event {
+            if let tauri::RunEvent::Exit = event {
+                platform::paint_trace::finish();
+            } else if let tauri::RunEvent::ExitRequested { api, .. } = event {
                 if !platform::quit::approved(app) {
                     api.prevent_exit();
                     platform::intents::dispatch(app, core::intents::AppIntent::Quit);
