@@ -170,24 +170,21 @@ impl Tmux {
     }
     /// The server can outlive a binary upgrade, so ask it directly instead of using `tmux -V`.
     pub async fn extended_keys(&self, name: &str) -> bool {
-        matches!(self.attach_keys(name, false).await, Ok(Some(true)))
-    }
-    /// None means the session is missing. Even then display-message can print the version.
-    pub(crate) async fn attach_keys(
-        &self,
-        name: &str,
-        read_only: bool,
-    ) -> Result<Option<bool>, TmuxError> {
-        if !read_only {
-            let fields = "#{session_name} #{version}";
-            let query = ["display-message", "-p", "-t", &Self::target(name)?, fields];
-            if let Ok(answer) = self.run(&query).await {
-                let (session, version) = answer.split_once(' ').unwrap_or_default();
-                return Ok((session == name).then(|| supports_extended_keys(version)));
-            }
-        }
-        // A version query failure disables extended keys but must still check the session.
-        Ok(self.session_present(name).await?.then_some(false))
+        let Ok(target) = Self::target(name) else {
+            return false;
+        };
+        let query = [
+            "display-message",
+            "-p",
+            "-t",
+            &target,
+            "#{session_name} #{version}",
+        ];
+        self.run(&query).await.is_ok_and(|line| {
+            line.split_once(' ').is_some_and(|(session, version)| {
+                session == name && supports_extended_keys(version)
+            })
+        })
     }
     async fn wait_ready(&self, deadline: Duration) -> Result<(), TmuxError> {
         tokio::time::timeout(deadline, async {
@@ -238,7 +235,7 @@ impl Tmux {
         }
         self.start_direct().await
     }
-    fn target(name: &str) -> Result<String, TmuxError> {
+    pub(crate) fn target(name: &str) -> Result<String, TmuxError> {
         if name.is_empty()
             || !name
                 .bytes()

@@ -114,35 +114,45 @@ impl TerminalService {
         {
             return Err(TerminalError::NotFound { id: p.id }.into());
         }
-        let Some(extended_keys) = self
-            .tmux
-            .attach_keys(&p.id, p.read_only)
-            .await
-            .map_err(tmux_error)?
-        else {
-            return Err(TerminalError::NotFound { id: p.id }.into());
-        };
+        // Grid preparation validates the actual session on the running server.
+        // Validate the identifier before passing it to any tmux command.
+        Tmux::target(&p.id).map_err(tmux_error)?;
         if ctx.cancel.is_cancelled() {
             return Err(TerminalError::StreamUnavailable {}.into());
         }
-        let ends = ctx
-            .open_stream()
-            .map_err(|_| TerminalError::StreamUnavailable {})?;
+        let id = p.id.clone();
+        let Ok(ends) = ctx.open_stream() else {
+            return Err(self
+                .attach_error(id, TerminalError::StreamUnavailable {}.into())
+                .await);
+        };
         let stream_id = ends.id;
         let tx = ends.tx.clone();
-        let dimensions = match crate::attach::start(&self.tmux, &self.attachments, p, ends).await {
-            Ok(dimensions) => dimensions,
-            Err(error) => {
-                tx.finish().await;
-                return Err(error);
-            }
-        };
+        let (dimensions, extended_keys) =
+            match crate::attach::start(&self.tmux, &self.attachments, p, ends).await {
+                Ok(dimensions) => dimensions,
+                Err(error) => {
+                    tx.finish().await;
+                    return Err(if matches!(error, Fail::Internal(_)) {
+                        self.attach_error(id, error).await
+                    } else {
+                        error
+                    });
+                }
+            };
         Ok(crate::TerminalAttached {
             stream_id,
             cols: dimensions.cols,
             rows: dimensions.rows,
             extended_keys,
         })
+    }
+    // A failed setup alone cannot tell a vanished session from a failed client.
+    async fn attach_error(&self, id: String, failed: Fail<TerminalError>) -> Fail<TerminalError> {
+        match self.tmux.session_present(&id).await {
+            Ok(false) => TerminalError::NotFound { id }.into(),
+            _ => failed,
+        }
     }
     pub async fn resize(&self, ctx: devbox_protocol::Ctx, p: ResizeStream) -> Result<Done> {
         crate::attach::validate(p.cols, p.rows)?;

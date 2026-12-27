@@ -16,6 +16,7 @@ pub(crate) fn viewport_padding(history: &[u8], rows: u16) -> Vec<u8> {
 pub(crate) struct GridClient {
     child: tokio::process::Child,
     drain: tokio::task::JoinHandle<()>,
+    pub extended_keys: bool,
 }
 impl GridClient {
     pub async fn stop(&mut self) {
@@ -217,7 +218,7 @@ pub(crate) async fn prepare_grid(
             ";",
             "display-message",
             "-p",
-            &marker,
+            &format!("{marker} #{{session_name}} #{{version}}"),
         ])
         .env_remove("TMUX")
         .env_remove("TMUX_TMPDIR")
@@ -241,8 +242,14 @@ pub(crate) async fn prepare_grid(
             if line.starts_with("%error ") {
                 return Err(pty_error("resize client command failed"));
             }
-            if line.trim_end() == marker {
-                return Ok(());
+            if let Some(report) = line.trim_end().strip_prefix(&marker)
+                && let Some(fields) = report.strip_prefix(' ')
+            {
+                let (session, version) = fields.split_once(' ').unwrap_or((fields, ""));
+                if session != p.id {
+                    return Err(TerminalError::NotFound { id: p.id.clone() }.into());
+                }
+                return Ok(crate::tmux::supports_extended_keys(version));
             }
         }
     });
@@ -252,16 +259,23 @@ pub(crate) async fn prepare_grid(
         _ = closed.cancelled() => Err(TerminalError::StreamUnavailable {}.into()),
         result = ready => result.map_err(pty_error).and_then(|result| result),
     };
-    if let Err(error) = result {
-        let _ = child.kill().await;
-        return Err(error);
-    }
+    let extended_keys = match result {
+        Ok(enabled) => enabled,
+        Err(error) => {
+            let _ = child.kill().await;
+            return Err(error);
+        }
+    };
     // Keep the control client's stdout open and drained until PTY capture+attach
     // has completed; dropping it early could detach and undo the prepared grid.
     let drain = tokio::spawn(async move {
         let _ = tokio::io::copy(&mut output, &mut tokio::io::sink()).await;
     });
-    Ok(Some(GridClient { child, drain }))
+    Ok(Some(GridClient {
+        child,
+        drain,
+        extended_keys,
+    }))
 }
 
 #[cfg(test)]

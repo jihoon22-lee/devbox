@@ -300,7 +300,7 @@ async fn only_writable_attachments_query_the_running_server_for_extended_keys() 
     }
     // PATH changes only in an owned child, never the test runner. Its wrapper prints
     // `client-version` for `tmux -V` and `server-version` for the `#{version}` format, where
-    // `fail` fails the query. Everything else runs the installed tmux.
+    // `fail` omits that field. Everything else runs the installed tmux.
     let real = std::process::Command::new("sh")
         .args(["-c", "command -v tmux"])
         .output()
@@ -326,14 +326,16 @@ if [ "$5" = list-clients ]; then
     done
 fi
 for arg in "$@"; do
+    shift
     case "$arg" in
         -V) exec cat "$DEVBOX_TEST_TERMINAL_SERVER_VERSION/client-version" ;;
-        '#{{session_name}} #{{version}}')
+        devbox-grid-ready-*' #{{session_name}} #{{version}}')
             touch "$DEVBOX_TEST_TERMINAL_SERVER_VERSION/queried"
             read -r version < "$DEVBOX_TEST_TERMINAL_SERVER_VERSION/server-version"
-            if [ "$version" = fail ]; then echo 'fixture: no version' >&2; exit 1; fi
-            exec {real} "$1" "$2" "$3" "$4" display-message -p -t "$8" '#{{session_name}} '"$version" ;;
+            if [ "$version" = fail ]; then version=; fi
+            arg="${{arg%% *}} #{{session_name}} $version" ;;
     esac
+    set -- "$@" "$arg"
 done
 exec {real} "$@"
 "#,
@@ -364,6 +366,73 @@ exec {real} "$@"
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_gone_session_with_a_live_prefix_neighbour_never_attaches_to_that_neighbour() {
+    let h = support::Harness::new();
+    let terminal = h
+        .terminal
+        .create(CreateSession {
+            project_id: None,
+            cwd: Some(h.home.path().display().to_string()),
+            title: None,
+            command: Some("exec sleep 60".into()),
+            attach_zellij: None,
+        })
+        .await
+        .expect("create");
+    let tmux = h.terminal.tmux();
+    let neighbor = format!("{}-other", terminal.id);
+    tmux.run(&["new-session", "-d", "-s", &neighbor, "exec sleep 60"])
+        .await
+        .expect("neighbour");
+    tmux.kill_session(&terminal.id)
+        .await
+        .expect("close the original");
+    for read_only in [false, true] {
+        let closed = CancellationToken::new();
+        let (_sender, input) = tokio::sync::mpsc::channel(4);
+        let ctx = devbox_protocol::Ctx {
+            channel: 0,
+            cancel: CancellationToken::new(),
+            streams: Some(Arc::new(Opener(Mutex::new(Some(StreamEnds {
+                id: 1,
+                tx: StreamTx::new(
+                    1,
+                    0,
+                    Arc::new(Credit::new(0)),
+                    Arc::new(Sink),
+                    closed.clone(),
+                ),
+                input,
+            }))))),
+        };
+        let result = h
+            .terminal
+            .attach(
+                ctx,
+                AttachSession {
+                    id: terminal.id.clone(),
+                    cols: 92,
+                    rows: 37,
+                    read_only,
+                },
+            )
+            .await;
+        assert!(
+            matches!(result,Err(devbox_protocol::Fail::Domain(TerminalError::NotFound {ref id})) if id==&terminal.id),
+            "{result:?}"
+        );
+        assert!(closed.is_cancelled());
+        assert!(
+            tmux.run(&["list-clients", "-t", &neighbor])
+                .await
+                .expect("survivor")
+                .is_empty()
+        );
+    }
 }
 #[cfg(unix)]
 async fn server_version_child(dir: std::path::PathBuf) {
@@ -434,24 +503,17 @@ async fn server_version_child(dir: std::path::PathBuf) {
         let probes = calls
             .lines()
             .filter(|op| matches!(*op, "display-message" | "has-session" | "list-sessions"));
-        if server != "fail" {
-            assert_eq!(probes.count(), 1, "attach preflight: {calls}");
-        }
+        assert_eq!(
+            probes.count(),
+            0,
+            "attach should use the grid client: {calls}"
+        );
         assert!(!calls.contains("list-sessions"), "{calls}");
         // Only the first attach has no concurrent cleanup of an earlier stream.
         if server == "3.4" {
             let mut commands = calls.lines().collect::<Vec<_>>();
             commands.sort_unstable();
-            assert_eq!(
-                commands,
-                [
-                    "-C",
-                    "display-message",
-                    "if-shell",
-                    "list-clients",
-                    "save-buffer"
-                ]
-            );
+            assert_eq!(commands, ["-C", "if-shell", "list-clients", "save-buffer"]);
         }
         closed.cancel();
     }

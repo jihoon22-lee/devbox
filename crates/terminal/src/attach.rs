@@ -124,13 +124,16 @@ pub(crate) async fn dimensions(
             .run(&[
                 "list-panes",
                 "-t",
-                &format!("={}", p.id),
+                &Tmux::target(&p.id).map_err(pty_error)?,
                 "-F",
-                "#{pane_width} #{pane_height}",
+                "#{session_name} #{pane_width} #{pane_height}",
             ])
             .await
             .map_err(pty_error)?;
         let mut fields = value.split_whitespace();
+        if fields.next() != Some(&p.id) {
+            return Err(TerminalError::NotFound { id: p.id.clone() }.into());
+        }
         let cols = fields
             .next()
             .and_then(|v| v.parse().ok())
@@ -152,7 +155,7 @@ pub(crate) async fn start(
     _: &Attachments,
     _: AttachSession,
     _: StreamEnds,
-) -> Result<PtySize, Fail<TerminalError>> {
+) -> Result<(PtySize, bool), Fail<TerminalError>> {
     Err(pty_error("terminal attach requires the WSL daemon"))
 }
 #[cfg(unix)]
@@ -161,7 +164,7 @@ pub(crate) async fn start(
     attachments: &Attachments,
     p: AttachSession,
     ends: StreamEnds,
-) -> Result<PtySize, Fail<TerminalError>> {
+) -> Result<(PtySize, bool), Fail<TerminalError>> {
     struct Startup {
         tx: devbox_protocol::stream::StreamTx,
         pending: bool,
@@ -193,7 +196,7 @@ async fn start_owned(
     attachments: Attachments,
     p: AttachSession,
     ends: StreamEnds,
-) -> Result<PtySize, Fail<TerminalError>> {
+) -> Result<(PtySize, bool), Fail<TerminalError>> {
     let startup_closed = ends.tx.closed();
     let initialization = tokio::select! {
         biased;
@@ -215,7 +218,7 @@ async fn initialize(
     p: AttachSession,
     mut ends: StreamEnds,
     initialization: &crate::attach_gate::Lease,
-) -> Result<PtySize, Fail<TerminalError>> {
+) -> Result<(PtySize, bool), Fail<TerminalError>> {
     use portable_pty::{CommandBuilder, native_pty_system};
     use std::os::fd::AsRawFd;
     use tokio::io::unix::AsyncFd;
@@ -224,6 +227,9 @@ async fn initialize(
     let resize_helper =
         crate::attach_history::prepare_grid(tmux, &p, &ends.tx, |pid| initialization.record(pid))
             .await?;
+    let extended_keys = resize_helper
+        .as_ref()
+        .is_some_and(|client| client.extended_keys);
     let pair = native_pty_system().openpty(dimensions).map_err(pty_error)?;
     let raw = pair
         .master
@@ -395,7 +401,7 @@ async fn initialize(
         guard.reap_serialized().await;
         ends.tx.finish().await;
     });
-    Ok(dimensions)
+    Ok((dimensions, extended_keys))
 }
 #[cfg(unix)]
 struct Guard {
