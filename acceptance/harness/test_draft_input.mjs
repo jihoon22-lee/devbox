@@ -438,15 +438,23 @@ function viewFixture() {
   put('[role="gridcell"]', [cell]);
   const selector = '[data-editing] input[type="text"]';
   cell.dispatchEvent = event => {
+    if(event.key==="Escape"){
+      assert.equal(doc.activeElement,cell);
+      editor.focus();
+      return;
+    }
     assert.equal(event.key, "Enter");
     const date = put(selector, Object.assign(element(), { value: cell.textContent }));
     date.focus();
     date.dispatchEvent = e => { assert.equal(e.key,"Escape"); cell.focus() };
   };
   put('button[aria-label="달력 열기"]', element());
-  put('[role="textbox"][contenteditable="true"][aria-readonly="false"]', element("s7-body"));
+  const editor = put('[role="textbox"][contenteditable="true"][aria-readonly="false"]', element("s7-body"));
   const menu = put('button[aria-label="전체 메뉴"]', element());
-  put('[role="menu"]', Object.assign(element(), {dispatchEvent() { menu.focus() }}));
+  menu.dispatchEvent = event => {
+    assert.equal(event.key,"Enter");
+    put('[role="menu"]', Object.assign(element(), {dispatchEvent(e) { assert.equal(e.key,"Escape"); menu.focus() }}));
+  };
   for (const n of [100,125,150]) {
     assert.equal(await main.call("note"+n), "checked");
     assert.equal(doc.documentElement.style.zoom, String(n/100));
@@ -458,11 +466,15 @@ function viewFixture() {
   section("실행", "/runs");
   put('[data-run-row="personal/task/s7-same"]', element("개인 · 이 PC"));
   put('[data-run-row^="project:"][data-run-row$="/task/s7-same"]', element("P-TOOLS · 프로젝트 파일"));
-  for(const label of ["s7-same · 개인 시작", "s7-same · P-TOOLS 시작", "s7-skip 더 보기"]) {
+  for(const label of ["s7-same · 개인 시작", "s7-same · P-TOOLS 시작"]) {
     put('button[aria-label="'+label+'"]', element());
   }
   put('[data-run-row="personal/schedule/s7-skip"]', element("사용 안 함"));
-  put('[role="menuitem"]', [element("예약 사용…")]);
+  const more = put('button[aria-label="s7-skip 더 보기"]', element());
+  more.dispatchEvent = event => {
+    assert.equal(event.key,"Enter");
+    put('[role="menuitem"]', [element("예약 사용…")]);
+  };
   put('[role="dialog"]', element("s7-same"));
   put("dt", [Object.assign(element("놓친 예약"), { nextElementSibling: element("건너뛰기 설명") })]);
   put("button", [element("닫기")]);
@@ -480,11 +492,14 @@ function viewFixture() {
   const { main, doc, env, element, put } = viewFixture();
   const form = put('[role="dialog"]', element());
   env.dispatchEvent = e => {assert.equal(e.code,"KeyN")};
-  env.Event = class {};
+  env.Event = class {constructor(type,fields){Object.assign(this,fields,{type})}};
+  env.HTMLInputElement = class {set checked(value){this.selected=value}};
   put('[role="combobox"][aria-label="도구"]', Object.assign(element(), { title:"s7 chat" }));
   put('[role="combobox"][aria-label="프로젝트"]', Object.assign(element(), { title:"P-TOOLS" }));
   put("label", [element("프로젝트"),element("대화")]);
-  put('input[type="radio"]', Object.assign(element(), {checked:true}));
+  put('input[type="radio"]', Object.assign(element(), {
+    dispatchEvent(e){assert.equal(e.type,"click");this.checked=this.selected},
+  }));
   const prompt = Object.assign(Object.create({get value(){return this.n??""},set value(n){this.n=n}}), element(), {dispatchEvent(){}});
   put('textarea[id$="-prompt"]', prompt);
   const log = put('[role="log"][aria-label="대화"]', Object.assign(element("s7-never-run"), {
@@ -513,12 +528,15 @@ function viewFixture() {
   })?.querySelector("[data-row-text]");
   const selector='article[data-row][aria-label="s7 chat"]';
   put(selector,rows);
-  const queue = Object.assign(element("전송 예약 1개"), { hasAttribute:()=>false });
+  const queue = Object.assign(element("전송 예약 1개"), { hasAttribute:name=>name==="data-folded" });
   const editor = put('[contenteditable="true"][aria-label="에이전트에게 보낼 지시"]', element());
-  doc.execCommand = (command,ui,value) => { editor.textContent=value; return true };
+  env.ClipboardEvent=env.Event;
+  env.DataTransfer=class {setData(type,text){assert.equal(type,"text/plain");this.text=text}};
+  editor.dispatchEvent=e=>{assert.equal(e.type,"paste");editor.textContent=e.clipboardData.text};
   put('button[type="submit"]', [element("전송 예약 Ctrl+Enter",()=>put("[data-queue]",queue))]);
   let refusals = 0;
-  put("button", [element("시작"),element("거절",()=>{
+  const folded=Object.assign(element("전송 예약 1개",()=>assert.fail("hidden fold")), {getClientRects:()=>[]});
+  put("button", [folded,element("시작"),element("거절",()=>{
     refusals++;
     log.textContent=Array.from({length:6},(_,i)=>"s7-answer-0"+i).join(" ");
   }),element("예약 멈추기",()=>{queue.textContent+=" 보낼 지시를 멈췄습니다"})]);

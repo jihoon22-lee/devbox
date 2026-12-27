@@ -12,7 +12,15 @@ from view_fixture import VIEWS, run_definitions
 import a8_window as window
 from evidence import Unavailable, visible_paint
 
-from common import dump, require_lock, update_manifest
+from common import dump, error_evidence, require_lock, update_manifest
+from draft_probe import REASONS
+
+VIEW_STEPS = {
+    'chatView': ('chatStart', 'chatReserve', 'chatEnd'),
+    'chatReturn': ('chatReturn',),
+    'noteView': ('note100', 'note125', 'note150'),
+    'runView': ('runView',),
+}
 
 
 def dedicated(session, case):
@@ -231,9 +239,25 @@ def view(session, win, case, trace):
             row = session.native('native-cdp.ps1', Action='draft', Port=port, Ownership=session.windows(session.ownership), timeout=100)
         except Exception:
             raise RuntimeError('View transport failed') from None
-        if (row != dict(appPid=pid, port=port, case=expected, checked=True) or row['checked'] is not True
-                or type(row['appPid']) is not int or type(row['port']) is not int):
-            raise ValueError('Guarded view could not confirm ' + expected)
+        message = 'Guarded view could not confirm ' + expected
+        if (not isinstance(row, dict) or type(row.get('appPid')) is not int or type(row.get('port')) is not int
+                or row['appPid'] != pid or row['port'] != port or row.get('case') != expected):
+            raise ValueError(message)
+        fields = {'appPid', 'port', 'case', 'checked'}
+        if row.keys() == fields and row['checked'] is True:
+            return
+        failure = row.get('failure')
+        if (row.keys() != fields | {'failure'} or row['checked'] is not False
+                or not isinstance(failure, dict) or failure.keys() != {'step', 'reason'}
+                or failure['step'] not in ('pages', *VIEW_STEPS[expected])
+                or not isinstance(failure['reason'], str) or failure['reason'] not in REASONS):
+            raise ValueError(message)
+        # chatReturn belongs to chatView. Keep only the closed vocabulary, never a CDP reply.
+        error = ValueError(f"{message} (step={failure['step']}, reason={failure['reason']})")
+        name = 'cases/' + case + '-error.json'
+        dump(session.evidence / name, dict(error_evidence(error), case=expected, failure=failure))
+        session.case_result(case, 'FAIL', [name], str(error), surface='installed-native', viewFailure=failure)
+        raise error
 
     try:
         check(case)

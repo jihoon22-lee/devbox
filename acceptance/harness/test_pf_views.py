@@ -53,15 +53,20 @@ class Views(unittest.TestCase):
         profiles = tomllib.loads(m['configText'])['agents']['profiles']
         self.assertEqual([p['id'] for p in profiles], ['s7-shell', 's7-chat'])
         self.assertEqual(profiles[1]['hooks'], 'synthetic')
-        self.assertEqual(set(m['viewFiles']), {'tool.py', 'words.py', 'script.json'})
+        self.assertEqual(set(m['viewFiles']), {'synthetic', 'words.py', 'script.json'})
+        self.assertEqual(profiles[1]['command'], m['viewFiles']['synthetic']['path'] + ' --fixed')
         for key in m['viewFiles']:
+            bad = copy.deepcopy(m)
+            bad['viewFiles'][key]['mode'] ^= 0o100
+            with self.assertRaises(ValueError):
+                fixture.validate_plan(bad)
             for field in ('path', 'sha256'):
                 bad = copy.deepcopy(m)
                 bad['viewFiles'][key][field] += 'x'
                 with self.assertRaises(ValueError):
                     fixture.validate_plan(bad)
         for change in (dict(pfCase='runView'), dict(vaultPath=m['fixtureRoot'] + '/other'),
-                       dict(configText=m['configText'].replace('python3', 'other'))):
+                       dict(configText=m['configText'].replace('/synthetic', '/other'))):
             with self.assertRaises(ValueError):
                 fixture.validate_plan({**m, **change})
         for other in ('runView', 'noteView', None):
@@ -97,6 +102,49 @@ class Views(unittest.TestCase):
                 self.assertEqual(session.native.call_count, 1)
                 self.assertFalse(list((root / 'cases').iterdir()))
 
+    @patch('pf_windows.require_lock')
+    @patch('fixture.verify_staged')
+    @patch('pf_windows.quiet_projects')
+    @patch('pf_windows.tray_return')
+    @patch('pf_windows.record_chat', return_value=dict(state='idle', chat=dict(waiting=1)))
+    def test_guard_failures_keep_only_bound_codes(self, *_):
+        token = 'aaaaaaaa-01234567'
+        port = debug_port(token)
+        trace = dict(firstDataPainted=[dict(run='31', visible='true')])
+        for expected, step, reason in [
+                ('chatView', 'chatStart', 'timeout'), ('chatView', 'chatReserve', 'interrupted'),
+                ('chatView', 'chatEnd', 'state'), ('chatReturn', 'chatReturn', 'visibility'),
+                ('noteView', 'pages', 'singlePage'), ('noteView', 'note125', 'editor'), ('runView', 'runView', 'route')]:
+            with self.subTest(step=step), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / 'cases').mkdir()
+                (root / 'native-launch-candidate.json').write_text(json.dumps(dict(pid=31, cdpPort=port, updateFixture='')))
+                case = 'chatView' if expected == 'chatReturn' else expected
+                session = SimpleNamespace(flow_name='fresh', cases=['A1','A2',case,'A6','A7','M4'], answers={'Q0': True},
+                                          token=token, evidence=root, ownership='test', windows=str, load=lambda: plan(case),
+                                          native=Mock(), case_result=Mock(), rpc=Mock(return_value=dict(id='p')))
+                first = [dict(appPid=31, port=port, case=case, checked=True)] if expected != case else []
+                codes = dict(step=step, reason=reason)
+                row = dict(appPid=31, port=port, checked=False, case=expected, failure=codes)
+                for bad in [None, dict(row, appPid=31.0), dict(row, port=port+1), dict(row, case='private'),
+                            dict(row, checked=0), dict(row, extra='private'),
+                            *[dict(row, failure=dict(codes, **change)) for change in (
+                                dict(step='start'), dict(step='private'), dict(reason='private'), dict(reason=['timeout']),
+                                dict(reason='timeout\n'), dict(extra='private'))]]:
+                    session.native.side_effect = first + [bad]
+                    with self.assertRaises(ValueError) as raised:
+                        pf_windows.view(session, None, case, trace)
+                    self.assertNotIn('private', str(raised.exception))
+                    self.assertFalse(list((root / 'cases').iterdir()))
+                    session.case_result.assert_not_called()
+                session.native.side_effect = first + [row]
+                with self.assertRaisesRegex(ValueError, f'{expected}.*{step}.*{reason}'):
+                    pf_windows.view(session, None, case, trace)
+                name = 'cases/' + case + '-error.json'
+                self.assertEqual(json.loads((root / name).read_text())['failure'], codes)
+                self.assertEqual(session.case_result.call_args.args[:3], (case, 'FAIL', [name]))
+                self.assertEqual(session.case_result.call_args.kwargs['viewFailure'], codes)
+
     def test_staged_files_and_no_command_execution(self):
         import runpy
         import view_fixture
@@ -115,8 +163,14 @@ class Views(unittest.TestCase):
             files.update({root / k: v for k, v in view_fixture.files('chatView').items()})
             for path, body in files.items():
                 path.write_text(body)
-                path.chmod(0o600)
+                path.chmod(0o700 if path == root / 'synthetic' else 0o600)
             fixture.verify_staged(m)
+            tool = root / 'synthetic'
+            self.assertTrue(tool.read_bytes().startswith(b'#!/usr/bin/python3 -IB\n'))
+            tool.chmod(0o600)
+            with self.assertRaises(ValueError):
+                fixture.verify_staged(m)
+            tool.chmod(0o700)
             respond = runpy.run_path(root / 'words.py')['respond']
             script = json.loads((root / 'script.json').read_text())
             send = lambda **cmd: list(respond({'command': cmd}, script, root))
@@ -161,11 +215,11 @@ class Views(unittest.TestCase):
         from common import ps_command
         source = (BASE / 'native-cdp.ps1').read_text(encoding='ascii')
         helpers = source[source.index('$pageReasons=@('):source.index('$checks=@{')]
-        body = source[source.index('    if ($view) {'):source.index("$failure.reason='mainRoute'")]
+        body = source[source.index('  $checks=@{'):source.index("$failure.reason='mainRoute'\n    $draftMain")]
+        body += source[source.index('  } catch {\n    # No more input'):source.index('  exit\n}\n$pages=')]
         script = r"""
 $ErrorActionPreference='Stop'
 $Port=39001
-$view='noteView'
 $owners=@(31)
 $draftBinding='test'
 $draftScript='fixed'
@@ -174,7 +228,11 @@ function Page($id,$path) {
   @{id=$id;url='http://tauri.localhost'+$path;webSocketDebuggerUrl="ws://127.0.0.1:$Port/devtools/page/$id"}
 }
 function Read-Pages {
+  if ($case -eq 'single') {return Page 'm' '/agents'}
+  if (!$log.steps.Count) {return (Page 'm' '/agents'),(Page 'c' '/popout/capture')}
   $m=Page 'm' '/notes'
+  if ($view -eq 'chatView') {$m=Page 'm' '/agents'}
+  if ($view -eq 'runView') {$m=Page 'm' '/runs'}
   $c=Page 'c' '/popout/capture'
   switch($case) {
     extra { Page 'x' '/agents' }
@@ -188,28 +246,48 @@ function Read-Pages {
 function Invoke-Page($page,$expression) {
   if ($page.id -cne 'm') {throw 'wrong window'}
   $log.steps+=$expression.Split('"')[1]
-  if ($case -eq 'interrupted') {return 'interrupted'}
+  if ($case -in @('interrupted','returnInterrupted')) {return 'interrupted'}
+  if ($case -eq 'returnOk') {return ('checked/'+$m.agentIds[0])}
+  if ($case -eq 'returnWrong') {return ('checked/a'+'2'*32)}
   return 'checked'
 }
 """ + helpers + r"""
 function Scenario($case) {
-  $failure=@{}
-  $targets=@((Page 'm' '/agents'),(Page 'c' '/popout/capture'))
+  $view=if ($case -like 'return*' -or $case -eq 'chat') {'chatView'} elseif ($case -eq 'run') {'runView'} else {'noteView'}
+  $m=@{agentIds=@(('a'+'1'*32))}
+  $native=@{processes=@()}
+  if ($case -like 'return*') {$native.processes=@(@{purpose='second-launch'})}
   $log=@{steps=@()}
-  try {
-""" + body.replace('$result | ConvertTo-Json -Compress', '$log.done=$result.checked').replace('      exit','      return $log') + r"""
-  } catch { $log.failed=$true }
+  $json=@(& {
+""" + body + r"""
+  })
+  if ($json.Count -ne 1) {throw 'Expected one result'}
+  $result=$json[0] | ConvertFrom-Json
+  if ($result.appPid -ne 31 -or $result.port -ne $Port -or $result.checked -isnot [bool]) {throw 'Invalid result'}
+  if ($result.checked) {$log.done=$true}
+  else {$log.failed=$true; $log.failure=$result.failure; $log.view=$result.case}
   return $log
 }
 $rows=@{}
-foreach($case in 'ok','extra','path','replaced','socket','last','interrupted') { $rows[$case]=Scenario $case }
+foreach($case in 'ok','single','extra','path','replaced','socket','last','interrupted','chat','run',
+        'returnOk','returnWrong','returnInterrupted') { $rows[$case]=Scenario $case }
 $rows | ConvertTo-Json -Depth 4 -Compress
 """
         rows = ps_command(script, timeout=30)
         steps = ['note100', 'note125', 'note150']
         self.assertEqual(rows.pop('ok'), dict(done=True, steps=steps))
+        self.assertEqual(rows.pop('chat'), dict(done=True, steps=['chatStart','chatReserve','chatEnd']))
+        self.assertEqual(rows.pop('run'), dict(done=True, steps=['runView']))
+        self.assertEqual(rows.pop('returnOk'), dict(done=True, steps=['chatReturn']))
+        for name, reason in [('returnWrong','targetIdentity'), ('returnInterrupted','interrupted')]:
+            self.assertEqual(rows.pop(name), dict(failed=True, steps=['chatReturn'], view='chatReturn',
+                                                  failure=dict(step='chatReturn', reason=reason)))
+        self.assertEqual(rows.pop('single'), dict(failed=True, steps=[], view='noteView',
+                                                  failure=dict(step='pages', reason='singlePage')))
         for name, row in rows.items():
-            self.assertEqual(row, dict(failed=True, steps=steps if name == 'last' else steps[:1]), name)
+            self.assertEqual(row['view'], 'noteView')
+            self.assertTrue(row['failed'])
+            self.assertEqual(row['steps'], steps if name == 'last' else steps[:1], name)
 
     def test_chat_counts_and_teardown_survive_the_handover(self):
         with tempfile.TemporaryDirectory() as tmp:

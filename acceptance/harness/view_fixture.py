@@ -5,7 +5,9 @@ from pathlib import Path
 
 VIEWS = ('chatView', 'noteView', 'runView')
 # Only the synthetic protocol. No interpreter for commands, templates or incoming text.
-TOOL = '''import json, sys
+# The daemon requires a direct tool command. Keep isolation and no bytecode in the shebang.
+TOOL = '''#!/usr/bin/python3 -IB
+import json, sys
 from pathlib import Path
 root = Path(__file__).parent
 sys.path.insert(0, str(root))
@@ -65,7 +67,7 @@ TABLE = dict(version=1, id='check', fields=[dict(key='due', type='date', name='D
 
 def files(case):
     if case == 'chatView':
-        return {'tool.py': TOOL, 'words.py': WORDS, 'script.json': SCRIPT}
+        return {'synthetic': TOOL, 'words.py': WORDS, 'script.json': SCRIPT}
     if case == 'noteView':
         return {'s7-table.md': '# s7\n\n~~~devbox-db\n' + json.dumps(TABLE) + '\n~~~\n\ns7-body\n',
                 's7-row.md': '---\ntitle: s7-row\ndevbox-row: check/s7\ndue: 2026-12-26\n---\ns7\n'}
@@ -74,12 +76,13 @@ def files(case):
 
 def pins(root, vault, case):
     folder = Path(vault if case == 'noteView' else root)
-    return {name: dict(path=str(folder / name), sha256=hashlib.sha256(text.encode()).hexdigest())
+    return {name: dict(path=str(folder / name), sha256=hashlib.sha256(text.encode()).hexdigest(),
+                       mode=0o700 if name == 'synthetic' else 0o600)
             for name, text in files(case).items()}
 
 
 def chat_profile(root):
-    return dict(id='s7-chat', label='s7 chat', hooks='synthetic', command=f'/usr/bin/python3 -I -B {root}/tool.py --fixed')
+    return dict(id='s7-chat', label='s7 chat', hooks='synthetic', command=f'{root}/synthetic --fixed')
 
 
 def run_definitions(m):

@@ -14,16 +14,26 @@ Each list needs its own binding. The ordinary runs omit all five.
 - `--cases A1,A2,idle16,A6,A7,M4` records the empty state, registers 16 fixture projects and uses A8's gated close.
   Leave the app in the tray for 600 seconds. `cases/idle16.json` holds one-core CPU and decimal MB of daemon RSS.
   Only these two case files go to the verdict reader, alongside measurements from the same SHA.
-- `--cases A1,A2,chatView,A6,A7,M4` adds only the pinned synthetic tool. It reserves a second instruction, pauses the
+- `--cases A1,A2,chatView,A6,A7,M4` runs the pinned `synthetic` executable with isolated Python and bytecode off.
+  Only that script is executable by its owner. The probe uses synthetic events, including an in-memory paste
+  that leaves the system clipboard untouched. It reserves a second instruction, pauses the
   queue, refuses the request and checks six ordered answer rows and a visible interior row's offset after tray handover.
   The private host socket directory must be absent before staging. Cleanup verifies its identity and removes only the
   recorded task generation's socket after scopes stop. The second
   start shows the original process. A cold process restart remains unmeasured.
 - `--cases A1,A2,noteView,A6,A7,M4` checks a date cell, table and editor focus, and closing the view menu at
-  100%, 125% and 150% app scale. It does not open the system date picker.
+  100%, 125% and 150% app scale. Escape cancels date editing, then leaves the table for the body.
+  It does not open the system date picker.
 - `--cases A1,A2,runView,A6,A7,M4` uses same-named task definitions and a disabled personal schedule. It checks
   the skip policy and sends the fixed personal navigation event to the main window. It never enables the schedule,
   starts either task, or clicks a Windows banner.
+
+For a guarded failure in these last three views, read `cases/<case>-error.json`. A reply bound to the launch
+and case records `failure.step` and `failure.reason`, also in the case's `viewFailure`. The handover check
+uses `chatReturn` in the error and stays under `chatView`. Only known step and reason codes are saved.
+An unrecognized reply or a transport error gives a generic failure without page text.
+When running the unit tests from the separate harness copy, set `S7_WORKTREE` to the checkout as in the
+[preparation instructions](README.md) so the conversation tests can read that revision's tmux configuration.
 
 ## 3. W1 (라): a controller step, not a harness case
 

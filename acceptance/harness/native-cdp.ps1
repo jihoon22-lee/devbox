@@ -190,13 +190,13 @@ if ($Action -eq 'draft') {
     Confirm-DraftTarget $page
     $expression=$draftScript+'("'+$step+'","'+$draftOrigin+'","'+$draftBinding+'")'
     $answer=Invoke-Page $page $expression
-    if ($step -ceq 'chatReturn') {
+    if ($step -ceq 'chatReturn' -and $answer -cmatch '\Achecked/a[0-9a-f]{32}\z') {
       $failure.reason='targetIdentity'
       if ($m.agentIds.Count -ne 1 -or $m.agentIds[0] -cnotmatch '\Aa[0-9a-f]{32}\z' -or
           ![string]::Equals($answer,('checked/'+$m.agentIds[0]),[StringComparison]::Ordinal)) {throw 'Changed chat task'}
       return
     }
-    if ([string]::Equals($answer,'checked',[StringComparison]::Ordinal)) {return}
+    if ($step -cne 'chatReturn' -and [string]::Equals($answer,'checked',[StringComparison]::Ordinal)) {return}
     if ($step -ceq 'notePages' -and $answer -cmatch '\A(blank|loading)\z') {return $answer}
     $failure.reason='invalidReply'
     foreach ($code in $pageReasons) {
@@ -207,6 +207,12 @@ if ($Action -eq 'draft') {
   $checks=@{empty=$false;prompt=$false;reconfirmed=$false;preserved=$false;cancelled=$false;cleared=$false;
             noteOpened=$false;mainAgents=$false;shortcut=$false;mainTools=$false;noteStayed=$false}
   $result=@{appPid=$owners[0];port=$Port;checks=$checks}
+  if ($view) {
+    # Bind even a failure to list pages to this view and this launch.
+    $returning=($view -ceq 'chatView' -and @($native.processes | Where-Object {$_.purpose -ceq 'second-launch'}).Count -eq 1)
+    $result=@{appPid=$owners[0];port=$Port;case=$view;checked=$false}
+    if ($returning) {$result.case='chatReturn'}
+  }
   $failure=@{step='pages';reason='pages'}
   try {
     $targets=@(Read-Pages)
@@ -217,14 +223,13 @@ if ($Action -eq 'draft') {
       throw 'Fresh main and capture required'
     }
     if ($view) {
-      $result=@{appPid=$owners[0];port=$Port;case=$view;checked=$false}
-      $returning=($view -ceq 'chatView' -and @($native.processes | Where-Object {$_.purpose -ceq 'second-launch'}).Count -eq 1)
-      if ($returning) {$result.case='chatReturn'}
+      $failure.reason='mainRoute'
       $entry='\Ahttps?://tauri\.localhost/agents(?:\?view=list)?\z'
       if ($returning) {$entry='\Ahttps?://tauri\.localhost/agents(?:\?(?:view=list&)?id=a[0-9a-f]{32}(?:&view=list)?|\?view=list)?\z'}
       $main=@($targets | Where-Object {$_.url -cmatch $entry})
       if ($main.Count -ne 1) {throw 'Expected owned main'}
       $draftOrigin=([Uri]$main[0].url).GetLeftPart([System.UriPartial]::Authority)
+      $failure.reason='captureRoute'
       $hidden=@($targets | Where-Object {($draftOrigin+'/popout/capture').Equals($_.url)})
       if ($hidden.Count -ne 1 -or $main[0].id -eq $hidden[0].id) {throw 'Expected capture'}
       $steps=switch ($view) {
@@ -247,7 +252,7 @@ if ($Action -eq 'draft') {
           'noteView' {'\A/(?:agents(?:\?view=list)?|notes(?:\?path=s7-table\.md)?)\z'}
           'runView' {if ($step -eq 'verify') {'\A/runs\z'} else {'\A/agents(?:\?view=list)?\z'}}
         }
-        if ($route -cnotmatch $allowed) {throw 'Changed route'}
+        if ($route -cnotmatch $allowed) {$failure.reason='route'; throw 'Changed route'}
         if ($step -eq 'verify') {break}
         Invoke-DraftStep $active[0] $step
         $targets=@(Read-Pages)
@@ -255,7 +260,7 @@ if ($Action -eq 'draft') {
       Confirm-Listener
       $result.checked=$true
       $result | ConvertTo-Json -Compress
-      exit
+      return
     }
     $failure.reason='mainRoute'
     $draftMain=@($targets | Where-Object {$_.url -cmatch '^https?://tauri\.localhost/agents(?:\?view=list)?$'})

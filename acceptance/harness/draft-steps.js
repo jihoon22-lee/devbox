@@ -133,12 +133,14 @@
       await act(()=>one('[data-editing] input[type="text"]',pane),el=>key(el,"Escape"));
       await waitFor(()=>!one("[data-editing]",pane));
       const editor=()=>one('[role="textbox"][contenteditable="true"][aria-readonly="false"]',pane);
-      await act(editor,el=>el.focus());
-      check(document.activeElement===editor() && editor().textContent.includes("s7-body"),"editor");
+      // Escape once more on the cell to leave the database block through the editor's key handler.
+      await act(cell,el=>key(el,"Escape"));
+      await waitFor(()=>editor() && document.activeElement===editor());
+      check(editor().textContent.includes("s7-body"),"editor");
       await act(cell);
       check(document.activeElement===cell(),"editor");
       const menu=()=>one('button[aria-label="전체 메뉴"]',pane)||button("전체 메뉴",pane)();
-      await act(menu);
+      await act(menu,el=>key(el,"Enter"));
       await act(()=>one('[role="menu"]'),el=>key(el,"Escape"));
       await waitFor(()=>!dialogs().length && document.activeElement===menu());
       s.scale=scale;
@@ -154,7 +156,7 @@
       }
       const schedule=await waitFor(()=>one('[data-run-row="personal/schedule/s7-skip"]'));
       check(schedule.textContent.includes("사용 안 함"),"state");
-      await act(()=>one('button[aria-label="s7-skip 더 보기"]',schedule));
+      await act(()=>one('button[aria-label="s7-skip 더 보기"]',schedule),el=>key(el,"Enter"));
       await act(()=>text('[role="menuitem"]',"예약 사용…"));
       const review=await waitFor(()=>one('[role="dialog"]'));
       await waitFor(()=>review.textContent.includes("s7-same") && text("dt","놓친 예약",review)?.nextElementSibling?.textContent.startsWith("건너뛰기"));
@@ -175,7 +177,12 @@
       const tool=()=>one('[role="combobox"][aria-label="도구"]',form);
       const radio=name=>()=>text("label",name,form)?.querySelector('input[type="radio"]');
       await waitFor(()=>tool()?.title==="s7 chat");
-      await act(radio("프로젝트"));
+      // A radio's native click produces trusted input/change. Use the controlled field's
+      // setter and a plain event so only the synthetic change reaches React.
+      await act(radio("프로젝트"),el=>{
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"checked").set.call(el,true);
+        el.dispatchEvent(new Event("click",{bubbles:true}));
+      });
       const project=()=>one('[role="combobox"][aria-label="프로젝트"]',form);
       if(project()?.title!=="P-TOOLS"){
         await act(project,el=>key(el,"Enter"));
@@ -206,13 +213,19 @@
           check(!s.reserved,"state");
           el.focus();
           guard();
-          check(document.activeElement===el && document.execCommand("insertText",false,"s7-held"),"field");
+          check(document.activeElement===el,"field");
+          // CodeMirror handles a synthetic paste. execCommand produces a trusted input event.
+          const clipboardData=new DataTransfer();
+          clipboardData.setData("text/plain","s7-held");
+          el.dispatchEvent(new ClipboardEvent("paste",{clipboardData,bubbles:true,cancelable:true}));
         });
         await waitFor(()=>editor().textContent==="s7-held");
         await act(()=>[...document.querySelectorAll('button[type="submit"]')].find(el=>/^전송 예약 (Ctrl|Enter)/.test(el.textContent.trim())),
           el=>{check(editor().textContent==="s7-held" && el.textContent.startsWith("전송 예약 "),"field");el.click()});
         await waitFor(()=>queue()?.textContent.includes("전송 예약 1개"));
-        if(queue().hasAttribute("data-folded"))await act(button("전송 예약 1개",queue()));
+        // Only low panes display the fold button, even when data-folded is set.
+        const fold=button("전송 예약 1개",queue());
+        if(queue().hasAttribute("data-folded") && visible(fold()))await act(fold);
         await act(button("예약 멈추기",queue()));
         await waitFor(paused);
         s.reserved=true;

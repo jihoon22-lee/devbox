@@ -391,7 +391,7 @@ def verify_staged(m):
         path = Path(pin['path'])
         if not stat.S_ISREG(path.lstat().st_mode) or path.stat().st_size > 16384 or hashlib.sha256(path.read_bytes()).hexdigest() != pin['sha256']:
             raise ValueError('Changed view fixture bytes')
-        owned.append((path, 0o600))
+        owned.append((path, pin['mode']))
     for path, mode in owned:
         st = path.lstat()
         if path.is_symlink() or st.st_uid != os.getuid() or st.st_mode & 0o777 != mode:
@@ -462,13 +462,13 @@ def stage(sha, evidence, mode, proof, root=None, upgrade=False, extra=None):
     manifest.chmod(0o600)
     create_root(root, token, sha)
 
-    def write_owned(path, text):
+    def write_owned(path, text, mode=0o600):
         data = text.encode()
         m['createdFiles'].append({'path': str(path), 'sha256': hashlib.sha256(data).hexdigest()})
         dump(manifest, m)
         with path.open('xb') as stream:
             stream.write(data)
-        path.chmod(0o600)
+        path.chmod(mode)
 
     def owned_dir(directory):
         m['sealedPaths'].append({'path': str(directory), 'kind': 'directory'})
@@ -486,7 +486,8 @@ def stage(sha, evidence, mode, proof, root=None, upgrade=False, extra=None):
     if m.get('draftProbe'):
         write_owned(vault / DRAFT_NOTE, DRAFT_TEXT)
     for name, text in view_fixture.files(m.get('pfCase')).items():
-        write_owned(Path(m['viewFiles'][name]['path']), text)
+        pin = m['viewFiles'][name]
+        write_owned(Path(pin['path']), text, pin['mode'])
     config = Path(m['configPath'])
     owned_dir(config.parent)
     write_owned(config, m['configText'])
