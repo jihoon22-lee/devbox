@@ -1,0 +1,326 @@
+import { RpcClient } from "../../rpc/client";
+import { decodeFrame, FRAME, jsonFrame, parseStreamFrame, streamFrame } from "../../rpc/frame";
+import { tauriTransport } from "../../rpc/transport-tauri";
+import { TerminalLink } from "./link";
+import { ownWriter } from "./writer";
+
+const native = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: native.invoke, Channel: class {} }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: native.listen }));
+
+function deferred() {
+  let resolve!: () => void;
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<void>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
+
+// Each window has a separate RpcClient and sender. They share the Web Lock
+// until the previous window's callback returns, as in the browser.
+function webLocks() {
+  let held: Promise<void> | undefined;
+  const request = async (_name: string, options: LockOptions, run: LockGrantedCallback) => {
+    if (options.ifAvailable && held) return run(null);
+    const before = held;
+    const release = deferred();
+    held = release.promise;
+    await before;
+    try {
+      if (!options.signal?.aborted) await run({} as Lock);
+    } finally {
+      if (held === release.promise) held = undefined;
+      release.resolve();
+    }
+  };
+  vi.stubGlobal("navigator", { locks: { request } });
+  const channels = new Set<Channel>();
+  class Channel {
+    onmessage?: (event: MessageEvent) => void;
+    constructor() {
+      channels.add(this);
+    }
+    postMessage(data: string) {
+      for (const other of channels) if (other !== this) other.onmessage?.(new MessageEvent("message", { data }));
+    }
+    close() {
+      channels.delete(this);
+    }
+  }
+  vi.stubGlobal("BroadcastChannel", Channel);
+}
+
+const settle = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+const cleanup: (() => void)[] = [];
+beforeEach(() => {
+  vi.useFakeTimers();
+  webLocks();
+  native.listen.mockReset().mockResolvedValue(() => {});
+  native.invoke.mockReset();
+});
+afterEach(async () => {
+  for (const dispose of cleanup.splice(0)) dispose();
+  await settle();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+async function setup(delayedDetach?: Promise<void>, delayedAttach?: Promise<void>) {
+  const leases = new Map<string, { window: string; deliver(frame: Uint8Array): void }>();
+  const first = deferred();
+  const close = deferred();
+  const later = deferred();
+  const accepted: string[] = [];
+  let count = 0;
+  const notify = (state: "closed" | "open", revision: string) => {
+    const attachmentId = native.invoke.mock.calls.find(([name]) => name === "rpc_attach")![1].attachmentId;
+    native.listen.mock.calls[0]![1]({ payload: { attachmentId, state, revision } });
+  };
+  native.invoke.mockImplementation(async (command, args, opts) => {
+    if (command === "rpc_attach") {
+      // Reattaching window A replaces its lease in the native mux.
+      if (count >= 2) for (const [id, lease] of leases) if (lease.window === "A") leases.delete(id);
+      leases.set(args.attachmentId, {
+        window: ++count === 1 ? "A" : count === 2 ? "B" : "replacement",
+        deliver: (frame) => args.onFrame.onmessage(frame.buffer),
+      });
+      return { attachmentId: args.attachmentId, state: "open", revision: "1" };
+    }
+    if (command === "rpc_detach") {
+      const lease = leases.get(args.attachmentId);
+      if (lease?.window === "A" && delayedDetach) {
+        const once = delayedDetach;
+        delayedDetach = undefined;
+        await once;
+      }
+      if (leases.delete(args.attachmentId) && lease) accepted.push(lease.window + ":detach");
+      return;
+    }
+    const id = opts.headers["x-devbox-attachment"];
+    const { window, deliver } = leases.get(id)!;
+    const frame = decodeFrame(args);
+    if (frame.kind === FRAME.stream) {
+      const text = new TextDecoder().decode(parseStreamFrame(frame.body).data);
+      if (window === "A" && text === "a") await first.promise;
+      if (!leases.has(id)) throw new Error("expired lease");
+      accepted.push(window + ":" + text);
+      return;
+    }
+    const msg = JSON.parse(new TextDecoder().decode(frame.body));
+    if (msg.type === "hello") deliver(jsonFrame({ type: "welcome", protocol: 1, version: "v", daemonId: "d" }));
+    if (msg.method === "terminal.attach") {
+      accepted.push(window + ":attach");
+      if (window === "A") await delayedAttach;
+      const result = { streamId: window === "A" ? 1 : 2, cols: 80, rows: 24, extendedKeys: false };
+      deliver(jsonFrame({ type: "response", id: msg.id, result }));
+    }
+    if (msg.type === "streamClose" && window === "A") {
+      await close.promise;
+      accepted.push("A:close");
+    }
+    if (msg.method === "system.ping") await later.promise;
+  });
+  const start = async (second: boolean) => {
+    const client = new RpcClient(tauriTransport(), { version: "v", instance: "test", client: "test" });
+    client.start();
+    await settle();
+    expect(client.state).toBe("ready");
+    const link = new TerminalLink(client, {
+      id: "shared",
+      readOnly: false,
+      sink: { write: (_bytes, ack) => ack(), reset() {} },
+      onInputDropped: vi.fn(),
+      onState: (state) => {
+        if (second && state === "live") link.input("b");
+      },
+    });
+    const writer = ownWriter("shared", false, {
+      open: () => void link.open(80, 24),
+      suspend: () => link.suspend(),
+      elsewhere: vi.fn(),
+      failed: vi.fn(),
+    })!;
+    const leave = () => {
+      link.dispose();
+      writer.dispose();
+    };
+    cleanup.push(() => {
+      leave();
+      client.stop();
+    });
+    await settle();
+    return { client, link, writer, leave };
+  };
+  const a = await start(false);
+  const b = await start(true);
+  expect(accepted).toEqual(["A:attach"]);
+  if (!delayedAttach) {
+    a.link.input("a");
+    a.link.input("\r");
+  }
+  const finish = () =>
+    [...leases.values()].find((lease) => lease.window === "A")!.deliver(streamFrame(1, 1, new Uint8Array()));
+  return { a, b, accepted, first, close, later, notify, finish };
+}
+
+test.each(["take", "unmount"])("%s keeps the lock through earlier input and native streamClose", async (how) => {
+  const { a, b, accepted, first, close, later } = await setup();
+  if (how === "take") b.writer.take();
+  else a.leave();
+  await settle();
+  expect(a.link.inputTarget).toBeUndefined();
+  expect.soft(b.link.inputTarget).toBeUndefined();
+  first.resolve();
+  await settle();
+  expect.soft(accepted).toEqual(["A:attach", "A:a", "A:\r"]);
+  // An unrelated request after streamClose must not extend the wait.
+  void a.client.call("system.ping", {}).catch(() => {});
+  close.resolve();
+  await settle();
+  expect(accepted).toEqual(["A:attach", "A:a", "A:\r", "A:close", "B:attach", "B:b"]);
+  await settle(10_000);
+  expect(a.client.state).toBe("ready");
+  later.resolve();
+});
+
+test("a numbered stream returned after cancellation must finish its native close too", async () => {
+  const reply = deferred();
+  const { b, accepted, close } = await setup(undefined, reply.promise);
+  b.writer.take();
+  await settle();
+  reply.resolve();
+  await settle();
+  expect(b.link.inputTarget).toBeUndefined();
+  close.resolve();
+  await settle();
+  expect(accepted).toEqual(["A:attach", "A:close", "B:attach", "B:b"]);
+});
+
+test.each(["failure", "timeout"])("a stalled sender's %s retires only its own lease", async (mode) => {
+  const { a, b, accepted, first } = await setup();
+  b.writer.take();
+  await settle(9999);
+  expect.soft(b.link.inputTarget).toBeUndefined();
+  if (mode === "failure") first.reject(new Error("closed"));
+  await settle(1);
+  expect(a.client.state).toBe("reconnecting");
+  expect(b.client.state).toBe("ready");
+  first.resolve();
+  await settle(200);
+  expect(a.client.state).toBe("ready");
+  expect(accepted).toEqual(["A:attach", "A:detach", "B:attach", "B:b"]);
+});
+
+test.each(["detached", "replaced"])("an expired sender waits until its native lease is %s", async (mode) => {
+  const detach = deferred();
+  const { a, b, accepted, first } = await setup(detach.promise);
+  b.writer.take();
+  await settle(10_000);
+  expect(a.client.state).toBe("reconnecting");
+  expect.soft(b.link.inputTarget).toBeUndefined();
+  if (mode === "detached") detach.resolve();
+  else detach.reject(new Error("no confirmation"));
+  await settle(199);
+  if (mode === "replaced") expect(b.link.inputTarget).toBeUndefined();
+  await settle(1);
+  expect(a.client.state).toBe("ready");
+  first.resolve();
+  await settle();
+  expect(accepted.slice(-2)).toEqual(["B:attach", "B:b"]);
+});
+
+test.each([254, 255])("overflow with %i more keys cannot bypass lease retirement", async (count) => {
+  const detach = deferred();
+  const { a, b, accepted } = await setup(detach.promise);
+  // 256 frames including the stalled "a" and queued Enter. The overflow
+  // happens either in streamClose or in the last input just before it.
+  for (let n = 0; n < count; n++) a.link.input("x");
+  b.writer.take();
+  await settle();
+  expect(a.client.state).toBe("reconnecting");
+  expect.soft(b.link.inputTarget).toBeUndefined();
+  detach.resolve();
+  await settle();
+  expect(accepted).toEqual(["A:attach", "A:detach", "B:attach", "B:b"]);
+});
+
+test("stopping the RPC provider before its terminal also waits for native detach", async () => {
+  const detach = deferred();
+  const { a, b, accepted } = await setup(detach.promise);
+  a.client.stop();
+  a.leave();
+  await settle();
+  expect.soft(b.link.inputTarget).toBeUndefined();
+  detach.resolve();
+  await settle();
+  expect(accepted).toEqual(["A:attach", "A:detach", "B:attach", "B:b"]);
+});
+
+test.each(["before", "during"])("bridge restart %s a take cannot reuse a lease with an in-flight key", async (when) => {
+  const detach = deferred();
+  const { a, b, accepted, first, notify } = await setup(detach.promise);
+  if (when === "during") {
+    b.writer.take();
+    await settle();
+  }
+  notify("closed", "2");
+  if (when === "before") b.writer.take();
+  notify("open", "3");
+  await settle(199);
+  expect.soft(b.link.inputTarget).toBeUndefined();
+  await settle(1);
+  expect(a.client.state).toBe("ready");
+  expect(b.link.inputTarget).toBeDefined();
+  first.resolve();
+  await settle();
+  expect(accepted).toEqual(["A:attach", "B:attach", "B:b"]);
+  detach.resolve();
+  await settle(10_000);
+  expect(a.client.state).toBe("ready");
+  expect(b.client.state).toBe("ready");
+});
+
+test("an unanswered writable attach keeps its lock until native retirement after the cancellation timeout", async () => {
+  const reply = deferred();
+  const detach = deferred();
+  const { a, b, accepted } = await setup(detach.promise, reply.promise);
+  b.writer.take();
+  await settle(10_000);
+  expect(a.client.state).toBe("reconnecting");
+  expect.soft(b.link.inputTarget).toBeUndefined();
+  detach.resolve();
+  await settle();
+  expect(accepted).toEqual(["A:attach", "A:detach", "B:attach", "B:b"]);
+  reply.resolve();
+  await settle(200);
+  expect(a.client.state).toBe("ready");
+  expect(accepted.at(-1)).toBe("B:b");
+});
+
+test("a remote FIN still waits for queued terminal input without sending another close", async () => {
+  const { b, accepted, first, finish } = await setup();
+  finish();
+  b.writer.take();
+  await settle();
+  expect.soft(b.link.inputTarget).toBeUndefined();
+  first.resolve();
+  await settle();
+  expect(accepted).toEqual(["A:attach", "A:a", "A:\r", "B:attach", "B:b"]);
+});
+
+test("a stopped provider retries a rejected detach for the same lease without reopening it", async () => {
+  const detach = deferred();
+  const { a, b, accepted } = await setup(detach.promise);
+  a.client.stop();
+  a.leave();
+  detach.reject(new Error("unknown detach result"));
+  await settle();
+  expect(b.link.inputTarget).toBeUndefined();
+  await settle(1000);
+  expect(accepted).toEqual(["A:attach", "A:detach", "B:attach", "B:b"]);
+  expect(native.invoke.mock.calls.filter(([cmd]) => cmd === "rpc_attach")).toHaveLength(2);
+  const ids = native.invoke.mock.calls.filter(([cmd]) => cmd === "rpc_detach").map(([, args]) => args.attachmentId);
+  expect(ids).toEqual([ids[0], ids[0]]);
+});

@@ -10,6 +10,8 @@ export interface Transport {
   /** Drop the current connection and retry with backoff. */
   reconnect?(): void;
   send(frame: Uint8Array): void;
+  /** Capture the writer before input or close can synchronously disconnect it. */
+  trackClose?(): (() => Promise<void>) | undefined;
   onFrame(cb: (frame: Uint8Array) => void): () => void;
   onState(cb: (state: TransportState) => void): () => void;
 }
@@ -220,34 +222,49 @@ export class RpcClient {
   ): Promise<ClientStream & { result: Methods[M]["result"] }> {
     if (!this.running || !this.live || !this.welcomed || this.state !== "ready") throw new RpcError("connection_lost");
     const epoch = this.connectionEpoch;
+    const waitForClose =
+      method === "terminal.attach" && "readOnly" in params && !params.readOnly && this.transport.trackClose?.();
     const entry = this.streams.begin(handlers);
-    let result: Methods[M]["result"];
     try {
-      result = await this.call(method, params, { signal: handlers.signal });
-    } catch (error) {
-      this.streams.reject(entry);
-      throw error;
+      let result: Methods[M]["result"];
+      try {
+        result = await this.call(method, params, { signal: handlers.signal });
+      } catch (error) {
+        this.streams.reject(entry);
+        throw error;
+      }
+      if (epoch !== this.connectionEpoch || !this.streams.current(entry)) throw new RpcError("connection_lost");
+      // Apply attachment metadata before synchronous early data replay.
+      try {
+        handlers.onOpened?.(result);
+      } catch (error) {
+        this.streams.reject(entry);
+        this.failConnection(); // The remote stream exists even without buffered early data.
+        throw error;
+      }
+      if (epoch !== this.connectionEpoch || !this.streams.current(entry)) throw new RpcError("connection_lost");
+      let stream: ClientStream;
+      try {
+        stream = this.streams.attach(entry, result);
+      } catch {
+        this.failConnection();
+        throw new RpcError("connection_lost");
+      }
+      // Callbacks while replaying early data may close the connection synchronously.
+      if (epoch !== this.connectionEpoch) throw new RpcError("connection_lost");
+      if (!waitForClose) return { ...stream, result };
+      return {
+        ...stream,
+        result,
+        endAndWait: () => {
+          stream.end();
+          return waitForClose();
+        },
+      };
+    } finally {
+      // A cancelled open may lose its connection before receiving a stream ID.
+      if (waitForClose && epoch !== this.connectionEpoch) await waitForClose();
     }
-    if (epoch !== this.connectionEpoch || !this.streams.current(entry)) throw new RpcError("connection_lost");
-    // Apply attachment metadata before synchronous early data replay.
-    try {
-      handlers.onOpened?.(result);
-    } catch (error) {
-      this.streams.reject(entry);
-      this.failConnection(); // The remote stream exists even without buffered early data.
-      throw error;
-    }
-    if (epoch !== this.connectionEpoch || !this.streams.current(entry)) throw new RpcError("connection_lost");
-    let stream: ClientStream;
-    try {
-      stream = this.streams.attach(entry, result);
-    } catch {
-      this.failConnection();
-      throw new RpcError("connection_lost");
-    }
-    // Callbacks while replaying early data may close the connection synchronously.
-    if (epoch !== this.connectionEpoch) throw new RpcError("connection_lost");
-    return { ...stream, result };
   }
   subscribe<T extends keyof Topics>(
     topic: T,

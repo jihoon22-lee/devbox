@@ -9,6 +9,8 @@ export interface ClientStream {
   write(bytes: Uint8Array, options?: { throwOnFailure?: boolean }): void;
   /** Dispose both directions; FIN only ends the peer's output. */
   end(): void;
+  /** End locally and wait for the ordered transport through streamClose, if queued. */
+  endAndWait?(): Promise<void>;
 }
 interface Entry {
   handlers: StreamHandlers;

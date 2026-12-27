@@ -34,7 +34,7 @@ export class TerminalLink {
   private started = false;
   private disposed = false;
   private attached = false;
-  private opening = new Set<Promise<void>>();
+  private pending = new Set<Promise<void>>();
   private warned = false;
   private recoveries = 1;
   private resizeTimer?: ReturnType<typeof setTimeout>;
@@ -125,7 +125,14 @@ export class TerminalLink {
     if (this.state !== "ended") this.state = undefined;
     this.warned = false;
     this.invalidate();
-    await Promise.allSettled(this.opening);
+    // A late open can queue another close while we wait for its stream ID.
+    while (this.pending.size) await Promise.allSettled(this.pending);
+  }
+  private track(work: Promise<void>) {
+    this.pending.add(work);
+    const remove = () => this.pending.delete(work);
+    void work.then(remove, remove);
+    return work;
   }
   private current(a: Attachment): boolean {
     return !this.disposed && this.attachment === a && !a.closed;
@@ -147,7 +154,9 @@ export class TerminalLink {
   }
   private close(stream: ClientStream | undefined): void {
     try {
-      stream?.end();
+      if (!this.options.readOnly && stream?.endAndWait) {
+        this.track(stream.endAndWait());
+      } else stream?.end();
     } catch {
       /* Already disconnected. */
     }
@@ -201,13 +210,7 @@ export class TerminalLink {
       if (!this.current(a)) return;
     }
     // Only an actual RPC can still return a stream after suspension.
-    const pending = this.attachNow(a);
-    this.opening.add(pending);
-    try {
-      await pending;
-    } finally {
-      this.opening.delete(pending);
-    }
+    await this.track(this.attachNow(a));
   }
   private async attachNow(a: Attachment): Promise<void> {
     this.attached = true;

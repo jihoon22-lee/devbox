@@ -11,6 +11,8 @@ interface Write {
   frame: Uint8Array;
   credit?: Credit;
   send: (frame: Uint8Array) => Promise<void>;
+  pending?: Promise<void>;
+  settle?: () => void;
 }
 function creditOf(frame: Uint8Array): Credit | undefined {
   // Other control messages and every input/request frame are ordering barriers.
@@ -40,12 +42,15 @@ function creditOf(frame: Uint8Array): Credit | undefined {
 export function createOrderedSender(onFailure: () => void) {
   const pending: Write[] = [];
   const credits = new Map<number, Write>();
-  let active = false;
+  let active: Write | undefined;
   let stopped = false;
   let count = 0;
   let bytes = 0;
   const dispose = () => {
     stopped = true;
+    active?.settle?.();
+    active = undefined;
+    for (const write of pending) write.settle?.();
     pending.length = 0;
     credits.clear();
     count = 0;
@@ -61,7 +66,7 @@ export function createOrderedSender(onFailure: () => void) {
     const next = pending.shift();
     if (!next) return;
     if (next.credit && credits.get(next.credit.stream) === next) credits.delete(next.credit.stream);
-    active = true;
+    active = next;
     void (async () => {
       try {
         await next.send(next.frame);
@@ -72,11 +77,29 @@ export function createOrderedSender(onFailure: () => void) {
       if (stopped) return;
       count--;
       bytes -= next.frame.byteLength;
-      active = false;
+      active = undefined;
+      next.settle?.();
       drain();
     })();
   };
   return {
+    get inFlight() {
+      return !!active;
+    },
+    /** Wait only through the current tail. A stalled invoke retires this sender
+     * and discards all later writes, just like an ambiguous rejection. */
+    waitForWrites() {
+      const tail = pending.at(-1) ?? active;
+      if (!tail) return;
+      tail.pending ??= new Promise<void>((resolve) => {
+        const deadline = setTimeout(fail, 10_000);
+        tail.settle = () => {
+          clearTimeout(deadline);
+          resolve();
+        };
+      });
+      return tail.pending;
+    },
     /** False means the frame was dropped; capacity includes the active invocation. */
     enqueue(frame: Uint8Array, send: (frame: Uint8Array) => Promise<void>): boolean {
       if (stopped) return false;

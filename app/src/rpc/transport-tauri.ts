@@ -17,6 +17,8 @@ interface Attachment {
   revision: bigint;
   sender?: ReturnType<typeof createOrderedSender>;
   epoch: number;
+  retired?: Promise<void>;
+  retire?: () => void;
 }
 const DELAYS = [200, 500, 1000, 2000, 5000] as const;
 export function tauriTransport(): Transport {
@@ -24,14 +26,32 @@ export function tauriTransport(): Transport {
   const states = new Set<(state: TransportState) => void>();
   let active = false;
   let attachment: Attachment | undefined;
+  let retirePrevious: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let attempt = 0;
   const emit = (state: TransportState) => {
     for (const cb of states) cb(state);
   };
   const current = (a: Attachment) => active && attachment === a;
-  const detach = (a: Attachment) => {
-    void invoke("rpc_detach", { attachmentId: a.id }).catch(() => {});
+  const detach = (a: Attachment, failures = 0) => {
+    const waiting = () => a.retire && retirePrevious === a.retire;
+    void invoke("rpc_detach", { attachmentId: a.id }).then(
+      () => {
+        a.retire?.();
+        if (waiting()) retirePrevious = undefined;
+      },
+      () => {
+        // A stopped provider may never reopen. Detach is idempotent for
+        // this exact ID, unlike writes whose outcome is unknown.
+        if (waiting())
+          setTimeout(
+            () => {
+              if (waiting()) detach(a, failures + 1);
+            },
+            DELAYS[Math.min(failures, DELAYS.length - 1)],
+          );
+      },
+    );
   };
   const clearWrites = (a: Attachment) => {
     a.sender?.dispose();
@@ -42,6 +62,7 @@ export function tauriTransport(): Transport {
     const old = attachment;
     attachment = undefined;
     if (!old) return;
+    if (old.retire) retirePrevious = old.retire;
     old.open = false;
     clearWrites(old);
     old.off?.();
@@ -72,8 +93,13 @@ export function tauriTransport(): Transport {
     const revision = BigInt(value.revision);
     if (revision <= a.revision) return;
     a.revision = revision;
+    retirePrevious?.();
+    retirePrevious = undefined;
     const isOpen = value.state === "open";
     if (a.open === isOpen) return;
+    // A bridge restart normally keeps the native ID. An in-flight invoke
+    // from a writer could then reach the new bridge under that same ID.
+    if (!isOpen && a.retired && a.sender?.inFlight) return failed(a);
     a.open = isOpen;
     clearWrites(a);
     if (isOpen) {
@@ -165,6 +191,22 @@ export function tauriTransport(): Transport {
       ) {
         throw new Error("Tauri transport queue is full");
       }
+    },
+    trackClose() {
+      const a = attachment;
+      const sender = a?.sender;
+      if (!a || !sender) return;
+      // The IPC already in flight cannot be cancelled. On timeout, keep the
+      // writer until native code has stopped accepting this attachment ID.
+      a.retired ??= new Promise<void>((done) => {
+        a.retire = done;
+      });
+      return async () => {
+        // FIN can close the stream while earlier input is still queued.
+        // RpcClient also resets its streams before dropping the transport.
+        await sender.waitForWrites();
+        if (!current(a)) await a.retired;
+      };
     },
     onFrame(cb) {
       frames.add(cb);
