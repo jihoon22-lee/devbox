@@ -8,6 +8,7 @@ import { buildRouter } from "../../shell/router";
 import { activeSource } from "../../shell/startSource";
 import { TooltipProvider, useToasts } from "../../ui";
 import { activePane, findPane } from "../../workbench/layout";
+import * as workbench from "../../workbench/open";
 import { openTarget } from "../../workbench/open";
 import { resetWorkbench, useWorkbench } from "../../workbench/store";
 import { targetKey } from "../../workbench/target";
@@ -540,7 +541,17 @@ test.each(["conflict", "failure"])("a move opens both recoveries without the old
   await screen.findByRole("button", { name: "Alpha" });
   wire.docs.move(old, moved);
   wire.emit("documents.moved", { from: old, to: moved });
-  await userEvent.click(await screen.findByRole("button", { name: "이전 위치의 초안 열기" }));
+  const recover = () => screen.getByRole("button", { name: "이전 위치의 초안 열기" });
+  await screen.findByRole("button", { name: "이전 위치의 초안 열기" });
+  const open = vi.spyOn(workbench, "openTarget").mockReturnValueOnce(false);
+  await userEvent.click(recover());
+  expect(open).toHaveBeenCalledOnce();
+  open.mockRestore();
+  expect(recover()).toBeEnabled();
+  act(() => {
+    for (let i = 0; i < 6; i++) useToasts.getState().push({ tone: "info", title: "알림" });
+  });
+  await userEvent.click(recover());
   const docs = useDocuments.getState();
   await waitFor(() => expect(docs.find(from)).toMatchObject({ state: "Recovering", recovery: { text: first.text } }));
   act(() => void openTarget(noteTarget(to.path)));

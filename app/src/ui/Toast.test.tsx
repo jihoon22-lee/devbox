@@ -25,6 +25,17 @@ test("expiry is five seconds or ten seconds with undo", () => {
   expect(undo).not.toHaveBeenCalled();
   expect(vi.getTimerCount()).toBe(0);
 });
+test("an unresolved recovery action survives ordinary timers and notices until dismissed", () => {
+  const store = useToasts.getState();
+  const id = store.push({ tone: "danger", title: "복구", action: { label: "열기", run: vi.fn() }, persistent: true });
+  for (let i = 0; i < 8; i++) store.push({ tone: "info", title: "일반 알림" });
+  expect(useToasts.getState().items).toHaveLength(5);
+  vi.advanceTimersByTime(60_000);
+  expect(useToasts.getState().items.map((item) => item.id)).toEqual([id]);
+  store.dismiss(id);
+  expect(useToasts.getState().items).toHaveLength(0);
+  expect(vi.getTimerCount()).toBe(0);
+});
 test("undo removes atomically before callback and rejects stale activation", () => {
   render(<ToastHost />);
   let id = 0;
