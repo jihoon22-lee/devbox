@@ -6,7 +6,7 @@ Windows 11 + WSL에서 여러 프로젝트를 AI 에이전트와 함께 열고·
 - 이전 소스: [v0.9.0 태그](https://github.com/jihoon22-lee/devbox/tree/v0.9.0). 공개 상태는 GitHub Release에서 확인한다.
 - 설계: [01-design](docs/01-design.md)
 - 진행 원장: [PROGRESS](docs/PROGRESS.md)
-- 이 안내는 [1.1.0](docs/superpowers/plans/2026-12-23-devbox-v1.1.0/00-roadmap.md) 기준이다.
+- 이 안내는 [1.1.0](https://github.com/jihoon22-lee/devbox/releases/tag/v1.1.0) 기준이다.
 - 사용 안내: [docs/guide.md](docs/guide.md). 문서 전체는 아래 [문서](#문서)에 있다.
 - 라이선스: MIT([LICENSE](LICENSE)). 함께 배포하는 서드파티 소프트웨어의 고지는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에 있다. 두 파일은 설치 폴더에도 들어간다.
 
@@ -209,7 +209,7 @@ v0.9.0 데이터는 자동으로 옮기지 않는다. 순서는 **새 앱 수동
 - [사용 안내](docs/guide.md): 화면별 흐름, 단축키, 명령줄.
 - [설정 파일 안내](docs/config.md): 설정 파일 네 개의 위치와 키.
 - [SECURITY](SECURITY.md): 보안 범위와 취약점 신고.
-- [끝난 계획과 이전 기록](docs/history.md): 줄이기 전 진행 원장, v1 계획 문서, v0.9 기록.
+- [끝난 계획과 이전 기록](docs/history.md): 줄이기 전 진행 원장, v1.1.0과 v1 재구축 계획, v0.9 기록.
 - [CONVENTIONS](CONVENTIONS.md): 개발 규약.
 
 ## 개발

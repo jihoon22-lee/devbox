@@ -1,11 +1,46 @@
 # 끝난 계획과 이전 기록
 
-v1 재구축의 끝난 계획 문서와 줄이기 전 진행 원장 전문을 가리킨다. 현재 규칙은 [CONVENTIONS](../CONVENTIONS.md), 설계는 [01-design](01-design.md), 진행 상태는 [PROGRESS](PROGRESS.md)다. [v1.1.0 계획](superpowers/plans/2026-12-23-devbox-v1.1.0/00-roadmap.md)에 다음 버전의 설계와 실행 순서를 적었다. 현재 착수 범위는 PROGRESS §1과 [GitHub 이슈](https://github.com/jihoon22-lee/devbox/issues)에 있다(착수는 사용자 지시와 승인된 계획만).
+끝난 계획과 줄이기 전 진행 원장을 모았다. v1.1.0 계획을 마쳤고 지금 진행 중인 계획은 없다. 현재 규칙은 [CONVENTIONS](../CONVENTIONS.md), 설계는 [01-design](01-design.md)에 있다. 착수 범위는 사용자 지시와 [PROGRESS §1](PROGRESS.md#1-현재-위치)에서 확인한다. 열린 후속은 [GitHub 이슈](https://github.com/jihoon22-lee/devbox/issues)에서 관리한다.
 
-- 아래 계획 문서 가운데 `00`·`02`–`09`는 S8-2(2026-11-03)가 트리에서 지웠다(사용자 결정 4). 내용은 S7 머지 커밋 `842fa82e`(#651)와 같다.
-- 계획 10(`10-s7-s8-release.md`)은 1.0.0 공개 뒤 S8-6(2026-11-25)이 트리에서 지웠다. 내용은 `v1.0.0` 태그가 가리키는 main `a09a9966`(#656)과 같다. 위 `842fa82e`가 아니다.
 - 원문은 고정 링크로 보거나 저장소에서 `git show <커밋>:<경로>`로 읽는다.
 - 기록의 PASS·FAIL·NOT_RUN은 그 기록이 적은 source SHA의 결과다. 지금 상태로 읽지 않는다.
+
+## v1.1.0 계획과 기록
+
+[PR #787](https://github.com/jihoon22-lee/devbox/pull/787)의 main 커밋 `1980f1ac`에서 [진행 원장 전문](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/PROGRESS.md#1-현재-위치)을 볼 수 있다. 저장소에서는 `git show 1980f1ac:docs/PROGRESS.md`로 읽는다.
+문서 이름은 모두 [계획 폴더](https://github.com/jihoon22-lee/devbox/tree/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0)를 기준으로 적었다. PR 번호는 계획의 순번이다.
+
+| 문서 | 내용 | 원문 |
+|---|---|---|
+| `00-roadmap.md` | 사용자 결정과 기본값, 요구별 작업 순서 | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/00-roadmap.md) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/00-roadmap.md` |
+| `01-benchmark.md` | 다른 도구와 반복 동작 비교 | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/01-benchmark.md) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/01-benchmark.md` |
+| `02-architecture.md` | 프로젝트와 작업의 관계, 권한과 데이터 이전 | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/02-architecture.md) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/02-architecture.md` |
+| `03-workspace-terminal.md` | 프로젝트 없는 터미널과 작업, 공통 탭과 분할, PR02 상세 과제 | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/03-workspace-terminal.md) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/03-workspace-terminal.md` |
+| `04-agent-runtime.md` | 여섯 도구의 대화와 실행 | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/04-agent-runtime.md) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/04-agent-runtime.md` |
+| `05-agent-experience.md` | 대화 화면과 지난 대화, 인계 | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/05-agent-experience.md) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/05-agent-experience.md` |
+| `06-agent-orchestration.md` | 대화별 작업 위임과 권한 | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/06-agent-orchestration.md) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/06-agent-orchestration.md` |
+| `07-tools-operations.md` | 도구 점검과 실행 목록, 개인 작업과 예약 | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/07-tools-operations.md) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/07-tools-operations.md` |
+| `08-documents.md` | 노트 편집과 작업 연결 | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/08-documents.md) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/08-documents.md` |
+| `09-databases.md` | Markdown에 저장하는 표와 보드 | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/09-databases.md) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/09-databases.md` |
+| `10-reliability.md` | 정확도와 안정성, 회귀 시험 | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/10-reliability.md) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/10-reliability.md` |
+| `11-performance.md` | 성능 목표와 측정 방법 | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/11-performance.md) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/11-performance.md` |
+| `12-acceptance-release.md` | 통합 수용, 릴리스 준비와 공개, 운영 업데이트 | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/12-acceptance-release.md) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/12-acceptance-release.md` |
+| `tasks/pr03-ws-01.md` | PR03 작업 위치와 폴더 보기 | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr03-ws-01.md) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr03-ws-01.md` |
+| `tasks/pr04-ui-01.md` | PR04 공통 탭과 칸 | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr04-ui-01.md) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr04-ui-01.md` |
+| `tasks/pr05-ag-01.md` | PR05 대화 호스트와 Codex | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr05-ag-01.md) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr05-ag-01.md` |
+| `tasks/pr06-ux-01.md` | PR06 대화 화면과 입력 | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr06-ux-01.md) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr06-ux-01.md` |
+| `tasks/pr07-ag-02.md` | PR07 Claude Code | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr07-ag-02.md) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr07-ag-02.md` |
+| `tasks/pr08-ag-03.md` | PR08 Antigravity와 OpenCode | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr08-ag-03.md) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr08-ag-03.md` |
+| `tasks/pr09-ag-04.md` | PR09 Pi와 omp, 직접 등록한 도구 | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr09-ag-04.md) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr09-ag-04.md` |
+| `tasks/pr10-ux-02.md` | PR10 지난 대화와 인계 | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr10-ux-02.md) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr10-ux-02.md` |
+| `tasks/pr11-de-01.md` | PR11 작업 위임 | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr11-de-01.md) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr11-de-01.md` |
+| `tasks/pr12-op-01.md` | PR12 도구 점검과 통합 실행 목록 | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr12-op-01.md) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr12-op-01.md` |
+| `tasks/pr13-op-02.md` | PR13 개인 작업과 예약 | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr13-op-02.md) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr13-op-02.md` |
+| `tasks/pr14-nt-01.md` | PR14 노트 편집기 | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr14-nt-01.md) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr14-nt-01.md` |
+| `tasks/pr15-db-01.md` | PR15 페이지 데이터베이스 | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr15-db-01.md) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr15-db-01.md` |
+| `tasks/pr16-qa-01.md` | PR16 정확도와 안정성 | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr16-qa-01.md) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr16-qa-01.md` |
+| `tasks/pr16-unseen.sha256` | PR16 처음 보는 시험 자료의 SHA-256 | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr16-unseen.sha256) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr16-unseen.sha256` |
+| `tasks/pr17-pf-01.md` | PR17 성능 측정과 통합 수용 | [고정 링크](https://github.com/jihoon22-lee/devbox/blob/1980f1ac474a75cae1319488e58b09e828f4516e/docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr17-pf-01.md) · `git show 1980f1ac:docs/superpowers/plans/2026-12-23-devbox-v1.1.0/tasks/pr17-pf-01.md` |
 
 ## v1.0.5 운영 확인과 원장 이동
 
@@ -15,6 +50,9 @@ v1 재구축의 끝난 계획 문서와 줄이기 전 진행 원장 전문을 �
 - [v1.0.5 공개·운영 배포와 검증 기록 전문](https://github.com/jihoon22-lee/devbox/blob/96ade0880b611f515b72c5291c966069a778ac53/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md) · [개선 결과와 남은 한계](https://github.com/jihoon22-lee/devbox/blob/96ade0880b611f515b72c5291c966069a778ac53/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md#1-현재-위치)
 
 ## v1 계획 문서
+
+- 아래 계획 문서 가운데 `00`·`02`–`09`는 S8-2(2026-11-03)가 트리에서 지웠다(사용자 결정 4). 내용은 S7 머지 커밋 `842fa82e`(#651)와 같다.
+- 계획 10(`10-s7-s8-release.md`)은 1.0.0 공개 뒤 S8-6(2026-11-25)이 트리에서 지웠다. 내용은 `v1.0.0` 태그가 가리키는 main `a09a9966`(#656)과 같다. 위 `842fa82e`가 아니다.
 
 경로는 모두 `docs/superpowers/plans/2026-10-08-devbox-v1/` 아래다.
 
