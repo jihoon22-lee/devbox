@@ -5,18 +5,19 @@ import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { test as base, expect, type Page } from "@playwright/test";
+import { type BrowserContext, test as base, expect, type Page } from "@playwright/test";
 import packageJson from "../package.json" with { type: "json" };
 import { decodeFrame, jsonFrame } from "../src/rpc/frame";
 import type { Methods } from "../src/rpc/gen/rpc";
 import { parseServerMessage } from "../src/rpc/server-message";
+import { appFiles } from "./app-bundle";
 import { measuring, pageInstance, recordOutcome, reservePage } from "./measure-fixtures";
 import { agentHosts, ownedSessions, type ProcessIdentity, stopFixtureGroup } from "./pane-shutdown";
 import { connectFixtureRpc } from "./rpc";
 import { RuntimeResources } from "./runtime-resources";
 import { stopOwnedTmux } from "./tmux-cleanup";
 import { TmuxDiagnostics } from "./tmux-diagnostics";
-import { viteAnnounced } from "./vite-readiness";
+import { privateSite, type Site, withSite } from "./vite-readiness";
 import { endpoints, ViteCache } from "./workers";
 
 let measuredInstance: string | undefined;
@@ -135,6 +136,7 @@ export class Stack {
   readonly ompHome = join(this.home, "omp");
   private readonly web: ReturnType<typeof endpoints>;
   private readonly workerCache?: ViteCache;
+  private site?: Site;
   private ownCache?: ViteCache;
   readonly gatewayUrl: string;
   readonly children: FixtureChild[] = [];
@@ -426,7 +428,7 @@ export class Stack {
     if (index !== -1) this.children.splice(index, 1);
     if (this.daemon === daemon) this.daemon = undefined;
   }
-  async launch() {
+  async launch(site?: Site) {
     await this.startDaemon();
     const binary = process.env.DEVBOX_E2E_BIN as string;
     this.start("gateway", binary, [
@@ -443,34 +445,16 @@ export class Stack {
       if (!this.logs.get("gateway")?.split(/\r?\n/).includes(`dev-gateway ${this.gatewayUrl}`))
         throw new Error("Gateway has not bound");
     });
-    const cache = this.workerCache ?? (this.ownCache ??= new ViteCache());
-    this.start(
-      "vite",
-      process.execPath,
-      [
-        resolve("node_modules/vite/bin/vite.js"),
-        ...(measuring ? ["preview"] : []),
-        "--config",
-        "e2e/vite.config.ts",
-        "--host",
-        this.web.host,
-        "--port",
-        String(this.web.port),
-        "--strictPort",
-      ],
-      {
-        ...this.env,
-        DEVBOX_E2E_VITE_CACHE: cache.ownedPath(),
-        VITE_DEVBOX_INSTANCE: this.instance,
-        VITE_DEVBOX_WS: this.gatewayUrl,
-      },
-    );
-    await this.ready(async () => {
-      if (!viteAnnounced(this.logs.get("vite") ?? "", this.web.port)) throw new Error("Vite has not bound");
-      const response = await fetch(this.web.origin, { signal: AbortSignal.timeout(1_000), redirect: "error" });
-      if (!response.ok) throw new Error(`Vite status ${response.status}`);
-      if (response.headers.get("X-Devbox-E2E-Instance") !== this.instance) throw new Error("Unexpected Vite instance");
-    });
+    if (site) {
+      await this.ready(() => site.probe(this.web));
+      this.site = site;
+    } else {
+      const cache = this.workerCache ?? (this.ownCache ??= new ViteCache());
+      await privateSite(this, this.web, cache, measuring);
+    }
+  }
+  bindContext(context: BrowserContext) {
+    return this.site?.bind(context, this.instance, this.gatewayUrl);
   }
   diagnostics() {
     return [...this.logs]
@@ -524,7 +508,8 @@ export async function chooseScope(page: Page, name: string) {
   await expect(page.getByRole("button", { name: "프로젝트 전환" })).toHaveText(name);
 }
 
-export const test = base.extend<{ stack: Stack; runtimeEnabled: boolean }, { viteCache: ViteCache }>({
+type WorkerSite = { viteCache: ViteCache; site: Site | undefined };
+export const test = base.extend<{ stack: Stack; runtimeEnabled: boolean }, WorkerSite>({
   runtimeEnabled: [false, { option: true }],
   viteCache: [
     async ({}, use) => {
@@ -538,13 +523,26 @@ export const test = base.extend<{ stack: Stack; runtimeEnabled: boolean }, { vit
     },
     { scope: "worker" },
   ],
+  site: [
+    async ({ viteCache }, use, worker) => {
+      if (measuring) return use(undefined);
+      await withSite(viteCache, endpoints(worker.parallelIndex), appFiles(), use);
+    },
+    // The app is already built. Only the private listener belongs to this worker.
+    { scope: "worker", timeout: 120_000 },
+  ],
   baseURL: async ({}, use, info) => use(endpoints(info.parallelIndex).origin),
-  stack: async ({ runtimeEnabled, viteCache }, use, info) => {
+  stack: async ({ runtimeEnabled, viteCache, site, context }, use, info) => {
     if (measuring) reservePage();
     const stack = new Stack({ runtime: runtimeEnabled, parallelIndex: info.parallelIndex, viteCache });
     try {
-      await stack.launch();
-      await use(stack);
+      await stack.launch(site);
+      const script = await stack.bindContext(context);
+      try {
+        await use(stack);
+      } finally {
+        await script?.dispose();
+      }
     } finally {
       let cleaned = false;
       try {
