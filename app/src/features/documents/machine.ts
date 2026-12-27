@@ -59,7 +59,7 @@ export interface Doc {
 export type DocEvent =
   | { type: "open"; key: DocKey; policy: DocPolicy }
   /** null means the device journal was empty. An omitted snapshot is unknown. */
-  | { type: "claimed"; claimed: Claimed; offline?: OfflineEntry | null }
+  | { type: "claimed"; claimed: Claimed; offline?: OfflineEntry | null; retained?: true }
   | { type: "claimFailed"; code: ErrorCode }
   | { type: "edit"; text: string; rewrite?: boolean }
   | { type: "journalTick" }
@@ -490,11 +490,11 @@ export function reduce(d: Doc, e: DocEvent): Step {
       return out({ ...next, state: "Loading" }, [claim(next)]);
     }
     case "claimed": {
-      if (d.state === "Loading" && d.awaitingJournal && e.claimed.leaseId && e.offline === undefined)
-        return out({ ...d, leaseId: e.claimed.leaseId, error: "internal" });
+      if (d.state === "Closed") return out(d);
+      if ((d.awaitingJournal || e.retained) && e.claimed.leaseId && e.offline === undefined)
+        return out(drafts.retryRead(d, e.claimed.leaseId));
       if (d.state === "Loading" || (d.awaitingJournal && e.claimed.leaseId))
         return loaded(d, e.claimed, e.offline ?? undefined);
-      if (d.state === "Closed") return out(d);
       const journal = drafts.reclaimJournal(d, e);
       const step = reclaimed(d, journal);
       if (journal.replay) step.effects.unshift(journal.replay);

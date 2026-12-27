@@ -86,6 +86,30 @@ async function discardInB() {
   expect(daemon.journals.size).toBe(0);
 }
 
+test("taking back a moved read-only tab retries an unavailable journal before editing", async () => {
+  const to = { ...key, path: "taken.ts" };
+  const draft = { kind: "draft", seq: 3, baseRev: null, text: "not on disk" } as const;
+  await journal.put(key, draft);
+  await openBoth();
+  await transfer(a, b);
+  daemon.move(key, to);
+  await settle();
+  expect(a.find(to)).toMatchObject({ state: "ReadOnly", awaitingJournal: true });
+  vi.spyOn(journal, "get").mockRejectedValueOnce(new Error("aborted read"));
+  a.take(to);
+  await settle();
+  expect(a.find(to)).toMatchObject({ state: "Loading", error: "internal", awaitingJournal: true });
+  const before = a.find(to)!.text;
+  a.edit(to, "unverified edit");
+  expect(a.find(to)).toMatchObject({ state: "Loading", text: before });
+  a.dispatch(a.find(to)!.id, { type: "reconnected" });
+  await settle();
+  expect(a.find(to)).toMatchObject({ state: "Recovering", recovery: { text: draft.text } });
+  expect(await journal.get(to)).toEqual(draft);
+  expect(daemon.count("documents.save")).toBe(0);
+  expect(daemon.count("documents.journal_drop")).toBe(0);
+});
+
 async function discardOfflineCopy() {
   await openBoth();
   daemon.disconnect();

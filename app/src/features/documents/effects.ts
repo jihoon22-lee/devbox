@@ -80,6 +80,13 @@ export { movedKey };
 export function createEffectRunner(deps: EffectDeps) {
   const { client, journal, timers, dispatch } = deps;
   const writer = journalWriter(journal);
+  // A conflict action opens the old path as a new tab. Keep just the keys until
+  // that tab confirms what is on the device, even if the toast has gone away.
+  const retained = new Set<string>();
+  const remember = (keys: DocKey[]) => {
+    for (const key of keys) retained.add(keyId(key));
+    return keys;
+  };
   const journalTimers = new Map<string, unknown>();
   const saveTimers = new Map<string, unknown>();
   type Owners = string | string[] | undefined;
@@ -195,6 +202,10 @@ export function createEffectRunner(deps: EffectDeps) {
       }
       // Observe the successor without taking its lease back.
       if (revoked()) return claim(id, { ...e, take: false });
+      if (claimed.leaseId && !handoff && deps.acceptsOffline(id) && retained.has(keyId(e.key))) {
+        if (offline === undefined) return dispatch(id, { type: "claimed", claimed, retained: true });
+        retained.delete(keyId(e.key));
+      }
       dispatch(id, { type: "claimed", claimed, offline });
     } catch (error) {
       if (handoff && !current()) handoff.progress?.("unconfirmed");
@@ -431,14 +442,16 @@ export function createEffectRunner(deps: EffectDeps) {
         // Even listing the draft keys may have failed. Read them when the user asks to recover.
         deps.moveIssue?.({
           status: "failed",
-          read: async () =>
-            (await journal.list()).flatMap(({ key, entry }) =>
+          read: async () => {
+            const keys = (await journal.list()).flatMap(({ key, entry }) =>
               entry.kind === "draft" && movedKey(key, from, to) ? [key] : [],
-            ),
+            );
+            return remember(keys);
+          },
         });
       } else if (conflicts.length) {
         const kept = conflicts.flatMap(({ key, entry }) => (entry.kind === "draft" ? [key] : []));
-        deps.moveIssue?.({ status: "conflict", kept });
+        deps.moveIssue?.({ status: "conflict", kept: remember(kept) });
       }
     },
     track,

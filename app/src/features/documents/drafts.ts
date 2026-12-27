@@ -141,6 +141,10 @@ export function afterMove(d: Doc, key: Doc["key"]): Doc {
   return { ...d, key, state: "Loading", awaitingJournal: true, recovery: undefined };
 }
 
+export function retryRead(d: Doc, leaseId: string): Doc {
+  return { ...d, state: "Loading", readOnly: undefined, leaseId, awaitingJournal: true, error: "internal" };
+}
+
 /** A failed lookup cannot retire a recovery. Otherwise the same draft must still exist,
  * even if another renderer has since acknowledged its separate pending drop. */
 function retainedLocal(d: Doc, entry?: OfflineEntry | null) {
