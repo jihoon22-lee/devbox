@@ -5,6 +5,7 @@ import { useKeptRef } from "../../workbench/kept";
 import { usePane } from "../../workbench/pane";
 import { whenQuiet } from "../documents/composition";
 import { activeEditors } from "../documents/editorStates";
+import { editorText } from "../documents/editorText";
 import { useDocuments } from "../documents/store";
 import { cellPlace } from "./editor/table/keys";
 import type { NoteMode } from "./noteViews";
@@ -64,7 +65,7 @@ export function useNoteScreen(path: string, docId: string | undefined, wanted: N
     if (!view) return turn();
     const leave = () => {
       const place = editorPlace(view);
-      if (wanted === "read") kept.current = { docId, text: view.state.doc.toString(), place };
+      if (wanted === "read") kept.current = { docId, text: editorText(view.state), place };
       return place;
     };
     // The editor stays until there is something to read. The place is for a tab that is left meanwhile.

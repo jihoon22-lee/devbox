@@ -606,3 +606,17 @@
     box-shadow: none;
   }
 }
+
+/* Top-level blocks keep their own flow and can be measured without the
+   neighbouring section's margins. Scrolling is anchored by the reader. */
+.previewBody[data-windowed] {
+  overflow-anchor: none;
+}
+.previewBody [data-reading-section] {
+  display: flow-root;
+}
+.previewBody [data-reading-section][data-resting] {
+  overflow: clip;
+  content-visibility: auto;
+  white-space: pre-line;
+}

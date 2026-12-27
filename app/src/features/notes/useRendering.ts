@@ -43,8 +43,9 @@ function documentAt(path: string, docId: string | undefined) {
 
 /**
  * The rendered Markdown (`notes.render`) of what the document `docId` holds, with the note's path so that
- * relative pictures are found. One request at a time; nothing is kept once it is off or the document went,
- * for a drawing can be several MiB. `now`: the first request does not wait for a rest.
+ * relative pictures are found. One request at a time. Within the mounted pane the reader can reuse
+ * one large drawing across mode switches. Switching documents or disconnecting drops that reference.
+ * `now`: the first request does not wait for a rest.
  */
 export function useRendering(
   path: string,
@@ -55,6 +56,14 @@ export function useRendering(
   const online = state === "ready";
   const [shown, setShown] = useState<{ drawing?: Drawing; error?: { docId: string; text: string } }>({});
   const last = useRef<Drawing>(undefined);
+  const recent = useRef<{ drawing: Drawing; client: typeof client }>(undefined);
+  useEffect(() => {
+    const entry = recent.current;
+    if (!online || entry?.client !== client || entry.drawing.docId !== docId || entry.drawing.path !== path) {
+      recent.current = undefined;
+      last.current = undefined;
+    }
+  }, [docId, path, client, online]);
   const ask = useRef<() => void>(() => {});
 
   useEffect(() => {
@@ -70,10 +79,19 @@ export function useRendering(
     let live = true;
     let failed: string | undefined;
     const read = () => documentAt(path, docId)?.text;
+    const cached = recent.current?.drawing;
+    const reuse = now && cached?.docId === docId && cached.path === path && cached.text === read() ? cached : undefined;
+    // A file referenced by this exact text can change independently. Show
+    // the drawing immediately but check it again if the view stays open.
+    let validate = reuse && reuse.text.includes("![") ? reuse : undefined;
+    if (reuse) {
+      last.current = reuse;
+      setShown({ drawing: reuse });
+    }
     const turn = inTurn(REST_MS, () => {
       const text = read();
       if (text === undefined || text === failed) return undefined;
-      if (last.current?.text === text && last.current.path === path) {
+      if (last.current !== validate && last.current?.text === text && last.current.path === path) {
         // Undo can restore the cached drawing after a different text failed.
         setShown((before) => (before.error ? { drawing: before.drawing } : before));
         return undefined;
@@ -81,8 +99,21 @@ export function useRendering(
       return client.call("notes.render", { path, text }).then(
         (rendered) => {
           // The document can have ended, or another one come, in the meantime.
-          if (!live || read() === undefined) return;
+          if (!live || read() === undefined || (validate && read() !== text)) return;
+          if (
+            validate?.text === text &&
+            last.current === validate &&
+            validate.rendered.html === rendered.html &&
+            validate.rendered.mermaid.length === rendered.mermaid.length &&
+            rendered.mermaid.every((source, i) => source === validate?.rendered.mermaid[i])
+          ) {
+            validate = undefined;
+            setShown((before) => (before.error ? { drawing: before.drawing } : before));
+            return;
+          }
+          validate = undefined;
           last.current = { docId, path, text, rendered };
+          recent.current = now && text.length >= 16 * 1024 ? { drawing: last.current, client } : undefined;
           setShown({ drawing: last.current });
         },
         (failure) => {
@@ -100,7 +131,7 @@ export function useRendering(
       turn.changed(true);
     };
     let seen = read();
-    if (seen !== undefined) turn.changed(now);
+    if (seen !== undefined && (!reuse || validate)) turn.changed(now && !reuse);
     // Read from the store, not as a prop: a key typed draws nothing until the daemon answered.
     const off = useDocuments.subscribe(() => {
       const text = read();
@@ -133,6 +164,9 @@ export function useRendering(
       const spec = toggleTask(view.state, at, checked);
       if (!spec) return false;
       const change = view.state.update(spec);
+      // The DOM box changes immediately, but its serialized HTML still
+      // holds the old check mark. Do not cache it under the edited text.
+      recent.current = undefined;
       drawing.text = change.newDoc.toString();
       view.dispatch(change);
       return true;

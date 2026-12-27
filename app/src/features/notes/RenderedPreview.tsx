@@ -8,6 +8,8 @@ import { dressCallouts, foldCallout } from "./dressCallouts";
 import type { NoteLink } from "./linkTarget";
 import s from "./notes.module.css";
 import { liftMarks, type ReadBlock } from "./readMarks";
+import { sections } from "./readSections";
+import { readWindow } from "./readWindow";
 import { sanitizePreview } from "./safeHtml";
 
 /** Draws each mermaid block from its source list. Strict mode: no HTML labels, no click handlers. */
@@ -63,7 +65,7 @@ export function RenderedPreview({
   /** The box whose `[` is at `at` was pressed. `false` puts it back. */
   onTask?(at: number, checked: boolean): boolean;
   /** The blocks of a note just drawn, before the browser paints them. */
-  onDrawn?(blocks: ReadBlock[]): void;
+  onDrawn?(blocks: ReadBlock[], prepare?: (at: number) => void): void;
   scrollRef?: Ref<HTMLElement>;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -81,10 +83,10 @@ export function RenderedPreview({
   );
   const installed = useRef<RenderedNote | undefined>(undefined);
   const off = locked !== undefined || !onTask;
-  const setBoxes = useRef(() => {});
+  const setBoxes = useRef<(node?: HTMLElement) => void>(() => {});
   useLayoutEffect(() => {
-    setBoxes.current = () => {
-      for (const box of host.current?.querySelectorAll<HTMLInputElement>("input[data-task]") ?? []) {
+    setBoxes.current = (node) => {
+      for (const box of (node ?? host.current)?.querySelectorAll<HTMLInputElement>("input[data-task]") ?? []) {
         if (box.closest("[data-database-host]")) continue;
         box.disabled = off || installed.current !== result;
         box.title = locked ?? "";
@@ -103,6 +105,17 @@ export function RenderedPreview({
       release.current = undefined;
       if (!result) {
         el.replaceChildren();
+        return;
+      }
+      const pieces = callouts && sections(result);
+      if (pieces) {
+        installed.current = result;
+        const windowed = readWindow(el, result, pieces, dressCallouts, (node, current) => {
+          setBoxes.current(node);
+          void drawMermaid(node, result.mermaid, () => live && current());
+        });
+        release.current = windowed.stop;
+        drawn.current?.(windowed.marks, windowed.prepare);
         return;
       }
       const content = sanitizePreview(result.html);

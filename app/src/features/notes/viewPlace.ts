@@ -2,6 +2,7 @@
 import { ChangeSet, type StateEffect, Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { outsideChanges } from "../documents/outsideText";
+import { bySource } from "./blockIndex";
 import { cellPlace, enterTableAt } from "./editor/table/keys";
 import type { ReadBlock } from "./readMarks";
 
@@ -115,7 +116,7 @@ function insetOf(element: HTMLElement, top: number): number {
 function reader(scroller: HTMLElement, blocks: readonly ReadBlock[], doc: Text) {
   const top = scroller.getBoundingClientRect().top;
   // In a raw table the marks do not grow in order.
-  const starts = blocks.map(({ at }) => at).sort((a, b) => a - b);
+  const starts = bySource(blocks);
   const span = (index: number) => {
     const { element } = blocks[index] as ReadBlock;
     const rect = element.getBoundingClientRect();
@@ -131,7 +132,7 @@ function reader(scroller: HTMLElement, blocks: readonly ReadBlock[], doc: Text) 
       const { at, element } = blocks[index] as ReadBlock;
       const edges = span(index);
       const first = doc.lineAt(Math.min(at, doc.length)).number;
-      const next = starts.find((start) => start > at);
+      const next = starts.next(at);
       let last = next === undefined ? doc.lines : doc.lineAt(Math.min(next, doc.length)).number - 1;
       while (last > first && !doc.line(last).text.trim()) last -= 1;
       return { ...edges, inset: insetOf(element, edges.top + top), first, lines: Math.max(1, last - first + 1) };
@@ -145,9 +146,7 @@ const lineTop = ({ top, bottom, inset, lines }: Drawn, line: number) => top + ((
 function topOf(scroller: HTMLElement, blocks: readonly ReadBlock[], doc: Text, pos: number): number | undefined {
   const page = reader(scroller, blocks, doc);
   const line = doc.lineAt(Math.min(pos, doc.length));
-  let found = -1;
-  for (const [index, { at }] of blocks.entries())
-    if (at <= line.to && (found < 0 || at >= (blocks[found] as ReadBlock).at) && page.shown(index)) found = index;
+  const found = bySource(blocks).lastShown(line.to, page.shown);
   if (found < 0) return undefined;
   const drawn = page.draw(found);
   return lineTop(drawn, Math.min(line.number - drawn.first, drawn.lines));

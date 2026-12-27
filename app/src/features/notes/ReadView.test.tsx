@@ -382,3 +382,53 @@ test("a new task made in the middle of a syllable gets it, and the note keeps it
   expect(textOf()).toBe(`${NOTE}하`);
   expect(viewOf().state.doc.toString()).toBe(`${NOTE}하`);
 });
+
+test("a large unchanged note reuses one drawing across mode switches, never across edits", async () => {
+  const first = "# 처음\n\n" + "긴 본문\n".repeat(4_000);
+  wire.docs.write(noteKey("a.md"), first);
+  wire.handlers["notes.render"] = () => ({ html: '<span data-at="0"></span>\n<h1>처음</h1>', mermaid: [] });
+  await openDrawn();
+  const change = async (name: "원문" | "읽기") => {
+    fireEvent.click(screen.getByRole("button", { name }));
+    if (name === "읽기") await screen.findByRole("region", { name });
+    else await waitFor(() => expect(screen.queryByRole("region", { name: "읽기" })).toBeNull());
+  };
+  await change("원문");
+  await change("읽기");
+  expect(wire.requests("notes.render")).toHaveLength(1);
+  await change("원문");
+  act(() => viewOf().dispatch({ changes: { from: 0, insert: "바뀜\n" } }));
+  await change("읽기");
+  expect(wire.requests("notes.render")).toHaveLength(2);
+  expect(textOf()).toBe("바뀜\n" + first);
+});
+
+test("a successful revalidation clears the error even for identical pictures", async () => {
+  const source = "# 처음\n![그림](local.png)\n" + "가".repeat(17_000);
+  wire.docs.write(noteKey("a.md"), source);
+  const drawing = { html: '<span data-at="0"></span>\n<h1>처음</h1>', mermaid: [] };
+  wire.handlers["notes.render"] = () => drawing;
+  await openDrawn();
+  hold();
+  fireEvent.click(screen.getByRole("button", { name: "원문" }));
+  await waitFor(() => expect(screen.queryByRole("region", { name: "읽기" })).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "읽기" }));
+  await asked(1);
+  await waiting[0]?.fail(new RpcError("notes.too_large", { limit: 1 }));
+  const alert = await screen.findByRole("alert");
+  fireEvent.click(within(alert).getByRole("button", { name: "다시 시도" }));
+  await asked(2);
+  await waiting[1]?.answer(drawing);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(page()).toHaveTextContent("처음");
+});
+
+test("a restored connection checks the drawing again for an unchanged document", async () => {
+  await openDrawn();
+  hold();
+  await act(async () => wire.close());
+  await act(async () => wire.connect());
+  await asked(1);
+  await waiting[0]?.answer();
+  expect(page()).toHaveTextContent("처음");
+});

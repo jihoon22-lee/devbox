@@ -1,5 +1,8 @@
 /** What `notes.render` says about the blocks of a note, taken out of the page and handed on. */
+
 import type { Text as Doc } from "@codemirror/state";
+import { bySource } from "./blockIndex";
+import { selectedLines } from "./restingText";
 
 /** A top-level block of the note: where its source begins and what shows it. */
 export interface ReadBlock {
@@ -100,18 +103,28 @@ export function pickedBlocks(root: HTMLElement, blocks: readonly ReadBlock[], do
   );
   let from = Number.POSITIVE_INFINITY;
   let last = -1;
+  let restingEnd = -1;
   while (nodes.nextNode()) {
     if (!picked(nodes.currentNode, range)) continue;
     let node: Node | null = nodes.currentNode;
+    const resting = node instanceof Text && selectedLines(node, range);
+    if (resting) {
+      for (const span of resting) {
+        from = Math.min(from, span.at);
+        restingEnd = Math.max(restingEnd, span.end);
+      }
+      continue;
+    }
     while (node && !starts.has(node)) node = node.parentNode;
     if (!node) continue;
     const at = starts.get(node)!;
     from = Math.min(from, at);
     last = Math.max(last, at);
   }
-  if (last < 0) return "";
+  if (last < 0 && restingEnd < 0) return "";
   // In a raw table the marks do not come in the order of the text.
-  const end = Math.min(doc.length, ...blocks.map(({ at }) => at).filter((at) => at > last));
+  const shownEnd = last < 0 ? -1 : (bySource(blocks).next(last) ?? doc.length);
+  const end = Math.min(doc.length, Math.max(shownEnd, restingEnd));
   const source = doc.sliceString(from, end);
   // Without the blank lines behind the last block. Spaces at the end of its last line are the note's.
   const below = source.indexOf("\n", source.trimEnd().length);
