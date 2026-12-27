@@ -134,6 +134,8 @@ describe.each(["review", "My Skill"])("the command /%s, picked from the list", (
   const stopFirst = async (chat: Chat) => {
     fireEvent.click(instead()!);
     expect(screen.queryByRole("dialog")).toBeNull();
+    // The intent reaches storage under the draft lock before the request leaves.
+    await waitFor(() => expect(chat.wire.requests("agents.interrupt")).toHaveLength(1));
     await act(async () => chat.wire.reply("agents.interrupt", {}));
     chat.show({ state: told });
   };

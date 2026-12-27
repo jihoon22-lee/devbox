@@ -294,20 +294,20 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
                   {rows(ahead)}
                   <QueueEdit feed={feed} task={task} />
                   {rows(behind)}
-                  {lost.map(({ instruction, text, fate, images }) => (
-                    <QueueRow key={instruction} instruction={instruction}>
-                      <div className={s.text}>{text}</div>
-                      <Images task={id} images={images} />
-                      {fate === "reading" ? (
+                  {lost.map((entry) => (
+                    <QueueRow key={entry.owner ?? entry.instruction} instruction={entry.instruction}>
+                      <div className={s.text}>{entry.text}</div>
+                      <Images task={id} images={entry.images} />
+                      {entry.fate === "reading" ? (
                         <p className={s.note}>지시가 어떻게 되었는지 확인하는 중…</p>
                       ) : (
                         <LostNote
                           off={state !== "ready"}
                           restore={() => {
-                            void restore(id, instruction).then((ok) => afterRestore(!!ok));
+                            void restore(id, entry.instruction, entry).then((ok) => afterRestore(!!ok));
                           }}
                           close={() => {
-                            void writing(() => returned(id, instruction)).then(redraw);
+                            void writing(() => returned(id, entry.instruction, entry)).then(redraw);
                           }}
                         />
                       )}

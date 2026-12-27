@@ -1,4 +1,5 @@
-import { changed, SUBMISSIONS_KEY as KEY, type SentParts } from "./submitAttempts";
+import type { Feed } from "./feed";
+import { changed, SUBMISSIONS_KEY as KEY, type SentParts, startAttempt, stopAttempt } from "./submitAttempts";
 import type { SendHow } from "./useSend";
 
 /**
@@ -11,13 +12,97 @@ export interface Submission {
   requestId: string;
   how: SendHow;
 }
+type Calls = { how: SendHow; unresolved: number; inFlight: number };
 export type Sent = Submission & {
   task: string;
   hash: string;
   stamp?: string;
   parts?: SentParts;
+  /** Original words while the editor can already contain a different draft. */
+  copy?: Back;
+  /** Calls that might have reached the daemon. A lost reply or a dead window still counts. */
+  unresolved?: number;
+  /** Calls whose outcome has not been saved yet. Their confirmation may have been cancelled. */
+  inFlight?: number;
+  /** Present only when an old turn is still pending alongside a newer press. */
+  ways?: Calls[];
   outcome?: "unknown" | "dismissed";
 };
+
+export const sameWay = (a: SendHow, b: SendHow) =>
+  a === b || (typeof a === "object" && typeof b === "object" && a.steer === b.steer);
+
+/** One receipt can outlive a turn. A negative reply retires only its own
+ * mode, even if an older call answers first or another window disappeared.
+ * Continue to store one pair of counters for ordinary concurrent presses. */
+function countCalls(
+  row: Sent,
+  previous: Sent | undefined,
+  how: SendHow,
+  result: "start" | "lost" | "refused" | "cancel",
+) {
+  const ways: Calls[] =
+    previous?.ways?.map((way) => ({ ...way })) ??
+    (previous && previous.unresolved !== 0
+      ? [{ how: previous.how, unresolved: previous.unresolved ?? 1, inFlight: previous.inFlight ?? 0 }]
+      : []);
+  let current = ways.find((way) => sameWay(way.how, how));
+  if (result === "start") {
+    if (!current) {
+      current = { how, unresolved: 0, inFlight: 0 };
+      ways.push(current);
+    }
+    current.inFlight++;
+    current.unresolved++;
+  } else if (current?.inFlight) {
+    current.inFlight--;
+    if (result !== "lost") current.unresolved--;
+  }
+  const pending = ways.filter((way) => way.unresolved > 0);
+  row.how = pending.at(-1)?.how ?? how;
+  row.unresolved = pending.reduce((n, way) => n + way.unresolved, 0);
+  const active = pending.reduce((n, way) => n + way.inFlight, 0);
+  if (active) row.inFlight = active;
+  else delete row.inFlight;
+  if (pending.length > 1) row.ways = pending;
+  else delete row.ways;
+  row.outcome = row.unresolved ? "unknown" : "dismissed";
+}
+
+/** A hard close may leave a steer whose button is gone forever. A new
+ * press can use its number only after that turn, never in place of a
+ * recorded lost reply. The daemon rejects a different way under a taken ID. */
+export function afterSteer(held: Sent | undefined, how: SendHow, feed: Partial<Pick<Feed, "conversation">>) {
+  if (!held?.inFlight || held.unresolved !== held.inFlight || typeof held.how !== "object") return false;
+  const chat = feed.conversation?.();
+  return (
+    chat?.id === held.task &&
+    chat.turn?.id !== held.how.steer &&
+    (typeof how === "string" || how.steer === chat.turn?.id)
+  );
+}
+
+/** A confirmation pauses its own call. If it exposes an older intervention,
+ * authorize only the same exception this press already passed. */
+export function confirmsMode(
+  sent: Sent,
+  retry: Sent | undefined,
+  before: Sent | undefined,
+  feed: Partial<Pick<Feed, "conversation">>,
+) {
+  if (!retry) return true;
+  if (retry.requestId !== sent.requestId) return false;
+  if (sameWay(retry.how, sent.how)) return true;
+  return (
+    !!before &&
+    before.requestId === retry.requestId &&
+    sameWay(before.how, retry.how) &&
+    before.inFlight === retry.inFlight &&
+    before.unresolved === retry.unresolved &&
+    afterSteer(retry, sent.how, feed)
+  );
+}
+
 /** A text on its way back to the draft, with the name of the command it was. */
 export interface Back {
   images?: string[];
@@ -26,7 +111,14 @@ export interface Back {
 }
 // A withdrawal and the original submission can be awaiting replies at the
 // same time. Only the owner of a refused withdrawal may undo its backup.
-type Returning = Back & { task: string; instruction: string; owner?: string };
+export type Recovery = Back & { instruction: string; owner?: string };
+type Returning = Recovery & { task: string };
+
+/** An edited reservation may have the same instruction number as a lost
+ * submission. A second withdrawal has a new owner even if the words match. */
+export const sameBody = (a: Back, b: Back) =>
+  a.text === b.text && a.command === b.command && JSON.stringify(a.images ?? []) === JSON.stringify(b.images ?? []);
+export const sameRecovery = (a: Back & { owner?: string }, b: Recovery) => a.owner === b.owner && sameBody(a, b);
 export interface Book {
   sent: Sent[];
   back: Returning[];
@@ -85,8 +177,7 @@ export function sharedBook(): Book | undefined {
     return undefined;
   }
 }
-export function read(): Book {
-  const shared = sharedBook();
+export function read(shared = sharedBook()): Book {
   if (!unsaved) return shared ?? { sent: [], back: [] };
   const { book, answered } = unsaved;
   if (!shared) return book;
@@ -136,6 +227,55 @@ export function latest(sent: Sent[]): Sent[] {
   return sent.filter(
     ({ task, parts, stamp, outcome }) => !!parts || !!stamp || outcome === "unknown" || tasks.includes(task),
   );
+}
+
+/** Reserve the copy and its number in one write. A refusal settles only
+ * the call that received it, even when another caller has already closed. */
+export function reserveCall(book: Book, sent: Sent, active: { requestId: string }[], before?: { stamp?: string }) {
+  const { task, parts, requestId, hash, how } = sent;
+  // The short-lived image lease only needs IDs. Keep the original in one place.
+  const attempt = parts ? startAttempt({ task, parts, requestId, hash, how }) : undefined;
+  if (parts && !attempt) return;
+  const previous = book.sent.find((entry) => entry.requestId === requestId);
+  const next = book.sent.map(
+    (row): Sent =>
+      row.task !== task || active.some((a) => a.requestId === row.requestId) ? row : { ...row, outcome: "dismissed" },
+  );
+  const entry: Sent = {
+    ...sent,
+    copy: previous?.copy ?? sent.copy,
+  };
+  countCalls(entry, previous, how, "start");
+  if (previous) next[book.sent.indexOf(previous)] = entry;
+  else next.push(entry);
+  const stops = book.stops?.filter(
+    (s) => s.task !== task || s.hash !== hash || (s.stamp !== sent.stamp && (!before || s.stamp !== before.stamp)),
+  );
+  if (!write({ ...book, sent: latest(next), stops }, true)) {
+    if (attempt) stopAttempt(attempt.id);
+    return;
+  }
+  return { requestId, attempt, how };
+}
+
+export type Result = "cancel" | "lost" | "answered" | "refused";
+/** After an answer the caller settles the entire receipt. Only a definitive
+ * negative reply decrements the number of independent outstanding calls. */
+export function finishCall(own: ReturnType<typeof reserveCall>, result: Result) {
+  if (!own) return;
+  if (own.attempt) stopAttempt(own.attempt.id);
+  const shared = sharedBook();
+  if (!shared) return "pending";
+  const book = read(shared);
+  const row = book.sent.find((entry) => entry.requestId === own.requestId);
+  if (!row) return "settled";
+  if (result === "answered") return "last";
+  countCalls(row, row, own.how, result);
+  if (!write(book, true)) {
+    if (own.attempt) changed();
+    return "pending";
+  }
+  return row.unresolved === 0 ? "last" : "pending";
 }
 
 export function forgetBook() {

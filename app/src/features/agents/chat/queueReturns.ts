@@ -6,7 +6,7 @@ import { contentText } from "./content";
 import type { Feed } from "./feed";
 import { persistedImages } from "./parts/parts";
 import { askedHere, asRpcError, checkReturn, intoDraft, returned, returning, returns, unanswered } from "./submission";
-import { sharedBook } from "./submitBook";
+import { type Recovery, sameBody, sameRecovery, sharedBook } from "./submitBook";
 import { useFates } from "./useFeed";
 
 /** Instructions this window still waits for the answer about, which settles their texts. */
@@ -15,16 +15,16 @@ const waiting = new Set<string>();
 export class ReturnStorage extends Error {}
 
 /** Never consume the recovery copy until both the draft and the images reached storage. */
-export function restore(task: string, instruction: string) {
-  checkReturn(instruction);
+export function restore(task: string, instruction: string, expected?: Recovery) {
+  if (!expected || askedHere(expected)) checkReturn(instruction);
   return writing(() => {
     if (!sharedBook()) return false;
     const back = returns(task).find((row) => row.instruction === instruction);
-    if (!back) return true;
+    if (!back || (expected && !sameRecovery(back, expected))) return true;
     if (composingDrafts.has(task)) return false;
     intoDraft(task, back.text, back.command, back.images);
     if (sharedDraft(task) !== "same" || !persistedImages(task, back.images ?? [])) return false;
-    returned(task, instruction);
+    returned(task, instruction, back);
     return true;
   });
 }
@@ -37,19 +37,17 @@ export async function takeBack(
 ): Promise<void> {
   // An earlier try whose answer was lost may be what took the row away.
   const backed = await writing(() => {
-    const prior = returns(task).find(({ instruction }) => instruction === id);
+    // A pending submission may carry an older copy of a row edited since.
+    // Only another withdrawal can own a competing recovery copy.
+    const prior = sharedBook()?.back.find((row) => row.task === task && row.instruction === id);
     const owner = crypto.randomUUID();
     const text = contentText(content);
     const command = content.type === "command" ? content.name : undefined;
     const images = content.type === "text" ? content.images : undefined;
-    if (
-      prior &&
-      (prior.text !== text ||
-        prior.command !== command ||
-        JSON.stringify(prior.images ?? []) !== JSON.stringify(images ?? []))
-    )
+    const copy = { instruction: id, text, command, images, owner };
+    if (prior && !sameBody(prior, copy))
       throw new ReturnStorage("결과 확인 필요. 먼저 보관한 글과 전송 예약이 다릅니다. 대화와 예약 목록을 확인하세요.");
-    return returning(task, id, text, command, images, owner) ? { triedBefore: !!prior, owner } : undefined;
+    return returning(task, id, text, command, images, owner) ? { triedBefore: !!prior, copy } : undefined;
   });
   if (!backed) throw new ReturnStorage("전송 예약을 저장하지 못했습니다. 저장 공간을 확인한 뒤 다시 시도하세요.");
   waiting.add(id);
@@ -59,12 +57,12 @@ export async function takeBack(
         ? { type: "settle", instruction: id, delivered: false }
         : { type: "remove", instruction: id, version },
     );
-    if (!(await restore(task, id)))
+    if (!(await restore(task, id, backed.copy)))
       throw new ReturnStorage("결과 확인 필요. 초안에 저장하지 못해 예약한 글을 따로 보관했습니다.");
   } catch (failed) {
     if (failed instanceof ReturnStorage) throw failed;
     const error = asRpcError(failed);
-    if (!unanswered(error) && !backed.triedBefore) await writing(() => returned(task, id, backed));
+    if (!unanswered(error) && !backed.triedBefore) await writing(() => returned(task, id, backed.copy));
     throw error;
   } finally {
     waiting.delete(id);
@@ -80,10 +78,9 @@ export async function changeInstead<T>(task: string, instruction: string, change
   try {
     // The daemon can apply this change and then accept a withdrawal from a
     // different window before our reply arrives. Only settle the old copy.
-    const prior = await writing(() => {
-      const entry = sharedBook()?.back.find((row) => row.task === task && row.instruction === instruction);
-      if (entry) return entry.owner ? { owner: entry.owner } : ("submission" as const);
-    });
+    const prior = await writing(() =>
+      sharedBook()?.back.find((row) => row.task === task && row.instruction === instruction),
+    );
     const done = await change();
     if (prior) await writing(() => returned(task, instruction, prior));
     return done;
@@ -110,15 +107,16 @@ export function useLostReturns(feed: Feed, items: QueuedInstruction[], settled: 
   const away = left.map((entry, index) => ({ ...entry, fate: fates[index]! }));
   // A row that left the list after a lost answer: what became of it decides where its text goes.
   useEffect(() => {
-    for (const { instruction, fate } of away) {
-      if (fate === "notSent" && askedHere(instruction)) void restore(id, instruction).then((ok) => settled(!!ok));
+    for (const entry of away) {
+      const { instruction, fate } = entry;
+      if (fate === "notSent" && askedHere(entry)) void restore(id, instruction, entry).then((ok) => settled(!!ok));
       else if (fate === "sent")
-        void writing(() => returned(id, instruction)).then((row) => {
+        void writing(() => returned(id, instruction, entry)).then((row) => {
           if (row) settled(true);
         });
     }
   });
   // Shown instead: what is still being read, what this window cannot tell, and what another window asked for, whose
   // draft the text is meant for. That window may be closed by now.
-  return away.filter(({ instruction, fate }) => fate !== "sent" && !(fate === "notSent" && askedHere(instruction)));
+  return away.filter((entry) => entry.fate !== "sent" && !(entry.fate === "notSent" && askedHere(entry)));
 }
