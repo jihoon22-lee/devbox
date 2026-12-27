@@ -68,3 +68,20 @@ it("yields while first reading a large open answer and catches up with its closi
   expect(view.result.current?.blocks.map((b) => b.key)).toEqual(expected.blocks.map((b) => b.key));
   expect(view.result.current?.blocks.at(-1)).toMatchObject({ text: expect.stringMatching(/end$/) });
 });
+
+it("returns a completed answer without parsing it again or hiding its unfinished marks", () => {
+  const task = new Map<string, unknown>();
+  const text = head + "**last";
+  const first = mount(text, task, false);
+  const complete = first.result.current;
+  expect(complete?.blocks.at(-1)).toMatchObject({ text: "**last" });
+  first.unmount();
+  const parse = vi.spyOn(parser, "startParse");
+  const again = mount(text, task, false);
+  expect(parse).not.toHaveBeenCalled();
+  expect(again.result.current === complete).toBe(true);
+  again.unmount();
+  // A fresh open stream at that position is still read with the normal hold-back rules.
+  const open = mount(text, task, true);
+  expect(open.result.current?.blocks.at(-1)).toMatchObject({ text: "**last**" });
+});

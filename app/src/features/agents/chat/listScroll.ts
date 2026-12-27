@@ -8,7 +8,7 @@ import { atEnd, endTop, follows, type Scroll } from "./follow";
 import type { JumpTo, ListHandle } from "./listHandle";
 import type { Place } from "./places";
 import { ReadingLine } from "./readingLine";
-import { answersIn, childrenOf, insideOf, positionOf, rowAt, topIn } from "./rowPlace";
+import { answersIn, childrenOf, insideOf, placeInChunk, positionOf, rowAt, topIn } from "./rowPlace";
 import type { SelectedRows } from "./useSelectedRows";
 
 type Virtual = Virtualizer<HTMLDivElement, HTMLDivElement>;
@@ -321,7 +321,7 @@ export class ListScroll implements ListHandle {
     const line = this.line?.now();
     if (!line) return null;
     const { position, offset, chunk } = line;
-    const at = chunk ? { position, offset, chunk: Number(chunk.dataset.chunk) } : { position, offset };
+    const at = chunk ? { position, ...placeInChunk(chunk, offset) } : { position, offset };
     // Not the last row of now: what came since the reader left the end is still to be read.
     return { ...at, last: this.left.last, atMs: Date.now() };
   };

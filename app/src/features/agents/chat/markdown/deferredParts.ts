@@ -4,54 +4,103 @@ import type { Place } from "../places";
 /** When reopening the list, draw the saved chunk before the list measures it. */
 export const ReadingPlace = createContext<Place | undefined>(undefined);
 
-/** One queue per mounted answer. Scrolls take priority over filling in the rest, one part per frame. */
+type Draw = (visible: boolean, height?: number) => void;
+interface Change {
+  visible: boolean;
+  height?: number;
+}
+
+/**
+ * One observer per answer. A part keeps its text off screen, but only draws its formatting close to
+ * the viewport. Replacing a selection endpoint or a focused control would lose it.
+ */
 export function deferredParts() {
-  const pending = new Map<Element, () => void>();
+  const mounted = new Map<Element, Draw>();
+  const held = new Map<Element, Change>();
+  const waiting = new Set<Element>();
   let observer: IntersectionObserver | undefined;
   let frame: number | undefined;
+  let pressed: Node | null = null;
 
-  // Replacing a selection endpoint would collapse the browser selection.
-  const selected = (part: Element) => {
+  const apply = (part: Element, change: Change) => {
+    const draw = mounted.get(part);
+    if (!draw) return;
     const selection = getSelection();
-    return (
-      selection && !selection.isCollapsed && (part.contains(selection.anchorNode) || part.contains(selection.focusNode))
-    );
-  };
-  const next = () => {
-    for (const [part, draw] of pending) {
-      if (selected(part)) continue;
-      // Ref cleanup schedules the next part once this one has committed.
-      startTransition(draw);
+    const selected =
+      selection &&
+      !selection.isCollapsed &&
+      (part.contains(selection.anchorNode) || part.contains(selection.focusNode));
+    if (selected || part.contains(pressed) || part.contains(document.activeElement)) {
+      held.set(part, change);
       return;
     }
-    document.addEventListener("selectionchange", next, { once: true });
+    held.delete(part);
+    draw(change.visible, change.height);
   };
-  const schedule = () => {
-    if (pending.size && frame === undefined) frame = requestAnimationFrame(next);
+  const retry = () => {
+    for (const [part, change] of held) apply(part, change);
+  };
+  const press = (event: PointerEvent) => {
+    pressed = event.target instanceof Node ? event.target : null;
+  };
+  const release = () => {
+    pressed = null;
+    retry();
   };
 
-  return (part: Element, draw: () => void) => {
-    pending.set(part, draw);
+  // Without viewport observations all parts must eventually be formatted.
+  const schedule = () => {
+    if (waiting.size && frame === undefined)
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        const part = waiting.values().next().value;
+        if (!part) return;
+        waiting.delete(part);
+        startTransition(() => apply(part, { visible: true }));
+        schedule();
+      });
+  };
+
+  return (part: Element, draw: Draw) => {
+    if (!mounted.size) {
+      document.addEventListener("selectionchange", retry);
+      document.addEventListener("focusout", retry);
+      document.addEventListener("pointerdown", press, true);
+      document.addEventListener("pointerup", release, true);
+      document.addEventListener("pointercancel", release, true);
+      window.addEventListener("blur", release);
+    }
+    mounted.set(part, draw);
     if (typeof IntersectionObserver !== "undefined") {
       observer ??= new IntersectionObserver(
         (entries) => {
-          for (const entry of entries)
-            if (entry.isIntersecting && !selected(entry.target)) pending.get(entry.target)?.();
+          for (const { target, isIntersecting, boundingClientRect } of entries)
+            apply(target, { visible: isIntersecting, height: boundingClientRect.height });
         },
-        { rootMargin: "100%" },
+        { root: part.closest('[role="log"]'), rootMargin: "100% 0px" },
       );
       observer.observe(part);
+    } else {
+      waiting.add(part);
+      schedule();
     }
-    schedule();
     return () => {
-      pending.delete(part);
+      mounted.delete(part);
+      held.delete(part);
+      waiting.delete(part);
       observer?.unobserve(part);
-      document.removeEventListener("selectionchange", next);
-      if (frame !== undefined) {
-        cancelAnimationFrame(frame);
-        frame = undefined;
-        schedule();
-      }
+      if (mounted.size) return;
+      observer?.disconnect();
+      observer = undefined;
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      frame = undefined;
+      pressed = null;
+      document.removeEventListener("selectionchange", retry);
+      document.removeEventListener("focusout", retry);
+      document.removeEventListener("pointerdown", press, true);
+      document.removeEventListener("pointerup", release, true);
+      document.removeEventListener("pointercancel", release, true);
+      window.removeEventListener("blur", release);
     };
   };
 }

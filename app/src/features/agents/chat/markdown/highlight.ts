@@ -53,7 +53,8 @@ export function colouredPart(code: string): string {
     if (newline < 0) return code;
     start = end + 1;
   }
-  return code.slice(0, Math.max(0, start - 1));
+  // A reused capped prefix must not hold the whole code as it stood when the limit was reached.
+  return own(code.slice(0, Math.max(0, start - 1)));
 }
 
 /** The code from `from` to `to`, cut into coloured and plain runs. The tree may end before `to`. */

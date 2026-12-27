@@ -41,6 +41,41 @@ export const chunkAt = (row: HTMLElement, inside: number): HTMLElement | undefin
   boxAt(childrenOf(boxAt(partsOf(row), inside)), inside);
 
 /**
+ * A pending part may use a single text node for several chunks. Measure their actual line
+ * starts only when saving or restoring a place. The usual scroll path still looks at boxes.
+ */
+function startsIn(box: HTMLElement): number[] {
+  const starts = box.dataset.chunkStarts;
+  if (!starts) return [0];
+  const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  const top = box.getBoundingClientRect().top;
+  let text = walker.nextNode() as Text | null;
+  let current = 0;
+  return starts.split(",").map((at) => {
+    const index = Number(at);
+    if (!index) return 0;
+    while (text && current + text.length <= index) {
+      current += text.length;
+      text = walker.nextNode() as Text | null;
+    }
+    if (!text) return box.offsetHeight;
+    range.setStart(text, index - current);
+    range.collapse(true);
+    return Math.max(0, range.getBoundingClientRect().top - top);
+  });
+}
+
+export function placeInChunk(box: HTMLElement, offset: number) {
+  const starts = startsIn(box);
+  const here = Math.max(
+    0,
+    starts.findLastIndex((top) => top <= offset),
+  );
+  return { chunk: Number(box.dataset.chunk) + here, offset: offset - starts[here]! };
+}
+
+/**
  * How far below the top of the row a kept place is. What was open in it then may be folded now, so it is
  * no further than the row, or the piece of its text, is high. `undefined`: its text is not drawn yet.
  */
@@ -51,12 +86,16 @@ export function insideOf(row: HTMLElement, { chunk, offset }: Pick<Place, "chunk
   if (!parts.length && !row.querySelector("button[aria-expanded='false']")) return undefined;
   const number = (each: Element | null) => Number((each as HTMLElement | null)?.dataset.chunk);
   const part = parts.findLast((each) => number(each.firstElementChild) <= chunk);
-  const found = childrenOf(part).find((each) => number(each) === chunk);
+  const found = childrenOf(part).findLast((each) => number(each) <= chunk);
   // The text is another one now, or it is folded.
   if (!found) return 0;
-  const top = topIn(found);
+  const starts = startsIn(found);
+  const index = chunk - number(found);
+  const start = starts[index];
+  if (start === undefined) return 0;
+  const top = topIn(found) + start;
   // What stands below the text belongs to the last piece.
   return found === parts.at(-1)?.lastElementChild
     ? Math.min(top + offset, row.offsetHeight)
-    : top + Math.min(offset, found.offsetHeight);
+    : top + Math.min(offset, (starts[index + 1] ?? found.offsetHeight) - start);
 }

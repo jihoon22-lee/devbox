@@ -5,6 +5,9 @@ import { type Reading, read, readSlowly } from "./read";
 /** A large unread portion is read in slices, even if the answer is still open. */
 const LONG = 256 * 1024;
 const SLICE = 8;
+// The same bytes are read differently while an unfinished delimiter is still arriving.
+// The bounded cache in opened.ts owns the reading, this marker does not extend its lifetime.
+const completed = new WeakSet<Reading>();
 
 interface Last {
   reading: Reading;
@@ -19,11 +22,14 @@ export function useReading(text: string, open: boolean, keep: string): Reading |
   // Thrown while drawing, where the boundary of the row can catch it.
   if (slow.failed) throw slow.failed.error;
   const cached = !last.current && !slow.done && text.length >= 64 * 1024 ? previousReading(opened, keep) : undefined;
-  const prior = slow.done ?? last.current ?? (cached && { reading: cached, open: true });
+  const prior = slow.done ?? last.current ?? (cached && { reading: cached, open: !completed.has(cached) });
   const before = prior?.reading;
   const waiting =
     text.length > LONG &&
-    (!before || (!open && !!cached) || text.length - before.text.length > LONG || !text.startsWith(before.text));
+    (!before ||
+      (!open && !!cached && prior?.open) ||
+      text.length - before.text.length > LONG ||
+      !text.startsWith(before.text));
   const latest = useRef({ text, open });
   latest.current = { text, open };
 
@@ -58,7 +64,8 @@ export function useReading(text: string, open: boolean, keep: string): Reading |
     if (!reading) return;
     last.current = { reading, open };
     if (slow.done) setSlow({});
-    rememberReading(opened, keep, open && text.length >= 64 * 1024 ? reading : undefined);
+    if (!open) completed.add(reading);
+    rememberReading(opened, keep, text.length >= 64 * 1024 ? reading : undefined);
   }, [reading, open, opened, keep, slow.done, text.length]);
   // Keep the committed nodes (and the browser's selection) only for a verified append.
   const mounted = last.current?.reading;

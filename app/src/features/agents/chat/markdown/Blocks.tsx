@@ -2,6 +2,8 @@
 import type { SyntaxNode } from "@lezer/common";
 import { type CSSProperties, createContext, Fragment, type ReactNode, useContext } from "react";
 import { CodeBlock } from "./CodeBlock";
+import { lineCount } from "./codeLines";
+import { FOLD_OVER } from "./cut";
 import { DEPTH, type Draw, inline } from "./inline";
 import s from "./Markdown.module.css";
 import { type Block, startOf } from "./read";
@@ -19,7 +21,7 @@ export interface ChunkContext {
 /** Adds what tells a block apart to the draw context of its nodes. */
 type Place = Draw & { keep: string };
 
-function Code(props: { info: string; code: string; keep: string }) {
+function Code(props: { info: string; code: string; keep: string; source?: Block }) {
   return <CodeBlock {...props} open={useContext(GrowingContext)} />;
 }
 
@@ -61,22 +63,29 @@ const children = (node: SyntaxNode, place: Place, depth: number) => {
   return out;
 };
 
+/** The row and conversation already account for two heading levels. */
+export function headingTag(name: string) {
+  if (name === "ATXHeading1" || name === "SetextHeading1") return "h3";
+  if (name === "ATXHeading2" || name === "SetextHeading2") return "h4";
+  if (name === "ATXHeading3") return "h5";
+  return "h6";
+}
+
 function element(node: SyntaxNode, place: Place, depth: number): ReactNode {
   const source = () => place.text.slice(node.from, node.to);
   if (depth > DEPTH) return <p className={s.literal}>{source()}</p>;
   switch (node.name) {
     case "ATXHeading1":
     case "SetextHeading1":
-      return <h3>{content(node, place, depth)}</h3>;
     case "ATXHeading2":
     case "SetextHeading2":
-      return <h4>{content(node, place, depth)}</h4>;
     case "ATXHeading3":
-      return <h5>{content(node, place, depth)}</h5>;
     case "ATXHeading4":
     case "ATXHeading5":
-    case "ATXHeading6":
-      return <h6>{content(node, place, depth)}</h6>;
+    case "ATXHeading6": {
+      const Heading = headingTag(node.name);
+      return <Heading>{content(node, place, depth)}</Heading>;
+    }
     case "Paragraph":
       return <p>{content(node, place, depth)}</p>;
     case "BulletList":
@@ -151,7 +160,7 @@ function drawBlock(block: Block, { keep, onPath }: ChunkContext): ReactNode {
   const own = `${keep}:${block.key}`;
   switch (block.kind) {
     case "code":
-      return <Code info={block.info} code={block.code} keep={own} />;
+      return <Code info={block.info} code={block.code} keep={own} source={block} />;
     case "text":
       return <div className={s.text}>{block.text}</div>;
     case "table":
@@ -167,21 +176,20 @@ export function drawChunk(chunk: readonly Block[], _index: number, context: Chun
   return chunk.map((block) => <Fragment key={block.key}>{drawBlock(block, context)}</Fragment>);
 }
 
-const lineCount = (text: string, from = 0, to = text.length) => {
-  let count = 1;
-  for (let at = text.indexOf("\n", from); at >= 0 && at < to; at = text.indexOf("\n", at + 1)) count++;
-  return count;
-};
+const heights = new WeakMap<readonly Block[], number>();
 
 /** A guess of the height of a chunk that has not been on screen yet. */
 export function guessedHeight(chunk: readonly Block[]): number {
+  const prior = heights.get(chunk);
+  if (prior !== undefined) return prior;
   let height = 0;
   for (const block of chunk) {
-    if (block.kind === "code") height += Math.min(lineCount(block.code), 40) * 17 + 40;
+    if (block.kind === "code") height += lineCount(block.code, FOLD_OVER) * 17 + 40;
     else if (block.kind === "text") height += Math.ceil(block.text.length / 80) * 21;
-    else if (block.kind === "items") height += lineCount(block.text, block.items[0]?.from, block.items.at(-1)?.to) * 21;
-    else if (block.kind === "table") height += lineCount(block.text, block.node.from, block.node.to) * 29;
-    else height += lineCount(block.text, block.node.from, block.node.to) * 21 + 8;
+    else if (block.kind === "items") height += lineCount(block.text) * 21 + block.items.length * 4;
+    else if (block.kind === "table") height += lineCount(block.text) * 29;
+    else height += lineCount(block.text) * 21 + 8;
   }
+  heights.set(chunk, height);
   return height;
 }
