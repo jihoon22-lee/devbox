@@ -6,6 +6,21 @@ import { preview } from "./plain";
 import type { Block } from "./read";
 
 type Enter = (button: HTMLButtonElement, index: number, copy: boolean) => void;
+type Chunks = readonly (readonly Block[])[];
+
+interface Words {
+  chunks: Chunks;
+  start: number;
+  starts?: string;
+  list: boolean;
+  plain: ReactNode[];
+  firstCode?: number;
+  lastCode: number;
+}
+
+// A development JSX element can retain its owner's entire render. Let the mounted preview
+// own these words, never a chunk or the reading cache. A miss just rebuilds this small group.
+const recent = new WeakMap<readonly Block[], WeakRef<Words>>();
 
 /** A Tab from either side must land on the same Copy button as in the formatted part. */
 function enterCode(first: number, last: number, enter: Enter) {
@@ -25,16 +40,41 @@ function enterCode(first: number, last: number, enter: Enter) {
   );
 }
 
+function PendingText({ words, enter }: { words: Words; enter: Enter }) {
+  const { start, starts, list, plain, firstCode, lastCode } = words;
+  return (
+    <div
+      data-plain-chunk
+      data-chunk={start}
+      data-chunk-starts={starts}
+      className={list ? `${s.text} ${s.listText}` : s.text}
+    >
+      {plain}
+      {firstCode !== undefined && enterCode(firstCode, lastCode, enter)}
+    </div>
+  );
+}
+
 /**
  * Combine adjacent text into one node. Keep each chunk's character offset in that node for
  * rowPlace. Links, paths, folded blocks and other controls still need their own drawing.
  */
 export function pendingChunks(
-  chunks: readonly (readonly Block[])[],
+  chunks: Chunks,
   from: number,
   draw: (chunk: readonly Block[], index: number) => ReactNode,
   enter: Enter,
 ) {
+  const key = chunks[0];
+  const observed = typeof IntersectionObserver !== "undefined";
+  const prior = key && observed && recent.get(key)?.deref();
+  if (
+    prior &&
+    prior.start === from &&
+    prior.chunks.length === chunks.length &&
+    chunks.every((chunk, i) => chunk === prior.chunks[i])
+  )
+    return [<PendingText key={`text.${from}`} words={prior} enter={enter} />];
   const out: ReactNode[] = [];
   let start = from;
   let plain: ReactNode[] = [];
@@ -51,18 +91,18 @@ export function pendingChunks(
   const flush = () => {
     if (!starts.length) return;
     words();
-    out.push(
-      <div
-        key={`text.${start}`}
-        data-plain-chunk
-        data-chunk={start}
-        data-chunk-starts={starts.length > 1 ? starts.join(",") : undefined}
-        className={list ? `${s.text} ${s.listText}` : s.text}
-      >
-        {plain}
-        {firstCode !== undefined && enterCode(firstCode, lastCode, enter)}
-      </div>,
-    );
+    const group = {
+      chunks,
+      start,
+      starts: starts.length > 1 ? starts.join(",") : undefined,
+      list,
+      plain,
+      firstCode,
+      lastCode,
+    };
+    // Only an entirely plain part can be reused. Links and controls always belong to this view.
+    if (key && starts.length > 1 && starts.length === chunks.length) recent.set(key, new WeakRef(group));
+    out.push(<PendingText key={`text.${start}`} words={group} enter={enter} />);
     plain = [];
     starts = [];
     chars = 0;
@@ -99,7 +139,7 @@ export function pendingChunks(
       lastCode = index;
     }
     // With no viewport observations each chunk will be filled in on a later frame.
-    if (typeof IntersectionObserver === "undefined") flush();
+    if (!observed) flush();
   });
   flush();
   return out;

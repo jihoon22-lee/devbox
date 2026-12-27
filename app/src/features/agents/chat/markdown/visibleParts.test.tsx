@@ -5,6 +5,9 @@ import * as blocks from "./Blocks";
 import { ReadingPlace } from "./deferredParts";
 import * as highlight from "./highlight";
 import { Markdown } from "./Markdown";
+import { pendingChunks } from "./pendingChunks";
+import * as plain from "./plain";
+import { read } from "./read";
 
 const watched = new Map<Element, IntersectionObserverCallback>();
 
@@ -94,6 +97,20 @@ it.each([0.9, 1.5])("retains the layout height of a hidden part at zoom %s", (zo
   expect(part.style.height).toBe("2400px");
 });
 
+it("skips layout reads for the first offscreen observation of an already pending part", () => {
+  const { container } = render(<Markdown text={mixed} open keep="22:answer" />);
+  const part = container.querySelector<HTMLElement>("[data-pending-part]")!;
+  const zoom = vi.fn(() => 1.25);
+  Object.defineProperty(part, "currentCSSZoom", { get: zoom });
+  const initial = part.style.height;
+  show(part, false);
+  expect(zoom).not.toHaveBeenCalled();
+  expect(part.style.height).toBe(initial);
+  show(part, true);
+  show(part, false, 2500);
+  expect(part.style.height).toBe("2000px");
+});
+
 it.each([true, false])("keeps the selected text between two distant endpoints (formatted=%s)", (formatted) => {
   const { container } = render(<Markdown text={mixed} open={false} keep="15:answer" />);
   const [first, middle, last] = container.querySelectorAll("[data-part]");
@@ -143,6 +160,47 @@ it("does not run the rich text renderer for each offscreen heading on a return",
   expect(container.querySelector("h4")?.textContent).toBe("제목 0");
   expect(container.querySelectorAll("h4").length).toBe(300);
   expect(rich.mock.calls.length).toBeLessThanOrEqual(50);
+});
+
+it("reuses the pending words and headings of unchanged groups with a fresh keyboard target", () => {
+  const text = mixed.replace("## 제목 0", "# <em>제목</em> 0").replace("## 제목 1", "### **제목** 1");
+  const answer = (text: string) => render(<Markdown text={text} open keep="23:answer" />);
+  const first = answer(text);
+  const offsets = first.container.querySelector("[data-chunk-starts]")!.getAttribute("data-chunk-starts");
+  const oldHeading = first.container.querySelector("h3")!;
+  first.unmount();
+  const words = vi.spyOn(plain, "preview");
+  const headings = vi.spyOn(blocks, "headingTag");
+  const { container } = answer(text + "\n\n끝");
+  expect(words.mock.calls.length).toBeLessThanOrEqual(50);
+  expect(headings.mock.calls.length).toBeLessThanOrEqual(50);
+  const part = container.querySelector("[data-part]")!;
+  expect(part.querySelector("h3")).not.toBe(oldHeading);
+  expect(part.querySelector("h3")?.textContent).toBe("<em>제목</em> 0");
+  expect(part.querySelector("em")).toBeNull();
+  expect(part.querySelector("h5")?.textContent).toBe("제목 1");
+  expect(part.querySelector("[data-chunk-starts]")!.getAttribute("data-chunk-starts")).toBe(offsets);
+  expect(container.textContent).toContain("x = 114;");
+  expect(container.textContent).toContain("끝");
+  act(() => part.querySelector("button")!.focus());
+  expect(document.activeElement?.closest("[data-chunk]")?.querySelector("pre")?.textContent).toBe("x = 0;");
+});
+
+it("rejects a preview with a changed middle chunk even if the outer headings are unchanged", () => {
+  const { chunks } = read("# 첫째\n\n~~~\n이전 내용\n~~~\n\n## 둘째", false);
+  const [link] = read("[현재 링크](https://example.com)", false).chunks;
+  const draw = vi.fn(() => (
+    <a key="link" href="https://example.com">
+      현재 링크
+    </a>
+  ));
+  const view = render(<>{pendingChunks(chunks, 0, draw, vi.fn())}</>);
+  expect(view.container.textContent).toContain("이전 내용");
+  const changed = [chunks[0]!, link!, chunks[2]!];
+  view.rerender(<>{pendingChunks(changed, 0, draw, vi.fn())}</>);
+  expect(draw).toHaveBeenCalledWith(link, 1);
+  expect(view.container.textContent).toBe("첫째현재 링크둘째");
+  expect(view.container.querySelector("button")).toBeNull();
 });
 
 it("keeps all code searchable but limits highlighted tokens to visible line groups", async () => {

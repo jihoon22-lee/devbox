@@ -16,6 +16,7 @@ interface Change {
  */
 export function deferredParts() {
   const mounted = new Map<Element, Draw>();
+  const first = new WeakSet<Element>();
   const held = new Map<Element, Change>();
   const waiting = new Set<Element>();
   let observer: IntersectionObserver | undefined;
@@ -72,6 +73,9 @@ export function deferredParts() {
       observer ??= new IntersectionObserver(
         (entries) => {
           for (const { target, isIntersecting, boundingClientRect } of entries) {
+            // A returning answer may have hundreds of parts already showing their preview.
+            // No need to read the zoom or schedule state updates for those still far away.
+            if (first.delete(target) && !isIntersecting && target.hasAttribute("data-pending-part")) continue;
             // The observer reports the scaled box. CSS height uses the unscaled measurement.
             const height = boundingClientRect.height / (target.currentCSSZoom || 1);
             apply(target, { visible: isIntersecting, height });
@@ -79,6 +83,7 @@ export function deferredParts() {
         },
         { root: part.closest('[role="log"]'), rootMargin: "100% 0px" },
       );
+      first.add(part);
       observer.observe(part);
     } else {
       waiting.add(part);
