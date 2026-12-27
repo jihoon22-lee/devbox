@@ -38,12 +38,12 @@ export function useReviewAction(
   task: AgentTask,
   onConflict: (files: string[]) => void,
   /** A missing base or work folder leaves only the session to end. */
-  onEndSession: () => void,
+  onEndSession: (missingGit: boolean) => void,
 ) {
   const trust = useProjectTrust(`${task.id}:${task.projectId}:${task.state}`);
   const ask = useAskFirst();
   const changes = useRpcQuery("agents.changes", { id: task.id }, { enabled: false });
-  const check = useRpcQuery("agents.discard_check", { id: task.id }, { enabled: false });
+  const discardCheck = useRpcQuery("agents.discard_check", { id: task.id }, { enabled: false });
   const merge = useRpcMutation("agents.merge"),
     pr = useRpcMutation("agents.pr"),
     discard = useRpcMutation("agents.discard");
@@ -75,6 +75,15 @@ export function useReviewAction(
         ? teardownFailed(error.detail, "discard")
         : messageFor(error.code, error.detail);
     return `${message.title} ${message.action ?? ""}${error.diagnosticId ? ` · 진단 ${error.diagnosticId}` : ""}`;
+  };
+  const offerSessionEnd = (intent: Intent, error: RpcError | null) => {
+    if (intent.kind !== "discard") return false;
+    const missingGit = error?.code === "agents.no_base_branch";
+    if (!missingGit && !(task.worktreePath && error?.code === "agents.worktree_gone")) return false;
+    setSnapshot(undefined);
+    setNotice("");
+    onEndSession(missingGit);
+    return true;
   };
   const refresh = async (intent: Intent, stamp: number) => {
     // Only a task with a project's rights offers these actions.
@@ -116,7 +125,7 @@ export function useReviewAction(
       }
     }
     const [response, reviewed] = await Promise.all([
-      intent.kind === "discard" ? check.refetch() : changes.refetch(),
+      intent.kind === "discard" ? discardCheck.refetch() : changes.refetch(),
       Promise.allSettled(details),
     ]);
     if (mismatch.current && !response.error && !reviewed.some((result) => result.status === "rejected")) {
@@ -133,16 +142,7 @@ export function useReviewAction(
     }
     if (stamp !== version.current) return;
     setLoading(false);
-    if (
-      intent.kind === "discard" &&
-      (task.worktreePath
-        ? response.error?.code === "agents.worktree_gone"
-        : response.error?.code === "agents.no_base_branch")
-    ) {
-      setSnapshot(undefined);
-      onEndSession();
-      return false;
-    }
+    if (offerSessionEnd(intent, response.error)) return false;
     const failed = reviewed.find((result) => result.status === "rejected");
     if (response.error || !response.data || failed) {
       const error =
@@ -231,8 +231,24 @@ export function useReviewAction(
     } catch (error) {
       if (stamp !== version.current) return;
       const failure = error instanceof RpcError ? error : new RpcError("internal");
+      if (offerSessionEnd(intent, failure)) return;
       setNotice(errorText(failure, intent.kind));
-      if (isProjectTrustError(failure) || failure.code === "agents.worktree_changes_hidden") {
+      if (
+        intent.kind === "discard" &&
+        (failure.code === "agents.not_repo" || failure.code === "agents.unsafe_worktree" || failure.code === "internal")
+      ) {
+        // Metadata can disappear while the confirmation is open. Discard consent
+        // never authorizes closing. Only a fresh read can offer that choice.
+        setSnapshot({ intent });
+        mismatch.current = true;
+        setLoading(true);
+        const current = await discardCheck.refetch();
+        if (stamp !== version.current) return;
+        setLoading(false);
+        if (!offerSessionEnd(intent, current.error) && current.error && current.error.code !== failure.code) {
+          setNotice(`${errorText(failure, intent.kind)}\n${errorText(current.error)}`);
+        }
+      } else if (isProjectTrustError(failure) || failure.code === "agents.worktree_changes_hidden") {
         // Changed commands or hidden edits invalidate the review. Let the user resolve the cause
         // before an explicit recheck obtains a fresh snapshot.
         setSnapshot({ intent });

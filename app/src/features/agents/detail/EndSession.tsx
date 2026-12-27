@@ -47,7 +47,17 @@ export function MissingWorktree({ blocked, onEnd }: { blocked: boolean; onEnd: (
 }
 
 /** The confirmation of [세션 끝내기]. Mounted only while open. */
-export function EndSession({ task, running, onClose }: { task: AgentTask; running: boolean; onClose: () => void }) {
+export function EndSession({
+  task,
+  running,
+  missingGit,
+  onClose,
+}: {
+  task: AgentTask;
+  running: boolean;
+  missingGit?: boolean;
+  onClose: () => void;
+}) {
   const close = useRpcMutation("agents.close");
   const apply = useAgentResult();
   const known = useConversation(feedOf(useRpc(), task.id), (chat) => chat.delegates);
@@ -98,11 +108,13 @@ export function EndSession({ task, running, onClose }: { task: AgentTask; runnin
   const ends = isChat(task)
     ? `${cancel}이 대화를 끝냅니다. 답변 중이거나 도구가 실행해 둔 프로그램이 남아 있으면 먼저 보여 주고 다시 묻습니다. 끝낸 뒤에는 이 대화에 지시할 수 없습니다.${closingNote(task)}${children}`
     : `${stopRunning ? "실행 중인 도구를 끝냅니다. " : ""}작업의 터미널과 그 안에서 실행 중인 프로그램도 함께 끝납니다.`;
-  const left = task.worktreePath
-    ? starting
-      ? `이미 만든 작업 폴더와 ${task.branch} 브랜치, 작업 기록은 그대로 남습니다.`
-      : `${messageText("agents.worktree_gone")} 세션만 끝냅니다. ${task.branch} 브랜치와 Git 등록, 작업 기록은 그대로 남습니다.`
-    : `폴더와 파일은 그대로 남습니다: ${task.workdir}`;
+  const left = missingGit
+    ? `Git에서 비교할 커밋이 없어 변경 내용을 확인할 수 없습니다. 세션만 끝내고 폴더와 파일, 작업 기록은 그대로 남깁니다. ${task.workdir}`
+    : task.worktreePath
+      ? starting
+        ? `이미 만든 작업 폴더와 ${task.branch} 브랜치, 작업 기록은 그대로 남습니다.`
+        : `${messageText("agents.worktree_gone")} 세션만 끝냅니다. ${task.branch} 브랜치와 Git 등록, 작업 기록은 그대로 남습니다.`
+      : `폴더와 파일은 그대로 남습니다: ${task.workdir}`;
   return (
     <>
       <ConfirmDialog
