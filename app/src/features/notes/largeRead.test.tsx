@@ -23,10 +23,123 @@ const body = Array.from({ length: count }, (_, i) => [
   .join("");
 afterEach(cleanup);
 
+test("a compact note with many blocks keeps every title but only installs nearby controls", () => {
+  const html = body.slice(0, body.indexOf(mark(64_000)));
+  expect(html.length).toBeLessThan(96 * 1024);
+  const result = { html, mermaid: [] };
+  for (let n = 0; n < 2; n++) {
+    const view = render(<RenderedPreview result={result} callouts onTask={() => true} />);
+    const root = view.container;
+    expect(root.querySelectorAll("h2")).toHaveLength(64);
+    expect(root.querySelectorAll("table").length).toBeLessThan(32);
+    expect(root.querySelector("input")).toBeEnabled();
+    expect(root.querySelector("[data-resting]")?.textContent).toContain("내용");
+    expect(root.querySelector("img, a[href]")).toBeNull();
+    view.unmount();
+  }
+});
+
 test("a nested source mark among ordinary sections keeps its own selection boundary", () => {
   const nested = mark(280700) + "<table><tbody><tr><td>" + mark(280705) + "inside</td></tr></tbody></table>";
   const html = body.replace(mark(280700), nested);
   expect(sections({ html, mermaid: [] }) === null).toBe(true);
+});
+
+const graph = "graph TD; A-->B";
+const diagram = { source: "```mermaid\n" + graph + "\n```", html: '<div class="mermaid-block" data-idx="0"></div>' };
+const compact = (edge: { source: string; html: string }, first = false) => {
+  const paragraphs = Array.from({ length: 144 }, (_, i) => {
+    const source = String(i).padStart(90, "가");
+    return { source, html: `<p>${source}</p>` };
+  });
+  const rows = first ? [edge, ...paragraphs] : [...paragraphs, edge];
+  const source = rows.map((row) => row.source).join("\n\n");
+  let at = 0;
+  const html = rows
+    .map((row) => {
+      const marker = mark(at);
+      at += row.source.length + 2;
+      return marker + row.html + "\n";
+    })
+    .join("");
+  expect(html.length).toBeGreaterThan(16 * 1024);
+  expect(html.length).toBeLessThan(96 * 1024);
+  return { source, html };
+};
+
+test.each<{ name: string; source: string; html: string; first?: boolean }>([
+  { name: "final diagram", ...diagram },
+  { name: "leading diagram", ...diagram, first: true },
+  { name: "image", source: "![ ](a.png)", html: '<p><img alt=" " src="data:image/png;base64,AAAA"></p>' },
+  { name: "rule", source: "***", html: "<hr>" },
+])("selecting the page includes a resting $name at the source boundary", (edge) => {
+  const { source, html } = compact(edge, edge.first);
+  const doc = linesOf(source);
+  let blocks!: ReadBlock[];
+  let show!: (at: number) => void;
+  const view = render(
+    <RenderedPreview
+      result={{ html, mermaid: [graph] }}
+      callouts
+      onDrawn={(rows, prepare) => {
+        blocks = rows;
+        show = prepare!;
+        if (edge.first) show(doc.length);
+      }}
+    />,
+  );
+  const root = view.getByRole("region");
+  const resting = root.querySelector(`[data-reading-section="${edge.first ? 0 : 4}"][data-resting]`)!;
+  expect(resting).not.toBeNull();
+  const selection = window.getSelection()!;
+  const range = document.createRange();
+  range.selectNodeContents(root);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  try {
+    act(() => show(edge.first ? 0 : doc.length));
+    expect(resting).toHaveAttribute("data-resting");
+    const picked = pickedBlocks(root, blocks, doc);
+    expect(picked.length).toBe(doc.length);
+    expect(picked).toBe(source);
+    if (!edge.first) {
+      range.selectNodeContents(resting);
+      expect(pickedBlocks(root, blocks, doc)).toBe(edge.source);
+      const previous = resting.previousSibling!.lastChild!;
+      range.setStart(previous, previous.textContent!.length - 1);
+      range.setEnd(resting, 0);
+      expect(pickedBlocks(root, blocks, doc)).toBe(source.split("\n\n").at(-2));
+    }
+  } finally {
+    selection.removeAllRanges();
+  }
+});
+
+test("scrolling away and back keeps native details closed or open as the reader left them", () => {
+  const markup = "<details><summary>제목</summary>숨긴 본문</details>";
+  const { html } = compact({ html: markup, source: markup }, true);
+  let show: ((at: number) => void) | undefined;
+  const view = render(
+    <RenderedPreview
+      result={{ html, mermaid: [] }}
+      callouts
+      tabIndex={0}
+      onDrawn={(_, prepare) => {
+        show = prepare;
+      }}
+    />,
+  );
+  const root = view.getByRole("region");
+  for (const open of [true, false]) {
+    const details = root.querySelector("details")!;
+    fireEvent.click(details.querySelector("summary")!);
+    expect(details.open).toBe(open);
+    root.focus();
+    act(() => show?.(14_000));
+    if (!open) expect(root.querySelector("[data-resting]")?.textContent ?? "").not.toContain("숨긴 본문");
+    act(() => show?.(0));
+    expect(root.querySelector("details")?.open).toBe(open);
+  }
 });
 
 test("a large reader materializes the requested section and frees off-screen bodies", () => {
@@ -69,6 +182,9 @@ test("a large reader materializes the requested section and frees off-screen bod
   expect(focused.isConnected).toBe(false);
   view.unmount();
   expect(root.childNodes.length).toBe(0);
+  // The former reader can still be held by a late resize or a pending diagram.
+  show!(200_000);
+  expect(blocks).toHaveLength(0);
 });
 
 test("a nested HTML region is never cut at an inner source mark", () => {
@@ -78,6 +194,36 @@ test("a nested HTML region is never cut at an inner source mark", () => {
   expect(view.container.querySelectorAll("blockquote")).toHaveLength(1);
   expect(view.container.querySelectorAll("blockquote h2")).toHaveLength(count);
   expect(view.container.querySelector("img")).toBeNull();
+});
+
+test("a selection spanning an entire window keeps its endpoints when scrolling away", () => {
+  let show!: (at: number) => void;
+  const view = render(
+    <RenderedPreview
+      result={{ html: body, mermaid: [] }}
+      callouts
+      onDrawn={(_, prepare) => {
+        show = prepare!;
+      }}
+    />,
+  );
+  const headings = view.container.querySelectorAll("h2");
+  const from = headings.item(100).firstChild!;
+  const to = headings.item(140).firstChild!;
+  const range = document.createRange();
+  range.setStart(from, 0);
+  range.setEnd(to, 3);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  try {
+    act(() => show(120_700));
+    act(() => show(299_700));
+    expect(selection.anchorNode).toBe(from);
+    expect(selection.focusNode).toBe(to);
+  } finally {
+    selection.removeAllRanges();
+  }
 });
 
 test("off-screen paragraphs keep their text and selection resolves to the original source", () => {

@@ -98,9 +98,20 @@ export function pickedBlocks(root: HTMLElement, blocks: readonly ReadBlock[], do
     return text.trim() ? text : "";
   }
   const starts = new Map(blocks.map(({ at, element }) => [element as Node, at]));
-  const nodes = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, (node) =>
-    node instanceof Text || node instanceof HTMLImageElement ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP,
-  );
+  const nodes = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, (node) => {
+    if (node instanceof Text || node instanceof HTMLImageElement || node instanceof HTMLHRElement)
+      return NodeFilter.FILTER_ACCEPT;
+    // A pending diagram has no letters yet. For an endpoint inside an
+    // already drawn diagram, let its selected text decide as usual.
+    if (
+      node instanceof HTMLDivElement &&
+      node.classList.contains("mermaid-block") &&
+      !node.contains(range.startContainer) &&
+      !node.contains(range.endContainer)
+    )
+      return NodeFilter.FILTER_ACCEPT;
+    return NodeFilter.FILTER_SKIP;
+  });
   let from = Number.POSITIVE_INFINITY;
   let last = -1;
   let restingEnd = -1;

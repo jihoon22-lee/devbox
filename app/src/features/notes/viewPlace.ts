@@ -1,6 +1,8 @@
 /** Where a note is looked at, so that another view of it can show the same line at the same height. */
 import { ChangeSet, type StateEffect, Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import { activeEditors } from "../documents/editorStates";
+import { editorText } from "../documents/editorText";
 import { outsideChanges } from "../documents/outsideText";
 import { bySource } from "./blockIndex";
 import { cellPlace, enterTableAt } from "./editor/table/keys";
@@ -19,7 +21,14 @@ export interface KeptPlace {
   place: SeenPlace;
 }
 
-export const linesOf = (text: string): Text => Text.of(text.split(/\r\n?|\n/));
+/** The editor stays mounted while reading. An old drawing can still be
+ * visible during a change, so only borrow its line index for the exact text. */
+export function linesOf(text: string, docId?: string): Text {
+  const state = docId ? activeEditors.get(docId)?.state : undefined;
+  return state && state.doc.length === text.length && editorText(state) === text
+    ? state.doc
+    : Text.of(text.split(/\r\n?|\n/));
+}
 
 /** Where a position of the text `from` is in the text `to`. */
 export function movedPos(pos: number, from: string, to: string): number {
@@ -152,8 +161,9 @@ function topOf(scroller: HTMLElement, blocks: readonly ReadBlock[], doc: Text, p
   return lineTop(drawn, Math.min(line.number - drawn.first, drawn.lines));
 }
 
-/** The first block that ends in view, and of a long one the line at the top of the view. */
-export function readPlace(scroller: HTMLElement, blocks: readonly ReadBlock[], doc: Text): SeenPlace {
+/** The first marked block that ends in view, and of a long one the line at the top of the view.
+ * A raw HTML block can extend past its last marked element. */
+function readMarkedPlace(scroller: HTMLElement, blocks: readonly ReadBlock[], doc: Text): SeenPlace | undefined {
   const put = inPage.get(scroller);
   if (put && put.blocks === blocks) {
     const now = topOf(scroller, blocks, doc, put.place.pos) ?? -scroller.scrollTop;
@@ -161,11 +171,32 @@ export function readPlace(scroller: HTMLElement, blocks: readonly ReadBlock[], d
   }
   const page = reader(scroller, blocks, doc);
   const index = blocks.findIndex((_, index) => page.shown(index) && page.bottom(index) > 0);
-  if (index < 0) return { pos: 0, y: 0 };
+  if (index < 0) return;
   const drawn = page.draw(index);
   const line = drawn.top < 0 ? Math.floor((-drawn.top * drawn.lines) / (drawn.bottom - drawn.top)) : 0;
   const at = Math.min((blocks[index] as ReadBlock).at, doc.length);
   return { pos: line ? doc.line(drawn.first + line).from : at, y: lineTop(drawn, line) };
+}
+
+/** A split preview can be scrolled beyond the first element of a final raw HTML block.
+ * Keep its offset from that mark so the redraw measures the right section before scrolling. */
+export function readPreviewPlace(
+  scroller: HTMLElement,
+  blocks: readonly ReadBlock[],
+  doc: Text,
+): SeenPlace | undefined {
+  const place = readMarkedPlace(scroller, blocks, doc);
+  if (place) return place;
+  const last = blocks.findLast(({ element }) => element.getBoundingClientRect().height > 0);
+  if (!last) return;
+  const pos = Math.min(last.at, doc.length);
+  const y = topOf(scroller, blocks, doc, pos);
+  return y === undefined ? undefined : { pos, y };
+}
+
+/** The reading view needs a source position even when returning to the editor. */
+export function readPlace(scroller: HTMLElement, blocks: readonly ReadBlock[], doc: Text): SeenPlace {
+  return readMarkedPlace(scroller, blocks, doc) ?? { pos: 0, y: 0 };
 }
 
 /** Scrolls so that `place` is where it says. */

@@ -53,7 +53,7 @@ export function ReadView({
   const prepare = useRef<((at: number) => void) | undefined>(undefined);
   const cached = useRef<{ text: string; lines: ReturnType<typeof linesOf> } | undefined>(undefined);
   const lines = (text: string) => {
-    if (cached.current?.text !== text) cached.current = { text, lines: linesOf(text) };
+    if (cached.current?.text !== text) cached.current = { text, lines: linesOf(text, drawing?.docId) };
     return cached.current.lines;
   };
   // The place that is held while pictures and diagrams come in late, until the user moves.

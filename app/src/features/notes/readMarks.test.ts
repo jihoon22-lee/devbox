@@ -112,6 +112,15 @@ test("an end before the first letter of a block does not take it: three clicks s
   expect(pick(PAGE, ["끝 문단", 0], ["밖", 0])).toBe("끝 문단");
 });
 
+test("an empty diagram awaiting its SVG counts only when selected", () => {
+  const source = "첫\n\n```mermaid\ngraph TD; A-->B\n```";
+  const html = `${at(0)}<p>첫</p>\n${at(3)}<div class="mermaid-block" data-idx="0"></div>`;
+  expect(pick(html, ["첫", 0], ["첫", 1], source)).toBe("첫");
+  expect(pick(html, ["첫", 0], ["밖", 0], source)).toBe(source);
+  const fallback = html.replace("</div>", "<pre>graph TD; A--&gt;B</pre></div>");
+  expect(pick(fallback, ["첫", 0], ["graph", 0], source)).toBe("첫");
+});
+
 test("nothing selected, or a selection elsewhere, is nothing", () => {
   expect(pick(PAGE, ["제목", 1], ["제목", 1])).toBe("");
   expect(pick(PAGE, ["밖", 0], ["밖", 1])).toBe("");

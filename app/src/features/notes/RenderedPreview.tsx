@@ -3,60 +3,14 @@ import type { RenderedNote } from "../../rpc/gen/rpc";
 import { openExternal } from "../../shell/external";
 import c from "./callouts.module.css";
 import { afterHostFocus, type DatabaseSlot, placeDatabase } from "./database/slot";
-import { drawDiagram } from "./diagram";
 import { dressCallouts, foldCallout } from "./dressCallouts";
 import type { NoteLink } from "./linkTarget";
 import s from "./preview.module.css";
+import { readDiagrams } from "./readDiagrams";
 import { liftMarks, type ReadBlock } from "./readMarks";
 import { sections } from "./readSections";
-import { readWindow } from "./readWindow";
+import { readWindow, trackReadingEnd } from "./readWindow";
 import { sanitizePreview } from "./safeHtml";
-
-/** Draws each mermaid block from its source list. Strict mode: no HTML labels, no click handlers. */
-async function drawMermaid(host: HTMLElement, sources: string[], current: () => boolean) {
-  const blocks = [...host.querySelectorAll<HTMLElement>(".mermaid-block")].filter(
-    (el) => el.dataset.reason !== "budget" && (sources[Number(el.dataset.idx)] ?? "").trim() !== "",
-  );
-  for (const el of blocks) {
-    if (!current()) return;
-    const source = sources[Number(el.dataset.idx)] as string;
-    const result = await drawDiagram(source);
-    if (!current()) return;
-    if ("svg" in result) el.replaceChildren(result.svg);
-    else {
-      const text = document.createElement("pre");
-      text.textContent = source;
-      el.replaceChildren(result.refused, text);
-    }
-  }
-}
-
-/** A reader can reveal several sections together. Give each diagram its full
- * drawing deadline and drop queued sections as soon as they leave the window. */
-function sectionDiagrams(sources: string[]) {
-  const waiting = new Map<HTMLElement, () => boolean>();
-  let drawing = false;
-  const drain = async () => {
-    if (drawing) return;
-    drawing = true;
-    try {
-      for (const [node, current] of waiting) {
-        waiting.delete(node);
-        if (current()) await drawMermaid(node, sources, current);
-      }
-    } finally {
-      drawing = false;
-    }
-  };
-  return (node: HTMLElement, current: () => boolean) => {
-    if (!sources.length || !node.querySelector(".mermaid-block")) return;
-    waiting.set(node, current);
-    void drain();
-    return () => {
-      waiting.delete(node);
-    };
-  };
-}
 
 /** Shared inert HTML/Mermaid renderer; callers own data loading and relative links. */
 export function RenderedPreview({
@@ -129,7 +83,7 @@ export function RenderedPreview({
   useLayoutEffect(() => {
     const el = host.current;
     if (!el) return;
-    let live = true;
+    let diagrams: ReturnType<typeof readDiagrams> | undefined;
     const draw = () => {
       el.removeAttribute("aria-busy");
       installed.current = undefined;
@@ -140,15 +94,25 @@ export function RenderedPreview({
         return;
       }
       const pieces = callouts && sections(result);
+      const end = trackReadingEnd(el);
+      const schedule = readDiagrams(el, result.mermaid, !!pieces, end);
+      diagrams = schedule;
       if (pieces) {
         installed.current = result;
-        const schedule = sectionDiagrams(result.mermaid);
-        const windowed = readWindow(el, result, pieces, dressCallouts, (node, current) => {
-          setBoxes.current(node);
-          return schedule(node, () => live && current());
-        });
+        const windowed = readWindow(
+          el,
+          result,
+          pieces,
+          dressCallouts,
+          (node) => {
+            setBoxes.current(node);
+            return schedule.watch(node);
+          },
+          end,
+        );
         release.current = windowed.stop;
         drawn.current?.(windowed.marks, windowed.prepare);
+        windowed.start();
         return;
       }
       const content = sanitizePreview(result.html);
@@ -156,16 +120,21 @@ export function RenderedPreview({
       if (callouts) dressCallouts(content);
       el.replaceChildren(content);
       installed.current = result;
-      if (database) release.current = placeDatabase(el, blocks, database, besideEditor);
+      const stopEnd = end.watch();
+      const releaseDatabase = database && placeDatabase(el, blocks, database, besideEditor);
+      release.current = () => {
+        stopEnd();
+        releaseDatabase?.();
+      };
       drawn.current?.(blocks);
       setBoxes.current();
-      void drawMermaid(el, result.mermaid, () => live);
+      schedule.watch(el);
     };
     const placed = el.querySelector<HTMLElement>("[data-database-host]");
     if (placed?.contains(document.activeElement) && installed.current !== result) el.setAttribute("aria-busy", "true");
     const cancel = afterHostFocus(placed ?? undefined, draw);
     return () => {
-      live = false;
+      diagrams?.stop();
       cancel();
     };
   }, [result, callouts, database, besideEditor]);

@@ -1,4 +1,8 @@
-import type { ReadingLine, Section } from "./readSections";
+export interface ReadingLine {
+  at: number;
+  text: string;
+  heading?: string;
+}
 
 /** One text node for each group of paragraphs. Keep the offsets of the
  * source blocks within it so selecting a word still selects just its block. */
@@ -7,6 +11,11 @@ interface Span {
   end: number;
   start: number;
   stop: number;
+}
+export interface ReadingText {
+  value: string;
+  offsets: Span[];
+  heading?: string;
 }
 const spans = new WeakMap<Text, Span[]>();
 const entities: Record<string, string> = {
@@ -22,37 +31,43 @@ function letters(line: ReadingLine) {
   return text.includes("&") ? text.replace(/&(?:lt|gt|amp|quot|nbsp|#39);/g, (entity) => entities[entity]!) : text;
 }
 
-export function restingText(section: Section, next: Section | undefined): Node[] {
-  const children: Node[] = [];
+/** Decode and index the text once per rendering. The index holds no DOM
+ * references and replaces the individual input lines after each section. */
+export function groupLines(lines: ReadingLine[], next: number): ReadingText[] {
+  const groups: ReadingText[] = [];
   let value = "";
   let offsets: Span[] = [];
   const flush = (heading?: string) => {
     if (!offsets.length) return;
-    const node = document.createTextNode(value);
-    spans.set(node, offsets);
-    if (heading) {
-      // The scanner accepts only h1 through h6 here; links and controls
-      // are installed by the sanitized, fully rendered version only.
-      const element = document.createElement(heading);
-      element.append(node);
-      children.push(element);
-    } else children.push(node);
+    groups.push({ value, offsets, heading });
     value = "";
     offsets = [];
   };
-  const { lines } = section;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     if (line.heading) flush();
     if (value) value += "\n";
     const start = value.length;
     value += letters(line);
-    const end = lines[i + 1]?.at ?? next?.at ?? Number.POSITIVE_INFINITY;
+    const end = lines[i + 1]?.at ?? next;
     offsets.push({ at: line.at, end, start, stop: value.length });
     if (line.heading) flush(line.heading);
   }
   flush();
-  return children;
+  return groups;
+}
+
+export function restingText(groups: ReadingText[]): Node[] {
+  return groups.map(({ value, offsets, heading }) => {
+    const node = document.createTextNode(value);
+    spans.set(node, offsets);
+    if (!heading) return node;
+    // The scanner accepts only h1 through h6 here; links and controls
+    // are installed by the sanitized, fully rendered version only.
+    const element = document.createElement(heading);
+    element.append(node);
+    return element;
+  });
 }
 
 export function selectedLines(node: Text, range: Range) {

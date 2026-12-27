@@ -1,17 +1,12 @@
 import type { RenderedNote } from "../../rpc/gen/rpc";
-
-export interface ReadingLine {
-  at: number;
-  text: string;
-  heading?: string;
-}
+import { groupLines, type ReadingLine, type ReadingText } from "./restingText";
 
 export interface Section {
   at: number;
   start: number;
   end: number;
   height: number;
-  lines: ReadingLine[];
+  groups: ReadingText[];
   controls?: boolean;
 }
 const layouts = new WeakMap<RenderedNote, Section[] | null>();
@@ -31,9 +26,13 @@ const WHOLE = new Set([
   "form",
   "button",
   "select",
+  // Native disclosure state and its hidden body belong to the same DOM node.
+  "details",
 ]);
 const BREAK = new Set(["br", "li", "p", "tr", "td", "th", "hr", "pre", "div"]);
-const MIN_HTML = 96 * 1024;
+// Compact notes with tables and tasks can have hundreds of blocks well
+// below 96 KiB. The minimum section count below filters out short pages.
+const MIN_HTML = 16 * 1024;
 const MARK = '<span data-at="';
 const END = '"></span>';
 
@@ -46,6 +45,7 @@ const END = '"></span>';
 function scan(html: string): Section[] | null {
   const parts: Section[] = [];
   const stack: string[] = [];
+  let lines: ReadingLine[] = [];
   let line: ReadingLine | undefined;
   let previous = -1,
     next = 0;
@@ -72,12 +72,16 @@ function scan(html: string): Section[] | null {
       previous = at;
       next = close + END.length;
       const prior = parts.at(-1);
-      if (!prior || prior.lines.length >= 36 || start - prior.start >= 24 * 1024) {
-        if (prior) prior.end = start;
-        parts.push({ at, start: prior ? start : 0, end: html.length, height: 0, lines: [] });
+      if (!prior || lines.length >= 36 || start - prior.start >= 24 * 1024) {
+        if (prior) {
+          prior.end = start;
+          prior.groups = groupLines(lines, at);
+          lines = [];
+        }
+        parts.push({ at, start: prior ? start : 0, end: html.length, height: 0, groups: [] });
       }
       line = { at, text: "" };
-      parts.at(-1)!.lines.push(line);
+      lines.push(line);
       parts.at(-1)!.height += 28;
       continue;
     }
@@ -102,9 +106,13 @@ function scan(html: string): Section[] | null {
     } else {
       if (line && !stack.length && /^h[1-6]$/.test(tag)) line.heading = tag;
       if (line && BREAK.has(tag) && line.text) line.text += "\n";
+      // Give visual blocks a selectable span even when this is the only
+      // block in the section. Never copy diagram source into the preview.
+      if (line && tag === "div" && / class="mermaid-block"/.test(html.slice(start, next))) line.text += "다이어그램";
+      if (line && tag === "hr") line.text += "구분선";
       if (line && tag === "img") {
         const label = / alt="([^"]*)"/.exec(html.slice(start, next))?.[1];
-        line.text += label || "그림";
+        line.text += label?.replaceAll("&nbsp;", " ").trim() ? label : "그림";
       }
       if (part) {
         // Only keyboard destinations need an off-screen tab stop. Link attributes
@@ -122,7 +130,9 @@ function scan(html: string): Section[] | null {
       if (!VOID.has(tag)) stack.push(tag);
     }
   }
-  return stack.length || parts.length < 5 ? null : parts;
+  if (stack.length || parts.length < 5) return null;
+  parts.at(-1)!.groups = groupLines(lines, Number.POSITIVE_INFINITY);
+  return parts;
 }
 
 export function sections(result: RenderedNote) {

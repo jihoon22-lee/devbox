@@ -1,4 +1,5 @@
 import { undo, undoDepth } from "@codemirror/commands";
+import { Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -395,7 +396,10 @@ test("a large unchanged note reuses one drawing across mode switches, never acro
     else await waitFor(() => expect(screen.queryByRole("region", { name: "읽기" })).toBeNull());
   };
   await change("원문");
+  const build = vi.spyOn(Text, "of");
   await change("읽기");
+  expect(build.mock.calls.some(([lines]) => lines.length === viewOf().state.doc.lines)).toBe(false);
+  build.mockRestore();
   expect(wire.requests("notes.render")).toHaveLength(1);
   await change("원문");
   act(() => viewOf().dispatch({ changes: { from: 0, insert: "바뀜\n" } }));
