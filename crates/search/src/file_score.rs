@@ -54,11 +54,11 @@ struct Pattern {
     prefix: Vec<usize>,
 }
 
-fn bonus<T: Copy + Into<char>>(path: &[T], name: usize, start: usize, len: usize) -> i64 {
-    100 * i64::from(word_start(path, start))
+fn bonus(path_len: usize, name: usize, start: usize, len: usize, boundary: bool) -> i64 {
+    100 * i64::from(boundary)
         + 200 * i64::from(start >= name)
         + 80 * i64::from(start == name)
-        + 120 * i64::from(start == name && start + len == path.len())
+        + 120 * i64::from(start == name && start + len == path_len)
 }
 
 fn direct<const MARK: bool>(score: i64, start: usize, len: usize) -> (i64, Vec<(u32, u32)>) {
@@ -141,18 +141,24 @@ struct Scan {
 impl ShortWord {
     fn new(text: &str, case: bool) -> Option<Self> {
         let bytes = text.trim().as_bytes();
-        if !(1..=8).contains(&bytes.len()) || !bytes.iter().all(u8::is_ascii_alphabetic) {
+        if !(1..=8).contains(&bytes.len()) {
             return None;
         }
         // For ASCII letters only, the two cases differ at bit five.
         let fold = if case { 0 } else { 0x20 };
-        let value = bytes
-            .iter()
-            .fold(0u64, |v, &c| (v << 8) | u64::from(c | fold));
+        let mut value = 0u64;
+        let mut letters = 0;
+        for &c in bytes {
+            if !c.is_ascii_alphabetic() {
+                return None;
+            }
+            value = (value << 8) | u64::from(c | fold);
+            letters |= letter(c);
+        }
         Some(Self {
             value,
             mask: u64::MAX >> (8 * (8 - bytes.len())),
-            letters: letters(bytes),
+            letters,
             len: bytes.len(),
             fold,
         })
@@ -161,15 +167,29 @@ impl ShortWord {
     // Check just the ordered letters, from the end. All short queries are
     // ASCII alphabetic, so the same fold as the literal window is exact.
     fn possible(self, bytes: &[u8]) -> bool {
+        self.locate::<false>(bytes, |_, _| {}).is_some()
+    }
+
+    // Return the latest viable start. After each reverse match, rest.len()
+    // is its index in the original byte slice.
+    // When a filename match is required, do not cross the final slash.
+    fn locate<const NAME_ONLY: bool>(
+        self,
+        bytes: &[u8],
+        mut record: impl FnMut(usize, usize),
+    ) -> Option<usize> {
         let mut rest = bytes.iter().rev();
         let mut last = self.value;
-        for _ in 0..self.len {
-            if !rest.any(|&c| c | self.fold == last as u8) {
-                return false;
+        for index in (0..self.len).rev() {
+            let &found =
+                rest.find(|&&c| (NAME_ONLY && c == b'/') || c | self.fold == last as u8)?;
+            if NAME_ONLY && found == b'/' {
+                return None;
             }
+            record(index, rest.len());
             last >>= 8;
         }
-        true
+        Some(rest.len())
     }
 
     fn scan(self, path: &[u8], name: usize, hint: Option<NameHint>) -> Scan {
@@ -188,9 +208,9 @@ impl ShortWord {
                         .and_then(|h| h.boundary(position))
                         .unwrap_or_else(|| word_start(path, position))
                     {
-                        return Some(position);
+                        return Some((position, true));
                     }
-                    earliest.get_or_insert(position);
+                    earliest.get_or_insert((position, false));
                 }
             }
             earliest
@@ -202,7 +222,12 @@ impl ShortWord {
         let can_match_name = self.letters & !seen == 0;
         let start = start.or_else(|| find(&path[..name], 0, &mut seen));
         Scan {
-            literal: start.map(|i| (1000 + bonus(path, name, i, self.len) - path.len() as i64, i)),
+            literal: start.map(|(i, boundary)| {
+                (
+                    1000 + bonus(path.len(), name, i, self.len, boundary) - path.len() as i64,
+                    i,
+                )
+            }),
             can_match_name,
             can_match_path: self.letters & !seen == 0,
         }
@@ -243,7 +268,7 @@ impl Pattern {
             matched += 1;
             if matched == q.len() {
                 let start = i + 1 - q.len();
-                let bonus = bonus(path, name, start, q.len());
+                let bonus = bonus(path.len(), name, start, q.len(), word_start(path, start));
                 if best.is_none_or(|(prior, _)| bonus > prior) {
                     best = Some((bonus, start));
                 }
@@ -316,19 +341,24 @@ impl FileScorer {
             if hint.is_some_and(|h| query.letters & !h.letters != 0) {
                 return None;
             }
-            let name =
-                hint.map_or_else(|| path.rfind('/').map_or(0, |i| i + 1), |h| h.name as usize);
             // A folder literal earns at most 1000 + 100 before the length
             // penalty. A fuzzy match earns at most 900. Even below both
             // cutoffs, keep possible name matches for the alternative slots.
             let bytes = path.as_bytes();
+            let mut end = bytes.len();
             if 1100 - (bytes.len() as i64) < self.floor {
-                if !query.possible(&bytes[name..]) {
-                    return None;
+                if let Some(h) = hint {
+                    query.possible(&bytes[h.name as usize..]).then_some(())?;
+                } else {
+                    end = query.locate::<true>(bytes, |_, _| {})?;
                 }
             } else if query.len >= 4 && !query.possible(bytes) {
                 return None;
             }
+            let name = hint.map_or_else(
+                || path[..end].rfind('/').map_or(0, |i| i + 1),
+                |h| h.name as usize,
+            );
             let scan = query.scan(bytes, name, hint);
             if !scan.can_match_path {
                 return None;
@@ -401,7 +431,6 @@ impl FileScorer {
         path: &[T],
         name: usize,
     ) -> Option<(i64, Vec<(u32, u32)>)> {
-        let penalty = path.len() as i64;
         let q = &self.compact.chars;
         let folded = |i: usize| fold(path[i].into(), self.sensitive);
         // A backwards pass bounds every choice by the last position that
@@ -412,10 +441,39 @@ impl FileScorer {
             before = (0..before).rfind(|&i| folded(i) == c)?;
             *slot = before;
         }
+        self.fuzzy_matcher().score::<MARK, _>(path, name)
+    }
+
+    fn fuzzy_matcher(&self) -> Fuzzy<'_> {
+        Fuzzy {
+            query: &self.compact.chars,
+            latest: &self.latest,
+            sensitive: self.sensitive,
+            literal: self.literal.is_some(),
+        }
+    }
+}
+
+// Both the reusable scorer and the short-word stack arrays supply these
+// same folded letters and latest viable positions to the two forward walks.
+struct Fuzzy<'a> {
+    query: &'a [char],
+    latest: &'a [usize],
+    sensitive: bool,
+    literal: bool,
+}
+
+impl Fuzzy<'_> {
+    fn score<const MARK: bool, T: Copy + Into<char>>(
+        &self,
+        path: &[T],
+        name: usize,
+    ) -> Option<(i64, Vec<(u32, u32)>)> {
+        let penalty = path.len() as i64;
         let in_name = self.latest[0] >= name;
         let mut best = self.walk::<MARK, _>(path, name, in_name, false)?;
         if in_name
-            && self.literal.is_none()
+            && !self.literal
             && best.has_adjacent
             && let Some(other) = self.walk::<MARK, _>(path, name, true, true)
             && other.score > best.score
@@ -433,7 +491,7 @@ impl FileScorer {
         in_name: bool,
         jump: bool,
     ) -> Option<Walk> {
-        let q = &self.compact.chars;
+        let q = self.query;
         let folded = |i: usize| fold(path[i].into(), self.sensitive);
         let mut jumps = 0;
         let mut has_adjacent = false;
@@ -442,7 +500,7 @@ impl FileScorer {
         let mut score = 200 * i64::from(in_name);
         let mut interior_skips = 0;
         let mut start = 0;
-        for (index, (&c, &last)) in q.iter().zip(&self.latest).enumerate() {
+        for (index, (&c, &last)) in q.iter().zip(self.latest).enumerate() {
             let first = (at..=last).find(|&i| folded(i) == c)?;
             let adjacent = index > 0 && first == at;
             let next = if adjacent && !jump {
@@ -481,7 +539,7 @@ impl FileScorer {
             at = next + 1;
         }
         let gaps = at - start - q.len();
-        let cap = if self.literal.is_some() { 4 } else { 7 };
+        let cap = if self.literal { 4 } else { 7 };
         let gap_penalty =
             2 * gaps as i64 + WORD_START_BONUS * (jumps + interior_skips.min(cap)) as i64;
         Some(Walk {
@@ -506,7 +564,18 @@ pub fn score(query: &str, path: &str, case_sensitive: bool) -> Option<(i64, Vec<
         if let Some((score, start)) = scan.literal {
             return Some(direct::<true>(score, start, word.len));
         }
-        return FileScorer::new(query, case_sensitive).fuzzy::<true, _>(path.as_bytes(), name);
+        // The packed query already contains the folded letters. No prefix
+        // table or heap-allocated scratch is needed for the remaining walk.
+        let mut latest = [0; 8];
+        word.locate::<false>(path.as_bytes(), |i, index| latest[i] = index)?;
+        let chars = word.value.to_be_bytes().map(char::from);
+        return Fuzzy {
+            query: &chars[8 - word.len..],
+            latest: &latest[..word.len],
+            sensitive: case_sensitive,
+            literal: false,
+        }
+        .score::<true, _>(path.as_bytes(), name);
     }
     FileScorer::new(query, case_sensitive).score(path)
 }

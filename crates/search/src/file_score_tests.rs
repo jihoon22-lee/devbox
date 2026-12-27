@@ -1,6 +1,44 @@
+use super::{FileScorer, NameHint, ShortWord, fold, score};
+
+#[test]
+fn short_word_suffixes_can_stop_at_the_last_slash() {
+    let path = b"aa/Ba_bA";
+    let word = ShortWord::new("aba", false).expect("short word");
+    let mut latest = [0; 3];
+    assert_eq!(word.locate::<true>(path, |i, at| latest[i] = at), Some(4));
+    assert_eq!(latest, [4, 6, 7]);
+    let exact = ShortWord::new("aBa", true).expect("case sensitive");
+    assert_eq!(exact.locate::<true>(path, |_, _| {}), None);
+    assert_eq!(exact.locate::<false>(path, |_, _| {}), Some(1));
+    assert_eq!(word.locate::<true>(b"aba", |_, _| {}), Some(0));
+    assert_eq!(word.locate::<true>(b"aba/", |_, _| {}), None);
+}
+
+#[test]
+fn fixed_queries_keep_general_scores_and_the_full_rank_prefix() {
+    use crate::file_quality_tests::{paths, ranked};
+
+    let names = paths();
+    let queries = include_str!("../tests/fixtures/file-queries.tsv")
+        .lines()
+        .map(|row| row.split('\t').nth(1).expect("query"));
+    // Frequent short queries fill the heap early enough to prune later names.
+    for query in queries.chain(["a", "AA", "src"]) {
+        let (all, truncated) = ranked(&names, query, names.len());
+        let (top, cut) = ranked(&names, query, 5);
+        assert!(!truncated);
+        assert_eq!(cut, all.len() > 5, "{query}");
+        assert_eq!(top, all[..5.min(all.len())], "{query}");
+        let mut general = FileScorer::new(query, false);
+        for path in all {
+            let expected = general.score(&path).expect("ranked candidate");
+            assert_eq!(score(query, &path, false), Some(expected), "{query} {path}");
+        }
+    }
+}
+
 #[test]
 fn ranking_floor_spares_ties_and_name_alternatives() {
-    use super::NameHint;
     let mut scorer = FileScorer::new("src", false);
     let folder = "workspace/src/rsc.ts";
     let points = scorer.score(folder).expect("folder hit").0;
@@ -47,7 +85,6 @@ fn scattered_folder_hits_can_skip_name_comparisons_but_keep_all_path_hits() {
 
 #[test]
 fn a_letter_mask_cannot_replace_the_full_match() {
-    use super::NameHint;
     for (query, path, matched) in [
         ("src", "32c", false),
         ("aaa", "aa-rs", false),
@@ -65,7 +102,6 @@ fn a_letter_mask_cannot_replace_the_full_match() {
 
 #[test]
 fn cached_boundaries_are_identical_to_uncached_for_short_and_unicode_names() {
-    use super::{FileScorer, NameHint};
     for path in [
         "src/testFoo.test.ts",
         "Kelvin/한국🙂.js",
@@ -90,17 +126,42 @@ fn cached_boundaries_are_identical_to_uncached_for_short_and_unicode_names() {
         }
     }
 }
-use super::{FileScorer, fold, score};
+
+#[test]
+fn cached_floor_keeps_name_ties_across_the_hint_length_limit() {
+    for size in [65_534, 65_535, 65_536] {
+        for tail in [
+            "/src",
+            "/SourceRunConfig.rs",
+            "/src/read.ts",
+            "/src/한글_src",
+        ] {
+            let path = "x".repeat(size - tail.len()) + tail;
+            let hint = NameHint::new(&path);
+            let mut scorer = FileScorer::new("src", false);
+            let points = scorer.score(&path).expect("match").0;
+            for floor in [points, points + 1, i64::MAX] {
+                scorer.floor = floor;
+                let cached = scorer.points_with(&path, Some(hint));
+                assert_eq!(cached, scorer.points(&path), "{size} {tail} {floor}");
+                if floor == points || tail != "/src/read.ts" {
+                    assert_eq!(cached.map(|hit| hit.0), Some(points), "{size} {tail}");
+                }
+            }
+        }
+    }
+}
 
 #[test]
 fn keeping_the_adjacent_letter_wins_a_tie() {
     let name = "CodeEditor.tsx";
     let mut scorer = FileScorer::new("ded", false);
     let (_, marks) = scorer.score(name).expect("match");
-    let first = scorer
+    let matcher = scorer.fuzzy_matcher();
+    let first = matcher
         .walk::<true, _>(name.as_bytes(), 0, true, false)
         .expect("first");
-    let second = scorer
+    let second = matcher
         .walk::<true, _>(name.as_bytes(), 0, true, true)
         .expect("second");
     assert_eq!(first.score, second.score);
