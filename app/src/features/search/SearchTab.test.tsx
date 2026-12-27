@@ -10,6 +10,7 @@ import { PaneContext } from "../../workbench/pane";
 import { NotesWire } from "../notes/test-wire";
 import { useCurrentProject } from "../projects/store";
 import * as source from "../source/openFile";
+import { SavedSearches } from "./SavedSearches";
 import { SearchPage } from "./SearchPage";
 
 afterEach(() => {
@@ -301,3 +302,59 @@ test("a scope that followed the current project follows it also when it changed 
   view.rerender(page(true));
   expect(await screen.findByRole("checkbox", { name: "현재 프로젝트만: Beta" })).toBeChecked();
 });
+
+test.each([false, true])(
+  "a lost search save in a hidden pane never creates a second search (restart %s)",
+  async (restart) => {
+    const wire = new NotesWire();
+    const query = {
+      text: "owned",
+      scopes: ["notes" as const],
+      projectIds: null,
+      regex: false,
+      caseSensitive: false,
+      limit: 50,
+    };
+    const items: unknown[] = [];
+    wire.handlers["search.saved"] = () => ({ rev: String(items.length + 1), items: [...items] });
+    let release!: () => void;
+    wire.handlers["search.save"] = ({ name }) => {
+      items.push({ id: "s1", name, query });
+      return new Promise((resolve) => {
+        release = () => resolve({ id: "s1", rev: "2" });
+      });
+    };
+    const page = pane(wire.client, restart ? 9005 : 9006, <SavedSearches query={query} onSelect={vi.fn()} />);
+    const view = render(page(true));
+    await waitFor(() => expect(wire.requests("search.saved")).toHaveLength(1));
+    if (restart) wire.client.daemonId = "previous";
+    const name = () => screen.getByRole("textbox", { name: "검색 이름" });
+    const save = () => fireEvent.click(screen.getByRole("button", { name: "검색 저장" }));
+    fireEvent.change(name(), { target: { value: "mine" } });
+    save();
+    await waitFor(() => expect(wire.requests("search.save")).toHaveLength(1));
+    view.rerender(page(false));
+    await act(async () => {
+      wire.close();
+      release();
+    });
+    wire.handlers["search.save"] = () => ({ id: "s1", rev: "2" });
+    await act(async () => wire.connect());
+    view.rerender(page(true));
+    expect(await screen.findByRole("button", { name: "mine" })).toBeVisible();
+    expect(name()).toHaveValue("mine");
+    await act(async () => {
+      save();
+    });
+    const actions = wire.sent.filter((msg) => msg.method === "search.save");
+    expect(actions).toHaveLength(restart ? 1 : 2);
+    if (restart) {
+      expect(await screen.findByRole("alert")).toHaveTextContent("결과를 확인");
+      expect(name()).toHaveValue("mine");
+      expect(wire.requests("search.saved").length).toBeGreaterThan(2);
+    } else {
+      expect(actions[1]).toMatchObject({ type: "lookup" });
+      expect(name()).toHaveValue("");
+    }
+  },
+);

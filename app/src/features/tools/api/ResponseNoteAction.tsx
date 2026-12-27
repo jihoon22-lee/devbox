@@ -24,6 +24,7 @@ function Action({ historyId }: { historyId: string }) {
   const generation = useRef(0);
   const busy = useRef(false);
   const selectionRequest = useRef<string | null>(null);
+  const needsSelection = !intent && error?.code === "result_unknown";
   useEffect(
     () => () => {
       generation.current += 1;
@@ -46,7 +47,7 @@ function Action({ historyId }: { historyId: string }) {
     }
   }
   async function append() {
-    if (busy.current || (kind === "existing" && !path && !intent)) return;
+    if (busy.current || needsSelection || (kind === "existing" && !path && !intent)) return;
     busy.current = true;
     setPending(true);
     setError(null);
@@ -55,8 +56,10 @@ function Action({ historyId }: { historyId: string }) {
       let request = intent;
       if (!request) {
         const target: ResponseNoteTarget = kind === "daily" ? { kind: "daily" } : { kind: "existing", path };
+        // The original selection may refer to a different day or file than a fresh one.
+        const retryOnly = selectionRequest.current !== null;
         const id = (selectionRequest.current ??= crypto.randomUUID());
-        const selected = await backend.selectResponseTarget(target, id);
+        const selected = await backend.selectResponseTarget(target, id, retryOnly);
         selectionRequest.current = null;
         if (at !== generation.current) return;
         request = { historyId, selection: selected.selection, operationId: crypto.randomUUID().replaceAll("-", "") };
@@ -108,7 +111,7 @@ function Action({ historyId }: { historyId: string }) {
             <Button variant="ghost" disabled={pending} onClick={() => setOpen(false)}>
               닫기
             </Button>
-            {canReselect && (
+            {(canReselect || needsSelection) && (
               <Button
                 variant="ghost"
                 onClick={() => {
@@ -120,7 +123,10 @@ function Action({ historyId }: { historyId: string }) {
                 대상 다시 선택
               </Button>
             )}
-            <Button disabled={pending || (kind === "existing" && !path && !intent)} onClick={() => void append()}>
+            <Button
+              disabled={pending || needsSelection || (kind === "existing" && !path && !intent)}
+              onClick={() => void append()}
+            >
               {pending ? "붙이는 중…" : intent ? "같은 작업 다시 확인" : "붙이기"}
             </Button>
           </>

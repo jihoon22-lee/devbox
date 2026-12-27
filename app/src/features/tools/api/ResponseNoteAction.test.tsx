@@ -27,7 +27,7 @@ it("appends the original history identity to the daily target without submitting
   await user.click(screen.getByRole("button", { name: "노트에 붙이기" }));
   await user.click(screen.getByRole("button", { name: "붙이기" }));
   await screen.findByText("chosen.md에 붙였습니다.");
-  expect(backend.selectResponseTarget).toHaveBeenCalledWith({ kind: "daily" }, expect.any(String));
+  expect(backend.selectResponseTarget).toHaveBeenCalledWith({ kind: "daily" }, expect.any(String), false);
   expect(backend.appendResponse).toHaveBeenCalledTimes(1);
   expect(backend.appendResponse.mock.calls[0]![0]).toEqual({
     historyId: "original-history",
@@ -62,6 +62,7 @@ it("selects an existing note and retries the same uncertain intent without anoth
   expect(backend.selectResponseTarget).toHaveBeenCalledWith(
     { kind: "existing", path: "chosen.md" },
     expect.any(String),
+    false,
   );
   expect(backend.appendResponse.mock.calls[1]![0]).toEqual(backend.appendResponse.mock.calls[0]![0]);
   expect(backend.noteTargets).toHaveBeenCalledTimes(1);
@@ -163,4 +164,26 @@ it("retries an uncertain selection with the same reservation ID but retries a re
   expect(ids[0]).toBeTruthy();
   expect(ids[1]).toBe(ids[0]);
   expect(ids[2]).not.toBe(ids[1]);
+});
+
+it("an unknown selection requires explicit reselection before the response can be appended", async () => {
+  const backend = new FakeBackend();
+  const user = userEvent.setup();
+  backend.selectResponseTarget
+    .mockRejectedValueOnce(new SendFailure("connection_lost"))
+    .mockRejectedValueOnce(new SendFailure("result_unknown"));
+  mount(backend);
+  await user.click(screen.getByRole("button", { name: "노트에 붙이기" }));
+  const append = () => screen.getByRole("button", { name: "붙이기" });
+  await user.click(append());
+  await screen.findByRole("alert");
+  const first = backend.selectResponseTarget.mock.calls[0]![1];
+  await user.click(append());
+  expect(backend.selectResponseTarget).toHaveBeenLastCalledWith({ kind: "daily" }, first, true);
+  expect(backend.appendResponse).not.toHaveBeenCalled();
+  expect(append()).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "대상 다시 선택" }));
+  await user.click(append());
+  expect(backend.selectResponseTarget.mock.calls[2]![1]).not.toBe(first);
+  expect(backend.appendResponse).toHaveBeenCalledOnce();
 });

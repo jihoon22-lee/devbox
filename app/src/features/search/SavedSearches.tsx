@@ -1,11 +1,12 @@
 import type { SearchQuery } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
-import { useRpcMutation, useRpcQuery } from "../../rpc/query";
+import { type MutationIntent, useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { Button } from "../../ui";
 import { useKept, useKeptRef } from "../../workbench/kept";
 export function SavedSearches({ query, onSelect }: { query?: SearchQuery; onSelect(query: SearchQuery): void }) {
   const saved = useRpcQuery("search.saved", {});
-  const save = useRpcMutation("search.save");
+  const intent = useKeptRef<MutationIntent | null>("search.saveIntent", null);
+  const save = useRpcMutation("search.save", intent);
   const remove = useRpcMutation("search.unsave");
   const [name, setName] = useKept("search.saveName", "");
   const error = save.error ?? remove.error ?? saved.error;

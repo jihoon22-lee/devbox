@@ -91,6 +91,7 @@ async fn rc1_shaped_agent_event_applies_in_the_new_daemon() {
             version,
             protocol,
             daemon_id,
+            ..
         } => {
             assert_eq!(version, OLDER_VERSION);
             assert_eq!(protocol, 1);

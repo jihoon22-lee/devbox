@@ -541,7 +541,7 @@ export type CollectionRoot = { "kind": "personal" } | { "kind": "project", proje
 export type CollectionsChange = { root: CollectionRoot, rev: string, };
 export type CollectionsQuery = { root: CollectionRoot, };
 export type Commit = { sha: string, subject: string, author: string, timeMs: number, };
-export type CommonError = { "code": "internal" } | { "code": "invalid_params", "detail": { reason: string, } } | { "code": "method_not_found", "detail": { method: string, } } | { "code": "hello_required" } | { "code": "cancelled" } | { "code": "daemon_restarting" } | { "code": "not_found" } | { "code": "secrets_locked" };
+export type CommonError = { "code": "internal" } | { "code": "invalid_params", "detail": { reason: string, } } | { "code": "method_not_found", "detail": { method: string, } } | { "code": "hello_required" } | { "code": "cancelled" } | { "code": "daemon_restarting" } | { "code": "request_capacity" } | { "code": "result_unknown" } | { "code": "not_found" } | { "code": "secrets_locked" };
 export type CompactChat = { id: string, generation: number, };
 export type ConfigureChat = { id: string, generation: number, 
 /**
@@ -3079,6 +3079,8 @@ export const RPC_ERROR_CODES = [
   "projects.trust_preview_stale",
   "projects.trust_required",
   "projects.unsafe_prompt_path",
+  "request_capacity",
+  "result_unknown",
   "runtime.container_cancelled",
   "runtime.container_changed",
   "runtime.container_failed",

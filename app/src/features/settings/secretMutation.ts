@@ -2,14 +2,14 @@ import { hashKey } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { type RpcClient, RpcError } from "../../rpc/client";
 import type { Methods } from "../../rpc/gen/rpc";
+import { type MutationAttempt, mutationOptions, newAttempt, resultUncertain } from "../../rpc/mutationAttempt";
 import { useRpc } from "../../rpc/RpcProvider";
 
 type SecretMutation = "secrets.set" | "secrets.import_key" | "secrets.delete" | "secrets.reset";
 type Intent = {
   fingerprint: string;
-  requestId: string;
+  attempt: MutationAttempt;
   client: RpcClient;
-  daemonId?: string;
   ambiguous: boolean;
 };
 
@@ -24,6 +24,7 @@ export function useSecretMutation() {
     [],
   );
   return async <M extends SecretMutation>(method: M, params: Methods[M]["params"]) => {
+    const daemonId = client.daemonId;
     const serialized = hashKey([method, params]);
     const bytes = new TextEncoder().encode(serialized);
     let fingerprint: string;
@@ -33,29 +34,24 @@ export function useSecretMutation() {
     } finally {
       bytes.fill(0);
     }
+    if (daemonId !== client.daemonId) throw new RpcError("cancelled");
     const previous = unresolved.current;
-    const retry =
-      previous?.ambiguous &&
-      previous.fingerprint === fingerprint &&
-      previous.client === client &&
-      previous.daemonId === client.daemonId;
+    const retry = previous?.ambiguous && previous.fingerprint === fingerprint && previous.client === client;
     const intent: Intent = {
       fingerprint,
-      requestId: retry ? previous.requestId : crypto.randomUUID(),
+      attempt: retry ? previous.attempt : newAttempt(client),
       client,
-      daemonId: client.daemonId,
-      ambiguous: false,
+      ambiguous: !!retry,
     };
     unresolved.current = intent;
     try {
-      const result = await client.call(method, JSON.parse(serialized)[1] as Methods[M]["params"], {
-        clientRequestId: intent.requestId,
-      });
+      const options = mutationOptions(client, intent.attempt, !!retry);
+      const result = await client.call(method, JSON.parse(serialized)[1] as Methods[M]["params"], options);
       if (unresolved.current === intent) unresolved.current = null;
       return result;
     } catch (error) {
       if (unresolved.current === intent) {
-        if (error instanceof RpcError && error.code === "connection_lost") intent.ambiguous = true;
+        if (resultUncertain(error)) intent.ambiguous = true;
         else unresolved.current = null;
       }
       throw error;

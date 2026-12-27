@@ -65,7 +65,11 @@ export class SendFailure extends Error {
 
 export interface ApiBackend {
   noteTargets(cursor: string | null): Promise<NoteTree>;
-  selectResponseTarget(target: ResponseNoteTarget, clientRequestId: string): Promise<ResponseNoteSelection>;
+  selectResponseTarget(
+    target: ResponseNoteTarget,
+    clientRequestId: string,
+    retryOnly: boolean,
+  ): Promise<ResponseNoteSelection>;
   appendResponse(params: AppendResponseNote): Promise<ResponseNoteAppended>;
   list(root: CollectionRoot): Promise<CollectionList>;
   read(root: CollectionRoot, path: string): Promise<FileText>;

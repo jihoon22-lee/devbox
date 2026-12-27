@@ -105,8 +105,44 @@ test("an ambiguous commit retry keeps its request identity and blocks a differen
   await retryUncertain(w.client, target);
   const requests = w.sent.filter((item) => item.method === "git.commit");
   expect(requests).toHaveLength(2);
+  expect(requests[1]).toMatchObject({ type: "lookup" });
   expect((requests[0] as unknown as { clientRequestId: string }).clientRequestId).toBe(
     (requests[1] as unknown as { clientRequestId: string }).clientRequestId,
   );
   expect(useSourceGit.getState().entries[sourceTargetKey(target)]?.uncertain).toBeUndefined();
 });
+
+test.each(["restart", "expired", "result_unknown"])(
+  "Git confirmation after %s reads status and retains the draft",
+  async (mode) => {
+    const w = wire();
+    await Promise.resolve();
+    let first = true;
+    w.handlers["git.commit"] = () => {
+      if (first) {
+        first = false;
+        w.close();
+        return {};
+      }
+      throw new RpcError("result_unknown");
+    };
+    const params = { target, message: "only once", amend: false, expect: expectState };
+    const now = vi.spyOn(Date, "now").mockReturnValue(1);
+    try {
+      await commitSource(w.client, params, false);
+      w.connect();
+      await Promise.resolve();
+      if (mode === "expired") now.mockReturnValue(600001);
+      if (mode === "restart") w.client.daemonId = "new";
+      await retryUncertain(w.client, target);
+      const entry = useSourceGit.getState().entries[sourceTargetKey(target)];
+      expect(w.requests("git.commit")).toHaveLength(mode === "result_unknown" ? 2 : 1);
+      expect(w.requests("git.status")).toHaveLength(1);
+      expect(entry?.observed?.expect.state.headOid).toBe("new");
+      expect(entry?.uncertain?.action.params).toEqual(params);
+      expect(entry?.busy).toBe(false);
+    } finally {
+      now.mockRestore();
+    }
+  },
+);

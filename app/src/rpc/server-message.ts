@@ -1,6 +1,6 @@
 import { RPC_ERROR_CODES, type RpcErrorCode } from "./gen/rpc";
 export type ServerMessage =
-  | { type: "welcome"; version: string; protocol: number; daemonId: string }
+  | { type: "welcome"; version: string; protocol: number; daemonId: string; supportsLookup?: boolean }
   | {
       type: "response";
       id: number;
@@ -20,7 +20,11 @@ export function parseServerMessage(body: Uint8Array): ServerMessage {
   let valid = false;
   switch (msg.type) {
     case "welcome":
-      valid = typeof msg.version === "string" && uint(msg.protocol) && typeof msg.daemonId === "string";
+      valid =
+        typeof msg.version === "string" &&
+        uint(msg.protocol) &&
+        typeof msg.daemonId === "string" &&
+        (msg.supportsLookup === undefined || typeof msg.supportsLookup === "boolean");
       break;
     case "response": {
       const error = msg.error;

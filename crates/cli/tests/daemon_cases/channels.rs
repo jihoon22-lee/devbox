@@ -63,7 +63,7 @@ async fn mismatched_hello_reports_daemon_identity_before_closing_without_authori
         assert!(
             matches!(
                 parse_json::<ServerMessage>(&frame).expect("parse fixture Welcome"),
-                ServerMessage::Welcome { version, protocol, daemon_id }
+                ServerMessage::Welcome { version, protocol, daemon_id, .. }
                     if version == identity.version
                         && protocol == devbox_protocol::PROTOCOL_VERSION
                         && daemon_id == identity.daemon_id

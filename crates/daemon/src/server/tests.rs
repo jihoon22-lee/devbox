@@ -582,3 +582,6 @@ async fn an_oversized_item_does_not_end_the_connection() {
         );
     }
 }
+
+#[path = "replay_tests.rs"]
+mod replay;

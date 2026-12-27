@@ -14,6 +14,10 @@ afterEach(() => vi.unstubAllGlobals());
 // A click can finish before Web Crypto returns. Control that ordering without a timer.
 function holdDigest() {
   let release!: () => void;
+  let finish!: () => void;
+  const finished = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
@@ -22,11 +26,16 @@ function holdDigest() {
     subtle: {
       async digest(...args: Parameters<typeof webcrypto.subtle.digest>) {
         await gate;
-        return webcrypto.subtle.digest(...args);
+        const digest = await webcrypto.subtle.digest(...args);
+        finish();
+        return digest;
       },
     },
   });
-  return release;
+  return () => {
+    release();
+    return finished;
+  };
 }
 
 test("settings exposes the secrets settings tab", () => {
@@ -226,6 +235,7 @@ test.each(["secrets.set", "secrets.import_key", "secrets.delete", "secrets.reset
     await send();
     await waitFor(() => expect(wire.requests(method)).toHaveLength(2));
     expect(wire.request(method, -1).clientRequestId).toBe(first);
+    expect(wire.request(method, -1).type).toBe("lookup");
     await act(async () => wire.reply(method, { rev: "2" }));
     await send();
     await waitFor(() => expect(wire.requests(method)).toHaveLength(3));
@@ -248,7 +258,7 @@ test.each(["secrets.set", "secrets.import_key", "secrets.delete", "secrets.reset
   },
 );
 
-test.each(["input", "daemon"] as const)("changed %s starts a new secret intent after response loss", async (change) => {
+test.each(["input", "daemon"] as const)("only changed input starts a new intent after %s changes", async (change) => {
   const { wire } = await setup();
   await userEvent.click(screen.getByRole("button", { name: "TOKEN 값 입력" }));
   fireEvent.change(screen.getByLabelText("비밀 값"), { target: { value: "owned-first-value" } });
@@ -259,13 +269,60 @@ test.each(["input", "daemon"] as const)("changed %s starts a new secret intent a
     wire.deliver({ type: "response", id: wire.request("secrets.set").id, error: { code: "connection_lost" } }),
   );
   await waitFor(() => expect(screen.getByRole("button", { name: "값 저장" })).toBeEnabled());
+  const previousReads = wire.requests("secrets.list").length;
   if (change === "daemon") wire.client.daemonId = "new-owned-daemon";
   fireEvent.change(screen.getByLabelText("비밀 값"), {
     target: { value: change === "input" ? "owned-second-value" : "owned-first-value" },
   });
   await userEvent.click(screen.getByRole("button", { name: "값 저장" }));
+  if (change === "daemon") {
+    expect(await screen.findByText(/결과를 확인/)).toBeInTheDocument();
+    expect(wire.requests("secrets.set")).toHaveLength(1);
+    expect(screen.getByLabelText("비밀 값")).toHaveValue("");
+    expect(wire.requests("secrets.list")).toHaveLength(previousReads + 1);
+    return;
+  }
   await waitFor(() => expect(wire.requests("secrets.set")).toHaveLength(2));
   expect(wire.request("secrets.set", -1).clientRequestId).not.toBe(first);
   expect(screen.getByLabelText("비밀 값")).toHaveValue("");
   await act(async () => wire.reply("secrets.set", { rev: "2" }));
+});
+
+test("a real daemon reset clears secret inputs but retains the uncertain request fingerprint", async () => {
+  const { wire } = await setup();
+  wire.client.daemonId = "old";
+  const save = async () => {
+    await userEvent.click(screen.getByRole("button", { name: "TOKEN 값 입력" }));
+    fireEvent.change(screen.getByLabelText("비밀 값"), { target: { value: "owned-secret" } });
+    await userEvent.click(screen.getByRole("button", { name: "값 저장" }));
+  };
+  await save();
+  await waitFor(() => expect(wire.requests("secrets.set")).toHaveLength(1));
+  await act(async () => wire.close());
+  await act(async () => wire.connect());
+  await waitFor(() => expect(wire.requests("secrets.list").length).toBeGreaterThan(1));
+  await act(async () => {
+    wire.reply("secrets.status", { locked: false, keyMismatch: false });
+    wire.reply("secrets.list", [{ name: "TOKEN", hasValue: true }]);
+  });
+  await screen.findByText("TOKEN · 이 PC에 값 있음");
+  expect(screen.getByLabelText("비밀 값")).toHaveValue("");
+  await save();
+  await waitFor(() => expect(screen.getByRole("button", { name: "값 저장" })).toBeEnabled());
+  expect(wire.requests("secrets.set")).toHaveLength(1);
+  expect(await screen.findByText(/결과를 확인/)).toBeInTheDocument();
+});
+
+test("a reset during a pending fingerprint cannot send a secret to the next daemon", async () => {
+  const { wire } = await setup();
+  wire.client.daemonId = "old-daemon";
+  await userEvent.click(screen.getByRole("button", { name: "TOKEN 값 입력" }));
+  fireEvent.change(screen.getByLabelText("비밀 값"), { target: { value: "sensitive" } });
+  const release = holdDigest();
+  await userEvent.click(screen.getByRole("button", { name: "값 저장" }));
+  await act(async () => wire.close());
+  await act(async () => wire.connect());
+  await waitFor(() => expect(wire.requests("secrets.list").length).toBeGreaterThan(1));
+  await act(async () => release());
+  expect(wire.requests("secrets.set")).toHaveLength(0);
 });

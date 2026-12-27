@@ -218,6 +218,7 @@ impl Client {
                 version,
                 protocol,
                 daemon_id,
+                ..
             } if version == crate::VERSION
                 && protocol == devbox_protocol::PROTOCOL_VERSION
                 && !daemon_id.is_empty() =>

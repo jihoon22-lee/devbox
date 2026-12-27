@@ -9,11 +9,12 @@ import { useSecretMutation } from "./secretMutation";
 
 export function SecretsSettings() {
   const { generation } = useRpcSession();
-  return <SecretControls key={generation} />;
-}
-function SecretControls() {
-  const { client, state } = useRpcSession();
+  // A restart clears the form and recovery text. Only the request fingerprint survives.
   const mutateSecret = useSecretMutation();
+  return <SecretControls key={generation} mutateSecret={mutateSecret} />;
+}
+function SecretControls({ mutateSecret }: { mutateSecret: ReturnType<typeof useSecretMutation> }) {
+  const { client, state } = useRpcSession();
   const list = useRpcQuery("secrets.list", {});
   const status = useRpcQuery("secrets.status", {}, { refetchInterval: 5000 });
   const [name, setName] = useKept("secret.name", "");
@@ -44,6 +45,7 @@ function SecretControls() {
       refresh();
     } catch (error) {
       const failure = error instanceof RpcError ? error : new RpcError("internal");
+      if (failure.code === "result_unknown") refresh();
       const message = messageFor(failure.code, failure.detail);
       setNotice(`${message.title} ${message.action ?? ""}`);
     } finally {

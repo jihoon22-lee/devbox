@@ -37,6 +37,16 @@ pub enum ClientMessage {
         #[ts(optional)]
         client_request_id: Option<String>,
     },
+    /// A separate tag ensures older decoders can never mistake a lookup for permission to execute.
+    Lookup {
+        id: u32,
+        method: String,
+        #[ts(type = "unknown")]
+        params: Box<RawValue>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        client_request_id: Option<String>,
+    },
     Cancel {
         id: u32,
     },
@@ -73,6 +83,9 @@ pub enum ServerMessage {
         version: String,
         protocol: u32,
         daemon_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        supports_lookup: Option<bool>,
     },
     Response {
         id: u32,
@@ -151,13 +164,14 @@ macro_rules! deserialize_envelope {
 deserialize_envelope!(ClientMessage {
     "hello" => Hello { version: String, protocol: u32, client: ClientKind, instance: String },
     "request" => Request { id: u32, method: String, params: Box<RawValue>, client_request_id: Option<String> },
+    "lookup" => Lookup { id: u32, method: String, params: Box<RawValue>, client_request_id: Option<String> },
     "cancel" => Cancel { id: u32 },
     "subscribe" => Subscribe { id: u32, topic: String, #[serde(default, deserialize_with = "deserialize_raw_option")] params: Option<Box<RawValue>> },
     "unsubscribe" => Unsubscribe { sub_id: u32 },
 });
 
 deserialize_envelope!(ServerMessage {
-    "welcome" => Welcome { version: String, protocol: u32, daemon_id: String },
+    "welcome" => Welcome { version: String, protocol: u32, daemon_id: String, supports_lookup: Option<bool> },
     "response" => Response { id: u32, #[serde(default, deserialize_with = "deserialize_raw_option")] result: Option<Box<RawValue>>, error: Option<WireError>, diagnostic_id: Option<String> },
     "subscribed" => Subscribed { id: u32, sub_id: u32, rev: String },
     "event" => Event { sub_id: u32, rev: String, payload: Box<RawValue> },
@@ -346,6 +360,8 @@ mod contract_tests {
         let server = ServerMessage::decl(&config);
         let error = WireError::decl(&config);
         assert!(client.contains("clientRequestId?: string"), "{client}");
+        assert!(client.contains("\"lookup\""), "{client}");
+        assert!(server.contains("supportsLookup?: boolean"), "{server}");
         assert!(client.contains("subId: number"), "{client}");
         assert!(client.contains("params: unknown"), "{client}");
         assert!(server.contains("diagnosticId?: string"), "{server}");

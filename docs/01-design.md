@@ -437,8 +437,8 @@ set -sq extended-keys-format csi-u
   - 데몬 송신기는 채널별 큐를 라운드로빈으로 돌리고, JSON 응답을 스트림보다 먼저 보낸다.
   - 입력 FIN은 입력만 닫고 남은 출력을 받을 수 있다. 클라이언트가 스트림을 폐기할 때는 `StreamClose{stream}`으로 해당 채널 소유 스트림만 취소·해제한다. 신용 대기 중인 생산자도 끝내되 다른 스트림과 RPC는 유지한다(S1 Task 1 누수 회귀 보정).
 - **메시지(JSON):**
-  - `Hello{version, protocol, client, instance}` → `Welcome{version, protocol, daemonId}`
-  - `Request{id, method, params, clientRequestId?}` → `Response{id, result}` 또는 `Response{id, error, diagnosticId?}`
+  - `Hello{version, protocol, client, instance}` → `Welcome{version, protocol, daemonId, supportsLookup?}`
+  - `Request{id, method, params, clientRequestId?}` 또는 `Lookup{id, method, params, clientRequestId}` → `Response{id, result}` 또는 `Response{id, error, diagnosticId?}`
   - `Cancel{id}`
   - `Subscribe{id, topic, params}` → 응답 `{subId, rev}`, 이후 `Event{subId, rev, payload}` / `Resync{subId}` / `Unsubscribe{subId}`
   - 스트림은 `kind: stream` 메서드의 응답으로 `{streamId}`를 받아 연다. 데이터는 종류 1 프레임, 끝은 FIN으로 표시한다.
@@ -498,11 +498,14 @@ topic!(pub AgentsChanged = "agents.changed", AgentChanged);
 - 공통 오류:
   - `internal`, `invalid_params`, `not_found`, `cancelled`
   - `daemon_restarting`(적용 안 됨)
+  - `request_capacity`(새 요청을 실행하지 않음), `result_unknown`(이전 요청의 결과 확인 필요)
   - `secrets_locked`, `secrets.key_mismatch`
   - 클라이언트 전용 `connection_lost`(결과 불명)
 - **커밋 뒤 부분 실패:** Err로 돌려주지 않는다. `Ok({ value, warnings: Warning[] })`로 돌려준다(예: 저장은 됐고 색인은 미뤄짐).
 - **잘린 결과:** 상한에 걸려 잘렸으면 결과의 bool 표시(`truncated`, 부분별로는 `bodyTruncated`·`historyTruncated`·`previewTruncated`·`tokensTruncated`)를 `true`로 둔다. 잘린 이유는 싣지 않는다(ADR 0005 유지).
-- **멱등성:** 생성형 mutation(`agents.create`, `runtime.start` 등)은 `clientRequestId`로 멱등 처리한다. 데몬은 10분간 결과를 기억한다. 재시작 뒤에는 기억이 없으므로 화면은 "결과 확인 필요" 후 상태를 다시 읽는다. `agents.start`는 다르다. 화면이 정한 요청 번호(`requestId`)와 요청 내용의 해시를 작업과 함께 DB에 저장하므로, 시간이 지났거나 데몬이 다시 시작했거나 작업이 끝났어도 같은 번호는 그 작업을 답한다. 내용이 다르면 `agents.request_reused`다. 시작 결과를 받지 못한 앱은 도구를 다시 시작하기 전에 `agents.started`로 그 번호의 작업 ID와 요청 내용의 해시가 같은지 확인한다. 내용이 같으면 그 작업을 열고 다르면 초안을 남기고 [열기]를 보인다. 작업이 없는 인계는 받는 도구와 비밀을 다시 확인하고, 글이 바뀌면 사용자가 다시 눌러야 보낸다.
+- **변경 요청의 중복 방지** · 데몬은 메서드와 `clientRequestId`가 같은 일반 변경 요청을 한 번만 실행한다. 이 번호가 없는 요청과 채널에 묶인 내부 작업·문서 임대는 대상에서 뺀다. 내용이 다르면 `invalid_params`로 거절한다. 실행 중인 요청과 완료 후 10분이 지나지 않은 요청을 합쳐 4,096건까지 기억한다. 한도가 차면 새 번호의 요청은 실행 전에 `request_capacity`로 거절한다. 결과 본문은 합계 8 MiB 안에서 최근 완료 순으로 보관한다. 한 번에 이보다 큰 답도 이미 기다리는 호출자에게는 보낸다. 본문을 먼저 비워도 처리 기록은 유지하고, 완료 후 10분이면 유휴 중에도 둘 다 지운다.
+- **응답 유실** · 데몬이 `supportsLookup: true`를 알리면 같은 동작의 결과는 원래 요청 번호와 내용으로 `Lookup`에서만 확인한다. 진행 중이면 기다리고 본문이나 처리 기록이 없으면 재실행 없이 `result_unknown`을 답한다. 앱에서는 최초 요청 후 10분이 지났거나 데몬이 바뀌거나 조회를 지원하지 않으면 전송 전에 결과 불명으로 처리한다. 결과를 모르면 관련 상태를 다시 읽는다. 예전 클라이언트는 `Request`를 쓰며 만료 후나 데몬 재시작 뒤에는 같은 번호를 새 요청으로 받을 수 있다.
+- **에이전트 작업 시작** · `agents.start`는 별도로 처리한다. 화면이 정한 요청 번호(`requestId`)와 요청 내용의 해시를 작업과 함께 DB에 저장하므로, 시간이 지났거나 데몬이 다시 시작했거나 작업이 끝났어도 같은 번호는 그 작업을 답한다. 내용이 다르면 `agents.request_reused`다. 시작 결과를 받지 못한 앱은 도구를 다시 시작하기 전에 `agents.started`로 그 번호의 작업 ID와 요청 내용의 해시가 같은지 확인한다. 내용이 같으면 그 작업을 열고 다르면 초안을 남기고 [열기]를 보인다. 작업이 없는 인계는 받는 도구와 비밀을 다시 확인하고, 글이 바뀌면 사용자가 다시 눌러야 보낸다.
 - **문구:** `app/src/rpc/messages.ts`는 `{ [C in RpcErrorCode]: Message | ((detail) => Message) }` 객체 리터럴이다. 빠진 키와 남는 키가 모두 컴파일 오류가 된다.
 
 ### 5.4 브리지와 Tauri 연결
