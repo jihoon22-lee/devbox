@@ -99,6 +99,8 @@ test("off-screen paragraphs keep their text and selection resolves to the origin
     />,
   );
   const root = view.container;
+  expect(root.querySelector("[data-resting]")).not.toBeNull();
+  expect(root.querySelectorAll('[data-resting][tabindex="0"]')).toHaveLength(0);
   const selection = window.getSelection()!;
   const range = document.createRange();
   range.selectNodeContents(root);
@@ -115,6 +117,24 @@ test("off-screen paragraphs keep their text and selection resolves to the origin
   range.setEnd(node!, first + word.length);
   expect(pickedBlocks(root, blocks, doc)).toBe(paragraphs.at(-1));
   selection.removeAllRanges();
+});
+
+test("only resting sections with potential controls enter keyboard navigation", () => {
+  const html = Array.from({ length: 360 }, (_, i) => {
+    if (i === 315) return mark(i * 500) + "<blockquote>\n<p>[!NOTE]- 제목\n내용</p>\n</blockquote>";
+    const extra =
+      i === 100 ? '<a href="local.md">다음 노트</a>' : i === 202 ? '<span data-task="10000:0"></span>할 일' : "";
+    return mark(i * 500) + "<p>" + "평문".repeat(160) + extra + "</p>";
+  }).join("");
+  const view = render(<RenderedPreview result={{ html, mermaid: [] }} callouts onTask={() => true} />);
+  const stops = view.container.querySelectorAll<HTMLElement>('[data-resting][tabindex="0"]');
+  expect(stops).toHaveLength(3);
+  stops[0]!.focus();
+  expect(document.activeElement?.tagName).toBe("A");
+  stops[1]!.focus();
+  expect(document.activeElement?.tagName).toBe("INPUT");
+  stops[2]!.focus();
+  expect(document.activeElement).toHaveAttribute("aria-label", "펴기");
 });
 
 test("backward focus expands a resting section and reaches its last available control", () => {

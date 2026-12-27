@@ -6,7 +6,7 @@ import type { Section } from "./readSections";
 import { restingText } from "./restingText";
 import { sanitizePreview } from "./safeHtml";
 
-type Draw = (box: HTMLElement, current: () => boolean) => void;
+type Draw = (box: HTMLElement, current: () => boolean) => void | (() => void);
 
 /** Only one set of headings is in the document at any time. The light
  * version keeps outline navigation available outside the expanded window. */
@@ -31,12 +31,19 @@ export function readWindow(
     const rest = () => {
       box.dataset.resting = "";
       box.style.height = part.height + "px";
-      box.tabIndex = 0;
+      if (part.controls) box.tabIndex = 0;
+      else box.removeAttribute("tabindex");
       box.replaceChildren(...outline);
     };
     rest();
     fragment.append(box);
-    return { part, box, rest, blocks: undefined as ReadBlock[] | undefined };
+    return {
+      part,
+      box,
+      rest,
+      blocks: undefined as ReadBlock[] | undefined,
+      cancel: undefined as (() => void) | undefined,
+    };
   });
   host.dataset.windowed = "";
   host.replaceChildren(fragment);
@@ -69,7 +76,7 @@ export function readWindow(
     box.replaceChildren(content);
     slot.blocks = rows;
     active.add(i);
-    draw(box, () => live && slot.blocks === rows);
+    slot.cancel = draw(box, () => live && slot.blocks === rows) || undefined;
   }
   function selected(box: HTMLElement) {
     const selection = host.ownerDocument.getSelection();
@@ -98,6 +105,8 @@ export function readWindow(
           index,
           [...titles].map((button) => button.getAttribute("aria-expanded") === "true"),
         );
+      slot.cancel?.();
+      slot.cancel = undefined;
       slot.blocks = undefined;
       slot.rest();
       active.delete(index);
@@ -160,7 +169,9 @@ export function readWindow(
       !!(target.compareDocumentPosition(event.relatedTarget) & Node.DOCUMENT_POSITION_FOLLOWING);
     refresh(index - 1, index + 1, target);
     const controls = [
-      ...target.querySelectorAll<HTMLElement>('a[tabindex="0"], button:not(:disabled), input:not(:disabled)'),
+      ...target.querySelectorAll<HTMLElement>(
+        'a[tabindex="0"], button:not(:disabled), input:not(:disabled), details > summary',
+      ),
     ].filter((node) => !node.closest("[hidden]"));
     (backward ? controls.at(-1) : controls[0])?.focus();
   };
@@ -176,6 +187,7 @@ export function readWindow(
     prepare,
     stop() {
       live = false;
+      for (const index of active) slots[index]!.cancel?.();
       if (frame) cancelAnimationFrame(frame);
       sizes?.disconnect();
       viewport.removeEventListener("scroll", moved);

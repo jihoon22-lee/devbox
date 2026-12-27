@@ -3,7 +3,7 @@ import { Button, useToasts } from "../../ui";
 import { usePane } from "../../workbench/pane";
 import type { Target } from "../../workbench/target";
 import type { DatabaseSlot } from "./database/slot";
-import s from "./notes.module.css";
+import s from "./preview.module.css";
 import { RenderedPreview } from "./RenderedPreview";
 import { pickedBlocks, type ReadBlock } from "./readMarks";
 import { useNoteLinks } from "./useNoteLinks";

@@ -12,6 +12,7 @@ export interface Section {
   end: number;
   height: number;
   lines: ReadingLine[];
+  controls?: boolean;
 }
 const layouts = new WeakMap<RenderedNote, Section[] | null>();
 const VOID = new Set(["br", "hr", "img", "wbr", "col", "input", "source", "area", "meta", "link", "embed", "track"]);
@@ -53,7 +54,13 @@ function scan(html: string): Section[] | null {
     if (start < 0) break;
     // Only letters between tags are kept in an off-screen block. They
     // are installed as Text nodes, never parsed as markup or attributes.
-    if (line && start > next) line.text += html.slice(next, start);
+    if (line && start > next) {
+      const text = html.slice(next, start);
+      line.text += text;
+      // A folded callout acquires a button once the quoted text is dressed.
+      if (stack.at(-2) === "blockquote" && stack.at(-1) === "p" && /^[ \t]*\[![^\]\n]+\][+-]/.test(text))
+        parts.at(-1)!.controls = true;
+    }
     if (html.startsWith(MARK, start)) {
       // Raw HTML can nest a source marker or move it inside a table.
       // Only the full DOM knows the actual selection boundaries then.
@@ -100,6 +107,14 @@ function scan(html: string): Section[] | null {
         line.text += label || "그림";
       }
       if (part) {
+        // Only keyboard destinations need an off-screen tab stop. Link attributes
+        // and check marks still go through the sanitizer when they come on screen.
+        if (
+          (tag === "a" && / (?:href|data-wiki)="/.test(html.slice(start, next))) ||
+          (tag === "span" && html.startsWith('<span data-task="', start)) ||
+          tag === "summary"
+        )
+          part.controls = true;
         if (tag === "tr" || tag === "li" || tag === "br") part.height += 22;
         if (tag === "pre" || tag === "blockquote") part.height += 48;
         if (tag === "img") part.height += 70;

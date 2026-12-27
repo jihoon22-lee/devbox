@@ -6,7 +6,7 @@ import { afterHostFocus, type DatabaseSlot, placeDatabase } from "./database/slo
 import { drawDiagram } from "./diagram";
 import { dressCallouts, foldCallout } from "./dressCallouts";
 import type { NoteLink } from "./linkTarget";
-import s from "./notes.module.css";
+import s from "./preview.module.css";
 import { liftMarks, type ReadBlock } from "./readMarks";
 import { sections } from "./readSections";
 import { readWindow } from "./readWindow";
@@ -29,6 +29,33 @@ async function drawMermaid(host: HTMLElement, sources: string[], current: () => 
       el.replaceChildren(result.refused, text);
     }
   }
+}
+
+/** A reader can reveal several sections together. Give each diagram its full
+ * drawing deadline and drop queued sections as soon as they leave the window. */
+function sectionDiagrams(sources: string[]) {
+  const waiting = new Map<HTMLElement, () => boolean>();
+  let drawing = false;
+  const drain = async () => {
+    if (drawing) return;
+    drawing = true;
+    try {
+      for (const [node, current] of waiting) {
+        waiting.delete(node);
+        if (current()) await drawMermaid(node, sources, current);
+      }
+    } finally {
+      drawing = false;
+    }
+  };
+  return (node: HTMLElement, current: () => boolean) => {
+    if (!sources.length || !node.querySelector(".mermaid-block")) return;
+    waiting.set(node, current);
+    void drain();
+    return () => {
+      waiting.delete(node);
+    };
+  };
 }
 
 /** Shared inert HTML/Mermaid renderer; callers own data loading and relative links. */
@@ -110,9 +137,10 @@ export function RenderedPreview({
       const pieces = callouts && sections(result);
       if (pieces) {
         installed.current = result;
+        const schedule = sectionDiagrams(result.mermaid);
         const windowed = readWindow(el, result, pieces, dressCallouts, (node, current) => {
           setBoxes.current(node);
-          void drawMermaid(node, result.mermaid, () => live && current());
+          return schedule(node, () => live && current());
         });
         release.current = windowed.stop;
         drawn.current?.(windowed.marks, windowed.prepare);
