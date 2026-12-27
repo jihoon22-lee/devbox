@@ -42,22 +42,33 @@ pub async fn run<F, Fut>(
     }
 }
 
-/// Only the read-only systemd probe can be repeated. Once the deployment future is polled,
-/// even a WSL timeout may mean its script is still running.
+/// A timeout or transport failure after installation was authorized is
+/// ambiguous. Never repeat that attempt automatically.
+#[derive(Debug)]
+pub enum PreparationError {
+    Probe(ShellError),
+    Deployment(ShellError),
+}
+
+impl PreparationError {
+    fn retryable(&self) -> bool {
+        matches!(self, Self::Probe(error) if transient_probe_error(error))
+    }
+}
+
 pub async fn prepare_wsl<P, W>(
     trigger: SetupTrigger,
     cancel: &CancellationToken,
-    mut probe: impl FnMut() -> P,
+    mut attempt: impl FnMut() -> P,
     reconnecting: impl FnOnce(),
     mut sleep: impl FnMut(Duration) -> W,
-    deploy: impl Future<Output = Result<(), ShellError>>,
 ) -> Result<(), ShellError>
 where
-    P: Future<Output = Result<(), ShellError>>,
+    P: Future<Output = Result<(), PreparationError>>,
     W: Future<Output = ()>,
 {
-    let mut result = probe().await;
-    if trigger == SetupTrigger::Launch && result.as_ref().is_err_and(transient_probe_error) {
+    let mut result = attempt().await;
+    if trigger == SetupTrigger::Launch && result.as_ref().is_err_and(PreparationError::retryable) {
         reconnecting();
         for seconds in [2, 5, 10] {
             tokio::select! {
@@ -65,14 +76,15 @@ where
                 _ = cancel.cancelled() => return Err(ShellError::Cancelled),
                 _ = sleep(Duration::from_secs(seconds)) => {}
             }
-            result = probe().await;
-            if !result.as_ref().is_err_and(transient_probe_error) {
+            result = attempt().await;
+            if !result.as_ref().is_err_and(PreparationError::retryable) {
                 break;
             }
         }
     }
-    result?;
-    deploy.await
+    result.map_err(|error| match error {
+        PreparationError::Probe(error) | PreparationError::Deployment(error) => error,
+    })
 }
 
 fn transient_probe_error(error: &ShellError) -> bool {
@@ -182,8 +194,9 @@ mod tests {
             || {
                 calls += 1;
                 std::future::ready(if calls == 1 {
-                    Err(ShellError::Timeout)
+                    Err(PreparationError::Probe(ShellError::Timeout))
                 } else {
+                    installs.push(trigger.forces_restart());
                     Ok(())
                 })
             },
@@ -191,10 +204,6 @@ mod tests {
             |delay| {
                 delays.push(delay);
                 std::future::ready(())
-            },
-            async {
-                installs.push(trigger.forces_restart());
-                Ok(())
             },
         )
         .await
@@ -230,13 +239,12 @@ mod tests {
         let result = prepare_wsl(
             SetupTrigger::Launch,
             &CancellationToken::new(),
-            || std::future::ready(Err(failures.next().unwrap())),
+            || std::future::ready(Err(PreparationError::Probe(failures.next().unwrap()))),
             || notices += 1,
             |delay| {
                 delays.push(delay.as_secs());
                 std::future::ready(())
             },
-            async { panic!("installation must not run") },
         )
         .await;
         assert!(matches!(result, Err(ShellError::Timeout)));
@@ -255,21 +263,36 @@ mod tests {
             || {
                 calls += 1;
                 std::future::ready(if calls == 1 {
-                    Err(ShellError::Timeout)
+                    Err(PreparationError::Probe(ShellError::Timeout))
                 } else {
-                    Ok(())
+                    installs += 1;
+                    Err(PreparationError::Deployment(ShellError::Timeout))
                 })
             },
             || {},
             |_| std::future::ready(()),
-            async {
-                installs += 1;
-                Err(ShellError::Timeout)
-            },
         )
         .await;
         assert!(matches!(result, Err(ShellError::Timeout)));
         assert_eq!((calls, installs), (2, 1));
+    }
+
+    #[tokio::test]
+    async fn a_vsock_error_after_installation_was_authorized_is_final() {
+        let mut calls = 0;
+        let result = prepare_wsl(
+            SetupTrigger::Launch,
+            &CancellationToken::new(),
+            || {
+                calls += 1;
+                std::future::ready(Err(PreparationError::Deployment(exit("", "vsock"))))
+            },
+            || panic!("deployment must not be retried"),
+            |_| std::future::ready(()),
+        )
+        .await;
+        assert!(matches!(result, Err(ShellError::Exit { .. })));
+        assert_eq!(calls, 1);
     }
 
     #[test]
@@ -302,10 +325,9 @@ mod tests {
             let result = prepare_wsl(
                 trigger,
                 &CancellationToken::new(),
-                || std::future::ready(Err(failure.take().unwrap())),
+                || std::future::ready(Err(PreparationError::Probe(failure.take().unwrap()))),
                 || panic!("unexpected reconnect"),
                 |_| std::future::ready(()),
-                async { panic!("unexpected installation") },
             )
             .await;
             assert!(result.is_err());
@@ -336,7 +358,7 @@ mod tests {
                     let result = prepare_wsl(
                         trigger,
                         &cancel,
-                        || std::future::ready(Err(ShellError::Timeout)),
+                        || std::future::ready(Err(PreparationError::Probe(ShellError::Timeout))),
                         || {},
                         |_| {
                             if action.is_none() {
@@ -346,7 +368,6 @@ mod tests {
                             }
                             std::future::pending()
                         },
-                        async { panic!("unexpected installation") },
                     )
                     .await;
                     assert!(matches!(result, Err(ShellError::Cancelled)));

@@ -64,7 +64,17 @@ fn each_setup_call_site_passes_its_trigger() {
     let connection = flat(include_str!("../platform/connection.rs"));
     let supervisor = flat(include_str!("../platform/supervisor.rs"));
     assert!(connection.contains("supervisor::run(&app,&conn,generation,forced,trigger,cancel)"));
-    assert!(supervisor.contains("deploy::apply(&distro,INSTANCE,binary,trigger,"));
+    assert!(supervisor.contains("deploy::launch(app,&distro,INSTANCE,trigger,"));
+    let launch = &deploy[deploy.find("pubasyncfnlaunch(").expect("launch")..];
+    let launch = launch.split("pubasyncfninstall(").next().unwrap();
+    assert_eq!(launch.matches("wsl::command(distro)").count(), 1);
+    assert!(launch.contains("maintenance_wait(cancel.clone())"));
+    assert!(launch.contains("startup_script()"));
+    assert!(launch.contains("bundled_binary(app)"));
+    assert!(launch.contains(".args(setup_args(trigger)).args(STARTUP_DOCTOR_ARGS)"));
+    assert!(launch.contains("startup::run("));
+    assert!(!supervisor.contains("wsl::systemd("));
+    assert!(!supervisor.contains("deploy::apply("));
     for source in [&connection, &supervisor] {
         assert!(!source.contains("SetupTrigger::"));
     }

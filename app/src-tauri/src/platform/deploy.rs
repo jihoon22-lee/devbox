@@ -2,16 +2,59 @@ use crate::core::{
     deploy::{
         BundledBinary, STARTUP_DOCTOR_ARGS, SetupTrigger, digest, install_script, offer_lazy,
         read_bundled_digest, redeploy_failed, setup_and_doctor_script, setup_args,
-        split_setup_doctor_error,
+        split_setup_doctor_error, startup, startup_script,
     },
     diagnostics::describe,
     paint_trace::StartPhase,
     process::{self, ShellError},
+    supervision::PreparationError,
 };
 use crate::platform::paint_trace::start_phase;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
+/// Supervised attempts keep one WSL process through the end of doctor.
+/// The installer still waits for validated bundle metadata after the probe.
+pub async fn launch(
+    app: &tauri::AppHandle,
+    distro: &str,
+    instance: &str,
+    trigger: SetupTrigger,
+    cancel: CancellationToken,
+    deploying: impl FnOnce(),
+) -> Result<(), PreparationError> {
+    let _guard = maintenance_wait(cancel.clone())
+        .await
+        .map_err(PreparationError::Deployment)?;
+    let mut cmd = crate::platform::wsl::command(distro);
+    let setup_count = setup_args(trigger).len().to_string();
+    cmd.args([
+        "--exec",
+        "env",
+        &format!("DEVBOX_INSTANCE={instance}"),
+        "sh",
+        "-c",
+        &startup_script(),
+        "sh",
+        &setup_count,
+    ])
+    .args(setup_args(trigger))
+    .args(STARTUP_DOCTOR_ARGS);
+    startup::run(
+        cmd,
+        trigger,
+        cancel,
+        || {
+            deploying();
+            bundled_binary(app)
+        },
+        start_phase,
+    )
+    .await
+}
+
+/// Explicit redeployment runs the same install and setup scripts separately,
+/// without probing the connected distro again.
 pub async fn install(
     distro: &str,
     binary: BundledBinary,
@@ -26,20 +69,8 @@ pub async fn install(
     if !trigger.forces_restart() {
         cmd.arg(binary.size.to_string());
     }
-    let path = binary.path;
-    let preloaded = binary.bytes;
-    // The binary is read and crosses into WSL only when the installed one does not match.
-    let transfer = offer_lazy(cmd, Duration::from_secs(120), cancel, move || async move {
-        if let Some(bytes) = preloaded {
-            return Ok(bytes);
-        }
-        let bytes = tokio::task::spawn_blocking(move || std::fs::read(&path))
-            .await
-            .map_err(|error| ShellError::Invalid(error.to_string()))??;
-        if bytes.is_empty() {
-            return Err(ShellError::Invalid("내장 바이너리가 비어 있습니다".into()));
-        }
-        Ok(bytes)
+    let transfer = offer_lazy(cmd, Duration::from_secs(120), cancel, move || {
+        binary.into_bytes()
     })
     .await?;
     start_phase(transfer.phase());

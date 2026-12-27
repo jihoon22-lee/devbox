@@ -348,7 +348,7 @@ pub fn first_line(bytes: &[u8]) -> &[u8] {
     line.strip_suffix(b"\r").unwrap_or(line)
 }
 /// `exchange` owns stdin and stdout and returns the collected stdout.
-async fn drive<E, F>(
+pub(super) async fn drive<E, F>(
     command: Command,
     deadline: Duration,
     cancel: CancellationToken,

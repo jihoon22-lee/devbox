@@ -45,6 +45,21 @@ pub struct BundledBinary {
     pub bytes: Option<Vec<u8>>,
 }
 
+impl BundledBinary {
+    pub async fn into_bytes(self) -> Result<Vec<u8>, ShellError> {
+        if let Some(bytes) = self.bytes {
+            return Ok(bytes);
+        }
+        let bytes = tokio::task::spawn_blocking(move || std::fs::read(&self.path))
+            .await
+            .map_err(|error| ShellError::Invalid(error.to_string()))??;
+        if bytes.is_empty() {
+            return Err(ShellError::Invalid("내장 바이너리가 비어 있습니다".into()));
+        }
+        Ok(bytes)
+    }
+}
+
 /// Version strings are not identities: development builds share the same version.
 /// The private directory and ownership marker belong exclusively to this installer.
 // Keep publish and every native invocation aligned with core::Paths: only absolute
@@ -128,12 +143,51 @@ fn exec_script_for(channel: AppChannel) -> String {
     let paths = PATHS_SCRIPT.replace("@STORAGE@", channel.config().storage_name);
     format!("{paths}\nexec \"$d/devbox\" \"$@\"")
 }
+const SETUP_DOCTOR_SCRIPT: &str = r#"case "$1" in
+ 2) "$d/devbox" "$2" "$3" || exit $?; shift 3;;
+ 3) "$d/devbox" "$2" "$3" "$4" || exit $?; shift 4;;
+ *) exit 61;;
+esac
+printf '\n---DEVBOX-PHASE-DOCTOR---\n'
+exec "$d/devbox" "$@""#;
+
 fn setup_and_doctor_script_for(channel: AppChannel) -> String {
     let paths = PATHS_SCRIPT.replace("@STORAGE@", channel.config().storage_name);
-    format!(
-        "{paths}\ncase \"$1\" in\n 2) \"$d/devbox\" \"$2\" \"$3\" || exit $?; shift 3;;\n 3) \"$d/devbox\" \"$2\" \"$3\" \"$4\" || exit $?; shift 4;;\n *) exit 61;;\nesac\nprintf '\\n---DEVBOX-PHASE-DOCTOR---\\n'\nexec \"$d/devbox\" \"$@\""
-    )
+    format!("{paths}\n{SETUP_DOCTOR_SCRIPT}")
 }
+
+// The probe cannot install anything without two complete lines from Windows.
+// Subshells isolate exec, exit, traps, file descriptors (including the install
+// lock), positional parameters and umask exactly like separate WSL calls.
+const STARTUP_SCRIPT: &str = r#"set -eu
+(
+@SYSTEMD@
+) </dev/null >/dev/null
+printf '%s\n' DEVBOX-PROBE/1
+IFS= read -r sha
+IFS= read -r size
+(
+ set -- "$sha" "$size"
+@INSTALL@
+)
+printf '%s\n' DEVBOX-INSTALLED/1
+exec </dev/null
+@SETUP@
+"#;
+
+pub fn startup_script() -> String {
+    STARTUP_SCRIPT
+        .replace("@SYSTEMD@", SYSTEMD_SCRIPT)
+        .replace("@INSTALL@", &install_script())
+        .replace("@SETUP@", &setup_and_doctor_script())
+}
+
+#[path = "deploy_startup.rs"]
+pub mod startup;
+
+#[cfg(all(test, unix))]
+#[path = "deploy_startup_tests.rs"]
+mod startup_tests;
 
 /// Splits a combined `setup + doctor` failure into its original `ReportKind` and phase-local stdout.
 pub fn split_setup_doctor_error(error: ShellError) -> (ShellError, ReportKind) {

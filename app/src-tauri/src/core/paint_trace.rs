@@ -336,20 +336,22 @@ mod tests {
                 "start_phase(StartPhase::Supervise);",
                 "wsl::distros()",
                 "start_phase(StartPhase::Distro);",
-                "wsl::systemd(&distro,cancel.clone()).await",
-                "deploy::bundled_binary(app)?;",
-                "start_phase(StartPhase::BundleRead);",
-                "deploy::apply(&distro,INSTANCE,binary,trigger,",
+                "deploy::launch(app,&distro,INSTANCE,trigger,",
                 "Some(Event::Ready)=>{",
                 "start_phase(StartPhase::Bridge);",
             ],
         );
         ordered(
-            &flat(include_str!("../platform/wsl.rs")),
+            &flat(include_str!("deploy_startup.rs")),
             &[
-                "SYSTEMD_SCRIPT",
-                "start_phase(StartPhase::Systemd);",
-                "start_phase(StartPhase::UserManager);",
+                "mark(StartPhase::Systemd);",
+                "mark(StartPhase::UserManager);",
+                "letbinary=bundle()?;",
+                "mark(StartPhase::BundleRead);",
+                "mark(StartPhase::BundleHash);",
+                "mark(transfer.phase());",
+                "mark(StartPhase::Setup);",
+                "mark(StartPhase::Doctor);",
             ],
         );
         ordered(

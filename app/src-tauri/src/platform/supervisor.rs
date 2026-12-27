@@ -87,7 +87,7 @@ pub async fn run(
         );
         return;
     }
-    if let Err(e) = settings::update(&path, |settings| settings.distro = Some(distro.clone())) {
+    if let Err(e) = selection::remember_choice(&path, saved.distro.as_deref(), &distro) {
         conn.gate(
             app,
             generation,
@@ -101,16 +101,13 @@ pub async fn run(
     let setup = crate::core::supervision::prepare_wsl(
         trigger,
         &cancel,
-        || async { wsl::systemd(&distro, cancel.clone()).await },
+        || {
+            deploy::launch(app, &distro, INSTANCE, trigger, cancel.clone(), || {
+                conn.gate(app, generation, "deploying", None, None);
+            })
+        },
         || conn.gate(app, generation, "reconnectingWsl", None, Some(list)),
         tokio::time::sleep,
-        async {
-            conn.gate(app, generation, "deploying", None, None);
-            let _guard = deploy::maintenance_wait(cancel.clone()).await?;
-            let binary = deploy::bundled_binary(app)?;
-            start_phase(StartPhase::BundleRead);
-            deploy::apply(&distro, INSTANCE, binary, trigger, cancel.clone()).await
-        },
     )
     .await;
     if let Err(e) = setup {
