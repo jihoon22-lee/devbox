@@ -2,7 +2,7 @@
 
 이 문서는 공통 규약의 원장이다. v1은 Windows 11의 단일 Tauri v2 앱과 WSL Rust 데몬이다.
 공통 설계는 [01-design](docs/01-design.md), 진행 상태의 유일한 원장은 [PROGRESS](docs/PROGRESS.md)다.
-[v1.1.0 실행 계획](docs/superpowers/plans/2026-12-23-devbox-v1.1.0/00-roadmap.md)에 다음 작업을, [이전 기록](docs/history.md)에 끝난 계획을 둔다. 계획 예제와 충돌하면 사용자 지시와 이 규약을 우선한다.
+착수 범위는 사용자 지시와 [PROGRESS §1](docs/PROGRESS.md#1-현재-위치)에서 확인한다. 끝난 계획은 [이전 기록](docs/history.md)에서 찾는다. 계획 예제와 충돌하면 사용자 지시와 이 규약을 우선한다.
 
 ## 1. 환경
 
@@ -45,6 +45,8 @@ Docker 설치/시작/중지/container/network 조작이나 iptables/nftables·�
 별도 WSL/socket/data-root는 네트워크 격리 증거가 아니다. 차단을 옵션·환경 변수로 우회하지 않는다.
 테스트는 소유 fixture·고유 인스턴스를 쓰고 소유 자원만 정리한다. 사용자 데이터·secret은 fixture로 쓰지 않는다.
 미실행 실기·수동 유보는 PASS와 구분한다.
+- 자동 시험과 반복 측정에는 합성 자료와 모의 도구를 쓴다. 실제 모델은 승인된 범위와 호출 한도 안에서 빈 시험 폴더와 소유 인스턴스로 확인한다. 응답이 불분명하면 다시 보내지 않는다. 계정·신뢰 설정 변경이나 추가 결제가 필요하면 멈춘다.
+- 수용용 앱과 운영 앱의 기본 노트 보관함은 모두 `~/notes`다. 수용에는 별도 보관함을 지정하고 실제로 그 폴더를 열었는지 확인한다.
 
 Windows 수용(사용자 결정 2026-10-13·2026-10-14):
 - PR 전체 변경을 `scripts/ci-scope.sh`가 `code=true`로 판정하는 PR마다 PR 전에 에이전트가 WSL에서 PowerShell을 절대 경로(`/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe`)로 불러 CI 설치본을 설치·실행·제거한다. 최종 소스 SHA의 `windows.yml` 산출물만 쓴다: `bash scripts/dogfood.sh <브랜치> --channel accept`가 저장소·workflow·run·source SHA·SHA256을 확인한다(절차와 안전 경계는 01 §11). 문서만 바꿔 `code=false`인 PR은 설치본이 생기지 않으므로 수용을 건너뛴다(#641·#643·#647·#650 선례). 그 PR 본문에는 "Windows 수용: NOT_RUN(문서 전용)"으로 적고 PASS로 쓰지 않는다.
@@ -91,6 +93,8 @@ PR 리뷰(사용자 결정 2026-10-27):
 릴리스(사용자 결정 2026-10-26 "모든 릴리스는 main 브랜치에서"):
 - 모든 릴리스는 main에서 한다. 버전 변경은 `release/<버전>` PR로 main에 squash 머지하고(#649 선례), 공개는 main의 그 커밋에 주석 태그를 만들어 push한다. 정식은 `vX.Y.Z`, 후보는 `vX.Y.Z-rc.N`(GitHub prerelease, stable 사용자는 받지 않는다)이다.
 - 태그 push와 GitHub Release 공개는 그때마다 별도 명시 사용자 승인과 수용 근거가 있어야 한다(§11 "먼저 사용자에게 물을 것").
+- 공개와 운영 업데이트는 따로 판정한다. 태그 빌드 영수증과 공개 설치 파일의 SHA-256, 최신 정식판 표시를 대조한다. 다르면 설치하지 않는다.
+- 운영 업데이트는 승인된 PC와 범위에 한한다. 진행 중인 작업과 초안, 백업을 확인하고 DB·설정·보관함과 복구 정보를 보존한다. 결과를 모르면 설치를 다시 요청하지 않는다. 앱·데몬의 버전과 해시, 연결과 기존 작업을 확인한다.
 - 릴리스 노트는 주석 태그 메시지다. `scripts/release.py`가 그 메시지를 GitHub Release 본문으로 쓰고 빈 메시지는 거절한다.
 - 버전은 manifest 네 곳(`Cargo.toml`의 workspace, `app/package.json`, `app/src-tauri/Cargo.toml`, `app/src-tauri/tauri.conf.json`)과 Cargo lock 두 곳(`Cargo.lock`, `app/src-tauri/Cargo.lock`의 workspace 항목)에 있다(예: `a6f75a68`). 한 커밋에서 바꾼다: 두 manifest에 `cargo update --workspace --offline`, `pnpm install --frozen-lockfile --offline` 통과(`pnpm-lock.yaml`에는 앱 버전이 없다), `scripts/tests/test_release.py`의 버전 fixture 확인, 런타임에 들어가는 경로에 옛 버전 0건, 같은 커밋에서 `cargo run -p xtask -- notices`로 고지 재생성과 `cargo test -p xtask notices` PASS.
 
