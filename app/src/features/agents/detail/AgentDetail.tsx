@@ -4,6 +4,7 @@ import { useRpcQuery } from "../../../rpc/query";
 import { useStartSource } from "../../../shell/startSource";
 import { Button, EmptyState, Tabs, useToasts } from "../../../ui";
 import { deferredScreen } from "../../../ui/deferredScreen";
+import { watchInput } from "../../../workbench/input";
 import { useKept, useKeptScroll } from "../../../workbench/kept";
 import { usePane } from "../../../workbench/pane";
 import { FolderView } from "../../folders/FolderView";
@@ -91,6 +92,8 @@ export function AgentDetail({
   const [terminalFocus, setTerminalFocus] = useState<number>();
   // The pane's own request: the shell takes it if it is still wanted, and it outdates the buttons'.
   const { id: paneId, key: paneKey, active, focusRequest: paneFocus, holdsFocus } = usePane();
+  // Both counters start at one. Give pane requests a distinct sign so a change of source also refocuses xterm.
+  const paneRequest = paneFocus === undefined ? undefined : -paneFocus;
   const [seenFocus, setSeenFocus] = useState(paneFocus);
   // Of a [재개] or [새 대화로 시작]: its answer moves the user only if they stayed.
   const held = useRef<() => boolean>(undefined);
@@ -273,7 +276,7 @@ export function AgentDetail({
         {tab === "terminal" && (
           <TerminalTab
             task={task}
-            focusRequest={terminalFocus ?? paneFocus}
+            focusRequest={terminalFocus ?? paneRequest}
             mayFocus={terminalFocus === undefined ? holdsFocus : mayFocus.current}
           />
         )}
@@ -311,6 +314,8 @@ export function AgentDetail({
   );
 }
 export function PopoutAgent() {
+  // Shell watches the main window only. A late import must notice typing here even after the field loses focus.
+  useLayoutEffect(() => watchInput(window), []);
   const data = useAgentsData();
   const { id } = useParams({ strict: false }) as { id?: string };
   return id ? (

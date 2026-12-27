@@ -1,6 +1,5 @@
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { watchInput } from "../../../workbench/input";
 import { openTarget } from "../../../workbench/open";
 import { resetWorkbench } from "../../../workbench/store";
 import { forgetShellPlaces } from "../../terminal/shown";
@@ -34,22 +33,12 @@ vi.mock("../chat/ChatTab", async (original) => {
 // Mirror the terminal's delayed mount and its focus permission, without a PTY.
 vi.mock("../../terminal/TerminalView", async () => {
   await terminal.ready;
-  const { useEffect, useRef } = await import("react");
-  return {
-    TerminalView({ focusRequest, mayFocus }: { focusRequest?: number; mayFocus?(): boolean }) {
-      const input = useRef<HTMLInputElement>(null);
-      useEffect(() => {
-        if (focusRequest !== undefined && (mayFocus?.() ?? true)) input.current?.focus();
-      }, [focusRequest, mayFocus]);
-      return <input ref={input} aria-label="터미널 입력" />;
-    },
-  };
+  return import("./test-terminal");
 });
 
 beforeEach(() => {
   resetWorkbench();
   sizedList({ width: 800, height: 400, row: 40 });
-  return watchInput(window);
 });
 afterEach(() => {
   cleanup();
