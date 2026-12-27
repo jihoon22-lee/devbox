@@ -1,7 +1,8 @@
-/** 실제 데몬 RPC로 만든 `ApiBackend`. 변경 RPC는 호출마다 새 clientRequestId를 쓴다. */
+/** 실제 데몬 RPC로 만든 `ApiBackend`. 응답을 붙일 대상의 재조회에는 최초 요청 번호를 쓴다. */
 import { type RpcClient, RpcError } from "../../../rpc/client";
 import type { ClientStream, StreamHandlers } from "../../../rpc/client-streams";
 import type { GrpcEvent, McpEvent, McpInput, RealtimeEvent, WsInput } from "../../../rpc/gen/rpc";
+import { mutationOptions, newAttempt } from "../../../rpc/mutationAttempt";
 import type { ApiBackend, LineHandlers } from "./backend";
 import { SendFailure } from "./backend";
 import { SendCollector } from "./sendEvents";
@@ -72,8 +73,9 @@ export function rpcBackend(client: RpcClient): ApiBackend {
   const id = () => ({ clientRequestId: crypto.randomUUID() });
   return {
     noteTargets: (cursor) => rpc(() => client.call("notes.tree", { cursor })),
-    selectResponseTarget: (target, clientRequestId, retryOnly) =>
-      rpc(() => client.call("notes.select_response_target", { target }, { clientRequestId, retryOnly })),
+    newSelectionAttempt: () => newAttempt(client),
+    selectResponseTarget: (target, attempt, retryOnly) =>
+      rpc(() => client.call("notes.select_response_target", { target }, mutationOptions(client, attempt, retryOnly))),
     appendResponse: (params) => rpc(() => client.call("notes.append_response", params, id())),
     list: (root) => rpc(() => client.call("api.collections", { root })),
     read: (root, path) => rpc(() => client.call("api.collection_read", { root, path })),

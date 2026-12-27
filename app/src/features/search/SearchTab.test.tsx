@@ -358,3 +358,102 @@ test.each([false, true])(
     }
   },
 );
+
+test("a missing saved search permits one explicit new save only after a complete post-failure read", async () => {
+  const wire = new NotesWire();
+  const query = { ...savedQuery, scopes: ["notes" as const] };
+  const page = pane(wire.client, 9010, <SavedSearches query={query} onSelect={vi.fn()} />);
+  const empty = { rev: "1", items: [] };
+  wire.handlers["search.saved"] = () => empty;
+  wire.handlers["search.save"] = () => {
+    throw new RpcError("connection_lost");
+  };
+  const view = render(page(true));
+  await waitFor(() => expect(wire.requests("search.saved")).toHaveLength(1));
+  const name = () => screen.getByRole("textbox", { name: "검색 이름" });
+  const save = () => fireEvent.click(screen.getByRole("button", { name: "검색 저장" }));
+  const fresh = () => screen.queryByRole("button", { name: "새 요청으로 저장" });
+  fireEvent.change(name(), { target: { value: "my search" } });
+  save();
+  await screen.findByRole("alert");
+  const first = wire.sent.find((msg) => msg.method === "search.save")!;
+  let finish!: () => void;
+  wire.handlers["search.saved"] = () =>
+    new Promise((resolve) => {
+      finish = () => resolve(empty);
+    });
+  wire.client.daemonId = "after-restart";
+  save();
+  await waitFor(() => expect(wire.requests("search.saved").length).toBeGreaterThan(1));
+  expect(fresh()).toBeNull();
+  expect(wire.requests("search.save")).toHaveLength(1);
+  await act(async () => finish());
+  await waitFor(() => expect(fresh()).toBeEnabled());
+  expect(wire.requests("search.save")).toHaveLength(1);
+  view.rerender(page(false));
+  wire.handlers["search.saved"] = () => empty;
+  view.rerender(page(true));
+  await waitFor(() => expect(fresh()).toBeEnabled());
+  fireEvent.change(name(), { target: { value: "another" } });
+  expect(fresh()).toBeNull();
+  fireEvent.change(name(), { target: { value: "my search" } });
+  wire.handlers["search.save"] = () => ({ id: "s2", rev: "2" });
+  fireEvent.click(fresh()!);
+  await waitFor(() => expect(name()).toHaveValue(""));
+  const saves = wire.sent.filter((msg) => msg.method === "search.save");
+  expect(saves).toHaveLength(2);
+  expect(saves[1]).toMatchObject({ type: "request", params: first.params });
+  const firstId = Reflect.get(first, "clientRequestId");
+  expect(firstId).toEqual(expect.any(String));
+  expect(saves[1]).not.toMatchObject({ clientRequestId: firstId });
+});
+
+test("a failed saved-search recheck and an existing identical search both block a new save", async () => {
+  const wire = new NotesWire();
+  const query = { ...savedQuery, scopes: ["notes" as const] };
+  const page = pane(wire.client, 9011, <SavedSearches query={query} onSelect={vi.fn()} />);
+  wire.handlers["search.saved"] = () => ({ rev: "1", items: [] });
+  wire.handlers["search.save"] = () => {
+    throw new RpcError("result_unknown");
+  };
+  render(page(true));
+  await waitFor(() => expect(wire.requests("search.saved")).toHaveLength(1));
+  wire.handlers["search.saved"] = () => {
+    throw new RpcError("internal");
+  };
+  fireEvent.change(screen.getByRole("textbox", { name: "검색 이름" }), { target: { value: "my search" } });
+  fireEvent.click(screen.getByRole("button", { name: "검색 저장" }));
+  await waitFor(() => expect(wire.requests("search.saved").length).toBeGreaterThan(1));
+  expect(screen.queryByRole("button", { name: "새 요청으로 저장" })).toBeNull();
+  wire.handlers["search.saved"] = () => ({ rev: "2", items: [{ id: "existing", name: "my search", query }] });
+  fireEvent.click(await screen.findByRole("button", { name: "저장 목록 다시 확인" }));
+  await screen.findByRole("button", { name: "my search" });
+  expect(screen.queryByRole("button", { name: "새 요청으로 저장" })).toBeNull();
+  expect(wire.requests("search.save")).toHaveLength(1);
+});
+
+test("a read started before the save cannot authorize a new search after result loss", async () => {
+  const wire = new NotesWire();
+  const query = { ...savedQuery, scopes: ["notes" as const] };
+  const page = pane(wire.client, 9012, <SavedSearches query={query} onSelect={vi.fn()} />);
+  let finish!: () => void;
+  wire.handlers["search.saved"] = () =>
+    new Promise((resolve) => {
+      finish = () => resolve({ rev: "1", items: [] });
+    });
+  wire.handlers["search.save"] = () => {
+    throw new RpcError("result_unknown");
+  };
+  render(page(true));
+  await waitFor(() => expect(wire.requests("search.saved")).toHaveLength(1));
+  fireEvent.change(screen.getByRole("textbox", { name: "검색 이름" }), { target: { value: "before" } });
+  fireEvent.click(screen.getByRole("button", { name: "검색 저장" }));
+  await screen.findByRole("alert");
+  await act(async () => finish());
+  await waitFor(() => expect(screen.getByRole("button", { name: "저장 목록 다시 확인" })).toBeEnabled());
+  expect(screen.queryByRole("button", { name: "새 요청으로 저장" })).toBeNull();
+  wire.handlers["search.saved"] = () => ({ rev: "1", items: [] });
+  fireEvent.click(screen.getByRole("button", { name: "저장 목록 다시 확인" }));
+  await screen.findByRole("button", { name: "새 요청으로 저장" });
+  expect(wire.requests("search.save")).toHaveLength(1);
+});

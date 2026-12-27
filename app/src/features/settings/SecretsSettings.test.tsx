@@ -3,6 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { RpcProvider, useRpcSession } from "../../rpc/RpcProvider";
+import { PaneContext } from "../../workbench/pane";
 import { ProjectWire } from "../projects/test-wire";
 import { useSettingsUi } from "./open";
 import { SecretsSettings } from "./SecretsSettings";
@@ -325,4 +326,160 @@ test("a reset during a pending fingerprint cannot send a secret to the next daem
   await waitFor(() => expect(wire.requests("secrets.list").length).toBeGreaterThan(1));
   await act(async () => release());
   expect(wire.requests("secrets.set")).toHaveLength(0);
+});
+
+test("an explicit new secret save needs a complete recheck and never reuses cached input", async () => {
+  const { wire, cache } = await setup();
+  const fresh = () => screen.queryByRole("button", { name: "새 요청으로 저장" });
+  const fill = () => fireEvent.change(screen.getByLabelText("비밀 값"), { target: { value: "owned-confirm-only" } });
+  const save = () => fireEvent.click(screen.getByRole("button", { name: "값 저장" }));
+  fireEvent.click(screen.getByRole("button", { name: "MISSING 값 입력" }));
+  fill();
+  save();
+  await waitFor(() => expect(wire.requests("secrets.set")).toHaveLength(1));
+  const first = wire.request("secrets.set");
+  await act(async () => wire.deliver({ type: "response", id: first.id, error: { code: "connection_lost" } }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "값 저장" })).toBeEnabled());
+  wire.client.daemonId = "next";
+  fill();
+  save();
+  await waitFor(() => expect(wire.requests("secrets.list")).toHaveLength(2));
+  expect(screen.getByLabelText("비밀 값")).toHaveValue("");
+  expect(fresh()).toBeNull();
+  await act(async () => wire.reply("secrets.list", [{ name: "MISSING", hasValue: false }]));
+  expect(fresh()).toBeNull();
+  await act(async () => wire.reply("secrets.status", { locked: false, keyMismatch: false }));
+  await waitFor(() => expect(fresh()).toBeDisabled());
+  fill();
+  await waitFor(() => expect(fresh()).toBeEnabled());
+  expect(wire.requests("secrets.set")).toHaveLength(1);
+  fireEvent.click(fresh()!);
+  expect(screen.getByLabelText("비밀 값")).toHaveValue("");
+  await waitFor(() => expect(wire.requests("secrets.set")).toHaveLength(2));
+  const next = wire.request("secrets.set", -1);
+  expect(next.type).toBe("request");
+  expect(next.params).toEqual(first.params);
+  expect(next.clientRequestId).not.toBe(first.clientRequestId);
+  await act(async () => wire.reply("secrets.set", { rev: "5" }));
+  expect(await screen.findByText("값을 저장했습니다")).toBeInTheDocument();
+  expect(fresh()).toBeNull();
+  expect(cache.getMutationCache().getAll()).toHaveLength(0);
+  expect(
+    JSON.stringify(
+      cache
+        .getQueryCache()
+        .getAll()
+        .map((q) => q.state.data),
+    ),
+  ).not.toContain("owned-confirm-only");
+  expect(document.body).not.toHaveTextContent("owned-confirm-only");
+});
+
+test("a failed recheck never offers a new secret save, nor does a confirmed existing value", async () => {
+  const { wire } = await setup();
+  fireEvent.click(screen.getByRole("button", { name: "MISSING 값 입력" }));
+  fireEvent.change(screen.getByLabelText("비밀 값"), { target: { value: "owned-unknown-value" } });
+  fireEvent.click(screen.getByRole("button", { name: "값 저장" }));
+  await waitFor(() => expect(wire.requests("secrets.set")).toHaveLength(1));
+  await act(async () =>
+    wire.deliver({ type: "response", id: wire.request("secrets.set").id, error: { code: "result_unknown" } }),
+  );
+  await waitFor(() => expect(wire.requests("secrets.list")).toHaveLength(2));
+  await act(async () => {
+    wire.reply("secrets.list", []);
+    wire.fail("secrets.status");
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "다시 시도" }));
+  await act(async () => {
+    wire.reply("secrets.list", [{ name: "MISSING", hasValue: true }]);
+    wire.reply("secrets.status", { locked: false, keyMismatch: false });
+  });
+  await screen.findByText("MISSING · 이 PC에 값 있음");
+  expect(screen.queryByRole("button", { name: "새 요청으로 저장" })).toBeNull();
+  expect(wire.requests("secrets.set")).toHaveLength(1);
+});
+
+test.each(["new value", "reconnect", "changed input"])(
+  "a pending fingerprint never sends a stale explicit save after %s",
+  async (change) => {
+    const { wire, cache } = await setup();
+    const fill = (value: string) => fireEvent.change(screen.getByLabelText("비밀 값"), { target: { value } });
+    fireEvent.click(screen.getByRole("button", { name: "MISSING 값 입력" }));
+    fill("owned-value");
+    fireEvent.click(screen.getByRole("button", { name: "값 저장" }));
+    await waitFor(() => expect(wire.requests("secrets.set")).toHaveLength(1));
+    await act(async () =>
+      wire.deliver({ type: "response", id: wire.request("secrets.set").id, error: { code: "result_unknown" } }),
+    );
+    await waitFor(() => expect(wire.requests("secrets.list")).toHaveLength(2));
+    await act(async () => {
+      wire.reply("secrets.list", [{ name: "MISSING", hasValue: false }]);
+      wire.reply("secrets.status", { locked: false, keyMismatch: false });
+    });
+    const fresh = await screen.findByRole("button", { name: "새 요청으로 저장" });
+    const release = holdDigest();
+    fill(change === "changed input" ? "different-fixture" : "owned-value");
+    fireEvent.click(fresh);
+    expect(screen.getByLabelText("비밀 값")).toHaveValue("");
+    if (change === "new value") {
+      act(() => {
+        cache.setQueryData(["secrets.list", {}], [{ name: "MISSING", hasValue: true }]);
+      });
+    } else if (change === "reconnect") {
+      await act(async () => wire.close());
+      await act(async () => wire.connect());
+      await waitFor(() => expect(wire.requests("secrets.list")).toHaveLength(3));
+      await act(async () => {
+        wire.reply("secrets.list", []);
+        wire.reply("secrets.status", { locked: false, keyMismatch: false });
+      });
+    }
+    await act(async () => release());
+    await waitFor(() => expect(screen.getByRole("button", { name: "값 저장" })).toBeEnabled());
+    expect(wire.requests("secrets.set")).toHaveLength(1);
+    expect(cache.getMutationCache().getAll()).toHaveLength(0);
+  },
+);
+
+test("a hidden pane keeps only the uncertain secret identity through a daemon restart", async () => {
+  const wire = new ProjectWire();
+  const info = { id: 9414, key: "page:9414", active: true, holdsFocus: () => true };
+  const page = (shown: boolean) => (
+    <RpcProvider client={wire.client}>
+      {shown && (
+        <PaneContext.Provider value={info}>
+          <SecretsSettings />
+        </PaneContext.Provider>
+      )}
+    </RpcProvider>
+  );
+  const read = async (times: number) => {
+    await waitFor(() => expect(wire.requests("secrets.list")).toHaveLength(times));
+    await act(async () => {
+      wire.reply("secrets.list", []);
+      wire.reply("secrets.status", { locked: false, keyMismatch: false });
+    });
+    await screen.findByLabelText("비밀 값");
+  };
+  const save = () => {
+    fireEvent.change(screen.getByLabelText("비밀 값"), { target: { value: "owned-hidden" } });
+    fireEvent.click(screen.getByRole("button", { name: "값 저장" }));
+  };
+  const view = render(page(true));
+  await read(1);
+  wire.client.daemonId = "previous";
+  fireEvent.change(screen.getByLabelText("비밀 이름"), { target: { value: "MISSING" } });
+  save();
+  await waitFor(() => expect(wire.requests("secrets.set")).toHaveLength(1));
+  view.rerender(page(false));
+  await act(async () => wire.close());
+  await act(async () => wire.connect());
+  view.rerender(page(true));
+  await read(2);
+  expect(screen.getByLabelText("비밀 값")).toHaveValue("");
+  expect(screen.getByLabelText("비밀 이름")).toHaveValue("MISSING");
+  save();
+  await read(3);
+  expect(await screen.findByRole("button", { name: "새 요청으로 저장" })).toBeDisabled();
+  expect(wire.requests("secrets.set")).toHaveLength(1);
 });

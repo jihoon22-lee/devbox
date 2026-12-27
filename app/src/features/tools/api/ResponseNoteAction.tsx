@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { AppendResponseNote, NoteTree, ResponseNoteTarget } from "../../../rpc/gen/rpc";
 import { messageFor } from "../../../rpc/messages";
+import type { MutationAttempt } from "../../../rpc/mutationAttempt";
 import { Button, Dialog } from "../../../ui";
 import s from "./Api.module.css";
 import { SendFailure, useApiBackend } from "./backend";
@@ -23,7 +24,7 @@ function Action({ historyId }: { historyId: string }) {
   const [saved, setSaved] = useState<string | null>(null);
   const generation = useRef(0);
   const busy = useRef(false);
-  const selectionRequest = useRef<string | null>(null);
+  const selectionRequest = useRef<MutationAttempt | null>(null);
   const needsSelection = !intent && error?.code === "result_unknown";
   useEffect(
     () => () => {
@@ -58,8 +59,8 @@ function Action({ historyId }: { historyId: string }) {
         const target: ResponseNoteTarget = kind === "daily" ? { kind: "daily" } : { kind: "existing", path };
         // The original selection may refer to a different day or file than a fresh one.
         const retryOnly = selectionRequest.current !== null;
-        const id = (selectionRequest.current ??= crypto.randomUUID());
-        const selected = await backend.selectResponseTarget(target, id, retryOnly);
+        const attempt = (selectionRequest.current ??= backend.newSelectionAttempt());
+        const selected = await backend.selectResponseTarget(target, attempt, retryOnly);
         selectionRequest.current = null;
         if (at !== generation.current) return;
         request = { historyId, selection: selected.selection, operationId: crypto.randomUUID().replaceAll("-", "") };

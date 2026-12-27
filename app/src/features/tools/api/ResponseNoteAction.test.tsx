@@ -1,12 +1,55 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import { type RpcClient, RpcError } from "../../../rpc/client";
 import type { ResponseNoteAppended, ResponseNoteSelection } from "../../../rpc/gen/rpc";
 import { ApiBackendProvider, SendFailure } from "./backend";
 import { ResponseNoteAction } from "./ResponseNoteAction";
+import { rpcBackend } from "./rpcBackend";
 import { FakeBackend } from "./test-backend";
 
 afterEach(cleanup);
+it.each(["restart", "expiry", "clock rollback"])(
+  "a response target lookup never crosses a daemon or the first request deadline (%s)",
+  async (reason) => {
+    const call = vi.fn().mockRejectedValue(new RpcError("connection_lost"));
+    const client = { daemonId: "first", call };
+    const user = userEvent.setup();
+    const clock = vi.spyOn(Date, "now");
+    const now = Date.now();
+    try {
+      clock.mockReturnValue(now);
+      render(
+        <ApiBackendProvider backend={rpcBackend(client as unknown as RpcClient)}>
+          <ResponseNoteAction historyId="original-history" ownerKey="p" />
+        </ApiBackendProvider>,
+      );
+      await user.click(screen.getByRole("button", { name: "노트에 붙이기" }));
+      const append = () => screen.getByRole("button", { name: "붙이기" });
+      await user.click(append());
+      const id = call.mock.calls[0]![2].clientRequestId;
+      clock.mockReturnValue(now + 599_999);
+      await user.click(append());
+      expect(call).toHaveBeenLastCalledWith(
+        "notes.select_response_target",
+        { target: { kind: "daily" } },
+        { clientRequestId: id, retryOnly: true },
+      );
+      if (reason === "restart") client.daemonId = "second";
+      else clock.mockReturnValue(reason === "expiry" ? now + 600_000 : now - 1);
+      await user.click(append());
+      expect(call).toHaveBeenCalledTimes(2);
+      expect(append()).toBeDisabled();
+      await user.click(screen.getByRole("button", { name: "대상 다시 선택" }));
+      expect(call).toHaveBeenCalledTimes(2);
+      await user.click(append());
+      expect(call.mock.calls[2]![2]).toEqual({ clientRequestId: expect.any(String) });
+      expect(call.mock.calls[2]![2].clientRequestId).not.toBe(id);
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
 const done = (operationId = "op"): ResponseNoteAppended => ({
   path: "chosen.md",
   operationId,
@@ -27,7 +70,11 @@ it("appends the original history identity to the daily target without submitting
   await user.click(screen.getByRole("button", { name: "노트에 붙이기" }));
   await user.click(screen.getByRole("button", { name: "붙이기" }));
   await screen.findByText("chosen.md에 붙였습니다.");
-  expect(backend.selectResponseTarget).toHaveBeenCalledWith({ kind: "daily" }, expect.any(String), false);
+  expect(backend.selectResponseTarget).toHaveBeenCalledWith(
+    { kind: "daily" },
+    expect.objectContaining({ requestId: expect.any(String) }),
+    false,
+  );
   expect(backend.appendResponse).toHaveBeenCalledTimes(1);
   expect(backend.appendResponse.mock.calls[0]![0]).toEqual({
     historyId: "original-history",
@@ -61,7 +108,7 @@ it("selects an existing note and retries the same uncertain intent without anoth
   expect(backend.selectResponseTarget).toHaveBeenCalledTimes(1);
   expect(backend.selectResponseTarget).toHaveBeenCalledWith(
     { kind: "existing", path: "chosen.md" },
-    expect.any(String),
+    expect.objectContaining({ requestId: expect.any(String) }),
     false,
   );
   expect(backend.appendResponse.mock.calls[1]![0]).toEqual(backend.appendResponse.mock.calls[0]![0]);
@@ -148,8 +195,8 @@ it("retries an uncertain selection with the same reservation ID but retries a re
   const backend = new FakeBackend();
   const user = userEvent.setup();
   const ids: string[] = [];
-  backend.selectResponseTarget.mockImplementation(async (target, requestId?: string) => {
-    ids.push(requestId ?? "");
+  backend.selectResponseTarget.mockImplementation(async (target, attempt) => {
+    ids.push(attempt.requestId);
     if (ids.length === 1) throw new SendFailure("connection_lost");
     if (ids.length === 2) throw new SendFailure("notes.busy");
     return { target, path: "chosen.md", selection: "chosen-token" };
@@ -184,6 +231,6 @@ it("an unknown selection requires explicit reselection before the response can b
   expect(append()).toBeDisabled();
   await user.click(screen.getByRole("button", { name: "대상 다시 선택" }));
   await user.click(append());
-  expect(backend.selectResponseTarget.mock.calls[2]![1]).not.toBe(first);
+  expect(backend.selectResponseTarget.mock.calls[2]![1].requestId).not.toBe(first.requestId);
   expect(backend.appendResponse).toHaveBeenCalledOnce();
 });

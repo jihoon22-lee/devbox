@@ -1,19 +1,19 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { RpcError } from "../../rpc/client";
 import { messageFor } from "../../rpc/messages";
 import { useRpcQuery } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Button, ConfirmDialog } from "../../ui";
-import { useKept } from "../../workbench/kept";
+import { useKept, useKeptRef } from "../../workbench/kept";
 import { useSecretMutation } from "./secretMutation";
 
 export function SecretsSettings() {
   const { generation } = useRpcSession();
-  // A restart clears the form and recovery text. Only the request fingerprint survives.
-  const mutateSecret = useSecretMutation();
-  return <SecretControls key={generation} mutateSecret={mutateSecret} />;
+  // A restart clears the form and recovery text. Keep only non-secret retry metadata.
+  const actions = useSecretMutation();
+  return <SecretControls key={generation} {...actions} />;
 }
-function SecretControls({ mutateSecret }: { mutateSecret: ReturnType<typeof useSecretMutation> }) {
+function SecretControls({ mutateSecret, checkedRequest }: ReturnType<typeof useSecretMutation>) {
   const { client, state } = useRpcSession();
   const list = useRpcQuery("secrets.list", {});
   const status = useRpcQuery("secrets.status", {}, { refetchInterval: 5000 });
@@ -24,13 +24,17 @@ function SecretControls({ mutateSecret }: { mutateSecret: ReturnType<typeof useS
   const [shownRecovery, setShownRecovery] = useState("");
   const [importing, setImporting] = useState(false);
   const [confirm, setConfirm] = useState<{ name: string } | "reset" | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useKept("secret.busy", false);
+  const [checking, setChecking] = useState(false);
   const [notice, setNotice] = useState("");
-  const pending = useRef(false);
+  const pending = useKeptRef("secret.pending", false);
   const disabled = busy || state !== "ready";
+  const checked = checking || list.isFetching || status.isFetching ? undefined : checkedRequest(name.trim());
   const refresh = () => {
-    void list.refetch();
-    void status.refetch();
+    // Matching metadata may keep the same data reference. Re-evaluate only
+    // after both reads settle, including when their notifications are batched.
+    setChecking(true);
+    void Promise.allSettled([list.refetch(), status.refetch()]).then(() => setChecking(false));
   };
   // Sensitive inputs/results bypass the query and mutation caches entirely.
   const perform = async (operation: () => Promise<unknown>, message: string) => {
@@ -53,11 +57,11 @@ function SecretControls({ mutateSecret }: { mutateSecret: ReturnType<typeof useS
       setBusy(false);
     }
   };
-  const save = () => {
-    if (disabled || !name.trim()) return;
+  const save = (startNew?: string) => {
+    if (disabled || !name.trim() || (startNew && checkedRequest(name.trim()) !== startNew)) return;
     const input = { name: name.trim(), value };
     setValue("");
-    void perform(() => mutateSecret("secrets.set", input), "값을 저장했습니다");
+    void perform(() => mutateSecret("secrets.set", input, startNew), "값을 저장했습니다");
   };
   const restore = () => {
     if (disabled || !recovery.trim()) return;
@@ -151,6 +155,14 @@ function SecretControls({ mutateSecret }: { mutateSecret: ReturnType<typeof useS
             <Button type="submit" disabled={disabled || status.data.locked || !name.trim()}>
               값 저장
             </Button>
+            {checked && (
+              <p>
+                이 PC에 값이 없습니다. 같은 값을 다시 입력한 뒤 새 요청으로 저장할 수 있습니다.{" "}
+                <Button disabled={disabled || !value} onClick={() => save(checked)}>
+                  새 요청으로 저장
+                </Button>
+              </p>
+            )}
           </form>
           <p>
             <Button

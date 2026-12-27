@@ -30,6 +30,7 @@ import type {
   WsInput,
   WsOpen,
 } from "../../../rpc/gen/rpc";
+import type { MutationAttempt } from "../../../rpc/mutationAttempt";
 
 export interface SendAuthorization {
   historyId: string;
@@ -65,9 +66,10 @@ export class SendFailure extends Error {
 
 export interface ApiBackend {
   noteTargets(cursor: string | null): Promise<NoteTree>;
+  newSelectionAttempt(): MutationAttempt;
   selectResponseTarget(
     target: ResponseNoteTarget,
-    clientRequestId: string,
+    attempt: MutationAttempt,
     retryOnly: boolean,
   ): Promise<ResponseNoteSelection>;
   appendResponse(params: AppendResponseNote): Promise<ResponseNoteAppended>;
