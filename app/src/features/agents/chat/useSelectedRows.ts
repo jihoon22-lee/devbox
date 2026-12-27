@@ -104,10 +104,26 @@ function prepareCopy(box: HTMLElement) {
 }
 
 function copiedText(box: HTMLElement, selection: Selection, feed: Feed, opened: ReadonlyMap<string, unknown>) {
-  return selectedText(box, selection, (position) => {
+  const stored = (position: number) => {
     const item = feed.row(position);
     return item && shownText(item, opened, feed.row(position - 1)?.body);
-  });
+  };
+  const range = selection.getRangeAt(0);
+  const row = range.startContainer;
+  if (
+    row instanceof Element &&
+    row.hasAttribute("data-row-text") &&
+    row === range.endContainer &&
+    range.startOffset === 0 &&
+    range.endOffset === row.childNodes.length &&
+    row.querySelector("[data-reading], [data-pending-part]")
+  ) {
+    const position = rowOf(box, row);
+    const text = position === undefined ? undefined : stored(position);
+    if (text === undefined) throw new Error("The selected row is not held");
+    return text;
+  }
+  return selectedText(box, selection, stored);
 }
 
 /**
@@ -138,14 +154,15 @@ export function useCopiedRows(
       const first = rowOf(box, range.startContainer);
       const last = rowOf(box, range.endContainer);
       prepareCopy(box);
-      if (first !== undefined && first === last) return;
       try {
         if ((first === undefined || last === undefined) && allDrawn(box, first, last)) return;
-        event.preventDefault();
         const text = copiedText(box, selection, feed, opened);
+        if (text === undefined && first !== undefined && first === last) return;
+        event.preventDefault();
         if (text === undefined) throw new Error("Rows between the ends are not drawn");
         event.clipboardData.setData("text/plain", text);
       } catch {
+        event.preventDefault();
         // A part of it must not pass for all of it. The clipboard and the selection stay as they were.
         useToasts.getState().push({ tone: "warn", title: "클립보드에 복사하지 못했습니다" });
       }

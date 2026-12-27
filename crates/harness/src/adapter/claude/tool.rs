@@ -13,6 +13,8 @@ use std::time::Duration;
 
 // Verified with Claude 2.1.358 through the daemon, host and agent-tools.
 const DELEGATION_VERIFIED: bool = true;
+// Lowest version seen to resume a conversation after the tool ended.
+const RESUME_PROVEN: Option<&str> = Some("2.1.358");
 
 /// Each `Yes` was seen in a recorded trace of `CLAUDE_MIN_VERSION`.
 const SUPPORT: [(SupportItem, Support); 11] = {
@@ -165,7 +167,7 @@ impl Tool for Claude {
     }
 
     fn resume_proven(&self) -> Option<&'static str> {
-        None
+        RESUME_PROVEN
     }
 
     fn open(&self, open: Open) -> Box<dyn Adapter> {

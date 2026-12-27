@@ -90,6 +90,18 @@ class Validate(unittest.TestCase):
         self.assertEqual(validate.scan_tool_paths({'agent_pane.py': "def trust_probe(home):\n    open(home / '.claude.json', 'rb')\n"}), [])
         self.assertTrue(validate.scan_tool_paths({'x.ps1': '$p = "$HOME\\.claude.json"'}))
 
+    def test_only_the_pinned_conversation_box_can_bind_tool_state_and_launch_tmux(self):
+        allowed = wsl_owned.READ_ONLY | wsl_owned.OWNED_MUTATIONS
+        name = 'conversation_box.py'
+        box = validate.helpers()[name]
+        self.assertEqual(validate.scan_tool_paths({name: box}), [])
+        self.assertEqual(validate.scan_allowlists({name: box}, allowed), [])
+        self.assertTrue(validate.scan_tool_paths({'other.py': box}))
+        self.assertTrue(validate.scan_allowlists({'other.py': box}, allowed))
+        self.assertTrue(validate.scan_tool_paths({name: box.replace("'.pi'", "'.config'")}))
+        self.assertTrue(validate.scan_tool_paths({name: box + "\nopen(STATE[0])\n"}))
+        self.assertTrue(validate.scan_allowlists({name: box.replace("'-D'", "'kill-server'")}, allowed))
+
     def test_allowlists(self):
         allowed = wsl_owned.READ_ONLY | wsl_owned.OWNED_MUTATIONS
         self.assertTrue(validate.scan_allowlists({'x.py': "rpc('projects.remove', {})\n"}, allowed))

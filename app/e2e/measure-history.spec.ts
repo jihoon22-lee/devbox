@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import type { Page } from "@playwright/test";
-import { attachJson, RUNS, sampleSets, summarize, WAIT_MS, WARMUP } from "./measure";
+import { attachJson, sampleSets, summarize, WAIT_MS } from "./measure";
 import { expect, type Stack, test } from "./support";
 
 test.skip(process.env.DEVBOX_MEASURE !== "1", "측정할 때만 실행한다");
@@ -91,7 +91,7 @@ test("past conversations: last letter to the first matching row", async ({ page,
   ] as const) {
     const expected = `a${String(first).padStart(32, "0")}`;
     const summary = summarize(await sampleSets(() => sample(page, text, expected)));
-    await attachJson(info, `history-${name}`, { runsPerSet: RUNS, warmup: WARMUP, ...summary });
+    await attachJson(info, `history-${name}`, summary);
     expect(summary.deferredSets, name).toBe(0);
   }
 });

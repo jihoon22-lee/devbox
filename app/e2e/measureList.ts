@@ -12,31 +12,23 @@ import { WAIT_MS } from "./measure";
 export const listenForList = (page: Page, key: string, first: string) =>
   page.evaluate(
     ({ key, first, wait }) => {
-      window.chatTyped = new Promise((resolve) => {
-        let pressed = 0;
-        let found = false;
-        const press = (event: KeyboardEvent) => {
-          if (event.key === key) pressed ||= event.timeStamp;
-        };
-        const done = (value: number | null) => {
-          observer.disconnect();
-          clearTimeout(timer);
-          removeEventListener("keydown", press, true);
-          resolve(value);
-        };
-        const check = () => {
+      let pressed = 0;
+      const press = (event: KeyboardEvent) => {
+        if (event.key === key) pressed ||= event.timeStamp;
+      };
+      addEventListener("keydown", press, true);
+      window.chatTyped = window
+        .seen(() => {
+          if (!pressed) return;
           const list = document.querySelector(".cm-tooltip:not(.cm-tooltip-autocomplete-disabled)");
-          if (found || !pressed || !list) return;
-          if (!list.querySelector('[role="option"]')?.textContent?.startsWith(first)) return;
-          if (list.getBoundingClientRect().top <= 0) return;
-          found = true;
-          requestAnimationFrame(() => done(performance.now() - pressed));
-        };
-        const observer = new MutationObserver(check);
-        const timer = setTimeout(() => done(null), wait);
-        observer.observe(document, { childList: true, attributes: true, subtree: true });
-        addEventListener("keydown", press, true);
-      });
+          const root = list?.querySelector('[role="option"]');
+          if (!list || list.getBoundingClientRect().top <= 0 || !root?.textContent?.startsWith(first)) return;
+          return { root, text: first, offset: 0 };
+        }, wait)
+        .then((at) => {
+          removeEventListener("keydown", press, true);
+          return at === null ? null : at - pressed;
+        });
     },
     { key, first, wait: WAIT_MS },
   );

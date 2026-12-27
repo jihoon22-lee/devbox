@@ -1,6 +1,10 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import { OpenedContext, openedOf, useOpened } from "./opened";
+import { closeTargets, openTarget } from "../../../workbench/open";
+import { resetWorkbench } from "../../../workbench/store";
+import { forgetEnded } from "./forgetEnded";
+import { read } from "./markdown/read";
+import { dropOpened, OpenedContext, openedOf, previousReading, rememberReading, useOpened } from "./opened";
 
 afterEach(cleanup);
 
@@ -45,4 +49,19 @@ it("works without a provider", () => {
   first.unmount();
   render(<Part name="2:c" />);
   expect(screen.getByRole("button", { name: "2:c 1" })).toBeInTheDocument();
+});
+
+it.each(["closed", "ended", "deleted"])("drops a hidden answer when its task is %s", async (action) => {
+  resetWorkbench();
+  const id = "hidden";
+  await openTarget({ kind: "agent", id });
+  const opened = openedOf(id);
+  const reading = read("answer", true);
+  rememberReading(opened, "1:answer", reading);
+  await openTarget({ kind: "agent", id: "other" });
+  expect(previousReading(opened, "1:answer")).toBe(reading);
+  if (action === "closed") await closeTargets(["agent:hidden"]);
+  else if (action === "ended") forgetEnded(id);
+  else dropOpened(new Set([id]));
+  expect(previousReading(opened, "1:answer")).toBeUndefined();
 });

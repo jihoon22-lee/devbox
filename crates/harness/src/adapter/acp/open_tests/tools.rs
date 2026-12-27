@@ -118,8 +118,8 @@ fn each_tool_tells_how_it_is_run() {
     };
     assert_eq!(opencode.helpers(), [pty]);
     assert_eq!(antigravity.helpers(), []);
-    assert_eq!(opencode.resume_proven(), None);
-    assert_eq!(antigravity.resume_proven(), None);
+    assert_eq!(opencode.resume_proven(), Some("2.6.7"));
+    assert_eq!(antigravity.resume_proven(), Some("1.6.4"));
 }
 
 #[test]

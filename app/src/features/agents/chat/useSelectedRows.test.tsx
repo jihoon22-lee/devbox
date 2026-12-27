@@ -390,3 +390,37 @@ test("rows of our own words have no button to copy them", async () => {
     0, 0, 0, 1,
   ]);
 });
+
+test.each(["first read", "large append", "large append to nothing", "deferred parts"])(
+  "ctrl+a copies the feed during %s without mounting every part",
+  async (stage) => {
+    const head = "selected paragraph\n\n";
+    const answer = (text: string) => row(1, { kind: "answer", text, questions: [] }, { open: true });
+    const append = stage.startsWith("large append");
+    const before = stage === "large append" ? head : "";
+    const chat = await mountList(append ? page([answer(before)], 1) : undefined);
+    if (append) {
+      await act(async () => chat.notice(2));
+      await chat.asked(2);
+    }
+    // Hold the parser's first timer until after the keypress, even when act yields to the event loop.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"] });
+    try {
+      const text =
+        head +
+        (stage === "deferred parts" ? ("```\n" + "x".repeat(300) + "\n```\n\n").repeat(300) : "x".repeat(300000));
+      await chat.reply(page([answer(text)], append ? 2 : 1));
+      const box = rowOf(chat, 1)!;
+      expect(box.querySelector(stage === "deferred parts" ? "[data-pending-part]" : "[data-reading]")).not.toBeNull();
+      if (before) expect(box).toHaveTextContent("selected paragraph");
+      const count = () => box.querySelectorAll("pre").length;
+      const drawn = count();
+      fireEvent.keyDown(box, { key: "a", code: "KeyA", ctrlKey: true });
+      expect(copy() === text).toBe(true);
+      expect(count()).toBe(drawn);
+    } finally {
+      chat.view.unmount();
+      vi.useRealTimers();
+    }
+  },
+);

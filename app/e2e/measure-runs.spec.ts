@@ -1,11 +1,11 @@
 import { loadavg } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Page } from "@playwright/test";
-import { attachJson, percentile, RUNS, sampleSets, WAIT_MS, WARMUP } from "./measure";
+import { attachJson, sampleSets, summarize, WAIT_MS } from "./measure";
 import { expect, test } from "./support";
 
 // Compares builds, so it checks no limit and the normal E2E run skips it. Set DEVBOX_MEASURE=1 to run it.
-test.skip(!process.env.DEVBOX_MEASURE, "측정할 때만 실행한다");
+test.skip(process.env.DEVBOX_MEASURE !== "1", "측정할 때만 실행한다");
 
 const DEFINITIONS = 20;
 /** A row is found by the name its definition has, which every build of the list shows. */
@@ -101,24 +101,13 @@ test("how fast the run list opens and how often each section asks docker and sys
     if (!(ms > 0)) throw new Error(`Bad time: ${ms}`);
     return { ms, ...taken };
   };
-  const sets = (await sampleSets(measure)).map((samples) => {
-    const times = samples.map((sample) => sample.ms);
-    return { p50: percentile(times, 0.5), p95: percentile(times, 0.95), samples };
-  });
-  await attachJson(info, "runs-open", {
-    definitions: DEFINITIONS,
-    runsPerSet: RUNS,
-    warmup: WARMUP,
-    medianP50: percentile(
-      sets.map((set) => set.p50),
-      0.5,
-    ),
-    medianP95: percentile(
-      sets.map((set) => set.p95),
-      0.5,
-    ),
-    sets,
-  });
+  const sets = await sampleSets(measure);
+  await attachJson(
+    info,
+    "runs-open",
+    summarize(sets, (s) => s.ms),
+    { definitions: DEFINITIONS },
+  );
 
   // The fixture's systemctl answers the listing of user services with nothing: no name of this PC's units.
   const listed = stack.calls("systemctl").length;
@@ -149,5 +138,5 @@ test("how fast the run list opens and how often each section asks docker and sys
   await section(page, "실행").click();
   await expect(rows.first()).toBeVisible();
   const runs = await visit();
-  await attachJson(info, "runs-calls", { visitMs: VISIT_MS, terminal, runs });
+  await attachJson(info, "runs-calls", {}, { visitMs: VISIT_MS, terminal, runs });
 });

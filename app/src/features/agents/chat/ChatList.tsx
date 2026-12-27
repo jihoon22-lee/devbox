@@ -14,6 +14,7 @@ import { EndButton, type Left } from "./EndButton";
 import type { Feed } from "./feed";
 import { useAsList } from "./listHandle";
 import { ListScroll } from "./listScroll";
+import { ReadingPlace } from "./markdown/deferredParts";
 import { openedOf } from "./opened";
 import { readPlace, savePlace } from "./places";
 import { positionOf } from "./rowPlace";
@@ -57,11 +58,12 @@ export function ChatList({ feed, task, popout = false }: { feed: Feed; task: Age
   const box = useRef<HTMLDivElement>(null);
   const selected = useSelectedRows(box);
   const picked = useCopiedRows(box, feed, openedOf(task.id));
+  const [place] = useState(() => readPlace(task.id, popout));
   const [scroll] = useState(
     () =>
       new ListScroll(
         feed,
-        readPlace(task.id, popout),
+        place,
         openedOf(task.id).get("left") as Left | undefined,
         redraw,
         () => client.state === "ready",
@@ -200,18 +202,20 @@ export function ChatList({ feed, task, popout = false }: { feed: Feed; task: Age
           className={s.rows}
           style={{ height: virtual.getTotalSize(), visibility: scroll.hidden ? "hidden" : undefined }}
         >
-          <RowsContext.Provider value={rows}>
-            {virtual.getVirtualItems().map((item) => (
-              <div
-                key={item.key}
-                ref={virtual.measureElement}
-                data-index={item.index}
-                style={{ transform: `translateY(${item.start}px)` }}
-              >
-                <ChatRow feed={feed} position={item.key as number} height={item.size} />
-              </div>
-            ))}
-          </RowsContext.Provider>
+          <ReadingPlace.Provider value={place}>
+            <RowsContext.Provider value={rows}>
+              {virtual.getVirtualItems().map((item) => (
+                <div
+                  key={item.key}
+                  ref={virtual.measureElement}
+                  data-index={item.index}
+                  style={{ transform: `translateY(${item.start}px)` }}
+                >
+                  <ChatRow feed={feed} position={item.key as number} height={item.size} />
+                </div>
+              ))}
+            </RowsContext.Provider>
+          </ReadingPlace.Provider>
         </div>
       </div>
       {/* Over the rows: none of them is pushed away. */}

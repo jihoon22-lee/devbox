@@ -13,11 +13,13 @@ import re
 import stat
 import subprocess
 import uuid
+import view_fixture
 
 from common import BASE, dump, evidence_root, git, redact_text, require_lock, process_start, run_checked
 
 HOME = Path.home()
 UNIT = HOME / '.config/systemd/user'
+AGENT_SOCKETS = Path(f'/run/user/{os.getuid()}/devbox-accept-agents')
 MARKER = '.s7-accept-owner.json'
 # M12: the owned fixture projects live outside the user's repository (claude reads parent folders for CLAUDE.md and
 # folder trust): /tmp/devbox-s7-fixture-<token>/, mode 0700, with the owner marker. Evidence stays under s7/runs/.
@@ -78,7 +80,9 @@ def p_win_toml(service_command=W1_TASKS[-1][2]):
     return ''.join("[[%s]]\nid = '%s'\ntarget = 'windows'\ncommand = '''%s'''\n" % row for row in rows)
 
 
-def project_names(mode, upgrade):
+def project_names(mode, upgrade, pf_case=None):
+    if pf_case == 'idle16':
+        return ['P-IDLE-%02d' % n for n in range(16)]
     names = ['P-TOOLS', 'P-CL', 'P-SUB', 'sub-src', 'P-SV']
     if mode == 'windows':
         names += ['P-WIN', 'P-A4']
@@ -147,7 +151,7 @@ def accept_paths():
     return [HOME / '.config/devbox-accept', HOME / '.local/share/devbox-accept',
             HOME / '.local/share/devbox/accept', HOME / '.local/state/devbox/accept',
             HOME / 'devbox-accept-work',
-            Path(f'/run/user/{uid}/devbox-accept.sock'),
+            Path(f'/run/user/{uid}/devbox-accept.sock'), AGENT_SOCKETS,
             *[UNIT / x for x in ['devbox-accept@.service', 'devbox-accept@.socket', 'devbox-accept-tmux@.service',
                                  'devbox-accept@accept.service.d', 'devbox-accept@accept.socket.d', 'devbox-accept-tmux@accept.service.d',
                                  'devbox-accept-agent-.scope.d', 'devbox-accept-run-.service.d']],
@@ -222,6 +226,44 @@ def create_root(root, token, sha):
     (root / MARKER).write_text(json.dumps({'token': token, 'sourceSha': sha}))
 
 
+def create_agent_sockets(m):
+    """Claim the private host directory before the app can start a chat."""
+    AGENT_SOCKETS.mkdir(mode=0o700)
+    st = AGENT_SOCKETS.lstat()
+    m['agentSocketIdentity'] = [st.st_dev, st.st_ino]
+    with (AGENT_SOCKETS / MARKER).open('x') as file:
+        json.dump(dict(token=m['token'], sourceSha=m['sourceSha']), file)
+
+
+def check_agent_sockets(m):
+    st = AGENT_SOCKETS.lstat()
+    marker = AGENT_SOCKETS / MARKER
+    if (m.get('pfCase') != 'chatView' or not stat.S_ISDIR(st.st_mode) or stat.S_IMODE(st.st_mode) != 0o700
+            or st.st_uid != os.getuid() or m.get('agentSocketIdentity') != [st.st_dev, st.st_ino]
+            or marker.is_symlink() or not marker.is_file()
+            or json.loads(marker.read_text()) != dict(token=m['token'], sourceSha=m['sourceSha'])):
+        raise ValueError('Changed chat host directory or marker')
+
+
+def remove_agent_sockets(m):
+    """Called only after the recorded scopes stop. Never recursively remove a runtime directory."""
+    check_agent_sockets(m)
+    ids = m.get('agentIds', [])
+    generation = m.get('chatGeneration')
+    entries = [p for p in AGENT_SOCKETS.iterdir() if p.name != MARKER]
+    if entries:
+        if (len(entries) != 1 or len(ids) != 1 or not re.fullmatch('a[0-9a-f]{32}', ids[0])
+                or type(generation) is not int or not 0 <= generation <= 0xffffffff
+                or entries[0].name != f'{ids[0][1:13]}-{generation}.sock'):
+            raise ValueError('Unrecorded chat host entry')
+        st = entries[0].lstat()
+        if not stat.S_ISSOCK(st.st_mode) or st.st_uid != os.getuid():
+            raise ValueError('Changed chat host socket')
+        entries[0].unlink()
+    (AGENT_SOCKETS / MARKER).unlink()
+    AGENT_SOCKETS.rmdir()
+
+
 def inspect_accept_absent():
     existing = [str(p) for p in accept_paths() if p.exists() or p.is_symlink()]
     if existing:
@@ -262,7 +304,7 @@ DRAFT_NOTE = 's7-draft.md'
 DRAFT_TEXT = 's7-draft-fixture'
 
 
-def fixture_plan(sha, token, mode, windows_root=None, home=HOME, upgrade=False):
+def fixture_plan(sha, token, mode, windows_root=None, home=HOME, upgrade=False, pf_case=None):
     if not re.fullmatch('[0-9a-f]{40}', sha) or not TOKEN.fullmatch(token):
         raise ValueError('Exact source SHA and owned nonce required')
     if mode not in MODES:
@@ -276,9 +318,12 @@ def fixture_plan(sha, token, mode, windows_root=None, home=HOME, upgrade=False):
     config = ('[notes]\nvault = ' + json.dumps(str(vault)) + '\n[pc]\nname = "s7-accept-fixture"\n[mcp]\nwrite = true\n'
               '[projects]\nroots = ' + json.dumps([str(root)]) + '\n[agents]\ncleanup_after_close = true\n'
               '[[agents.profiles]]\nid = "s7-shell"\nlabel = "s7 shell"\ncommand = "bash"\nhooks = "none"\n')
+    if pf_case == 'chatView':
+        config += '[[agents.profiles]]\n' + ''.join(k + ' = ' + json.dumps(v) + '\n' for k, v in view_fixture.chat_profile(root).items())
     local = None if mode == 'wsl' else '[windows]\nroot = ' + json.dumps(windows_root) + '\n'
-    names = project_names(mode, upgrade)
-    return {'schema': 2, 'sourceSha': sha, 'channel': 'accept', 'mode': mode, 'upgrade': bool(upgrade), 'token': token, 'nonce': token[6:],
+    names = project_names(mode, upgrade, pf_case)
+    return {'schema': 2, **({'pfCase': pf_case} if pf_case else {}),
+            **({'viewFiles': view_fixture.pins(root, vault, pf_case)} if pf_case in view_fixture.VIEWS else {}), 'sourceSha': sha, 'channel': 'accept', 'mode': mode, 'upgrade': bool(upgrade), 'token': token, 'nonce': token[6:],
             'fixtureRoot': str(root), 'vaultPath': str(vault), 'markerPath': 's7-vault-' + token + '.md', 'markerText': token + '\n' + sha + '\n',
             'projectPaths': {name: str(root / name) for name in names},
             'configPath': str(Path(home) / '.config/devbox-accept/config.toml'), 'configText': config,
@@ -301,9 +346,22 @@ def validate_plan(m):
     if 'draftProbe' in m and (m['draftProbe'] is not True or m['mode'] != 'windows' or m.get('flow') != 'fresh'
                               or m.get('upgrade') is not False or m.get('answers', {}).get('Q0') is not True):
         raise ValueError('Draft probe needs an approved fresh Windows fixture')
+    if 'pfCase' in m and (m['pfCase'] not in ('firstView', 'idle16', *view_fixture.VIEWS) or 'draftProbe' in m or m['mode'] != 'windows' or m.get('flow') != 'fresh'
+                          or m.get('upgrade') is not False or m.get('answers', {}).get('Q0') is not True):
+        raise ValueError('Performance case requires an approved fresh Windows fixture')
+    case = m.get('pfCase')
+    profiles = [PROFILE]
+    if case == 'chatView':
+        profiles.append(view_fixture.chat_profile(root))
+    if case in view_fixture.VIEWS:
+        if (Path(m['vaultPath']) != root / ('custom-vault-' + token[6:]) or
+                m.get('viewFiles') != view_fixture.pins(root, m['vaultPath'], case)):
+            raise ValueError('Changed view fixture')
+    elif 'viewFiles' in m:
+        raise ValueError('Unexpected view fixture')
     config = tomllib.loads(m['configText'])
     if (config.get('notes') != {'vault': m['vaultPath']} or 'windows' in config or config.get('mcp', {}).get('write') is not True
-            or config.get('agents', {}).get('cleanup_after_close') is not True or config.get('agents', {}).get('profiles') != [PROFILE]
+            or config.get('agents', {}).get('cleanup_after_close') is not True or config.get('agents', {}).get('profiles') != profiles
             or config.get('projects') != {'roots': [str(root)]} or config.get('pc') != {'name': 's7-accept-fixture'}
             or set(config) != {'notes', 'pc', 'mcp', 'projects', 'agents'} or set(config['agents']) != {'cleanup_after_close', 'profiles'}):
         raise ValueError('Invalid scoped S7 fixture TOML')
@@ -313,13 +371,15 @@ def validate_plan(m):
             raise ValueError('config.local.toml may carry only the owned Windows root')
     elif m.get('configLocalText') is not None or m.get('windowsRoot') is not None:
         raise ValueError('The WSL fixture has no config.local.toml and no Windows root')
-    expected = {name: str(root / name) for name in project_names(m['mode'], m.get('upgrade'))}
+    expected = {name: str(root / name) for name in project_names(m['mode'], m.get('upgrade'), m.get('pfCase'))}
     if m.get('projectPaths') != expected:
         raise ValueError('Fixture projects must be the fixed names directly under the fixture root')
 
 
 def verify_staged(m):
     validate_plan(m)
+    if m.get('pfCase') == 'chatView':
+        check_agent_sockets(m)
     config = Path(m['configPath'])
     local = Path(m['configLocalPath'])
     vault = Path(m['vaultPath'])
@@ -327,6 +387,11 @@ def verify_staged(m):
     owned = [(config, 0o600), (vault, 0o700), (marker, 0o600)] + ([(local, 0o600)] if m['mode'] == 'windows' else [])
     if m.get('draftProbe'):
         owned.append((vault / DRAFT_NOTE, 0o600))
+    for pin in m.get('viewFiles', {}).values():
+        path = Path(pin['path'])
+        if not stat.S_ISREG(path.lstat().st_mode) or path.stat().st_size > 16384 or hashlib.sha256(path.read_bytes()).hexdigest() != pin['sha256']:
+            raise ValueError('Changed view fixture bytes')
+        owned.append((path, pin['mode']))
     for path, mode in owned:
         st = path.lstat()
         if path.is_symlink() or st.st_uid != os.getuid() or st.st_mode & 0o777 != mode:
@@ -382,7 +447,7 @@ def stage(sha, evidence, mode, proof, root=None, upgrade=False, extra=None):
     else:
         raise ValueError('Fixture mode is windows or wsl')
     token = 'owned-' + uuid.uuid4().hex[:12]
-    m = fixture_plan(sha, token, mode, windows_root, upgrade=upgrade)
+    m = fixture_plan(sha, token, mode, windows_root, upgrade=upgrade, pf_case=(extra or {}).get('pfCase'))
     m.update(**(extra or {}))
     root = Path(m['fixtureRoot'])
     if root.exists() or root.is_symlink():
@@ -397,13 +462,13 @@ def stage(sha, evidence, mode, proof, root=None, upgrade=False, extra=None):
     manifest.chmod(0o600)
     create_root(root, token, sha)
 
-    def write_owned(path, text):
+    def write_owned(path, text, mode=0o600):
         data = text.encode()
         m['createdFiles'].append({'path': str(path), 'sha256': hashlib.sha256(data).hexdigest()})
         dump(manifest, m)
         with path.open('xb') as stream:
             stream.write(data)
-        path.chmod(0o600)
+        path.chmod(mode)
 
     def owned_dir(directory):
         m['sealedPaths'].append({'path': str(directory), 'kind': 'directory'})
@@ -412,11 +477,17 @@ def stage(sha, evidence, mode, proof, root=None, upgrade=False, extra=None):
         (directory / MARKER).write_text(json.dumps({'token': token, 'sourceSha': sha}))
 
     validate_plan(m)
+    if m.get('pfCase') == 'chatView':
+        create_agent_sockets(m)
+        dump(manifest, m)
     vault = Path(m['vaultPath'])
     vault.mkdir(mode=0o700)
     write_owned(vault / m['markerPath'], m['markerText'])
     if m.get('draftProbe'):
         write_owned(vault / DRAFT_NOTE, DRAFT_TEXT)
+    for name, text in view_fixture.files(m.get('pfCase')).items():
+        pin = m['viewFiles'][name]
+        write_owned(Path(pin['path']), text, pin['mode'])
     config = Path(m['configPath'])
     owned_dir(config.parent)
     write_owned(config, m['configText'])
@@ -426,7 +497,10 @@ def stage(sha, evidence, mode, proof, root=None, upgrade=False, extra=None):
     m['createdFiles'].append({'path': '/tmp/devbox-s7-p1x-' + m['nonce'], 'sha256': hashlib.sha256(b'').hexdigest(), 'optional': True})
     dump(manifest, m)
     for name, path in m['projectPaths'].items():
-        make_project(path, project_files(name))
+        files = project_files(name)
+        if m.get('pfCase') == 'runView' and name == 'P-TOOLS':
+            files['.devbox/devbox.toml'] = '[[task]]\nid = "s7-same"\ncommand = "true"\n'
+        make_project(path, files)
     cpus = ' '.join(str(x) for x in sorted(os.sched_getaffinity(0))[:4])
     for unit in ['devbox-accept@accept.service', 'devbox-accept-tmux@accept.service', 'devbox-accept-run-.service', 'devbox-accept-agent-.scope']:
         item = UNIT / (unit + '.d') / '90-s7-owned-resources.conf'

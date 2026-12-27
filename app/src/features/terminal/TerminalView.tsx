@@ -10,6 +10,7 @@ import { openExternal } from "../../shell/external";
 import { mainWindow } from "../../shell/mainWindow";
 import { pageVisible } from "../../shell/visibility";
 import { Button, useToasts } from "../../ui";
+import { useKeptRef } from "../../workbench/kept";
 import { QuoteDialog } from "../agents/quotes/QuoteDialog";
 import { storedFontSize, usePreferences } from "../settings/preferences";
 import { sendToTransforms } from "../tools/transforms/handoff";
@@ -22,6 +23,11 @@ import { TerminalSearch } from "./TerminalSearch";
 import s from "./TerminalView.module.css";
 import { attachTerminalActions } from "./terminalActions";
 import { terminalTheme } from "./theme";
+
+interface Grid {
+  id: string;
+  size: { cols: number; rows: number };
+}
 
 const FONT = '"Cascadia Mono", "D2Coding", monospace';
 const UNSENT = "조합 중인 글자를 보내지 못했습니다. 입력 내용을 다시 확인해 주세요";
@@ -52,6 +58,8 @@ export function TerminalView({
   mayFocus,
 }: TerminalViewProps) {
   const client = useRpc();
+  // A hint for the renderer only. Fit the current pane before every real attachment.
+  const grid = useKeptRef<Grid | undefined>("terminal.grid", undefined);
   const title = useRef(id);
   const [quote, pick] = useState<{ id: string; title: string; raw: string }>();
   const host = useRef<HTMLDivElement>(null);
@@ -79,6 +87,7 @@ export function TerminalView({
       void openExternal(uri).catch(() => warn("링크를 열지 못했습니다"));
     };
     const term = new Terminal({
+      ...(!preview && grid.current?.id === id ? grid.current.size : undefined),
       fontFamily: FONT,
       fontSize: storedFontSize(),
       allowProposedApi: true,
@@ -137,7 +146,9 @@ export function TerminalView({
         if (!disposed && !preview) link.input(Uint8Array.from(data, (char) => char.charCodeAt(0)));
       }),
       term.onResize(({ cols, rows }) => {
-        if (!disposed && !preview) link.resize(cols, rows);
+        if (disposed || preview) return;
+        grid.current = { id, size: { cols, rows } };
+        link.resize(cols, rows);
       }),
       term.onBell(() => {
         if (!disposed) callbacks.current.onBell?.();
@@ -262,10 +273,9 @@ export function TerminalView({
       })
       .catch(() => warn("터미널 글꼴을 적용하지 못했습니다"));
     return cleanup;
-  }, [client, id, preview]);
+  }, [client, id, preview, grid]);
   useEffect(() => {
-    // Selection is an explicit intent. Changing callbacks/autoFocus or opening
-    // search must not pull focus away from its controls on an existing view.
+    // Only an explicit selection should take focus from search or other controls.
     if (focusRequest !== undefined && openedRef.current && !preview && (callbacks.current.mayFocus?.() ?? true))
       termRef.current?.focus();
   }, [focusRequest, preview]);

@@ -532,7 +532,7 @@ fn pi_tells_what_it_can_do() {
     );
     let features = Pi.features();
     assert!(features.steer && features.compact && features.slash_text && !features.work);
-    assert_eq!(Pi.resume_proven(), None);
+    assert_eq!(Pi.resume_proven(), Some("1.11.0"));
     assert_eq!(super::PI_MIN_VERSION, "1.10.0");
     assert_eq!(serde_json::to_value(Family::Pi).expect("JSON"), "pi");
     let only = [PermissionChoice {

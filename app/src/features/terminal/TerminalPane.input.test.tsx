@@ -3,8 +3,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { TooltipProvider, useToasts } from "../../ui";
+import { openTarget } from "../../workbench/open";
 import { resetWorkbench } from "../../workbench/store";
-import { openShell, openShells, ShellScreen } from "./test-shells";
+import { openShell, openShells, ShellScreen, shell } from "./test-shells";
 
 const wire = vi.hoisted(() => ({
   client: {} as object,
@@ -41,6 +42,7 @@ const advance = (ms = 1) =>
 const warnings = () => useToasts.getState().items.map((item) => item.title);
 const received: Record<string, string[]> = {};
 let attaches: string[] = [];
+const ended: string[] = [];
 /** A resize of this shell fails once, so its link attaches again. */
 let lose: string | undefined;
 
@@ -65,6 +67,7 @@ beforeEach(() => {
   useToasts.setState({ items: [] });
   resetWorkbench();
   attaches = [];
+  ended.length = 0;
   lose = undefined;
   for (const id of ["s1", "s2"]) received[id] = [];
   const streams: string[] = [];
@@ -83,7 +86,11 @@ beforeEach(() => {
       attaches.push(id);
       const streamId = streams.push(id) - 1;
       handlers.onOpened({ streamId, cols: 80, rows: 24, extendedKeys: true });
-      return { streamId, end() {}, write: (bytes: Uint8Array) => received[id]!.push(new TextDecoder().decode(bytes)) };
+      return {
+        streamId,
+        end: () => ended.push(id),
+        write: (bytes: Uint8Array) => received[id]!.push(new TextDecoder().decode(bytes)),
+      };
     },
   };
 });
@@ -121,6 +128,41 @@ async function sideBySide() {
 }
 const type = (area: HTMLTextAreaElement, key: string) =>
   fireEvent.keyDown(area, { key, code: `Key${key.toUpperCase()}`, keyCode: key.toUpperCase().charCodeAt(0) });
+
+test("returning to a shell starts at its last grid without keeping its stream or input alive", async () => {
+  const opened = vi.spyOn(Terminal.prototype, "open");
+  openShell("s1");
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TooltipProvider>
+        <ShellScreen />
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+  await advance(2000);
+  const select = async (id: string) => {
+    act(() => void openTarget(shell(id)));
+    await advance(2000);
+  };
+  const renderer = (index: number) => opened.mock.contexts[index] as InstanceType<typeof Terminal>;
+  const first = renderer(0);
+  const old = first.textarea!;
+  act(() => first.resize(107, 39));
+  await select("s2");
+  expect(ended).toEqual(["s1"]);
+  type(old, "x");
+  type(document.activeElement as HTMLTextAreaElement, "y");
+  act(() => renderer(1).resize(93, 26));
+  await select("s1");
+  expect(ended).toEqual(["s1", "s2"]);
+  expect(attaches).toEqual(["s1", "s2", "s1"]);
+  const returned = renderer(2);
+  expect(returned.textarea).toHaveFocus();
+  type(returned.textarea!, "z");
+  expect(received).toEqual({ s1: ["z"], s2: ["y"] });
+  // jsdom has no layout. Without the hint the new renderer starts at 80 × 24.
+  expect([returned.cols, returned.rows]).toEqual([107, 39]);
+});
 
 test("a paste started in one shell reaches neither after the user went to the other and it attached again", async () => {
   let answer!: (text: string) => void;

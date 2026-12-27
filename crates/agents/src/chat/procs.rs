@@ -252,6 +252,11 @@ pub(crate) fn host_in_folder(chat: &super::store::ChatRow) -> bool {
     inspect().unwrap_or(false)
 }
 
+/// What a server that came with a launcher starts this soon after itself is a part of it: three
+/// seconds, in the clock ticks of `/proc`. The tool has yet to greet it then, and the model to
+/// hear of it. A server without a launcher has its helpers before the first instruction.
+const WITH_ITS_SERVER: u64 = 300;
+
 /// What the processes below one are.
 #[derive(Clone, Copy)]
 enum Below<'a> {
@@ -262,6 +267,10 @@ enum Below<'a> {
     Shell(&'a Proc),
     /// The tool's own, but for one of this name.
     Helper(Option<&'static str>),
+    /// The program that a launcher of packages starts, first perhaps through a shell.
+    Launched,
+    /// What such a program starts. It began at this time.
+    Program(u64),
     Work,
 }
 
@@ -290,6 +299,18 @@ pub(crate) fn work<'p>(procs: &'p [Proc], own: &Own<'_>) -> Vec<&'p Proc> {
                 }
                 _ if Some(proc.id()) == own.tool => (Below::Any, true),
                 _ if host_generation(proc, own.instance, own.task).is_some() => (Below::Host, true),
+                // A server of the tool's settings: its program starts seconds after the launcher.
+                Below::Launched if launches_package(proc) || is_shell(proc) => {
+                    (Below::Launched, true)
+                }
+                Below::Launched => (Below::Program(proc.started), true),
+                // A helper of its own. What it starts later may be what the model asked it for.
+                Below::Program(since) if proc.started <= since + WITH_ITS_SERVER => {
+                    (Below::Program(since), true)
+                }
+                _ if own.baseline.contains(&proc.id()) && launches_package(proc) => {
+                    (Below::Launched, true)
+                }
                 _ => match own.helpers.iter().find(|of| of.name == proc.name) {
                     Some(helper) if helper.children => (Below::Helper(helper.work), true),
                     helper => (Below::Any, helper.is_some()),
@@ -299,6 +320,29 @@ pub(crate) fn work<'p>(procs: &'p [Proc], own: &Own<'_>) -> Vec<&'p Proc> {
         matches!(below, Below::Work) || (!own_one && !own.baseline.contains(&proc.id()))
     };
     procs.iter().filter(|proc| is_work(proc)).collect()
+}
+
+fn is_shell(proc: &Proc) -> bool {
+    matches!(proc.name.as_str(), "sh" | "dash" | "bash" | "zsh")
+}
+
+/// Whether `proc` fetches a package and runs it below itself, as the command lines of many MCP
+/// servers do. No command of a model runs below one that was there before the first instruction.
+fn launches_package(proc: &Proc) -> bool {
+    let words: Vec<&str> = proc.command.split(' ').collect();
+    // Behind the interpreter that runs a script.
+    (0..2).any(|at| {
+        let name = words.get(at).and_then(|word| word.rsplit('/').next());
+        let then = words.get(at + 1).copied().unwrap_or_default();
+        match name.map(|name| name.trim_end_matches(".js").trim_end_matches("-cli")) {
+            Some("npx" | "pnpx" | "bunx" | "uvx") => true,
+            Some("npm") => matches!(then, "exec" | "x"),
+            Some("pnpm" | "yarn") => then == "dlx",
+            Some("bun") => then == "x",
+            Some("uv") => matches!(then, "run" | "tool"),
+            _ => false,
+        }
+    })
 }
 
 /// Whether `proc` is a server that the terminal program of Codex or OpenCode starts and leaves

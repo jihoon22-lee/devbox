@@ -88,9 +88,9 @@ class A8Run(unittest.TestCase):
         self.assertIn('Hidden window still polled in H1 (#678 not fixed)', results[0]['reason'])
         self.assertIn('Hidden window still polled in M1', results[0]['reason'])
         status, results, _, _, _, _ = self.a8_run('frozen')
-        self.assertEqual((status, results[0]['failKinds']), ('FAIL', [a8_decision.FROZEN]))
-        self.assertIn('Visible window did not poll in S1 (frozen data)', results[0]['reason'])
-        self.assertIn('Visible window did not poll in R1', results[0]['reason'])
+        self.assertEqual((status, results[0]['notRunKind']), ('NOT_RUN', 'no-signal'))
+        self.assertIn('in S1', results[0]['reason'])
+        self.assertIn('in R1', results[0]['reason'])
 
     def test_run_waits_for_the_user_to_be_idle_before_each_window_change(self):
         # Input until 40 s after the start: H1 waits until 30 s passed without input, then every phase runs, later by that wait.

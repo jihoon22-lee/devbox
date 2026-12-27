@@ -1,6 +1,6 @@
 // Turns an answer into the blocks to draw, parsing again only what a growing text changed.
-import { type SyntaxNode, type Tree, TreeFragment } from "@lezer/common";
-import { type Cut, cut, type Piece, source } from "./cut";
+import { type SyntaxNode, Tree, TreeFragment } from "@lezer/common";
+import { type Cut, cut, finishedPieces, type Piece, source } from "./cut";
 import { hold } from "./hold";
 import { own } from "./own";
 import { parser } from "./parser";
@@ -79,7 +79,8 @@ function part(piece: Piece, held: boolean, content: string, entries: Entry[], tr
     tree,
     entries,
     defines,
-    named: entries.some((found) => found.names.length > 0),
+    // Omitted table rows may use any reference. Their cells are parsed only on expansion.
+    named: entries.some((found) => found.names.length > 0 || found.block.kind === "table"),
   };
 }
 
@@ -144,22 +145,40 @@ function* markdown(piece: Piece, text: string, held: boolean, prior: Part | unde
 
   const changed = prior ? sameUpTo(prior.source, content) : 0;
   const safe = lineBefore(content, changed);
-  const fragments =
-    prior?.tree &&
-    TreeFragment.applyChanges(TreeFragment.addTree(prior.tree), [
-      { fromA: safe, toA: prior.source.length, fromB: safe, toB: content.length },
-    ]);
-  const parse = parser.startParse(content, fragments);
-  let tree = parse.advance();
-  for (; !tree; tree = parse.advance()) yield;
-
   const old = prior?.entries ?? [];
-  let count = 0;
-  while (count < old.length && (old[count] as Entry).to < safe) count++;
+  let count = old.length;
+  while (count && (old[count - 1] as Entry).to >= safe) count--;
   // The last of them may still go on after a blank line, and a short group of items would stay short.
   count = Math.max(0, count - 1);
   const short = ({ block }: Entry) => block.kind === "items" && block.items.length < GROUP;
   while (count > 0 && short(old[count - 1] as Entry)) count--;
+
+  // Lezer visits the children of an open list even when it reuses their fragments. A known
+  // top-level sibling after a full group starts with its own list mark and indentation.
+  // Keep that unchanged group in the parse so the tail can still nest or end the list.
+  const next = old[count];
+  const offset =
+    next?.block.kind === "items" && !next.block.first && next.to < safe && content[next.from - 1] === "\n"
+      ? next.from
+      : 0;
+  const fragments =
+    offset || !prior?.tree
+      ? undefined
+      : TreeFragment.applyChanges(TreeFragment.addTree(prior.tree), [
+          { fromA: safe, toA: prior.source.length, fromB: safe, toB: content.length },
+        ]);
+  const parse = parser.startParse(content.slice(offset), fragments);
+  let tree = parse.advance();
+  for (; !tree; tree = parse.advance()) yield;
+  // Block keys, links and inline nodes all use positions in the original piece.
+  if (offset)
+    tree = new Tree(
+      tree.type,
+      tree.children,
+      tree.positions.map((at) => at + offset),
+      content.length,
+    );
+
   let entries = old.slice(0, count);
   const changing = new Map(old.slice(count).map((entry) => [entry.from, entry]));
 
@@ -177,7 +196,7 @@ function* markdown(piece: Piece, text: string, held: boolean, prior: Part | unde
 
   const last = entries.at(-1);
   let node = last ? tree.topNode.childAfter(last.to) : tree.topNode.firstChild;
-  let inside: SyntaxNode | null = null;
+  let inside = offset ? (node?.firstChild ?? null) : null;
   if (last && node && node.from < last.to) {
     if (last.block.kind === "items" && isList(node)) inside = node.childAfter(last.to);
     else {
@@ -238,7 +257,8 @@ function* markdown(piece: Piece, text: string, held: boolean, prior: Part | unde
       if (entries.length % GROUP === 0) yield;
     }
   }
-  return part(piece, held, content, entries, tree);
+  // Only a complete tree can serve as the next read's fragment source.
+  return part(piece, held, content, entries, offset ? undefined : tree);
 }
 
 function sameKind(a: Block, b: Block): boolean {
@@ -287,12 +307,15 @@ const samePairs = (a: [string, string][], b: [string, string][]) =>
   a.length === b.length && a.every(([key, url], i) => b[i]?.[0] === key && b[i]?.[1] === url);
 
 /** The first definition of a name holds, across the pieces. The map is the old one while it says the same. */
-function refsOf(parts: Part[], state: State | undefined): Refs {
+function refsOf(parts: Part[], state: State | undefined, start: number): Refs {
   const before = state?.parts ?? [];
   const stale =
     !state ||
     before.slice(parts.length).some((old) => old.defines.length > 0) ||
-    parts.some((now, i) => now !== before[i] && !samePairs(now.defines, before[i]?.defines ?? []));
+    parts.slice(start).some((now, i) => {
+      const old = before[start + i];
+      return now !== old && !samePairs(now.defines, old?.defines ?? []);
+    });
   if (!stale) return state.refs;
   const refs = new Map<string, string>();
   for (const { defines } of parts) for (const [key, url] of defines) if (!refs.has(key)) refs.set(key, url);
@@ -302,30 +325,33 @@ function refsOf(parts: Part[], state: State | undefined): Refs {
 }
 
 /**
- * Gives new blocks their map. An older block is new only if a name it looked up reads differently. Only the parts
+ * Gives new blocks their map. Tables may look up names later, when expanded. Only the parts
  * that changed are walked, and those that look names up when the definitions changed.
  */
-function resolve(parts: Part[], refs: Refs, state: State | undefined) {
-  parts.forEach((now, index) => {
-    if (now === state?.parts[index] && (refs === state.refs || !now.named)) return;
+function resolve(parts: Part[], refs: Refs, state: State | undefined, start: number) {
+  for (let index = start; index < parts.length; index++) {
+    const now = parts[index]!;
+    if (now === state?.parts[index] && (refs === state.refs || !now.named)) continue;
     let changed: Entry[] | undefined;
     now.entries.forEach((found, at) => {
       const { block } = found;
       if (!("refs" in block)) return;
       // A block made just now has no map yet.
       if (block.refs === NO_REFS) block.refs = refs;
-      else if (found.names.some((key) => block.refs.get(key) !== refs.get(key))) {
+      else if (
+        block.refs !== refs &&
+        (block.kind === "table" || found.names.some((key) => block.refs.get(key) !== refs.get(key)))
+      ) {
         changed ??= now.entries.slice();
         changed[at] = { ...found, block: { ...block, refs } };
       }
     });
     if (changed) parts[index] = { ...now, entries: changed };
-  });
+  }
 }
 
 /** The blocks of the parts. Those of the parts that stayed are copied as they are, without a look at them. */
-function blocksOf(parts: Part[], state: State | undefined, old: Reading | undefined) {
-  let start = 0;
+function blocksOf(parts: Part[], state: State | undefined, old: Reading | undefined, start: number) {
   while (start < parts.length && parts[start] === state?.parts[start]) start++;
   // Rows lengthen the table of the part before them.
   while (start > 0 && (parts[start]?.piece.kind === "rows" || state?.parts[start]?.piece.kind === "rows")) start--;
@@ -379,9 +405,12 @@ export function* readSlowly(text: string, open: boolean, before?: Reading, long?
   const old = before && text.startsWith(before.text) ? before : undefined;
   const state = old && kept.get(old);
   const pieces = cut(text, state?.cut, long);
-  const known = new Map(state?.parts.map((found) => [found.piece.from, found]));
-  const parts: Part[] = [];
-  for (const [index, piece] of pieces.pieces.entries()) {
+  // A final fence can already be complete but still be the held end of an open answer.
+  const finished = state ? Math.min(finishedPieces(state.cut), Math.max(0, state.parts.length - 1)) : 0;
+  const known = new Map(state?.parts.slice(finished).map((found) => [found.piece.from, found]));
+  const parts = state?.parts.slice(0, finished) ?? [];
+  for (let index = finished; index < pieces.pieces.length; index++) {
+    const piece = pieces.pieces[index]!;
     const held = open && index === pieces.pieces.length - 1;
     const found = known.get(piece.from);
     const prior = found?.piece.kind === piece.kind ? found : undefined;
@@ -396,9 +425,11 @@ export function* readSlowly(text: string, open: boolean, before?: Reading, long?
     yield;
   }
 
-  const refs = refsOf(parts, state);
-  resolve(parts, refs, state);
-  const { blocks, ends, stayed } = blocksOf(parts, state, old);
+  const refs = refsOf(parts, state, finished);
+  // A late definition can affect links even in the very first piece.
+  const start = refs === state?.refs ? finished : 0;
+  resolve(parts, refs, state, start);
+  const { blocks, ends, stayed } = blocksOf(parts, state, old, start);
   const { chunks, chunkEnds } = chunksOf(blocks, stayed, state, old);
   const reading = { text, blocks, chunks };
   kept.set(reading, { cut: pieces, parts, ends, chunkEnds, refs });

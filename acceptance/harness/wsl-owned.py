@@ -15,6 +15,7 @@ S7 changes (changes §10-§11), flagged for review:
 """
 import argparse
 import hashlib
+import fixture
 import json
 import os
 import shutil
@@ -222,6 +223,9 @@ def instance_proof(m):
 
 def seal_row(item, wanted):
     """S6 seal rule for one absent-before path that now exists (None when absent)."""
+    if item == fixture.AGENT_SOCKETS:
+        # Only the fixture may create and mark this path. Never adopt a late directory.
+        return None
     if item.exists() and item.is_dir() and not item.is_symlink():
         tag = item / MARKER
         if tag.is_symlink():
@@ -465,6 +469,9 @@ def cleanup(path, m, call=None, absent_ok=False):
     for raw in reversed(m['absentBefore']):
         item = Path(raw)
         if not item.exists() and not item.is_symlink():
+            continue
+        if item == fixture.AGENT_SOCKETS:
+            fixture.remove_agent_sockets(m)
             continue
         row = sealed.get(raw)
         if row is None:

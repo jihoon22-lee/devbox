@@ -289,6 +289,24 @@ fn cancelled(step: &mut Step, pipe: &mut Pipe, to: &str) {
     pipe.reply(step, None, to, json!({"cancelled": true}));
 }
 
+/// Whether a line of the tool only draws in its terminal, as the status lines and widgets of
+/// extensions do. Some come every second, for as long as the tool runs.
+pub fn only_draws(line: &[u8]) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Head {
+        r#type: String,
+        method: String,
+    }
+    const REQUEST: &str = "extension_ui_request";
+    // Most lines are something else and are not read twice.
+    let mut start = line[..line.len().min(256)].windows(REQUEST.len());
+    start.any(|part| part == REQUEST.as_bytes())
+        && serde_json::from_slice(line).is_ok_and(|head: Head| {
+            let draws = ["setStatus", "setWidget", "setTitle"].contains(&head.method.as_str());
+            head.r#type == REQUEST && draws
+        })
+}
+
 fn closed(step: &mut Step, request: String) {
     step.events.push(Event::RequestClosed { request });
 }

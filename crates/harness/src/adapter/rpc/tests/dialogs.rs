@@ -441,3 +441,24 @@ fn review_unrelated_input_does_not_restart_a_timeout() {
     chat.asked(json!({"id":"v","method":"notify","message":"hi"}));
     assert!(chat.dialogs.wait().expect("timer") < first);
 }
+
+#[test]
+fn only_what_is_drawn_in_the_terminal_only_draws() {
+    use crate::adapter::rpc::dialogs::only_draws;
+    for line in [
+        r#"{"type":"extension_ui_request","id":"1","method":"setStatus","statusText":"a"}"#,
+        r#"{"id": "1", "type": "extension_ui_request", "method": "setWidget"}"#,
+        r#"{"type" : "extension_ui_request", "method" : "setTitle"}"#,
+    ] {
+        assert!(only_draws(line.as_bytes()), "{line}");
+    }
+    for line in [
+        r#"{"type":"extension_ui_request","id":"1","method":"notify","message":"setStatus"}"#,
+        r#"{"type":"extension_ui_request","id":"1","method":"confirm"}"#,
+        r#"{"type":"message","method":"setStatus","text":"extension_ui_request"}"#,
+        r#"{"type":"extension_ui_request","method":"setStatus""#,
+        "",
+    ] {
+        assert!(!only_draws(line.as_bytes()), "{line}");
+    }
+}

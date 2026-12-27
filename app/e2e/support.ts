@@ -10,6 +10,7 @@ import packageJson from "../package.json" with { type: "json" };
 import { decodeFrame, jsonFrame } from "../src/rpc/frame";
 import type { Methods } from "../src/rpc/gen/rpc";
 import { parseServerMessage } from "../src/rpc/server-message";
+import { measuring, pageInstance, recordOutcome, reservePage } from "./measure-fixtures";
 import { agentHosts, ownedSessions, type ProcessIdentity, stopFixtureGroup } from "./pane-shutdown";
 import { connectFixtureRpc } from "./rpc";
 import { RuntimeResources } from "./runtime-resources";
@@ -18,6 +19,7 @@ import { TmuxDiagnostics } from "./tmux-diagnostics";
 import { viteAnnounced } from "./vite-readiness";
 import { endpoints, ViteCache } from "./workers";
 
+let measuredInstance: string | undefined;
 const { version } = packageJson;
 
 // Actual Claude CLI hook payloads match crates/cli/tests/agents.rs and agents_actions.rs.
@@ -115,7 +117,7 @@ async function stop(child: FixtureChild) {
 
 export class Stack {
   readonly home = mkdtempSync(join(tmpdir(), "devbox-e2e-"));
-  readonly instance = `test-${randomBytes(6).toString("hex")}`;
+  readonly instance = measuredInstance ?? `test-${randomBytes(6).toString("hex")}`;
   readonly token = randomBytes(24).toString("hex");
   /** What the tool of the profile "Chat Fake" does; each start of it reads this file. */
   readonly chatScript = join(this.home, "chat.json");
@@ -447,6 +449,7 @@ export class Stack {
       process.execPath,
       [
         resolve("node_modules/vite/bin/vite.js"),
+        ...(measuring ? ["preview"] : []),
         "--config",
         "e2e/vite.config.ts",
         "--host",
@@ -527,6 +530,7 @@ export const test = base.extend<{ stack: Stack; runtimeEnabled: boolean }, { vit
     async ({}, use) => {
       const cache = new ViteCache();
       try {
+        if (measuring) measuredInstance = pageInstance(cache);
         await use(cache);
       } finally {
         cache.close();
@@ -536,14 +540,18 @@ export const test = base.extend<{ stack: Stack; runtimeEnabled: boolean }, { vit
   ],
   baseURL: async ({}, use, info) => use(endpoints(info.parallelIndex).origin),
   stack: async ({ runtimeEnabled, viteCache }, use, info) => {
+    if (measuring) reservePage();
     const stack = new Stack({ runtime: runtimeEnabled, parallelIndex: info.parallelIndex, viteCache });
     try {
       await stack.launch();
       await use(stack);
     } finally {
+      let cleaned = false;
       try {
         await stack.close();
+        cleaned = true;
       } finally {
+        if (measuring) recordOutcome(info, cleaned);
         await info.attach("owned-process-logs", { body: stack.diagnostics(), contentType: "text/plain" });
       }
     }

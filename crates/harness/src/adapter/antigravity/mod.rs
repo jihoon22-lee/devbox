@@ -168,6 +168,8 @@ fn weakest_first(efforts: &mut [String]) {
 pub struct Antigravity;
 
 const DELEGATION_VERIFIED: bool = true;
+// Lowest version seen to resume a conversation after the tool ended.
+const RESUME_PROVEN: Option<&str> = Some("1.6.4");
 // With --process-per-session the front holds our pipe and its worker starts the server.
 pub(crate) const DELEGATION: DelegateWay = DelegateWay::Server {
     parent: ServerParent::ToolsChild,
@@ -239,7 +241,7 @@ impl Tool for Antigravity {
     }
 
     fn resume_proven(&self) -> Option<&'static str> {
-        None
+        RESUME_PROVEN
     }
 
     fn open(&self, open: Open) -> Box<dyn Adapter> {

@@ -1,26 +1,24 @@
 import { mkdirSync, writeFileSync } from "node:fs";
-import { loadavg } from "node:os";
 import { dirname, join } from "node:path";
 import type { Page } from "@playwright/test";
 import { bigNote, PICTURE } from "./big-note";
-import { databaseVault, recordSets } from "./database-vault";
+import { databaseVault } from "./database-vault";
 import {
   attachJson,
+  installSeen,
   livePane,
   outputShown,
-  percentile,
-  RUNS,
-  SETS,
   sampleSets,
   startChat,
+  summarize,
   useWords,
   WAIT_MS,
-  WARMUP,
 } from "./measure";
+import { tabProjects } from "./measure-fixtures";
 import { expect, test } from "./support";
 
 // Compares builds, so it checks no limit and the normal E2E run skips it. Set DEVBOX_MEASURE=1 to run it.
-test.skip(!process.env.DEVBOX_MEASURE, "측정할 때만 실행한다");
+test.skip(process.env.DEVBOX_MEASURE !== "1", "측정할 때만 실행한다");
 test.use({ runtimeEnabled: true });
 
 const TARGETS = ["shell", "agent", "note", "log", "chat", "blocks", "database"] as const;
@@ -33,6 +31,7 @@ interface Shown {
   text: string;
   /** A terminal is not drawn while its overlay says it is attaching. */
   terminal?: boolean;
+  grid?: boolean;
   editable?: boolean;
   /** A box that has to take text as well. */
   composer?: string;
@@ -92,65 +91,60 @@ async function keepTab(page: Page) {
  */
 const timesAfterClick = (page: Page, shown: Shown, withFocus: boolean) =>
   page.evaluate(
-    ({ shown, withFocus, wait }) =>
-      new Promise<Times>((resolve, reject) => {
-        window.targetPressedAt = 0;
-        const times: Partial<Times> = {};
-        const seen = { drawn: false, focused: false };
-        const inSight = (root: Element) => {
-          const lines = shown.lines ? root.querySelector(shown.lines) : root;
-          if (!lines?.textContent?.includes(shown.text)) return false;
-          const holds = (element: Element) => element.textContent?.includes(shown.text) ?? false;
-          const leaf = [lines, ...lines.querySelectorAll("*")].find(
-            (element) => holds(element) && ![...element.children].some(holds),
-          );
-          if (!leaf) return false;
-          const at = leaf.getBoundingClientRect();
-          const box = root.getBoundingClientRect();
-          return at.height > 0 && at.bottom > Math.max(box.top, 0) && at.top < Math.min(box.bottom, innerHeight);
-        };
-        const stop = () => {
-          observer.disconnect();
-          clearTimeout(timer);
-          removeEventListener("focusin", check, true);
-          removeEventListener("scroll", check, true);
-        };
-        const record = (key: keyof Times) => {
-          seen[key] = true;
-          requestAnimationFrame(() => {
-            times[key] = performance.now() - window.targetPressedAt;
-            if (times.drawn === undefined || (withFocus && times.focused === undefined)) return;
-            stop();
-            resolve(times as Times);
-          });
-        };
-        const check = () => {
+    async ({ shown, withFocus, wait }) => {
+      window.targetPressedAt = 0;
+      const time = async (focus: boolean) => {
+        const at = await window.seen(() => {
           if (!window.targetPressedAt) return;
-          const root = document.querySelector(shown.root);
-          if (!root) return;
+          const root = document.querySelector<HTMLElement>(shown.root);
+          if (!root || (focus && !root.contains(document.activeElement))) return;
           if (shown.terminal && root.querySelector('[role="status"]')) return;
-          if (shown.editable && root.getAttribute("contenteditable") !== "true") return;
-          if (shown.composer && document.querySelector(shown.composer)?.matches(":disabled") !== false) return;
-          const wantsFocus = withFocus && !seen.focused && root.contains(document.activeElement);
-          if ((seen.drawn && !wantsFocus) || !inSight(root)) return;
-          if (!seen.drawn) record("drawn");
-          if (wantsFocus) record("focused");
-        };
-        const observer = new MutationObserver(check);
-        const timer = setTimeout(() => {
-          stop();
-          reject(new Error(`${shown.root} was not ready: drawn ${seen.drawn}, focused ${seen.focused}`));
+          const input = shown.composer ? document.querySelector<HTMLElement>(shown.composer) : root;
+          if ((shown.editable || shown.composer) && !input?.isContentEditable) return;
+          const control = shown.grid
+            ? root.querySelector('[role="gridcell"][aria-selected="true"][tabindex="0"]')
+            : input;
+          return { root: shown.lines ? root.querySelector(shown.lines) : root, text: shown.text, control };
         }, wait);
-        observer.observe(document, { childList: true, characterData: true, attributes: true, subtree: true });
-        addEventListener("focusin", check, true);
-        addEventListener("scroll", check, true);
-      }),
+        if (at === null) throw Error(shown.root + " did not become ready");
+        return at - window.targetPressedAt;
+      };
+      const [drawn, focused] = await Promise.all([time(false), withFocus ? time(true) : undefined]);
+      return { drawn, focused };
+    },
     { shown, withFocus, wait: WAIT_MS },
   );
 
+test("a hidden, clipped or reverted edit waits for the painted marker", async ({ page }) => {
+  await page.evaluate(installSeen);
+  await page.setContent(
+    '<div style="overflow:hidden;height:44px;line-height:20px;visibility:hidden">before<br>marker</div>',
+  );
+  const result = await page.evaluate(async () => {
+    const root = document.querySelector("div")!;
+    const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    const painted = window.seen(() => ({ root, text: "marker" }));
+    for (let i = 0; i < 3; i++) await frame();
+    root.style.height = "22px";
+    root.style.visibility = "visible";
+    await frame();
+    await frame();
+    root.textContent = "marker";
+    await frame();
+    root.textContent = "before";
+    await frame();
+    const shown = performance.now();
+    root.textContent = "marker";
+    const at = await painted;
+    return { deferred: at !== null && at >= shown, missing: await window.seen(() => ({ root, text: "absent" }), 80) };
+  });
+  expect(result).toEqual({ deferred: true, missing: null });
+});
+
 test("time from the last press to an open target being shown again", async ({ page, stack }, info) => {
   test.setTimeout(40 * 60_000);
-  const projectId = await stack.gammaProjectId();
+  page.setDefaultTimeout(WAIT_MS);
+  const projectId = await tabProjects(stack);
 
   // 200 KiB in 5,000 lines of 41 bytes.
   const vault = join(stack.home, "notes");
@@ -211,6 +205,7 @@ test("time from the last press to an open target being shown again", async ({ pa
   const said = async () => JSON.stringify(await stack.rpc("agents.timeline", { id: chat }));
   await expect.poll(said, { timeout: WAIT_MS }).toContain("echo: say: big.json");
 
+  await page.addInitScript(installSeen);
   await page.addInitScript((id) => {
     localStorage.setItem("devbox.currentProject", JSON.stringify({ state: { id }, version: 0 }));
     window.targetPressedAt = 0;
@@ -271,7 +266,12 @@ test("time from the last press to an open target being shown again", async ({ pa
 
   shown.note = { root: '[aria-label="노트 편집기"]', text: "tab-note-first", editable: true };
   await present("note");
-  await page.locator('button[title="big.md"]').click();
+  // Folders sort first. The virtual list mounts the notes only after
+  // the thousand row files ahead of them have been folded away.
+  const tree = page.getByRole("log", { name: "노트 목록" });
+  await tree.locator('button[title="rows"][aria-expanded="true"]').click();
+  const note = (path: string) => tree.locator(`button[title="${path}"]:not([aria-label])`);
+  await note("big.md").click();
   await ready("note");
 
   shown.log = { root: '[aria-label="로그 줄"]', text: "tab-log-50000" };
@@ -293,20 +293,14 @@ test("time from the last press to an open target being shown again", async ({ pa
   if (workbench) {
     shown.blocks = { root: '[aria-label="노트 편집기"]', text: "큰 노트", editable: true };
     await present("blocks");
-    await page.locator('button[title="blocks.md"]').click();
+    await note("blocks.md").click();
     await ready("blocks");
-    shown.database = { root: '[data-database-host] [role="grid"]', text: data.token() };
-    await page.evaluate(
-      async ([module, path]) => {
-        const { openTarget } = (await import(/* @vite-ignore */ module)) as typeof import("../src/workbench/open");
-        openTarget({ kind: "document", root: "vault", path });
-      },
-      ["/src/workbench/open.ts", data.name] as const,
-    );
+    shown.database = { root: '[data-database-host] [role="grid"]', grid: true, text: data.token() };
+    await note(data.name).click();
     await expect(page.locator(shown.database.root)).toHaveAttribute("aria-rowcount", "1001", { timeout: 60_000 });
     await ready("database");
   }
-  const targetNames = TARGETS.filter((name) => name !== "database" && (workbench || name !== "blocks"));
+  const targetNames = TARGETS.filter((name) => workbench || (name !== "database" && name !== "blocks"));
 
   const select = async (name: Name) => {
     const tabId = tabIds.get(name);
@@ -341,71 +335,12 @@ test("time from the last press to an open target being shown again", async ({ pa
     }
     return times;
   };
-  // The load and the time of every round, to note beside each set how busy the machine was.
-  const rounds: { at: string; before: number; after: number }[] = [];
-  const noted = async () => {
-    const round = { at: new Date().toISOString(), before: loadavg()[0] as number, after: 0 };
-    const times = await measure();
-    rounds.push({ ...round, after: loadavg()[0] as number });
-    return times;
-  };
-  // Database rounds are separate so a busy set repeats only this target.
-  const database = workbench ? await recordSets(async () => (await measure(["database"])).database.drawn) : undefined;
-  if (process.env.DEVBOX_MEASURE_DATABASE) {
-    if (!database) throw new Error("The database benchmark requires workbench tabs");
-    await attachJson(info, "tab-switch", {
-      environment: "WSL Chromium",
-      screen: "tabs",
-      fixture: data.fixture,
-      runsPerSet: RUNS,
-      warmup: WARMUP,
-      targets: { database: { measured: ["drawn"], targetP95Ms: 100, drawn: database } },
-    });
-    return;
-  }
-  const sets = await sampleSets(noted);
-  const setLoads = Array.from({ length: SETS }, (_, set) => {
-    const own = rounds.slice(WARMUP + set * RUNS, WARMUP + (set + 1) * RUNS);
-    return { started: own[0]?.at, load: [own[0]?.before, own.at(-1)?.after] };
-  });
-  const load = { before: rounds[0]?.before, after: rounds.at(-1)?.after };
-
-  const summarize = (values: number[][]) => {
-    const each = values.map((set) => ({ p50: percentile(set, 0.5), p95: percentile(set, 0.95) }));
-    return {
-      medianP50: percentile(
-        each.map((set) => set.p50),
-        0.5,
-      ),
-      medianP95: percentile(
-        each.map((set) => set.p95),
-        0.5,
-      ),
-      sets: each,
-    };
-  };
-  const targets = Object.fromEntries(
-    targetNames.map((name) => [
-      name,
-      {
-        measured: focuses[name] ? ["drawn", "focused"] : ["drawn"],
-        drawn: summarize(sets.map((set) => set.map((sample) => sample[name].drawn))),
-        ...(focuses[name] && {
-          focused: summarize(sets.map((set) => set.map((sample) => sample[name].focused as number))),
-        }),
-        samples: sets.map((set) => set.map((sample) => sample[name])),
-      },
-    ]),
+  const only = process.env.DEVBOX_MEASURE_DATABASE ? ["database"] : process.env.DEVBOX_MEASURE_TABS?.split(",");
+  const names = targetNames.filter((name) => !only || only.includes(name));
+  if (!names.length || (only && names.length !== only.length)) throw Error("Unknown tab target");
+  const sets = await sampleSets(() => measure(names));
+  const rows = Object.fromEntries(
+    names.map((name) => ["tab-" + name, summarize(sets, (s) => Math.max(s[name].drawn, s[name].focused ?? 0))]),
   );
-  await attachJson(info, "tab-switch", {
-    screen: workbench ? "tabs" : "sections",
-    tabs: [...tabIds.keys()],
-    runsPerSet: RUNS,
-    warmup: WARMUP,
-    startedAt: rounds[0]?.at,
-    load,
-    setLoads,
-    ...(database && { fixture: data.fixture }),
-    targets: { ...targets, ...(database && { database: { measured: ["drawn"], targetP95Ms: 100, drawn: database } }) },
-  });
+  await attachJson(info, "tab-switch", rows, { tabs: [...tabIds.keys()], fixture: data.fixture, sets });
 });

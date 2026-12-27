@@ -60,7 +60,12 @@ export const look: Extension = Prec.high(
       whiteSpace: "pre-wrap",
       cursor: "text",
     },
-    ".cm-note-grid [role=textbox]:focus": { outline: "2px solid var(--accent)", outlineOffset: "-2px" },
+    ".cm-note-grid [role=textbox]:focus": {
+      outline: "2px solid var(--accent)",
+      outlineOffset: "-2px",
+      // Let Chromium repaint the editable text separately from the rest of the table.
+      transform: "translateZ(0)",
+    },
     ".cm-note-picture, .cm-note-diagram": { minHeight: "1.6em", whiteSpace: "normal", cursor: "pointer" },
     ".cm-note-diagram pre": { ...code, margin: "0", whiteSpace: "pre-wrap", overflowWrap: "anywhere" },
     ".cm-note-picture button": {

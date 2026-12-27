@@ -1,6 +1,7 @@
 // An answer as words to be read aloud. The text comes from a tool: it is long, deep or broken as it likes.
 import type { SyntaxNode } from "@lezer/common";
 import { decodeHTMLStrict } from "entities";
+import { FOLD_OVER } from "./cut";
 import { DEPTH } from "./inline";
 import { type Block, type Refs, read, name as refName } from "./read";
 
@@ -102,4 +103,51 @@ export function plainText(markdown: string, most: number): string {
   if (text.length <= most) return more ? `${text} …` : text;
   const end = text.lastIndexOf(" ", most);
   return `${end > 0 ? text.slice(0, end) : whole(text.slice(0, most))} …`;
+}
+
+interface Preview {
+  heading?: Block;
+  text: string;
+}
+
+const structured = new Set(["Link", "URL", "Autolink", "Image", "FencedCode", "CodeBlock", "Task"]);
+const previews = new WeakMap<readonly Block[], Preview | null>();
+
+/** Use the normal drawing for interactive content and nested structure that plain words would omit. */
+function previewOf(chunk: readonly Block[]): Preview | null {
+  const lines: string[] = [];
+  let heading: Block | undefined;
+  for (const block of chunk) {
+    // One that will be folded shows no line that then goes away.
+    if (block.kind === "code") return block.code.split("\n").length > FOLD_OVER ? null : { text: block.code };
+    if (block.kind === "text") return { text: block.text };
+    if (block.kind === "items" || (block.kind === "table" && block.rest)) return null;
+    const { node, text } = block;
+    // A file path is a button even without Markdown link syntax.
+    if (/\.\w/.test(text.slice(node.from, node.to))) return null;
+    let complex = false;
+    let depth = 0;
+    node.cursor().iterate(
+      (child) => {
+        if (++depth > DEPTH || structured.has(child.name)) complex = true;
+        if (child.name.includes("Heading")) {
+          if (block !== chunk[0] || child.from !== node.from || child.name !== node.name) complex = true;
+          else heading = block;
+        }
+        if (complex) return false;
+      },
+      () => {
+        depth--;
+      },
+    );
+    if (complex) return null;
+    if (block !== heading) lines.push(said(block).trim());
+  }
+  return { heading, text: lines.join("\n\n") };
+}
+
+/** An unchanged chunk can return without walking its syntax tree again. */
+export function preview(chunk: readonly Block[]) {
+  if (!previews.has(chunk)) previews.set(chunk, previewOf(chunk));
+  return previews.get(chunk);
 }

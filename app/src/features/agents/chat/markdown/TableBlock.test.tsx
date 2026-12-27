@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { OpenedContext } from "../opened";
+import * as inlineContent from "./inline";
 import { Markdown } from "./Markdown";
 
 afterEach(cleanup);
@@ -28,6 +29,7 @@ describe("TableBlock", () => {
       ["", "2", ""],
       ["1", "2", "3"],
     ]);
+    expect(view.container.querySelector("table")!.firstChild).toBe(view.container.querySelector("thead"));
     const heads = [...view.container.querySelectorAll<HTMLElement>('thead th[scope="col"]')];
     expect(heads.map((head) => head.textContent)).toEqual(["a", "b", "c"]);
     expect(heads.map((head) => head.style.textAlign)).toEqual(["left", "center", "right"]);
@@ -49,6 +51,42 @@ describe("TableBlock", () => {
     expect(view.container).not.toHaveTextContent("처음");
     view.unmount();
     expect(rows(render(answer(table(201), false, opened)).container)).toBe(201);
+  });
+
+  it("resolves links in expanded rows with the final definitions after a return", async () => {
+    const opened = new Map<string, unknown>();
+    const prefix = "x".repeat(70000) + "\n\n" + table(200) + "| [go][dest] | x |\n\n[dest]: https://example.org/v1";
+    const first = render(answer(prefix, true, opened));
+    first.unmount();
+    const expandedTarget = async (owner: Map<string, unknown>) => {
+      const view = render(answer(prefix + "2\n", false, owner));
+      fireEvent.click(await screen.findByRole("button", { name: "모두 보기" }));
+      const target = view.container.querySelector("tbody a")?.getAttribute("title");
+      view.unmount();
+      return target;
+    };
+    const fresh = await expandedTarget(new Map());
+    expect(fresh).toBe("https://example.org/v12");
+    expect(await expandedTarget(opened)).toBe(fresh);
+  });
+
+  it("updates the omitted count without redrawing the first 200 rows", () => {
+    const opened = new Map<string, unknown>();
+    const view = render(answer(table(201), true, opened));
+    const draw = vi.spyOn(inlineContent, "inline");
+    try {
+      for (let i = 1; i <= 10; i++) {
+        view.rerender(answer(table(201 + i), true, opened));
+        expect(view.container).toHaveTextContent(`나머지 ${1 + i}줄`);
+      }
+      expect(draw.mock.calls.length).toBe(0);
+    } finally {
+      draw.mockRestore();
+    }
+    view.rerender(answer(table(211), false, opened));
+    fireEvent.click(screen.getByRole("button", { name: "모두 보기" }));
+    expect(rows(view.container)).toBe(211);
+    expect(view.container.querySelector("tbody:last-child tr:last-child td")).toHaveTextContent("210");
   });
 
   it("adds 2000 rows at a press to a very long table", () => {

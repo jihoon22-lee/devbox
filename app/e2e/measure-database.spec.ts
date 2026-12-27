@@ -1,10 +1,10 @@
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { databaseVault, recordSets } from "./database-vault";
-import { attachJson, WAIT_MS } from "./measure";
+import { databaseVault } from "./database-vault";
+import { attachJson, sampleSets, summarize, WAIT_MS } from "./measure";
 import { expect, test } from "./support";
 
-test.skip(!process.env.DEVBOX_MEASURE, "측정할 때만 실행한다");
+test.skip(process.env.DEVBOX_MEASURE !== "1", "측정할 때만 실행한다");
 
 declare global {
   interface Window {
@@ -98,11 +98,11 @@ for (const count of [1000, 5000] as const) {
     await switchTo(page, "전체", data.token());
     await switchTo(page, "상태별", data.token());
     await switchTo(page, "전체", data.token());
-    const cases = [];
+
     for (const fresh of [true, false]) {
       for (const to of ["상태별", "전체"] as const) {
         const from = to === "전체" ? "상태별" : "전체";
-        const result = await recordSets(async () => {
+        const result = await sampleSets(async () => {
           if ((await tab(page, from).getAttribute("aria-selected")) !== "true")
             await switchTo(page, from, data.token());
           const value = fresh ? data.changeFirst() : data.token();
@@ -119,13 +119,8 @@ for (const count of [1000, 5000] as const) {
           }
           return switchTo(page, to, value);
         });
-        cases.push({ from, to, fresh, ...result });
-        await attachJson(info, "database-" + count, {
-          environment: "WSL Chromium",
-          fixture: data.fixture,
-          targetP95Ms: count === 1000 ? 300 : null,
-          cases,
-        });
+        const name = `database-${count}-${fresh ? "fresh" : "reuse"}-${to === "전체" ? "table" : "board"}`;
+        await attachJson(info, name, summarize(result), { from, to, fresh, fixture: data.fixture });
       }
     }
   });

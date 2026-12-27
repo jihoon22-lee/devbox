@@ -66,6 +66,10 @@ TOOL_PATHS = ('.claude.json', '.codex/config.toml', '~/.claude', '.config/openco
 # Path parts that name the same tool configs when joined with a home directory.
 TOOL_PARTS = ('.claude', '.codex', '.pi', '.config/opencode', '.bashrc')
 TRUST_PROBE = ('agent_pane.py', 'trust_probe')
+# The separate real-use run binds existing tool state and starts its own foreground tmux.
+# Pin the entire supervisor, including the mount arguments, private instance and socket checks.
+CONVERSATION_BOX = 'conversation_box.py'
+CONVERSATION_BOX_SHA256 = '482e38f27d8ece1019d1069729dcfe16453783e4af8d425b3e60cf700e710d8e'
 WRITES = {'write_text', 'write_bytes', 'unlink', 'rmtree', 'rename', 'replace', 'touch', 'symlink_to', 'chmod', 'mkdir', 'copyfile', 'copy', 'move'}
 TMUX_SUBCOMMANDS = {'capture-pane', 'has-session', 'list-buffers', 'display-message', 'show-options',
                     'send-keys', 'set-buffer', 'paste-buffer', 'resize-window', 'delete-buffer'}
@@ -78,7 +82,7 @@ DRIVER_MODULES = ('driver.py', 'driver_support.py', 'driver_cleanup.py', 'driver
 NATIVE_NAMES = {'ps_command', 'PS', 'native', 'run_probe', 'stop_exact', 'identity_states', 'LineProcess', 'native_class_source',
                 'interop_probe', 'IDENTITY_TYPE', 'STOP_TYPE', 'NativeOps', 'windows_flow', 'native_teardown', 'native_absent',
                 'native_command', 'console_watch', 'console_windows', 'window_agent'}
-NATIVE_MODULES = {'a4_windows_service', 'w1_windows', 'g1_live_member', 'g2_probe_timing', 'update_flow', 'a8_window', 'w1_observe', 'driver_windows', 'draft_probe'}
+NATIVE_MODULES = {'a4_windows_service', 'w1_windows', 'g1_live_member', 'g2_probe_timing', 'update_flow', 'a8_window', 'w1_observe', 'driver_windows', 'draft_probe', 'pf_windows'}
 UTF8_BOM = b'\xef\xbb\xbf'
 NATIVE_TEXT = re.compile(r'(?i)\.ps1\b|powershell\.exe|/mnt/c/Windows')
 # The driver's WSL-only paths (changes §13): reachable from these Session methods, with `if native_flow:`
@@ -226,12 +230,20 @@ def _inside(node, function):
     return function.lineno <= node.lineno <= function.end_lineno
 
 
+def pinned_box(name, text):
+    return name == CONVERSATION_BOX and hashlib.sha256(text.encode()).hexdigest() == CONVERSATION_BOX_SHA256
+
+
 def scan_tool_paths(sources):
-    """Tool-config names occur only inside agents_live.trust_probe, which opens them 'rb' and writes nothing."""
+    """Only the pinned box mounts and the read-only trust_probe may name tool state."""
     findings = []
     for name, text in sources.items():
         if name.endswith('.ps1'):
             findings += ['%s: %s' % (name, needle) for needle in TOOL_PATHS if needle in text]
+            continue
+        if name == CONVERSATION_BOX:
+            if not pinned_box(name, text):
+                findings.append('%s: tool state mounts or supervisor differ from the pinned source' % name)
             continue
         tree = ast.parse(text)
         probe = next((f for f in ast.walk(tree) if isinstance(f, ast.FunctionDef) and (name, f.name) == TRUST_PROBE), None)
@@ -277,13 +289,14 @@ def rpc_methods(sources):
 
 
 def scan_allowlists(sources, allowed_rpc, tmux_allowed=TMUX_SUBCOMMANDS, mcp_allowed=MCP_TOOLS):
-    findings = ['%s:%d: RPC method %s not in READ_ONLY/OWNED_MUTATIONS' % row for row in rpc_methods(sources) if row[2] not in allowed_rpc]
+    findings = ['%s:%d: RPC method %s not in READ_ONLY/OWNED_MUTATIONS' % row for row in rpc_methods(sources) if row[2] not in allowed_rpc
+                and (row[0], row[2]) != ('pf_windows.py', 'runtime.define')]
     for name, text in sources.items():
         if not name.endswith('.py'):
             continue
         tree = ast.parse(text)
         for line, value in constants(tree):
-            if (value == '/usr/bin/tmux' and name != 'agent_inputs.py') or (value == 'tmux' and name not in AGENT_MODULES):
+            if (value == '/usr/bin/tmux' and name != 'agent_inputs.py') or (value == 'tmux' and name not in AGENT_MODULES and not pinned_box(name, text)):
                 findings.append('%s:%d: tmux outside agents_live.Pane' % (name, line))
         comparisons = {operand for test in ast.walk(tree) if isinstance(test, ast.Compare) for operand in test.comparators}
         for item in ast.walk(tree):
@@ -380,6 +393,9 @@ def check_fixture():
             if mode == 'wsl' and (plan['configLocalText'] is not None or plan['windowsRoot'] is not None):
                 raise ValueError('The WSL fixture must have no config.local.toml')
             rows['%s%s' % (mode, '-upgrade' if upgrade else '')] = sorted(plan['projectPaths'])
+    for case in ('idle16', 'chatView', 'noteView', 'runView'):
+        plan = fixture_plan('a' * 40, 'owned-123456abcdef', 'windows', r'C:\dev\devbox-s7-accept-test', pf_case=case)
+        validate_plan(dict(plan, flow='fresh', answers={'Q0': True}))
     if fixture_root('owned-123456abcdef').exists():
         raise ValueError('fixture_plan wrote to disk')
     return rows
@@ -421,7 +437,8 @@ def main(argv=None):
     wsl_owned = load_wsl_owned()
     import agents_live
     import mcp_stdio
-    findings = (scan_forbidden(sources) + scan_window_posts(sources) + scan_user32(sources) + scan_gh(sources) + scan_tool_paths(sources)
+    scripts = {**sources, 'draft-steps.js': (BASE / 'draft-steps.js').read_text()}
+    findings = (scan_forbidden(scripts) + scan_window_posts(scripts) + scan_user32(scripts) + scan_gh(sources) + scan_tool_paths(sources)
                 + scan_allowlists(sources, wsl_owned.READ_ONLY | wsl_owned.OWNED_MUTATIONS) + scan_wsl_modules(sources)
                 + scan_ps1_encoding() + scan_ps1_launch(sources))
     driver_findings, wsl_methods = scan_driver_wsl_paths('\n'.join(sources[name] for name in DRIVER_MODULES))
@@ -438,7 +455,8 @@ def main(argv=None):
     report = {'status': 'PASS', 'scope': 'static/pure preparation only (no install/launch/WSL units)',
               'PowerShellParse': 'NOT_RUN: needs interop; run with --powershell-parse in a Windows flow',
               'lockFile': 'present' if lock.is_file() else 'absent (created by verify-resources.py --lock windows-acceptance)',
-              'forbidden': 'none', 'toolConfigPaths': 'trust_probe only', 'allowlists': 'consistent', 'wslPurity': 'PASS',
+              'forbidden': 'none', 'toolConfigPaths': 'trust_probe and pinned conversation_box mounts',
+              'allowlists': 'consistent', 'wslPurity': 'PASS',
               'ps1Encoding': 'ASCII or UTF-8 BOM', 'ps1Launch': 'no Start-Process with redirection',
               'windowPosts': WINDOW_POST_FILE + ': WM_CLOSE, SC_MINIMIZE and SC_RESTORE only, called from its own Post-Command',
               'user32': 'read-only window reads, GetLastInputInfo and the three posts',

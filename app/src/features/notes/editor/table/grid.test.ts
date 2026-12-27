@@ -1,4 +1,5 @@
 import { history, redo, undo } from "@codemirror/commands";
+import { forceParsing } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { expect, test, vi } from "vitest";
@@ -6,7 +7,9 @@ import { noteLanguage } from "../../markdown/language";
 import { blocks } from "../blocks";
 import { guard } from "../guard";
 import { held, hold } from "../held";
+import { look } from "../look";
 import { enterTable, tableKeys } from "./keys";
+import * as reader from "./read";
 
 const language = await noteLanguage();
 const table = "| 가 | 나 |\n| - | - |\n| 다 | 라 |";
@@ -66,6 +69,48 @@ test.each(["- 위", "> 위"])("a table attached to %s stays source even at its c
     expect(view.dom.querySelector("table")).toBeNull();
     view.dispatch({ selection: { anchor: prefix.length + 3 } });
     expect(view.dom.querySelector(".cm-note-reason")?.textContent).toContain("윗글");
+  } finally {
+    view.destroy();
+  }
+});
+test("native cell input reuses the table read for history and leaves neighbouring tables alone", async () => {
+  const middle = "| A | B |\n| - | - |\n| 0 | 0 |\n| 0 | 끝 |\n";
+  const from = table.length + 2;
+  const doc = table + "\n\n" + middle + "\n" + table;
+  const view = make(doc);
+  try {
+    forceParsing(view, doc.length, 5000);
+    view.dispatch(enterTable(from, { row: 1, column: 1 }));
+    await Promise.resolve();
+    const box = document.activeElement as HTMLElement;
+    const tables = [...view.dom.querySelectorAll("table")];
+    expect(tables).toHaveLength(3);
+    const parse = vi.spyOn(reader, "readTable");
+    box.textContent = "0한";
+    document.getSelection()?.collapse(box.firstChild, 2);
+    box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    const at = from + middle.indexOf("0 | 0") + "0 | 0".length;
+    expect(view.state.doc.toString()).toBe(doc.slice(0, at) + "한" + doc.slice(at));
+    expect(parse.mock.calls.filter(([text]) => text.length >= middle.length)).toHaveLength(1);
+    expect(document.activeElement).toBe(box);
+    for (const table of tables) expect(table.isConnected).toBe(true);
+  } finally {
+    vi.restoreAllMocks();
+    view.destroy();
+  }
+});
+test("only the focused cell asks for its own paint layer as focus moves", () => {
+  const view = new EditorView({ doc: table, extensions: [language, tableKeys, blocks, look], parent: document.body });
+  try {
+    forceParsing(view, table.length, 5000);
+    const cells = [...view.dom.querySelectorAll<HTMLElement>('.cm-note-grid [role="textbox"]')];
+    expect(cells).toHaveLength(4);
+    const separate = () => cells.filter((box) => getComputedStyle(box).transform === "translateZ(0)");
+    expect(separate()).toHaveLength(0);
+    for (const box of cells) {
+      box.focus();
+      expect(separate()).toEqual([box]);
+    }
   } finally {
     view.destroy();
   }

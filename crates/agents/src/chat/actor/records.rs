@@ -197,9 +197,9 @@ impl Actor {
     }
 
     pub(super) async fn batch(&mut self, first: Received, limit: usize) -> usize {
-        self.rest.used = Instant::now();
         let (mut bytes, mut count, mut next) = (0, 0, Some(first));
         while let Some(entry) = next {
+            self.rest.told(&entry);
             bytes += entry.body.len();
             count += 1;
             if self.take(entry).is_err() {

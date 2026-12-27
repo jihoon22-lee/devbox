@@ -3,13 +3,13 @@ import { Decoration, type EditorView } from "@codemirror/view";
 import { composing } from "../../../documents/composition";
 import type { Drawer } from "../blocks";
 import { noteHost, on, SafeWidget, soon } from "../guard";
-import { bindFocus, held, heldElement, hold, remember, unbindFocus } from "../held";
+import { bindFocus, type Held, held, heldElement, hold, remember, unbindFocus } from "../held";
 import { entered } from "../touch";
 import { cellChange, type TableEdit, tableChange } from "./edit";
 import { cellStep, point } from "./history";
 import { backTo, caretOf, enterTable, type Grid, grids, indexOf, listenKeys, offsetOf, putCaret, target } from "./keys";
 import { menuButton } from "./menu";
-import { cellAt, content, readGrid, readTable, shown, type TableText, withoutLeading, written } from "./read";
+import { attached, cellAt, content, readTable, shown, type TableText, withoutLeading, written } from "./read";
 
 const reasons = {
   big: "표가 커서 원문으로 보입니다(200행, 2,000칸까지).",
@@ -87,6 +87,11 @@ function paint(grid: Grid, table: TableText, locked: boolean, all: boolean, offs
   if (grid.button && locked) grid.button.remove();
   else if (grid.button && !grid.button.parentNode) grid.dom.append(grid.button);
 }
+
+// The caret and history need the new table before dispatch. The drawer can use that
+// same parse if the transaction left the table at this position with exactly this text.
+const typed = new WeakMap<Held, TableText>();
+
 function input(view: EditorView, grid: Grid, box: HTMLElement, userEvent: string) {
   const { state } = view;
   if (state.readOnly || !view.contentDOM.contains(grid.dom)) return;
@@ -107,10 +112,12 @@ function input(view: EditorView, grid: Grid, box: HTMLElement, userEvent: string
   const at = from + Math.min(cell.to, cell.from + written(prefix).length);
   const before = state.field(held);
   if (before?.from !== from) return;
-  const step = cellStep(point(grid.table, before, column), point(updated, { from, at }, column));
+  const place = { from, at };
+  const step = cellStep(point(grid.table, before, column), point(updated, place, column));
+  typed.set(place, updated);
   view.dispatch({
     changes,
-    effects: [hold.of({ from, at }), step],
+    effects: [hold.of(place), step],
     userEvent,
     annotations: userEvent === "input.paste.cell" ? isolateHistory.of("full") : undefined,
   });
@@ -298,11 +305,12 @@ export const table: Drawer = {
   draw(state, seen) {
     if (seen.name !== "Table") return null;
     const { node, from, to, text } = seen;
-    const parsed = readGrid(node, seen.shift, text);
+    const focus = state.field(held, false);
+    const cached = focus?.from === from ? typed.get(focus) : undefined;
+    const parsed = attached(node, seen.shift) ? "attached" : cached?.text === text ? cached : readTable(text);
     if (typeof parsed === "string")
       return [Decoration.widget({ block: true, side: -1, widget: new Reason(parsed) }).range(from)];
     if (entered(state, from, to)) return null;
-    const focus = state.field(held, false);
     const widget = new Cells(parsed, state.readOnly, focus?.from === from ? focus.at - from : null);
     return [Decoration.replace({ block: true, widget }).range(from, to)];
   },

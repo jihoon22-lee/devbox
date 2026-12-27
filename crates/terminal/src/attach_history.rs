@@ -63,43 +63,67 @@ impl History {
         }
         command.args(["-t", &format!("={}", p.id)]);
     }
-    pub async fn read(&self, pid: u32) -> Result<Vec<u8>, Fail<TerminalError>> {
+    pub async fn read(
+        &self,
+        pid: u32,
+        pty: &tokio::io::unix::AsyncFd<impl std::os::fd::AsRawFd>,
+    ) -> Result<Vec<u8>, Fail<TerminalError>> {
         tokio::time::timeout(Duration::from_secs(10), async {
-            loop {
-                let clients = self
-                    .tmux
-                    .run(&["list-clients", "-F", "#{client_pid}"])
-                    .await
-                    .map_err(pty_error)?;
-                if !clients.lines().any(|line| line == pid.to_string()) {
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                    continue;
-                }
-                // The server drains capture+attach without yielding and then
-                // redraws before processing another event. This command reads
-                // the immutable boundary, never a later pane snapshot.
-                if let Ok(value) = self
-                    .tmux
-                    .output(&["save-buffer", "-b", &self.buffer, "-"])
-                    .await
-                {
-                    if value == b" " {
-                        return Ok(vec![]);
-                    }
-                    let mut bytes = Vec::with_capacity(value.len());
-                    for byte in value {
-                        if byte == b'\n' {
-                            bytes.push(b'\r');
-                        }
-                        bytes.push(byte);
-                    }
-                    return Ok(bytes);
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
+            // Avoid racing the attach client's startup with a speculative list-clients.
+            // Leave the first redraw queued and still verify the PID: an error can also
+            // make the PTY readable.
+            pty.readable().await.map_err(pty_error)?.retain_ready();
+            // The server drains capture+attach without yielding. The named buffer is
+            // immutable, so we can fetch it while checking the client, but release
+            // nothing to the stream until both have succeeded.
+            let ((), value) = tokio::try_join!(self.wait_for_client(pid), self.take_buffer())?;
+            Ok(value)
         })
         .await
         .map_err(pty_error)?
+    }
+    async fn wait_for_client(&self, pid: u32) -> Result<(), Fail<TerminalError>> {
+        let pid = pid.to_string();
+        loop {
+            let clients = self
+                .tmux
+                .run(&["list-clients", "-F", "#{client_pid}"])
+                .await
+                .map_err(pty_error)?;
+            if clients.lines().any(|line| line == pid) {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+    async fn take_buffer(&self) -> Result<Vec<u8>, Fail<TerminalError>> {
+        let save = [
+            "save-buffer",
+            "-b",
+            &self.buffer,
+            "-",
+            ";",
+            "delete-buffer",
+            "-b",
+            &self.buffer,
+        ];
+        let value = loop {
+            if let Ok(value) = self.tmux.output(&save).await {
+                break value;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        if value == b" " {
+            return Ok(vec![]);
+        }
+        let mut bytes = Vec::with_capacity(value.len());
+        for byte in value {
+            if byte == b'\n' {
+                bytes.push(b'\r');
+            }
+            bytes.push(byte);
+        }
+        Ok(bytes)
     }
     pub async fn remove(&self) {
         let _ = self.tmux.run(&["delete-buffer", "-b", &self.buffer]).await;

@@ -271,6 +271,78 @@ async fn a_turn_that_begins_after_the_look_keeps_the_tool() {
 }
 
 #[tokio::test]
+async fn what_extensions_only_draw_does_not_keep_the_tool() {
+    let f = Fixture::new();
+    let (mut actor, _sender, task) = conversation(&f, |_| ()).await;
+    let mut host = hosted(&f, &mut actor, true, true).await;
+    let draws = |seq, method: &str| {
+        let line = format!(r#"{{"type":"extension_ui_request","id":"1","method":"{method}"}}"#);
+        assert!(
+            host.says
+                .send((entry(seq, Entry::Out), line.into_bytes()))
+                .is_ok()
+        );
+    };
+    let used = actor.rest.used;
+    draws(1, "setStatus");
+    let link = actor.link.as_mut().expect("a link");
+    let first = soon(link.client.next()).await;
+    actor.records(first).await;
+    assert_eq!(actor.rest.used, used, "a status line is no use");
+    let scan = async {
+        draws(2, "setWidget");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        draws(3, "setTitle");
+        f.svc.still_running(&task).await
+    };
+    actor.rest_after(scan).await;
+    let line = soon(host.lines.recv()).await.expect("a line for the tool");
+    assert!(line.contains("\"close\""), "{line}");
+    assert_eq!(stands(&f).await, (ChatProcess::Off, true));
+}
+
+#[tokio::test]
+async fn a_turn_behind_many_redraws_is_not_overlooked() {
+    let f = Fixture::new();
+    let (mut actor, _sender, _) = conversation(&f, |_| ()).await;
+    let host = hosted(&f, &mut actor, true, true).await;
+    let draws = br#"{"type":"extension_ui_request","id":"1","method":"setStatus"}"#;
+    let turn = said("turnStarted", r#"{"turn":"t","by":"tool","quiet":false}"#);
+    // More than one turn of the runtime takes in.
+    for seq in 1..=200 {
+        let line = (entry(seq, Entry::Out), draws.to_vec());
+        assert!(host.says.send(line).is_ok());
+    }
+    assert!(host.says.send((entry(201, Entry::Out), turn)).is_ok());
+    let link = actor.link.as_ref().expect("a link");
+    soon(async {
+        while link.client.queued() != Some(201) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    assert!(!actor.silent().await);
+}
+
+#[tokio::test]
+async fn what_the_user_reads_is_a_use() {
+    let f = Fixture::new();
+    let (mut actor, _sender, _) = conversation(&f, |_| ()).await;
+    let host = hosted(&f, &mut actor, true, true).await;
+    let used = actor.rest.used;
+    let line = br#"{"type":"extension_ui_request","id":"1","method":"notify"}"#;
+    assert!(
+        host.says
+            .send((entry(1, Entry::Out), line.to_vec()))
+            .is_ok()
+    );
+    let link = actor.link.as_mut().expect("a link");
+    let first = soon(link.client.next()).await;
+    actor.records(first).await;
+    assert!(actor.rest.used > used);
+}
+
+#[tokio::test]
 async fn without_one_the_same_tool_is_ended() {
     let f = Fixture::new();
     let (mut actor, _sender, _) = conversation(&f, |_| ()).await;

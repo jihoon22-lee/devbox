@@ -250,6 +250,49 @@ fn only_what_came_after_the_first_instruction_is_work() {
 }
 
 #[test]
+fn a_server_that_a_package_launcher_starts_late_is_the_tools_own() {
+    for launcher in [
+        "npm exec @playwright/mcp@latest",
+        "node /usr/local/bin/npx -y @playwright/mcp@latest",
+        "/home/u/.local/bin/uvx mcp-server-git",
+        "bun x some-mcp",
+    ] {
+        let tree = hosted();
+        tree.process(30, 20, "npm exec @playw", launcher);
+        // The number of a process here is also the second in which it began.
+        tree.process(41, 30, "sh", "sh -c \"playwright-mcp\"");
+        tree.process(42, 41, "node", "node /home/u/.npm/_npx/9/playwright-mcp");
+        tree.process(43, 42, "node", "node watchdog.js");
+        tree.process(60, 42, "chrome", "chrome --headless");
+        // The model's own command, and one of the same words that it started.
+        tree.process(61, 20, "sh", "sh -c \"npm run dev\"");
+        tree.process(70, 20, "npm exec vite", "npm exec vite");
+        tree.process(71, 70, "node", "node vite.js");
+        tree.holds("", &[10, 20, 30, 41, 42, 43, 60, 61, 70, 71]);
+        let mut own = own(&[]);
+        own.baseline = &[(30, 3000)];
+        assert_eq!(left(&tree.read(), &own), [60, 61, 70, 71], "{launcher}");
+    }
+}
+
+#[test]
+fn the_helpers_of_a_launched_server_are_its_own_for_a_moment_only() {
+    let tree = hosted();
+    // The launcher may itself stand below a wrapper that was there before.
+    tree.process(29, 20, "node", "node wrapper.js");
+    tree.process(30, 29, "npm exec mcp", "npm exec mcp");
+    tree.process(41, 30, "sh", "sh -c mcp");
+    tree.process(42, 41, "node", "node mcp.js");
+    tree.process(44, 42, "node", "node watchdog.js");
+    // Each one does not begin the time anew.
+    tree.process(46, 44, "node", "node later.js");
+    tree.holds("", &[10, 20, 29, 30, 41, 42, 44, 46]);
+    let mut own = own(&[]);
+    own.baseline = &[(29, 2900), (30, 3000)];
+    assert_eq!(left(&tree.read(), &own), [46]);
+}
+
+#[test]
 fn what_the_preparation_left_is_work() {
     let tree = hosted();
     tree.process(15, 1, "node", "node server.js");

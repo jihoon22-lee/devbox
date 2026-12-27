@@ -49,9 +49,9 @@ class DraftProbe(unittest.TestCase):
             evidence.record(report, 'DRAFT', 'PASS', ['e'], surface='installed-native')
 
     def test_separate_instrumented_launch_only_after_first_paint(self):
-        for paint in ([], [{'run': '31'}]):
+        for paint in ([], [{'run': '31', 'elapsed_ms': 1200, 'visible': 'true'}]):
             with self.subTest(paint=paint):
-                session = SimpleNamespace(cases=CASES.split(','), token=RUN_TOKEN, matrix={'gates': {}},
+                session = SimpleNamespace(cases=CASES.split(','), token=RUN_TOKEN, matrix={'gates': {}}, evidence=self.launch.parent,
                                           chains={'candidate': {'installerSha256': 'abc'}}, binding={'candidate': {'version': '1'}},
                                           install=Mock(return_value=({'bundledLinuxSha256': 'abc'}, {})), case_result=Mock(),
                                           launch_and_prove=Mock(return_value=({}, {'firstDataPainted': paint, 'startPhases': []})),
@@ -235,6 +235,8 @@ class DraftProbe(unittest.TestCase):
 
     def test_native_action_limits_and_fixed_sequence(self):
         source = (evidence.BASE / 'native-cdp.ps1').read_text(encoding='ascii')
+        script = (evidence.BASE / 'draft-steps.js').read_text()
+        source += '\n' + script
         for check in (validate.scan_forbidden, validate.scan_user32, validate.scan_window_posts):
             self.assertEqual(check({'native-cdp.ps1': source}), [])
         self.assertIn("'draft'", source.splitlines()[1])
@@ -246,8 +248,9 @@ class DraftProbe(unittest.TestCase):
         for forbidden in ('quit_app', 'quit_prepared', 'quit_window_ready', 'notes.append', 'Input.dispatch',
                           'capture_open', 'SendKeys', 'Browser.close', 'sessionStorage.setItem', 'sessionStorage.removeItem'):
             self.assertNotIn(forbidden, source)
-        self.assertEqual(source.count('.click()'), 2)  # previous confirmation once, then cancel
-        self.assertEqual(source.count('new KeyboardEvent('), 1)
+        draft = script.partition('} else if(capture){')[2]
+        self.assertEqual(draft.count('.click()'), 2)  # previous confirmation once, then cancel
+        self.assertEqual(draft.count('new KeyboardEvent('), 1)
 
     def test_native_diagnostic_codes_are_closed_and_include_transport_and_targets(self):
         import draft_probe
@@ -260,23 +263,151 @@ class DraftProbe(unittest.TestCase):
         page = set(re.findall(r"'(\w+)'", reasons))
         self.assertEqual(native | page, draft_probe.REASONS)
         self.assertIn('[string]::Equals($answer,$code,[StringComparison]::Ordinal)', source)
-        draft = source.partition('$draftScript=@')[2].partition('\n$pages=@(Read-Pages)')[0]
+        draft = source.partition('$draftScript=[Text.Encoding]')[2].partition('\n$pages=@(Read-Pages)')[0]
         for unsafe in ('$_.Exception', '$reply.', '$failure.reason=$answer', 'Write-', 'Out-File'):
             self.assertNotIn(unsafe, draft)
 
     def test_only_reviewed_pages_receive_each_step(self):
         source = (evidence.BASE / 'native-cdp.ps1').read_text(encoding='ascii')
         self.assertNotRegex(source, r'(?im)^\s*\$(home|host|pid|error)\s*=')  # read-only PowerShell variables
-        steps = re.findall(r"^\s*Invoke-DraftStep \$(\w+)\[0\] '(\w+)'$", source, re.M)
+        steps = re.findall(r"Invoke-DraftStep \$(\w+)\[0\] '(\w+)'", source)
         self.assertEqual(steps, [('draftMain', 'start'), ('capture', 'empty'), ('capture', 'first'),
                                  ('draftMain', 'prompt'), ('capture', 'replace'), ('draftMain', 'reconfirmed'),
                                  ('capture', 'preserved'), ('draftMain', 'cancelled'), ('capture', 'clear'),
-                                 ('draftMain', 'cleared'), ('draftMain', 'noteOpened'), ('note', 'noteReady'),
+                                 ('draftMain', 'cleared'), ('draftMain', 'noteOpened'),
+                                 ('note', 'notePages'), ('draftMain', 'notePeers'), ('note', 'noteReady'),
                                  ('draftMain', 'mainAgents'), ('note', 'shortcut'), ('draftMain', 'mainTools'), ('note', 'noteStayed')])
-        self.assertEqual(set(re.findall(r'^\s*\$checks\.(\w+)=\$true$', source, re.M)), set(CHECKS))
+        self.assertEqual(set(re.findall(r'; \$checks\.(\w+)=\$true$', source, re.M)), set(CHECKS))
+
+    @unittest.skipUnless(Path(validate.PS).is_file(), 'Windows PowerShell interop required')
+    def test_note_document_poll_with_fake_pages_and_clock(self):
+        from common import ps_command
+        source = (evidence.BASE / 'native-cdp.ps1').read_text(encoding='ascii')
+        self.assertRegex(source, r'function Read-Pages \{\s+Confirm-Listener')
+        self.assertRegex(source, r'function Invoke-Page\(\$page,\$expression\) \{\s+Confirm-Listener')
+        # Run only the draft helpers and the notePages block. No native setup, network or WebView.
+        helpers = source[source.index('function Limit-Wait'):source.index('function Await')]
+        helpers += source[source.index('$pageReasons=@('):source.index('$checks=@{')]
+        poll = source[source.index("$failure.step='notePages'"):source.index('$checks.noteOpened=$true')]
+        poll = poll.replace('[Diagnostics.Stopwatch]::StartNew()', '$clock')
+        script = r"""
+$ErrorActionPreference='Stop'
+$Port=39001
+$draftOrigin='http://tauri.localhost'
+$draftScript='fixed'
+$draftBinding='test'
+function Page($id,$path) {
+  @{id=$id;url=$draftOrigin+$path;webSocketDebuggerUrl="ws://127.0.0.1:$Port/devtools/page/$id"}
+}
+$draftMain=@(Page 'm' '/agents')
+$capture=@(Page 'c' '/popout/capture')
+function Read-Pages {
+  $log.lists++
+  $m=$draftMain[0].Clone()
+  $c=$capture[0].Clone()
+  $n=Page 'n' '/popout/note/s7-draft.md'
+  if ($case -eq 'absent' -or ($case -eq 'registration' -and $log.lists -eq 1)) { return $m,$c }
+  if ($case -in @('blankChanged','blankInput','blankContent') -and $log.lists -eq 1) { $n.url='about:blank' }
+  if ($log.lists -eq 2) {
+    switch ($case) {
+      registration { $n.url='about:blank' }
+      blankChanged { $n=Page 'other' '/popout/note/s7-draft.md' }
+      fakeBlank { $n.url='about:blank#other' }
+      missingMain { return $c,$n }
+      missingCapture { return $m,$n }
+      extra { Page 'x' '/agents' }
+      lost { return $m,$c }
+      main { $m=Page 'other' '/agents' }
+      capture { $c.url+='?changed' }
+      note { $n=Page 'other' '/popout/note/s7-draft.md' }
+      route { $n.url+='#other' }
+      origin { $n.url='https://other.invalid/popout/note/s7-draft.md' }
+      mainSocket { $m.webSocketDebuggerUrl+='x' }
+      captureSocket { $c.webSocketDebuggerUrl+='x' }
+      noteSocket { $n.webSocketDebuggerUrl+='x' }
+    }
+  }
+  return $n,$m,$c
+}
+function Invoke-Page($page,$expression) {
+  if ($expression -like 'fixed("noteReady",*') { $log.ready++; return 'checked' }
+  if ($expression -like 'fixed("notePeers",*' -and $page.id -ceq 'm') {
+    if ($case -eq 'peerInput') { return 'interrupted' }
+    return 'checked'
+  }
+  if ($expression -notlike 'fixed("notePages",*' -or $page.id -cne 'n') { throw 'Unexpected read' }
+  $log.reads++
+  if ($page.url -ceq 'about:blank') {
+    if ($case -eq 'blankInput') { return 'activation' }
+    if ($case -eq 'blankContent') { return 'window' }
+    return 'blank'
+  }
+  if ($case -eq 'registration') {
+    if ($log.reads -eq 2) { return 'loading' }
+    return 'checked'
+  }
+  if ($case -eq 'timeout') { return 'blank' }
+  if ($case -eq 'late') { $clock.ElapsedMilliseconds=20000; return 'checked' }
+  if ($log.reads -eq 1) { return 'blank' }
+  if ($log.reads -eq 2) {
+    if ($case -in @('interrupted','state','invalid')) { return $case }
+    return 'loading'
+  }
+  if ($case -eq 'back') { return 'blank' }
+  return 'checked'
+}
+function Start-Sleep($Milliseconds) {
+  if ($Milliseconds -gt 150 -or $Milliseconds -le 0) { throw 'Unexpected wait' }
+  $clock.ElapsedMilliseconds+=$Milliseconds
+  if ($clock.ElapsedMilliseconds -gt 20150) { throw 'Unbounded wait' }
+}
+""" + helpers + r"""
+function Scenario($case) {
+  $failure=@{}
+  $clock=@{ElapsedMilliseconds=0}
+  $log=@{lists=0;reads=0;ready=0}
+  try {
+""" + poll + r"""
+  } catch { $log.failed=$failure }
+  $log.elapsed=$clock.ElapsedMilliseconds
+  return $log
+}
+$results=@{}
+foreach ($case in 'registration','absent','blankInput','blankContent','blankChanged','missingMain','missingCapture','fakeBlank',
+                  'ok','extra','lost','main','capture','note','route','origin','mainSocket','captureSocket',
+                  'noteSocket','timeout','late','back','interrupted','peerInput','state','invalid') {
+  $results[$case]=Scenario $case
+}
+$results | ConvertTo-Json -Depth 4 -Compress
+"""
+        rows = ps_command(script, timeout=30)
+        self.assertEqual(rows.pop('ok'), dict(lists=3, reads=3, ready=1, elapsed=300))
+        self.assertEqual(rows.pop('registration'), dict(lists=4, reads=3, ready=1, elapsed=450))
+        for case, row in rows.items():
+            with self.subTest(case=case):
+                self.assertEqual(row['ready'], 0)
+                self.assertEqual(row['failed']['step'], 'notePages')
+                if case == 'absent':
+                    self.assertEqual((row['elapsed'], row['reads'], row['failed']['reason']), (20000, 0, 'timeout'))
+                elif case == 'blankChanged':
+                    self.assertEqual((row['lists'], row['reads'], row['failed']['reason']), (2, 1, 'targetIdentity'))
+                elif case in ('blankInput', 'blankContent'):
+                    reason = 'activation' if case == 'blankInput' else 'window'
+                    self.assertEqual((row['lists'], row['reads'], row['failed']['reason']), (1, 1, reason))
+                elif case in ('timeout', 'late'):
+                    self.assertEqual(row['elapsed'], 20000)
+                    self.assertEqual(row['failed']['reason'], 'timeout')
+                elif case == 'peerInput':
+                    self.assertEqual((row['lists'], row['elapsed'], row['failed']['reason']), (1, 0, 'interrupted'))
+                elif case in ('interrupted', 'state', 'invalid', 'back'):
+                    self.assertEqual(row['lists'], 3 if case == 'back' else 2)
+                    if case in ('interrupted', 'state'):
+                        self.assertEqual(row['failed']['reason'], case)
+                else:
+                    self.assertEqual((row['lists'], row['reads']), (2, 1))
 
     def test_main_still_on_agents_before_ctrl_6_reaches_the_focused_note_editor(self):
-        source = (evidence.BASE / 'native-cdp.ps1').read_text(encoding='ascii')
+        source = (evidence.BASE / 'draft-steps.js').read_text()
         main = source.partition('else if(step==="mainAgents"){')[2].partition('} else if')[0]
         self.assertIn('await revision(3)', main)
         self.assertIn('location.pathname==="/agents"', main)

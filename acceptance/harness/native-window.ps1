@@ -87,10 +87,13 @@ public static class S7OwnedWindow {
  }
  // Milliseconds since the last keyboard or mouse input of this session (-1 when it cannot be read). Both clocks are the
  // 32-bit tick count, so the difference is taken modulo 2^32 (unchecked).
- public static long IdleMilliseconds() {
+ public static long LastInputTick() {
   var info=new LastInput(); info.size=(uint)Marshal.SizeOf(typeof(LastInput));
-  if(!GetLastInputInfo(ref info))return -1;
-  return unchecked(GetTickCount()-info.time);
+  return GetLastInputInfo(ref info)?(long)info.time:-1;
+ }
+ public static long IdleMilliseconds() {
+  long tick=LastInputTick();
+  return tick<0?-1:(long)unchecked(GetTickCount()-(uint)tick);
  }
  // 0 when the message was posted, else the Win32 error (-1 when none was set).
  static int Posted(bool posted) { if(posted)return 0; int error=Marshal.GetLastWin32Error(); return error==0?-1:error; }
@@ -99,6 +102,12 @@ public static class S7OwnedWindow {
  public static int Restore(long handle) { return Posted(PostMessage(new IntPtr(handle),0x0112,new IntPtr(0xF120),IntPtr.Zero)); }
 }
 '@
+# Cold launches need only a read, including between exit and launch when there is no window.
+if ($WaitSeconds -eq 1 -and $m.pfCase -ceq 'firstView') {
+  $tick=[S7OwnedWindow]::LastInputTick()
+  if ($tick -lt 0 -or [S7OwnedWindow]::IdleMilliseconds() -lt 30000 -or $tick -ne [S7OwnedWindow]::LastInputTick()) {return -1}
+  return $tick
+}
 # A8 (1.0.1, issue #678): one long-lived helper. It finds the owned app (the one running launch record: exact PID,
 # executable and start time) and that app's one visible main window, then reads one command per stdin line and answers
 # each with one JSON line: close (WM_CLOSE), minimize and restore (WM_SYSCOMMAND), launch (a plain second start of the
@@ -107,7 +116,13 @@ public static class S7OwnedWindow {
 # checks the owned process again, that the handle is still its window, and that the session had no keyboard or mouse
 # input for 30 s; a refused command sends nothing. It never stops a process: a second start that keeps running is
 # recorded, so teardown's exact stop ends it.
-if ($WaitSeconds -lt 30 -or $WaitSeconds -gt 240) {throw 'WaitSeconds out of range'}
+$idle16=$WaitSeconds -eq 800
+if ($idle16) {
+  $review=Get-Content -LiteralPath (Join-Path (Split-Path $Ownership) 'review-approval-used.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+  if ($m.pfCase -cne 'idle16' -or $m.flow -cne 'fresh' -or $m.phase -cne 'candidate' -or $m.answers.Q0 -ne $true -or
+      $review.status -cne 'APPROVE' -or $review.binding.flow -cne 'fresh' -or $review.binding.candidate.sha -cne $m.sourceSha -or
+      ($review.binding.cases -join ',') -cne 'A1,A2,idle16,A6,A7,M4') {throw 'Dedicated idle measurement required'}
+} elseif ($WaitSeconds -lt 30 -or $WaitSeconds -gt 240) {throw 'WaitSeconds out of range'}
 if (-not $HelperRoot -or -not (Test-Path -LiteralPath (Join-Path $HelperRoot 'native-window.ps1'))) {throw 'Reviewed helper root required'}
 $clock=[Diagnostics.Stopwatch]::StartNew()
 $n=0
@@ -255,9 +270,19 @@ while ($true) {
   $n++
   $name=$line.Trim()
   try {
+    if ($idle16 -and $name -notin @('idle','state','close','end')) {throw 'Unexpected idle command'}
     if ($name -eq 'end') { Say @{event='end';state=(Window-State)}; break }
     elseif ($name -eq 'idle') { Say @{event='idle';idleMs=[S7OwnedWindow]::IdleMilliseconds()} }
-    elseif ($name -eq 'state') { $state=Window-State; Say @{event='state';state=$state;why=(Not-Owned $state)} }
+    elseif ($name -eq 'state') {
+      $state=Window-State
+      $row=@{event='state';state=$state;why=(Not-Owned $state)}
+      if ($idle16) {
+        $now=@(Windows-Now)
+        $row.tray=@($now | Where-Object {$_.class -ceq 'tray_icon_app'}).Count
+        $row.visible=@($now | Where-Object {$_.class -ceq 'Tauri Window' -and $_.visible}).Count
+      }
+      Say $row
+    }
     elseif ($name -eq 'launch') { Say (Launch-Again) }
     elseif ($name -eq 'close' -or $name -eq 'minimize' -or $name -eq 'restore') { Say (Post-Command $name) }
     else { Say @{event='unknown';refused='Unknown command'}; break }

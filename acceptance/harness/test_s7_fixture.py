@@ -122,6 +122,68 @@ class CleanupOwnership(unittest.TestCase):
                    patch.object(wsl_owned, 'unit_state', state), patch.object(wsl_owned, 'accept_runtime_units', lambda: listings.pop(0) if listings else [])]
         return calls, patches
 
+    def test_accept_agent_socket_preflight_rejects_directories_and_links(self):
+        import os
+        self.assertIn(Path(f'/run/user/{os.getuid()}/devbox-accept-agents'), fixture.accept_paths())
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / 'sockets'
+            with patch.object(fixture, 'AGENT_SOCKETS', folder), patch.object(fixture, 'accept_paths', return_value=[folder]):
+                folder.mkdir()
+                for _ in range(2):
+                    with self.assertRaisesRegex(RuntimeError, 'Existing accept resources'):
+                        fixture.inspect_accept_absent()
+                    with self.assertRaises(FileExistsError):
+                        fixture.create_agent_sockets({})
+                    if not folder.is_symlink():
+                        folder.rmdir()
+                        folder.symlink_to(Path(tmp) / 'missing')
+
+    def test_clean_and_interrupted_chat_hosts_and_foreign_entry(self):
+        import socket
+        from contextlib import ExitStack
+        for state in ('clean', 'interrupted', 'foreign', 'marker', 'wrongGeneration', 'link'):
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+                base = Path(tmp)
+                folder = base / 'sockets'
+                stack.enter_context(patch.object(fixture, 'FIXTURE_PARENT', base))
+                stack.enter_context(patch.object(fixture, 'AGENT_SOCKETS', folder))
+                token = 'owned-123456abcdef'
+                root = fixture.fixture_root(token)
+                fixture.create_root(root, token, C_SHA)
+                path = base / ('ownership-' + token + '.json')
+                agent = 'a' + '1' * 32
+                scope = 'devbox-accept-agent-' + agent + '-1.scope'
+                m = dict(channel='accept', token=token, sourceSha=C_SHA, absentBefore=[str(folder)], fixtureRoot=str(root),
+                         agentIds=[agent], chatGeneration=1, socketPath=str(base / 'absent'), sealedPaths=[], pfCase='chatView')
+                fixture.create_agent_sockets(m)
+                self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+                wsl_owned.seal(path, m)
+                if state != 'clean':
+                    with socket.socket(socket.AF_UNIX) as sock:
+                        sock.bind(str(folder / ('1' * 12 + '-1.sock')))
+                if state == 'foreign':
+                    (folder / 'unexpected').touch()
+                if state == 'marker':
+                    (folder / fixture.MARKER).write_text('{}')
+                if state == 'wrongGeneration':
+                    m['chatGeneration'] = 2
+                    common.dump(path, m)
+                if state == 'link':
+                    folder.rename(base / 'elsewhere')
+                    folder.symlink_to(base / 'elsewhere')
+                calls, patches = self.cleanup_env([scope], m, tmp)
+                for p in patches:
+                    stack.enter_context(p)
+                stack.enter_context(patch.object(wsl_owned, 'accept_paths', return_value=[folder]))
+                if state not in ('clean', 'interrupted'):
+                    with self.assertRaises(ValueError):
+                        wsl_owned.cleanup(path, m)
+                    self.assertTrue((folder / ('1' * 12 + '-1.sock')).is_socket())
+                else:
+                    self.assertEqual(wsl_owned.cleanup(path, m)['status'], 'PASS')
+                    self.assertTrue(any('stop' in call and scope in call for call in calls))
+                    self.assertFalse(folder.exists())
+
     def test_cleanup_resets_only_recorded_units_and_refuses_unrecorded_scopes(self):
         rid = 'ab' * 16
         unit = 'devbox-accept-run-' + rid + '.service'

@@ -5,9 +5,7 @@
 This folder is the versioned source of the Windows acceptance harness. Until 2026-11-25 it lived only in the Git
 common-dir of one PC.
 
-- **Imported as run.** The import at commit `a09a9966` was byte-for-byte the harness that accepted the 1.0.0 code
-  candidate `cc704e6f` (runs `cc704e6f-a17b22a5` and `cc704e6f-282b323d`); its helper hashes equalled that run's
-  approved `helperSha256`.
+- **Imported as run.** Commit `a09a9966` matches the harness approved for `cc704e6f` (`cc704e6f-a17b22a5`, `cc704e6f-282b323d`).
 - **Since 1.0.1 the code differs from that copy.** Added: run arguments for the artifact folders, branches and distro
   in the binding; the key settle and the exact input-row rule; one launcher for every start of the owned executable;
   ASCII-only PowerShell helpers; the running prod app in the prod fingerprint; the `update` flow with UP1, UP2 and A7
@@ -55,10 +53,9 @@ Use the reviewed fresh procedure with exactly `--cases A1,A2,DRAFT,A6,A7,M4`. Th
 its own approval. It stages one fixed note in the owned vault and starts the candidate with the process-local
 debug port. A2 is marked instrumented. The note popout and the main window can take focus.
 
-Only this launch passes a DRAFT argument to the owned accept executable. The launch helper checks the approval,
-helper hashes, fresh profile, source and port derived from the run directory name. The ownership marker has a
-separate token. The accept build checks its compiled source, the argument and exact loopback flags before
-registering a Tauri document-start script. Production builds exclude it.
+DRAFT and the [dedicated views](README-flows.md#installed-performance) use the same input monitor. The launch helper checks
+approval, helper hashes, fresh profile, source and port derived from the run directory name. Ownership has a separate token.
+The accept build checks the source, argument and loopback flags before registering its document-start script. Production builds exclude it.
 
 The first top-level document in each expected window must start without user activation. Host script execution
 can also set sticky activation later. Every check requires uninterrupted capture listeners and zero trusted input
@@ -336,7 +333,8 @@ only after an independent review of these files.
 | `native-window.ps1` | A8's window agent: `native-lifecycle.ps1`'s ownership checks (line for line), the window type (read-only user32 calls and the three fixed posts), and the commands. |
 | `process-launch.ps1` | Handle-list launcher (start, start-and-wait for the self-check, and A8's second start, which it never stops). |
 | `native-cdp.ps1` | The only client of the owned app's WebView2 debug port. It uses five update commands or a dedicated SC10 or DRAFT probe, with bounded waits. |
-| `draft_probe.py` | DRAFT launch checks, ordered evidence and the allowed failure codes. |
+| `draft_probe.py`, `draft-steps.js` | DRAFT evidence, guarded document reads and fixed actions. |
+| `pf_windows.py`, `view_fixture.py` | Dedicated cold starts, idle measurement and installed views. |
 | `update_fixture.py` | The accept update fixture as the product reads it, and the update shape. Pure. |
 | `update_flow.py` | The `update` flow: the app's commands in the screen's order, the runner watch, the connection gap, UP1 and UP2. |
 | `foreign_files.py` | The owned marker files of UP2 and A7: plant, read back, compare, remove. Pure. |
@@ -488,7 +486,7 @@ Today Q0–Q4 are false, Q5 is true (Ruling 79) and `interopBroken` is true. The
 ```
 
 - **`helperSha256`** equals `runtimeHelperSha256` in `helper-manifest.json`. It covers every non-test `.py` and
-  `.ps1` plus `matrix-text.json`. It changes only when the code changes.
+  `.ps1` plus `matrix-text.json` and `draft-steps.js`. It changes only when the code changes.
 - **`binding`** is what the driver computes:
   - `sourceBindingSha256` is `sha256sum $H/source-binding.json`;
   - `answersSha256` is `sha256sum $H/answers.json`;

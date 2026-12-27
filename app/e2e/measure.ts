@@ -1,10 +1,12 @@
 /** What the measuring specs share. They compare builds, so they check no limit. */
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
-import type { Page, TestInfo } from "@playwright/test";
+import { loadavg } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { chromium, type Page, type TestInfo } from "@playwright/test";
 import type { Stack } from "./support";
 
-/** A run that alternates two builds takes one set at a time. */
+/** Shorter runs prove the fixture only. */
 export const SETS = Number(process.env.DEVBOX_MEASURE_SETS) || 3;
 /** Fewer rounds only show that a spec works; a run of record leaves the variable unset. */
 export const RUNS = Number(process.env.DEVBOX_MEASURE_RUNS) || 30;
@@ -13,25 +15,201 @@ export const WAIT_MS = 30_000;
 /** A shell pane, in the terminal page or in the tabbed body. */
 export const PANE = ":is([data-terminal-page], [data-workbench]) [data-terminal-session]";
 
+type Target = { root: Element | null; text?: string; offset?: number; control?: Element | null };
+declare global {
+  interface Window {
+    seen: (target: () => Target | undefined, wait?: number) => Promise<number | null>;
+  }
+}
+
+/** Installed in each measuring page. A match must survive the paint, including its input target. */
+export function installSeen() {
+  function visible(element: Element, rect: DOMRect, marker = false) {
+    if (!element.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false;
+    let left = Math.max(0, rect.left),
+      right = Math.min(innerWidth, rect.right);
+    let top = Math.max(0, rect.top),
+      bottom = Math.min(innerHeight, rect.bottom);
+    for (let parent: Element | null = element; parent; parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      if (style.overflowX === "visible" && style.overflowY === "visible") continue;
+      const box = parent.getBoundingClientRect();
+      if (style.overflowX !== "visible") {
+        left = Math.max(left, box.left + parent.clientLeft);
+        right = Math.min(right, box.left + parent.clientLeft + parent.clientWidth);
+      }
+      if (style.overflowY !== "visible") {
+        top = Math.max(top, box.top + parent.clientTop);
+        bottom = Math.min(bottom, box.top + parent.clientTop + parent.clientHeight);
+      }
+    }
+    if (marker && (bottom - top < rect.height / 2 || right - left < rect.width / 2)) return false;
+    return right > left && bottom > top;
+  }
+
+  // A marker may span several highlighted text nodes. Walk back from the end of the last match.
+  function match(target?: Target) {
+    if (!target?.root?.isConnected) return;
+    const { root, text, control } = target;
+    if (
+      control !== undefined &&
+      (!control ||
+        control.closest(':disabled,[inert],[aria-disabled="true"]') ||
+        !visible(control, control.getBoundingClientRect()))
+    )
+      return;
+    if (!text) return visible(root, root.getBoundingClientRect()) ? { node: root, control } : undefined;
+    const content = root.textContent ?? "";
+    const start = target.offset ?? content.lastIndexOf(text);
+    if (start < 0 || !content.startsWith(text, start)) return;
+    const end = start + text.length;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let remaining = content.length;
+    const range = document.createRange();
+    for (let node = walker.lastChild(); node; node = walker.previousNode()) {
+      const previous = remaining;
+      remaining -= node.nodeValue?.length ?? 0;
+      if (remaining < end && end <= previous) range.setEnd(node, end - remaining);
+      if (remaining > start) continue;
+      range.setStart(node, start - remaining);
+      if ([...range.getClientRects()].some((rect) => visible(node!.parentElement!, rect, true)))
+        return { node, control, start, text };
+      return;
+    }
+  }
+
+  window.seen = function seen(target, wait = 30000) {
+    return new Promise((resolve) => {
+      let frame = 0,
+        stopped = false;
+      const done = (time: number | null) => {
+        stopped = true;
+        clearTimeout(timer);
+        cancelAnimationFrame(frame);
+        resolve(time);
+      };
+      const timer = setTimeout(() => done(null), wait);
+      const check = () => {
+        const before = match(target());
+        if (!before) {
+          frame = requestAnimationFrame(check);
+          return;
+        }
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = () => {
+          port1.close();
+          if (stopped) return;
+          const after = match(target());
+          if (
+            after &&
+            after.node === before.node &&
+            after.control === before.control &&
+            after.start === before.start &&
+            after.text === before.text
+          )
+            done(performance.now());
+          else frame = requestAnimationFrame(check);
+        };
+        port2.postMessage(null);
+      };
+      frame = requestAnimationFrame(check);
+    });
+  };
+}
+
 /** The value at the rounded-up rank, as the performance plan defines p95. */
 export const percentile = (values: number[], share: number) =>
   values.toSorted((a, b) => a - b)[Math.ceil(values.length * share) - 1] ?? Number.NaN;
 
-/** Warms up, then returns the samples of each set. */
-export async function sampleSets<T>(measure: () => Promise<T>, count = SETS) {
+export function beginSet() {
+  const started = new Date().toISOString();
+  const before = loadavg()[0];
+  return <T>(samples: T[]) => ({ started, ended: new Date().toISOString(), load: [before, loadavg()[0]], samples });
+}
+export type Batch<T> = { started: string; ended: string; load: (number | undefined)[]; samples: T[] };
+type Summary = {
+  sets: (Batch<{ index: number; ms: number | null }> & {
+    set: number;
+    missing: number;
+    p50: number | null;
+    p95: number | null;
+  })[];
+  medianP50: number | null;
+  medianP95: number | null;
+  deferredSets: number;
+};
+
+/** Warm up once. A busy set still counts. */
+export async function sampleSets<T>(measure: () => Promise<T>) {
   for (let run = 0; run < WARMUP; run++) await measure();
-  const sets: T[][] = [];
-  for (let set = 0; set < count; set++) {
+  const sets: Batch<T>[] = [];
+  for (let set = 0; set < SETS; set++) {
+    const finish = beginSet();
     const samples: T[] = [];
     for (let run = 0; run < RUNS; run++) samples.push(await measure());
-    sets.push(samples);
+    sets.push(finish(samples));
   }
   return sets;
 }
 
-export async function attachJson(info: TestInfo, name: string, value: unknown) {
-  const path = info.outputPath(`${name}.json`);
-  writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
+export const isSample = (value: number | null): value is number =>
+  value !== null && value >= 0 && Number.isFinite(value);
+
+export function summarize<T extends number | null>(batches: Batch<T>[]): Summary;
+export function summarize<T>(batches: Batch<T>[], select: (sample: T) => number | null): Summary;
+export function summarize<T>(
+  batches: Batch<T>[],
+  select: (sample: T) => number | null = (sample) => sample as number | null,
+) {
+  const sets = batches.map(({ samples, ...context }, set) => {
+    const values = samples.map(select);
+    const valid = values.filter(isSample);
+    const missing = values.length - valid.length;
+    return {
+      ...context,
+      set,
+      missing,
+      p50: missing ? null : percentile(valid, 0.5),
+      p95: missing ? null : percentile(valid, 0.95),
+      samples: values.map((ms, index) => ({ index, ms })),
+    };
+  });
+  const middle = (key: "p50" | "p95") =>
+    sets.some((s) => s.missing)
+      ? null
+      : percentile(
+          sets.map((s) => s[key]!),
+          0.5,
+        );
+  return {
+    sets,
+    medianP50: middle("p50"),
+    medianP95: middle("p95"),
+    deferredSets: sets.filter((s) => s.missing).length,
+  };
+}
+
+export async function attachJson(
+  info: TestInfo,
+  name: string,
+  summary: Summary | Record<string, Summary>,
+  details: object = {},
+) {
+  const dir = process.env.DEVBOX_MEASURE_DIR;
+  if (!dir) throw new Error("Missing measurement run");
+  const path = join(dir, `${name}.json`);
+  const rows = "sets" in summary ? { [name]: summary } : summary;
+  const data = {
+    sha: basename(dirname(dir)),
+    run: basename(dir),
+    node: process.version,
+    browser: chromium.executablePath().split("/").at(-3),
+    warmup: WARMUP,
+    testId: info.testId,
+    rows,
+    details,
+  };
+  writeFileSync(path, JSON.stringify(data) + "\n", { flag: "wx" });
   await info.attach(name, { path, contentType: "application/json" });
 }
 
@@ -93,26 +271,10 @@ export async function startChat(stack: Stack, folder: string, title: string, pro
   return (await stack.rpc("agents.start", params)).id;
 }
 
-/** Below zero a clock was set back in between. */
-export const isSample = (value: number | null): value is number => value !== null && value >= 0 && value <= WAIT_MS;
-
-/** A set in which something did not appear in time is put off: it must not pass for a fast one. */
-export function summarize(sets: (number | null)[][]) {
-  const each = sets.map((set) => {
-    const seen = set.filter(isSample);
-    if (!set.length || seen.length < set.length) return { deferred: true, missing: set.length - seen.length };
-    return { deferred: false, p50: percentile(seen, 0.5), p95: percentile(seen, 0.95) };
-  });
-  const whole = each.filter((set) => !set.deferred);
-  const middle = (key: "p50" | "p95") => {
-    const values = whole.map((set) => set[key] as number);
-    return values.length ? percentile(values, 0.5) : null;
-  };
-  return {
-    deferredSets: each.length - whole.length,
-    medianP50: middle("p50"),
-    medianP95: middle("p95"),
-    sets: each,
-    samples: sets,
-  };
+/** Compare the settled synthetic answer, retaining repeats even when the page coalesced updates. */
+export function streamAnswer(text: string, expected: string, runs: number) {
+  const marks = Array.from(text.matchAll(/⟦(\d+):\d+⟧/g));
+  const intact = text.replace(/⟦(\d+):\d+⟧/g, (_, n) => "⟦" + n + ":$now⟧") === expected;
+  const valid = intact && marks.length === runs && marks.every((m, i) => m[1] === String(i));
+  return { bytes: Buffer.byteLength(text), intact, valid, markers: marks.length };
 }

@@ -123,6 +123,25 @@ fn every_fact_alone_can_say_no() {
     assert!(may_stop(&later, LIMIT));
 }
 
+#[test]
+fn idle_stop_starts_at_the_proven_patch_version() {
+    let running = nothing();
+    for (version, stops) in [
+        (Some("2.6.6"), false),
+        (Some("2.6.7"), true),
+        (Some("2.6.8"), true),
+        (Some("next"), false),
+        (None, false),
+    ] {
+        let facts = IdleFacts {
+            version,
+            proven: Some("2.6.7"),
+            ..all_yes(&running)
+        };
+        assert_eq!(may_stop(&facts, LIMIT), stops, "{version:?}");
+    }
+}
+
 pub(super) fn rested() -> ChatRecord {
     ChatRecord {
         tool: "synthetic".into(),

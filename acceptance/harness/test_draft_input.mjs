@@ -2,15 +2,16 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createContext, runInContext } from "node:vm";
 
-const file = new URL("./native-cdp.ps1", import.meta.url);
-const probe = readFileSync(file, "ascii").split("$draftScript=@'\n")[1].split("\n'@")[0];
+const file = new URL("./draft-steps.js", import.meta.url);
+const probe = readFileSync(file, "utf8");
 const origin = "http://tauri.localhost";
 const binding = "a".repeat(40) + ":39001:31";
 const capture = "popout-capture-main";
 const paths = { main: "/", [capture]: "/popout/capture", "popout-note-73372d64726166742e6d64": "/popout/note/s7-draft.md" };
-const monitor = join(process.argv[2], "app/src-tauri/src/platform/draft_input.js");
+const monitor = join(process.argv[2] ?? fileURLToPath(new URL("../../", file)), "app/src-tauri/src/platform/draft_input.js");
 
 function profile() {
   const values = new Map();
@@ -266,6 +267,77 @@ for (const nodes of ["addedNodes", "removedNodes"]) {
   }
 }
 
+// The target list can have the note URL before its first navigation commits.
+const noteLabel = "popout-note-73372d64726166742e6d64";
+function blankNote(make) {
+  const blank = make(noteLabel, undefined, false);
+  blank.env.location = { origin: "null", href: "about:blank" };
+  delete blank.env.__TAURI_INTERNALS__;
+  return blank;
+}
+{
+  const make = profile(), main = make("main");
+  make(capture);
+  const blank = blankNote(make);
+  assert.equal(await blank.call("notePages"), "blank");
+  assert.equal(await main.call("notePeers"), "checked");
+  assert.equal(await blank.call("noteReady"), "origin");
+  const initial = make(noteLabel, undefined, false, "loading");
+  assert.equal(await initial.call("notePages"), "loading");
+  initial.interactive();
+  assert.equal(await initial.call("notePages"), "state");
+  const note = make(noteLabel, undefined, true, "loading");
+  const calls = [], invoke = note.t.invoke;
+  note.t.invoke = name => { calls.push(name); return invoke(name) };
+  assert.equal(await note.call("notePages"), "loading");
+  note.interactive();
+  assert.equal(await note.call("notePages"), "checked");
+  assert.deepEqual(calls, []);
+  assert.ok(!("__s7Draft" in note.env));
+  Object.assign(note.field, { textContent: "s7-draft-fixture", closest: () => null });
+  assert.equal(await note.call("noteReady"), "checked");
+  assert.equal(await note.call("noteReady"), "state");
+}
+for (const change of [
+  ({ env }) => { env.location.href += "#other" },
+  ({ env }) => { env.location.origin = "https://other.invalid" },
+  ({ env }) => { env.navigator.userActivation.hasBeenActive = true },
+  ({ counts }) => { counts.set("keydown", 1) },
+  ({ counts }) => { counts.set("keypress", 1) },
+  ({ env }) => { env.document.body = { childNodes: [{}] } },
+]) {
+  const blank = blankNote(profile());
+  change(blank);
+  assert.notEqual(await blank.call("notePages"), "blank");
+}
+for (const phase of ["loading", "complete"]) {
+  for (const [change, reason] of [
+    [note => { note.env.location.origin = "https://other.invalid" }, "origin"],
+    [note => { note.env.location.href += "?other" }, "route"],
+    [note => { note.t.metadata.currentWindow.label = "main" }, "windowLabel"],
+    [note => note.fire("keydown"), "interrupted"],
+    [(_, main) => main.fire("paste"), "interrupted"],
+    [(_, main, hidden) => hidden.fire("click"), "interrupted"],
+  ]) {
+    const make = profile(), main = make("main"), hidden = make(capture);
+    const note = make(noteLabel, undefined, true, phase);
+    change(note, main, hidden);
+    assert.equal(await note.call("notePages"), reason);
+    if (reason === "interrupted") assert.equal(await main.call("notePeers"), reason);
+  }
+}
+{
+  const make = profile();
+  make("main");
+  make(capture);
+  const fake = make(noteLabel, ({ env }) => {
+    const value = Object.freeze(Object.assign(() => "checked", { peers: async () => true }));
+    Object.defineProperty(env, "__s7DraftInput", { value });
+  }, false);
+  assert.equal(await fake.call("notePages"), "storage");
+  assert.equal(await make(noteLabel, undefined, false).call("notePages"), "state");
+}
+
 // popout_create can return while a deferred script still holds up DOMContentLoaded.
 // The new note receives the main window's probe even before a reply from it is required.
 async function openNote(phase, intervene) {
@@ -313,4 +385,181 @@ for (const change of [
   change(note);
   note.complete();
   assert.equal(await main.env.__s7DraftInput.peers(binding, "main", true), false);
+}
+
+for (const step of ["chatStart", "chatReserve", "chatEnd", "chatReturn", "note100", "note125", "note150", "runView"]) {
+  const make = profile(), main = make("main"), hidden = make(capture);
+  main.env.location.href = origin + "/other";
+  assert.equal(await main.call(step), "route");
+  main.env.location.href = origin + "/agents";
+  hidden.fire("keydown");
+  assert.equal(await main.call(step), "interrupted");
+}
+{
+  const make = profile(), main = make("main");
+  make(capture);
+  make(noteLabel);
+  assert.equal(await main.call("runView"), "window");
+}
+
+function viewFixture() {
+  const make = profile(), main = make("main"), captureWindow = make(capture);
+  const { env } = main, doc = env.document;
+  const entries = new Map();
+  const put = (selector, el) => { entries.set(selector, el); return el };
+  function element(textContent = "", click = () => {}) {
+    return {
+      isConnected: true, closest: () => null, getClientRects: () => [1], textContent, click,
+      querySelector: selector => entries.get(selector),
+      querySelectorAll: selector => entries.get(selector) ?? [],
+      focus() { doc.activeElement = this },
+    };
+  }
+  Object.assign(doc, element());
+  env.KeyboardEvent = class { constructor(type, fields) { Object.assign(this, fields, { type }) } };
+  const section = (name, path) => put('nav button[aria-label="' + name + '"]', element(name, () => {
+    env.location.href = origin + path;
+  }));
+  return { main, captureWindow, doc, env, element, section, put, entries };
+}
+{
+  const { main, doc, env, element, section, put } = viewFixture();
+  doc.documentElement.style = { zoom: "1" };
+  section("설정", "/settings");
+  section("노트", "/notes");
+  const scale = Object.assign(Object.create({ set value(n) { this.n = n } }), element(), {
+    dispatchEvent() {}, blur() { doc.documentElement.style.zoom = String(Number(this.n)/100) },
+  });
+  env.Event = class {};
+  put('section[aria-label="일반 설정"] input[type="number"][max="150"]', scale);
+  put('button[data-note="s7-table.md"]', element());
+  put('[data-pane-target*="s7-table.md"]', element());
+  const cell = element("2026-12-26", () => cell.focus());
+  put('[role="gridcell"]', [cell]);
+  const selector = '[data-editing] input[type="text"]';
+  cell.dispatchEvent = event => {
+    if(event.key==="Escape"){
+      assert.equal(doc.activeElement,cell);
+      editor.focus();
+      return;
+    }
+    assert.equal(event.key, "Enter");
+    const date = put(selector, Object.assign(element(), { value: cell.textContent }));
+    date.focus();
+    date.dispatchEvent = e => { assert.equal(e.key,"Escape"); cell.focus() };
+  };
+  put('button[aria-label="달력 열기"]', element());
+  const editor = put('[role="textbox"][contenteditable="true"][aria-readonly="false"]', element("s7-body"));
+  const menu = put('button[aria-label="전체 메뉴"]', element());
+  menu.dispatchEvent = event => {
+    assert.equal(event.key,"Enter");
+    put('[role="menu"]', Object.assign(element(), {dispatchEvent(e) { assert.equal(e.key,"Escape"); menu.focus() }}));
+  };
+  for (const n of [100,125,150]) {
+    assert.equal(await main.call("note"+n), "checked");
+    assert.equal(doc.documentElement.style.zoom, String(n/100));
+  }
+  assert.equal(await main.call("note150"), "state");
+}
+{
+  const { main, element, section, put } = viewFixture();
+  section("실행", "/runs");
+  put('[data-run-row="personal/task/s7-same"]', element("개인 · 이 PC"));
+  put('[data-run-row^="project:"][data-run-row$="/task/s7-same"]', element("P-TOOLS · 프로젝트 파일"));
+  for(const label of ["s7-same · 개인 시작", "s7-same · P-TOOLS 시작"]) {
+    put('button[aria-label="'+label+'"]', element());
+  }
+  put('[data-run-row="personal/schedule/s7-skip"]', element("사용 안 함"));
+  const more = put('button[aria-label="s7-skip 더 보기"]', element());
+  more.dispatchEvent = event => {
+    assert.equal(event.key,"Enter");
+    put('[role="menuitem"]', [element("예약 사용…")]);
+  };
+  put('[role="dialog"]', element("s7-same"));
+  put("dt", [Object.assign(element("놓친 예약"), { nextElementSibling: element("건너뛰기 설명") })]);
+  put("button", [element("닫기")]);
+  const invoke = main.t.invoke;
+  main.t.invoke = async (name, params) => {
+    if(name!=="plugin:event|emit_to") return invoke(name);
+    assert.equal(params.event,"devbox://navigate");
+    assert.equal(params.payload.search.owner,"personal");
+    assert.equal(params.payload.search.task,"s7-same");
+    put('[data-run-row="personal/task/s7-same"] [aria-current="true"]', element());
+  };
+  assert.equal(await main.call("runView"), "checked");
+}
+{
+  const { main, doc, env, element, put } = viewFixture();
+  const form = put('[role="dialog"]', element());
+  env.dispatchEvent = e => {assert.equal(e.code,"KeyN")};
+  env.Event = class {constructor(type,fields){Object.assign(this,fields,{type})}};
+  env.HTMLInputElement = class {set checked(value){this.selected=value}};
+  put('[role="combobox"][aria-label="도구"]', Object.assign(element(), { title:"s7 chat" }));
+  put('[role="combobox"][aria-label="프로젝트"]', Object.assign(element(), { title:"P-TOOLS" }));
+  put("label", [element("프로젝트"),element("대화")]);
+  put('input[type="radio"]', Object.assign(element(), {
+    dispatchEvent(e){assert.equal(e.type,"click");this.checked=this.selected},
+  }));
+  const prompt = Object.assign(Object.create({get value(){return this.n??""},set value(n){this.n=n}}), element(), {dispatchEvent(){}});
+  put('textarea[id$="-prompt"]', prompt);
+  const log = put('[role="log"][aria-label="대화"]', Object.assign(element("s7-never-run"), {
+    scrollTop:960, scrollHeight:1440, clientHeight:480, dataset:{following:"true"}, checkVisibility:()=>true,
+    getBoundingClientRect:()=>({top:120,bottom:600,left:20,width:400,height:480}),
+    dispatchEvent(e){ if(e.type==="wheel" && e.deltaY<0)this.dataset.following="false" },
+  }));
+  env.WheelEvent=env.KeyboardEvent;
+  env.requestAnimationFrame=fn=>queueMicrotask(fn);
+  const task = Object.assign(element(),{dataset:{chat:"a"+"1".repeat(32)}});
+  log.closest=selector=>selector==="[data-chat]"?task:null;
+  const rows = Array.from({length:6},(_,i)=>{
+    const row = Object.assign(element("s7-answer-0"+i),{dataset:{row:String(3+i)},offset:i*240});
+    const body = Object.assign(element("s7-answer-0"+i),{innerText:"s7-answer-0"+i});
+    row.querySelector=()=>body;
+    row.contains=hit=>hit===body;
+    body.checkVisibility=row.checkVisibility=()=>!row.hidden;
+    body.getBoundingClientRect=row.getBoundingClientRect=()=>({
+      top:120+row.offset-log.scrollTop, bottom:360+row.offset-log.scrollTop, width:360,left:40,height:240
+    });
+    return row;
+  });
+  doc.elementFromPoint=(_,y)=>rows.find(row=>{
+    const rect=row.getBoundingClientRect();
+    return y>=rect.top && y<rect.bottom;
+  })?.querySelector("[data-row-text]");
+  const selector='article[data-row][aria-label="s7 chat"]';
+  put(selector,rows);
+  const queue = Object.assign(element("전송 예약 1개"), { hasAttribute:name=>name==="data-folded" });
+  const editor = put('[contenteditable="true"][aria-label="에이전트에게 보낼 지시"]', element());
+  env.ClipboardEvent=env.Event;
+  env.DataTransfer=class {setData(type,text){assert.equal(type,"text/plain");this.text=text}};
+  editor.dispatchEvent=e=>{assert.equal(e.type,"paste");editor.textContent=e.clipboardData.text};
+  put('button[type="submit"]', [element("전송 예약 Ctrl+Enter",()=>put("[data-queue]",queue))]);
+  let refusals = 0;
+  const folded=Object.assign(element("전송 예약 1개",()=>assert.fail("hidden fold")), {getClientRects:()=>[]});
+  put("button", [folded,element("시작"),element("거절",()=>{
+    refusals++;
+    log.textContent=Array.from({length:6},(_,i)=>"s7-answer-0"+i).join(" ");
+  }),element("예약 멈추기",()=>{queue.textContent+=" 보낼 지시를 멈췄습니다"})]);
+  for(const step of ["chatStart","chatReserve","chatEnd"]) assert.equal(await main.call(step),"checked",step);
+  const returned="checked/"+task.dataset.chat;
+  assert.equal(await main.call("chatReturn"),returned);
+  assert.equal(refusals,1);
+  rows[2].hidden=true;
+  assert.notEqual(await main.call("chatReturn"),returned,"one answer hidden during restoration");
+  rows[2].hidden=false;
+  put(selector,[element(log.textContent)]);
+  assert.notEqual(await main.call("chatReturn"),returned,"all answers collapsed into one row");
+  put(selector,rows.toReversed());
+  assert.notEqual(await main.call("chatReturn"),returned,"reordered");
+  put(selector,rows);
+  const before=log.scrollTop;
+  assert.ok(before>0 && before<log.scrollHeight-log.clientHeight);
+  log.scrollTop+=2;
+  assert.notEqual(await main.call("chatReturn"),returned,"moved");
+  log.scrollTop=before;
+  rows[2].offset+=5;
+  assert.notEqual(await main.call("chatReturn"),returned,"layout changed without scrolling");
+  rows[2].offset-=5;
+  log.scrollHeight=log.clientHeight;
+  assert.notEqual(await main.call("chatReturn"),returned,"not scrollable");
 }

@@ -42,9 +42,7 @@ use crate::model::{Applies, PermissionChoice, SettingKey};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io;
-use std::path::PathBuf;
-use std::time::Duration;
+use std::{io, path::PathBuf, time::Duration};
 
 const VERSION: u32 = 1;
 pub const CODEX_MIN_VERSION: &str = "0.180.0";
@@ -54,6 +52,8 @@ const MAX_STDERR: usize = 4 * 1024;
 const MAX_MESSAGE: usize = 4 * 1024;
 // Verified with Codex 0.180.0 through the daemon, host and agent-tools.
 const DELEGATION_VERIFIED: bool = true;
+// Lowest version seen to resume a conversation after the tool ended.
+const RESUME_PROVEN: Option<&str> = Some("0.180.0");
 
 /// Each `Yes` was seen in a recorded trace of `CODEX_MIN_VERSION`.
 const SUPPORT: [(SupportItem, Support); 11] = {
@@ -215,7 +215,7 @@ impl Tool for Codex {
     }
 
     fn resume_proven(&self) -> Option<&'static str> {
-        None
+        RESUME_PROVEN
     }
 
     fn open(&self, open: Open) -> Box<dyn Adapter> {

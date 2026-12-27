@@ -66,7 +66,10 @@ def timed_out(error):
 def selected_cases(flow, value=None):
     """A unique, flow-ordered subset of the flow's case list whose NEEDS are selected too (changes §8.0)."""
     allowed = FLOWS[flow]
-    cases = [case for case in allowed if case not in ('SC10', 'DRAFT')] if not value else value.split(',')
+    cases = [case for case in allowed if case not in ('SC10', 'DRAFT', *ev.PF_CASES)] if not value else value.split(',')
+    for case in ev.PF_CASES:
+        if case in cases and (flow != 'fresh' or cases != ['A1', 'A2', case, 'A6', 'A7', 'M4']):
+            raise ValueError(case + ' needs a dedicated fresh run with cleanup')
     if 'DRAFT' in cases and (flow != 'fresh' or tuple(cases) != ev.DRAFT_CASES):
         raise ValueError('DRAFT requires its own explicit fresh run with installation and cleanup')
     if 'SC10' in cases:
@@ -307,7 +310,7 @@ def native_command(windows, script, params):
     execution policy is never set, overridden or bypassed by flag."""
     quote = lambda value: "'" + str(value).replace("'", "''") + "'"
     parts = ['& ([ScriptBlock]::Create([IO.File]::ReadAllText(' + quote(windows(BASE / script)) + ')))']
-    for key, value in {**params, **({'HelperRoot': windows(BASE)} if script in ('native-lifecycle.ps1', 'native-window.ps1') else {})}.items():
+    for key, value in {**params, **({'HelperRoot': windows(BASE)} if script in ('native-lifecycle.ps1', 'native-window.ps1', 'native-cdp.ps1') else {})}.items():
         if not re.fullmatch('[A-Za-z0-9]+', key):
             raise ValueError('Invalid helper parameter name')
         parts.append('-' + key + ' ' + quote(value))
@@ -322,6 +325,9 @@ class NativeOps:
 
     def stop_owned(self):
         return self.s.native('native-lifecycle.ps1', Action='stop-owned', Ownership=self.s.windows(self.s.ownership))
+
+    def assert_stopped(self):
+        return self.s.native('native-lifecycle.ps1', Action='assert-stopped', Ownership=self.s.windows(self.s.ownership))
 
     def launch(self):
         self.s.launched = True
@@ -350,7 +356,7 @@ class NativeOps:
         """A8: the long-lived owned window agent (native-window.ps1): one command per stdin line, one JSON line back."""
         from common import LineProcess
         params = {'Ownership': self.s.windows(self.s.ownership), 'WaitSeconds': seconds}
-        return LineProcess(native_command(self.s.windows, 'native-window.ps1', params), limit=64)
+        return LineProcess(native_command(self.s.windows, 'native-window.ps1', params), limit=700 if seconds == 800 else 64)
 
     def console_windows(self, nonce, marker, seconds):
         return self.s.native('native-observe.ps1', timeout=seconds + 10, Action='console-windows', Nonce=nonce,

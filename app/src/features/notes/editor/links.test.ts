@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { closeCompletion } from "@codemirror/autocomplete";
-import { ensureSyntaxTree } from "@codemirror/language";
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { EditorState, type Extension, Text, type TransactionSpec } from "@codemirror/state";
 import { Decoration, EditorView, showTooltip } from "@codemirror/view";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -33,6 +33,19 @@ function led(marked: string) {
   const found = linkAt(state, state.selection.main.head);
   return found && [state.sliceDoc(found.from, found.to), found.link];
 }
+
+test("typing plain text never searches the document's children for link marks", () => {
+  const state = made("plain¦ text\n\n" + "[link](note.md)\n\n".repeat(500));
+  const root = syntaxTree(state).topNode;
+  const children = vi.spyOn(Object.getPrototypeOf(root) as typeof root, "getChildren");
+  try {
+    const next = state.update({ changes: { from: 5, insert: "x" }, selection: { anchor: 6 }, userEvent: "input.type" });
+    expect(next.state.sliceDoc(0, 6)).toBe("plainx");
+    expect(children).not.toHaveBeenCalledWith("LinkMark");
+  } finally {
+    children.mockRestore();
+  }
+});
 
 const LINKS = readFileSync(resolve(__dirname, "../../../../../crates/notes/tests/fixtures/awkward/links.md"), "utf8");
 test("the links of links.md lead where the reading view goes", () => {

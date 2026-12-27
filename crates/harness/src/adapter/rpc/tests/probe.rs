@@ -103,7 +103,7 @@ fn the_state_the_models_and_the_version_are_asked() {
         (
             Family::Pi,
             &["--mode", "rpc", "--no-approve", "--no-session"][..],
-            10,
+            60,
             "1.10.0\n",
             "1.10.0",
         ),

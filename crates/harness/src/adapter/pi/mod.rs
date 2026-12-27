@@ -51,6 +51,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 const DELEGATION_VERIFIED: bool = true;
+// Lowest version seen to resume a conversation after the tool ended.
+const RESUME_PROVEN: Option<&str> = Some("1.11.0");
 const VERSION: u32 = 1;
 pub const PI_MIN_VERSION: &str = "1.10.0";
 /// The only value of the permission: Pi asks before nothing.
@@ -183,7 +185,7 @@ impl Tool for Pi {
     }
 
     fn resume_proven(&self) -> Option<&'static str> {
-        None
+        RESUME_PROVEN
     }
 
     /// Nothing of a folder is read and no file is left.
@@ -191,6 +193,11 @@ impl Tool for Pi {
         let arguments = ["--mode", "rpc", "--no-approve", "--no-session"];
         let probing = Probing::new(&ASKS);
         (arguments.map(Into::into).into(), Box::new(probing))
+    }
+
+    /// It loads every extension before it answers: 19 to 28 seconds where many were installed.
+    fn probe_limit(&self) -> Duration {
+        Duration::from_secs(60)
     }
 
     fn action_words(&self) -> &'static [&'static str] {
