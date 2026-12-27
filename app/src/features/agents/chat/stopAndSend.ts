@@ -2,12 +2,13 @@ import { create } from "zustand";
 import { type RpcClient, RpcError } from "../../../rpc/client";
 import type { AgentsError, TaskRef } from "../../../rpc/gen/rpc";
 import type { Seats } from "../delegation/SeatsDialog";
-import { markSending, useSending } from "../detail/drafts";
+import { markSending, sharedDraft, stampOf, useSending } from "../detail/drafts";
 import { writing } from "../detail/writing";
 import { contentKey } from "./content";
 import type { Feed } from "./feed";
 import { canPost, written } from "./parts/status";
 import { keep, type Outgoing, outAs, outgoing, post, unsentText, withKept } from "./submission";
+import { holding, read, releaseStop, textHash, watchStop } from "./submitBook";
 
 /** How long the answer may take to end. */
 const WAIT_MS = 10_000;
@@ -80,8 +81,21 @@ export async function stopAndSend(
   put(task, { running: true });
   markSending(task, true);
   const release = feed.retain();
+  const key = contentKey(draft.content);
+  let stop: ReturnType<typeof watchStop>;
   let last: Run = { running: false, message: UNCONFIRMED };
   try {
+    const held = await writing(() => {
+      const state = sharedDraft(task);
+      if (state === "storage") return;
+      if (state !== "same" || stampOf(task) !== draft.stamp) return "changed" as const;
+      return watchStop(task, draft.stamp, textHash(key));
+    });
+    if (!held || held === "changed") {
+      last = { running: false, message: unsentText({ why: held ?? "storage" }) };
+      return;
+    }
+    stop = held;
     await client.call("agents.interrupt", {
       id: task,
       generation,
@@ -99,7 +113,7 @@ export async function stopAndSend(
         checked,
         "send",
         (request) => client.call("agents.submit", { id: task, generation, ...request }),
-        true,
+        stop,
       );
       if (done && "notice" in done) {
         const { notice } = done;
@@ -119,7 +133,6 @@ export async function stopAndSend(
     // Otherwise the stop was refused or its answer was lost.
   } finally {
     if (last.message === UNCONFIRMED || last.message === NOT_SENT) {
-      const key = contentKey(draft.content);
       // Another window may have reserved the same text meanwhile, out of the draft that they share.
       const reserved = feed
         .conversation()
@@ -128,9 +141,17 @@ export async function stopAndSend(
       if (!reserved)
         last = {
           running: false,
-          message: withKept(last.message, await writing(() => keep(feed, draft, outAs(task, key)))),
+          message: withKept(
+            last.message,
+            await writing(() => {
+              if (stop && !holding(read(), stop)) return;
+              return keep(feed, draft, outAs(task, key));
+            }),
+          ),
         };
     }
+    const held = stop;
+    if (held) await writing(() => releaseStop(held));
     release();
     markSending(task, false);
     put(task, last);

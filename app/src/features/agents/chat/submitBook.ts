@@ -30,6 +30,43 @@ type Returning = Back & { task: string; instruction: string; owner?: string };
 export interface Book {
   sent: Sent[];
   back: Returning[];
+  stops?: Stop[];
+}
+
+/** Only the press that is waiting for a turn to stop may use this marker.
+ * Any other send of the captured revision consumes it before the RPC. */
+export type Stop = { task: string; stamp?: string; hash: string; key: string; pending?: string };
+
+export function watchStop(task: string, stamp: string | undefined, hash: string): Stop | undefined {
+  if (!sharedBook()) return;
+  const book = read();
+  const pending = book.sent.find((s) => s.task === task && s.hash === hash)?.requestId;
+  const stop = { task, stamp, hash, pending, key: crypto.randomUUID() };
+  // An abandoned marker has no authority in a new window. At most one per task.
+  const stops = (book.stops ?? []).filter((item) => item.task !== task);
+  if (write({ ...book, stops: [...stops, stop] }, true)) return stop;
+}
+
+export function holding(book: Book, stop: Stop): boolean {
+  return (
+    !!book.stops?.some((item) => item.key === stop.key) &&
+    (!stop.pending || book.sent.some((item) => item.requestId === stop.pending))
+  );
+}
+
+export function releaseStop(stop: Stop) {
+  const book = read();
+  if (book.stops?.some((item) => item.key === stop.key))
+    write({ ...book, stops: book.stops.filter((item) => item.key !== stop.key) }, true);
+}
+
+export function removeSubmissions(book: Book, tasks: ReadonlySet<string>) {
+  const keep = (entry: { task: string }) => !tasks.has(entry.task);
+  const sent = book.sent.filter(keep);
+  const back = book.back.filter(keep);
+  const stops = book.stops?.filter(keep);
+  if (sent.length !== book.sent.length || back.length !== book.back.length || stops?.length !== book.stops?.length)
+    write({ sent, back, stops });
 }
 
 const KEEP_TASKS = 100;
@@ -42,6 +79,7 @@ export function sharedBook(): Book | undefined {
     return {
       sent: Array.isArray(book?.sent) ? book.sent : [],
       back: Array.isArray(book?.back) ? book.back : [],
+      stops: Array.isArray(book?.stops) ? book.stops : undefined,
     };
   } catch {
     return undefined;
@@ -59,7 +97,7 @@ export function read(): Book {
   const back = shared.back.slice();
   for (const row of book.back)
     if (!back.some((s) => s.task === row.task && s.instruction === row.instruction)) back.push(row);
-  return { back, sent };
+  return { back, sent, stops: shared.stops };
 }
 export function write(book: Book, requireShared = false) {
   const raw = JSON.stringify(book);

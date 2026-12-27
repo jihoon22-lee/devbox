@@ -10,6 +10,7 @@ import { useWorkbench } from "../../../workbench/store";
 import s from "../chat/parts/Parts.module.css";
 import { shown } from "../chat/unseen";
 import { holdUser } from "../detail/holdUser";
+import { useQuoteInsertion } from "../detail/quotes";
 import type { AgentTask } from "../model";
 import { addQuote, prepareQuote, putQuote, QUOTE_REFUSED, type QuoteAnswer } from "./addQuote";
 import { type Quote, type QuoteSource, sourceText } from "./quote";
@@ -57,6 +58,7 @@ export function QuoteDialog(props: Picked & { onClose(): void }): ReactNode {
   }, [client, key, state]);
   const result = state === "ready" && preview?.key === key ? preview.result : undefined;
   const quote = typeof result === "object" ? result : undefined;
+  const { busy, close, insert } = useQuoteInsertion(target, quote, onClose);
   const why = list.error
     ? "작업을 불러오지 못했습니다."
     : !list.data
@@ -66,24 +68,24 @@ export function QuoteDialog(props: Picked & { onClose(): void }): ReactNode {
         : !target
           ? "받을 작업을 고르세요."
           : "";
-  const add = () => {
-    if (client.state !== "ready" || client.welcomeCount !== connection || !target || !quote || why || composing())
-      return;
-    const answer = putQuote(target, quote);
-    if (answer === "added") onClose();
-    else tell(refused(answer));
+  const add = async () => {
+    if (!quote || why || composing()) return;
+    const inserted = await insert((task) => putQuote(task, quote));
+    if (!inserted) return;
+    if (inserted.answer === "added") close();
+    else tell(refused(inserted.answer));
   };
   return (
     <Dialog
       open
       title="대화에 인용"
       onOpenChange={(open) => {
-        if (!open && !composing()) onClose();
+        if (!open && !composing()) close();
       }}
       footer={
         <>
-          <Button onClick={onClose}>취소</Button>
-          <Button variant="primary" aria-disabled={!!why || !quote} onClick={add}>
+          <Button onClick={close}>취소</Button>
+          <Button variant="primary" aria-disabled={busy || !!why || !quote} onClick={() => void add()}>
             초안에 넣기
           </Button>
         </>
@@ -104,6 +106,7 @@ export function QuoteDialog(props: Picked & { onClose(): void }): ReactNode {
       <label>
         받을 작업
         <select
+          disabled={busy}
           value={target?.id ?? ""}
           onChange={(event) => {
             choose(event.target.value);

@@ -241,9 +241,16 @@ function Box({ feed, id, edit }: { feed: Feed; id: string; edit: QueueEditing })
           <PassingButton
             size="sm"
             off={saving}
-            onClick={() => {
-              if (!composingDrafts.has(key) && editStored(id, other))
+            onClick={async () => {
+              const moved = await writing(() => {
+                if (held() !== edit || composingDrafts.has(key) || useSending.getState().keys[key]) return;
+                if (!editStored(id, edit) || !editStored(id, other)) return false;
+                setFailure(undefined);
                 useQueueEdits.setState(({ edits }) => ({ edits: { ...edits, [id]: other } }));
+                return true;
+              });
+              if (!moved && held() === edit)
+                setFailure("두 편집본의 저장을 확인하지 못했습니다. 다른 창의 글과 저장 공간을 확인하세요.");
             }}
           >
             다른 편집본 열기

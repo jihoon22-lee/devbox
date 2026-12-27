@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { RpcError } from "../../rpc/client";
@@ -34,8 +34,9 @@ const answer = { text: "출처: /owned/app.log\n> token=[REDACTED]", lines: 1, o
 
 beforeEach(() => {
   open.mockReset();
+  localStorage.clear();
   useToasts.setState({ items: [] });
-  useDrafts.setState({ text: {}, revisions: {} });
+  useDrafts.setState({ text: {}, revisions: {}, stamps: {}, marks: {}, added: {} });
   agents.value = listed([task("task-one-id", "고치기")]);
 });
 
@@ -57,6 +58,58 @@ async function answered(wire: ProjectWire, result: object = answer) {
 const paste = () => screen.getByRole("button", { name: "초안에 붙이기" });
 
 describe("the quote dialog", () => {
+  it.each(["공유한 글", ""])("waits for the shared draft %j and pastes the log only once", async (next) => {
+    const id = "task-one-id";
+    const key = "devbox.agentDrafts";
+    useDrafts.getState().set(id, "이전 글");
+    const { wire, close } = setup();
+    await answered(wire);
+    await act(async () => {
+      await navigator.locks.request(key, () => {
+        fireEvent.click(paste());
+        fireEvent.click(paste());
+        expect(close).not.toHaveBeenCalled();
+        const state = { text: next ? { [id]: next } : {}, marks: {}, stamps: next ? { [id]: "other" } : {} };
+        localStorage.setItem(key, JSON.stringify({ state, version: 0 }));
+      });
+    });
+    const expected = (next ? next + "\n\n" : "") + answer.text;
+    expect(draftOf(id).text).toBe(expected);
+    expect(JSON.parse(localStorage.getItem(key)!).state.text[id]).toBe(expected);
+    expect(close).toHaveBeenCalledOnce();
+    expect(useToasts.getState().items).toHaveLength(1);
+  });
+
+  it("cannot paste a log into a task closed while waiting for the draft lock", async () => {
+    const { wire, close, rerender, user } = setup();
+    await answered(wire);
+    await navigator.locks.request("devbox.agentDrafts", async () => {
+      await user.click(paste());
+      agents.value = listed([task("task-one-id", "고치기", { state: "closed" })]);
+      rerender();
+    });
+    await act(async () => {});
+    expect(useDrafts.getState().text).toEqual({});
+    expect(close).not.toHaveBeenCalled();
+    expect(useToasts.getState().items).toHaveLength(0);
+  });
+
+  it("keeps the log preview on a failed write", async () => {
+    const { wire, close, user } = setup();
+    await answered(wire);
+    vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+      throw new Error("full");
+    });
+    await user.click(paste());
+    expect(screen.getByRole("alert")).toHaveTextContent("공유 초안에 인용을 저장하지 못했습니다.");
+    expect(close).not.toHaveBeenCalled();
+    expect(useToasts.getState().items).toHaveLength(0);
+    expect(useDrafts.getState().text).toEqual({});
+    await user.click(paste());
+    expect(draftOf("task-one-id").text).toBe(answer.text);
+    expect(close).toHaveBeenCalledOnce();
+  });
+
   it("shows the daemon's text as it is and pastes exactly that after one blank line", async () => {
     useDrafts.getState().set("task-one-id", "앞의 지시");
     const { wire, close, user } = setup();

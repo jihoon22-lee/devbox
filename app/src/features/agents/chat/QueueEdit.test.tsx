@@ -576,7 +576,7 @@ test("both versions of a simultaneous edit can be read and checked separately", 
   expect(field()).toHaveValue("여기서 고친 글");
   fireEvent.click(screen.getByText(/다른 창에서 고친 글도 보관/));
   expect(screen.getByText("다른 창의 글")).toBeVisible();
-  press("다른 편집본 열기");
+  await act(async () => void press("다른 편집본 열기"));
   expect(field()).toHaveValue("다른 창의 글");
   expect(screen.getByText("여기서 고친 글")).toBeVisible();
   expect(chat.changes()).toHaveLength(0);
