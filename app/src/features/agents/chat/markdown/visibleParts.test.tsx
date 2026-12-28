@@ -415,7 +415,7 @@ it("keeps the browser's find selection until its highlighted words are released"
   const first = container.querySelector("[data-part]")!;
   const text = first.firstElementChild!.firstChild!;
   const selection = getSelection()!;
-  selection.setBaseAndExtent(text, 0, text, 6);
+  selection.setBaseAndExtent(text, "1. ".length, text, "1. item 0".length);
   show(first, true);
   expect(selection.anchorNode).toBe(text);
   expect(selection.toString()).toBe("item 0");

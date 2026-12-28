@@ -88,6 +88,31 @@ it.each([true, false])("keeps the words selected as soon as the viewport callbac
   expect(selection.focusNode === selected).toBe(true);
 });
 
+it.each([
+  { start: 0, mark: ")" },
+  { start: 998, mark: "." },
+])("keeps the rendered numbering from $start with $mark while Find holds a list preview", ({ start, mark }) => {
+  const list = Array.from({ length: 241 }, (_, i) => `${i ? 1 : start}${mark} **항목** ${i}\n`).join("");
+  const { container } = render(<Markdown text={list + "\n" + fences} keep="1:answer" open />);
+  const part = container.querySelector("[data-pending-part]")!;
+  const run = part.querySelector<HTMLElement>("[data-plain-chunk]")!;
+  const text = run.firstChild as Text;
+  const lines = Array.from({ length: 120 }, (_, i) => `${start + i}. 항목 ${i}`);
+  expect(run.childNodes).toHaveLength(1);
+  expect(text.data).toBe(lines.join("\n"));
+  expect(run.dataset.chunkStarts?.split(",").map(Number)).toEqual([0, 40, 80].map((i) => text.data.indexOf(lines[i]!)));
+  const selection = getSelection()!;
+  const at = text.data.indexOf("항목 40");
+  selection.setBaseAndExtent(text, at, text, at + 5);
+  act(() => show(part, true));
+  expect(selection.anchorNode).toBe(text);
+  expect(selection.toString()).toBe("항목 40");
+  expect(run.textContent).toContain(lines[40]);
+  selection.removeAllRanges();
+  fireEvent(document, new Event("selectionchange"));
+  expect([...part.querySelectorAll("ol")].map((list) => list.start)).toEqual([start, start + 40, start + 80]);
+});
+
 it("lets Find reach the last wrapped word even before the preview is observed", () => {
   const { first, next } = distant("");
   const text = first.querySelector("[data-plain-chunk]")!.firstChild as Text;
