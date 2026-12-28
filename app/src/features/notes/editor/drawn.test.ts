@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { ensureSyntaxTree } from "@codemirror/language";
-import { EditorState } from "@codemirror/state";
+import { EditorState, RangeSet } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { afterEach, expect, test, vi } from "vitest";
 import { noteLanguage } from "../markdown/language";
@@ -32,12 +32,10 @@ function stateOf(doc: string, locked = false) {
 
 function widgets(state: EditorState) {
   const result = [];
-  for (const set of state.facet(EditorView.decorations)) {
-    if (typeof set === "function") continue;
-    for (const at = set.iter(); at.value; at.next()) {
-      const widget = at.value.spec.widget;
-      if (widget) result.push({ widget, line: state.doc.lineAt(at.from).number, replaces: at.from < at.to });
-    }
+  const sets = state.facet(EditorView.decorations).filter((set) => typeof set !== "function");
+  for (const at = RangeSet.iter(sets); at.value; at.next()) {
+    const widget = at.value.spec.widget;
+    if (widget) result.push({ widget, line: state.doc.lineAt(at.from).number, replaces: at.from < at.to });
   }
   return result;
 }
@@ -196,5 +194,34 @@ test("two copies have local marker, style and title references even after foldin
     expect(render).toHaveBeenCalledOnce();
   } finally {
     view.destroy();
+  }
+});
+
+test("typing leaves distant line and copy decorations separate from block replacements", () => {
+  const part = [
+    "~~~text\n한 줄\n~~~",
+    "> [!note]- 제목\n> 접은 글",
+    "![그림](a.png)",
+    '~~~devbox-db\n{"id":"ops"}\n~~~',
+    "| a | b |\n| --- | --- |\n| 1 | 2 |",
+    "~~~mermaid\ngraph TD\nA --> B\n~~~",
+  ].join("\n\n");
+  const gap = ("가나다 ".repeat(20) + "\n\n").repeat(500);
+  const doc = [part, gap, "여기", gap, part].join("\n\n");
+  const at = doc.indexOf("여기") + 2;
+  const start = stateOf(doc);
+  const changed = start.update({ changes: { from: at, insert: "한" }, selection: { anchor: at + 1 } }).state;
+  ensureSyntaxTree(changed, changed.doc.length, 5000);
+  for (const state of [start, changed.update({}).state]) {
+    const names = widgets(state).map(({ widget }) => widget.constructor.name);
+    const group = ["Copy", "Picture", "DatabaseBox", "Cells", "Diagram"];
+    expect(names).toEqual([...group, ...group]);
+    for (const set of state.facet(EditorView.decorations)) {
+      if (typeof set === "function" || !set.size) continue;
+      const first = set.iter();
+      const point = first.from === first.to;
+      // RangeSet.compare can skip shared chunks only if no point in them covers text.
+      for (const item = set.iter(); item.value; item.next()) expect(item.from === item.to).toBe(point);
+    }
   }
 });
