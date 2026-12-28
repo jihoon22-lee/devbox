@@ -95,13 +95,13 @@ const advance = async (ms: number) => {
   });
 };
 
-test("only the last edit starts a request at 25 ms and an edit ends an active stream immediately", async () => {
+test("only the last edit starts a request at 20 ms and an edit ends an active stream immediately", async () => {
   const { streams, ends, open, change, deliver, press } = await show([a]);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   change("s");
-  await advance(24);
+  await advance(19);
   change("sr");
-  await advance(24);
+  await advance(19);
   expect(streams).toHaveLength(0);
   await advance(1);
   expect(streams).toHaveLength(1);
@@ -113,7 +113,7 @@ test("only the last edit starts a request at 25 ms and an edit ends an active st
   press("Enter");
   expect(opened()).toEqual([]);
   expect(screen.queryByRole("option")).toBeNull();
-  await advance(25);
+  await advance(20);
   expect(streams).toHaveLength(2);
 });
 
@@ -154,7 +154,7 @@ test("an IME session cancels the previous search and submits the committed text 
   press("Enter");
   expect(opened()).toEqual([]);
   fireEvent.compositionEnd(input(), { data: "한" });
-  await advance(25);
+  await advance(20);
   expect(streams).toHaveLength(2);
   expect(open.mock.calls[1]?.[1]).toMatchObject({ text: "한" });
 });

@@ -33,7 +33,7 @@ export function QuickOpen({ projectId, onClose }: { projectId: string; onClose()
     const timer = setTimeout(
       () =>
         setQuery({ text, scopes: ["files"], projectIds: [projectId], regex: false, caseSensitive: false, limit: 300 }),
-      25,
+      20,
     );
     return () => clearTimeout(timer);
   }, [text, projectId, searching, composing]);
