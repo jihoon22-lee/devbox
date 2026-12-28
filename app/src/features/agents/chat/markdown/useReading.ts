@@ -1,7 +1,7 @@
-import { startTransition, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { startTransition, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { OpenedContext, previousReading, rememberReading } from "../opened";
 import { hasPrefix } from "./own";
-import { type Reading, read, readSlowly } from "./read";
+import { prepareReading, type Reading } from "./read";
 
 /** A large unread portion is read in slices, even if the answer is still open. */
 const LONG = 256 * 1024;
@@ -18,9 +18,7 @@ interface Last {
 }
 
 /** A shorter answer can still hold thousands of small blocks. Count only new lines, up to the limit. */
-function needsTurns(text: string, before: Reading | undefined) {
-  if (text.length < LINES) return false;
-  let at = before && hasPrefix(text, before.text) ? before.text.length : 0;
+function needsTurns(text: string, at = 0) {
   if (text.length - at > LONG) return true;
   if (text.length - at < LINES) return false;
   for (let lines = 0; lines < LINES; lines++) {
@@ -40,26 +38,39 @@ export function useReading(text: string, open: boolean, keep: string): Reading |
   const cached = !last.current && !slow.done && text.length >= LINES ? previousReading(opened, keep) : undefined;
   const prior = slow.done ?? last.current ?? (cached && { reading: cached, open: !completed.has(cached) });
   const before = prior?.reading;
-  const waiting = (text.length > LONG && !open && !!cached && prior?.open) || needsTurns(text, before);
-  const latest = useRef({ text, open });
+  const mounted = last.current?.reading;
+  const closing = text.length > LONG && !open && !!cached && !!prior?.open;
+  const { prepared, waiting, fallback } = useMemo(() => {
+    const prepared = prepareReading(text, open, before);
+    const waiting = closing || needsTurns(text, prepared.old?.text.length);
+    // A completed slice can be ahead of the last committed answer. Keep its
+    // selectable nodes only while the original text is still a prefix.
+    const keepMounted =
+      waiting && mounted?.chunks.length && (mounted === before ? !!prepared.old : hasPrefix(text, mounted.text));
+    return { prepared, waiting, fallback: keepMounted ? mounted : undefined };
+  }, [text, open, before, closing, mounted]);
+  const pending = waiting ? prepared : undefined;
+  const latest = useRef(pending);
   useLayoutEffect(() => {
-    latest.current = { text, open };
-  }, [text, open]);
+    latest.current = pending;
+  }, [pending]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A finished read changes the base even when the next append still needs turns.
   useEffect(() => {
-    if (!waiting) return;
+    if (!waiting || !latest.current) return;
     let target = latest.current;
     let checked = target;
-    let steps = readSlowly(target.text, target.open, before);
+    let steps = target.steps();
     const turn = () => {
       try {
         // Finish an append in progress so a steady stream cannot restart it forever. A replacement
         // cannot reuse those blocks, so stop reading the old answer at the very next slice.
+        if (!latest.current) return;
         if (checked !== latest.current) {
           checked = latest.current;
           if (!hasPrefix(checked.text, target.text)) {
             target = checked;
-            steps = readSlowly(target.text, target.open, before);
+            steps = target.steps();
           }
         }
         const until = performance.now() + SLICE;
@@ -80,18 +91,15 @@ export function useReading(text: string, open: boolean, keep: string): Reading |
 
   const reading = waiting
     ? undefined
-    : prior && prior.reading.text === text && prior.open === open
-      ? prior.reading
-      : read(text, open, before);
+    : prepared.old?.text.length === text.length && prior?.open === open
+      ? prepared.old
+      : prepared.read();
   useLayoutEffect(() => {
     if (!reading) return;
     last.current = { reading, open };
     if (slow.done) setSlow({});
     if (!open) completed.add(reading);
-    rememberReading(opened, keep, text.length >= KEEP || needsTurns(text, undefined) ? reading : undefined);
+    rememberReading(opened, keep, text.length >= KEEP || needsTurns(text) ? reading : undefined);
   }, [reading, open, opened, keep, slow.done, text]);
-  // Keep the committed nodes (and the browser's selection) only for a verified append.
-  const mounted = last.current?.reading;
-  // One without a word would leave a row that can be selected and has nothing to copy.
-  return reading ?? (mounted?.chunks.length && hasPrefix(text, mounted.text) ? mounted : undefined);
+  return reading ?? fallback;
 }

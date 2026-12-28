@@ -1,8 +1,8 @@
 // Turns an answer into the blocks to draw, parsing again only what a growing text changed.
 import { type SyntaxNode, Tree, TreeFragment } from "@lezer/common";
-import { type Cut, cutSlowly, finishedPieces, type Piece, source } from "./cut";
+import { type Cut, finishedPieces, type Piece, prepareCut, source } from "./cut";
 import { hold } from "./hold";
-import { hasPrefix, own } from "./own";
+import { own } from "./own";
 import { parser } from "./parser";
 
 /** The names of reference links (lower case, single spaces) and their addresses. */
@@ -426,10 +426,17 @@ function chunksOf(blocks: Block[], stayed: number, state: State | undefined, old
   return { chunks, chunkEnds };
 }
 
-export function* readSlowly(text: string, open: boolean, before?: Reading, long?: number): Generator<void, Reading> {
-  const old = before && hasPrefix(text, before.text) ? before : undefined;
+/** Scheduling, cutting and parsing all use the same verified prefix. */
+export function prepareReading(text: string, open: boolean, before?: Reading, long?: number) {
+  const cut = prepareCut(text, before && kept.get(before)?.cut, long);
+  const old = cut.old && before;
+  const steps = () => parse(text, open, cut.steps(), old);
+  return { text, open, old, steps, read: () => finish(steps()) };
+}
+
+function* parse(text: string, open: boolean, cut: Generator<void, Cut>, old?: Reading): Generator<void, Reading> {
   const state = old && kept.get(old);
-  const pieces = yield* cutSlowly(text, state?.cut, long);
+  const pieces = yield* cut;
   // A final fence can already be complete but still be the held end of an open answer.
   const finished = state ? Math.min(finishedPieces(state.cut), Math.max(0, state.parts.length - 1)) : 0;
   const known = new Map(state?.parts.slice(finished).map((found) => [found.piece.from, found]));
@@ -461,9 +468,16 @@ export function* readSlowly(text: string, open: boolean, before?: Reading, long?
   return reading;
 }
 
-export function read(text: string, open: boolean, before?: Reading, long?: number): Reading {
-  const steps = readSlowly(text, open, before, long);
+function finish(steps: Generator<void, Reading>): Reading {
   let step = steps.next();
   while (!step.done) step = steps.next();
   return step.value;
+}
+
+export function* readSlowly(text: string, open: boolean, before?: Reading, long?: number): Generator<void, Reading> {
+  return yield* prepareReading(text, open, before, long).steps();
+}
+
+export function read(text: string, open: boolean, before?: Reading, long?: number): Reading {
+  return prepareReading(text, open, before, long).read();
 }

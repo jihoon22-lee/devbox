@@ -458,9 +458,13 @@ const same = (a: Piece, b: Piece) => {
 export const source = (text: string, { from, to }: Piece) =>
   text.slice(from, to < text.length && text[to - 1] === "\n" ? to - 1 : to);
 
-/** `long` is how long a piece of Markdown may grow before it is cut at the next place where nothing is open. */
-export function* cutSlowly(text: string, before?: Cut, long = LONG): Generator<void, Cut> {
+/** Bind the checked prefix to the work that may resume it. */
+export function prepareCut(text: string, before?: Cut, long = LONG) {
   const old = before && hasPrefix(text, before.text) ? before : undefined;
+  return { old, steps: () => scan(text, old, long) };
+}
+
+function* scan(text: string, old: Cut | undefined, long: number): Generator<void, Cut> {
   const resume = old && committed.get(old);
   let state = resume ? copy(resume.state) : start();
   const finished = state.done.length;
@@ -502,6 +506,11 @@ export function* cutSlowly(text: string, before?: Cut, long = LONG): Generator<v
   const result = { text, pieces };
   committed.set(result, kept);
   return result;
+}
+
+/** `long` is how long a piece of Markdown may grow before it is cut at the next place where nothing is open. */
+export function* cutSlowly(text: string, before?: Cut, long?: number): Generator<void, Cut> {
+  return yield* prepareCut(text, before, long).steps();
 }
 
 export function cut(text: string, before?: Cut, long?: number): Cut {

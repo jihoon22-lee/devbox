@@ -1,7 +1,8 @@
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { OpenedContext } from "../opened";
+import * as own from "./own";
 import { parser } from "./parser";
 import { read } from "./read";
 import { useReading } from "./useReading";
@@ -9,10 +10,110 @@ import { useReading } from "./useReading";
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 const head = ("paragraph\n\n```\n" + "x".repeat(6000) + "\n```\n\n").repeat(12);
 const owner = new Map<string, unknown>();
+
+it("checks the committed prefix once per append and starts over on replacement or truncation", () => {
+  const view = renderHook((text) => useReading(text, true, "prefix"), { initialProps: head });
+  const first = view.result.current!.chunks[0];
+  const check = vi.spyOn(own, "hasPrefix");
+  const appended = head + "끝🙂";
+  view.rerender(appended);
+  expect(view.result.current!.chunks[0]).toBe(first);
+  expect(check.mock.calls.filter(([text, before]) => text === appended && before === head).length).toBe(1);
+
+  const replaced = appended.replace("xxx", "xyz") + " 추가";
+  view.rerender(replaced);
+  const changed = view.result.current!;
+  expect(changed.chunks[0]).not.toBe(first);
+  expect(changed.blocks[1]).toMatchObject({ code: expect.stringContaining("xyz") });
+  view.rerender(replaced.slice(0, head.length));
+  expect(view.result.current!.chunks[0]).not.toBe(changed.chunks[0]);
+  expect(view.result.current!.blocks.at(-1)).toMatchObject({ kind: "code", closed: true });
+});
+
+it("checks each slow target once against the mounted answer across slices and restarts", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let clock = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => (clock += 10));
+  const view = renderHook((text) => useReading(text, true, "slices"), { initialProps: head });
+  const mounted = view.result.current!;
+  const check = vi.spyOn(own, "hasPrefix");
+  const first = head + "~~~\n" + "a\n".repeat(9000);
+  view.rerender(first);
+  expect(view.result.current).toBe(mounted);
+  act(() => {
+    vi.advanceTimersToNextTimer();
+  });
+  const replaced = first.replace("xxx", "xyz");
+  view.rerender(replaced);
+  expect(view.result.current).toBeUndefined();
+  act(() => {
+    vi.advanceTimersToNextTimer();
+  });
+  const last = head + "~~~\n" + "b\n".repeat(9000);
+  view.rerender(last);
+  expect(view.result.current).toBe(mounted);
+  act(() => {
+    vi.runAllTimers();
+  });
+  expect(view.result.current!.chunks[0]).toBe(mounted.chunks[0]);
+  expect(view.result.current!.blocks.at(-1)).toMatchObject({ code: "b\n".repeat(8999) + "b" });
+  for (const target of [first, replaced, last]) {
+    expect(check.mock.calls.filter(([text, before]) => text === target && before === head).length).toBe(1);
+  }
+});
+
+it("does not recheck the pending append on unrelated renders between slices", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let clock = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => (clock += 10));
+  const view = renderHook((text) => useReading(text, true, "repeated"), { initialProps: head });
+  const check = vi.spyOn(own, "hasPrefix");
+  const first = head + "~~~\n" + "a\n".repeat(9000);
+  const next = first + "끝\n~~~";
+  view.rerender(first);
+  for (let i = 0; i < 3; i++) {
+    view.rerender(next);
+    act(() => {
+      vi.advanceTimersToNextTimer();
+    });
+  }
+  for (const base of [head, first])
+    expect(check.mock.calls.filter(([text, before]) => text === next && before === base)).toHaveLength(1);
+  act(() => {
+    vi.runAllTimers();
+  });
+  expect(view.result.current!.text === next).toBe(true);
+});
+
+it("starts the next slow append from the finished slice while keeping the older mounted answer", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const view = renderHook((text) => useReading(text, true, "catch-up"), { initialProps: head });
+  const mounted = view.result.current!;
+  const check = vi.spyOn(own, "hasPrefix");
+  const first = head + "~~~\n" + "a\n".repeat(9000);
+  const last = first + "b\n".repeat(9000) + "~~~\n\n끝";
+  view.rerender(first);
+  view.rerender(last);
+  act(() => {
+    vi.runAllTimers();
+  });
+  expect(view.result.current).toBe(mounted);
+  check.mockClear();
+  view.rerender(last);
+  view.rerender(last);
+  expect(check.mock.calls.filter(([text, before]) => text === last && before === head)).toHaveLength(0);
+  act(() => {
+    vi.runAllTimers();
+  });
+  expect(view.result.current!.text === last).toBe(true);
+  expect(view.result.current!.chunks[0]).toBe(mounted.chunks[0]);
+  expect(view.result.current!.blocks.at(-1)).toMatchObject({ text: "끝" });
+});
 
 function mount(text: string, opened = owner, open = true) {
   return renderHook(() => useReading(text, open, "4:answer"), {
