@@ -9,7 +9,6 @@ import {
   composingDrafts,
   type Draft,
   draftOf,
-  endsIn,
   sharedDraft,
   stampOf,
   takeSent,
@@ -20,9 +19,9 @@ import { writing } from "../detail/writing";
 import { instructionOf } from "../quotes/quote";
 import { contentKey, contentOf } from "./content";
 import type { Feed } from "./feed";
-import { intoDraft } from "./intoDraft";
+import { covered, intoDraft, savedCopy } from "./intoDraft";
 
-export { intoDraft };
+export { covered, intoDraft };
 
 import { partsOf, persistedImages, settleParts, storedParts, unsavedParts, wasDeleted } from "./parts/parts";
 import { dropUploads, uploadTasks } from "./parts/upload";
@@ -35,11 +34,13 @@ import {
   finishCall,
   forgetBook,
   holding,
+  keepUnsent,
   latest,
   localBook,
   type Recovery,
   type Result,
   read,
+  receiptCopy,
   removeSubmissions,
   reserveCall,
   type Sent,
@@ -227,18 +228,26 @@ export function returned(task: string, instruction: string, by?: "submission" | 
 }
 
 /** The texts of this task that are still on their way. */
-export function returns(task: string, { back, sent } = read()): Recovery[] {
+export function returns(task: string, { back, sent, stops } = read()): Recovery[] {
   const rows = back.filter((entry) => entry.task === task);
-  const copies = sent.filter((entry) => entry.task === task && entry.copy);
+  const copies: Pick<Sent, "requestId" | "copy" | "outcome" | "unresolved">[] = sent.filter(
+    (entry) => entry.task === task && entry.copy,
+  );
+  // A stop has no outstanding submission. Matching words in the editor
+  // cannot stand in for the saved images when the window is reopened.
+  for (const stop of stops ?? [])
+    if (stop.task === task && stop.copy) copies.push({ requestId: stop.key, copy: stop.copy, unresolved: 0 });
   if (copies.length) {
     const now = checkedDraft(task)?.trim();
-    for (const { requestId, copy } of copies) {
+    for (const entry of copies) {
+      const { requestId, unresolved } = entry;
+      const copy = receiptCopy(entry);
       if (!copy || rows.some((row) => row.instruction === requestId)) continue;
-      if (now !== undefined && covered(now, copy.text)) continue;
+      if (now !== undefined && covered(now, copy.text) && (unresolved !== 0 || savedCopy(task, copy))) continue;
       rows.push({ ...copy, task, instruction: requestId });
     }
   }
-  return rows.map(({ task: _, ...row }) => row);
+  return rows.map(({ task: _, stopHash: _hash, ...row }) => row);
 }
 
 /** Takes away the requests and the texts of these tasks. Their records were deleted. */
@@ -318,9 +327,6 @@ function sameSnapshot(task: string, out: Omit<Outgoing, "version">, version: num
   );
 }
 
-const covered = (draft: string, text: string) =>
-  (draft.startsWith(text) && /^(\s|$)/.test(draft.slice(text.length))) || endsIn(draft, text);
-
 /**
  * Keeps a text that was not seen to go, unless the draft, which could be changed meanwhile, still begins or ends with
  * it. Without a `requestId` it certainly did not go, and is added to the draft. With the one it may have arrived with,
@@ -338,9 +344,12 @@ export function keep(
   // A composing syllable may be cancelled. Keep a separate recovery row until it settles.
   const checked = composingDrafts.has(feed.id) ? undefined : checkedDraft(feed.id);
   const now = checked?.trim();
-  if (now !== undefined && covered(now, text)) return undefined;
   const command = content.type === "command" ? content.name : undefined;
   const images = content.type === "text" ? content.images : undefined;
+  if (now !== undefined && covered(now, text)) {
+    if (!requestId && submitted && !savedCopy(feed.id, { text, command, images })) return "separate";
+    return undefined;
+  }
   if (requestId === undefined && checked !== undefined) {
     intoDraft(feed.id, text, command, images, checked);
     if (!submitted || (sharedDraft(feed.id) === "same" && persistedImages(feed.id, images ?? [])))
@@ -348,16 +357,16 @@ export function keep(
   }
   if (
     requestId &&
-    checked !== undefined &&
+    (checked !== undefined || book) &&
     (book ?? read()).sent.some((row) => row.requestId === requestId && row.copy)
   ) {
     if (!asked.has(requestId)) asked.set(requestId, undefined);
     return "listed";
   }
-  // A failed read cannot prove that the visible draft is still recoverable.
-  const notSent = !requestId && submitted ? true : undefined;
-  returning(feed.id, requestId ?? submitted ?? crypto.randomUUID(), text, command, images, undefined, notSent);
-  return notSent ? "separate" : "listed";
+  // The caller already owns the receipt or interrupt copy.
+  if (!requestId && submitted) return "separate";
+  returning(feed.id, requestId ?? crypto.randomUUID(), text, command, images);
+  return "listed";
 }
 
 /**
@@ -381,7 +390,7 @@ export async function post(
   const blocked = (why: "checking" | "storage", book: Book) => {
     const prior = heldFor(book, task, hash, out.parts);
     const id = prior?.unresolved === 0 ? undefined : prior?.requestId;
-    return { notice: { why, kept: keep(feed, out, id, undefined, book) } };
+    return { notice: { why, kept: keep(feed, out, id, afterStop?.copy && afterStop.key, book) } };
   };
   const prepare = () => {
     const shared = sharedDraft(task);
@@ -398,7 +407,7 @@ export async function post(
     const plainId = out.lateText && outAs(task, out.lateText, book);
     if (plainId) return { notice: { why: "uncertain" as const, requestId: plainId } };
     const draft = draftOf(task);
-    const before = { stamp: out.stamp };
+    const before = { stamp: out.stamp, stop: afterStop?.key };
     const command = content.type === "command" && draft.late ? content.name : undefined;
     if (draft.version === version && (command || (draft.text && !out.stamp))) {
       // Stamp legacy drafts before recording their number. A late command
@@ -513,8 +522,8 @@ export async function post(
         const pending = checkedBook()?.sent.find((row) => row.requestId === requestId);
         if (!pending) return;
         const kept = keep(feed, out, pending.unresolved ? requestId : undefined, requestId);
-        if (pending.unresolved === 0 && kept !== "listed" && kept !== "separate")
-          returned(task, requestId, "submission");
+        if (kept === "separate") keepUnsent(requestId, "cancel");
+        else if (pending.unresolved === 0 && kept !== "listed") returned(task, requestId, "submission");
       });
       return undefined;
     }
@@ -569,9 +578,10 @@ export async function post(
         status === "pending" ||
         (!status && (!saved || saved.sent.some((s) => s.requestId === requestId && s.unresolved)));
       const kept = keep(feed, out, pending ? requestId : undefined, requestId);
-      if (!pending) {
+      if (kept === "separate") keepUnsent(requestId, "refused");
+      else if (!pending) {
         settled(requestId);
-        if (kept !== "listed" && kept !== "separate") returned(task, requestId, "submission");
+        if (kept !== "listed") returned(task, requestId, "submission");
       }
       return { notice: { why, requestId, kept } };
     });

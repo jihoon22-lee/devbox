@@ -1,5 +1,22 @@
-import { checkedDraft, putLast, useDrafts } from "../detail/drafts";
-import { useParts, wasDeleted } from "./parts/parts";
+import { checkedDrafts, markOf } from "../detail/draftStorage";
+import { checkedDraft, composingDrafts, endsIn, putLast, useDrafts } from "../detail/drafts";
+import { persistedImages, useParts, wasDeleted } from "./parts/parts";
+import type { Back } from "./submitBook";
+
+export const covered = (draft: string, text: string) =>
+  (draft.startsWith(text) && /^(\s|$)/.test(draft.slice(text.length))) || endsIn(draft, text);
+
+/** The words in the editor may only exist in memory. A negative reply can
+ * retire its copy only when storage also has the selected command and images. */
+export function savedCopy(task: string, { text, command, images }: Back) {
+  const saved = checkedDrafts();
+  if (!saved || composingDrafts.has(task) || saved.inputs?.[task] !== undefined) return false;
+  const raw = saved.text[task] ?? "";
+  const draft = raw.trim();
+  if (!covered(draft, text)) return false;
+  if ((command || draft.startsWith(text)) && markOf(raw, saved.marks[task]).name !== command) return false;
+  return !images?.length || persistedImages(task, images);
+}
 
 /**
  * The one way a text comes back into the draft: from the queue, or because it did not go. Only an empty draft can take

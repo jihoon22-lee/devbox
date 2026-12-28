@@ -33,7 +33,7 @@ export type Sent = Submission & {
   inFlight?: number;
   /** Present only when an old turn is still pending alongside a newer press. */
   ways?: Calls[];
-  outcome?: "unknown" | "dismissed";
+  outcome?: "unknown" | "dismissed" | "refused";
 };
 
 export const sameWay = (a: SendHow, b: SendHow) =>
@@ -119,7 +119,7 @@ export interface Back {
 // A withdrawal and the original submission can be awaiting replies at the
 // same time. Only the owner of a refused withdrawal may undo its backup.
 export type Recovery = Back & { instruction: string; owner?: string; notSent?: true };
-type Returning = Recovery & { task: string };
+type Returning = Recovery & { task: string; stopHash?: string };
 
 /** An edited reservation may have the same instruction number as a lost
  * submission. A second withdrawal has a new owner even if the words match. */
@@ -135,16 +135,41 @@ export interface Book {
 
 /** Only the press that is waiting for a turn to stop may use this marker.
  * Any other send of the captured revision consumes it before the RPC. */
-export type Stop = { task: string; stamp?: string; hash: string; key: string; pending?: string };
+export type Stop = {
+  task: string;
+  stamp?: string;
+  hash: string;
+  key: string;
+  pending?: string;
+  /** This press has no submission yet. The key authorizes recovery only. */
+  copy?: Back & { notSent: true };
+};
 
-export function watchStop(task: string, stamp: string | undefined, hash: string): Stop | undefined {
+// Only a superseded interrupt can hand its recovery to a new press. A
+// withdrawal or a refusal can have identical words but a different origin.
+function otherReturns(book: Book, task: string, hash: string, copy?: Back) {
+  return book.back.filter(
+    (row) => row.task !== task || !!row.owner || !row.notSent || row.stopHash !== hash || !copy || !sameBody(row, copy),
+  );
+}
+
+export function watchStop(task: string, stamp: string | undefined, hash: string, copy?: Back): Stop | undefined {
   const book = checkedBook();
   if (!book) return;
-  const pending = book.sent.find((s) => s.task === task && s.hash === hash)?.requestId;
-  const stop = { task, stamp, hash, pending, key: crypto.randomUUID() };
-  // An abandoned marker has no authority in a new window. At most one per task.
+  const prior = book.sent.find((s) => s.task === task && s.hash === hash);
+  const stop: Stop = { task, stamp, hash, pending: prior?.requestId, key: crypto.randomUUID() };
+  // An existing receipt owns its copy until that same number is settled.
+  if (!prior && copy) stop.copy = { ...copy, notSent: true };
+  const sent = book.sent.map((row) => (row === prior && !row.copy && copy ? { ...row, copy } : row));
+  // Replacing an interrupt revokes its authority, never its only recovery copy.
+  const saved = prior?.copy ?? copy;
+  const back = otherReturns(book, task, hash, saved);
+  for (const old of book.stops ?? []) {
+    if (old.task !== task || !old.copy || (saved && old.hash === hash && sameBody(old.copy, saved))) continue;
+    back.push({ ...old.copy, task, instruction: old.key, stopHash: old.hash });
+  }
   const stops = (book.stops ?? []).filter((item) => item.task !== task);
-  if (write(book, { ...book, stops: [...stops, stop] }, true)) return stop;
+  if (write(book, { sent, back, stops: [...stops, stop] }, true)) return stop;
 }
 
 export function holding(book: Book, stop: Stop): boolean {
@@ -154,8 +179,7 @@ export function holding(book: Book, stop: Stop): boolean {
   );
 }
 
-export function releaseStop(stop: Stop) {
-  const book = checkedBook();
+export function releaseStop(stop: Stop, book = checkedBook()) {
   if (book?.stops?.some((item) => item.key === stop.key))
     write(book, { ...book, stops: book.stops.filter((item) => item.key !== stop.key) }, true);
 }
@@ -260,6 +284,26 @@ export function write(before: Book | undefined, book: Book, requireShared = fals
   return saved;
 }
 
+/** A final refusal is already durable even when moving the words into the
+ * recovery list failed. A cancelled question can still be resumed. */
+export function receiptCopy(row?: Pick<Sent, "copy" | "outcome">) {
+  return row?.copy && row.outcome === "refused" ? { ...row.copy, notSent: true as const } : row?.copy;
+}
+
+/** The draft does not hold the original. Transfer its only copy in a
+ * single write. A failed transfer must leave the original receipt intact. */
+export function keepUnsent(requestId: string, result: "cancel" | "refused") {
+  const book = checkedBook();
+  const row = book?.sent.find((entry) => entry.requestId === requestId);
+  if (!book || !row?.copy || row.unresolved !== 0) return;
+  const prior = book.back.find((entry) => entry.task === row.task && entry.instruction === requestId);
+  if (prior && (prior.owner || !sameBody(prior, row.copy))) return;
+  const back = book.back.filter((entry) => entry !== prior);
+  back.push({ ...row.copy, task: row.task, instruction: requestId, notSent: true });
+  const sent = result === "cancel" ? book.sent : book.sent.filter((entry) => entry !== row);
+  write(book, { ...book, sent, back }, true);
+}
+
 export function takeReturn(
   book: Book,
   task: string,
@@ -268,15 +312,25 @@ export function takeReturn(
 ): Back | undefined {
   const found = book.back.find((entry) => entry.task === task && entry.instruction === instruction);
   // A user can put the backup in the draft or dismiss it. Neither action
-  // proves delivery, so keep the request ID for an exact retry.
+  // proves delivery. Only a definitive refusal also retires the number.
   const sent = book.sent.find((entry) => entry.task === task && entry.requestId === instruction);
-  const copy = !found?.owner ? sent?.copy : undefined;
+  const stop = book.stops?.find((entry) => entry.task === task && entry.key === instruction);
+  const copy = !found?.owner ? (receiptCopy(sent) ?? stop?.copy) : undefined;
   const current = found ?? copy;
   if (by === "submission" ? !!found?.owner : by && (!current || !sameRecovery(current, by))) return;
   if (!current) return;
-  const next = copy ? book.sent.map((entry) => (entry === sent ? { ...entry, copy: undefined } : entry)) : book.sent;
-  if (!write(book, { ...book, sent: next, back: book.back.filter((entry) => entry !== found) })) return;
-  return found ? { text: found.text, command: found.command, images: found.images } : copy;
+  const next =
+    !copy || !sent
+      ? book.sent
+      : sent.outcome === "refused" && sent.unresolved === 0
+        ? book.sent.filter((entry) => entry !== sent)
+        : book.sent.map((entry) => (entry === sent ? { ...entry, copy: undefined } : entry));
+  // A peer that took or dismissed these words also revoked the waiting press.
+  const stops = book.stops?.filter(
+    (item) => item !== stop && (item.task !== task || !!found?.owner || item.pending !== instruction),
+  );
+  if (!write(book, { stops, sent: next, back: book.back.filter((entry) => entry !== found) })) return;
+  return { text: current.text, command: current.command, images: current.images };
 }
 
 /** Tells texts apart without keeping them: two FNV-1a runs and the length. */
@@ -291,17 +345,23 @@ export function textHash(text: string): string {
 }
 
 /** Keep real submissions until the queue or history resolves them. Only
- * legacy numbers without recorded outcomes use the 100-task cache. */
+ * legacy numbers without outcomes or recovery copies use the 100-task cache. */
 export function latest(sent: Sent[]): Sent[] {
   const tasks = [...new Set(sent.map(({ task }) => task).reverse())].slice(0, KEEP_TASKS);
   return sent.filter(
-    ({ task, parts, stamp, outcome }) => !!parts || !!stamp || outcome === "unknown" || tasks.includes(task),
+    ({ task, parts, stamp, outcome, copy }) =>
+      !!copy || !!parts || !!stamp || outcome === "unknown" || tasks.includes(task),
   );
 }
 
 /** Reserve the copy and its number in one write. A refusal settles only
  * the call that received it, even when another caller has already closed. */
-export function reserveCall(book: Book, sent: Sent, active: { requestId: string }[], before?: { stamp?: string }) {
+export function reserveCall(
+  book: Book,
+  sent: Sent,
+  active: { requestId: string }[],
+  before?: { stamp?: string; stop?: string },
+) {
   const { task, parts, requestId, hash, how } = sent;
   // The short-lived image lease only needs IDs. Keep the original in one place.
   const attempt = parts ? startAttempt({ task, parts, requestId, hash, how }) : undefined;
@@ -309,7 +369,9 @@ export function reserveCall(book: Book, sent: Sent, active: { requestId: string 
   const previous = book.sent.find((entry) => entry.requestId === requestId);
   const next = book.sent.map(
     (row): Sent =>
-      row.task !== task || active.some((a) => a.requestId === row.requestId) ? row : { ...row, outcome: "dismissed" },
+      row.task !== task || row.outcome === "refused" || active.some((a) => a.requestId === row.requestId)
+        ? row
+        : { ...row, outcome: "dismissed" },
   );
   const entry: Sent = {
     ...sent,
@@ -318,12 +380,17 @@ export function reserveCall(book: Book, sent: Sent, active: { requestId: string 
   countCalls(entry, previous, how, "start");
   if (previous) next[book.sent.indexOf(previous)] = entry;
   else next.push(entry);
-  const stops = book.stops?.filter(
-    (s) => s.task !== task || s.hash !== hash || (s.stamp !== sent.stamp && (!before || s.stamp !== before.stamp)),
-  );
+  const stops = book.stops?.filter((stop) => {
+    if (stop.key === before?.stop) return false;
+    if (stop.task !== task || stop.hash !== hash) return true;
+    // The same words may have been typed again in a new window. The
+    // receipt takes over their recovery in this write, before the RPC.
+    if (stop.copy && entry.copy && sameBody(stop.copy, entry.copy)) return false;
+    return stop.stamp !== sent.stamp && (!before || stop.stamp !== before.stamp);
+  });
   // The number survives a cancelled confirmation. Its negative receipt
   // described the earlier call only, even if the new answer never arrives.
-  const back = book.back.map((row) =>
+  const back = otherReturns(book, task, hash, entry.copy).map((row) =>
     row.task === task && row.instruction === requestId && row.notSent ? { ...row, notSent: undefined } : row,
   );
   if (!write(book, { ...book, back, sent: latest(next), stops }, true)) {
@@ -350,6 +417,7 @@ export function finishCall(own: ReturnType<typeof reserveCall>, result: Result, 
   const row = book.sent.find((entry) => entry.requestId === own.requestId);
   if (!row) return "settled";
   countCalls(row, row, own.how, result);
+  if (result === "refused" && row.unresolved === 0) row.outcome = "refused";
   if (!write(book, book, true)) {
     if (own.attempt) changed();
     return "pending";
@@ -359,7 +427,9 @@ export function finishCall(own: ReturnType<typeof reserveCall>, result: Result, 
 
 /** Unknown requests keep their numbers but no longer block a press. */
 export function unknownRequests(task: string) {
-  const pending = read().sent.filter((row) => row.task === task && row.parts && row.outcome !== "dismissed");
+  const pending = read().sent.filter(
+    (row) => row.task === task && row.parts && row.outcome !== "dismissed" && row.outcome !== "refused",
+  );
   if (!pending.length) return [];
   const active = activeAttempts();
   return pending.filter((row) => !active.some((a) => a.requestId === row.requestId)).map((row) => row.requestId);
