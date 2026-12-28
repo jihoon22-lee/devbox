@@ -24,6 +24,39 @@ declare global {
 
 /** Installed in each measuring page. A match must survive the paint, including its input target. */
 export function installSeen() {
+  // Reading the log's textContent twice per pending marker copies the whole answer.
+  // Search backwards, carrying just enough of the following text to find a split marker.
+  function lastText(root: Element, text: string) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let suffix = "";
+    for (let node = walker.lastChild(); node; node = walker.previousNode()) {
+      const value = (node as Text).data;
+      const seam = text.length > 1 ? value.slice(1 - text.length) + suffix : "";
+      const split = seam.lastIndexOf(text);
+      const at = split < 0 ? value.lastIndexOf(text) : value.length - (seam.length - suffix.length) + split;
+      if (at < 0) {
+        suffix = value.length >= text.length - 1 ? value.slice(0, text.length - 1) : seam.slice(0, text.length - 1);
+        continue;
+      }
+      const range = document.createRange();
+      range.setStart(node, at);
+      let end = at + text.length;
+      for (let last: Node | null = node; last; last = walker.nextNode()) {
+        const length = (last as Text).length;
+        if (end <= length) {
+          range.setEnd(last, end);
+          break;
+        }
+        end -= length;
+      }
+      // As before, compare the absolute position across the paint, including changes to earlier nodes.
+      walker.currentNode = node;
+      let start = at;
+      for (let prior = walker.previousNode(); prior; prior = walker.previousNode()) start += (prior as Text).length;
+      return { node, start, range };
+    }
+  }
+
   function visible(element: Element, rect: DOMRect, marker = false) {
     if (!element.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false;
     let left = Math.max(0, rect.left),
@@ -59,8 +92,14 @@ export function installSeen() {
     )
       return;
     if (!text) return visible(root, root.getBoundingClientRect()) ? { node: root, control } : undefined;
+    if (target.offset === undefined) {
+      const found = lastText(root, text);
+      if (found && [...found.range.getClientRects()].some((rect) => visible(found.node.parentElement!, rect, true)))
+        return { node: found.node, control, start: found.start, text };
+      return;
+    }
     const content = root.textContent ?? "";
-    const start = target.offset ?? content.lastIndexOf(text);
+    const start = target.offset;
     if (start < 0 || !content.startsWith(text, start)) return;
     const end = start + text.length;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
