@@ -1,6 +1,16 @@
 import { activeEditors } from "./draftInput";
 import { DRAFT_KEY, stored } from "./draftStorage";
-import { composingDrafts, draftOf, dropDrafts, finishEditorInput, putLast, stampOf, useDrafts } from "./drafts";
+import {
+  appendQuote,
+  composingDrafts,
+  draftOf,
+  dropDrafts,
+  finishEditorInput,
+  putLast,
+  sharedDraft,
+  stampOf,
+  useDrafts,
+} from "./drafts";
 import { writing } from "./writing";
 
 const id = "conflict";
@@ -50,12 +60,136 @@ test.each(["queue", "move", "edit"])(
   },
 );
 
+test.each(["앞 ", "/review "])(
+  "matching compositions adopt the durable version of %s after a skipped event",
+  async (prefix) => {
+    const command = { name: "review", origin: "typed" } as const;
+    const plain = { origin: "outside" } as const;
+    const here = useDrafts.getState();
+    here.write(id, prefix, prefix.startsWith("/") ? command : plain);
+    const input = { text: prefix, stamp: stampOf(id), editor: true, saved: true };
+    const there = await peer();
+    const previous = localStorage.getItem(DRAFT_KEY);
+    activeEditors.set(id, input);
+    composingDrafts.add(id);
+    // The other window stores the same last syllable before ours gets the lock.
+    there.write(id, prefix + "한", plain);
+    const committed = localStorage.getItem(DRAFT_KEY);
+    window.dispatchEvent(new StorageEvent("storage", { key: DRAFT_KEY, oldValue: previous, newValue: committed }));
+    here.write(id, prefix + "ㅎ", plain, input);
+    here.write(id, prefix + "한", prefix.startsWith("/") ? command : plain, input);
+    expect(stampOf(id)).not.toBe(held().stamps?.[id]);
+    finishEditorInput(id, input);
+    await navigator.locks.request(DRAFT_KEY, () => {});
+    expect(sharedDraft(id)).toBe("same");
+    expect(stampOf(id)).toBe(held().stamps?.[id]);
+    expect(draftOf(id)).toMatchObject({ text: prefix + "한", command: undefined });
+    expect(useDrafts.getState().marks[id]).toEqual(plain);
+    expect(localStorage.getItem(DRAFT_KEY)).toBe(committed);
+  },
+);
+
+test.each(["return", "quote", "typed suffix", "peer suffix", "cleared"])(
+  "a locked %s cannot paste an unseen peer's revision into the instruction",
+  async (mode) => {
+    const peerWords = mode === "peer suffix" ? changed + " 추가" : returned;
+    const local = mode === "typed suffix" ? peerWords + " 추가" : mode === "cleared" ? "" : changed;
+    const other = await peer();
+    const extra = "붙일 내용";
+    await navigator.locks.request(DRAFT_KEY, () => {
+      other.set(id, peerWords);
+      if (mode === "quote") void writing(() => appendQuote(id, extra, () => true));
+      else putLast(id, extra);
+      // The local editor updates synchronously while all three writes wait.
+      useDrafts.getState().set(id, local);
+    });
+    await navigator.locks.request(DRAFT_KEY, () => {});
+    const text = local ? local + (mode === "quote" ? "\n" : "\n\n") + extra : extra;
+    expect(draftOf(id).text).toBe(text);
+    expect(sharedDraft(id)).toBe("same");
+    expect((await peer()).text[id]).toBe(text);
+    expect(held().copies?.[id]?.map((copy) => copy.text)).toEqual([peerWords]);
+  },
+);
+
+test.each([true, false])(
+  "a cleared empty draft stays a local edit until its write has run (early event %s)",
+  async (early) => {
+    const here = useDrafts.getState();
+    here.set(id, "");
+    const other = await peer();
+    await navigator.locks.request(DRAFT_KEY, () => {
+      other.set(id, changed);
+      if (early)
+        void writing(() =>
+          window.dispatchEvent(
+            new StorageEvent("storage", {
+              key: DRAFT_KEY,
+              oldValue: null,
+              newValue: localStorage.getItem(DRAFT_KEY),
+            }),
+          ),
+        );
+      putLast(id, returned);
+      here.set(id, "하");
+      here.set(id, "");
+    });
+    await navigator.locks.request(DRAFT_KEY, () => {});
+    expect(draftOf(id).text).toBe(returned);
+    expect(held().text[id]).toBe(returned);
+    expect(held().copies?.[id]).toMatchObject([{ text: changed }]);
+  },
+);
+
+test("a cancelled syllable with a failed first save still takes the peer's later acknowledgement", async () => {
+  const input = { text: first, stamp: stampOf(id), editor: true, saved: true };
+  const original = localStorage.getItem(DRAFT_KEY);
+  activeEditors.set(id, input);
+  composingDrafts.add(id);
+  vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new Error("quota");
+  });
+  const here = useDrafts.getState();
+  here.write(id, first + "ㅎ", { origin: "typed" }, input);
+  here.write(id, first, { origin: "typed" }, input);
+  finishEditorInput(id, input);
+  await navigator.locks.request(DRAFT_KEY, () => {});
+  expect(held().stamps?.[id]).toBe(input.stamp);
+  const empty = JSON.stringify({ state: { text: {}, marks: {}, stamps: {} }, version: 0 });
+  localStorage.setItem(DRAFT_KEY, empty);
+  window.dispatchEvent(new StorageEvent("storage", { key: DRAFT_KEY, oldValue: original, newValue: empty }));
+  expect(draftOf(id).text).toBe("");
+  putLast(id, returned);
+  await navigator.locks.request(DRAFT_KEY, () => {});
+  expect(held().text[id]).toBe(returned);
+});
+
 test("a later edit after reading the other window needs no recovery entry", async () => {
   putLast(id, returned);
   const b = await peer();
   b.set(id, changed);
   expect(held().text[id]).toBe(changed);
   expect(held().copies?.[id]).toBeUndefined();
+});
+
+test.each([false, true])("a log during composition follows the local command choice (%s)", async (command) => {
+  const plain = { origin: "outside" } as const;
+  const marked = { origin: "typed", name: "review" } as const;
+  const here = useDrafts.getState();
+  here.write(id, "/review ", command ? marked : plain);
+  const input = { text: "/review ", stamp: stampOf(id), editor: true, saved: true };
+  activeEditors.set(id, input);
+  composingDrafts.add(id);
+  here.write(id, "/review 한", command ? marked : plain, input);
+  const other = await peer();
+  other.write(id, "/review 다른", command ? plain : marked);
+  here.appendOnce(id, "로그");
+  finishEditorInput(id, input);
+  await navigator.locks.request(DRAFT_KEY, () => {});
+  expect(held().text[id]).toBe("/review 한\n로그");
+  expect(held().copies?.[id]).toMatchObject([{ text: "/review 다른" }]);
+  expect(held().marks[id]).toEqual(command ? marked : plain);
+  expect(draftOf(id).command).toBe(command ? "review" : undefined);
 });
 
 test.each([true, false])(

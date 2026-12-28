@@ -12,6 +12,9 @@ export const activeEditors = new Map<string, Input>();
 export function ending(input: Input, now: Input, peer: Input, seen?: string) {
   const { text } = now;
   if (now.stamp && (input.cleared === now.stamp || peer.cleared === now.stamp)) return { adopt: true };
+  // The storage event may have arrived during composition. Equal final
+  // letters must share the version and command mark that actually won.
+  if (text === peer.text && now.stamp !== peer.stamp) return { adopt: true };
   if (seen && peer.text.startsWith(seen + "\n") && text !== seen && text !== peer.text)
     return { append: text + peer.text.slice(seen.length) };
   const cancelled = input.saved && now.stamp === input.stamp && peer.stamp !== input.stamp && text === input.text;

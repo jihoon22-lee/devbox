@@ -391,6 +391,24 @@ test.each([false, true])(
   },
 );
 
+test.each(["append", "appendOnce"] as const)(
+  "%s during composition keeps a concurrent replacement separate from the log",
+  async (method) => {
+    const { box } = mount();
+    typeText("앞 ");
+    fireEvent.compositionStart(box());
+    composeText("ㅎ");
+    const state = { text: { a: "다른 창" }, marks: {}, stamps: { a: crypto.randomUUID() } };
+    localStorage.setItem(DRAFT_KEY, JSON.stringify({ state, version: 0 }));
+    act(() => useDrafts.getState()[method]("a", "로그"));
+    composeText("한", 1);
+    fireEvent.compositionEnd(box());
+    await settled();
+    expect([boxText(), stored()?.text.a]).toEqual(["앞 한\n로그", "앞 한\n로그"]);
+    expect(stored()?.copies?.a).toMatchObject([{ text: "다른 창" }]);
+  },
+);
+
 test.each(["during", "after", "cancel", "quota"])(
   "a peer replaces the whole draft during composition (%s)",
   async (phase) => {

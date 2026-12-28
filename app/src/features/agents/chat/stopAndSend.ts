@@ -7,9 +7,9 @@ import { composingDrafts, draftOf, markSending, sharedDraft, stampOf, useDrafts,
 import { writing } from "../detail/writing";
 import { contentKey } from "./content";
 import type { Feed } from "./feed";
-import { persistedImages } from "./parts/parts";
+import { persistedImages, unsavedParts } from "./parts/parts";
 import { canPost, written } from "./parts/status";
-import { covered, keep, type Outgoing, outAs, outgoing, post, unsentText, withKept } from "./submission";
+import { covered, keep, type Outgoing, outAs, outgoing, post, sameSnapshot, unsentText, withKept } from "./submission";
 import { checkedBook, holding, releaseStop, textHash, watchStop } from "./submitBook";
 
 /** How long the answer may take to end. */
@@ -90,8 +90,16 @@ export async function stopAndSend(
   try {
     const held = await writing(() => {
       const state = sharedDraft(task);
-      if (state === "storage") return;
-      if (state !== "same" || stampOf(task) !== draft.stamp) return "changed" as const;
+      if (state === "storage" || unsavedParts(task)) return;
+      // Attachment and quote changes do not advance the text stamp. Confirm the
+      // same selection under the lock before stopping an answer we cannot resume.
+      if (
+        state !== "same" ||
+        composingDrafts.has(task) ||
+        !sameSnapshot(task, draft, draft.version) ||
+        !canPost(task, draft.content.type === "command", true)
+      )
+        return "changed" as const;
       const { text, content } = draft;
       // A whole name such as /review can acquire its mark only at this
       // press. Preserve that choice before the first RPC, just as in post.

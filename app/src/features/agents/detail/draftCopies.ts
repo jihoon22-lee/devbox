@@ -26,6 +26,25 @@ export function saveStatus(id: string, failed: boolean) {
     useDraftCopies.setState({ failed: failed ? { ...state.failed, [id]: true } : without(state.failed, id) });
 }
 
+/** Stop treating the edit as queued as soon as we enter the lock. A cancelled
+ * composition can have the same stamp as the saved draft after a failed write.
+ * No later storage event should have to wait for the promise continuation. */
+export function saveEdit(
+  id: string,
+  pending: { order: number },
+  save: (order: number) => boolean | undefined,
+  current: () => boolean,
+) {
+  const order = pending.order;
+  void writing(() => {
+    pending.order = 0;
+    return save(order);
+  }).then((ok) => {
+    pending.order = 0; // A denied lock never called save.
+    if (current()) saveStatus(id, !ok);
+  });
+}
+
 /** If the lock itself is unavailable, the callback never sees a storage error. */
 export function finishWriting(id: string, stillHere: () => boolean, change: () => void) {
   void writing(() => {

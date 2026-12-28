@@ -86,20 +86,21 @@ fn reserve_direct(tx: &Transaction<'_>, chat: &mut ChatRow) -> rusqlite::Result<
     let Some(direct) = chat.record.direct.take() else {
         return Ok(());
     };
-    let rows = chats::unfinished(tx, &chat.id)?;
-    let first = rows
-        .iter()
-        .filter(|row| row.state == InstructionState::Queued && row.place > -SENT / 2)
-        .map(|row| row.place)
-        .min();
-    let row = rows.into_iter().find(|row| row.id == direct);
-    if let (Some(first), Some(mut row)) = (first, row)
-        && row.place > first
-    {
-        row.place = first - 1;
-        chats::put_instruction(tx, chat, &row)?;
+    let mut rows = chats::unfinished(tx, &chat.id)?;
+    if let Some((first, at)) = direct_promotion(&rows, &direct) {
+        rows[at].place = rows[first].place - 1;
+        chats::put_instruction(tx, chat, &rows[at])?;
     }
     Ok(())
+}
+
+/// In place order, move the direct instruction from `at` to `first`, after any returned rows.
+pub(super) fn direct_promotion(rows: &[InstructionRow], direct: &str) -> Option<(usize, usize)> {
+    let first = rows
+        .iter()
+        .position(|row| row.state == InstructionState::Queued && row.place > -SENT / 2)?;
+    let at = rows.iter().position(|row| row.id == direct)?;
+    (rows[at].place > rows[first].place).then_some((first, at))
 }
 
 /// The number `sends` had when `row` was sent.

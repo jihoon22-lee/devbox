@@ -1,4 +1,5 @@
-use super::{terminal_fixture::*, to_terminal::ToTerminal};
+use super::queue_tests::{asked as reserve, queue};
+use super::{model::SubmitHow, terminal_fixture::*, to_terminal::ToTerminal};
 use crate::model::{AgentsError, GetAgent};
 use devbox_harness::model::ReportedPermission;
 
@@ -539,10 +540,6 @@ async fn pi_and_omp_need_consent_again_for_the_same_dangling_settings_link() {
 
 #[tokio::test]
 async fn a_move_cannot_withdraw_a_reservation_the_window_did_not_back_up() {
-    use super::{
-        model::SubmitHow,
-        queue_tests::{asked as reserve, queue},
-    };
     let place = Place::new().await;
     let svc = &place.f.svc;
     place.chat("a", &CODEX).await;
@@ -565,4 +562,37 @@ async fn a_move_cannot_withdraw_a_reservation_the_window_did_not_back_up() {
     confirmed["reservations"] = serde_json::json!([["one", 1]]);
     let p = serde_json::from_value(confirmed).expect("reservation versions");
     assert_eq!(svc.leave_chat(&p).await.expect("move").withdrawn.len(), 1);
+}
+
+#[tokio::test]
+async fn a_move_accounts_for_the_direct_instruction_promoted_during_shutdown() {
+    for restarted in [true, false] {
+        let place = Place::new().await;
+        let f = &place.f;
+        place.chat("a", &CODEX).await;
+        if !restarted {
+            f.svc.chats.stopped("a");
+        }
+        reserve(f, "a", "later", SubmitHow::Queue).await;
+        let earlier = asked(&f.svc, "a").await.expect("plan");
+        reserve(f, "a", "direct", SubmitHow::Send).await;
+        let confirmed = asked(&f.svc, "a").await.expect("plan");
+        let before = queue(f, "a").await;
+        assert_eq!(before.direct.as_deref(), Some("direct"));
+        let mut reversed = confirmed.clone();
+        reversed.reservations.as_mut().expect("rows").reverse();
+        let mut stale = confirmed.clone();
+        stale.reservations.as_mut().expect("rows")[1].1 += 1;
+        for wrong in [earlier, reversed, stale] {
+            assert!(matches!(
+                domain(f.svc.leave_chat(&wrong).await),
+                AgentsError::InstructionChanged {}
+            ));
+            assert_eq!(queue(f, "a").await, before);
+        }
+        let moved = f.svc.leave_chat(&confirmed).await.expect("move");
+        has_ended(&moved.task);
+        let expected = [1, 0].map(|at| before.items[at].content.clone());
+        assert_eq!(moved.withdrawn, expected);
+    }
 }
