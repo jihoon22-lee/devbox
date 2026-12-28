@@ -528,28 +528,24 @@ impl AgentsService {
         let _guard = self.actions.lock().await;
         let Movable {
             task, promotion, ..
-        } = self.at_rest(p, false).await?;
+        } = {
+            let ready = self.at_rest(p, false).await?;
+            can_end(&ready.task)?;
+            // A stale move must not prompt the user to end newly discovered work.
+            self.confirmed_move_profile(&ready.task, &ready.chat, &p.plan)?;
+            ready
+        };
         // The initial order matched the window. Predict only the actor's own promotion.
         let mut p = p.clone();
         if let (Some((first, at)), Some(rows)) = (promotion, &mut p.reservations) {
             rows[first..=at].rotate_right(1);
         }
-        can_end(&task)?;
         let _held = self
             .hold_chat(&task, p.stop_running, p.confirmed.as_deref())
             .await?;
         // What the tool said until then is stored now, and no instruction goes out any more.
         let Movable { task, chat, .. } = self.at_rest(&p, true).await?;
-        let (profile, family) = self.chat_profile(&task, &chat.record.tool)?;
-        let checked = checked_plan(&chat, &profile, family, &task, &self.paths.home, None)?;
-        if p.plan != checked.plan {
-            return Err(AgentsError::StateChanged {
-                head: checked.plan,
-                base: String::new(),
-                unmerged: 0,
-            }
-            .into());
-        }
+        let (profile, family) = self.confirmed_move_profile(&task, &chat, &p.plan)?;
         if let Err(error) = self.quiesce(&task).await {
             return Err(match error {
                 Fail::Domain(error) => error.into(),
