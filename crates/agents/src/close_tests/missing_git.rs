@@ -1,8 +1,28 @@
 use super::*;
 
-async fn cannot_compare(missing: bool) {
-    let f = Fixture::new().await;
-    let mut task = seed(&f, "project", &f.repo, "exit:0\n").await;
+fn commit_outer_repo(f: &Fixture) {
+    let outer = f.root.path();
+    git(outer, &["init", "-q", "-b", "main"]);
+    git(
+        outer,
+        &[
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--no-gpg-sign",
+            "--allow-empty",
+            "-qm",
+            "outer",
+        ],
+    );
+}
+
+async fn project_task(f: &Fixture) -> AgentTask {
+    let mut task = seed(f, "project", &f.repo, "exit:0\n").await;
     task.base_branch = Some("main".into());
     let row = task.clone();
     f.svc
@@ -10,6 +30,32 @@ async fn cannot_compare(missing: bool) {
         .write(move |tx| store::put(tx, &row))
         .await
         .expect("project task");
+    task
+}
+
+#[tokio::test]
+async fn a_project_in_a_repository_subfolder_still_requires_review() {
+    let f = Fixture::new().await;
+    commit_outer_repo(&f);
+    fs::rename(f.repo.join(".git"), f.root.path().join("old-git")).expect("move metadata");
+    let task = project_task(&f).await;
+    let review = f.svc.discard_check(&task.id).await.expect("project review");
+    assert_eq!(
+        review.head_oid,
+        devbox_git::run::resolve(f.root.path(), "HEAD")
+            .await
+            .expect("outer HEAD")
+    );
+    assert!(matches!(
+        end(&f, &task.id, false).await,
+        Err(Fail::Domain(AgentsError::CloseUnavailable))
+    ));
+    assert_eq!(sessions(&f).await.len(), 1);
+}
+
+async fn cannot_compare(missing: bool) {
+    let f = Fixture::new().await;
+    let task = project_task(&f).await;
     // Preserve the whole fixture repository, including its branch and commit history.
     let original = f.root.path().join("previous-git");
     fs::rename(f.repo.join(".git"), &original).expect("move fixture metadata");
@@ -134,8 +180,38 @@ async fn a_replacement_repository_does_not_prove_an_owned_unborn_worktree() {
     assert!(work.join("kept").is_file());
 }
 
-async fn retained_worktree(gone: &str) {
+#[tokio::test]
+async fn a_missing_gitfile_confirmation_expires_when_the_checkout_changes() {
     let f = Fixture::new().await;
+    commit_outer_repo(&f);
+    let work = owned_checkout(&f).await;
+    let marker = work.join(".git");
+    let saved = f.root.path().join("old-link");
+    fs::rename(&marker, &saved).expect("move marker");
+    assert!(matches!(
+        f.svc.discard_check(SEEDED).await,
+        Err(Fail::Domain(AgentsError::NoBaseBranch))
+    ));
+    let refused = async || {
+        assert!(matches!(
+            f.svc.close(missing_git_confirmation()).await,
+            Err(Fail::Domain(AgentsError::CloseUnavailable))
+        ));
+        assert_eq!(sessions(&f).await.len(), 1);
+        assert!(work.join("kept").is_file());
+    };
+    fs::rename(&saved, &marker).expect("restore marker");
+    refused().await;
+    fs::rename(&marker, &saved).expect("move marker again");
+    std::os::unix::fs::symlink("absent", &marker).expect("dangling marker");
+    refused().await;
+    fs::remove_file(&marker).expect("unlink marker");
+    // A bare repository occupies the checkout itself without a .git entry.
+    git(&work, &["init", "--bare", "-q", "-b", "unrelated"]);
+    refused().await;
+}
+
+async fn retained_worktree(f: Fixture, gone: &str) {
     let work = owned_checkout(&f).await;
     let before = f
         .svc
@@ -199,15 +275,22 @@ async fn retained_worktree(gone: &str) {
 
 #[tokio::test]
 async fn a_worktree_with_missing_project_metadata_keeps_its_files() {
-    retained_worktree("project").await;
+    retained_worktree(Fixture::new().await, "project").await;
 }
 
 #[tokio::test]
 async fn a_worktree_with_missing_gitfile_keeps_its_files() {
-    retained_worktree("worktree").await;
+    retained_worktree(Fixture::new().await, "worktree").await;
+}
+
+#[tokio::test]
+async fn a_worktree_with_missing_gitfile_ignores_an_outer_repository_head() {
+    let f = Fixture::new().await;
+    commit_outer_repo(&f);
+    retained_worktree(f, "worktree").await;
 }
 
 #[tokio::test]
 async fn a_worktree_with_an_unborn_head_keeps_its_files() {
-    retained_worktree("unborn").await;
+    retained_worktree(Fixture::new().await, "unborn").await;
 }

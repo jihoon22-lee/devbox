@@ -55,10 +55,14 @@ async fn base_gone(repo: &Path, base: &str) -> bool {
         )
 }
 
+fn canonical_directory(dir: &Path) -> bool {
+    dir.is_dir() && std::fs::canonicalize(dir).is_ok_and(|real| real == dir)
+}
+
 // A failed Git command alone is not proof. Require a missing .git in an
 // existing canonical directory, or a symbolic HEAD naming an absent branch.
 async fn missing_history(dir: &Path) -> bool {
-    if !dir.is_dir() || !std::fs::canonicalize(dir).is_ok_and(|real| real == dir) {
+    if !canonical_directory(dir) {
         return false;
     }
     match std::fs::symlink_metadata(dir.join(".git")) {
@@ -99,7 +103,17 @@ impl AgentsService {
                 // in the same folder must not stand in for the recorded worktree.
                 match std::fs::symlink_metadata(path.join(".git")) {
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                        missing_history(&path).await
+                        // A project may be a repository subfolder. An owned checkout
+                        // must be a root, so a parent's HEAD cannot supply its history.
+                        let missing = match devbox_git::diff::folder_prefix(&path).await {
+                            Ok(prefix) => !prefix.is_empty(),
+                            Err(devbox_git::GitError::NotRepo) => true,
+                            Err(_) => false,
+                        };
+                        missing
+                            && canonical_directory(&path)
+                            && std::fs::symlink_metadata(path.join(".git"))
+                                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
                     }
                     Ok(meta) if meta.is_file() => {
                         if std::fs::symlink_metadata(Path::new(&project.path).join(".git"))
