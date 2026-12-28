@@ -153,6 +153,33 @@ describe("read", () => {
     now.chunks.forEach((chunk, i) => expect(chunk).toBe(before.chunks[i]));
   });
 
+  it("does not retain successive maps of unrelated reference definitions in a streamed answer", () => {
+    let reading = read("", true);
+    const count = 240;
+    for (let i = 0; i < count; i++) {
+      reading = read(`${reading.text}[ref${i}]: /target/${i}\n\n문단 ${i}\n\n[글][ref${i}]\n\n`, true, reading);
+    }
+    const maps = new Set(reading.blocks.flatMap((block) => ("refs" in block ? [block.refs] : [])));
+    expect([...maps].reduce((sum, refs) => sum + refs.size, 0)).toBeLessThanOrEqual(count);
+    const links = reading.blocks.flatMap((block) =>
+      block.kind === "node" && block.node.name === "Paragraph" && block.text.startsWith("[글]") ? [block.refs] : [],
+    );
+    expect(links.length).toBe(count);
+    for (const [i, refs] of links.entries()) expect(refs.get(`ref${i}`)).toBe(`/target/${i}`);
+  });
+
+  it("resolves late definitions without changing prior or unrelated blocks", () => {
+    const first = read("![그림][별명]\n\n[https://example.org][별명]\n\n[무관]\n\n", true);
+    const last = read(first.text + "[별명]: /target\n\n[다른 이름]: /other\n\n", true, first);
+    for (const index of [0, 1]) {
+      const old = first.blocks[index]!;
+      const next = last.blocks[index]!;
+      expect("refs" in old && old.refs.size).toBe(0);
+      expect("refs" in next && [...next.refs]).toEqual([["별명", "/target"]]);
+    }
+    expect(last.blocks[2]).toBe(first.blocks[2]);
+  });
+
   it("another_text_starts_over", () => {
     const before = read("첫 문단\n\n둘째", false);
     const { made, now } = grow(before, "첫 문단\n\n다른 글");
@@ -224,17 +251,7 @@ describe("read", () => {
         end = Math.min(text.length, end + 1 + Math.floor(next() * 40));
         const now: Reading = read(text.slice(0, end), true, before, 0);
         const whole = read(text.slice(0, end), true, undefined, Number.POSITIVE_INFINITY);
-        // A block that names nothing keeps the map it was made with, so only named ones are compared.
-        const links = (reading: Reading) =>
-          told(reading).map((entry, i) => {
-            const block = reading.blocks[i] as Block;
-            const names =
-              block.kind === "node" &&
-              block.node.name !== "LinkReference" &&
-              block.text.slice(block.node.from, block.node.to).includes("[");
-            return names ? entry : entry.slice(0, 3);
-          });
-        expect({ text, end, blocks: links(now) }).toEqual({ text, end, blocks: links(whole) });
+        expect({ text, end, blocks: told(now) }).toEqual({ text, end, blocks: told(whole) });
         expect(now.chunks.flat()).toEqual(now.blocks);
         expect(now.chunks.map((chunk) => chunk.length)).toEqual(whole.chunks.map((chunk) => chunk.length));
         before = now;

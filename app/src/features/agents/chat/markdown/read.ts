@@ -128,12 +128,12 @@ function looksUp(entry: Entry, block: Parsed) {
         }
       } else if (ref.name === "Link" || ref.name === "Image") {
         const node = ref.node;
-        if (node.getChild("URL")) return;
+        const [open, close, paren] = node.getChildren("LinkMark");
+        if (!open || !close || paren) return;
         const label = node.getChild("LinkLabel");
-        const [open, close] = node.getChildren("LinkMark");
         const own = label && label.to - label.from > 2 ? text.slice(label.from + 1, label.to - 1) : null;
         if (own !== null) entry.names.push(name(own));
-        else if (open && close) entry.names.push(name(text.slice(open.to, close.from)));
+        else entry.names.push(name(text.slice(open.to, close.from)));
       }
     },
   });
@@ -344,10 +344,20 @@ function refsOf(parts: Part[], state: State | undefined, start: number): Refs {
   return same ? known : refs;
 }
 
-/**
- * Gives new blocks their map. Tables may look up names later, when expanded. Only the parts
- * that changed are walked, and those that look names up when the definitions changed.
- */
+// A reused block must not keep the whole map from an earlier version of the answer.
+// Only tables need every definition, since more rows can be parsed on expansion.
+function usedRefs(block: Parsed, names: string[], refs: Refs): Refs {
+  if (block.kind === "table") return refs;
+  if (!names.length) return NO_REFS;
+  if (!names.some((key) => block.refs.get(key) !== refs.get(key))) return block.refs;
+  const used = new Map<string, string>();
+  for (const key of names) {
+    const url = refs.get(key);
+    if (url !== undefined) used.set(key, url);
+  }
+  return used.size ? used : NO_REFS;
+}
+
 function resolve(parts: Part[], refs: Refs, state: State | undefined, start: number) {
   for (let index = start; index < parts.length; index++) {
     const now = parts[index]!;
@@ -356,15 +366,10 @@ function resolve(parts: Part[], refs: Refs, state: State | undefined, start: num
     now.entries.forEach((found, at) => {
       const { block } = found;
       if (!("refs" in block)) return;
-      // A block made just now has no map yet.
-      if (block.refs === NO_REFS) block.refs = refs;
-      else if (
-        block.refs !== refs &&
-        (block.kind === "table" || found.names.some((key) => block.refs.get(key) !== refs.get(key)))
-      ) {
-        changed ??= now.entries.slice();
-        changed[at] = { ...found, block: { ...block, refs } };
-      }
+      const used = usedRefs(block, found.names, refs);
+      if (block.refs === used) return;
+      changed ??= now.entries.slice();
+      changed[at] = { ...found, block: { ...block, refs: used } };
     });
     if (changed) parts[index] = { ...now, entries: changed };
   }
