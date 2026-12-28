@@ -1,19 +1,29 @@
 import type { ReadBlock } from "./readMarks";
 
-const indices = new WeakMap<readonly ReadBlock[], { at: number; index: number }[]>();
+type SourceOrder = { at: number; index: number }[] | null;
+const indices = new WeakMap<readonly ReadBlock[], SourceOrder>();
+
+function sourceOrder(blocks: readonly ReadBlock[]): SourceOrder {
+  for (let i = 1; i < blocks.length; i++) {
+    if (blocks[i - 1]!.at > blocks[i]!.at)
+      return blocks.map(({ at }, index) => ({ at, index })).sort((a, b) => a.at - b.at);
+  }
+  return null;
+}
 
 export function invalidateBlocks(blocks: readonly ReadBlock[]) {
   indices.delete(blocks);
 }
 
-/** HTML tables can move markers out of source order. Keep their actual
- * page indices as well as the sorted offsets, and choose the last tie. */
+/** Ordered lookups use the live array. Invalidate and get a new lookup after changes.
+ * Tables can move marks, so keep page indices when sorting and choose the last tie. */
 export function bySource(blocks: readonly ReadBlock[]) {
-  let sorted = indices.get(blocks);
-  if (!sorted) {
-    sorted = blocks.map(({ at }, index) => ({ at, index })).sort((a, b) => a.at - b.at);
-    indices.set(blocks, sorted);
+  let order = indices.get(blocks);
+  if (order === undefined) {
+    order = sourceOrder(blocks);
+    indices.set(blocks, order);
   }
+  const sorted = order ?? blocks;
   const firstAfter = (pos: number) => {
     let start = 0,
       end = sorted.length;
@@ -28,7 +38,7 @@ export function bySource(blocks: readonly ReadBlock[]) {
     next: (pos: number) => sorted[firstAfter(pos)]?.at,
     lastShown(pos: number, shown: (index: number) => boolean) {
       for (let i = firstAfter(pos) - 1; i >= 0; i--) {
-        const { index } = sorted[i]!;
+        const index = order ? order[i]!.index : i;
         if (shown(index)) return index;
       }
       return -1;
