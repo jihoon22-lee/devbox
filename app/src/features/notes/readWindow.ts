@@ -4,6 +4,7 @@ import { foldCallout } from "./dressCallouts";
 import { liftMarks, type ReadBlock } from "./readMarks";
 import type { Section } from "./readSections";
 import { restingCallouts } from "./restingCallouts";
+import { mapRestingSelection, type SectionEntry } from "./restingFocus";
 import { restingText } from "./restingText";
 import { sanitizePreview } from "./safeHtml";
 
@@ -98,7 +99,7 @@ export function readWindow(
     for (const input of box.querySelectorAll<HTMLInputElement>("input[data-task]"))
       checkboxes.set(input.dataset.task!, input.checked);
   }
-  function materialize(i: number) {
+  function materialize(i: number, entry?: SectionEntry) {
     const slot = slots[i]!;
     const { part, box } = slot;
     const content = sanitizePreview(result.html.slice(part.start, part.end));
@@ -115,6 +116,12 @@ export function readWindow(
         if (previous[n] !== undefined && body instanceof HTMLElement) foldCallout(button, body, !previous[n]);
       }
     }
+    if (entry) {
+      entry.restore = mapRestingSelection(box, content, rows);
+      if (!entry.restore) return false;
+      expanded.delete(box);
+      box.removeAttribute("data-selection-end");
+    }
     box.removeAttribute("data-resting");
     if (box === host.ownerDocument.activeElement) box.tabIndex = -1;
     else box.removeAttribute("tabindex");
@@ -123,10 +130,11 @@ export function readWindow(
     slot.blocks = rows;
     active.add(i);
     slot.cancel = draw(box) || undefined;
+    return true;
   }
   const expanded = new Set<HTMLElement>();
   let initialized = false;
-  const refresh = (first: number, last: number, anchor?: HTMLElement, atEnd = false) => {
+  const refresh = (first: number, last: number, anchor?: HTMLElement, atEnd = false, entry?: SectionEntry) => {
     if (!initialized) {
       initialized = true;
       for (let i = 0; i < slots.length; i++) if (i < first || i > last) slots[i]!.rest();
@@ -185,9 +193,10 @@ export function readWindow(
       active.delete(index);
     }
     for (let i = Math.max(0, first); i <= Math.min(slots.length - 1, last); i++) {
-      if (active.has(i) || endpoints.has(slots[i]!.box)) continue;
-      materialize(i);
-      changed = true;
+      const { box } = slots[i]!;
+      const selected = endpoints.has(box);
+      if (active.has(i) || (selected && box !== entry?.target)) continue;
+      if (materialize(i, selected ? entry : undefined)) changed = true;
     }
     if (!changed && !resized) return false;
     if (changed) {
@@ -263,13 +272,15 @@ export function readWindow(
     const backward =
       event.relatedTarget instanceof Node &&
       !!(target.compareDocumentPosition(event.relatedTarget) & Node.DOCUMENT_POSITION_FOLLOWING);
-    refresh(index - 1, index + 1, target);
+    const entry: SectionEntry = { target };
+    refresh(index - 1, index + 1, target, false, entry);
     const controls = [
       ...target.querySelectorAll<HTMLElement>(
         'a[tabindex="0"], button:not(:disabled), input:not(:disabled), details > summary',
       ),
     ].filter((node) => !node.closest("[hidden]"));
     (backward ? controls.at(-1) : controls[0])?.focus();
+    entry.restore?.();
   };
   const stopEnd = end.watch(moved);
   host.ownerDocument.addEventListener("selectionchange", moved);

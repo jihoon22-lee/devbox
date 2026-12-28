@@ -73,6 +73,10 @@ export function restingText(groups: ReadingText[]): Node[] {
   });
 }
 
+export function restingSpan(node: Text, offset: number) {
+  return spans.get(node)?.find(({ start, stop }) => start <= offset && offset <= stop);
+}
+
 export function selectedLines(node: Text, range: Range) {
   const saved = spans.get(node);
   if (!saved) return;

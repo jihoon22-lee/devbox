@@ -1,31 +1,31 @@
-import { liftMarks, type ReadBlock } from "./readMarks";
+import { liftMarks, type ReadBlock, visitBlock } from "./readMarks";
 import type { Section } from "./readSections";
 import { groupLines } from "./restingText";
 import { sanitizePreview } from "./safeHtml";
 
 const block = /^(?:blockquote|div|li|p|tr|td|th|hr|pre|h[1-6])$/;
 
-// liftMarks wraps a top-level table in a horizontal scroller.
-function outer({ element }: ReadBlock) {
-  return element.parentElement?.hasAttribute("data-wide") ? element.parentElement : element;
-}
-
 /** Text of one source block, including any raw HTML siblings before the next mark. */
-function visibleText(first: HTMLElement, end?: HTMLElement) {
+export function visibleText(
+  rows: ReadBlock[],
+  index: number,
+  onText?: (node: Text, start: number, value: string) => void,
+) {
   let text = "";
   let separate = false;
-  const append = (value: string) => {
+  const append = (value: string, node?: Text) => {
     if (!value) return;
     if (separate && text && !text.endsWith("\n")) text += "\n";
+    if (node) onText?.(node, text.length, value);
     text += value;
     separate = false;
   };
   const visit = (node: Node, pre = false) => {
     if (node instanceof Text) {
-      if (pre) return append(node.data);
+      if (pre) return append(node.data, node);
       // Ignore line ends the writer adds between blocks and after a hard break.
       const value = node.previousSibling instanceof HTMLBRElement ? node.data.replace(/^\n/, "") : node.data;
-      if (!value.includes("\n") || value.trim()) append(value);
+      if (!value.includes("\n") || value.trim()) append(value, node);
       return;
     }
     if (!(node instanceof HTMLElement) || node.hidden || node.localName === "button") return;
@@ -39,7 +39,7 @@ function visibleText(first: HTMLElement, end?: HTMLElement) {
       for (let child = node.firstChild; child; child = child.nextSibling) visit(child, pre || node.localName === "pre");
     if (boundary) separate = true;
   };
-  for (let node: Node | null = first; node && node !== end; node = node.nextSibling) visit(node);
+  visitBlock(rows, index, visit);
   return text;
 }
 
@@ -65,8 +65,7 @@ export function restingCallouts(
   for (const line of lines) if (line.callout) visible.set(line.at, "");
   for (const [i, row] of rows.entries()) {
     if (!visible.has(row.at)) continue;
-    const following = rows[i + 1];
-    visible.set(row.at, visibleText(outer(row), following && outer(following)));
+    visible.set(row.at, visibleText(rows, i));
   }
   const groups = groupLines(lines, next, visible);
   if (!shown) part.groups = groups;

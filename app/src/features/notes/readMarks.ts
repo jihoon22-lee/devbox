@@ -70,6 +70,17 @@ export function liftMarks(root: DocumentFragment): ReadBlock[] {
   return blocks;
 }
 
+function outer({ element }: ReadBlock) {
+  return element.parentElement?.hasAttribute("data-wide") ? element.parentElement : element;
+}
+
+/** A top-level source mark can introduce several raw HTML siblings. */
+export function visitBlock(rows: readonly ReadBlock[], index: number, visit: (node: Node) => void) {
+  const following = rows[index + 1];
+  const end = following && outer(following);
+  for (let node: Node | null = outer(rows[index]!); node && node !== end; node = node.nextSibling) visit(node);
+}
+
 /** Whether a letter of `node` is inside `range`. An end before its first letter takes none. */
 function picked(node: Node, range: Range): boolean {
   if (!range.intersectsNode(node)) return false;
@@ -97,7 +108,13 @@ export function pickedBlocks(root: HTMLElement, blocks: readonly ReadBlock[], do
     const text = root.contains(range.commonAncestorContainer) ? selection.toString() : inside.toString();
     return text.trim() ? text : "";
   }
-  const starts = new Map(blocks.map(({ at, element }) => [element as Node, at]));
+  const starts = new Map<Node, number>();
+  for (const [i, row] of blocks.entries()) {
+    // Only windowed notes guarantee top-level marks in source order.
+    if (outer(row).parentElement?.hasAttribute("data-reading-section"))
+      visitBlock(blocks, i, (node) => starts.set(node, row.at));
+    else starts.set(row.element, row.at);
+  }
   const nodes = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, (node) => {
     if (node instanceof Text || node instanceof HTMLImageElement || node instanceof HTMLHRElement)
       return NodeFilter.FILTER_ACCEPT;
