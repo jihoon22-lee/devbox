@@ -1,5 +1,6 @@
 import { RpcError } from "../../../rpc/client";
 import { messageFor } from "../../../rpc/messages";
+import { mutationOptions } from "../../../rpc/mutationAttempt";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Button, Kbd } from "../../../ui";
 import { useKept } from "../../../workbench/kept";
@@ -64,7 +65,7 @@ export function Compose({
           setProblem("전송 결과를 저장하지 못해 초안을 남겼습니다.");
       };
       try {
-        sent = await prepareCli(capturedId, value, checkOnly);
+        sent = await prepareCli(client, capturedId, value, checkOnly);
         if (!sent) {
           setProblem("초안의 저장 상태가 달라 보내지 않았습니다. 다른 창의 글과 저장 공간을 확인하세요.");
           return;
@@ -73,7 +74,7 @@ export function Compose({
         const task = await client.call(
           "agents.send",
           { id: capturedId, text: value.trim() },
-          { clientRequestId: sent.requestId, ...(checkOnly && { retryOnly: true }) },
+          mutationOptions(client, sent, checkOnly),
         );
         // A historical receipt must not overwrite a newer task snapshot.
         if (checkOnly) refresh(capturedId);
@@ -81,7 +82,8 @@ export function Compose({
         await consume();
       } catch (error) {
         setFailure(error instanceof RpcError ? error : new RpcError("internal"));
-        if (error instanceof RpcError && error.code === "agents.delivery_unknown") {
+        if (error instanceof RpcError && error.code === "result_unknown") refresh(capturedId);
+        else if (error instanceof RpcError && error.code === "agents.delivery_unknown") {
           // The instruction is already reserved in history and may be delivered.
           // Consume this submission while preserving any later edit revision.
           await consume();

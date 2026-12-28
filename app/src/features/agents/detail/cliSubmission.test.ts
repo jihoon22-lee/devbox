@@ -1,4 +1,5 @@
 import { beforeEach, expect, test, vi } from "vitest";
+import { ProjectWire } from "../../projects/test-wire";
 
 const name = "devbox.agentDrafts";
 const task = "one";
@@ -15,7 +16,9 @@ async function otherWindow() {
   for (const [event, handler] of listeners.mock.calls)
     if (event === "storage") window.removeEventListener(event, handler);
   listeners.mockRestore();
-  return { ...drafts, prepareCli };
+  const { client } = new ProjectWire();
+  client.daemonId = "first";
+  return { ...drafts, prepareCli: prepareCli.bind(null, client) };
 }
 
 beforeEach(() => localStorage.clear());

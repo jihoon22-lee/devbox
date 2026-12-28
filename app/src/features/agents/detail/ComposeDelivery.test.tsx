@@ -1,3 +1,4 @@
+import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { type ErrorCode, RpcError } from "../../../rpc/client";
 import { RpcProvider } from "../../../rpc/RpcProvider";
@@ -34,6 +35,65 @@ beforeEach(async () => {
   await useDrafts.persist.rehydrate();
 });
 afterEach(cleanup);
+
+test("a new daemon cannot receive a CLI press that waited for the shared lock", async () => {
+  const { wire, requests } = await open();
+  edit(words);
+  let release!: () => void;
+  const held = navigator.locks.request(
+    key,
+    () =>
+      new Promise<void>((done) => {
+        release = done;
+      }),
+  );
+  await submit();
+  wire.client.daemonId = "restarted";
+  await act(async () => {
+    release();
+    await held;
+  });
+  expect(requests()).toHaveLength(0);
+  expect(saved().cliAttempts?.[id]).toBeUndefined();
+  expect(field()).toHaveValue(words);
+  expect(button()).toBeEnabled();
+});
+
+test.each(["restarted", "expired", "clock reset", "legacy", "wrong receipt", "lost response"])(
+  "after reopening a CLI draft, %s refreshes task state without another delivery",
+  async (problem) => {
+    const first = await open();
+    const start = Date.now();
+    const now = vi.spyOn(Date, "now").mockReturnValue(start);
+    edit(words);
+    await submit();
+    const stamp = stampOf(id);
+    first.view.unmount();
+    const record = saved();
+    if (problem === "legacy") delete record.cliReceipts;
+    if (problem === "wrong receipt")
+      record.cliReceipts = { [id]: { requestId: "other", sentAt: start, daemonId: "projects" } };
+    localStorage.setItem(key, JSON.stringify({ state: record, version: 0 }));
+    await useDrafts.persist.rehydrate();
+    const { wire, requests } = await open();
+    if (problem === "restarted") wire.client.daemonId = "restarted";
+    if (problem === "expired") now.mockReturnValue(start + 600_000);
+    if (problem === "clock reset") now.mockReturnValue(start - 1);
+    const refresh = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "전송 결과 확인" })));
+    if (problem === "lost response") {
+      expect(requests()).toMatchObject([{ type: "lookup", clientRequestId: stamp }]);
+      await act(async () =>
+        wire.deliver({ type: "response", id: requests()[0]!.id, error: { code: "result_unknown" } }),
+      );
+    } else expect(requests()).toHaveLength(0);
+    expect(refresh).toHaveBeenCalledWith({ queryKey: ["agents.get", { id }] });
+    expect(screen.getByRole("alert")).toHaveTextContent("이전 요청의 결과를 확인하지 못했습니다.");
+    expect(button()).toBeDisabled();
+    expect(saved().cliAttempts[id]).toBe(stamp);
+    expect(field()).toHaveValue(words);
+  },
+);
 
 test.each(["success", "unknown", "later edit", "refusal"])(
   "checking CLI delivery only looks up the original receipt (%s)",
@@ -98,6 +158,24 @@ test.each(["request_capacity", "invalid_params", "hello_required"])(
     expect(requests()).toHaveLength(2);
   },
 );
+
+test("the saved CLI receipt still blocks replay when only the attempt marker is lost", async () => {
+  const first = await open();
+  edit(words);
+  const original = stampOf(id);
+  await submit();
+  first.view.unmount();
+  const record = saved();
+  delete record.cliAttempts;
+  localStorage.setItem(key, JSON.stringify({ state: record, version: 0 }));
+  await useDrafts.persist.rehydrate();
+  const next = await open();
+  next.wire.client.daemonId = "new";
+  await submit();
+  expect(next.requests()).toHaveLength(0);
+  expect(saved().cliReceipts[id].requestId).toBe(original);
+  expect(button()).toBeDisabled();
+});
 
 test("a capacity refusal permits a new press without silently retrying", async () => {
   const { wire, requests } = await open();
