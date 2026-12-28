@@ -67,14 +67,12 @@ export function readWindow(
   const checkboxes = new Map<string, boolean>();
   const folded = new Map<number, boolean[]>();
   const active = new Set<number>();
-  const fragment = document.createDocumentFragment();
   let live = true;
   const slots = sections.map((part, i) => {
     const box = document.createElement("div");
     box.setAttribute("data-reading-section", String(i));
     const mark: ReadBlock = { at: part.at, element: box };
     marks.push(mark);
-    fragment.append(box);
     return {
       part,
       box,
@@ -84,7 +82,6 @@ export function readWindow(
     };
   });
   host.dataset.windowed = "";
-  host.replaceChildren(fragment);
 
   function rest(i: number, previews?: QuotePreviews) {
     const { part, box, mark, blocks } = slots[i]!;
@@ -144,7 +141,14 @@ export function readWindow(
       initialized = true;
       // Only the initial pass shares text labels. Never keep a detached DOM or a changed fold.
       const previews: QuotePreviews = new Map();
-      for (let i = 0; i < slots.length; i++) if (i < first || i > last) rest(i, previews);
+      // Fill off-screen sections before insertion. Visible ones need a connected box for draw().
+      const fragment = document.createDocumentFragment();
+      for (let i = 0; i < slots.length; i++) {
+        if (i < first || i > last) rest(i, previews);
+        fragment.append(slots[i]!.box);
+      }
+      host.replaceChildren(fragment);
+      moved();
     }
     const removed: number[] = [];
     const saved = anchor?.getBoundingClientRect().top;
@@ -257,7 +261,7 @@ export function readWindow(
   };
   let frame = 0;
   const moved = () => {
-    if (!live || frame) return;
+    if (!live || !initialized || frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
       const rect = viewport.getBoundingClientRect();
@@ -295,7 +299,6 @@ export function readWindow(
   const sizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(moved);
   sizes?.observe(viewport);
   sizes?.observe(host);
-  moved();
   return {
     marks,
     prepare,

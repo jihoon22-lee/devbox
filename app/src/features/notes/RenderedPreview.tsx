@@ -48,7 +48,8 @@ export function RenderedPreview({
   onNoteLink?(link: NoteLink): void;
   /** The box whose `[` is at `at` was pressed. `false` puts it back. */
   onTask?(at: number, checked: boolean): boolean;
-  /** The blocks of a note just drawn, before the browser paints them. */
+  /** Called before paint. Windowed blocks can still be detached here.
+   * Call prepare(at) before measuring them, or wait until this callback returns. */
   onDrawn?(blocks: ReadBlock[], prepare?: (at: number) => void): void;
   scrollRef?: Ref<HTMLElement>;
 }) {
