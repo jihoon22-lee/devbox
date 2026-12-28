@@ -510,10 +510,8 @@ it.each([1, 0.9, 1.5])("saves and restores the 100th line of a pending list at z
 it("keeps only coarse previews on a long return and opens one normal part at a time", () => {
   vi.useFakeTimers();
   const task = new Map<string, unknown>();
-  const text = Array.from(
-    { length: 1600 },
-    (_, n) => `## 제목 ${n}\n\n본문 ${n}\n\n| 항목 |\n|---|\n| 값 ${n} |\n\n~~~\nx = ${n};\n~~~\n\n`,
-  ).join("");
+  const unit = (n: number) => `## 제목 ${n}\n\n본문 ${n}\n\n| 항목 |\n|---|\n| 값 ${n} |\n\n~~~\nx = ${n};\n~~~\n\n`;
+  const text = Array.from({ length: 1600 }, (_, n) => unit(n)).join("");
   const reading = read(text, true);
   rememberReading(task, "1:answer", reading);
   const ui = (words: string) => (
@@ -526,6 +524,8 @@ it("keeps only coarse previews on a long return and opens one normal part at a t
   expect(watched.size).toBeLessThan(reading.chunks.length / 150);
   expect(container.textContent).toContain("본문 954");
   const parts = () => container.querySelectorAll("[data-part]");
+  expect([...parts()].at(-1)!.childElementCount).toBeLessThanOrEqual(12);
+  expect([...parts()].at(-1)!.textContent).toContain("x = 1599;");
   const [first, second] = parts();
   const selected = getSelection()!;
   selected.selectAllChildren(first!);

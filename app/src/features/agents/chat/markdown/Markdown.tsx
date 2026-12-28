@@ -47,6 +47,8 @@ const MANY_CHUNKS = 1024;
 // A warm megabyte answer can otherwise create hundreds of observers' targets
 // before the first new line is shown. Split into normal parts on approach.
 const PREVIEW_GROUP = 6;
+// Only the tail of a restored answer is formatted before observation.
+const RETURN_CHUNKS = 12;
 
 type ChunksOfText = readonly (readonly Block[])[];
 
@@ -61,10 +63,10 @@ function fitsScreen(chunks: ChunksOfText, from: number, end: number) {
   return true;
 }
 
-function endOf(chunks: ChunksOfText, from: number) {
+function endOf(chunks: ChunksOfText, from: number, limit = TOGETHER) {
   let count = 0;
   let end = from;
-  while (end < chunks.length && end < from + TOGETHER && count < ITEMS) {
+  while (end < chunks.length && end < from + limit && count < ITEMS) {
     const chunk = chunks[end++]!;
     const first = chunk[0];
     count += first?.kind === "items" ? first.items.length : chunk.length;
@@ -256,7 +258,11 @@ export function Markdown({
   const many = chunks.length >= MANY_CHUNKS && typeof IntersectionObserver !== "undefined";
   const parts: ReactNode[] = [];
   for (let from = 0; from < chunks.length; ) {
-    const next = endOf(chunks, from);
+    // The mount-time boundary stays fixed while an answer grows. A long
+    // subsequent stream can go back to normal groups without changing an
+    // earlier chunk's parent or breaking a selection.
+    const tail = groupUntil > 0 && from + TOGETHER >= groupUntil && from < groupUntil + 2 * TOGETHER;
+    const next = endOf(chunks, from, tail ? RETURN_CHUNKS : TOGETHER);
     let end = next;
     if (from < groupUntil && (anchor === undefined || from > anchor + TOGETHER || next <= anchor)) {
       const limit = Math.min(
