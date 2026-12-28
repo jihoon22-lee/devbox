@@ -1,11 +1,12 @@
 //! A line outlives any one parent. Its spent starts never belong to a task
 //! that can be deleted, and a continuation never inherits permission.
 mod legacy;
+pub(super) use legacy::sibling_lines;
 
 use super::{
     again::{self, Full},
     settings,
-    store::{Stored, forget_unused_line},
+    store::{DelegationRow, Stored, forget_unused_line},
 };
 use crate::{
     AgentMode, AgentTask, AgentsError,
@@ -220,13 +221,45 @@ fn checked_budget<T>(result: rusqlite::Result<T>) -> rusqlite::Result<Result<T, 
 
 pub(super) fn preview(
     tx: &Transaction<'_>,
-    task: &AgentTask,
+    id: &str,
     line: Option<&str>,
 ) -> rusqlite::Result<Result<Option<u32>, AgentsError>> {
-    if task.state == AgentState::Closed || task.imported || task.delegated_by.is_some() {
-        return Ok(Ok(None));
-    }
-    checked_budget(legacy::Family::preview(tx, &task.id, line))
+    checked_budget(legacy::Family::preview(tx, id, line))
+}
+
+pub(super) struct Budget {
+    pub used: u32,
+    pub uncertain: bool,
+}
+
+// An existing grant must remain visible for revocation and stopping children.
+// With conflicting legacy lines only the local count is known. Mark it as such
+// so neither view presents it as the family's remaining allowance.
+pub(super) fn budget(
+    tx: &Transaction<'_>,
+    task: &AgentTask,
+    row: Option<&DelegationRow>,
+) -> rusqlite::Result<Budget> {
+    let line = row.map(|row| row.line.as_str());
+    let resolved =
+        if task.state == AgentState::Closed || task.imported || task.delegated_by.is_some() {
+            Ok(None)
+        } else {
+            preview(tx, &task.id, line)?
+        };
+    let used = match (&resolved, line) {
+        (Ok(Some(used)), _) => *used,
+        (_, Some(line)) => {
+            tx.query_row("SELECT used FROM agents_lines WHERE line=?1", [line], |r| {
+                r.get(0)
+            })?
+        }
+        (_, None) => 0,
+    };
+    Ok(Budget {
+        used,
+        uncertain: resolved.is_err(),
+    })
 }
 
 /// An already open v1.1.0 chat can receive its first grant without resuming
