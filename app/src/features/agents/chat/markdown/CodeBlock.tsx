@@ -11,7 +11,7 @@ import { FOLD_OVER } from "./cut";
 import { deferredParts } from "./deferredParts";
 import { codeParser, colouredPart, paint, parseCode, type Segment, tokenStyle } from "./highlight";
 import s from "./Markdown.module.css";
-import { own } from "./own";
+import { hasPrefix, own } from "./own";
 import type { Block } from "./read";
 
 const FOLDED = 30;
@@ -67,7 +67,7 @@ function usePainted(code: string, parser: Parser | undefined, open: boolean, sav
   const last = useRef<Painted | undefined>(saved);
   return useMemo(() => {
     const before = last.current;
-    const earlier = before && before.parser === parser && code.startsWith(before.code) ? before : undefined;
+    const earlier = before && before.parser === parser && hasPrefix(code, before.code) ? before : undefined;
     if (earlier && earlier.code === code && earlier.open === open) return earlier;
     // Once beyond the highlight limit, new text cannot change the prefix the parser gets.
     const capped = earlier && earlier.parsed.length < earlier.code.length;

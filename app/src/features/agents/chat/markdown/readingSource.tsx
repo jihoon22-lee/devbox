@@ -1,5 +1,6 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import s from "./Markdown.module.css";
+import { hasPrefix } from "./own";
 
 // Let the browser skip layout of distant source text while the Markdown parser
 // catches up. Slices are plain text, including any link or raw HTML syntax.
@@ -48,7 +49,7 @@ export function useReadingSource(text: string, waiting: boolean, height?: number
   const box = useRef<HTMLDivElement>(null);
   const pressed = useRef(false);
   const [saved, save] = useState<Held>();
-  const keep = saved && text.startsWith(saved.text) ? saved : undefined;
+  const keep = saved && hasPrefix(text, saved.text) ? saved : undefined;
   const showing = waiting || !!keep;
   useLayoutEffect(() => {
     if (saved && !keep) {

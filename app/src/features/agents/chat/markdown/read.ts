@@ -2,7 +2,7 @@
 import { type SyntaxNode, Tree, TreeFragment } from "@lezer/common";
 import { type Cut, cutSlowly, finishedPieces, type Piece, source } from "./cut";
 import { hold } from "./hold";
-import { own } from "./own";
+import { hasPrefix, own } from "./own";
 import { parser } from "./parser";
 
 /** The names of reference links (lower case, single spaces) and their addresses. */
@@ -422,7 +422,7 @@ function chunksOf(blocks: Block[], stayed: number, state: State | undefined, old
 }
 
 export function* readSlowly(text: string, open: boolean, before?: Reading, long?: number): Generator<void, Reading> {
-  const old = before && text.startsWith(before.text) ? before : undefined;
+  const old = before && hasPrefix(text, before.text) ? before : undefined;
   const state = old && kept.get(old);
   const pieces = yield* cutSlowly(text, state?.cut, long);
   // A final fence can already be complete but still be the held end of an open answer.

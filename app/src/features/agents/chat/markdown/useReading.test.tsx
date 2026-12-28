@@ -132,3 +132,22 @@ it("returns a completed answer without parsing it again or hiding its unfinished
   const open = mount(text, task, true);
   expect(open.result.current?.blocks.at(-1)).toMatchObject({ text: "**last**" });
 });
+
+it("does not scan a long prefix with startsWith while still rejecting a changed middle", () => {
+  const task = new Map<string, unknown>();
+  const prefix = head + "끝🙂";
+  const first = mount(prefix, task);
+  const block = first.result.current!.blocks[0];
+  first.unmount();
+  const check = vi.spyOn(String.prototype, "startsWith");
+  const next = mount(prefix + " 새 글", task);
+  const scans = check.mock.calls.filter(([search]) => search === prefix).length;
+  check.mockRestore();
+  expect(scans).toBe(0);
+  expect(next.result.current!.blocks[0]).toBe(block);
+  next.unmount();
+  const changed = prefix.replace("xxx", "xyz") + " 새 글 추가";
+  const replaced = mount(changed, task);
+  expect(replaced.result.current!.blocks[0]).not.toBe(block);
+  expect(replaced.result.current!.blocks[1]).toMatchObject({ code: expect.stringContaining("xyz") });
+});

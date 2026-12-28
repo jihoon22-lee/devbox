@@ -4,7 +4,7 @@ import { highlightTree, tagHighlighter, tags } from "@lezer/highlight";
 import type { CSSProperties } from "react";
 import { loadLanguage } from "../../../../ui/code/languages";
 import { tokenColors } from "../../../../ui/code/theme";
-import { own } from "./own";
+import { hasPrefix, own } from "./own";
 
 /** The parser gets no more than this: from the first line past a limit on, the code stays without colour. */
 const LINES = 5000;
@@ -32,7 +32,7 @@ export async function codeParser(name: string): Promise<Parser | null> {
 /** `before` is an earlier parse of the start of this code. */
 export function parseCode(parser: Parser, code: string, before?: { code: string; tree: Tree }): Tree {
   if (before?.code === code) return before.tree;
-  if (!before || !code.startsWith(before.code)) return parser.parse(code);
+  if (!before || !hasPrefix(code, before.code)) return parser.parse(code);
   // The last line may go on.
   const same = before.code.lastIndexOf("\n") + 1;
   const fragments = TreeFragment.applyChanges(TreeFragment.addTree(before.tree), [

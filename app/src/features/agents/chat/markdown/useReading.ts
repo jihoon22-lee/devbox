@@ -1,5 +1,6 @@
 import { startTransition, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { OpenedContext, previousReading, rememberReading } from "../opened";
+import { hasPrefix } from "./own";
 import { type Reading, read, readSlowly } from "./read";
 
 /** A large unread portion is read in slices, even if the answer is still open. */
@@ -19,7 +20,7 @@ interface Last {
 /** A shorter answer can still hold thousands of small blocks. Count only new lines, up to the limit. */
 function needsTurns(text: string, before: Reading | undefined) {
   if (text.length < LINES) return false;
-  let at = before && text.startsWith(before.text) ? before.text.length : 0;
+  let at = before && hasPrefix(text, before.text) ? before.text.length : 0;
   if (text.length - at > LONG) return true;
   if (text.length - at < LINES) return false;
   for (let lines = 0; lines < LINES; lines++) {
@@ -56,7 +57,7 @@ export function useReading(text: string, open: boolean, keep: string): Reading |
         // cannot reuse those blocks, so stop reading the old answer at the very next slice.
         if (checked !== latest.current) {
           checked = latest.current;
-          if (!checked.text.startsWith(target.text)) {
+          if (!hasPrefix(checked.text, target.text)) {
             target = checked;
             steps = readSlowly(target.text, target.open, before);
           }
@@ -92,5 +93,5 @@ export function useReading(text: string, open: boolean, keep: string): Reading |
   // Keep the committed nodes (and the browser's selection) only for a verified append.
   const mounted = last.current?.reading;
   // One without a word would leave a row that can be selected and has nothing to copy.
-  return reading ?? (mounted?.chunks.length && text.startsWith(mounted.text) ? mounted : undefined);
+  return reading ?? (mounted?.chunks.length && hasPrefix(text, mounted.text) ? mounted : undefined);
 }

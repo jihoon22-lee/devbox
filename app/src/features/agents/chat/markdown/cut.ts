@@ -1,7 +1,7 @@
 // Splits an answer before it is parsed, so that one huge block never has to be parsed again as it grows.
 // The lines are read the way `@lezer/markdown` reads them: the pieces must give the blocks of the whole text.
 
-import { own } from "./own";
+import { hasPrefix, own } from "./own";
 
 /** A code block with more lines than this is folded. */
 export const FOLD_OVER = 40;
@@ -460,7 +460,7 @@ export const source = (text: string, { from, to }: Piece) =>
 
 /** `long` is how long a piece of Markdown may grow before it is cut at the next place where nothing is open. */
 export function* cutSlowly(text: string, before?: Cut, long = LONG): Generator<void, Cut> {
-  const old = before && text.startsWith(before.text) ? before : undefined;
+  const old = before && hasPrefix(text, before.text) ? before : undefined;
   const resume = old && committed.get(old);
   let state = resume ? copy(resume.state) : start();
   const finished = state.done.length;
