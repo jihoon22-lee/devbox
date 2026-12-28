@@ -105,14 +105,11 @@ export function TerminalView({
     });
     const fit = new FitAddon();
     const sink = terminalSink(term);
-    const search = new SearchAddon();
     term.loadAddon(fit);
-    term.loadAddon(search);
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = "11";
     term.loadAddon(new WebLinksAddon((_event, uri) => external(uri)));
     termRef.current = term;
-    searchRef.current = search;
     const fitView = () => {
       if (!disposed && opened && !preview) fit.fit();
     };
@@ -183,7 +180,14 @@ export function TerminalView({
       extendedKeys: () => link.extendedKeys,
       warn,
       fitView,
-      search: () => setSearching(true),
+      search: () => {
+        if (!searchRef.current) {
+          const search = new SearchAddon();
+          term.loadAddon(search);
+          searchRef.current = search;
+        }
+        setSearching(true);
+      },
     });
     const updateFont = () => {
       if (disposed) return;

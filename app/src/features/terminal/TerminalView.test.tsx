@@ -225,6 +225,34 @@ test("font load completing after teardown never opens or attaches a disposed ter
   expect(mock.terms[0].open).not.toHaveBeenCalled();
   expect(mock.links[0].open).not.toHaveBeenCalled();
 });
+test("only a search request loads the addon, once per terminal even when reopened", async () => {
+  const view = render(<TerminalView id="one" />);
+  await flush();
+  const search = (index: number) => {
+    const key = new KeyboardEvent("keydown", { code: "KeyF", ctrlKey: true, shiftKey: true });
+    act(() => mock.terms[index].events.key(key));
+  };
+  const input = () => screen.getByRole("textbox", { name: "터미널 검색" });
+  expect(mock.searches).toHaveLength(0);
+  search(0);
+  expect(input()).toHaveFocus();
+  expect(mock.terms[0].loadAddon).toHaveBeenCalledWith(mock.searches[0]);
+  fireEvent.keyDown(input(), { key: "Escape" });
+  search(0);
+  expect(input()).toHaveFocus();
+  expect(mock.searches).toHaveLength(1);
+  view.rerender(<TerminalView id="two" />);
+  await flush();
+  search(0);
+  expect(screen.queryByRole("textbox", { name: "터미널 검색" })).toBeNull();
+  expect(mock.searches).toHaveLength(1);
+  search(1);
+  expect(mock.searches).toHaveLength(2);
+  expect(mock.terms[1].loadAddon).toHaveBeenCalledWith(mock.searches[1]);
+  fireEvent.change(input(), { target: { value: "row" } });
+  expect(mock.searches[1].findNext).toHaveBeenCalledWith("row", { incremental: true });
+  expect(mock.searches[0].findNext).not.toHaveBeenCalled();
+});
 test("DOM option skips WebGL and terminal search owns focus/Enter/Shift+Enter/Escape", async () => {
   window.history.replaceState({}, "", "/?renderer=dom");
   render(<TerminalView id="t1" />);
