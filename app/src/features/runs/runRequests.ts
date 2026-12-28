@@ -9,7 +9,7 @@ export type RunAction =
   | { kind: "start"; owner: RunOwner; id: string }
   | { kind: "remove"; owner: RunOwner; id: string; expected: Definition }
   | { kind: "restart"; owner: RunOwner; id: string; runId: string }
-  | { kind: "container"; params: ContainerActionParams };
+  | { kind: "container"; shownId: string; params: ContainerActionParams };
 
 export interface RunFailure {
   error: RpcError;
@@ -18,27 +18,36 @@ export interface RunFailure {
   moved?: { owner: RunOwner; id: string };
 }
 
+// Keep the row's exact ID across state changes and an undo that uses Docker's full ID.
+function actionKey(action: RunAction) {
+  return action.kind === "container" ? hashKey([action.kind, action.shownId, action.params.action]) : hashKey([action]);
+}
+
 function createRequests() {
   const state = createStore<{ busy: boolean; failed?: RunFailure }>(() => ({ busy: false }));
-  const uncertain = new Map<string, MutationIntent>();
+  const uncertain = new Map<string, { intent: MutationIntent; action: RunAction }>();
   // The list runs one action at a time. Its mutation hook borrows just that action's identity.
   const retained: { current: MutationIntent | null } = { current: null };
   const begin = (action: RunAction) => {
     if (state.getState().busy) return;
-    const key = hashKey([action]);
-    retained.current = uncertain.get(key) ?? null;
+    const key = actionKey(action);
+    const previous = uncertain.get(key);
+    retained.current = previous?.intent ?? null;
     state.setState({ busy: true, failed: undefined });
-    return () => {
-      if (retained.current?.ambiguous) uncertain.set(key, retained.current);
-      else uncertain.delete(key);
+    const finish = () => {
+      // The RPC lookup requires the exact original params, even after another lost reply.
+      if (retained.current?.ambiguous) {
+        uncertain.set(key, { intent: retained.current, action: previous?.action ?? action });
+      } else uncertain.delete(key);
       retained.current = null;
       state.setState({ busy: false });
     };
+    return { previous: previous?.action, finish };
   };
   const release = (failure: RunFailure) => {
     const { busy, failed } = state.getState();
     if (busy || failed !== failure || !failure.action) return false;
-    uncertain.delete(hashKey([failure.action]));
+    uncertain.delete(actionKey(failure.action));
     state.setState({ failed: undefined });
     return true;
   };

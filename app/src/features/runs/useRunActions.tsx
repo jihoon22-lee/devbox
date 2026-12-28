@@ -30,6 +30,15 @@ import { ScheduleReview } from "./ScheduleReview";
 /** As long as the app waits for other reads before it gives up. */
 const READ_MS = 5_000;
 
+/** A lookup confirms a past change. It cannot describe the current state or start an undo window. */
+function previousSuccess(name: string, action: string) {
+  useToasts.getState().push({
+    tone: "info",
+    title: `‘${name}’ ${action} · 이전 요청이 성공한 것을 확인했습니다.`,
+    body: "목록에서 현재 상태를 확인해 주세요.",
+  });
+}
+
 /** A definition read at the press, with what a delete has to say about it. */
 interface Picked {
   owner: RunOwner;
@@ -174,16 +183,16 @@ export function useRunActions(
       failed: { error, moved: movedStep(error, owner), action: error.code === "result_unknown" ? action : undefined },
     });
   };
-  const perform = async (action: RunAction, operation: () => Promise<void>) => {
-    const finish = requests.begin(action);
-    if (!finish) return;
+  const perform = async (action: RunAction, operation: (previous?: RunAction) => Promise<void>) => {
+    const request = requests.begin(action);
+    if (!request) return;
     setNotice(undefined);
     try {
-      await operation();
+      await operation(request.previous);
     } catch (failure) {
       fail(failure, action.kind === "start" || action.kind === "restart" ? action.owner : undefined, action);
     } finally {
-      finish();
+      request.finish();
     }
   };
   // Reads the definition for a dialog. The buttons stay enabled, so the focus stays on the row.
@@ -215,30 +224,36 @@ export function useRunActions(
       if (reading.current === abort) reading.current = undefined;
     }
   };
-  const restartRun = (run: Run) => {
-    const owner = ownerOf(run);
-    return perform({ kind: "restart", owner, id: run.defId, runId: run.id }, async () => {
-      const result = await withTrust(owner, () => restart.mutateAsync({ runId: run.id }));
-      if (result) {
-        onRun(result, run.id);
-        await refresh(owner, result.id);
-      }
+  const launch = (action: Extract<RunAction, { kind: "start" | "restart" }>, previousId?: string) =>
+    perform(action, async (previous) => {
+      const { owner, id } = action;
+      const submit = () =>
+        action.kind === "start"
+          ? start.mutateAsync({ ...ownedBy(owner), id, worktree: null })
+          : restart.mutateAsync({ runId: action.runId });
+      // A historical refusal must not turn a lookup into a new run through the approval retry.
+      const result = previous ? await submit() : await withTrust(owner, submit);
+      if (!result) return;
+      if (previous) previousSuccess(id, action.kind === "start" ? "시작" : "재시작");
+      else onRun(result, previousId);
+      await refresh(owner, result.id);
     });
-  };
   const stopRun = (run: Run, undoable: boolean) =>
-    perform({ kind: "stop", runId: run.id }, async () => {
+    perform({ kind: "stop", runId: run.id }, async (previous) => {
       const result = await stop.mutateAsync({ runId: run.id });
-      useToasts.getState().push({
-        tone: "info",
-        title: `${run.defId} 중지됨`,
-        ...(undoable && run.kind === "service" && liveRun(run)
-          ? { undo: () => requestRunStopUndo({ run: result, client, generation }) }
-          : {}),
-      });
+      if (previous) previousSuccess(run.defId, "중지");
+      else
+        useToasts.getState().push({
+          tone: "info",
+          title: `${run.defId} 중지됨`,
+          ...(undoable && run.kind === "service" && liveRun(run)
+            ? { undo: () => requestRunStopUndo({ run: result, client, generation }) }
+            : {}),
+        });
       await refresh(ownerOf(run), result.id);
     });
   const deleteDefinition = ({ owner, definition }: Picked) =>
-    perform({ kind: "remove", owner, id: definition.def.id, expected: definition }, async () => {
+    perform({ kind: "remove", owner, id: definition.def.id, expected: definition }, async (previous) => {
       try {
         await undefine.mutateAsync({ ...ownedBy(owner), id: definition.def.id, expected: definition });
       } catch (error) {
@@ -251,7 +266,8 @@ export function useRunActions(
         throw error;
       }
       await refresh(owner);
-      useToasts.getState().push({ tone: "info", title: `${definition.def.id} 정의 삭제됨` });
+      if (previous) previousSuccess(definition.def.id, "정의 삭제");
+      else useToasts.getState().push({ tone: "info", title: `${definition.def.id} 정의 삭제됨` });
     });
   const readContainers = () => qc.invalidateQueries({ queryKey: ["runtime.containers"] });
   // A refusal means that the list is old: it is read at once, whatever the reason.
@@ -265,39 +281,40 @@ export function useRunActions(
       throw error;
     }
   };
-  const containerAction = (kind: "start" | "stop" | "restart", row: ContainerInfo) => {
-    const params = { id: row.id, action: kind, expect: { state: row.state } };
-    void perform({ kind: "container", params }, async () => {
-      const result = await act(params);
+  const containerAction = (row: Pick<ContainerInfo, "id" | "name">, params: ContainerActionParams, undoing = false) => {
+    const { id: shownId, name } = row;
+    const daemonId = client.daemonId;
+    void perform({ kind: "container", shownId, params }, async (previous) => {
+      const result = await act(previous?.kind === "container" ? previous.params : params);
+      const label = params.action === "stop" ? "중지" : params.action === "start" ? "시작" : "재시작";
+      if (previous) return previousSuccess(name, label);
+      if (undoing) return;
+      const undo = result.undo;
+      const undoStop = (startParams: ContainerActionParams) => {
+        if (client.state !== "ready" || client.daemonId !== daemonId) {
+          useToasts.getState().push({
+            tone: "warn",
+            title: "연결이 바뀌어 중지를 되돌리지 않았습니다. 컨테이너 상태를 다시 확인하세요.",
+          });
+          return;
+        }
+        containerAction({ id: shownId, name }, startParams, true);
+      };
       useToasts.getState().push({
         tone: "info",
-        title: `${row.name} ${kind === "stop" ? "중지됨" : kind === "start" ? "시작됨" : "재시작됨"}`,
-        ...(result.undo && kind === "stop"
-          ? {
-              undo: () =>
-                void perform({ kind: "container", params: result.undo! }, async () => {
-                  await act(result.undo!);
-                }),
-            }
-          : {}),
+        title: `${name} ${label}됨`,
+        ...(undo && params.action === "stop" ? { undo: () => undoStop(undo) } : {}),
       });
     });
   };
   const moved = failed?.moved;
   return {
-    start: (owner, id, previousId) =>
-      void perform({ kind: "start", owner, id }, async () => {
-        const result = await withTrust(owner, () => start.mutateAsync({ ...ownedBy(owner), id, worktree: null }));
-        if (result) {
-          onRun(result, previousId);
-          await refresh(owner, result.id);
-        }
-      }),
+    start: (owner, id, previousId) => void launch({ kind: "start", owner, id }, previousId),
     stop: (run, undoable = true) => {
       if (run.kind !== "service") setConfirm(run);
       else void stopRun(run, undoable);
     },
-    restart: (run) => void restartRun(run),
+    restart: (run) => void launch({ kind: "restart", owner: ownerOf(run), id: run.defId, runId: run.id }, run.id),
     edit: (owner, id) => void pick(owner, id, setEditing),
     review: setReviewing,
     remove: (owner, id, run) => {
@@ -307,7 +324,7 @@ export function useRunActions(
       }
       void pick(owner, id, setDeleting);
     },
-    containerAction,
+    containerAction: (action, row) => containerAction(row, { id: row.id, action, expect: { state: row.state } }),
     busy: busy || trust.pending,
     feedback: (
       <>

@@ -134,22 +134,23 @@ test("a new restart still uses the selected run and waits for another press in i
   expect(wire.request("runtime.restart", 1)).toMatchObject({ type: "request", params: { runId: runFixture.id } });
 });
 
+const confirmDelete = async () => {
+  const dialog = await screen.findByRole("dialog", { name: "서비스 정의 삭제" });
+  await userEvent.click(within(dialog).getByRole("button", { name: "삭제" }));
+};
+
 test("releasing a deletion still requires a new definition read and confirmation", async () => {
   const wire = new RunWire();
   wire.runs = [];
   await show(wire);
-  const confirm = async () => {
-    const dialog = await screen.findByRole("dialog", { name: "서비스 정의 삭제" });
-    await userEvent.click(within(dialog).getByRole("button", { name: "삭제" }));
-  };
   await menu("삭제");
-  await confirm();
+  await confirmDelete();
   await act(async () => wire.reject("runtime.undefine", "result_unknown"));
   await press(newRequest);
   expect(wire.requests("runtime.list")).toHaveLength(2);
   await menu("삭제");
   expect(wire.requests("runtime.undefine")).toHaveLength(1);
-  await confirm();
+  await confirmDelete();
   expect(wire.requests("runtime.list")).toHaveLength(3);
   expect(wire.requests("runtime.undefine")).toHaveLength(2);
   expect(wire.request("runtime.undefine", 1)).toMatchObject({ type: "request", params: { expected: wire.defs[0] } });
@@ -173,6 +174,234 @@ test("unavailable Docker does not confirm a container action from the cached lis
     type: "request",
     params: { id: wire.containers[0]!.id, action: "stop", expect: { state: "running" } },
   });
+});
+
+test("a container that starts restarting after a disconnect still looks up the original restart", async () => {
+  const wire = new RunWire();
+  const method = "runtime.container_action";
+  await show(wire);
+  await press("owned-container 재시작");
+  const first = wire.request(method);
+  await act(async () => wire.close());
+  expect(await list().findByRole("alert")).toHaveTextContent("연결이 끊겨");
+  wire.containers[0]!.state = "restarting";
+  await act(async () => wire.connect());
+  await list().findByText(/재시작 중 ·/);
+  await press("owned-container 재시작");
+  const lookup = { type: "lookup", clientRequestId: first.clientRequestId, params: first.params };
+  expect(wire.request(method, 1)).toMatchObject(lookup);
+  await act(async () => wire.reject(method, "result_unknown"));
+  await waitFor(() => expect(list().getByRole("alert")).toHaveTextContent(/owned-container.*재시작 중/));
+  // A second lookup must still use the initial state, even after refreshing the row again.
+  await press("owned-container 재시작");
+  expect(wire.request(method, 2)).toMatchObject(lookup);
+  wire.containers[0]!.state = "paused";
+  await act(async () => wire.reject(method, "result_unknown"));
+  await waitFor(() => expect(list().getByRole("alert")).toHaveTextContent(/owned-container.*일시중지됨/));
+  await press(newRequest);
+  expect(wire.requests(method)).toHaveLength(3);
+  await list().findByText(/일시중지됨 ·/);
+  await press("owned-container 재시작");
+  expect(wire.request(method, 3)).toMatchObject({
+    type: "request",
+    params: { id: wire.containers[0]!.id, action: "restart", expect: { state: "paused" } },
+  });
+  expect(wire.request(method, 3).clientRequestId).not.toBe(first.clientRequestId);
+});
+
+test("a container stop cannot be released while a fresh read finds it stopped", async () => {
+  const wire = new RunWire();
+  await show(wire);
+  await press("owned-container 중지");
+  wire.containers[0]!.state = "exited";
+  await act(async () => wire.reject("runtime.container_action", "result_unknown"));
+  await waitFor(() => expect(list().getByRole("alert")).toHaveTextContent(/owned-container.*중지됨/));
+  expect(chooseNew()).toBeNull();
+  wire.containers[0]!.state = "restarting";
+  await press("상태 다시 확인");
+  await list().findByRole("button", { name: newRequest });
+  expect(wire.requests("runtime.container_action")).toHaveLength(1);
+});
+
+// Docker lists a short ID. The daemon checks that exact row and gives undo the full ID.
+const shownId = "0123456789ab";
+const fullId = shownId + "a".repeat(52);
+const fullUndo = { id: fullId, action: "start", expect: { state: "exited" } };
+const containerMethod = "runtime.container_action";
+
+const stopWithUndo = async (wire: RunWire) => {
+  await press("owned-container 중지");
+  expect(wire.request(containerMethod, -1)).toMatchObject({
+    type: "request",
+    params: { id: shownId, action: "stop" },
+  });
+  wire.containers[0]!.state = "exited";
+  await act(async () => wire.reply(containerMethod, { id: shownId, action: "stop", undo: fullUndo }));
+  return screen.findByRole("button", { name: "되돌리기" });
+};
+
+test("a full ID undo still checks the unresolved start of the listed short ID", async () => {
+  const wire = new RunWire();
+  const row = wire.containers[0]!;
+  row.id = shownId;
+  row.state = "created";
+  await show(wire);
+  await press("owned-container 시작");
+  const first = wire.request(containerMethod);
+  row.state = "running";
+  await act(async () => wire.reject(containerMethod, "result_unknown"));
+  await list().findByText(/실행 중 · Up/);
+  await userEvent.click(await stopWithUndo(wire));
+  expect(wire.request(containerMethod, 2)).toMatchObject({
+    type: "lookup",
+    clientRequestId: first.clientRequestId,
+    params: first.params,
+  });
+});
+
+test("a lost full ID undo recovers on the listed short ID and preserves the full lookup params", async () => {
+  const wire = new RunWire();
+  wire.containers[0]!.id = shownId;
+  await show(wire);
+  await userEvent.click(await stopWithUndo(wire));
+  const undo = wire.request(containerMethod, 1);
+  expect(undo).toMatchObject({ type: "request", params: fullUndo });
+  await act(async () => wire.reject(containerMethod, "result_unknown"));
+  await waitFor(() => expect(list().getByRole("alert")).not.toHaveTextContent("현재 상태 확인 중"));
+  expect.soft(list().getByRole("alert")).toHaveTextContent(/owned-container.*시작.*중지됨/);
+  expect.soft(chooseNew()).toBeEnabled();
+  await press("owned-container 시작");
+  expect(wire.request(containerMethod, 2)).toMatchObject({
+    type: "lookup",
+    clientRequestId: undo.clientRequestId,
+    params: fullUndo,
+  });
+  await act(async () => wire.reject(containerMethod, "result_unknown"));
+  await press(newRequest);
+  expect(wire.requests(containerMethod)).toHaveLength(3);
+  await press("owned-container 시작");
+  expect(wire.request(containerMethod, 3)).toMatchObject({
+    type: "request",
+    params: { id: shownId, action: "start", expect: { state: "exited" } },
+  });
+});
+
+test("two listed full IDs with the same prefix keep separate starts", async () => {
+  const wire = new RunWire();
+  const row = wire.containers[0]!;
+  row.id = fullId;
+  row.state = "exited";
+  const sibling = { ...row, name: "sibling", id: shownId + "b".repeat(52) };
+  wire.containers.push(sibling);
+  await show(wire);
+  await press("owned-container 시작");
+  await act(async () => wire.reject(containerMethod, "result_unknown"));
+  await list().findByRole("button", { name: newRequest });
+  await press("sibling 시작");
+  expect(wire.request(containerMethod, 1)).toMatchObject({
+    type: "request",
+    params: { id: sibling.id, action: "start" },
+  });
+});
+
+test("a container stop undo does not start anything on a replacement daemon", async () => {
+  const wire = new RestartWire();
+  wire.containers[0]!.id = shownId;
+  await show(wire);
+  await stopWithUndo(wire);
+  await act(async () => wire.close());
+  wire.daemon = "after";
+  await act(async () => wire.connect());
+  await waitFor(() => expect(wire.client.state).toBe("ready"));
+  expect(wire.client.daemonId).toBe("after");
+  await userEvent.click(screen.getByRole("button", { name: "되돌리기" }));
+  expect(wire.requests(containerMethod)).toHaveLength(1);
+  expect(await screen.findByText(/연결이 바뀌어 중지를 되돌리지 않았습니다/)).toBeVisible();
+});
+
+const expectPastSuccess = async () => {
+  await waitFor(() => expect(useToasts.getState().items).toHaveLength(1));
+  const toast = useToasts.getState().items[0]!;
+  expect.soft(toast.title).toMatch(/이전.*요청.*성공.*확인/);
+  expect(toast.undo).toBeUndefined();
+};
+
+test.each(["stop", "restart", "start"] as const)(
+  "container %s lookup reports the previous success without a new undo",
+  async (action) => {
+    const wire = new RunWire();
+    const method = "runtime.container_action";
+    const id = wire.containers[0]!.id;
+    if (action === "start") wire.containers[0]!.state = "exited";
+    const label = `owned-container ${{ stop: "중지", restart: "재시작", start: "시작" }[action]}`;
+    await show(wire);
+    await press(label);
+    await act(async () => wire.reject(method, "result_unknown"));
+    await list().findByRole("button", { name: newRequest });
+    await press(label);
+    expect(wire.request(method, 1).type).toBe("lookup");
+    const undo = action === "stop" ? { id, action: "start", expect: { state: "exited" } } : null;
+    await act(async () => wire.reply(method, { id, action, undo }));
+    await expectPastSuccess();
+  },
+);
+
+test.each(["start", "restart"])("a %s lookup cannot open an earlier run as a new one", async (kind) => {
+  const wire = new RunWire();
+  const method = `runtime.${kind}`;
+  const run = () => (kind === "start" ? press("web 시작") : menu("재시작"));
+  if (kind === "start") wire.runs = [];
+  await show(wire);
+  await run();
+  await act(async () => wire.reject(method, "result_unknown"));
+  await list().findByRole("button", { name: newRequest });
+  await run();
+  expect(wire.request(method, 1).type).toBe("lookup");
+  await act(async () => wire.reply(method, { ...runFixture, id: "earlier" }));
+  await expectPastSuccess();
+  expect(wire.requests("runtime.get")).toHaveLength(0);
+});
+
+test("a trust refusal from an earlier start lookup cannot open the approval retry", async () => {
+  const wire = new RunWire();
+  wire.runs = [];
+  await show(wire);
+  await press("web 시작");
+  await act(async () => wire.reject("runtime.start", "result_unknown"));
+  await list().findByRole("button", { name: newRequest });
+  await press("web 시작");
+  expect(wire.request("runtime.start", 1).type).toBe("lookup");
+  await act(async () => wire.reject("runtime.start", "projects.trust_required"));
+  await list().findByRole("alert");
+  expect(wire.requests("projects.trust_preview")).toHaveLength(0);
+  expect(wire.requests("runtime.start")).toHaveLength(2);
+});
+
+test("looking up a successful stop cannot offer to undo it now", async () => {
+  const wire = new RunWire();
+  await show(wire);
+  await press("web 중지");
+  await act(async () => wire.reject("runtime.stop", "result_unknown"));
+  await list().findByRole("button", { name: newRequest });
+  await press("web 중지");
+  expect(wire.request("runtime.stop", 1).type).toBe("lookup");
+  await act(async () => wire.reply("runtime.stop", { ...runFixture, state: "stopped" }));
+  await expectPastSuccess();
+});
+
+test("a deletion lookup confirms a past success even when the definition exists again", async () => {
+  const wire = new RunWire();
+  wire.runs = [];
+  await show(wire);
+  await menu("삭제");
+  await confirmDelete();
+  await act(async () => wire.reject("runtime.undefine", "result_unknown"));
+  await list().findByRole("button", { name: newRequest });
+  await menu("삭제");
+  await confirmDelete();
+  expect(wire.request("runtime.undefine", 1).type).toBe("lookup");
+  await act(async () => wire.reply("runtime.undefine", { rev: "2" }));
+  await expectPastSuccess();
 });
 
 const twoStarts = () => {

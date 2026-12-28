@@ -4,7 +4,7 @@ import { messageText } from "../../rpc/messages";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { readRuntimeList } from "../../rpc/runtimePages";
 import { Banner, Button } from "../../ui";
-import { containerStateLabel } from "./dockerText";
+import { containerActions, containerStateLabel } from "./dockerText";
 import { ownedBy } from "./owner";
 import { liveRun, resultLabel, runStateLabel } from "./runPresentation";
 import type { RunAction } from "./runRequests";
@@ -23,11 +23,11 @@ async function currentStatus(client: RpcClient, action: RunAction, signal: Abort
     const { params } = action;
     const list = await client.call("runtime.containers", {}, { signal });
     if (!list.available) return;
-    const row = list.items.find((item) => item.id === params.id);
+    const row = list.items.find((item) => item.id === action.shownId);
     if (!row) return { text: "목록에 이 컨테이너가 없습니다.", canChoose: false };
     return {
       text: `‘${row.name}’ ${labels[params.action]} · ${containerStateLabel(row.state)}`,
-      canChoose: row.state === params.expect.state,
+      canChoose: containerActions(row.state)[params.action],
     };
   }
   const { owner, id } = action;
