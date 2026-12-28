@@ -1,4 +1,4 @@
-import type { EditorState, StateEffect } from "@codemirror/state";
+import type { EditorState, StateEffect, Transaction } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { withLayer } from "./editorLayer";
 import { settled, takeOutside } from "./outsideText";
@@ -26,6 +26,15 @@ export function leaveScreen(id: string, state: EditorState) {
 export function cacheScroll(id: string, scroll: StateEffect<unknown>) {
   if (useDocuments.getState().docs[id]) editorScrolls.set(id, scroll);
 }
+/** The scroll snapshot of a hidden document belongs to the same text as its saved state. */
+export function cacheHiddenEdits(id: string, updates: readonly Transaction[]) {
+  let scroll = editorScrolls.get(id);
+  for (const change of updates) {
+    editorStates.set(id, change.state);
+    scroll = scroll?.map(change.changes);
+  }
+  if (scroll) editorScrolls.set(id, scroll);
+}
 useDocuments.subscribe(({ docs }, previous) => {
   if (docs === previous.docs) return;
   for (const [id, state] of editorStates) {
@@ -42,11 +51,6 @@ useDocuments.subscribe(({ docs }, previous) => {
     if (activeEditors.has(id) || doc.text === previous.docs[id]?.text) continue;
     const updates = takeOutside(state, doc.text);
     if (!updates) continue;
-    let scroll = editorScrolls.get(id);
-    for (const change of updates) {
-      editorStates.set(id, change.state);
-      scroll = scroll?.map(change.changes);
-    }
-    if (scroll) editorScrolls.set(id, scroll);
+    cacheHiddenEdits(id, updates);
   }
 });

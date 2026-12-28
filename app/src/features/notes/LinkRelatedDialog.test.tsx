@@ -1,4 +1,5 @@
 import { undo } from "@codemirror/commands";
+import { EditorState, StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -148,6 +149,16 @@ test("the link goes to the cursor with its name as text, and one undo takes it a
   expect(text()).toBe("더 앞 x[devbox](devbox:project/p1)뒤");
   act(() => void undo(view()));
   expect(text()).toBe("더 앞 x뒤");
+});
+
+test("a filtered related link is reported as a refusal", async () => {
+  await openNote();
+  act(() => {
+    const lock = EditorState.changeFilter.of(() => false);
+    view().dispatch({ effects: StateEffect.appendConfig.of(lock) });
+    expect(insertRelated(doc()!.id, PROJECT)).toMatch(/본문/);
+  });
+  expect(text()).toBe("앞 뒤");
 });
 
 test("a stored value in a title does not reach the note, and without the masking there is no link", async () => {

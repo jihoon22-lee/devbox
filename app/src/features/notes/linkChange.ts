@@ -80,9 +80,11 @@ export function linkChange(state: EditorState, link: string): ChangeSpec {
   });
   if (blocks[0]) return blocks[0];
   if (unplaced) {
+    // The line break after the closing --- belongs to the protected row properties.
+    const first = doc.lineAt(front).number;
     let last = doc.lines;
-    while (last && lineBlank(last)) last -= 1;
-    return last ? { from: doc.line(last).to, insert: `\n\n${link}` } : { from: 0, insert: link };
+    while (last >= first && lineBlank(last)) last -= 1;
+    return last >= first ? { from: doc.line(last).to, insert: `\n\n${link}` } : { from: front, insert: link };
   }
 
   // A heading, a list or a quote is never broken: its marks stay at the start of their lines.

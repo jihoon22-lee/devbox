@@ -31,9 +31,11 @@ export function insertRelated(docId: string, item: Related): string | undefined 
   const linkChange = view?.state.facet(linkPlacement);
   if (!view || !linkChange || view.state.readOnly) return READ_ONLY;
   if (composing(view)) return "글자를 입력하는 중입니다. 입력을 마친 뒤 다시 고르세요.";
-  view.dispatch({
+  const change = view.state.update({
     changes: linkChange(view.state, devboxLinkText(item.link, item.name)),
     annotations: isolateHistory.of("full"),
   });
+  if (!change.docChanged) return "노트 본문에서 다른 위치를 선택해 주세요.";
+  view.dispatch(change);
   return undefined;
 }

@@ -1,6 +1,6 @@
 import { undo } from "@codemirror/commands";
 import { markdownLanguage } from "@codemirror/lang-markdown";
-import { EditorState, Text } from "@codemirror/state";
+import { Compartment, EditorState, StateEffect, Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -11,7 +11,7 @@ import { findPane } from "../../workbench/layout";
 import { openTarget } from "../../workbench/open";
 import { resetWorkbench, useWorkbench } from "../../workbench/store";
 import { targetKey } from "../../workbench/target";
-import { activeEditors } from "../documents/editorStates";
+import { activeEditors, editorScrolls } from "../documents/editorStates";
 import { keyId } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { placed, start } from "./editor/touch";
@@ -97,6 +97,7 @@ test.each([
   ["to the end of plain text", "글\n\n끝", "글\n\n끝\n\n[새](a/b.md)"],
   ["into an empty note", "", "[새](a/b.md)"],
   ["below front matter that is all there is", "---\na: 1\n---", "---\na: 1\n---\n\n[새](a/b.md)"],
+  ["into a blank body after properties", "---\na: 1\n---\n \n", "---\na: 1\n---\n[새](a/b.md) \n"],
   ["before a fence left open at the end", "글\n\n```\ncode", "글\n\n[새](a/b.md)\n\n```\ncode"],
 ])("with no cursor placed the link goes %s", (_, before, after) => {
   expect(putFresh(before)).toBe(after);
@@ -186,7 +187,7 @@ const typeBeforeCursor = () =>
   act(() => view().dispatch({ changes: { from: 0, insert: "앞" }, selection: { anchor: 1 }, userEvent: "input.type" }));
 const typed = `앞${link}부모 글`;
 
-async function ask() {
+async function ask(beforeDialog?: () => void) {
   showNotes(wire);
   await userEvent.click(await screen.findByRole("button", { name: "장애" }, { timeout: 15_000 }));
   // The header can be ready while the body is still loading.
@@ -194,6 +195,7 @@ async function ask() {
   await waitFor(() => expect(editor).toHaveAttribute("aria-readonly", "false"));
   const add = await screen.findByRole("button", { name: "하위 페이지 추가" });
   await waitFor(() => expect(add).toBeEnabled());
+  beforeDialog?.();
   await userEvent.click(add);
   const dialog = within(screen.getByRole("dialog", { name: "하위 페이지 추가" }));
   await userEvent.type(dialog.getByRole("textbox", { name: "제목" }), "새 점검{Enter}");
@@ -221,6 +223,21 @@ test("a sub-page opens to be written also when the last note was read", async ()
   await answered();
   await waitFor(() => expect(childTab()).toBeDefined());
   expect(useNoteViews.getState().modes[child]).toBe("edit");
+});
+
+test("a filtered sub-page insertion leaves a retry for the same child", async () => {
+  await ask();
+  const guard = new Compartment();
+  const lock = guard.of(EditorState.changeFilter.of(() => false));
+  act(() => view().dispatch({ effects: StateEffect.appendConfig.of(lock) }));
+  await answered();
+  expect(parentDoc()?.text).toBe("부모 글");
+  expect(childTab()).toBeUndefined();
+  const retry = await screen.findByRole("button", { name: "링크 다시 넣기" });
+  act(() => view().dispatch({ effects: guard.reconfigure([]) }));
+  await userEvent.click(retry);
+  expect(parentDoc()?.text).toBe(linked);
+  expect(wire.requests("notes.create")).toHaveLength(1);
 });
 
 test("a parent another window took keeps its text; [링크 다시 넣기] puts the link in once", async () => {
@@ -268,6 +285,33 @@ test("[링크 다시 넣기] pressed twice during a composition puts one link in
   compose("compositionend");
   await waitFor(() => expect(parentDoc()?.text).toBe(linked));
   expect(screen.queryByRole("button", { name: "링크 다시 넣기" })).toBeNull();
+});
+
+test("the reading position below a hidden parent's cursor follows the new link", async () => {
+  const text = "부모 글\n" + "다음 줄\n".repeat(150);
+  wire.docs.write(noteKey(parent), text);
+  wire.docs.write(noteKey("다른.md"), "다른 글");
+  await ask(() => {
+    typeBeforeCursor();
+    const editor = view();
+    editor.scrollDOM.scrollTop = editor.lineBlockAt(editor.state.doc.line(80).from).top;
+  });
+  const { id } = parentDoc()!;
+  const changes = view().state.changes({ from: 1, insert: link });
+  act(() => void openTarget(noteTarget("다른.md")));
+  await waitFor(() => expect(activeEditors.has(id)).toBe(false));
+  await waitFor(() => expect(useDocuments.getState().find(noteKey("다른.md"))?.text).toBe("다른 글"));
+  const saved = editorScrolls.get(id)!;
+  const mapped = saved.map(changes);
+  expect(mapped).not.toEqual(saved);
+  await answered();
+  expect(parentDoc()?.text).toBe("앞" + link + text);
+  expect(editorScrolls.get(id)).toEqual(mapped);
+  expect(useDocuments.getState().find(noteKey("다른.md"))?.text).toBe("다른 글");
+  act(() => void openTarget(noteTarget(parent)));
+  await waitFor(() => expect(view().state.doc.toString()).toBe("앞" + link + text));
+  act(() => void undo(view()));
+  expect(view().state.doc.toString()).toBe("앞" + text);
 });
 
 test.each(["edit", "source"] as const)("a parent in %s behind another tab still gets the link, once", async (mode) => {

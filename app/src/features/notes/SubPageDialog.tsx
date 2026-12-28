@@ -7,7 +7,7 @@ import { useKept } from "../../workbench/kept";
 import { openTarget, requestFocus } from "../../workbench/open";
 import { targetKey } from "../../workbench/target";
 import { whenQuiet } from "../documents/composition";
-import { activeEditors, editorStates } from "../documents/editorStates";
+import { activeEditors, cacheHiddenEdits, editorStates } from "../documents/editorStates";
 import { fullText } from "../documents/outsideText";
 import { useDocuments } from "../documents/store";
 import { errorText } from "./actions";
@@ -38,14 +38,14 @@ function putLink(id: string, child: string, title: string): boolean {
   const linkChange = state?.facet(linkPlacement);
   if (!state || !linkChange || view?.state.readOnly) return false;
   const link = `[${linkLabel(title)}](${relativeLink(parent.key.path, child)})`;
-  const spec = { changes: linkChange(state, link), annotations: isolateHistory.of("full") };
-  if (view) view.dispatch(spec);
+  const change = state.update({ changes: linkChange(state, link), annotations: isolateHistory.of("full") });
+  if (!change.docChanged) return false;
+  if (view) view.dispatch(change);
   else {
     // A hidden parent has no view to report the change. The state goes in first, so that the
     // store's subscription finds the text already there.
-    const next = state.update(spec).state;
-    editorStates.set(id, next);
-    store.dispatch(id, { type: "edit", text: fullText(next) });
+    cacheHiddenEdits(id, [change]);
+    store.dispatch(id, { type: "edit", text: fullText(change.state) });
   }
   return true;
 }
