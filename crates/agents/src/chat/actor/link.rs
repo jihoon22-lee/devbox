@@ -29,6 +29,7 @@ use tokio::time::{Duration, Instant};
 pub(super) struct TextOf {
     /// Unknown until the item is stored.
     pub(super) position: Option<u64>,
+    pub(super) origin: Option<u64>,
     pub(super) part: u32,
 }
 
@@ -100,6 +101,14 @@ pub(super) struct Link {
 }
 
 impl Link {
+    pub(super) fn stored_text(&mut self, item: crate::chat::store::ItemRow) {
+        let origin = crate::chat::text_resume::origin(&item);
+        let text = self.texts.entry(item.key).or_default();
+        text.origin = origin;
+        text.position = Some(item.position);
+        text.part = text.part.max(item.stored.part);
+    }
+
     // Keep the stdout record's sequence number for the grant boundary.
     fn delegation_entry(&self, at_ms: i64, entry: Entry, body: Vec<u8>) -> Change {
         Change::Entry(Received {
@@ -305,14 +314,22 @@ impl AgentsService {
             of.part += 1;
             let part = of.part;
             if let Some(position) = of.position {
-                self.live.push(id, position, part, &text);
+                let epoch = self.live.push(id, position, part, &text);
                 link.held.push((position, part));
                 // One left out leaves a gap in the numbers: the window reads the row again.
                 if announce && bytes + text.len() <= NOTICE_BYTES {
                     bytes += text.len();
+                    let stream = crate::chat::text_resume::Stream {
+                        id,
+                        epoch,
+                        generation: link.generation,
+                    };
                     notice.push(LiveText {
                         position,
                         part,
+                        continuation: of
+                            .origin
+                            .map(|origin| stream.continuation(position, origin)),
                         text: text.clone(),
                     });
                 }

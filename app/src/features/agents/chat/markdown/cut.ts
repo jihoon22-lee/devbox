@@ -1,7 +1,7 @@
 // Splits an answer before it is parsed, so that one huge block never has to be parsed again as it grows.
 // The lines are read the way `@lezer/markdown` reads them: the pieces must give the blocks of the whole text.
 
-import { own } from "./own";
+import { hasPrefix, own } from "./own";
 
 /** A code block with more lines than this is folded. */
 export const FOLD_OVER = 40;
@@ -260,12 +260,14 @@ function run(state: State, text: string, from: number, to: number, fresh: boolea
     if (state.segment.kind === "plain") segment(state, "markdown", from);
     state.run = { from, marks: 0 };
   }
-  state.run.marks += markCount(text, from, to);
   if (state.segment.kind === "plain") return;
-  if (deep || crowded(text.slice(from, to)) || to - state.run.from > RUN_LENGTH || state.run.marks > RUN_MARKS) {
-    segment(state, "plain", state.run.from);
-    if (state.table) state.table.whole = false;
+  // An unfinished line is read again on every append. Length or depth alone can rule out Markdown.
+  if (!deep && to - state.run.from <= RUN_LENGTH) {
+    state.run.marks += markCount(text, from, to);
+    if (state.run.marks <= RUN_MARKS && !crowded(text.slice(from, to))) return;
   }
+  segment(state, "plain", state.run.from);
+  if (state.table) state.table.whole = false;
 }
 
 /** One line, from `from` to its newline or the end of the text at `to`. */
@@ -458,16 +460,23 @@ const same = (a: Piece, b: Piece) => {
 export const source = (text: string, { from, to }: Piece) =>
   text.slice(from, to < text.length && text[to - 1] === "\n" ? to - 1 : to);
 
-/** `long` is how long a piece of Markdown may grow before it is cut at the next place where nothing is open. */
-export function cut(text: string, before?: Cut, long = LONG): Cut {
-  const old = before && text.startsWith(before.text) ? before : undefined;
+/** Bind the checked prefix to the work that may resume it. */
+export function prepareCut(text: string, before?: Cut, long = LONG) {
+  const old = before && hasPrefix(text, before.text) ? before : undefined;
+  return { old, steps: () => scan(text, old, long) };
+}
+
+function* scan(text: string, old: Cut | undefined, long: number): Generator<void, Cut> {
   const resume = old && committed.get(old);
   let state = resume ? copy(resume.state) : start();
   const finished = state.done.length;
   let at = resume ? resume.at : 0;
+  let lines = 0;
   for (let end = text.indexOf("\n", at); end >= 0; end = text.indexOf("\n", at)) {
     read(state, text, at, end, long);
     at = end + 1;
+    // Even a single fence can span the whole answer. Yield before the parser sees its first piece.
+    if (++lines % 128 === 0) yield;
   }
   const kept = { state, at };
   const whole = state.done.length;
@@ -499,4 +508,16 @@ export function cut(text: string, before?: Cut, long = LONG): Cut {
   const result = { text, pieces };
   committed.set(result, kept);
   return result;
+}
+
+/** `long` is how long a piece of Markdown may grow before it is cut at the next place where nothing is open. */
+export function* cutSlowly(text: string, before?: Cut, long?: number): Generator<void, Cut> {
+  return yield* prepareCut(text, before, long).steps();
+}
+
+export function cut(text: string, before?: Cut, long?: number): Cut {
+  const steps = cutSlowly(text, before, long);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
 }

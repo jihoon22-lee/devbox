@@ -78,11 +78,25 @@ export function SourceGitSession() {
           invalidate({ projectId, ...(worktreeId ? { worktreeId } : {}) });
         }
     });
+    const clearInspection = (target: SourceTarget) => {
+      const entry = useSourceGit.getState().entries[sourceTargetKey(target)];
+      if (!entry?.uncertain && !entry?.lostOperation) return false;
+      // Invalidate an in-flight status read too. A completed read cannot
+      // authorize a new action after a later Git event for this target.
+      updateGit(target, { observed: undefined });
+      return !entry.busy; // The store listener already invalidated these queries.
+    };
     const offChanged = client.subscribe(
       "git.changed",
-      (_rev, target) =>
-        invalidate({ projectId: target.projectId, ...(target.worktreeId ? { worktreeId: target.worktreeId } : {}) }),
+      (_rev, { projectId, worktreeId }) => {
+        const target = { projectId, ...(worktreeId ? { worktreeId } : {}) };
+        if (!clearInspection(target)) invalidate(target);
+      },
       () => {
+        for (const key of Object.keys(useSourceGit.getState().entries)) {
+          const [projectId, worktreeId] = JSON.parse(key) as [string, string | null];
+          clearInspection({ projectId, ...(worktreeId ? { worktreeId } : {}) });
+        }
         void cache.invalidateQueries({
           predicate: (q) => typeof q.queryKey[0] === "string" && q.queryKey[0].startsWith("git."),
         });

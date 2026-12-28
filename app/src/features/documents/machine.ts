@@ -1,5 +1,6 @@
 import type { ErrorCode } from "../../rpc/client";
 import type { Claimed, DiskRev, DocKey, DocPolicy, Eol, Expect, LeaseLoss, ReadOnly } from "../../rpc/gen/rpc";
+import { type DocumentText, editedDocument, journalAcknowledged } from "./documentText";
 import * as drafts from "./drafts";
 import { type DropOrigins, entrySeq, type OfflineEntry, type Tombstone } from "./offlineJournal";
 
@@ -61,7 +62,7 @@ export type DocEvent =
   /** null means the device journal was empty. An omitted snapshot is unknown. */
   | { type: "claimed"; claimed: Claimed; offline?: OfflineEntry | null; retained?: true }
   | { type: "claimFailed"; code: ErrorCode }
-  | { type: "edit"; text: string; rewrite?: boolean }
+  | { type: "edit"; text: DocumentText; rewrite?: boolean }
   | { type: "journalTick" }
   | { type: "journalSubmitted"; seq?: number }
   | { type: "journalOk"; seq: number; leaseId?: string }
@@ -180,15 +181,14 @@ function loseLease(d: Doc, reason: LeaseLoss): Step {
   );
 }
 
-function edit(d: Doc, text: string, rewrite?: boolean): Step {
+function edit(d: Doc, text: DocumentText, rewrite?: boolean): Step {
   if (!EDITING.has(d.state) && d.state !== "Clean") return out(d);
   const disk = d.pendingReload;
   if (disk) d = { ...d, state: "Conflict", conflictRev: disk.rev, disk, pendingReload: undefined };
   const state = d.state === "Clean" ? "Dirty" : d.state;
   const typed = d.typed || !rewrite;
-  const next = { ...d, text, state, typed, editSeq: drafts.nextSeq(d), closeRequested: false };
-  const effects: Effect[] = [{ type: "scheduleJournal", ms: 300 }];
-  return out(next, state === "Dirty" ? [...effects, ...autosave(d)] : effects);
+  const next = editedDocument(d, text, { state, typed, editSeq: drafts.nextSeq(d), closeRequested: false });
+  return out(next, [{ type: "scheduleJournal", ms: 300 }, ...(state === "Dirty" ? autosave(d) : [])]);
 }
 
 /** Loading → Clean, Recovering or ReadOnly. Sequences continue above every journal already written. */
@@ -511,7 +511,7 @@ export function reduce(d: Doc, e: DocEvent): Step {
       return out(drafts.submitted(d, e.seq));
     case "journalOk":
       if (staleLease(d, e.leaseId) || e.seq < (d.serverJournal?.seq ?? 0)) return out(d);
-      return out({ ...d, submitted: undefined, serverJournal: { seq: e.seq, origin: d.journalOrigin } });
+      return out(journalAcknowledged(d, e.seq));
     case "journalFailed":
       if (staleLease(d, e.leaseId)) return out(d);
       if (e.code === "documents.lease_lost") return loseLease(d, e.reason ?? "expired");

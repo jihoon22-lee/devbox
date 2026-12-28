@@ -49,3 +49,17 @@ it("a_group_of_lines_does_not_keep_the_code_as_it_was_then", () => {
   expect((kept() - before) / 1e6).toBeLessThan(20);
   expect(view.container.querySelector("pre")!.childElementCount).toBe(211);
 });
+
+it("a streaming list retains only the final 12,000 lines", () => {
+  // 40 rows per update, 69 UTF-8 bytes each. One persistent list, with no intervening blank lines.
+  const before = kept();
+  let reading = read("", true);
+  for (let n = 0; n < 300; n++) {
+    const line = `- ${String(n).padStart(4, "0")} ${"항목의본문".repeat(3)}${"x".repeat(16)}\n`;
+    reading = read(reading.text + line.repeat(40), true, reading);
+  }
+  const bytes = kept() - before;
+  expect(new TextEncoder().encode(reading.text).length).toBe(828_000);
+  expect(reading.blocks).toHaveLength(300);
+  expect(bytes).toBeLessThan(30_000_000);
+});

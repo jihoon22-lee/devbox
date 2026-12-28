@@ -254,3 +254,18 @@ test.each([
   expect(name).toHaveValue("점검");
   expect(screen.getByRole("alert")).toHaveTextContent(other.path);
 });
+
+test("an unknown database creation is verified before offering any new write", async () => {
+  const { name, id, submit } = await show();
+  change(name, "점검");
+  change(id, "ops");
+  const call = vi.spyOn(wire.client, "call").mockRejectedValueOnce(new RpcError("result_unknown"));
+  wire.handlers["notes.database_view"] = () => {
+    throw new RpcError("internal");
+  };
+  fireEvent.click(submit);
+  await screen.findByRole("button", { name: "다시 확인" });
+  expect(submit).toHaveAttribute("aria-disabled", "true");
+  expect(call.mock.calls.filter(([asked]) => asked === method)).toHaveLength(1);
+  expect(wire.requests("notes.database_view")[0]).toMatchObject({ at: { by: "id", id: "ops" } });
+});

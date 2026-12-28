@@ -295,7 +295,7 @@ Windows 11                                        WSL2 (배포판 하나, system
   - 자식의 stdout·stderr를 줄 단위로 읽어 `<시각>\t<o|e>\t<줄>` 형식으로 `runs/<runId>.log`에 쓴다.
   - 64MiB를 넘으면 앞부분을 잘라내고 표시를 남긴다.
   - 종료 코드를 `runs/<runId>.exit`에 쓰고, 데몬에 `runtime.exited`로 알린다. 데몬이 없으면 파일만 쓴다(`ExecStopPost`가 보충).
-- **데몬 시작 시 맞춤:** 데몬이 시작할 때 `systemctl --user list-units 'devbox-<i>-run-*'`와 `.exit` 파일로 실행 상태를 맞춘다. 평소에는 래퍼 보고를 받으므로 폴링하지 않는다.
+- **실행 상태 맞춤** — 데몬 시작 시 `systemctl --user list-units 'devbox-<i>-run-*'`와 `.exit` 파일로 실행 상태를 맞춘다. 일반 작업이 실행 중일 때만 종료 파일 변경을 감시하고, 1초마다 실행 중인 일반 작업의 종료 파일도 확인한다. 래퍼 보고와 파일 감시는 같은 잠금에서 실행 ID와 시도 번호가 맞을 때만 상태를 반영한다. 복구 과정에서 작업을 다시 실행하지 않는다.
 
 **터미널·에이전트 세션**
 - tmux 서버는 setup이 쓰는 `devbox-tmux@<i>.service`로 띄워 데몬 재시작과 무관하게 유지한다. tmux가 `-D`(포그라운드 서버)를 지원하면 `Type=exec` + `tmux -D -L devbox-<i> -f <conf>`로, 아니면 `Type=forking`으로 띄운다(S0a에서 배포판 tmux 버전 확인). 서버의 전역 환경은 잡아 둔 사용자 환경으로 채운다(`set-environment -g`). 설정 파일은 devbox 소유이다.
@@ -375,7 +375,7 @@ set -sq extended-keys-format csi-u
   - `agents_folder_trust`: 폴더의 도구 설정을 쓸지 답한 것. 도구와 폴더마다 한 줄이고 그때 보인 파일 이름을 함께 둔다.
   - `agents_presets`는 시작 프로필, `agents_keep`은 보관 기간과 선택 시각(`chosen_ms`), 마지막 정리 시각(`ran_ms`), `agents_deleted`는 지운 작업을 다시 만들지 않기 위한 값이다.
   - `agents_images`는 그림의 이름·크기·해시·완료 여부와 사용 여부, `agents_images_upkeep`은 정리 시각이다. `agents_items.turn`은 본문에서 회차를 읽는 생성 열이다.
-  - 위임을 처음 켜면 `agents_lines`에 시작 횟수를 둔다. [이어서 하기]로 이어진 부모가 한 줄기를 쓴다. `agents_delegation`에는 부모별 줄기, 켜짐, 설정 버전과 확인한 대상을 둔다.
+  - 위임을 처음 켜거나 부모 대화를 이어서 할 때 `agents_lines`에 시작 횟수를 둔다. 터미널에서 대화를 바꾸거나 중간 기록을 지워도 이어진 부모가 한 줄기의 총 세 번과 동시 두 자리를 쓴다. `agents_delegation`에는 부모별 줄기, 켜짐, 설정 버전과 확인한 대상을 둔다. 위임 전 연결은 버전 0으로 끄고 대상을 비운다. 권한은 이어지지 않고 처음 켜면 버전 1이다. 기존에 빠진 연결은 작업 폴더·프로젝트·프로필·도구와 이어진 대화 기록이 맞는 경우에 복구한다. 가져온 기록과 맡긴 작업은 제외한다.
   - `agents_children`은 부모와 번호로 자리를 찾는다. 자리를 잡으면(`held`) 횟수를 쓰고 작업을 만드는 쓰기에서 연결한다(`bound`). 작업이 생기지 않아 돌려준 자리(`returned`)만 횟수에서 뺀다. 동시 사용량은 잡은 자리와 실행 중인 자식을 합해 구한다.
   - `agents_calls`는 부모·실행 세대·호출 번호마다 턴, 인자 해시와 처리 상태를 둔다. `agents_news`는 자식의 완료·실패·중단과 답의 위치, 소식을 받았는지를 기록한다.
 - `index.db`의 `history` 영역(버전 1)은 닫힌 작업의 제목·지시·답에서 모양을 아는 토큰을 가려 색인을 만든다. 기동 때 빠진 부분을 뒤에서 채운다. 결과의 글은 `devbox.db`에서 다시 읽는다. 채우는 동안 `filling`으로 결과가 더 있을 수 있음을 알린다.
@@ -400,6 +400,8 @@ set -sq extended-keys-format csi-u
 | 5 뒤 명령이 도는 중에 PC가 꺼짐 | 시작 표식만 있고 unit과 종료 기록이 없음 | 실행은 `failed`, 예약은 `unknown` |
 
 ### 4.5 로그와 진단
+
+- 문제 패널은 프로젝트마다 최근 완료 실행 128개와 실행 중이거나 따로 선택한 실행을 읽는다. 관측 대상에서 빠지면 진단과 읽던 위치만 비우고, 로그와 DB 기록은 남겨 둔다. 한 프로젝트의 로그를 읽지 못해도 다른 프로젝트의 갱신은 계속한다.
 
 - `tracing` + `tracing-appender`(일 단위 회전, 7일): `~/.local/state/devbox/<i>/logs/daemon.log`.
 - 기록하는 것: 메서드·소요 시간·오류 코드·진행 작업 ID. 인자·본문·비밀·파일 내용은 기록하지 않는다.
@@ -439,8 +441,8 @@ set -sq extended-keys-format csi-u
   - 데몬 송신기는 채널별 큐를 라운드로빈으로 돌리고, JSON 응답을 스트림보다 먼저 보낸다.
   - 입력 FIN은 입력만 닫고 남은 출력을 받을 수 있다. 클라이언트가 스트림을 폐기할 때는 `StreamClose{stream}`으로 해당 채널 소유 스트림만 취소·해제한다. 신용 대기 중인 생산자도 끝내되 다른 스트림과 RPC는 유지한다(S1 Task 1 누수 회귀 보정).
 - **메시지(JSON):**
-  - `Hello{version, protocol, client, instance}` → `Welcome{version, protocol, daemonId}`
-  - `Request{id, method, params, clientRequestId?}` → `Response{id, result}` 또는 `Response{id, error, diagnosticId?}`
+  - `Hello{version, protocol, client, instance, supportsLookup?}` → `Welcome{version, protocol, daemonId, supportsLookup?}`
+  - `Request{id, method, params, clientRequestId?}` 또는 `Lookup{id, method, params, clientRequestId}` → `Response{id, result}` 또는 `Response{id, error, diagnosticId?}`
   - `Cancel{id}`
   - `Subscribe{id, topic, params}` → 응답 `{subId, rev}`, 이후 `Event{subId, rev, payload}` / `Resync{subId}` / `Unsubscribe{subId}`
   - 스트림은 `kind: stream` 메서드의 응답으로 `{streamId}`를 받아 연다. 데이터는 종류 1 프레임, 끝은 FIN으로 표시한다.
@@ -460,7 +462,7 @@ topic!(pub AgentsChanged = "agents.changed", AgentChanged);
 
 - **종류:** `query`, `mutation`, `subscription`, `stream`.
 - **확인 정책 `confirm`:** `none`, `always`, `reversible`(되돌리기 알림). 화면은 이 값으로 확인 대화상자나 되돌리기 알림을 자동으로 붙인다.
-- **본 것과 실행할 것의 결속(IR-11, AR-F01):** `confirm = always` 메서드의 파라미터는 확인 대화상자가 보여 준 대상 상태의 `expect`를 담는다(예: 병합·push·pull은 `{ branch, headOid, upstreamOid }`, 폐기는 `{ headOid, unmergedCount }`, 프로세스 종료는 `{ pid, startTimeMs }`). 데몬은 실행 직전 현재 상태와 비교해 다르면 실행하지 않고 `<domain>.state_changed`(세부 = 지금 상태, 예: `{ head, base, unmerged }`)를 돌려준다. 화면은 새 상태로 확인을 다시 받는다. 외부 프로그램과의 완전한 원자성을 주장하지 않는다. 확인 이후 바뀐 상태를 실행하지 않는 것이 목적이다. 예외는 `agents.close`다. 확인 창이 보여 주는 것은 도구가 도는지뿐이라 `expect` 대신 `stopRunning`을 받는다. 도구가 돈다고 보여 준 창만 `true`를 보내고, `false`인데 도구가 살아 있으면 `agents.tool_running`이다.
+- **본 것과 실행할 것의 결속(IR-11, AR-F01):** `confirm = always` 메서드의 파라미터는 확인 대화상자가 보여 준 대상 상태의 `expect`를 담는다(예: 병합·push·pull은 `{ branch, headOid, upstreamOid }`, 폐기는 `{ headOid, unmergedCount }`, 프로세스 종료는 `{ pid, startTimeMs }`). 데몬은 실행 직전 현재 상태와 비교해 다르면 실행하지 않고 `<domain>.state_changed`(세부 = 지금 상태, 예: `{ head, base, unmerged }`)를 돌려준다. 화면은 새 상태로 확인을 다시 받는다. 외부 프로그램과의 완전한 원자성을 주장하지 않는다. 확인 이후 바뀐 상태를 실행하지 않는 것이 목적이다. `agents.close`는 확인 창에 표시한 도구 실행 여부를 `stopRunning`으로 받는다. 도구가 돈다고 보여 준 창만 `true`를 보내고, `false`인데 도구가 살아 있으면 `agents.tool_running`이다.
 - **매크로가 만드는 것:**
   - 메서드마다 `impl Method { const NAME; const KIND; const CONFIRM; type Params; type Output; type Error; }`, 주제마다 `impl Topic { const NAME; type Payload; }`
   - 데몬은 `Router::add::<M, _, _>(handler)`로 메서드를 등록하고, `Router::names()`로 등록 목록을 낸다. 선언했는데 등록하지 않은 메서드는 데몬의 `every_declared_method_is_routed` 시험이 잡는다(03 Task 13).
@@ -500,11 +502,17 @@ topic!(pub AgentsChanged = "agents.changed", AgentChanged);
 - 공통 오류:
   - `internal`, `invalid_params`, `not_found`, `cancelled`
   - `daemon_restarting`(적용 안 됨)
+  - `request_capacity`(새 요청을 실행하지 않음), `result_unknown`(이전 요청의 결과 확인 필요)
+  - `Hello`에서 `supportsLookup`을 켜지 않은 클라이언트에는 두 오류를 `internal`로 전달한다. 같은 버전의 이전 창이 모르는 코드로 연결 전체를 닫지 않도록 응답을 전송할 때만 바꾼다.
   - `secrets_locked`, `secrets.key_mismatch`
   - 클라이언트 전용 `connection_lost`(결과 불명)
 - **커밋 뒤 부분 실패:** Err로 돌려주지 않는다. `Ok({ value, warnings: Warning[] })`로 돌려준다(예: 저장은 됐고 색인은 미뤄짐).
 - **잘린 결과:** 상한에 걸려 잘렸으면 결과의 bool 표시(`truncated`, 부분별로는 `bodyTruncated`·`historyTruncated`·`previewTruncated`·`tokensTruncated`)를 `true`로 둔다. 잘린 이유는 싣지 않는다(ADR 0005 유지).
-- **멱등성:** 생성형 mutation(`agents.create`, `runtime.start` 등)은 `clientRequestId`로 멱등 처리한다. 데몬은 10분간 결과를 기억한다. 재시작 뒤에는 기억이 없으므로 화면은 "결과 확인 필요" 후 상태를 다시 읽는다. `agents.start`는 다르다. 화면이 정한 요청 번호(`requestId`)와 요청 내용의 해시를 작업과 함께 DB에 저장하므로, 시간이 지났거나 데몬이 다시 시작했거나 작업이 끝났어도 같은 번호는 그 작업을 답한다. 내용이 다르면 `agents.request_reused`다. 시작 결과를 받지 못한 앱은 도구를 다시 시작하기 전에 `agents.started`로 그 번호의 작업 ID와 요청 내용의 해시가 같은지 확인한다. 내용이 같으면 그 작업을 열고 다르면 초안을 남기고 [열기]를 보인다. 작업이 없는 인계는 받는 도구와 비밀을 다시 확인하고, 글이 바뀌면 사용자가 다시 눌러야 보낸다.
+- **변경 요청의 중복 방지** · 데몬은 메서드와 `clientRequestId`가 같은 일반 변경 요청을 한 번만 실행한다. 이 번호가 없는 요청과 채널에 묶인 내부 작업·문서 임대는 대상에서 뺀다. 내용이 다르면 `invalid_params`로 거절한다. 실행 중인 요청과 완료 후 10분이 지나지 않은 요청을 합쳐 4,096건까지 기억한다. 한도가 차면 새 번호의 요청은 실행 전에 `request_capacity`로 거절한다. 결과 본문은 합계 8 MiB 안에서 최근 완료 순으로 보관한다. 한 번에 이보다 큰 답도 이미 기다리는 호출자에게는 보낸다. 본문을 먼저 비워도 처리 기록은 유지하고, 완료 후 10분이면 유휴 중에도 둘 다 지운다.
+- **응답 유실** · 데몬이 `supportsLookup: true`를 알리면 같은 동작의 결과는 원래 요청 번호와 내용으로 `Lookup`에서만 확인한다. 진행 중이면 기다리고 본문이나 처리 기록이 없으면 재실행 없이 `result_unknown`을 답한다. 앱에서는 최초 요청 후 10분이 지났거나 데몬이 바뀌거나 조회를 지원하지 않으면 전송 전에 결과 불명으로 처리한다. 결과를 모르면 관련 상태를 다시 읽는다. 예전 클라이언트는 `Request`를 쓰며 만료 후나 데몬 재시작 뒤에는 같은 번호를 새 요청으로 받을 수 있다.
+- **결과 확인과 새 요청** · 터미널 지시는 초안에 남은 번호로 [전송 결과 확인]을 눌러 읽기만 한다. 실행 화면은 같은 연결 클라이언트에서 대상을 바꾸거나 화면을 닫아도 진행 중인 요청과 미확정 번호를 구분한다. 상태를 읽은 뒤 [새 요청으로 전환]을 눌러 해당 번호만 해제한다. 비밀 설정은 이름·동작별로 상태를 보관하고 과거 성공을 조회해도 그 뒤 요청의 번호를 지우지 않는다.
+- **빠른 캡처 확인** · 창에서만 호출하는 읽기 요청 `notes.capture_status`는 설정의 받은 글 노트 경로와 비슷한 본문 유무만 돌려준다. 노트를 만들거나 수정하지 않는다. 같은 글이 있어도 특정 요청의 성공으로 판정할 수 없어 사용자가 직접 새 저장을 선택해야 한다. 미확인 본문의 식별값은 캡처 창의 세션 저장소에 보관한다. 새 저장 준비는 같은 연결·편집 버전에서만 유효하다.
+- **에이전트 작업 시작** · `agents.start`는 별도로 처리한다. 화면이 정한 요청 번호(`requestId`)와 요청 내용의 해시를 작업과 함께 DB에 저장하므로, 시간이 지났거나 데몬이 다시 시작했거나 작업이 끝났어도 같은 번호는 그 작업을 답한다. 내용이 다르면 `agents.request_reused`다. 시작 결과를 받지 못한 앱은 도구를 다시 시작하기 전에 `agents.started`로 그 번호의 작업 ID와 요청 내용의 해시가 같은지 확인한다. 내용이 같으면 그 작업을 열고 다르면 초안을 남기고 [열기]를 보인다. 작업이 없는 인계는 받는 도구와 비밀을 다시 확인하고, 글이 바뀌면 사용자가 다시 눌러야 보낸다.
 - **문구:** `app/src/rpc/messages.ts`는 `{ [C in RpcErrorCode]: Message | ((detail) => Message) }` 객체 리터럴이다. 빠진 키와 남는 키가 모두 컴파일 오류가 된다.
 
 ### 5.4 브리지와 Tauri 연결
@@ -529,6 +537,7 @@ topic!(pub AgentsChanged = "agents.changed", AgentChanged);
   - R7: 데몬은 커밋 뒤에만 이벤트를 낸다.
   - R8: 관찰 시각(`observedMs`·`lastSyncedMs` 등)만 바뀐 상태는 rev를 올리지 않고 `*.changed`도 내지 않는다. 관찰 시각은 상태 표시용 별도 필드로만 보낸다(CV-F07).
 - **예외: 대화.** 대화의 항목과 상태는 공용 훅이 아니라 작업마다 하나인 `Feed`가 읽는다(`app/src/features/agents/chat/feed.ts`). 화면이 행마다 알림을 받아, 글 한 조각에 그 행 하나만 다시 그리려는 것이다. `agents.timeline`·`agents.conversation`을 따로 조회하지 않는다.
+- `agents.timeline`에 `afterChange`와 함께 보낼 수 있는 `resume`은 창이 가지고 있는 열린 본문 최대 16개의 위치(`position`)·마지막 조각 번호(`part`)·보유한 본문의 UTF-8 바이트 수(`bytes`)·`continuation`이다. 데몬 재시작이나 재생, 대화 세대·본문·순서 변경 없이 최근 64개 조각 안에서 이어질 때만 `afterPart` 뒤의 글을 보낸다. 나머지는 전체 행으로 읽으며 창도 조각을 합치기 전 같은 기준인지 확인한다. 대화 기록의 추가 위치 정보는 선택 사항이며 이를 읽지 못해도 원문을 읽는다.
 - 폴링은 기본적으로 쓰지 않는다. 이벤트 원천이 없는 관찰 대상(포트·프로세스·WSL 자원)만, 화면이 보일 때 2–5초 간격으로 조회한다. 창을 트레이로 닫거나 최소화한 동안은 보이지 않는 것으로 보고, 다시 보이면 곧바로 한 번 조회한다.
 - 실행 목록(`runtime.overview`)은 `runtime.changed`가 올 때(1초에 한 번까지) 읽고, 읽지 못한 프로젝트가 있을 때만 30초마다 다시 읽는다. 실행 목록이 보이는 동안 `runtime.containers`는 5초, `observe.units`는 10초마다 읽는다. 상태줄의 `observe.port_list`는 3초이며 그 안의 컨테이너 포트는 30초 안에 읽은 것(`containers: "recent"`)을 쓴다. 컨테이너 포트는 실행 목록이 보이면 10초 안에, Devbox가 시작·중지·재시작한 뒤에는 3초 안에 다시 읽는다. [포트 목록]이 보이면 `containers: "now"`로 읽어 3초마다 새로 읽는다(2초 안에 읽은 답은 다시 쓴다). 목록을 접거나 보이지 않으면 읽지 않는다.
 
@@ -734,6 +743,7 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 - 위임은 대화마다 꺼진 채 시작한다. [이어서 하기]도 꺼진 채 남은 횟수만 이어받는다. 맡은 작업의 승인과 질문에는 사용자가 그 작업에서 직접 답한다.
 - 대화 머리의 [작업 위임: 꺼짐]과 새 작업 창 [자세히]의 [설정…]에서 같은 창을 연다. 이 대화에 한해 도구 프로필, 모델·추론 수준·권한과 위치를 묶은 대상을 여덟 개까지 허용한다. 대화 도중에 처음 켜면 도구를 다시 연다.
 - [맡긴 작업] 띠는 줄기의 사용 횟수와 실행 수를 보인다. 펼치면 이 대화가 맡긴 작업별 상태와 위치가 나온다. 질문이 오면 저절로 펼친다. [요청 보기]는 자식의 카드를 열고 자식 머리의 [열기]는 맡긴 대화로 돌아간다.
+- 이전 버전에서 같은 줄기의 위임 사용 기록이 갈라져 총횟수를 확정할 수 없으면, 이미 설정한 위임과 자식 목록 응답에 `budgetUncertain`을 표시한다. 창은 해당 부모의 횟수를 전체로 표시하지 않는다. 새 위임과 도구의 추가 지시를 거절하고 조회·중단·위임 해제는 허용한다. 사용자가 직접 맡긴 작업을 다시 깨울 때는 같은 줄기에서 사용 중인 자리를 합산한다.
 - 부모 턴이 끝나면 아직 받지 않은 소식을 보인다. [지시에 넣기]는 가린 답을 초안에 넣는다. 같은 번호의 같은 답은 창이 둘이어도 한 번만 넣는다. [닫기]는 소식만 치운다. 어느 쪽도 부모의 턴을 열지 않는다.
 
 **터미널**
@@ -1102,7 +1112,7 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
   5. 사용자가 "검토 시작"을 누른 작업 → `review`
   6. 그 밖 → `idle`. 도구가 꺼져 있어도 같고, 다음 지시가 같은 대화를 다시 연다.
 - **위치와 연결:** 작업이 도는 곳(`location`: `managed`·`directory`·`project`·`worktree`)과 목록에서 묶는 프로젝트(`projectId`, 없을 수 있음)는 따로다. 신뢰·복사·준비·정리 명령·테스트·병합·PR·정리는 `project`·`worktree`에만 적용한다. 앞의 둘은 연결한 프로젝트가 있어도 그 규칙이 없고, 시작할 때 Git을 보지 않는다.
-- **끝내기:** 작업 폴더가 없고 기준 브랜치도 없는 작업(`managed`·`directory`, Git 없는 `project`)과 기준 브랜치가 없어진 `project` 작업은 `agents.close`로 도구를 멈추고 `ended`로 닫는다. 폴더는 보지도 지우지도 않는다. 나머지는 병합·PR·폐기로 닫는다.
+- **끝내기:** 작업 폴더가 없고 기준 브랜치도 없는 작업(`managed`·`directory`, Git 없는 `project`)과 기준 브랜치가 없어진 `project` 작업은 `agents.close`로 도구를 멈추고 `ended`로 닫는다. 등록한 `project`·`worktree`의 폴더가 그대로이고 `.git`이 사라졌거나 첫 커밋이 없음을 확인한 경우에도 파일과 브랜치를 남겨 두고 세션만 닫을 수 있다. `worktree`에서 폴더는 남아 있고 Git 이력이 없다는 안내를 확인한 요청만 `missingGit: true`를 보낸다. 폴더가 사라졌다는 확인과 이 확인은 서로 대신할 수 없다. 도구 중지 전후 같은 조건을 확인하고, 거절되면 해당 작업의 폴더 상태를 새로 읽는다. 비교하지 못한 변경의 폐기는 허용하지 않는다. 나머지는 병합·PR·폐기로 닫는다.
 - **재개의 폴더:** `managed`·`directory`는 저장한 `workdir`가 지금도 링크 없이 같은 폴더를 가리킬 때만 재개한다(`agents.folder_invalid`).
 - **전이 규칙:**
   - 도구 프로세스 종료는 scope unit 종료로 안다. 종료 코드가 128+신호이면 `failed(reason=killed:<신호>)`로 둔다. 다른 도구(이 PC의 wsl-resource-guard는 사용자 scope 프로세스를 화면에서 끝낼 수 있다)나 커널 OOM이 끝낸 경우다. 화면은 "외부에서 종료됨"과 [재개]를 보인다.

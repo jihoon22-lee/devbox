@@ -57,7 +57,7 @@ export function AgentActions({
   const registrable =
     (task.location === "managed" || task.location === "directory") && registration.offered(task.workdir);
   // Kept by task ID, so the dialog never carries over to another task.
-  const [ending, setEnding] = useState<string>();
+  const [ending, setEnding] = useState<{ id: string; missingGit?: boolean }>();
   const config = useRpcQuery("projects.config", { id: owner ?? "" }, { enabled: !!owner && task.state !== "closed" });
   const commits = useRpcQuery("agents.commits", { id: task.id }, { enabled: false });
   const rebaseStatus = useRpcQuery(
@@ -88,8 +88,8 @@ export function AgentActions({
   const [error, setError] = useKept("actions.error", "");
   const [edit, setEdit] = useState<EditIntent>();
   const guard = useRef(false);
-  const workspace = useWorkspaceItems(task);
-  const destructive = useReviewAction(task, setConflict, () => setEnding(task.id));
+  const workspace = useWorkspaceItems(task, gone);
+  const destructive = useReviewAction(task, setConflict, (missingGit) => setEnding({ id: task.id, missingGit }));
   const busy =
     resume.isPending ||
     review.isPending ||
@@ -218,7 +218,7 @@ export function AgentActions({
                         apply(await review.mutateAsync({ id: task.id }));
                       }),
                   },
-                  ...workspace,
+                  ...workspace.items,
                 ]),
             ...(registrable
               ? [
@@ -230,7 +230,7 @@ export function AgentActions({
                 ]
               : []),
             ...(endOnly
-              ? [{ label: "세션 끝내기", danger: true, afterClose: true, onSelect: () => setEnding(task.id) }]
+              ? [{ label: "세션 끝내기", danger: true, afterClose: true, onSelect: () => setEnding({ id: task.id }) }]
               : []),
             ...(discardable
               ? [
@@ -256,7 +256,7 @@ export function AgentActions({
       {trust.notice && <Banner tone="danger">{trust.notice}</Banner>}
       {error && <Banner tone="danger">{error}</Banner>}
       {gone ? (
-        <MissingWorktree blocked={blocked} onEnd={() => setEnding(task.id)} />
+        <MissingWorktree blocked={blocked} onEnd={() => setEnding({ id: task.id })} />
       ) : (
         <QueryError query={rebaseStatus} />
       )}
@@ -295,10 +295,18 @@ export function AgentActions({
           <MergePanel target={{ projectId: owner, worktreeId: task.id }} initialPath={rebaseStatus.data?.files[0]} />
         )}
       </Dialog>
-      {ending === task.id && <EndSession task={task} running={toolMayRun} onClose={() => setEnding(undefined)} />}
+      {ending?.id === task.id && (
+        <EndSession
+          task={task}
+          missingGit={ending.missingGit}
+          running={toolMayRun}
+          onClose={() => setEnding(undefined)}
+        />
+      )}
       <ReviewDialogs task={task} edit={edit} setEdit={setEdit} review={destructive} />
       {destructive.askDialogs}
       {resume.dialog}
+      {workspace.dialog}
       {ask.dialogs}
     </>
   );

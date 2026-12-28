@@ -228,6 +228,7 @@ pub(crate) fn task(id: &str, mode: &str, state: AgentState) -> AgentTask {
 
 pub(crate) fn item(body: ChatItemBody) -> StoredItem {
     StoredItem {
+        tail: None,
         own: false,
         by_parent: false,
         at_ms: 1,

@@ -114,8 +114,10 @@ test("answers, thinking and plans are Markdown, the user's words are characters"
   expect(screen.getByText("**그대로**")).toBeInTheDocument();
   expect(screen.getByText("생각", { selector: "strong" })).toBeInTheDocument();
   expect(screen.getByText(/첫 줄/, { selector: "p" }).textContent).toBe("첫 줄\n둘째 줄");
-  // An open answer is drawn whole.
-  expect(screen.getByText("끝", { selector: "strong" })).toBeInTheDocument();
+  // The timeline can arrive before the long answer has been parsed and formatted.
+  const end = await screen.findByText("끝", { selector: "[data-row='4'] [data-markdown]:not([data-reading]) strong" });
+  expect(end).toBeInTheDocument();
+  expect(end.closest("[data-markdown]")?.textContent?.match(/긴 줄/g)?.length).toBe(20_000);
   expect(screen.queryByText("앞부분은 끝난 뒤에 보입니다")).not.toBeInTheDocument();
 });
 

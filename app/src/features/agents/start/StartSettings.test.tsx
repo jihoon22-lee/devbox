@@ -320,26 +320,30 @@ test("a terminal takes no values, and they are there again for a conversation", 
   expect(field("권한")).toHaveTextContent("묻고 실행");
 });
 
-test("a request that may have arrived is sent again with the same values, whatever the tool lists now", async () => {
-  const { wire, view } = await openStart(lists(), { prompt: "p" });
-  await waitFor(() => expect(radio("대화")).toBeChecked());
-  unfold();
-  await pick("권한", "묻고 실행");
-  const first = await send(wire);
-  await act(async () =>
-    wire.deliver({
-      type: "response",
-      id: wire.request("agents.start", -1).id,
-      error: { code: "connection_lost" },
-    }),
-  );
-  await waitFor(() => expect(startButton()).toBeEnabled());
-  expect(useStartDraft.getState().draft).toMatchObject({ sent: "chat", sentSettings: { permission: "ask" } });
-  view.unmount();
-  const again = await openStart(lists({ permissions: [PERMISSIONS[1]!] }));
-  await waitFor(() => expect(startButton()).toBeEnabled());
-  expect(await send(again.wire)).toEqual(first);
-});
+test.each(["connection_lost", "result_unknown"])(
+  "a lost start (%s) keeps the same values through the database lookup",
+  async (code) => {
+    const { wire, view } = await openStart(lists(), { prompt: "p" });
+    await waitFor(() => expect(radio("대화")).toBeChecked());
+    unfold();
+    await pick("권한", "묻고 실행");
+    const first = await send(wire);
+    await act(async () =>
+      wire.deliver({
+        type: "response",
+        id: wire.request("agents.start", -1).id,
+        error: { code },
+      }),
+    );
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    expect(useStartDraft.getState().draft).toMatchObject({ sent: "chat", sentSettings: { permission: "ask" } });
+    view.unmount();
+    const again = await openStart(lists({ permissions: [PERMISSIONS[1]!] }));
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    expect(await send(again.wire)).toEqual(first);
+    expect(again.wire.requests("agents.started")).toHaveLength(1);
+  },
+);
 
 test("a start pressed while the tool is asked goes with the values that were shown, or not at all", async () => {
   rememberChoice(undefined, "claude", { mode: "chat", permission: "ask" });

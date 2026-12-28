@@ -17,6 +17,18 @@ impl ExitStore {
         }
         atomic_write(&self.path("location"), &serde_json::to_vec(location)?)
     }
+    /// The old attempt remains on disk until the new wrapper calls begin().
+    /// An empty marker means there was a location but no previous attempt.
+    fn replaced_attempt(&self) -> Result<Option<Vec<u8>>, ExitError> {
+        match fs::read(self.path("replaced")) {
+            Ok(previous) => Ok(Some(previous)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+    pub(crate) fn was_replaced(&self, attempt: &str) -> Result<bool, ExitError> {
+        Ok(self.replaced_attempt()?.as_deref() == Some(attempt.as_bytes()))
+    }
     /// A replacement reuses the run ID. Until its wrapper starts, the old
     /// attempt and exit may still be on disk, bound to the old location file.
     pub(crate) fn current_exit(
@@ -30,8 +42,8 @@ impl ExitStore {
         else {
             return Ok(None);
         };
-        if self.path("replaced").try_exists()? {
-            if fs::read(self.path("replaced"))? == record.attempt_id.as_bytes() {
+        if let Some(previous) = self.replaced_attempt()? {
+            if previous == record.attempt_id.as_bytes() {
                 return Ok(None);
             }
             let bound = self.path(&format!("{}.location", record.attempt_id));

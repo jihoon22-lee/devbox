@@ -36,6 +36,7 @@ fn files() -> ChatItemBody {
 
 fn stored(turn: Option<&str>, item: ChatItemBody) -> (&'static str, String) {
     let stored = StoredItem {
+        tail: None,
         own: false,
         by_parent: false,
         at_ms: 1,

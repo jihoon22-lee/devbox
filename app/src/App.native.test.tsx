@@ -50,6 +50,7 @@ test("native StrictMode waits for Rust configuration and sends actual prod app H
       type: "hello",
       version,
       protocol: 1,
+      supportsLookup: true,
       client: "app",
       instance: "prod",
     });

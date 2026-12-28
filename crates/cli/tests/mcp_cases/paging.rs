@@ -27,6 +27,7 @@ async fn accept(listener: &tokio::net::UnixListener) -> Peer {
             version: devbox_cli::VERSION.into(),
             protocol: devbox_protocol::PROTOCOL_VERSION,
             daemon_id: "owned-page-fixture".into(),
+            supports_lookup: None,
         },
     ))
     .await

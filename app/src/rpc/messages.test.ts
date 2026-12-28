@@ -4,6 +4,9 @@ import { localizedError, messageFor, messageText } from "./messages";
 test("all generated codes have Korean messages and uncertain results stay explicit", () => {
   for (const code of RPC_ERROR_CODES) expect(messageFor(code).title).toMatch(/[가-힣]/);
   expect(messageFor("connection_lost").title).toContain("결과");
+  expect(messageFor("result_unknown").title).toContain("결과");
+  expect(messageFor("result_unknown").action).toContain("확인");
+  expect(messageFor("request_capacity").title).toContain("실행하지 않았습니다");
   expect(messageFor("projects.path_invalid", { path: "/hello" }).title).toContain("/hello");
   expect(messageFor("cancelled").title).not.toContain("되돌");
 });

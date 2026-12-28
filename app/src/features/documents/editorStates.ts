@@ -1,6 +1,7 @@
 import type { isolateHistory } from "@codemirror/commands";
 import { type EditorState, Facet, type StateEffect, type Transaction } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
+import { forgetText } from "./editorText";
 import type { DocState } from "./machine";
 import type { fullText, needsQuiet, takeOutside } from "./outsideText";
 import { useDocuments } from "./store";
@@ -62,7 +63,8 @@ useDocuments.subscribe(({ docs }, previous) => {
     }
     // Only the changed buffer needs a CodeMirror transaction. Serializing every
     // inactive document here would make each keystroke scale with all open text.
-    if (activeEditors.has(id) || doc.text === previous.docs[id]?.text) continue;
+    if (activeEditors.has(id) || doc === previous.docs[id] || doc.text === previous.docs[id]?.text) continue;
+    forgetText(state);
     const updates = editsFor(state).takeOutside(state, doc.text);
     if (!updates) continue;
     cacheHiddenEdits(id, updates);

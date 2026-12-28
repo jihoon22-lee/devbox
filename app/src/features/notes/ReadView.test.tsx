@@ -1,10 +1,13 @@
 import { undo, undoDepth } from "@codemirror/commands";
+import { Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcError } from "../../rpc/client";
+import { jsonFrame } from "../../rpc/frame";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { ToastHost, TooltipProvider, useToasts } from "../../ui";
+import { PaneContext } from "../../workbench/pane";
 import { useAgentsUi } from "../agents/ui";
 import { keyId, memoryJournal, type OfflineJournal } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
@@ -154,6 +157,31 @@ test("a note opened to be read is blank until its drawing is there, never the ed
   expect(editor()).not.toBeVisible();
 });
 
+test.each(["late response", "reconnect"])("leaving the reader cancels only the pending render (%s)", async (after) => {
+  hold();
+  await open();
+  await asked(1);
+  const first = wire.sent.find(({ method }) => method === "notes.render")!;
+  const send = vi.spyOn(wire, "send");
+  fireEvent.click(screen.getByRole("button", { name: "원문" }));
+  await waitFor(() => expect(screen.queryByRole("region", { name: "읽기" })).toBeNull());
+  expect(send).toHaveBeenCalledWith(jsonFrame({ type: "cancel", id: first.id }));
+  if (after === "reconnect") {
+    await act(async () => wire.close());
+    await act(async () => wire.connect());
+  }
+  fireEvent.click(screen.getByRole("button", { name: "읽기" }));
+  await asked(2);
+  const next = wire.sent.findLast(({ method }) => method === "notes.render")!;
+  expect(send).not.toHaveBeenCalledWith(jsonFrame({ type: "cancel", id: next.id }));
+  await waiting[1]!.answer();
+  expect(page()).toHaveTextContent("처음");
+  if (after === "late response") await waiting[0]!.answer({ html: "<p>지난 결과</p>", mermaid: [] });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(page()).toHaveTextContent("처음");
+  expect(page()).not.toHaveTextContent("지난 결과");
+});
+
 test("a drawing that comes when another note is shown is dropped", async () => {
   hold();
   const view = await open();
@@ -167,22 +195,74 @@ test("a drawing that comes when another note is shown is dropped", async () => {
   expect(page()).toHaveTextContent(/^다른 글$/);
 });
 
+async function move(view: Awaited<ReturnType<typeof open>>, old: string, path: string, rev = "2") {
+  const from = noteKey(old);
+  const to = noteKey(path);
+  await act(async () => {
+    wire.docs.move(from, to);
+    wire.emit("documents.moved", { from, to }, rev);
+    await useDocuments.getState().settled();
+    view.rerender(screenOf(path));
+  });
+}
+
 test("of two answers in the wrong order the one asked for last stays", async () => {
   hold();
   const view = await open();
   await asked(1);
   // A new name asks again at once: relative pictures are found from it.
-  const to = noteKey("sub/a.md");
-  await act(async () => {
-    wire.docs.move(noteKey("a.md"), to);
-    wire.emit("documents.moved", { from: noteKey("a.md"), to });
-    await useDocuments.getState().settled();
-    view.rerender(screenOf("sub/a.md"));
-  });
+  await move(view, "a.md", "sub/a.md");
   await asked(2);
   await waiting[1]?.answer({ html: "<p>나중 것</p>", mermaid: [] });
   await waiting[0]?.answer({ html: "<p>먼저 것</p>", mermaid: [] });
   expect(page()).toHaveTextContent(/^나중 것$/);
+});
+
+test("a moved note waits for its own links and boxes and keeps the reading position through a retry", async () => {
+  const drawing = drawLines({ text: NOTE });
+  drawing.html += '<a href="b.md">다음</a><img alt="그림" src="data:image/png;base64,AAAA">';
+  wire.handlers["notes.render"] = () => drawing;
+  wire.handlers["notes.resolve"] = () => ({ paths: ["sub/b.md"], ambiguous: false });
+  const view = await openDrawn();
+  const id = useDocuments.getState().find(noteKey("a.md"))?.id;
+  expect(box("하나")).toBeEnabled();
+  page().scrollTop = 2 * BLOCK;
+  hold();
+  await move(view, "a.md", "sub/a.md");
+  await asked(1);
+  expect(useDocuments.getState().find(noteKey("sub/a.md"))?.id).toBe(id);
+  expect(page().querySelector("input, a, img")).toBeNull();
+  // jsdom does not clamp the offset when the page is emptied.
+  page().scrollTop = 0;
+  await waiting[0]!.fail(new RpcError("notes.too_large", { limit: 1 }));
+  expect(page()).toHaveTextContent(/^$/);
+  fireEvent.click(within(await screen.findByRole("alert")).getByRole("button", { name: "다시 시도" }));
+  await asked(2);
+  expect(waiting.map(({ path }) => path)).toEqual(["sub/a.md", "sub/a.md"]);
+  await waiting[1]!.answer(drawing);
+  expect(page().scrollTop).toBe(2 * BLOCK);
+  fireEvent.click(within(page()).getByRole("link", { name: "다음" }));
+  expect(wire.requests("notes.resolve")).toEqual([{ from: "sub/a.md", kind: "md", target: "b.md" }]);
+  fireEvent.click(box("하나"));
+  expect(textOf("sub/a.md")).toBe(NOTE.replace("[ ] 하나", "[x] 하나"));
+});
+
+test("moving back before the answer does not revive an old drawing or carry a failure to another path", async () => {
+  const view = await openDrawn();
+  hold();
+  await move(view, "a.md", "sub/a.md");
+  await asked(1);
+  await move(view, "sub/a.md", "a.md", "3");
+  await asked(2);
+  await waiting[0]!.answer();
+  expect(page()).toHaveTextContent(/^$/);
+  await waiting[1]!.fail(new RpcError("notes.too_large", { limit: 1 }));
+  await screen.findByRole("alert");
+  await move(view, "a.md", "sub/a.md", "4");
+  await asked(3);
+  expect(screen.queryByRole("alert")).toBeNull();
+  await waiting[2]!.answer();
+  expect(box("하나")).toBeEnabled();
 });
 
 test("the boxes of a drawing that is older than the note are off until the next one", async () => {
@@ -381,4 +461,122 @@ test("a new task made in the middle of a syllable gets it, and the note keeps it
   await act(() => new Promise((done) => setTimeout(done, 10)));
   expect(textOf()).toBe(`${NOTE}하`);
   expect(viewOf().state.doc.toString()).toBe(`${NOTE}하`);
+});
+
+test.each(["원문", "편집"])("only scrolls the visible editor when returning from reading to %s", async (name) => {
+  await openDrawn();
+  const switchToEditor = async () => {
+    fireEvent.click(screen.getByRole("button", { name }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "읽기" })).toBeNull());
+  };
+  await switchToEditor();
+  const before = viewOf().state.doc;
+  const scroll = vi.spyOn(EditorView, "scrollIntoView");
+  fireEvent.click(screen.getByRole("button", { name: "읽기" }));
+  await screen.findByRole("region", { name: "읽기" });
+  expect(scroll.mock.calls.some(([, options]) => options?.y === "start")).toBe(false);
+  await switchToEditor();
+  expect(scroll.mock.calls.some(([, options]) => options?.y === "start")).toBe(true);
+  expect(viewOf().state.doc).toBe(before);
+});
+
+test("a large unchanged note reuses one drawing across mode switches, never across edits", async () => {
+  const first = "# 처음\n\n" + "긴 본문\n".repeat(4_000);
+  wire.docs.write(noteKey("a.md"), first);
+  wire.handlers["notes.render"] = () => ({ html: '<span data-at="0"></span>\n<h1>처음</h1>', mermaid: [] });
+  await openDrawn();
+  const change = async (name: "원문" | "읽기") => {
+    fireEvent.click(screen.getByRole("button", { name }));
+    if (name === "읽기") await screen.findByRole("region", { name });
+    else await waitFor(() => expect(screen.queryByRole("region", { name: "읽기" })).toBeNull());
+  };
+  await change("원문");
+  const build = vi.spyOn(Text, "of");
+  await change("읽기");
+  expect(build.mock.calls.some(([lines]) => lines.length === viewOf().state.doc.lines)).toBe(false);
+  build.mockRestore();
+  expect(wire.requests("notes.render")).toHaveLength(1);
+  await change("원문");
+  act(() => viewOf().dispatch({ changes: { from: 0, insert: "바뀜\n" } }));
+  await change("읽기");
+  expect(wire.requests("notes.render")).toHaveLength(2);
+  expect(textOf()).toBe("바뀜\n" + first);
+});
+
+test("a successful revalidation clears the error even for identical pictures", async () => {
+  const source = "# 처음\n![그림](local.png)\n" + "가".repeat(17_000);
+  wire.docs.write(noteKey("a.md"), source);
+  const drawing = { html: '<span data-at="0"></span>\n<h1>처음</h1>', mermaid: [] };
+  wire.handlers["notes.render"] = () => drawing;
+  await openDrawn();
+  hold();
+  fireEvent.click(screen.getByRole("button", { name: "원문" }));
+  await waitFor(() => expect(screen.queryByRole("region", { name: "읽기" })).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "읽기" }));
+  await asked(1);
+  await waiting[0]?.fail(new RpcError("notes.too_large", { limit: 1 }));
+  const alert = await screen.findByRole("alert");
+  fireEvent.click(within(alert).getByRole("button", { name: "다시 시도" }));
+  await asked(2);
+  await waiting[1]?.answer(drawing);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(page()).toHaveTextContent("처음");
+});
+
+test("a restored connection checks the drawing again for an unchanged document", async () => {
+  await openDrawn();
+  hold();
+  await act(async () => wire.close());
+  await act(async () => wire.connect());
+  await asked(1);
+  await waiting[0]?.answer();
+  expect(page()).toHaveTextContent("처음");
+});
+
+test("a task in a displayed note edits the offline draft and reconnects with the edited text", async () => {
+  await openDrawn();
+  hold();
+  await act(async () => wire.close());
+  fireEvent.click(box("하나"));
+  const expected = NOTE.replace("[ ] 하나", "[x] 하나");
+  expect(textOf()).toBe(expected);
+  expect(viewOf().state.doc.toString()).toBe(expected);
+  expect(box("하나")).toBeChecked();
+  await waitFor(async () =>
+    expect(await journal.get(noteKey("a.md"))).toMatchObject({ kind: "draft", text: expected }),
+  );
+  await act(async () => wire.connect());
+  await asked(1);
+  expect(waiting[0]?.text).toBe(expected);
+  await waiting[0]?.answer();
+  expect(box("하나")).toBeChecked();
+});
+
+test("an offline task stays checked when the note tab is mounted again", async () => {
+  const source = NOTE + "\n" + ("긴 문단 " + "글".repeat(260) + "\n").repeat(360);
+  wire.docs.write(noteKey("a.md"), source);
+  const pane = { id: 7821, active: true, holdsFocus: () => true };
+  const tab = (active: boolean) => (
+    <TooltipProvider>
+      <RpcProvider client={wire.client}>
+        <NotesSession journal={journal} windowId="main" />
+        <PaneContext.Provider value={pane}>{active && <NoteView path="a.md" onOpen={() => {}} />}</PaneContext.Provider>
+      </RpcProvider>
+    </TooltipProvider>
+  );
+  const view = render(tab(true));
+  await waitFor(() => expect(box("하나")).toBeEnabled());
+  expect(page().querySelector("[data-resting]")).not.toBeNull();
+  await act(async () => wire.close());
+  fireEvent.click(box("하나"));
+  const expected = source.replace("[ ] 하나", "[x] 하나");
+  expect(textOf() === expected).toBe(true);
+  view.rerender(tab(false));
+  view.rerender(tab(true));
+  const again = within(page()).queryByRole<HTMLInputElement>("checkbox", { name: "하나" });
+  expect(again?.checked).toBe(true);
+  expect(textOf() === expected).toBe(true);
+  expect(wire.requests("notes.render")).toHaveLength(1);
+  fireEvent.click(again!);
+  expect(textOf() === source).toBe(true);
 });

@@ -11,7 +11,6 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use std::thread::JoinHandle;
-use support::ChildGuard;
 use support::chat::*;
 use support::private::{FOLDER, LAUNCHES, SECRET, STORED, found, walk};
 
@@ -96,12 +95,7 @@ async fn nothing_of_a_conversation_is_logged_or_passed_in_arguments() {
     let watch = Watch::start(&chat.daemon.instance);
     let mut daemon = chat.daemon.command();
     daemon.stdout(File::create(home.join("stdout")).expect("owned fixture"));
-    chat.daemon.child = Some(ChildGuard(daemon.spawn().expect("daemon")));
-    let socket = chat.daemon.socket.clone();
-    until("the daemon listens", || {
-        std::os::unix::net::UnixStream::connect(&socket).is_ok()
-    })
-    .await;
+    chat.daemon.launch_command(daemon);
     let client = chat.daemon.client().await;
     let walked = walk(&chat, &client).await;
 

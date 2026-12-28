@@ -187,6 +187,38 @@ it("installs only after [실행] and says missing until a check says otherwise",
   expect(card("tmux")).not.toHaveTextContent("설치가 끝나면");
 });
 
+it("checks the original WSL install only after approval and never repeats it before a fresh list and choice", async () => {
+  const { wire, user, answer } = await showEnv([toolRow("tmux", { result: "missing" })]);
+  const approve = async (count: number) => {
+    await user.click(await inCard("tmux").findByRole("button", { name: "도구 설치" }));
+    expect(wire.requests("terminal.create")).toHaveLength(count - 1);
+    await user.click(screen.getByRole("button", { name: "실행" }));
+    await waitFor(() => expect(wire.requests("terminal.create")).toHaveLength(count));
+  };
+  await approve(1);
+  const first = wire.request("terminal.create");
+  await act(async () => wire.refuse("terminal.create", "result_unknown"));
+  const dialog = await screen.findByRole("dialog", { name: "터미널 열기 결과 확인" });
+  expect(dialog).toHaveTextContent("bash -lc 'install'");
+  await user.click(within(dialog).getByRole("button", { name: "취소" }));
+  expect(native.popout).not.toHaveBeenCalled();
+  await approve(2);
+  expect(wire.request("terminal.create", -1)).toMatchObject({ type: "lookup", clientRequestId: first.clientRequestId });
+  await act(async () => wire.refuse("terminal.create", "result_unknown"));
+  const confirm = await screen.findByRole("button", { name: "새 요청으로 열기" });
+  expect(confirm).toBeDisabled();
+  await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(2));
+  await answer("terminal.list", { rev: "2", items: [] });
+  expect(wire.requests("terminal.create")).toHaveLength(2);
+  await user.click(confirm);
+  const fresh = wire.request("terminal.create", -1);
+  expect(fresh).toMatchObject({ type: "request", params: first.params });
+  expect(fresh.clientRequestId).not.toBe(first.clientRequestId);
+  await answer("terminal.create", { id: "new-install" });
+  await waitFor(() => expect(native.popout).toHaveBeenCalledWith("terminal", "new-install"));
+  expect(native.invoke).not.toHaveBeenCalled();
+});
+
 const codexRow = (version: string, path = "/usr/bin/codex") =>
   toolRow("codex", { login: found(path), interactive: found(path), runs: "interactive", version });
 const OLD = "대화에는 Codex 0.180.0 이상이 필요합니다. 지금은 0.179.9입니다.";

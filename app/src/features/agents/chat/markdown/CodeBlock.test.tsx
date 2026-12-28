@@ -4,6 +4,7 @@ import { tokenColors } from "../../../../ui/code/theme";
 import { OpenedContext } from "../opened";
 import { CodeBlock } from "./CodeBlock";
 import * as highlight from "./highlight";
+import { Markdown } from "./Markdown";
 
 afterEach(() => {
   cleanup();
@@ -147,4 +148,36 @@ describe("CodeBlock", () => {
     expect(parse).toHaveBeenCalledTimes(2);
     expect(closed!.value).toBe(first!.value);
   });
+});
+
+it("finds line boundaries only in the tail of a growing code block", () => {
+  const head = lines(2500);
+  const next = head + "\nconst last = 1;";
+  const markdown = (code: string) => <Markdown text={"```\n" + code} open keep="7:answer" />;
+  const view = render(markdown(head));
+  const first = pre(view.container).firstElementChild;
+  const find = vi.spyOn(String.prototype, "indexOf");
+  const split = vi.spyOn(String.prototype, "split");
+  const count = (contexts: unknown[]) => contexts.filter((code) => code === next).length;
+  try {
+    view.rerender(markdown(next));
+    // The fold threshold, then at most two groups of 50 lines and the new line.
+    expect(count(find.mock.contexts)).toBeLessThan(200);
+    expect(count(split.mock.contexts)).toBe(0);
+  } finally {
+    find.mockRestore();
+    split.mockRestore();
+  }
+  expect(pre(view.container).firstElementChild).toBe(first);
+  expect(pre(view.container).textContent).toBe(next);
+});
+
+it("keeps blank lines at group boundaries when the tail changes or is replaced", () => {
+  const opened = new Map<string, unknown>();
+  const head = lines(49) + "\n\n";
+  const view = render(block({ code: head, open: true }, opened));
+  for (const code of [head + "\n", head + "\nlast", lines(101), lines(1)]) {
+    view.rerender(block({ code, open: true }, opened));
+    expect(pre(view.container).textContent).toBe(code);
+  }
 });

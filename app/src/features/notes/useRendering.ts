@@ -1,10 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { Text } from "@codemirror/state";
+import { useLayoutEffect, useRef, useState } from "react";
 import { RpcError } from "../../rpc/client";
 import type { RenderedNote } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
 import { useRpcSession } from "../../rpc/RpcProvider";
+import { useKeptRef } from "../../workbench/kept";
 import { quiet } from "../documents/composition";
+import { documentText, LARGE_NOTE_LENGTH, sameText } from "../documents/documentText";
 import { activeEditors } from "../documents/editorStates";
+import { editorText } from "../documents/editorText";
 import { useDocuments } from "../documents/store";
 import { inTurn } from "./inTurn";
 import { noteKey } from "./notePaths";
@@ -18,7 +22,10 @@ interface Drawing {
   path: string;
   /** Follows a pressed box, so that the box alone changes and nothing is drawn again. */
   text: string;
+  /** Preview only: compare a same-length edit against shared, immutable lines. */
+  source?: Text;
   rendered: RenderedNote;
+  checked: Map<number, boolean>;
 }
 
 export interface Rendering {
@@ -41,10 +48,20 @@ function documentAt(path: string, docId: string | undefined) {
   return docId !== undefined && doc?.id === docId && textArrived(doc) ? doc : undefined;
 }
 
+function previewSource(docId: string, text: string) {
+  if (text.length < LARGE_NOTE_LENGTH) return;
+  const state = activeEditors.get(docId)?.state;
+  if (state && state.doc.length === text.length && editorText(state) === text) return state.doc;
+  // Newline normalization or a pending external edit can leave the editor
+  // different from this drawing. Preserve the exact text sent to the renderer.
+  return Text.of(text.split("\n"));
+}
+
 /**
  * The rendered Markdown (`notes.render`) of what the document `docId` holds, with the note's path so that
- * relative pictures are found. One request at a time; nothing is kept once it is off or the document went,
- * for a drawing can be several MiB. `now`: the first request does not wait for a rest.
+ * relative pictures are found. One request at a time. Within the mounted pane the reader can reuse
+ * one large drawing across mode switches. Switching documents or disconnecting drops that reference.
+ * `now`: the first request does not wait for a rest.
  */
 export function useRendering(
   path: string,
@@ -53,11 +70,27 @@ export function useRendering(
 ): Rendering {
   const { client, state } = useRpcSession();
   const online = state === "ready";
-  const [shown, setShown] = useState<{ drawing?: Drawing; error?: { docId: string; text: string } }>({});
+  const [shown, setShown] = useState<{
+    drawing?: Drawing;
+    error?: { docId: string; path: string; text: string };
+  }>({});
   const last = useRef<Drawing>(undefined);
-  const ask = useRef<() => void>(() => {});
+  type Entry = { drawing: Drawing; client: typeof client };
+  const recent = useRef<Entry>(undefined);
+  const offline = useKeptRef<Entry | undefined>(now ? "offline-reader" : "offline-preview", undefined);
+  // Invalidate, cancel and start requests in the same commit. The first read can then run
+  // while useNoteScreen measures the editor. Split previews still wait for a rest.
+  useLayoutEffect(() => {
+    const entry = recent.current;
+    if (!online || entry?.client !== client || entry.drawing.docId !== docId || entry.drawing.path !== path) {
+      recent.current = undefined;
+    }
+    // A displayed note is still editable offline. Only its reuse across modes expires.
+    if (last.current?.path !== path || last.current.docId !== docId) last.current = undefined;
+  }, [docId, path, client, online]);
+  const ask = useRef<() => void>(undefined);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!on || !docId) return;
     return () => {
       last.current = undefined;
@@ -65,24 +98,67 @@ export function useRendering(
     };
   }, [on, docId]);
 
-  useEffect(() => {
-    if (!on || !online || !docId) return;
-    let live = true;
-    let failed: string | undefined;
+  useLayoutEffect(() => {
+    if (!on || !docId) return;
     const read = () => documentAt(path, docId)?.text;
+    // A tab switch unmounts the reader. While disconnected only the pane
+    // that edited a task may restore its exact drawing, including those edits.
+    const entry = offline.current;
+    if (
+      !online &&
+      entry?.client === client &&
+      entry.drawing.docId === docId &&
+      entry.drawing.path === path &&
+      entry.drawing.text === read()
+    ) {
+      last.current = entry.drawing;
+      setShown({ drawing: entry.drawing });
+      return;
+    }
+    offline.current = undefined;
+    if (!online) return;
+    let live = true;
+    let requests: AbortController | undefined;
+    let failed: string | undefined;
+    const cached = recent.current?.drawing;
+    const reuse = now && cached?.docId === docId && cached.path === path && cached.text === read() ? cached : undefined;
+    // Reconnects refresh the drawing that stayed on screen while offline.
+    let validate = last.current;
+    if (reuse) {
+      // Reopening an unchanged note still needs to check its local pictures.
+      validate = reuse.text.includes("![") ? reuse : undefined;
+      last.current = reuse;
+      setShown({ drawing: reuse });
+    }
     const turn = inTurn(REST_MS, () => {
       const text = read();
       if (text === undefined || text === failed) return undefined;
-      if (last.current?.text === text && last.current.path === path) {
+      if (last.current !== validate && last.current?.text === text && last.current.path === path) {
         // Undo can restore the cached drawing after a different text failed.
         setShown((before) => (before.error ? { drawing: before.drawing } : before));
         return undefined;
       }
-      return client.call("notes.render", { path, text }).then(
+      const source = now ? undefined : previewSource(docId, text);
+      // A cache hit needs no request. All calls in this turn belong to the same reader or preview.
+      requests ??= new AbortController();
+      return client.call("notes.render", { path, text }, { signal: requests.signal }).then(
         (rendered) => {
           // The document can have ended, or another one come, in the meantime.
-          if (!live || read() === undefined) return;
-          last.current = { docId, path, text, rendered };
+          if (!live || !documentAt(path, docId) || (validate && read() !== text)) return;
+          if (
+            validate?.text === text &&
+            last.current === validate &&
+            validate.rendered.html === rendered.html &&
+            validate.rendered.mermaid.length === rendered.mermaid.length &&
+            rendered.mermaid.every((source, i) => source === validate?.rendered.mermaid[i])
+          ) {
+            validate = undefined;
+            setShown((before) => (before.error ? { drawing: before.drawing } : before));
+            return;
+          }
+          validate = undefined;
+          last.current = { docId, path, text, source, rendered, checked: new Map() };
+          recent.current = now && text.length >= 16 * 1024 ? { drawing: last.current, client } : undefined;
           setShown({ drawing: last.current });
         },
         (failure) => {
@@ -91,7 +167,10 @@ export function useRendering(
           const e = failure instanceof RpcError ? failure : new RpcError("internal");
           if (e.code === "connection_lost") return;
           failed = text;
-          setShown((before) => ({ ...before, error: { docId, text: messageText(e.code, e.detail, e.diagnosticId) } }));
+          setShown((before) => ({
+            ...before,
+            error: { docId, path, text: messageText(e.code, e.detail, e.diagnosticId) },
+          }));
         },
       );
     });
@@ -99,12 +178,12 @@ export function useRendering(
       failed = undefined;
       turn.changed(true);
     };
-    let seen = read();
-    if (seen !== undefined) turn.changed(now);
+    let seen = documentText(documentAt(path, docId));
+    if (seen !== undefined && (!reuse || validate)) turn.changed(now && !reuse);
     // Read from the store, not as a prop: a key typed draws nothing until the daemon answered.
     const off = useDocuments.subscribe(() => {
-      const text = read();
-      if (text === undefined || text === seen) return;
+      const text = documentText(documentAt(path, docId));
+      if (text === undefined || sameText(text, seen)) return;
       const arrived = seen === undefined;
       seen = text;
       failed = undefined;
@@ -114,16 +193,29 @@ export function useRendering(
       live = false;
       off();
       turn.stop();
+      ask.current = undefined;
+      requests?.abort();
     };
-  }, [client, online, path, docId, on, now]);
+  }, [client, online, path, docId, on, now, offline]);
 
-  const drawing = shown.drawing?.docId === docId ? shown.drawing : undefined;
+  // A move keeps the document and its reading position, but changes relative links and pictures.
+  // Forget the old answer even if the note moves back before the next request finishes.
+  const owner = shown.drawing ?? shown.error;
+  const moved = owner && (owner.docId !== docId || owner.path !== path);
+  if (moved) setShown({});
+  const { drawing, error } = moved ? {} : shown;
   const why = useWhyLocked(path);
-  const stale = useDocuments((docs) => !!drawing && docs.find(noteKey(path))?.text !== drawing.text);
+  const stale = useDocuments((docs) => {
+    if (!drawing) return false;
+    const text = documentText(docs.find(noteKey(path)));
+    if (text === undefined || typeof text === "string") return text !== drawing.text;
+    if (text.doc.length !== drawing.text.length) return true;
+    return drawing.source ? !text.doc.eq(drawing.source) : text.text !== drawing.text;
+  });
   return {
     drawing,
-    error: shown.error?.docId === docId ? shown.error?.text : undefined,
-    again: () => ask.current(),
+    error: error?.text,
+    again: () => ask.current?.(),
     locked: why ?? (stale ? "" : undefined),
     onTask(at, checked) {
       const doc = documentAt(path, docId);
@@ -133,7 +225,13 @@ export function useRendering(
       const spec = toggleTask(view.state, at, checked);
       if (!spec) return false;
       const change = view.state.update(spec);
+      // The DOM box changes immediately, but its serialized HTML still
+      // holds the old check mark. Do not cache it under the edited text.
+      recent.current = undefined;
       drawing.text = change.newDoc.toString();
+      if (drawing.source) drawing.source = change.newDoc;
+      drawing.checked.set(at, checked);
+      if (!online) offline.current = { drawing, client };
       view.dispatch(change);
       return true;
     },

@@ -3,7 +3,7 @@ import { Button, useToasts } from "../../ui";
 import { usePane } from "../../workbench/pane";
 import type { Target } from "../../workbench/target";
 import type { DatabaseSlot } from "./database/slot";
-import s from "./notes.module.css";
+import s from "./preview.module.css";
 import { RenderedPreview } from "./RenderedPreview";
 import { pickedBlocks, type ReadBlock } from "./readMarks";
 import { useNoteLinks } from "./useNoteLinks";
@@ -50,6 +50,12 @@ export function ReadView({
   const { drawing, error, again, locked, onTask } = rendering;
   const scroller = useRef<HTMLElement>(null);
   const blocks = useRef<readonly ReadBlock[]>([]);
+  const prepare = useRef<((at: number) => void) | undefined>(undefined);
+  const cached = useRef<{ text: string; lines: ReturnType<typeof linesOf> } | undefined>(undefined);
+  const lines = (text: string) => {
+    if (cached.current?.text !== text) cached.current = { text, lines: linesOf(text, drawing?.docId) };
+    return cached.current.lines;
+  };
   // The place that is held while pictures and diagrams come in late, until the user moves.
   const held = useRef<SeenPlace>(undefined);
   const { follow, choice } = useNoteLinks(path, onOpen, onOpenTarget);
@@ -57,13 +63,14 @@ export function ReadView({
   const go = (place: SeenPlace) => {
     if (!scroller.current || !drawing) return;
     held.current = place;
-    showPlace(scroller.current, blocks.current, linesOf(drawing.text), place);
+    prepare.current?.(place.pos);
+    showPlace(scroller.current, blocks.current, lines(drawing.text), place);
   };
   const keep = () => {
     if (!scroller.current || !drawing || !blocks.current.length) return;
     const { docId, text } = drawing;
     // A held place is not measured: a diagram may have pushed the page down a moment ago.
-    const place = held.current ?? readPlace(scroller.current, blocks.current, linesOf(text));
+    const place = held.current ?? readPlace(scroller.current, blocks.current, lines(text));
     kept.current = { docId, text, place };
   };
   const latest = useRef({ go, keep });
@@ -88,7 +95,7 @@ export function ReadView({
     keep,
     focus: () => scroller.current?.focus({ preventScroll: true }),
     picked: () =>
-      scroller.current && drawing ? pickedBlocks(scroller.current, blocks.current, linesOf(drawing.text)) : "",
+      scroller.current && drawing ? pickedBlocks(scroller.current, blocks.current, lines(drawing.text)) : "",
   }));
 
   // Before the next drawing takes the place of this one, and before the view leaves the page.
@@ -97,7 +104,8 @@ export function ReadView({
     const { keep } = latest.current;
     return keep;
   }, [drawing]);
-  const drawn = (now: ReadBlock[]) => {
+  const drawn = (now: ReadBlock[], reveal?: (at: number) => void) => {
+    prepare.current = reveal;
     blocks.current = now;
     held.current = undefined;
     const place = drawing && now.length ? placeNow(kept.current, drawing.docId, drawing.text) : undefined;
@@ -142,6 +150,7 @@ export function ReadView({
         tabIndex={0}
         callouts
         result={drawing?.rendered}
+        checked={drawing?.checked}
         locked={locked}
         onNoteLink={follow}
         onTask={onTask}

@@ -1,7 +1,15 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { RpcError } from "../../rpc/client";
 import { NotesWire } from "../notes/test-wire";
-import { commitSource, prepareRemote, retryUncertain, runGit, sourceTargetKey, useSourceGit } from "./gitState";
+import {
+  commitSource,
+  inspectUncertain,
+  prepareRemote,
+  retryUncertain,
+  runGit,
+  sourceTargetKey,
+  useSourceGit,
+} from "./gitState";
 
 const target = { projectId: "p" };
 const before = {
@@ -25,6 +33,46 @@ function wire() {
   return wire;
 }
 beforeEach(() => useSourceGit.setState({ entries: {}, confirmation: undefined }));
+
+test.each(["restarted", "unavailable", "out of order", "old connection"])(
+  "commit reconciliation rejects a stale Git status (%s)",
+  async (reason) => {
+    const w = wire();
+    await Promise.resolve();
+    w.handlers["git.commit"] = () => {
+      throw new RpcError("result_unknown");
+    };
+    await commitSource(w.client, { target, message: "once", amend: false, expect: expectState }, false);
+    const entry = () => useSourceGit.getState().entries[sourceTargetKey(target)];
+    expect(entry()?.observed?.status.expect.state.headOid).toBe("new");
+    let release!: (status: unknown) => void;
+    let late: Promise<void> | undefined;
+    if (reason === "out of order" || reason === "old connection") {
+      w.handlers["git.status"] = () =>
+        new Promise((resolve) => {
+          release = resolve;
+        });
+      late = inspectUncertain(w.client, target);
+      await Promise.resolve();
+    }
+    if (reason === "restarted" || reason === "old connection") w.client.daemonId = "replacement";
+    if (reason !== "old connection") {
+      w.handlers["git.status"] = () => {
+        throw new RpcError("git.source_failed");
+      };
+      await retryUncertain(w.client, target);
+    }
+    if (late) {
+      release({ expect: expectState });
+      await late;
+    }
+    expect(entry()?.uncertain).toBeDefined();
+    expect(entry()?.observed).toBeUndefined();
+    expect(w.sent.filter((row) => "type" in row && row.type === "request" && row.method === "git.commit")).toHaveLength(
+      1,
+    );
+  },
+);
 test("commit then push captures a fresh post-commit remote expectation and does not push before confirmation", async () => {
   const w = wire();
   await Promise.resolve();
@@ -105,8 +153,70 @@ test("an ambiguous commit retry keeps its request identity and blocks a differen
   await retryUncertain(w.client, target);
   const requests = w.sent.filter((item) => item.method === "git.commit");
   expect(requests).toHaveLength(2);
+  expect(requests[1]).toMatchObject({ type: "lookup" });
   expect((requests[0] as unknown as { clientRequestId: string }).clientRequestId).toBe(
     (requests[1] as unknown as { clientRequestId: string }).clientRequestId,
   );
   expect(useSourceGit.getState().entries[sourceTargetKey(target)]?.uncertain).toBeUndefined();
 });
+
+test.each(["request_capacity", "cancelled"] as const)(
+  "a lookup refused with %s cannot release a lost commit",
+  async (code) => {
+    const w = wire();
+    await Promise.resolve();
+    w.handlers["git.commit"] = () => {
+      if (w.requests("git.commit").length === 1) {
+        w.close();
+        return {};
+      }
+      throw new RpcError(code);
+    };
+    await commitSource(w.client, { target, message: "once", amend: false, expect: expectState }, false);
+    w.connect();
+    await Promise.resolve();
+    await retryUncertain(w.client, target);
+    await retryUncertain(w.client, target);
+    expect(w.sent.filter((row) => row.method === "git.commit")).toMatchObject([
+      { type: "request" },
+      { type: "lookup" },
+      { type: "lookup" },
+    ]);
+    expect(useSourceGit.getState().entries[sourceTargetKey(target)]?.uncertain).toBeDefined();
+  },
+);
+
+test.each(["restart", "expired", "result_unknown"])(
+  "Git confirmation after %s reads status and retains the draft",
+  async (mode) => {
+    const w = wire();
+    await Promise.resolve();
+    let first = true;
+    w.handlers["git.commit"] = () => {
+      if (first) {
+        first = false;
+        w.close();
+        return {};
+      }
+      throw new RpcError("result_unknown");
+    };
+    const params = { target, message: "only once", amend: false, expect: expectState };
+    const now = vi.spyOn(Date, "now").mockReturnValue(1);
+    try {
+      await commitSource(w.client, params, false);
+      w.connect();
+      await Promise.resolve();
+      if (mode === "expired") now.mockReturnValue(600001);
+      if (mode === "restart") w.client.daemonId = "new";
+      await retryUncertain(w.client, target);
+      const entry = useSourceGit.getState().entries[sourceTargetKey(target)];
+      expect(w.requests("git.commit")).toHaveLength(mode === "result_unknown" ? 2 : 1);
+      expect(w.requests("git.status")).toHaveLength(1);
+      expect(entry?.observed?.status.expect.state.headOid).toBe("new");
+      expect(entry?.uncertain?.action.params).toEqual(params);
+      expect(entry?.busy).toBe(false);
+    } finally {
+      now.mockRestore();
+    }
+  },
+);

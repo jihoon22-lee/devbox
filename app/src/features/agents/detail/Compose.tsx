@@ -1,5 +1,6 @@
 import { RpcError } from "../../../rpc/client";
 import { messageFor } from "../../../rpc/messages";
+import { mutationOptions } from "../../../rpc/mutationAttempt";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Button, Kbd } from "../../../ui";
 import { useKept } from "../../../workbench/kept";
@@ -8,7 +9,7 @@ import type { AgentTask } from "../model";
 import { ComposeBox } from "./ComposeBox";
 import { type CliAttempt, cliRefusals, prepareCli } from "./cliSubmission";
 import { keysText } from "./composeKey";
-import { useAgentResult } from "./data";
+import { useAgentRefresh, useAgentResult } from "./data";
 import { composingDrafts, markSending, sharedDraft, stampOf, takeSent, useDrafts, useSending } from "./drafts";
 import { writing } from "./writing";
 
@@ -28,6 +29,7 @@ export function Compose({
 }) {
   const text = useDrafts((state) => state.text[agentId] ?? "");
   const result = useAgentResult();
+  const refresh = useAgentRefresh();
   const sending = useSending((state) => !!state.keys[agentId]);
   const attempted = useDrafts((drafts) => !!drafts.text[agentId] && !!drafts.cliAttempts?.[agentId]);
   // Why the last instruction did not go: kept by the pane until the next one is sent.
@@ -39,8 +41,15 @@ export function Compose({
   const waiting = agentState === "waiting";
   // Waiting with a live tool, the action row's [터미널에서 응답] is the one primary action: [보내기] does not look like one.
   const answerInTerminal = waiting && !disabled;
-  const submit = (value: string) => {
-    if (disabled || waiting || state !== "ready" || useSending.getState().keys[agentId] || !value.trim()) return;
+  const submit = (value: string, checkOnly = false) => {
+    if (
+      disabled ||
+      (waiting && !checkOnly) ||
+      state !== "ready" ||
+      useSending.getState().keys[agentId] ||
+      !value.trim()
+    )
+      return;
     const capturedId = agentId;
     markSending(capturedId, true);
     setFailure(undefined);
@@ -56,22 +65,25 @@ export function Compose({
           setProblem("전송 결과를 저장하지 못해 초안을 남겼습니다.");
       };
       try {
-        sent = await prepareCli(capturedId, value);
+        sent = await prepareCli(client, capturedId, value, checkOnly);
         if (!sent) {
           setProblem("초안의 저장 상태가 달라 보내지 않았습니다. 다른 창의 글과 저장 공간을 확인하세요.");
           return;
         }
-        if (sent.action === "verify") return;
+        if (checkOnly !== (sent.action === "verify")) return;
         const task = await client.call(
           "agents.send",
           { id: capturedId, text: value.trim() },
-          { clientRequestId: sent.requestId },
+          mutationOptions(client, sent, checkOnly),
         );
-        result(task);
+        // A historical receipt must not overwrite a newer task snapshot.
+        if (checkOnly) refresh(capturedId);
+        else result(task);
         await consume();
       } catch (error) {
         setFailure(error instanceof RpcError ? error : new RpcError("internal"));
-        if (error instanceof RpcError && error.code === "agents.delivery_unknown") {
+        if (error instanceof RpcError && error.code === "result_unknown") refresh(capturedId);
+        else if (error instanceof RpcError && error.code === "agents.delivery_unknown") {
           // The instruction is already reserved in history and may be delivered.
           // Consume this submission while preserving any later edit revision.
           await consume();
@@ -79,7 +91,8 @@ export function Compose({
           // The daemon remembers definitive refusals under their number too.
           await writing(() => {
             if (
-              sent?.action === "send" &&
+              sent &&
+              (sent.action === "send" || error.code.startsWith("agents.")) &&
               !composingDrafts.has(capturedId) &&
               stampOf(capturedId) === sent.requestId &&
               sharedDraft(capturedId) === "same"
@@ -95,7 +108,11 @@ export function Compose({
   const verify = attempted && !sending;
   const error = verify
     ? {
-        title: problem ?? "이 초안에서 보낸 지시의 전달 확인이 필요합니다.",
+        title:
+          problem ??
+          (failure?.code === "result_unknown"
+            ? messageFor(failure.code, failure.detail).title
+            : "이 초안에서 보낸 지시의 전달 확인이 필요합니다."),
         action: "터미널에서 전달 여부를 확인하세요. 다시 보내려면 내용을 직접 고치거나 새로 입력하세요.",
       }
     : failure && messageFor(failure.code, failure.detail);
@@ -134,6 +151,11 @@ export function Compose({
         <p role="alert">
           {error.title} {error.action}
           {failure?.diagnosticId && ` · 진단 ${failure.diagnosticId}`}
+          {verify && (
+            <Button type="button" size="sm" disabled={disabled || state !== "ready"} onClick={() => submit(text, true)}>
+              전송 결과 확인
+            </Button>
+          )}
           {toTerminal && (
             <>
               {" "}

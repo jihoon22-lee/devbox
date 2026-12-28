@@ -1,7 +1,9 @@
 import type { QueryKey } from "@tanstack/react-query";
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
+import { useRpc } from "../../rpc/RpcProvider";
 import { usePageVisible } from "../../shell/visibility";
+import { watchChatActivation } from "./chat/chatActivation";
 import { forgetEnded } from "./chat/forgetEnded";
 import { useDeleted } from "./history/deleted";
 import { useForget } from "./history/useForget";
@@ -119,6 +121,8 @@ function useSharedAgents(startOnReady: boolean) {
 }
 /** Shell owns this once; badges, status and navigation share its live list and subscription. */
 export function AgentDataProvider({ children, startOnReady = false }: { children: ReactNode; startOnReady?: boolean }) {
+  const client = useRpc();
+  useEffect(() => watchChatActivation(client), [client]);
   const data = useSharedAgents(startOnReady);
   return <Context.Provider value={data}>{children}</Context.Provider>;
 }

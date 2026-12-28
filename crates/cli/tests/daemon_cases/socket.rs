@@ -2,6 +2,70 @@ use crate::support::{ChildGuard, TestDaemon, bounded, exits};
 use devbox_protocol::system::{Ping, PingParams};
 use std::os::unix::net::UnixListener;
 
+#[test]
+fn launch_accepts_a_queued_notification_if_the_waiter_was_delayed() {
+    let mut d = TestDaemon::start();
+    let (sender, receiver) = std::os::unix::net::UnixDatagram::pair().expect("test pair");
+    sender.send(b"READY=1").expect("queue ready signal");
+    assert!(d.wait_ready(receiver, std::time::Instant::now()));
+}
+
+#[test]
+fn launch_rejects_an_unrelated_notification_at_the_deadline() {
+    let mut d = TestDaemon::start();
+    let (sender, receiver) = std::os::unix::net::UnixDatagram::pair().expect("test pair");
+    sender.send(b"READY=10").expect("queue unrelated signal");
+    assert!(!d.wait_ready(receiver, std::time::Instant::now()));
+}
+
+#[tokio::test]
+async fn launch_waits_for_ready_even_when_the_socket_already_accepts_connections() {
+    use nix::sys::stat::Mode;
+    use std::time::Duration;
+    use tokio::net::unix::pipe;
+
+    let mut d = TestDaemon::fixture();
+    let socket = d.socket.clone();
+    // Config is read after bind and before migrations. Hold that read open until
+    // we have checked that a successful connect alone cannot finish launch.
+    std::fs::create_dir_all(&d.paths.config_dir).expect("owned config directory");
+    let gate = d.paths.config_dir.join("config.toml");
+    nix::unistd::mkfifo(&gate, Mode::S_IRUSR | Mode::S_IWUSR).expect("config gate");
+    let mut launch = tokio::task::spawn_blocking(move || {
+        d.launch();
+        d
+    });
+    let writer = tokio::time::timeout(Duration::from_secs(10), async {
+        let pipe = pipe::OpenOptions::new();
+        loop {
+            match pipe.open_sender(&gate) {
+                Ok(writer) => break writer,
+                Err(e) if e.raw_os_error() == Some(libc::ENXIO) => {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+                Err(e) => panic!("observe config read: {e}"),
+            }
+        }
+    })
+    .await
+    .expect("daemon did not begin reading config before the readiness deadline");
+    std::fs::remove_file(&gate).expect("unlink owned config gate");
+    std::os::unix::net::UnixStream::connect(&socket).expect("listener already bound");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut launch)
+            .await
+            .is_err(),
+        "launch returned while config was still being read"
+    );
+    drop(writer);
+    let d = launch.await.expect("daemon launch");
+    assert!(
+        bounded(d.client().await.call::<Ping>(&PingParams {}))
+            .await
+            .is_ok()
+    );
+}
+
 #[tokio::test]
 async fn startup_preserves_foreign_file_live_socket_and_database_before_migration() {
     for socket in [false, true] {
@@ -59,12 +123,7 @@ async fn cli_instance_overrides_environment_without_changing_it() {
     command
         .env("DEVBOX_INSTANCE", "wrong")
         .args(["--instance", &d.instance]);
-    d.child = Some(ChildGuard(command.spawn().expect("spawn fixture process")));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while std::os::unix::net::UnixStream::connect(&d.socket).is_err() {
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    d.launch_command(command);
     assert!(d.client().await.call::<Ping>(&PingParams {}).await.is_ok());
     assert!(
         !d.paths

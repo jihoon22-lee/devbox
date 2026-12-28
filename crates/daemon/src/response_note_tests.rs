@@ -206,6 +206,7 @@ async fn retrying_a_note_target_selection_returns_the_same_reservation() {
                 context(),
                 raw,
                 Some("same-selection".into()),
+                false,
             )
             .await
             .expect("select a note");

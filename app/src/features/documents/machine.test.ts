@@ -1,4 +1,6 @@
+import { Text } from "@codemirror/state";
 import { expect, test } from "vitest";
+import { documentText } from "./documentText";
 import { closedDoc, reduce } from "./machine";
 import {
   claimed,
@@ -22,6 +24,31 @@ test("open_claims_then_loads_clean_without_a_journal", () => {
   const loaded = reduce(open.doc, { type: "claimed", claimed: claimed() });
   expect(loaded.doc).toMatchObject({ state: "Clean", leaseId: "L1", diskRev: d1, text: "a" });
   expect(loaded.effects).toEqual([]);
+});
+
+test("an earlier journal acknowledgement does not read the next edit ahead of its own backup", () => {
+  const first = reduce(clean(), { type: "edit", text: "first" }).doc;
+  const sent = reduce(first, { type: "journalTick" }).doc;
+  let reads = 0;
+  const next = {
+    doc: Text.of(["두 번째 글", "📝"]),
+    get text() {
+      reads++;
+      return this.doc.toString();
+    },
+  };
+  const typed = reduce(sent, { type: "edit", text: next }).doc;
+  const response = { type: "journalOk", seq: first.editSeq, leaseId: first.leaseId } as const;
+  const updated = reduce(typed, response).doc;
+  expect(reads).toBe(0);
+  expect(documentText(updated)).toBe(next);
+  expect(updated.submitted).toBeUndefined();
+  expect(updated.serverJournal?.seq).toBe(first.editSeq);
+  const later = reduce(updated, { type: "journalTick" });
+  expect(later.effects).toContainEqual(
+    expect.objectContaining({ type: "journal", seq: typed.editSeq, text: "두 번째 글\n📝" }),
+  );
+  expect(later.doc.text).toBe("두 번째 글\n📝");
 });
 
 test("binary_or_leased_elsewhere_opens_read_only", () => {

@@ -23,7 +23,7 @@ test("a mark is the place of the next element and leaves no trace", () => {
 });
 
 test("of two marks before one element the later one counts: the first block drew nothing", () => {
-  const { page, blocks } = lift(`${at(0)}<!-- 말 -->\n${at(9)}<p>글</p>\n${at(14)}`);
+  const { page, blocks } = lift(`${at(0)}  <!-- 말 -->\n\t${at(9)}<p>글</p>\n${at(14)}  \n`);
   expect(blocks).toEqual([[9, "p", "글"]]);
   expect(page.innerHTML).not.toContain("data-at");
 });
@@ -67,7 +67,7 @@ test("a table scrolls by itself, once also when it holds another one", () => {
 
 test("HTML without marks, a project file, stays as it is to the byte", () => {
   const html =
-    '<h1>제목</h1>\n<table>\n<tbody><tr><td>칸</td></tr></tbody></table>\n<ul>\n<li>[ ] 글</li></ul>\n<span data-x="1"></span>\n<pre>\n\n코드</pre>';
+    '첫 글<h1>제목</h1>\n<table>\n<tbody><tr><td>칸</td></tr></tbody></table>\n<ul>\n<li>[ ] 글</li></ul>\n<span data-x="1"></span>\n<pre>\n\n코드</pre>';
   const root = sanitizePreview(html);
   const before = document.createElement("div");
   before.append(root.cloneNode(true));
@@ -107,9 +107,55 @@ test("what is selected in the reading view is the source of its blocks, whole", 
   expect(pick(PAGE, ["끝 문단", 1], ["그림 앞", 2])).toBe("그림 앞\n\n![x](a.png)\n\n끝 문단");
 });
 
+test("raw text left by a stripped first tag selects its original block", () => {
+  const line = "<section>선택할 글</section>";
+  const source = `${line}\n\n뒤 문단`;
+  const html = `${at(0)}선택할 글\n${at(line.length + 2)}<p>뒤 문단</p>`;
+  expect(pick(html, ["선택할 글", 2], ["선택할 글", 0], source)).toBe(line);
+  expect(pick(html, ["선택할 글", 1], ["뒤 문단", 1], source)).toBe(source);
+});
+
+test("raw text and inline siblings after a comment share one source mark", () => {
+  const body = "첫 글<em>강조</em>끝 글";
+  const line = `<section>  <!-- 말 -->${body}</section>`;
+  const source = `앞 문단\n\n${line}\n\n뒤 문단`;
+  const html = `${at(0)}<p>앞 문단</p>\n${at(6)}  <!-- 말 -->${body}\n${at(source.indexOf("뒤 문단"))}<p>뒤 문단</p>`;
+  for (const word of ["첫 글", "강조", "끝 글"]) expect(pick(html, [word, 0], [word, 1], source)).toBe(line);
+  expect(pick(html, ["앞 문단", 1], ["첫 글", 0], source)).toBe("앞 문단");
+});
+
+test("raw text owns a sibling disclosure but leaves its nested marks and the next block alone", () => {
+  const opening = "<section>첫 글<details open><summary>열기</summary>";
+  const source = `${opening}\n\n안 문단\n\n다음 문단\n\n</details></section>\n\n밖 문단`;
+  const html =
+    `${at(0)}첫 글<details open><summary>열기</summary>\n${at(source.indexOf("안 문단"))}<p>안 문단</p>\n` +
+    `${at(source.indexOf("다음 문단"))}<p>다음 문단</p>\n${at(source.indexOf("</details>"))}</details>\n` +
+    `${at(source.indexOf("밖 문단"))}<p>밖 문단</p>`;
+  expect(pick(html, ["열기", 0], ["열기", 1], source)).toBe(opening);
+  expect(pick(html, ["안 문단", 0], ["안 문단", 1], source)).toBe("안 문단");
+  expect(pick(html, ["밖 문단", 0], ["밖 문단", 1], source)).toBe("밖 문단");
+});
+
+test.each(["끝", "중간"])("raw text after a closing tag stays separate when selecting %s", (word) => {
+  const source = "<div>처음\n\n중간\n\n</div>끝\n\n다음";
+  const html =
+    `${at(0)}<div>처음\n${at(source.indexOf("중간"))}<p>중간</p>\n` +
+    `${at(source.indexOf("</div>"))}</div>끝\n${at(source.indexOf("다음"))}<p>다음</p>`;
+  expect(pick(html, [word, 0], [word, word.length], source)).toBe(word === "끝" ? "</div>끝" : "중간");
+});
+
 test("an end before the first letter of a block does not take it: three clicks select so", () => {
   expect(pick(PAGE, ["첫 ", 0], ["하나", 0])).toBe("첫 **문단**");
   expect(pick(PAGE, ["끝 문단", 0], ["밖", 0])).toBe("끝 문단");
+});
+
+test("an empty diagram awaiting its SVG counts only when selected", () => {
+  const source = "첫\n\n```mermaid\ngraph TD; A-->B\n```";
+  const html = `${at(0)}<p>첫</p>\n${at(3)}<div class="mermaid-block" data-idx="0"></div>`;
+  expect(pick(html, ["첫", 0], ["첫", 1], source)).toBe("첫");
+  expect(pick(html, ["첫", 0], ["밖", 0], source)).toBe(source);
+  const fallback = html.replace("</div>", "<pre>graph TD; A--&gt;B</pre></div>");
+  expect(pick(fallback, ["첫", 0], ["graph", 0], source)).toBe("첫");
 });
 
 test("nothing selected, or a selection elsewhere, is nothing", () => {
