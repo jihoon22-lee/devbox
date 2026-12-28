@@ -21,7 +21,7 @@ import { useStartDraft } from "../start/startDraft";
 import { chatReady, chatTask, conversation, profiles } from "../test-fixtures";
 import { useAgentsUi } from "../ui";
 
-beforeEach(() => {
+beforeEach(async () => {
   sizedList({ width: 800, height: 600, row: 100 });
   resetWorkbench();
   forgetWindow();
@@ -29,8 +29,10 @@ beforeEach(() => {
   forgetCheck("c");
   forgetChanges();
   useStartDraft.getState().clear();
-  useDrafts.setState({ text: {}, marks: {}, revisions: {}, added: {} });
+  useDrafts.setState({ revisions: {}, added: {} });
   localStorage.clear();
+  // Reset the synchronized revision together with its text, as a fresh window does.
+  await useDrafts.persist.rehydrate();
 });
 afterEach(() => {
   cleanup();
@@ -145,6 +147,8 @@ test.each(["queued", "unavailable", "quota"])(
   "a held conversation checks the locked draft before closing (%s)",
   async (mode) => {
     const { wire, created } = await open();
+    expect(draftOf("other").text).toBe("");
+    expect(useDrafts.getState().stamps.other).toBeUndefined();
     fireEvent.change(screen.getByLabelText("지시문"), { target: { value: "이어 쓴 글" } });
     fireEvent.click(button("시작"));
     await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
