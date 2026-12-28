@@ -232,7 +232,20 @@ async function command(page: Page, label: string) {
 async function choose(page: Page, name: string) {
   const item = page.getByRole("menuitem", { name, exact: true });
   await expect(item).toBeVisible();
-  await reach(page, item, "ArrowDown");
+  await expect(item).toBeEnabled();
+  const menu = page.getByRole("menu").filter({ has: item });
+  await expect.poll(() => menu.evaluate((node) => node.contains(document.activeElement))).toBe(true);
+  // Roving focus moves on a later task. A second key on the old item repeats
+  // the same move and can outlive the menu. Observe every keyboard step.
+  const enabled = menu.getByRole("menuitem", { disabled: false });
+  await page.keyboard.press("Home");
+  const count = await enabled.count();
+  for (let index = 0; index < count; index++) {
+    await expect(enabled.nth(index)).toBeFocused();
+    if (await item.evaluate((node) => document.activeElement === node)) break;
+    if (index + 1 < count) await page.keyboard.press("ArrowDown");
+  }
+  await expect(item).toBeFocused();
   await page.keyboard.press("Enter");
 }
 
