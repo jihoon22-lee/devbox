@@ -133,12 +133,27 @@ function reader(scroller: HTMLElement, blocks: readonly ReadBlock[], doc: Text) 
     // What a raw HTML block opens can hold the blocks after it: its own part ends where they begin.
     let bottom = rect.bottom;
     if (next && element.contains(next)) bottom = Math.min(bottom, next.getBoundingClientRect().top);
-    else if (!next) {
-      // A final raw HTML block may have one mark followed by many sibling paragraphs.
-      // Its source lines occupy the entire block, even past the first element's bottom.
+    else if (!next || element.nextElementSibling !== next) {
+      // One raw mark can own several siblings. Stop before the sibling holding the next
+      // mark (including a wrapped table), or at this parent's end when it is in another section.
       const head = element.parentElement?.hasAttribute("data-wide") ? element.parentElement : element;
-      const tail = head.parentElement?.lastElementChild;
+      const parent = head.parentElement;
+      let stop: HTMLElement | null = next ?? null;
+      while (stop && stop.parentElement !== parent) stop = stop.parentElement;
+      const tail = stop ? stop.previousElementSibling : parent?.lastElementChild;
       if (tail && tail !== head) bottom = Math.max(bottom, tail.getBoundingClientRect().bottom);
+      // A raw block can open a sibling container and fill it before the next mark.
+      // Reader sections and wide-table wrappers instead belong to the next block.
+      if (
+        next &&
+        stop &&
+        stop !== next &&
+        !stop.hasAttribute("data-wide") &&
+        !stop.hasAttribute("data-reading-section")
+      ) {
+        const boundary = next.getBoundingClientRect();
+        if (boundary.height) bottom = Math.max(bottom, boundary.top);
+      }
     }
     return { top: rect.top - top, bottom: Math.max(rect.top, bottom) - top };
   };

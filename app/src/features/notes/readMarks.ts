@@ -46,6 +46,21 @@ function wrapTable(table: HTMLTableElement): void {
   around.append(table);
 }
 
+/** Sanitizing a raw HTML block can leave its first letters without an element to measure. */
+function leadingText(mark: HTMLElement) {
+  // A mark before a closing tag is inside the element, but its text can be outside.
+  for (let edge: HTMLElement | null = mark; edge; edge = edge.parentElement) {
+    for (let node = edge.nextSibling; node; node = node.nextSibling) {
+      if (node instanceof Element) return;
+      if (!(node instanceof Text) || !node.data.trim()) continue;
+      const span = node.ownerDocument.createElement("span");
+      node.replaceWith(span);
+      span.append(node);
+      return span;
+    }
+  }
+}
+
 /**
  * Takes the marks out of a sanitized fragment and makes the check boxes. The blocks come in the order of
  * the page: in a raw `<table>` the marks were moved ahead of it, so `at` does not grow with them. HTML
@@ -60,7 +75,12 @@ export function liftMarks(root: DocumentFragment): ReadBlock[] {
       // The renderer writes a line end after each.
       const { nextSibling } = element;
       if (nextSibling instanceof Text && nextSibling.data.startsWith("\n")) nextSibling.deleteData(0, 1);
+      const text = leadingText(element);
       element.remove();
+      if (text) {
+        blocks.push({ at, element: text });
+        at = undefined;
+      }
     } else if (at !== undefined && !element.matches("span[data-task]")) {
       blocks.push({ at, element });
       at = undefined;
@@ -111,11 +131,14 @@ export function pickedBlocks(root: HTMLElement, blocks: readonly ReadBlock[], do
     return text.trim() ? text : "";
   }
   const starts = new Map<Node, ReadBlock>();
-  for (const [i, row] of blocks.entries()) {
-    // Only windowed notes guarantee top-level marks in source order.
-    if (outer(row).parentElement?.hasAttribute("data-reading-section"))
-      visitBlock(blocks, i, (node) => starts.set(node, row));
-    else starts.set(row.element, row);
+  // Walk the page backwards so each raw block stops at the next marked sibling,
+  // even with other marks nested inside its elements or moved around a table.
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const row = blocks[i]!;
+    const head = outer(row);
+    starts.set(head, row);
+    if (head.hasAttribute("data-reading-section")) continue;
+    for (let node = head.nextSibling; node && !starts.has(node); node = node.nextSibling) starts.set(node, row);
   }
   const nodes = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, (node) => {
     if (node instanceof Text || node instanceof HTMLImageElement || node instanceof HTMLHRElement)

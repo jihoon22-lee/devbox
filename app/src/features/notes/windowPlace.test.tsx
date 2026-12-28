@@ -4,7 +4,8 @@ import { RpcProvider } from "../../rpc/RpcProvider";
 import { createSlot } from "./database/slot";
 import { Preview } from "./Preview";
 import { RenderedPreview } from "./RenderedPreview";
-import type { ReadBlock } from "./readMarks";
+import { liftMarks, type ReadBlock } from "./readMarks";
+import { sanitizePreview } from "./safeHtml";
 import { drawLines, holdNote, NotesWire } from "./test-wire";
 import { linesOf, readPlace, showPlace } from "./viewPlace";
 
@@ -126,6 +127,46 @@ test("End brings the last section into view even when the whole page is selected
     selection.removeAllRanges();
   }
 });
+
+test.each(["paragraph", "table", "section", "nested paragraph"])(
+  "a raw block starting with text keeps its place before a %s",
+  (after) => {
+    const nested = after === "nested paragraph";
+    const rows = Array.from({ length: 30 }, (_, i) => `<tr><td>${i + 1}</td></tr>`).join("\n");
+    const body = `첫 글${nested ? "<div>" : ""}<table>\n${rows}\n</table>`;
+    const raw = `<section>${body}${nested ? "" : "</section>"}\n\n`;
+    const following = after === "table" ? "<table><tr><td>뒤 표</td></tr></table>" : "뒤 문단";
+    const source = raw + following + (nested ? "\n\n</div></section>" : "");
+    const doc = linesOf(source);
+    // The renderer strips the section tags, leaving the first letters and table under one mark.
+    const first = `<span data-at="0"></span>\n${body}\n`;
+    const next = `<span data-at="${raw.length}"></span>\n${after === "table" ? following : "<p>뒤 문단</p>"}`;
+    const fragment = sanitizePreview(
+      after === "section"
+        ? `<div data-reading-section="0">${first}</div><div data-reading-section="1">${next}</div>`
+        : first + next + (nested ? "</div>" : ""),
+    );
+    const blocks = liftMarks(fragment);
+    const page = document.createElement("div");
+    page.append(fragment);
+    Object.defineProperty(page, "offsetHeight", { value: 200 });
+    page.getBoundingClientRect = () => new DOMRect(0, 0, 400, 200);
+    const place = (element: Element, top: number, height: number) => {
+      element.getBoundingClientRect = () => new DOMRect(0, top - page.scrollTop, 400, height);
+    };
+    place(page.querySelector("span")!, 0, 20);
+    place(page.querySelector("[data-wide]")!, 20, 620);
+    place(blocks[1]!.element, nested ? 640 : 680, 40);
+
+    // The 32 source lines occupy 640 pixels, excluding the gap before the next block.
+    const expected = { pos: source.indexOf("<tr><td>20"), y: -5 };
+    page.scrollTop = 405;
+    expect.soft(readPlace(page, blocks, doc)).toEqual(expected);
+    page.scrollTop = 0;
+    showPlace(page, blocks, doc, expected);
+    expect(page.scrollTop).toBe(405);
+  },
+);
 
 test.each([0, 180])("the reader returns to a line inside the final raw HTML block after %i headings", (count) => {
   const prefix = `# 앞 ${"글".repeat(100)}\n\n`.repeat(count);

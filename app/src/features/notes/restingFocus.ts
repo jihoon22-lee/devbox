@@ -11,6 +11,10 @@ export interface SectionEntry {
  * Require every nonempty line to agree in order, including repeated lines. */
 function character(source: string, at: number, visible: string) {
   if (source === visible) return at;
+  // An off-screen paragraph trims the block edges. Keep offsets inside the
+  // original text (including indentation in code) and skip only its padding.
+  const start = visible.indexOf(source);
+  if (start >= 0 && !visible.slice(0, start).trim() && !visible.slice(start + source.length).trim()) return start + at;
   const lines = visible.matchAll(/[^\n]+/g);
   let result: number | undefined;
   for (const line of source.matchAll(/[^\n]+/g)) {

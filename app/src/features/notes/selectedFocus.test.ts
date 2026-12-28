@@ -72,6 +72,34 @@ test.each(["direct", "forward", "backward"])(
   },
 );
 
+test("daemon line breaks stay single when focus enters a selected paragraph", () => {
+  const line = "가\n나\n[다](a.md)";
+  const { last, selection, picked, show, enter } = reader([[line, '<p>가<br>\n나<br>\n<a href="a.md">다</a></p>']]);
+  const group = last.firstChild as Text;
+  selection.setBaseAndExtent(group, group.length, group, 0);
+  show();
+  expect(last).toHaveAttribute("data-selection-end");
+  expect(selection.toString()).toBe("가\n나\n다");
+  expect(picked()).toBe(line);
+  enter("forward");
+  expect(last).not.toHaveAttribute("data-resting");
+  expect(document.activeElement).toHaveAttribute("data-href", "a.md");
+  expect(selection.anchorNode?.parentElement).toBe(document.activeElement);
+  expect(selection.toString()).toBe("가\n나\n다");
+  expect(picked()).toBe(line);
+});
+
+test.each([
+  ["<p>가<br>나</p>", "가\n나"],
+  ["<p>가<br>\n<br>\n나</p>", "가\n\n나"],
+  ["<p>가<br>\n\n나</p>", "가\n\n나"],
+  ["<pre><code>가<br>\n나</code></pre>", "가\n\n나"],
+  ["<pre><code>  가&lt;br&gt;\n\n나\n</code></pre>", "  가<br>\n\n나\n"],
+])("resting text skips only the writer's line feed after a break outside pre in %s", (html, expected) => {
+  const { last } = reader([[html, html]]);
+  expect(last.textContent).toBe(expected);
+});
+
 test("an empty block at the same offset cannot claim a selected link", () => {
   const line = "[링크](a.md)";
   const { last, selection, picked, enter } = reader([
@@ -174,6 +202,63 @@ test.each(["첫", "둘"])("a raw HTML block keeps its source when selecting %s a
   enter("forward");
   expect(document.activeElement).toHaveAttribute("data-href", "a.md");
   expect(selection.toString()).toBe(word);
+  expect(picked()).toBe(line);
+});
+
+test("raw text between paragraphs keeps its own source on and off screen", () => {
+  const line = "<section>선택할 글</section>";
+  const { last, selection, picked, show } = reader([
+    ["앞 문단", "<p>앞 문단</p>"],
+    [line, "선택할 글"],
+    ["뒤 문단", "<p>뒤 문단</p>"],
+  ]);
+  const group = last.firstChild as Text;
+  const at = group.data.indexOf("선택할 글");
+  selection.setBaseAndExtent(group, at, group, at + 2);
+  expect(picked()).toBe(line);
+  selection.removeAllRanges();
+  show();
+  expect(last).not.toHaveAttribute("data-resting");
+  const range = document.createRange();
+  range.setStartAfter(last.querySelector("p")!);
+  range.setEndBefore(last.querySelector("p:last-of-type")!);
+  selection.addRange(range);
+  expect(selection.toString().trim()).toBe("선택할 글");
+  expect(picked()).toBe(line);
+});
+
+test.each([
+  ["", ""],
+  ["  ", ""],
+  ["", "  "],
+  [" \t", " \t"],
+])("raw text before a link keeps a backwards selection with edge spacing %j and %j", (start, end) => {
+  const body = start + '글 📝 &amp; &lt;img&gt; <a href="a.md">링크</a> 끝' + end;
+  const line = `<section>${body}</section>`;
+  const { last, selection, picked, enter } = reader([[line, body]]);
+  const word = "📝 & <img>";
+  const group = last.firstChild as Text;
+  const at = group.data.indexOf(word);
+  selection.setBaseAndExtent(group, at + word.length, group, at);
+  expect(picked()).toBe(line);
+  enter("forward");
+  expect(document.activeElement).toHaveAttribute("data-href", "a.md");
+  expect(last.querySelector("img")).toBeNull();
+  expect(selection.toString()).toBe(word);
+  expect(selection.anchorOffset).toBeGreaterThan(selection.focusOffset);
+  expect(picked()).toBe(line);
+});
+
+test("focus keeps the selected indentation of code before a link", () => {
+  const body = '  글 <a href="a.md">링크</a> 끝  ';
+  const line = `<pre>${body}</pre>`;
+  const { last, selection, picked, enter } = reader([[line, line]]);
+  const group = last.firstChild as Text;
+  selection.setBaseAndExtent(group, 0, group, 3);
+  expect(picked()).toBe(line);
+  enter("forward");
+  expect(document.activeElement).toHaveAttribute("data-href", "a.md");
+  expect(selection.toString()).toBe("  글");
   expect(picked()).toBe(line);
 });
 

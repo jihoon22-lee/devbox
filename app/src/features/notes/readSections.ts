@@ -130,7 +130,11 @@ function scan(html: string): Section[] | null {
           line.text = line.text.trim();
           line.pre = true;
         }
-        if (BREAK.has(tag) && line.text) line.text += "\n";
+        if (BREAK.has(tag) && line.text) {
+          line.text += "\n";
+          // The daemon writes one formatting LF after a break. Inside pre it belongs to the text.
+          if (tag === "br" && html[next] === "\n" && !stack.includes("pre")) next++;
+        }
         // Give visual blocks a selectable span even when this is the only
         // block in the section. Never copy diagram source into the preview.
         if (tag === "div" && / class="mermaid-block"/.test(html.slice(start, next))) line.text += "다이어그램";
