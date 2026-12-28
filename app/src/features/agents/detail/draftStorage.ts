@@ -170,22 +170,12 @@ export const sameMark = (a?: Mark, b?: Mark) => a?.name === b?.name && a?.origin
 /** A saved peer edit can start with every word of the pending instruction.
  * Only an extension of this exact local revision can be trimmed on receipt.
  * Read its command from the same snapshot as the words being extended. */
-export function editBase(
-  id: string,
-  text: string,
-  local: Stored,
-  saved?: Stored,
-  known?: { text: string; stamp?: string },
-) {
+export function editBase(id: string, text: string, local: Stored, saved?: Stored, editingHere: boolean = false) {
   const same = !!saved && local.stamps?.[id] === saved.stamps?.[id] && local.text[id] === saved.text[id];
-  // The user may have changed the command without changing any letters
-  // while the append waited for its lock. Check both sides against the
-  // revision last seen by this window. Only it can identify the newer one.
-  const knownVersion = (draft: Stored) =>
-    draft.stamps?.[id] === known?.stamp && (draft.text[id] ?? "") === (known?.text ?? "");
-  const before = !saved || same || knownVersion(saved) ? local : saved;
-  const disagree = before === saved && !knownVersion(local) && !sameMark(local.marks[id], saved.marks[id]);
-  const mark: Mark | undefined = disagree ? { origin: "outside" } : before.marks[id];
+  // Choose the same source as checkedDraft, including an unfinished syllable.
+  // A command attached to another branch cannot make this window's text executable.
+  const before = !saved || same || editingHere ? local : saved;
+  const mark = before.marks[id];
   const keeps = firstWord(text, mark?.name) === firstWord(before.text[id] ?? "", mark?.name);
   return { mark: keeps ? mark : undefined, added: same };
 }

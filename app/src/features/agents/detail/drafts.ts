@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { wasDeleted } from "../history/deleted";
-import { type Base, finishWriting, keepPeer, saveStatus, useDraftCopies } from "./draftCopies";
+import { type Base, finishWriting, keepPeer, saveEdit, saveStatus, useDraftCopies } from "./draftCopies";
 import {
   acceptedBeforeInput,
   acknowledgeInput,
@@ -59,17 +59,18 @@ import { writing, writingNow } from "./writing";
 
 /** The value last taken from or successfully written to the shared store. */
 const synchronized = new Map<string, Base>();
-const localEdits = new Map<string, number>();
+const localEdits = new Map<string, { version: number; order: number }>();
 // A locked restore can publish a newer revision while an ordinary write is
 // still in the Web Locks queue. Only a successful write supersedes it.
 let serial = 0;
 const published = new Map<string, number>();
+const queued = (id: string) => (localEdits.get(id)?.order ?? 0) > (published.get(id) ?? 0);
 // A failed readback can follow a successful insertion. Remember only the
 // generated version and the size of the suffix until a retry can verify it.
 const pendingAdditions = new Map<string, { stamp: string; length: number }>();
 /** An interrupt can outlive the box it was confirmed in. Only this window's
  * later writing allows its original, already confirmed words to go through. */
-export const wroteHereSince = (id: string, version: number) => (localEdits.get(id) ?? 0) > version;
+export const wroteHereSince = (id: string, version: number) => (localEdits.get(id)?.version ?? 0) > version;
 /** The drafts this window is composing (Korean input) in a text box right now. */
 export const composingDrafts = new Set<string>();
 
@@ -94,6 +95,7 @@ export function finishEditorInput(id: string, input: Input) {
     if (action.commit) return saveStatus(id, !store(id, useDrafts.getState(), { base: input, verify: true }));
     if (!action.adopt) return;
     synchronized.set(id, { text: value, stamp });
+    saveStatus(id, false);
     localEdits.delete(id);
     useDrafts.setState(({ text, marks, stamps, revisions, added }) => ({
       text: { ...text, [id]: value },
@@ -141,9 +143,11 @@ export const useDrafts = create<
         const { added, revisions, cliAttempts } = get();
         const version = revisions[id] ?? 0;
         const initial = change.composing;
-        if (!initial && !writingNow()) change.base = { text: get().text[id] ?? "", stamp: get().stamps[id] };
+        if (!initial)
+          change.base = writingNow() ? localBase(id) : { text: get().text[id] ?? "", stamp: get().stamps[id] };
         const restored = initial?.text === text ? initial.stamp : undefined;
-        localEdits.set(id, version + 1);
+        const pending = { version: version + 1, order: ++serial };
+        localEdits.set(id, pending);
         set({
           text: { ...get().text, [id]: text },
           stamps: text ? { ...get().stamps, [id]: restored ?? crypto.randomUUID() } : without(get().stamps, id),
@@ -153,13 +157,11 @@ export const useDrafts = create<
           added: change.added ? { ...added, [id]: added[id] ?? version } : without(added, id),
         });
         const snapshot = get();
-        const order = ++serial;
-        void writing(() => store(id, snapshot, change, order)).then((ok) => {
-          if (get().revisions[id] === version + 1 && !initial) saveStatus(id, !ok);
-        });
+        const current = () => !initial && get().revisions[id] === pending.version;
+        saveEdit(id, pending, (order) => store(id, snapshot, change, order), current);
       };
       const edit = (id: string, text: string, change: Change, after?: Stored) => {
-        const { mark, added } = editBase(id, text, get(), after, synchronized.get(id));
+        const { mark, added } = editBase(id, text, get(), after, !!localBase(id));
         put(id, text, mark, { ...change, added });
       };
       const append = (id: string, text: string, once = false) => {
@@ -214,18 +216,17 @@ export const useDrafts = create<
 );
 
 /** A reply can arrive before the storage event of a newer edit. */
-export function latestDraft(id: string): string {
-  return checkedDraft(id) ?? draftOf(id).text;
-}
+export const latestDraft = (id: string) => checkedDraft(id) ?? draftOf(id).text;
 
-export function checkedDraft(id: string, saved = checkedDrafts()): string | undefined {
-  if (saved) return newest(id, draftOf(id).text, saved.text[id] ?? "");
+/** A local edit can be ahead of its queued write. Keep a peer's unseen branch separate. */
+function localBase(id: string): Base | undefined {
+  const base = synchronized.get(id) ?? { text: "" };
+  if (composingDrafts.has(id) || queued(id)) return base;
+  const { text, stamps } = useDrafts.getState();
+  return (text[id] ?? "") !== base.text || stamps[id] !== base.stamp ? base : undefined;
 }
-function newest(id: string, here: string, shared: string) {
-  const before = synchronized.get(id)?.text ?? "";
-  if (here === before && !composingDrafts.has(id)) return shared;
-  if (!shared || shared === before || here.startsWith(shared)) return here;
-  return shared.startsWith(here) ? shared : appendLast(here, shared);
+export function checkedDraft(id: string, saved = checkedDrafts()): string | undefined {
+  if (saved) return localBase(id) ? draftOf(id).text : (saved.text[id] ?? "");
 }
 
 /** Called inside the writing lock. Publish the combined text only once its
@@ -240,7 +241,8 @@ export function appendQuote(
   if (composingDrafts.has(id)) return "storage";
   const saved = checkedDrafts();
   if (!saved) return "storage";
-  const before = newest(id, draftOf(id).text, saved.text[id] ?? "");
+  const base = localBase(id);
+  const before = base ? draftOf(id).text : (saved.text[id] ?? "");
   const pending = pendingAdditions.get(id);
   const retry =
     pending &&
@@ -253,7 +255,7 @@ export function appendQuote(
   const stamp = retry ? pending.stamp : crypto.randomUUID();
   const drafts = useDrafts.getState();
   const version = drafts.revisions[id] ?? 0;
-  const { mark, added } = editBase(id, joined, drafts, saved, synchronized.get(id));
+  const { mark, added } = editBase(id, joined, drafts, saved, !!base);
   const next = {
     text: { ...drafts.text, [id]: joined },
     marks: withMark(drafts.marks, id, before ? mark : undefined),
@@ -262,11 +264,11 @@ export function appendQuote(
     added: added ? { ...drafts.added, [id]: drafts.added[id] ?? version } : without(drafts.added, id),
     revisions: { ...drafts.revisions, [id]: version + 1 },
   };
-  if (!store(id, next, { verify: true })) {
+  if (!store(id, next, { verify: true, base })) {
     pendingAdditions.set(id, { stamp, length: text.length });
     return "storage";
   }
-  localEdits.set(id, version + 1);
+  localEdits.set(id, { version: version + 1, order: 0 });
   useDrafts.setState(next);
   return "added";
 }
@@ -370,10 +372,7 @@ export function dismissMove(id: string, copy: MoveCopy) {
   }
 }
 
-export const stampOf = (task: string) => {
-  const { text, stamps } = useDrafts.getState();
-  return text[task] ? stamps[task] : undefined;
-};
+export const stampOf = (id: string) => (useDrafts.getState().text[id] ? useDrafts.getState().stamps[id] : undefined);
 
 /** Under the draft lock. Persist before crossing the RPC boundary, even if this window never gets a reply. */
 export function reserveCli(task: string, stamp: string): "send" | "verify" | undefined {
@@ -506,6 +505,7 @@ window.addEventListener("storage", (event) => {
     if (
       wasDeleted(id) ||
       held !== was ||
+      queued(id) ||
       composingDrafts.has(id) ||
       (before.stamps?.[id] && before.stamps[id] !== stamps[id])
     )
