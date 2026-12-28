@@ -254,6 +254,30 @@ describe("cut of a growing text", () => {
     compared.mockRestore();
   });
 
+  it("skips inline scans when a long open line is already plain by length", () => {
+    const head = "word ".repeat(6600);
+    const before = cut(head);
+    const text = `${head}한 글자 더`;
+    const chars = vi.spyOn(String.prototype, "charCodeAt");
+    const addresses = vi.spyOn(String.prototype, "matchAll");
+    let now: Cut;
+    try {
+      now = cut(text, before);
+      const searches = addresses.mock.calls.length;
+      expect(chars.mock.calls.length).toBeLessThan(4096);
+      expect(searches).toBe(0);
+    } finally {
+      addresses.mockRestore();
+      chars.mockRestore();
+    }
+    expect(now.pieces).toEqual([{ kind: "plain", from: 0, to: text.length }]);
+    const closed = `${text}\n\n**뒤**`;
+    expect(cut(closed, now).pieces).toEqual([
+      { kind: "plain", from: 0, to: text.length + 1 },
+      { kind: "markdown", from: text.length + 1, to: closed.length },
+    ]);
+  });
+
   it("goes on where it stopped with plain text", () => {
     grows(`앞\n\n${"[a](".repeat(3000)}\n\n뒤\n`, () => 997);
   });

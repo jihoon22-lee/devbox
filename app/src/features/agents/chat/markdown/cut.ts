@@ -260,12 +260,14 @@ function run(state: State, text: string, from: number, to: number, fresh: boolea
     if (state.segment.kind === "plain") segment(state, "markdown", from);
     state.run = { from, marks: 0 };
   }
-  state.run.marks += markCount(text, from, to);
   if (state.segment.kind === "plain") return;
-  if (deep || crowded(text.slice(from, to)) || to - state.run.from > RUN_LENGTH || state.run.marks > RUN_MARKS) {
-    segment(state, "plain", state.run.from);
-    if (state.table) state.table.whole = false;
+  // An unfinished line is read again on every append. Length or depth alone can rule out Markdown.
+  if (!deep && to - state.run.from <= RUN_LENGTH) {
+    state.run.marks += markCount(text, from, to);
+    if (state.run.marks <= RUN_MARKS && !crowded(text.slice(from, to))) return;
   }
+  segment(state, "plain", state.run.from);
+  if (state.table) state.table.whole = false;
 }
 
 /** One line, from `from` to its newline or the end of the text at `to`. */
