@@ -5,7 +5,7 @@ import { DRAFT_KEY } from "../detail/draftStorage";
 import { composingDrafts, draftOf, stampOf, useDrafts } from "../detail/drafts";
 import { conversation } from "../test-fixtures";
 import { feedOf } from "./feed";
-import { useParts } from "./parts/parts";
+import { unsavedParts, useParts } from "./parts/parts";
 import { lastRun, stopAndSend } from "./stopAndSend";
 import { forgetWindow, outgoing, post, returning, returns } from "./submission";
 import { SUBMISSIONS_KEY } from "./submitAttempts";
@@ -382,6 +382,70 @@ test("a transient read cannot promote an unanswered plain instruction to a comma
   expect(peer.outgoing(task).content).toEqual({ type: "text", text });
   expect(lastRun(task).requestId).toBe(peer.outAs(task, text));
 });
+
+test.each(["quote", "image", "upload", "unsaved", "composing"])(
+  "an interrupt still waiting for the lock must not stop the answer after a change to %s",
+  async (kind) => {
+    const key = "devbox.agentParts";
+    const quote = {
+      id: "q",
+      text: "인용",
+      source: { kind: "file" as const, path: "a" },
+      note: "첫 의견",
+      edit: "v1",
+      atMs: 1,
+      masked: 0,
+    };
+    const local = useParts.getState();
+    local.change(task, () => ({ images: [], pending: [], quotes: [quote] }));
+    await navigator.locks.request(DRAFT_KEY, () => {});
+    const draft = outgoing(task);
+    const wire = new ProjectWire();
+    const call = vi.spyOn(wire.client, "call");
+    const feed = feedOf(wire.client, task);
+    feed.accept(conversation(task, { turn: { id: "turn", by: "user", startedMs: 1 } }));
+    const revised = { ...quote, note: "새 의견", edit: "v2" };
+    let done!: Promise<void>;
+    try {
+      await navigator.locks.request(DRAFT_KEY, () => {
+        done = stopAndSend(wire.client, feed, "turn", draft);
+        expect(lastRun(task).running).toBe(true);
+        // The other writer owns this lock. Its storage event is still on the way.
+        if (kind === "unsaved") {
+          const write = Storage.prototype.setItem;
+          vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, name, value) {
+            if (name !== key) write.call(this, name, value);
+          });
+          local.change(task, (now) => ({ ...now, quotes: [revised] }));
+          expect(unsavedParts(task)).toBe(true);
+        } else if (kind === "composing") composingDrafts.add(task);
+        else
+          localStorage.setItem(
+            key,
+            JSON.stringify({
+              [task]: {
+                images: kind === "image" ? [{ id: "pic", mime: "image/png", name: "photo", size: 10 }] : [],
+                pending: kind === "upload" ? [{ id: "upload", name: "photo" }] : [],
+                quotes: [kind === "quote" ? revised : quote],
+              },
+            }),
+          );
+      });
+      await done;
+      expect(call.mock.calls.some(([method]) => method === "agents.interrupt" || method === "agents.submit")).toBe(
+        false,
+      );
+      expect(draftOf(task).text).toBe(first);
+      expect(lastRun(task).message).toBeTruthy();
+      expect(localStorage.getItem(SUBMISSIONS_KEY)).toBeNull();
+    } finally {
+      vi.restoreAllMocks();
+      composingDrafts.delete(task);
+      local.change(task, () => ({ images: [], pending: [], quotes: [] }));
+      await navigator.locks.request(DRAFT_KEY, () => {});
+    }
+  },
+);
 
 test.each(["same", "suffix", "conversion"])(
   "a refused retry cannot discard its only durable copy (%s)",

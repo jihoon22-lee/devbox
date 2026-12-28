@@ -287,7 +287,7 @@ export function outgoing(task: string): Outgoing {
   };
 }
 
-function sameSnapshot(task: string, out: Omit<Outgoing, "version">, version: number, afterStop = false) {
+export function sameSnapshot(task: string, out: Omit<Outgoing, "version">, version: number, afterStop = false) {
   const draft = draftOf(task);
   if (
     (!afterStop || !wroteHereSince(task, version)) &&
