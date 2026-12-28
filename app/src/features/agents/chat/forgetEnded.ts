@@ -3,7 +3,8 @@ import { draftOf } from "../detail/drafts";
 import { writing } from "../detail/writing";
 import { dropReadings } from "./opened";
 import { isEdited, useQueueEdits } from "./queueEditing";
-import { forgetNumbers, returns } from "./submission";
+import { forgetNumbers } from "./submission";
+import { checkedBook } from "./submitBook";
 
 /**
  * Drops what is kept of a task that was ended: nothing is sent in it again. All of it stays while a text is there that
@@ -19,8 +20,11 @@ export function forgetEnded(task: string): void {
     const edited = [edits[task], saved.edits?.[task], ...(saved.alternatives?.[task] ?? [])].some(
       (edit) => edit && isEdited(edit),
     );
-    if (returns(task).length > 0 || edited) return;
+    if (edited) return;
+    const book = checkedBook();
+    if (!book || book.back.some((row) => row.task === task) || book.sent.some((row) => row.task === task && row.copy))
+      return;
     if (edits[task]) set(task);
-    forgetNumbers(task);
+    forgetNumbers(task, book);
   });
 }

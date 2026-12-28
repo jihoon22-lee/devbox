@@ -8,7 +8,7 @@ import { contentKey } from "./content";
 import type { Feed } from "./feed";
 import { canPost, written } from "./parts/status";
 import { keep, type Outgoing, outAs, outgoing, post, unsentText, withKept } from "./submission";
-import { holding, read, releaseStop, textHash, watchStop } from "./submitBook";
+import { checkedBook, holding, releaseStop, textHash, watchStop } from "./submitBook";
 
 /** How long the answer may take to end. */
 const WAIT_MS = 10_000;
@@ -138,17 +138,17 @@ export async function stopAndSend(
         .conversation()
         ?.queue.items.some(({ id, content }) => !listed.has(id) && contentKey(content) === key);
       // It was not sent now, but may have been before.
-      if (!reserved)
-        last = {
-          running: false,
-          message: withKept(
-            last.message,
-            await writing(() => {
-              if (stop && !holding(read(), stop)) return;
-              return keep(feed, draft, outAs(task, key));
-            }),
-          ),
-        };
+      if (!reserved) {
+        const recovered = await writing(() => {
+          // Recheck a transient failure here, before releasing the only marker.
+          const book = checkedBook() ?? checkedBook();
+          if (!book) return;
+          if (stop && !holding(book, stop)) return { kept: undefined };
+          return { kept: keep(feed, draft, outAs(task, key, book), undefined, book) };
+        });
+        if (!recovered) stop = undefined;
+        last = { running: false, message: withKept(last.message, recovered?.kept) };
+      }
     }
     const held = stop;
     if (held) await writing(() => releaseStop(held));

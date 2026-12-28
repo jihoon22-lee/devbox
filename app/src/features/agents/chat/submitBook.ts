@@ -1,5 +1,12 @@
 import type { Feed } from "./feed";
-import { changed, SUBMISSIONS_KEY as KEY, type SentParts, startAttempt, stopAttempt } from "./submitAttempts";
+import {
+  activeAttempts,
+  changed,
+  SUBMISSIONS_KEY as KEY,
+  type SentParts,
+  startAttempt,
+  stopAttempt,
+} from "./submitAttempts";
 import type { SendHow } from "./useSend";
 
 /**
@@ -131,13 +138,13 @@ export interface Book {
 export type Stop = { task: string; stamp?: string; hash: string; key: string; pending?: string };
 
 export function watchStop(task: string, stamp: string | undefined, hash: string): Stop | undefined {
-  if (!sharedBook()) return;
-  const book = read();
+  const book = checkedBook();
+  if (!book) return;
   const pending = book.sent.find((s) => s.task === task && s.hash === hash)?.requestId;
   const stop = { task, stamp, hash, pending, key: crypto.randomUUID() };
   // An abandoned marker has no authority in a new window. At most one per task.
   const stops = (book.stops ?? []).filter((item) => item.task !== task);
-  if (write({ ...book, stops: [...stops, stop] }, true)) return stop;
+  if (write(book, { ...book, stops: [...stops, stop] }, true)) return stop;
 }
 
 export function holding(book: Book, stop: Stop): boolean {
@@ -148,9 +155,9 @@ export function holding(book: Book, stop: Stop): boolean {
 }
 
 export function releaseStop(stop: Stop) {
-  const book = read();
-  if (book.stops?.some((item) => item.key === stop.key))
-    write({ ...book, stops: book.stops.filter((item) => item.key !== stop.key) }, true);
+  const book = checkedBook();
+  if (book?.stops?.some((item) => item.key === stop.key))
+    write(book, { ...book, stops: book.stops.filter((item) => item.key !== stop.key) }, true);
 }
 
 export function removeSubmissions(book: Book, tasks: ReadonlySet<string>) {
@@ -159,12 +166,23 @@ export function removeSubmissions(book: Book, tasks: ReadonlySet<string>) {
   const back = book.back.filter(keep);
   const stops = book.stops?.filter(keep);
   if (sent.length !== book.sent.length || back.length !== book.back.length || stops?.length !== book.stops?.length)
-    write({ sent, back, stops });
+    write(book, { sent, back, stops });
 }
 
 const KEEP_TASKS = 100;
-/** What the storage did not take: this window goes on from it. */
-let unsaved: { book: Book; answered: Set<string> } | null = null;
+/** Keep only local changes. Copying the entire book here would bring back
+ * a different window's receipts after that window has settled them. */
+interface Unsaved {
+  book: Book;
+  answered: Map<string, Sent>;
+  dismissed: Map<string, Sent>;
+  removed: Returning[];
+  stops: Set<string>;
+}
+let unsaved: Unsaved | null = null;
+const sameReturn = (a: Returning, b: Returning) =>
+  a.task === b.task && a.instruction === b.instruction && sameRecovery(a, b);
+const sameCall = (a: Sent, b?: Sent) => !!b && JSON.stringify(a) === JSON.stringify(b);
 
 export function sharedBook(): Book | undefined {
   try {
@@ -178,36 +196,87 @@ export function sharedBook(): Book | undefined {
     return undefined;
   }
 }
+/** Only a complete read can authorize an update to the shared store. */
+export function checkedBook() {
+  const saved = sharedBook();
+  return saved && read(saved);
+}
+export const localBook = (): Book => unsaved?.book ?? { sent: [], back: [] };
 export function read(shared = sharedBook()): Book {
-  if (!unsaved) return shared ?? { sent: [], back: [] };
-  const { book, answered } = unsaved;
-  if (!shared) return book;
-  // Every request is recorded before sending. Even a window with local changes
-  // must see new reservations in other windows, without restoring a number it has settled.
-  const sent = shared.sent.filter((entry) => !answered.has(entry.requestId));
+  if (!shared) return localBook();
+  if (!unsaved) return shared;
+  const { book, answered, dismissed, removed, stops } = unsaved;
+  // A later call or a new withdrawal of the same instruction belongs to its new owner.
+  const sent = shared.sent
+    .map((row) => (sameCall(row, dismissed.get(row.requestId)) ? { ...row, copy: undefined } : row))
+    .filter((row) => !sameCall(row, answered.get(row.requestId)));
   for (const entry of book.sent) if (!sent.some((s) => s.requestId === entry.requestId)) sent.push(entry);
-  const back = shared.back.slice();
+  const back = shared.back.filter((row) => !removed.some((old) => sameReturn(old, row)));
   for (const row of book.back)
     if (!back.some((s) => s.task === row.task && s.instruction === row.instruction)) back.push(row);
-  return { back, sent, stops: shared.stops };
+  return { back, sent, stops: shared.stops?.filter((stop) => !stops.has(stop.key)) };
 }
-export function write(book: Book, requireShared = false) {
+
+function remember(before: Book | undefined, next: Book) {
+  const local: Unsaved = unsaved ?? {
+    book: { sent: [], back: [] },
+    answered: new Map(),
+    dismissed: new Map(),
+    removed: [],
+    stops: new Set(),
+  };
+  const prior = before ?? local.book;
+  const remaining = new Map(next.sent.map((row) => [row.requestId, row]));
+  for (const row of prior.sent) {
+    const now = remaining.get(row.requestId);
+    if (!now) local.answered.set(row.requestId, row);
+    else if (row.copy && !now.copy) local.dismissed.set(row.requestId, row);
+  }
+  const shared = new Set(prior.sent.filter((row) => !local.book.sent.includes(row)).map((row) => row.requestId));
+  const sent = next.sent.filter((row) => !shared.has(row.requestId));
+  const stored = prior.back.filter((row) => !local.book.back.includes(row));
+  for (const row of stored) if (!next.back.some((item) => sameReturn(row, item))) local.removed.push(row);
+  const back = next.back.filter((row) => !stored.some((old) => sameReturn(row, old)));
+  for (const stop of prior.stops ?? []) if (!next.stops?.some((row) => row.key === stop.key)) local.stops.add(stop.key);
+  unsaved = { ...local, book: { sent, back } };
+}
+
+function persist(book: Book, verify: boolean) {
   const raw = JSON.stringify(book);
   try {
     localStorage.setItem(KEY, raw);
-    if (requireShared && localStorage.getItem(KEY) !== raw) return false;
-    unsaved = null;
+    return !verify || localStorage.getItem(KEY) === raw;
   } catch {
-    if (requireShared) return false;
-    const kept = new Set(book.sent.map((entry) => entry.requestId));
-    const answered = unsaved?.answered ?? new Set<string>();
-    for (const entry of sharedBook()?.sent ?? []) {
-      if (!kept.has(entry.requestId)) answered.add(entry.requestId);
-    }
-    unsaved = { book, answered };
+    return false;
   }
+}
+/** Return whether the change reached storage, even when it can also be kept locally. */
+export function write(before: Book | undefined, book: Book, requireShared = false) {
+  const saved = !!before && persist(book, requireShared);
+  if (saved) unsaved = null;
+  else if (requireShared) return false;
+  else remember(before, book);
   changed();
-  return true;
+  return saved;
+}
+
+export function takeReturn(
+  book: Book,
+  task: string,
+  instruction: string,
+  by?: "submission" | Recovery,
+): Back | undefined {
+  const found = book.back.find((entry) => entry.task === task && entry.instruction === instruction);
+  // A user can put the backup in the draft or dismiss it. Neither action
+  // proves delivery, so keep the request ID for an exact retry.
+  const sent = book.sent.find((entry) => entry.task === task && entry.requestId === instruction);
+  const copy = !found?.owner ? sent?.copy : undefined;
+  const current = found ?? copy;
+  if (by === "submission" ? !!found?.owner : by && (!current || !sameRecovery(current, by))) return;
+  if (!current) return;
+  const next = copy ? book.sent.map((entry) => (entry === sent ? { ...entry, copy: undefined } : entry)) : book.sent;
+  if (!write(book, { ...book, sent: next, back: book.back.filter((entry) => entry !== found) })) return;
+  return found ? { text: found.text, command: found.command, images: found.images } : copy;
 }
 
 /** Tells texts apart without keeping them: two FNV-1a runs and the length. */
@@ -257,32 +326,53 @@ export function reserveCall(book: Book, sent: Sent, active: { requestId: string 
   const back = book.back.map((row) =>
     row.task === task && row.instruction === requestId && row.notSent ? { ...row, notSent: undefined } : row,
   );
-  if (!write({ ...book, back, sent: latest(next), stops }, true)) {
+  if (!write(book, { ...book, back, sent: latest(next), stops }, true)) {
     if (attempt) stopAttempt(attempt.id);
     return;
   }
-  return { requestId, attempt, how };
+  return { task, requestId, attempt, how };
 }
 
 export type Result = "cancel" | "lost" | "answered" | "refused";
 /** After an answer the caller settles the entire receipt. Only a definitive
  * negative reply decrements the number of independent outstanding calls. */
-export function finishCall(own: ReturnType<typeof reserveCall>, result: Result) {
+export function finishCall(own: ReturnType<typeof reserveCall>, result: Result, saved?: Book | null) {
   if (!own) return;
   if (own.attempt) stopAttempt(own.attempt.id);
-  const shared = sharedBook();
-  if (!shared) return "pending";
-  const book = read(shared);
+  const book = saved === undefined ? checkedBook() : saved;
+  if (!book) return "pending";
+  if (result === "answered") {
+    const sent = book.sent.filter((row) => row.requestId !== own.requestId);
+    const back = book.back.filter((row) => row.owner || row.task !== own.task || row.instruction !== own.requestId);
+    if (sent.length === book.sent.length && back.length === book.back.length) return "settled";
+    return write(book, { ...book, sent, back }) ? "settled" : "pending";
+  }
   const row = book.sent.find((entry) => entry.requestId === own.requestId);
   if (!row) return "settled";
-  if (result === "answered") return "last";
   countCalls(row, row, own.how, result);
-  if (!write(book, true)) {
+  if (!write(book, book, true)) {
     if (own.attempt) changed();
     return "pending";
   }
   return row.unresolved === 0 ? "last" : "pending";
 }
+
+/** Unknown requests keep their numbers but no longer block a press. */
+export function unknownRequests(task: string) {
+  const pending = read().sent.filter((row) => row.task === task && row.parts && row.outcome !== "dismissed");
+  if (!pending.length) return [];
+  const active = activeAttempts();
+  return pending.filter((row) => !active.some((a) => a.requestId === row.requestId)).map((row) => row.requestId);
+}
+
+export const pendingText = (task: string) =>
+  read().sent.some((entry) => entry.task === task && !entry.parts && entry.outcome === "unknown");
+
+/** The tasks a request or a text of is on its way. */
+export const submitTasks = (): string[] => {
+  const { sent, back, stops = [] } = read();
+  return [...sent, ...back, ...stops, ...activeAttempts()].map((entry) => entry.task);
+};
 
 export function forgetBook() {
   unsaved = null;

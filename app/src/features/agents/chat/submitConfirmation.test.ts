@@ -120,6 +120,37 @@ test("a picture lease stops even if both locks after a question are unavailable"
   }
 });
 
+test.each(["accepted", "cancelled", "lost"])(
+  "a lock failure at %s cannot renew a finished picture lease",
+  async (end) => {
+    const a = await open();
+    a.write(first);
+    a.useParts.getState().change(task, (now) => ({ ...now, images: [image] }));
+    const out = a.outgoing(task);
+    const keys = () => Object.keys(localStorage).filter((key) => key.startsWith("devbox.chatAttempt."));
+    const locks = vi.spyOn(navigator.locks, "request");
+    let number = "";
+    try {
+      const result = await a.post(feed, out, "queue", async ({ requestId, content }) => {
+        number = requestId;
+        expect(keys()).toHaveLength(1);
+        locks.mockRejectedValue(new Error("unavailable"));
+        if (end === "lost") throw new a.RpcError("connection_lost");
+        if (end === "cancelled") return;
+        return { id: requestId, content, state: "queued", version: 1, atMs: 1, reason: null };
+      });
+      if (end !== "cancelled") expect(result).toMatchObject({ notice: { why: "uncertain", requestId: number } });
+    } finally {
+      locks.mockRestore();
+    }
+    expect(keys()).toHaveLength(0);
+    const reopened = await open();
+    expect(reopened.outAs(task, contentKey(out.content))).toBe(number);
+    expect(reopened.partsOf(task).images).toEqual([image]);
+    expect(reopened.draftOf(task).text).toBe(first);
+  },
+);
+
 function failRead(key: string, once: boolean) {
   const read = Storage.prototype.getItem;
   const fault = vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, requested) {

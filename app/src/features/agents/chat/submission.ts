@@ -1,9 +1,8 @@
-import { RpcError } from "../../../rpc/client";
 import type { ChatContent, QueuedInstruction, SubmitInstruction } from "../../../rpc/gen/rpc";
 import { acknowledgeInput } from "../detail/draftInput";
-import type { Kept, Notice } from "./sendNotice";
+import { asksAgain, asRpcError, Blocked, type Kept, type Notice, unanswered } from "./sendNotice";
 
-export { type Kept, type Notice, unsentText, withKept } from "./sendNotice";
+export { asRpcError, type Kept, type Notice, unanswered, unsentText, withKept } from "./sendNotice";
 
 import {
   checkedDraft,
@@ -30,13 +29,14 @@ import { dropUploads, uploadTasks } from "./parts/upload";
 import { type Attempt, activeAttempts, changed, forgetTimers, type SentParts, stopAttempt } from "./submitAttempts";
 import {
   afterSteer,
-  type Back,
   type Book,
+  checkedBook,
   confirmsMode,
   finishCall,
   forgetBook,
   holding,
   latest,
+  localBook,
   type Recovery,
   type Result,
   read,
@@ -45,16 +45,16 @@ import {
   type Sent,
   type Stop,
   type Submission,
-  sameRecovery,
   sameWay,
   sharedBook,
+  takeReturn,
   textHash,
   write,
 } from "./submitBook";
 import type { SendHow } from "./useSend";
 
 export { subscribeSubmissions } from "./submitAttempts";
-export { type Submission, textHash } from "./submitBook";
+export { pendingText, type Submission, submitTasks, textHash, unknownRequests } from "./submitBook";
 
 /**
  * The unanswered numbers this window asked with. Another window that sees one arrive forgets it
@@ -65,16 +65,6 @@ const mine = new Map<string, Sent>();
 const firstSent = new Map<string, { text: string; version: number }>();
 /** The instructions this window asked to take back: only it puts their text into a draft by itself. */
 const asked = new Map<string, string | undefined>();
-/** Unknown requests keep their numbers but no longer block a press. */
-export function unknownRequests(task: string) {
-  const pending = read().sent.filter((row) => row.task === task && row.parts && row.outcome !== "dismissed");
-  if (!pending.length) return [];
-  const active = activeAttempts();
-  return pending.filter((row) => !active.some((a) => a.requestId === row.requestId)).map((row) => row.requestId);
-}
-
-export const pendingText = (task: string) =>
-  read().sent.some((entry) => entry.task === task && !entry.parts && entry.outcome === "unknown");
 /** What a window that is opened anew starts without. For tests, which share one module. */
 export const forgetWindow = () => {
   forgetTimers();
@@ -121,44 +111,38 @@ const heldFor = (book: Book, task: string, hash: string, parts?: SentParts, acti
   return live && { task, hash, parts, requestId: live.requestId, how: live.how };
 };
 /** The number with which a content went out and has no answer yet, from this window or another one. */
-export const outAs = (task: string, key: string) => heldFor(read(), task, textHash(key))?.requestId;
+export const outAs = (task: string, key: string, book = read()) => heldFor(book, task, textHash(key))?.requestId;
 
-class Blocked extends Error {
-  constructor(readonly why: "checking" | "storage" | "changed") {
-    super(why);
-  }
-}
 export function submission(task: string, key: string, how: SendHow): Submission {
-  const book = read();
+  const saved = checkedBook();
+  const book = saved ?? localBook();
   const hash = textHash(key);
   const sent = heldFor(book, task, hash) ?? { task, hash, how, requestId: crypto.randomUUID() };
   if (!book.sent.some((entry) => entry.requestId === sent.requestId))
-    write({ ...book, sent: latest([...book.sent, sent]) });
+    write(saved, { ...book, sent: latest([...book.sent, sent]) });
   mine.set(sent.requestId, sent);
   return { requestId: sent.requestId, how: sent.how };
 }
-
-export const asRpcError = (error: unknown) => (error instanceof RpcError ? error : new RpcError("internal"));
-
-/** Whether a request that failed this way may still have been taken: its number is kept then. */
-export const unanswered = (error: RpcError) =>
-  error.code === "connection_lost" || error.code === "cancelled" || error.code === "internal";
 
 /** The daemon answered this number. */
 export function settled(requestId: string): void {
   mine.delete(requestId);
   firstSent.delete(requestId);
-  const book = read();
+  const saved = checkedBook();
+  const book = saved ?? localBook();
   const sent = book.sent.filter((entry) => entry.requestId !== requestId);
-  if (sent.length !== book.sent.length) write({ ...book, sent });
+  if (sent.length !== book.sent.length) write(saved, { ...book, sent });
 }
 
 /** Of a task in which nothing is sent again. */
-export function forgetNumbers(task: string): void {
-  for (const [requestId, sent] of mine) if (sent.task === task) settled(requestId);
-  const book = read();
+export function forgetNumbers(task: string, book: Book): void {
+  for (const [requestId, sent] of mine) {
+    if (sent.task !== task) continue;
+    mine.delete(requestId);
+    firstSent.delete(requestId);
+  }
   const sent = book.sent.filter((entry) => entry.task !== task);
-  if (sent.length !== book.sent.length) write({ ...book, sent });
+  if (sent.length !== book.sent.length) write(book, { ...book, sent });
 }
 
 function consume(task: string, parts?: SentParts, first?: { text: string; version: number }, stamp?: string) {
@@ -173,7 +157,8 @@ export function known(
   ids: string[],
   waitForDraft?: () => void,
 ): { requestId: string; hash: string; parts?: SentParts; first?: { text: string; version: number } }[] {
-  const book = read();
+  const book = checkedBook();
+  if (!book) return [];
   const seen = new Set(ids);
   const found = new Map<string, Sent>();
   for (const entry of [...mine.values(), ...book.sent])
@@ -202,7 +187,7 @@ export function known(
     return [{ requestId, hash, first, parts }];
   });
   const sent = book.sent.filter((entry) => !found.has(entry.requestId));
-  if (sent.length !== book.sent.length) write({ ...book, sent });
+  if (sent.length !== book.sent.length) write(book, { ...book, sent });
   return ready;
 }
 
@@ -216,12 +201,16 @@ export function returning(
   owner?: string,
   notSent?: true,
 ): boolean {
-  if (wasDeleted(task) || (owner && !sharedBook())) return false;
-  const book = read();
+  return saveReturn(task, { instruction, text, command, images, owner, notSent }, checkedBook());
+}
+
+export function saveReturn(task: string, copy: Recovery, saved: Book | undefined) {
+  const { instruction, owner } = copy;
+  if (wasDeleted(task) || (owner && !saved)) return false;
+  const book = saved ?? localBook();
   if (!owner && book.back.some((row) => row.task === task && row.instruction === instruction && row.owner)) return true;
   const back = book.back.filter((entry) => entry.task !== task || entry.instruction !== instruction);
-  if (!write({ ...book, back: [...back, { task, instruction, text, command, images, owner, notSent }] }, !!owner))
-    return false;
+  if (!write(saved, { ...book, back: [...back, { task, ...copy }] }, !!owner) && owner) return false;
   asked.set(instruction, owner);
   return true;
 }
@@ -231,24 +220,14 @@ export const askedHere = ({ instruction, owner }: Recovery) =>
 export const checkReturn = (instruction: string) => asked.delete(instruction);
 
 /** Takes the text out. */
-export function returned(task: string, instruction: string, by?: "submission" | Recovery): Back | undefined {
-  const book = read();
-  const found = book.back.find((entry) => entry.task === task && entry.instruction === instruction);
-  // A user can put the backup in the draft or dismiss it. Neither action
-  // proves delivery, so keep the request ID for an exact retry.
-  const sent = book.sent.find((entry) => entry.task === task && entry.requestId === instruction);
-  const copy = !found?.owner ? sent?.copy : undefined;
-  const current = found ?? copy;
-  if (by === "submission" ? !!found?.owner : by && (!current || !sameRecovery(current, by))) return;
-  if (copy && sent) delete sent.copy;
-  if (found || copy) write({ ...book, back: book.back.filter((entry) => entry !== found) });
-  asked.delete(instruction);
-  return found ? { text: found.text, command: found.command, images: found.images } : copy;
+export function returned(task: string, instruction: string, by?: "submission" | Recovery, book = checkedBook()) {
+  const taken = book && takeReturn(book, task, instruction, by);
+  if (taken) asked.delete(instruction);
+  return taken;
 }
 
 /** The texts of this task that are still on their way. */
-export function returns(task: string): Recovery[] {
-  const { back, sent } = read();
+export function returns(task: string, { back, sent } = read()): Recovery[] {
   const rows = back.filter((entry) => entry.task === task);
   const copies = sent.filter((entry) => entry.task === task && entry.copy);
   if (copies.length) {
@@ -262,11 +241,6 @@ export function returns(task: string): Recovery[] {
   return rows.map(({ task: _, ...row }) => row);
 }
 
-/** The tasks a request or a text of is on its way. */
-export const submitTasks = (): string[] => {
-  const { sent, back, stops = [] } = read();
-  return [...sent, ...back, ...stops, ...activeAttempts()].map((entry) => entry.task);
-};
 /** Takes away the requests and the texts of these tasks. Their records were deleted. */
 export function dropSubmits(tasks: ReadonlySet<string>): void {
   for (const { task, requestId } of [...mine.values()]) {
@@ -275,9 +249,10 @@ export function dropSubmits(tasks: ReadonlySet<string>): void {
     firstSent.delete(requestId);
   }
   void writing(() => {
-    const book = read();
-    for (const { task, instruction } of book.back) if (tasks.has(task)) asked.delete(instruction);
     for (const row of activeAttempts(true)) if (tasks.has(row.task)) stopAttempt(row.id);
+    const book = checkedBook();
+    if (!book) return;
+    for (const { task, instruction } of book.back) if (tasks.has(task)) asked.delete(instruction);
     removeSubmissions(book, tasks);
   });
 }
@@ -300,6 +275,7 @@ export const isOutAsText = (task: string, draft = draftOf(task)) =>
   !!draft.late && !!outAs(task, contentKey(withParts(task, plain(draft))));
 
 export interface Outgoing {
+  lateText?: string;
   stamp?: string;
   parts?: SentParts;
   content: ChatContent;
@@ -317,6 +293,7 @@ export function outgoing(task: string): Outgoing {
   if (parts && quotes.length) parts.edits = Object.fromEntries(quotes.map((q) => [q.id, q.edit]));
   return {
     content: withParts(task, content),
+    lateText: draft.late && content.type === "command" ? contentKey(withParts(task, plain(draft))) : undefined,
     text: draft.text.trim(),
     version: draft.version,
     parts,
@@ -355,6 +332,7 @@ export function keep(
   { content, text }: Omit<Outgoing, "version">,
   requestId?: string,
   submitted?: string,
+  book?: Book,
 ): Kept | undefined {
   if (requestId !== undefined) feed.missed(requestId);
   // A composing syllable may be cancelled. Keep a separate recovery row until it settles.
@@ -368,7 +346,11 @@ export function keep(
     if (!submitted || (sharedDraft(feed.id) === "same" && persistedImages(feed.id, images ?? [])))
       return now ? "behind" : undefined;
   }
-  if (requestId && checked !== undefined && read().sent.some((row) => row.requestId === requestId && row.copy)) {
+  if (
+    requestId &&
+    checked !== undefined &&
+    (book ?? read()).sent.some((row) => row.requestId === requestId && row.copy)
+  ) {
     if (!asked.has(requestId)) asked.set(requestId, undefined);
     return "listed";
   }
@@ -396,15 +378,25 @@ export async function post(
   const { content } = out;
   const task = feed.id;
   const hash = textHash(contentKey(content));
-  const blocked = (why: "checking" | "storage") => ({ notice: { why, kept: keep(feed, out) } });
+  const blocked = (why: "checking" | "storage", book: Book) => {
+    const prior = heldFor(book, task, hash, out.parts);
+    const id = prior?.unresolved === 0 ? undefined : prior?.requestId;
+    return { notice: { why, kept: keep(feed, out, id, undefined, book) } };
+  };
   const prepare = () => {
     const shared = sharedDraft(task);
-    const saved = sharedBook();
-    if (shared === "storage" || !saved || unsavedParts(task)) return blocked("storage");
-    const book = read(saved);
+    const book = checkedBook();
+    if (shared === "storage" || !book || unsavedParts(task)) {
+      // Only a still-held interrupt can authorize putting older words back.
+      const held = afterStop && (book ?? checkedBook());
+      if (afterStop && held && holding(held, afterStop)) return blocked("storage", held);
+      return { notice: { why: "storage" as const } };
+    }
     if (afterStop && !holding(book, afterStop)) return { notice: { why: "changed" as const } };
     if (shared !== "same" || composingDrafts.has(task) || !sameSnapshot(task, out, version, !!afterStop))
       return { notice: { why: "changed" as const } };
+    const plainId = out.lateText && outAs(task, out.lateText, book);
+    if (plainId) return { notice: { why: "uncertain" as const, requestId: plainId } };
     const draft = draftOf(task);
     const before = { stamp: out.stamp };
     const command = content.type === "command" && draft.late ? content.name : undefined;
@@ -415,12 +407,12 @@ export async function post(
       else useDrafts.getState().set(task, draft.text);
       version = draftOf(task).version;
       out.stamp = stampOf(task);
-      if (sharedDraft(task) !== "same") return blocked("storage");
+      if (sharedDraft(task) !== "same") return blocked("storage", book);
     }
     const active = activeAttempts();
     if (out.parts && checking(task, { ...out, version }, active)) {
       changed();
-      return blocked("checking");
+      return blocked("checking", book);
     }
     const held = heldFor(book, task, hash, out.parts, active);
     // Even a cancelled confirmation or an expired steer keeps its number.
@@ -444,7 +436,7 @@ export async function post(
       },
     };
     const running = reserveCall(book, sent, active, before);
-    if (!running) return blocked("storage");
+    if (!running) return blocked("storage", book);
     mine.set(sent.requestId, sent);
     if (!prior) firstSent.set(sent.requestId, { text: out.text, version });
     return { sent, running, prior, held, first: firstSent.get(sent.requestId) };
@@ -456,11 +448,12 @@ export async function post(
   let running: ReturnType<typeof reserveCall> = prepared.running;
   const { requestId, parts: sentParts } = sent;
   const anew = !!prior && first?.version !== version;
-  const finish = (result: Result) => {
-    const status = finishCall(running, result);
+  const finish = (result: Result, book?: Book | null) => {
+    const status = finishCall(running, result, book);
+    if (result === "answered" && !asked.get(requestId)) asked.delete(requestId);
     // A cancelled call has no unanswered request of its own. A peer may
     // later settle the shared number without notifying this window.
-    if (result === "cancel" || result === "refused" || status === "settled") {
+    if (result !== "lost" || status === "settled") {
       mine.delete(requestId);
       firstSent.delete(requestId);
     }
@@ -497,17 +490,10 @@ export async function post(
     try {
       return await rpc();
     } catch (error) {
-      if (
-        error instanceof RpcError &&
-        (error.code === "agents.folder_trust" ||
-          error.code === "agents.work_running" ||
-          error.code === "agents.seats_full")
-      ) {
+      if (asksAgain(error)) {
         const closed = await writing(() => finish("cancel"));
         if (!closed) {
-          // No lock means the earlier call is still recorded. Stop renewing
-          // our attempt and never offer to replay it without a new check.
-          if (running?.attempt) stopAttempt(running.attempt.id);
+          // No lock means the earlier call is still recorded.
           interrupted = true;
           mine.delete(requestId);
           firstSent.delete(requestId);
@@ -517,10 +503,6 @@ export async function post(
       throw error;
     }
   };
-  const answered = () => {
-    settled(requestId);
-    returned(task, requestId, "submission");
-  };
   const way: SubmitInstruction["how"] =
     typeof sent.how === "string" ? { type: sent.how } : { type: "steer", turn: sent.how.steer };
   try {
@@ -528,7 +510,7 @@ export async function post(
     if (!row) {
       await writing(() => {
         finish("cancel");
-        const pending = read().sent.find((row) => row.requestId === requestId);
+        const pending = checkedBook()?.sent.find((row) => row.requestId === requestId);
         if (!pending) return;
         const kept = keep(feed, out, pending.unresolved ? requestId : undefined, requestId);
         if (pending.unresolved === 0 && kept !== "listed" && kept !== "separate")
@@ -549,17 +531,19 @@ export async function post(
       // A deliberate retry can be from a later edit. Clear that press only
       // when the daemon took it and it wasn't an already accepted instruction.
       const original = !sentParts || (sent.stamp && sent.stamp === out.stamp) ? { text: out.text, version } : first;
+      const book = checkedBook();
+      const uncertain = { notice: { why: "uncertain", requestId } } as const;
       if (
-        why !== "withdrawn" &&
-        !consume(task, sentParts, why ? undefined : original, sentParts ? sent.stamp : out.stamp)
+        !book ||
+        (why !== "withdrawn" &&
+          !consume(task, sentParts, why ? undefined : original, sentParts ? sent.stamp : out.stamp))
       ) {
-        finish("lost");
-        return { notice: { why: "uncertain", requestId } } as const;
+        finish("lost", book ?? null);
+        return uncertain;
       }
-      finish("answered");
-      answered();
+      const answered = finish("answered", book);
       if (why) return { notice: { why, kept: keep(feed, out) } } as const;
-      return { how: sent.how };
+      return answered === "settled" ? { how: sent.how } : uncertain;
     });
     return result ?? { notice: { why: "uncertain", requestId } };
   } catch (failed) {
@@ -578,8 +562,12 @@ export async function post(
       const lost = unanswered(why);
       const status = finish(lost ? "lost" : "refused");
       if (status === "settled") return { how: sent.how };
+      // A question already finished this call. An unreadable receipt cannot rule out an earlier one.
+      const saved = !status && !lost ? checkedBook() : undefined;
       const pending =
-        lost || status === "pending" || (!status && !!read().sent.find((s) => s.requestId === requestId)?.unresolved);
+        lost ||
+        status === "pending" ||
+        (!status && (!saved || saved.sent.some((s) => s.requestId === requestId && s.unresolved)));
       const kept = keep(feed, out, pending ? requestId : undefined, requestId);
       if (!pending) {
         settled(requestId);
@@ -588,5 +576,11 @@ export async function post(
       return { notice: { why, requestId, kept } };
     });
     return result ?? { notice: { why: "uncertain", requestId } };
+  } finally {
+    // Even when the response cannot be recorded, this caller no longer owns a live upload.
+    if (running?.attempt) {
+      stopAttempt(running.attempt.id);
+      changed();
+    }
   }
 }
