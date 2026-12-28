@@ -62,6 +62,7 @@ mod schedule_store;
 mod schedule_timers;
 pub mod scheduler;
 mod service;
+mod storage_usage;
 mod store;
 mod watch;
 pub mod windows;

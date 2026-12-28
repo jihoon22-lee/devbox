@@ -42,22 +42,28 @@ impl RuntimeService {
     }
 }
 
+pub(crate) fn snapshot(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<crate::RunSummary> {
+    let (active, active_services) =
+        tx.query_row(run_index::SUMMARY, [], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(crate::RunSummary {
+        rev: devbox_core::current_rev(tx)?.to_string(),
+        active,
+        active_services,
+        storage: None,
+    })
+}
+
 impl RuntimeService {
-    pub async fn summary(&self, _: crate::RunSummaryQuery) -> R<crate::RunSummary> {
-        let (active, active_services, rev) = self
-            .db
-            .read(|tx| {
-                let (active, services) =
-                    tx.query_row(run_index::SUMMARY, [], |row| Ok((row.get(0)?, row.get(1)?)))?;
-                Ok((active, services, devbox_core::current_rev(tx)?))
-            })
+    pub async fn summary(&self, query: crate::RunSummaryQuery) -> R<crate::RunSummary> {
+        if query.storage {
+            return self
+                .measure_storage(self.execution()?.paths.data_dir.join("runs"))
+                .await;
+        }
+        self.db
+            .read(snapshot)
             .await
-            .internal("read live execution summary")?;
-        Ok(crate::RunSummary {
-            rev: rev.to_string(),
-            active,
-            active_services,
-        })
+            .internal("read live execution summary")
     }
 }
 #[cfg(test)]
@@ -67,7 +73,7 @@ mod tests {
         let f = crate::service_tests::Fixture::new().await;
         let summary = f
             .runs
-            .summary(crate::RunSummaryQuery {})
+            .summary(crate::RunSummaryQuery::default())
             .await
             .expect("summary");
         assert_eq!((summary.active, summary.active_services), (0, 0));
@@ -98,7 +104,7 @@ mod tests {
         }).await.expect("fixture result");
         let summary = f
             .runs
-            .summary(crate::RunSummaryQuery {})
+            .summary(crate::RunSummaryQuery::default())
             .await
             .expect("fixture result");
         assert_eq!(summary.active, 3);

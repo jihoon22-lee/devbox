@@ -360,16 +360,18 @@ set -sq extended-keys-format csi-u
 | `api-history/`, `webhooks/` | API·웹훅 본문 파일 | 보관 기한(기본 30일)으로 정리 |
 
 - `rusqlite`(bundled), WAL. DB 파일마다 쓰기 전용 연결 1개(전용 스레드) + 읽기 연결 풀.
+- 시작할 때 활성 실행 색인과 이 인스턴스가 소유한 unit의 실행 ID로 복구 후보를 찾는다. 설정에서 직접 측정한 경우에만 `runtime.summary`가 실행 기록 건수와 본문 바이트 수를 합산한다. DB 읽기가 끝나면 로그 파일 크기를 별도로 합산한다. 일부만 읽었을 때는 `partial`을 표시하고 직전 전체 측정값을 유지한다. 보관 기간과 자동 삭제는 [#784](https://github.com/jihoon22-lee/devbox/issues/784)에서 따로 정한다.
+- `agents` 스키마 7까지만 아는 1.1.0 공개본은 스키마 8로 올린 DB의 열기를 거부한다. 복구할 때는 해당 변환 직전의 백업이 필요하다. 이미 처리한 예약의 기록이 백업에 없으면 그 예약이 다시 실행될 수 있다.
 - 1.0.5는 1.1.0으로 변환한 DB를 열 수 없다. 옮긴 뒤 생긴 기록과 노트를 먼저 보존한다. [복구 절차](guide.md#105로-돌아가기)에 따라 변환 전 백업으로 돌아간다. 백업 뒤의 실행 기록이 빠져 예약이 다시 돌 수 있다.
 - 마이그레이션 버전은 도메인별로 둔다(`schema_versions(domain, version)`). 여러 worktree에서 병렬로 개발해도 번호가 충돌하지 않는다. 백업 소유 receipt는 전체 `(domain, version)` 묶음을 기록하여 같은 앱 버전의 새 묶음은 새 snapshot을 만들고, 부분 실패한 같은 묶음의 재시도는 원본을 보존한다. 새 snapshot·receipt를 동기화한 뒤 게시하고 이전 소유 백업만 정리한다.
 - 활동처럼 쓰기가 잦은 데이터는 1초 또는 100건 단위로 묶어 쓴다.
 - 이벤트는 커밋 뒤에 발행하고, 그 커밋의 `rev`를 담는다.
 - enum 컬럼은 공통 `ToSql/FromSql` 파생 매크로로 처리한다(문자열 수작업 parse 금지).
 - 테이블 이름은 `<domain>_<name>`이다. 다른 도메인의 테이블은 그 도메인 서비스를 통해서만 접근한다.
-- `agents` 스키마 7은 작업(`agents_tasks`), 실행(`agents_runtime`), 닫힌 검토(`agents_closed_reviews`), 이 PC에서 회차를 끝낸 도구의 버전(`agents_tool_worked`)과 다음 표를 둔다.
+- `agents` 스키마 8은 작업(`agents_tasks`), 실행(`agents_runtime`), 닫힌 검토(`agents_closed_reviews`), 이 PC에서 회차를 끝낸 도구의 버전(`agents_tool_worked`)과 다음 표를 둔다.
   - `agents_chats`: 대화 하나에 한 줄. 세대, 도구의 대화 ID, 열린 턴, 고른 설정과 도구가 알린 설정, 예약이 멈춘 이유, 어디까지 받고 보냈는지.
   - `agents_items`: 화면에 보이는 항목(지시·답·명령·파일·요청 등). 순서(`position`)와 마지막으로 바뀐 번호(`change`)로 읽는다. 비밀 칸의 값은 넣지 않는다.
-  - `agents_instructions`: 보냈거나 기다리는 지시와 그 상태. ID가 화면이 만든 요청 번호다.
+  - `agents_instructions`에는 보냈거나 기다리는 지시와 그 상태를 저장한다. ID는 화면이 만든 요청 번호다. 대기·전송 중·결과 불명·거절 상태만 따로 색인해 지난 지시를 모두 읽지 않고도 대기 건수를 계산한다. 이 변경은 기존 지시를 수정하거나 다시 보내지 않는다.
   - `agents_folder_trust`: 폴더의 도구 설정을 쓸지 답한 것. 도구와 폴더마다 한 줄이고 그때 보인 파일 이름을 함께 둔다.
   - `agents_presets`는 시작 프로필, `agents_keep`은 보관 기간과 선택 시각(`chosen_ms`), 마지막 정리 시각(`ran_ms`), `agents_deleted`는 지운 작업을 다시 만들지 않기 위한 값이다.
   - `agents_images`는 그림의 이름·크기·해시·완료 여부와 사용 여부, `agents_images_upkeep`은 정리 시각이다. `agents_items.turn`은 본문에서 회차를 읽는 생성 열이다.

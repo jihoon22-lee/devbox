@@ -1,7 +1,11 @@
 //! The rows of conversations. Writing goes through `AgentsService::chat_write`.
 
 mod first_send;
+mod instruction_sql;
 pub(crate) use first_send::before_first_send;
+pub(crate) use instruction_sql::{
+    FIRST_SENDING, PARENT_QUEUED, QUEUE_COUNTS, SENDING, UNFINISHED, WITHDRAW,
+};
 
 use super::apply::process_over;
 use super::model::*;
@@ -371,14 +375,27 @@ pub fn put_instruction(
     let state = encode(&row.state)?;
     let state = state.trim_matches('"');
     let written = match &row.stored {
-        Some(stored) => tx.execute(
-            "INSERT INTO agents_instructions(id,chat,place,state,version,hash,body) VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(id) DO UPDATE SET place=excluded.place,state=excluded.state,version=excluded.version,hash=excluded.hash,body=excluded.body WHERE agents_instructions.chat=excluded.chat",
-            params![row.id, chat.id, row.place, state, row.version, row.hash, encode(stored)?],
-        )?,
-        None => tx.execute(
-            "UPDATE agents_instructions SET place=?3,state=?4,version=?5,hash=?6 WHERE id=?1 AND chat=?2",
-            params![row.id, chat.id, row.place, state, row.version, row.hash],
-        )?,
+        Some(stored) => tx
+            .prepare_cached(instruction_sql::REPLACE_BODY)?
+            .execute(params![
+                row.id,
+                chat.id,
+                row.place,
+                state,
+                row.version,
+                row.hash,
+                encode(stored)?
+            ])?,
+        None => tx
+            .prepare_cached(instruction_sql::UPDATE_STATE)?
+            .execute(params![
+                row.id,
+                chat.id,
+                row.place,
+                state,
+                row.version,
+                row.hash
+            ])?,
     };
     if written == 0 {
         return Err(rusqlite::Error::StatementChangedRows(0));
@@ -431,28 +448,20 @@ pub fn instruction(c: &Connection, id: &str) -> rusqlite::Result<Option<(String,
 
 /// The queued, sending, unconfirmed and refused instructions, by place.
 pub fn unfinished(c: &Connection, chat: &str) -> rusqlite::Result<Vec<InstructionRow>> {
-    let mut statement = c.prepare(&format!(
-        "{INSTRUCTION} WHERE chat=?1 AND state IN ('queued','sending','unknown','refused') ORDER BY place"
-    ))?;
+    let mut statement = c.prepare_cached(UNFINISHED)?;
     statement.query_map([chat], instruction_row)?.collect()
 }
 
 /// How many instructions wait, and whether one is unconfirmed. Reads no body.
 pub(super) fn waiting(c: &Connection, chat: &str) -> rusqlite::Result<(u32, bool)> {
-    c.query_row(
-        "SELECT ifnull(sum(state='queued'),0),ifnull(max(state='unknown'),0) FROM agents_instructions WHERE chat=?1",
-        [chat],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )
+    c.prepare_cached(QUEUE_COUNTS)?
+        .query_row([chat], |row| Ok((row.get(0)?, row.get(1)?)))
 }
 
 /// Whether an instruction is on its way to the tool.
 pub(crate) fn sending(c: &Connection, chat: &str) -> rusqlite::Result<bool> {
-    c.query_row(
-        "SELECT EXISTS(SELECT 1 FROM agents_instructions WHERE chat=?1 AND state='sending')",
-        [chat],
-        |row| row.get(0),
-    )
+    c.prepare_cached(SENDING)?
+        .query_row([chat], |row| row.get(0))
 }
 
 /// The conversation's part of the write that closes its task or moves it to a terminal: what waits
@@ -463,10 +472,7 @@ pub(crate) fn sending(c: &Connection, chat: &str) -> rusqlite::Result<bool> {
 pub(crate) fn withdraw(tx: &Transaction<'_>, task: &mut AgentTask) -> rusqlite::Result<bool> {
     let mut reported = false;
     if let Some(chat) = &mut task.chat {
-        tx.execute(
-            "UPDATE agents_instructions SET state='withdrawn' WHERE chat=?1 AND state='queued'",
-            [&task.id],
-        )?;
+        tx.execute(WITHDRAW, [&task.id])?;
         chat.process = ChatProcess::Off;
         if let ReadChat::Found(mut row) = read(tx, &task.id)?
             && row.record.process != ChatProcess::Off

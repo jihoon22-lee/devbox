@@ -113,6 +113,12 @@ CREATE TABLE agents_news (
 CREATE INDEX agents_news_unread ON agents_news(parent,id) WHERE taken=0;
 CREATE INDEX agents_news_task ON agents_news(task,generation,turn);";
 
+/// Only unsettled instructions are counted during chat writes. Explicit
+/// alternatives avoid allocating a temporary table to test index membership.
+pub const MIGRATION_8: &str = "
+CREATE INDEX agents_instructions_pending ON agents_instructions(chat,place,state)
+ WHERE state='queued' OR state='sending' OR state='unknown' OR state='refused';";
+
 pub fn put(tx: &Transaction<'_>, task: &AgentTask) -> rusqlite::Result<()> {
     let body = serde_json::to_string(task)
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;

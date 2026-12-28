@@ -241,33 +241,45 @@ pub(crate) fn has_any(tx: &Transaction<'_>) -> rusqlite::Result<bool> {
 /// Startup reconciliation targets: live runs, or any stored run whose systemd unit is still loaded.
 pub(crate) fn reconcile_candidate_ids(
     tx: &Transaction<'_>,
+    instance: &str,
     loaded_units: &std::collections::HashSet<String>,
 ) -> rusqlite::Result<Vec<String>> {
-    let mut stmt = tx.prepare(
-        "SELECT id,live,CASE WHEN json_valid(body) THEN json_extract(body,'$.run.unit') END FROM runtime_runs ORDER BY started_ms DESC,id",
-    )?;
+    // Read the live partial index, then seek only the named, completed
+    // rows. A loaded live unit is already in the first set.
+    let mut stmt = tx.prepare_cached(run_index::RECONCILE_LIVE)?;
     let mut rows = stmt.query([])?;
     let mut ids = Vec::new();
+    let mut add = |row: &rusqlite::Row<'_>, expected: Option<&str>| -> rusqlite::Result<()> {
+        if let Some(value) = decode(tx, row)?
+            && expected.is_none_or(|unit| unit == value.run.unit)
+        {
+            // The old table is not STRICT. A damaged sorting column
+            // must not prevent unrelated runs and schedules from starting.
+            let started: i64 = row
+                .get("started_ms")
+                .unwrap_or_else(|_| i64::try_from(value.run.started_ms).unwrap_or(i64::MAX));
+            ids.push((std::cmp::Reverse(started), value.run.id));
+        }
+        Ok(())
+    };
     while let Some(row) = rows.next()? {
-        let id: String = row.get(0)?;
-        let (Ok(live), Ok(unit)) = (row.get::<_, bool>(1), row.get::<_, String>(2)) else {
-            unreadable(&id);
+        add(row, None)?;
+    }
+    let prefix = format!("devbox-{instance}-run-");
+    let mut lookup = tx.prepare_cached(run_index::RECONCILE_LOADED)?;
+    for unit in loaded_units {
+        let Some(id) = unit
+            .strip_prefix(&prefix)
+            .and_then(|s| s.strip_suffix(".service"))
+        else {
             continue;
         };
-        if live || loaded_units.contains(&unit) {
-            // Decode candidates only, not the entire history. A structurally
-            // incomplete JSON object must not reach reconcile_one either.
-            if tx
-                .query_row(
-                    "SELECT id,body,owner,project_id FROM runtime_runs WHERE id=?1",
-                    [&id],
-                    |row| decode(tx, row),
-                )?
-                .is_some()
-            {
-                ids.push(id);
-            }
+        if crate::exit_record::validate_identity(id).is_ok() {
+            lookup
+                .query_row([id], |row| add(row, Some(unit)))
+                .optional()?;
         }
     }
-    Ok(ids)
+    ids.sort_unstable();
+    Ok(ids.into_iter().map(|(_, id)| id).collect())
 }

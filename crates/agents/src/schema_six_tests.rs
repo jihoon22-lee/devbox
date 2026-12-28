@@ -118,7 +118,7 @@ fn the_sixth_schema_keeps_every_row() {
     assert_eq!(turn_of(&db, "one", 2), None);
     assert_eq!(turn_of(&db, "one", 3).as_deref(), Some("t3"));
     assert_eq!(turn_of(&db, "two", 100), None);
-    assert_eq!(count(&db, AGENTS_VERSION), 7);
+    assert_eq!(count(&db, AGENTS_VERSION), 8);
     assert_eq!(
         count(
             &db,
@@ -141,7 +141,7 @@ fn the_sixth_schema_keeps_every_row() {
     drop(db);
     let db = owned.upgrade();
     assert_eq!(rows(&db), before);
-    assert_eq!(count(&db, AGENTS_VERSION), 7);
+    assert_eq!(count(&db, AGENTS_VERSION), 8);
 }
 
 #[test]
