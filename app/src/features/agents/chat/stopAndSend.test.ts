@@ -20,7 +20,8 @@ const MAYBE = "앞의 지시를 보냈는지 확인하지 못했습니다. 이�
 beforeEach(() => {
   localStorage.clear();
   useParts.setState({ parts: {} });
-  useDrafts.setState({ text: { c: "대신 할 일" }, marks: {}, revisions: {}, added: {} });
+  useDrafts.setState({ text: {}, marks: {}, revisions: {}, added: {} });
+  useDrafts.getState().set("c", "대신 할 일");
   useSending.setState({ keys: {} });
   forgetWindow();
   forgetMessage("c");
@@ -48,6 +49,8 @@ async function answering(over: Partial<ChatConversation> = {}) {
     act(async () => wire.deliver({ type: "response", id: wire.request(method, -1).id, error: { code } }));
   const ended = vi.fn();
   const done = stopAndSend(wire.client, feed, "t1").then(ended);
+  // The shared intent is saved before the interrupt can leave this window.
+  await waitFor(() => expect(wire.requests("agents.interrupt")).toHaveLength(1));
   const stopped = () => act(async () => wire.reply("agents.interrupt", {}));
   const submits = () => wire.requests("agents.submit").map(({ params }) => params as SubmitInstruction);
   /** The requests that change something, in their order. */
@@ -151,6 +154,44 @@ test("what is written meanwhile stays, and the text of the press goes", async ()
   expect(chat.submits()[0]!.content).toEqual({ type: "text", text: "대신 할 일" });
   await chat.accepted();
   expect(draftOf("c").text).toBe("다시 고친 글");
+});
+
+test.each(["current", "legacy"])("another window confirms the reservation during stop (%s)", async (format) => {
+  if (format === "legacy") {
+    localStorage.setItem("devbox.agentDrafts", JSON.stringify({ state: { text: { c: "대신 할 일" } }, version: 0 }));
+    await useDrafts.persist.rehydrate();
+  }
+  const chat = await answering();
+  vi.resetModules();
+  const other = await import("./submission");
+  let start!: () => void;
+  let accept!: () => void;
+  const ready = new Promise<void>((yes) => {
+    start = yes;
+  });
+  const accepted = new Promise<void>((yes) => {
+    accept = yes;
+  });
+  const posted = other.post(
+    { id: "c", missed: vi.fn() },
+    other.outgoing("c"),
+    "queue",
+    async ({ requestId, content }) => {
+      start();
+      await accepted;
+      return row(requestId, { state: "queued", content });
+    },
+  );
+  await ready;
+  act(() => useDrafts.getState().set("c", "다음에 보낼 지시"));
+  accept();
+  expect(await posted).toEqual({ how: "queue" });
+  // The event with the new queue need not have arrived yet.
+  await chat.stopped();
+  await chat.become({});
+  expect(chat.submits()).toEqual([]);
+  await chat.done;
+  expect(draftOf("c").text).toBe("다음에 보낼 지시");
 });
 
 test("it goes on when no screen shows the conversation any more", async () => {
@@ -327,7 +368,7 @@ test.each<[string, string, string]>([
   ["what stands behind it", "대신 할 일 그리고 더", "대신 할 일 그리고 더\n\n되돌린 글"],
 ])("what the user changed leaves the draft as it is: %s", async (_name, draft, left) => {
   for (const first of ["the user", "the app"]) {
-    useDrafts.setState({ text: { c: "대신 할 일" }, marks: {}, revisions: {}, added: {} });
+    useDrafts.getState().set("c", "대신 할 일");
     const chat = await answering();
     act(() => {
       if (first === "the user") useDrafts.getState().set("c", draft);
@@ -391,7 +432,26 @@ test("nor one that went out before with no answer, when the stop is not confirme
   await chat.done;
   expect(draftOf("c").text).toBe("다시 고친 글");
   expect(returns("c")).toEqual([{ instruction: requestId, text: "대신 할 일" }]);
-  expect(lastRun("c").message).toBe(UNCONFIRMED);
+  expect(lastRun("c")).toMatchObject({ requestId, message: expect.stringContaining("이전 전송") });
+});
+
+test.each([true, false])("the earlier lost request stays visible after a refused stop (edited %s)", async (edited) => {
+  const chat = await mount({ state: { turn } });
+  chat.type("보낼 글");
+  chat.press();
+  await chat.sent(1);
+  const { requestId } = chat.params();
+  await chat.lose();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "중단하고 보내기" })));
+  if (edited) chat.type("다른 글");
+  await chat.refuse("agents.turn_over", "agents.interrupt");
+  expect(screen.getByRole("alert")).toHaveTextContent("이전 전송 결과 확인 필요");
+  expect(screen.getByRole("alert")).not.toHaveTextContent("다시 보내세요");
+  expect(lastRun("c").requestId).toBe(requestId);
+  chat.show({ state: { queue: { paused: null, direct: null, items: [row(requestId)] } } });
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(chat.text()).toBe(edited ? "다른 글" : "");
+  expect(chat.wire.requests("agents.submit")).toHaveLength(1);
 });
 
 test("while one runs another press does nothing", async () => {

@@ -67,12 +67,17 @@ test.each([false, true])(
     });
     const record = JSON.parse(localStorage.getItem("devbox.chatSubmits")!).sent[0];
     chat.type("고친 글");
-    chat.press();
+    await act(async () => chat.press());
     expect(chat.wire.requests("agents.submit")).toHaveLength(0);
     chat.type("원문");
     chat.press();
+    expect(await screen.findByRole("alert")).toHaveTextContent("결과 확인 필요");
+    expect(chat.wire.requests("agents.submit")).toHaveLength(0);
+    chat.become({ features, turn });
+    chat.press();
     await chat.sent(1);
     expect(chat.params()).toMatchObject({ requestId: record.requestId, how: { type: "queue" } });
+    expect(chat.params().content).toEqual({ type: "text", text: "원문", images: ["one"] });
     release();
     await pending;
     const changed = other.outgoing("c");
@@ -82,7 +87,6 @@ test.each([false, true])(
     expect(other.checking("c", changed)).toBe(false);
   },
 );
-
 test("a shared selection stays put if its request cannot be recorded", async () => {
   ready();
   const chat = await mount({ state: { features } });

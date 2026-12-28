@@ -277,3 +277,81 @@ test("reviewed recovery merges a child result once even with different quote IDs
   useParts.getState().change("recover", (now) => now);
   expect(partsOf("recover").quotes).toEqual([saved]);
 });
+
+test("an edit waiting for the lock keeps its original base across keystrokes", async () => {
+  const task = "editing";
+  const { change } = useParts.getState();
+  change(task, add("same", "gone"));
+  const before = stored();
+  const b = await otherWindow();
+  const peer = { ...quote("same"), note: "저장한 의견", edit: "other" };
+  const write = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(function (this: Storage, key, value) {
+    for (const note of ["이", "이 창"]) b.useParts.getState().change(task, { quote: b.partsOf(task).quotes[0]!, note });
+    write.call(this, key, value);
+  });
+  change(task, (now) => ({ ...now, quotes: [peer, quote("new")] }));
+  await navigator.locks.request("devbox.agentDrafts", () => {});
+  told(before, stored());
+  expect(b.useParts.getState().conflicts[task]).toBe(true);
+  expect(b.partsOf(task).quotes[0]?.note).toBe("이 창");
+  expect(stored()[task].quotes).toEqual([peer, quote("new")]);
+  b.useParts.getState().resolve(task, true);
+  expect(stored()[task].quotes).toEqual([{ ...quote("same"), note: "이 창", edit: expect.any(String) }, quote("new")]);
+});
+
+test("a row still displaying the previous revision cannot replace an already delivered edit", async () => {
+  const task = "rendering";
+  const { change, resolve } = useParts.getState();
+  change(task, add("same"));
+  const seen = partsOf(task).quotes[0]!;
+  const before = stored();
+  const b = await otherWindow();
+  b.useParts.getState().change(task, { quote: seen, note: "이미 저장됨" });
+  told(before, stored());
+  expect(partsOf(task).quotes[0]?.note).toBe("이미 저장됨");
+  change(task, { quote: seen, note: "편집 중" });
+  expect(useParts.getState().conflicts[task]).toBe(true);
+  expect(partsOf(task).quotes[0]?.note).toBe("편집 중");
+  expect(stored()[task].quotes[0].note).toBe("이미 저장됨");
+  resolve(task, false);
+  expect(partsOf(task).quotes).toEqual(b.partsOf(task).quotes);
+});
+
+test("edits of different comments before the storage event merge without a prompt", async () => {
+  const task = "distinct";
+  const { change } = useParts.getState();
+  change(task, add("first", "second"));
+  const b = await otherWindow();
+  change(task, { quote: partsOf(task).quotes[0]!, note: "가" });
+  b.useParts.getState().change(task, { quote: b.partsOf(task).quotes[1]!, note: "나" });
+  expect(b.useParts.getState().conflicts[task]).toBeFalsy();
+  expect(b.partsOf(task).quotes.map((q) => q.note)).toEqual(["가", "나"]);
+  expect(stored()[task].quotes).toEqual(b.partsOf(task).quotes);
+});
+
+test("two presses waiting for the lock cannot approve a revision that neither saw", async () => {
+  const task = "choices";
+  const { change, resolve } = useParts.getState();
+  change(task, add("same"));
+  const b = await otherWindow();
+  const seen = partsOf(task).quotes[0]!;
+  b.useParts.getState().change(task, { quote: seen, note: "처음 저장한 의견" });
+  change(task, { quote: seen, note: "여기" });
+  b.useParts.getState().change(task, { quote: b.partsOf(task).quotes[0]!, note: "새로 저장한 의견" });
+  await navigator.locks.request("devbox.agentDrafts", () => {
+    resolve(task, true);
+    resolve(task, true);
+  });
+  await navigator.locks.request("devbox.agentDrafts", () => {});
+  expect(stored()[task].quotes[0].note).toBe("새로 저장한 의견");
+  expect(useParts.getState().conflicts[task]).toBe("again");
+  await navigator.locks.request("devbox.agentDrafts", () => {
+    resolve(task, false);
+    change(task, { quote: partsOf(task).quotes[0]!, note: "그 뒤에 쓴 말" });
+  });
+  await navigator.locks.request("devbox.agentDrafts", () => {});
+  expect(partsOf(task).quotes[0]?.note).toBe("그 뒤에 쓴 말");
+  resolve(task, false);
+  expect(partsOf(task).quotes[0]?.note).toBe("새로 저장한 의견");
+});

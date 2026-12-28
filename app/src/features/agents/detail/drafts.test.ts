@@ -189,6 +189,7 @@ test("a_popout_keeps_other_drafts", async () => {
   popout.getState().set("b", "여기서 쓴 지시");
   expect(storedState()).toEqual({
     text: { a: "/review 새 글", b: "여기서 쓴 지시" },
+    stamps: { a: expect.any(String), b: expect.any(String) },
     marks: { a: { name: "review", origin: "typed" } },
   });
 });
@@ -207,6 +208,7 @@ test("an empty draft leaves nothing in the storage, an older one neither", () =>
   useDrafts.getState().write("a", "/review a", { name: "review", origin: "typed" });
   expect(storedState()).toEqual({
     text: { old: "먼저 쓴 글", a: "/review a" },
+    stamps: { a: expect.any(String) },
     marks: { a: { name: "review", origin: "typed" } },
   });
   useDrafts.getState().set("a", "");
@@ -231,7 +233,7 @@ test("another_window_keeps_the_mark", () => {
   // Nothing of it is written back.
   expect(storedState().marks).toEqual({ a: review });
   act(() => typeText("a"));
-  expect(storedState()).toEqual({ text: { a: "/review a" }, marks: { a: review } });
+  expect(storedState()).toEqual({ text: { a: "/review a" }, marks: { a: review }, stamps: { a: expect.any(String) } });
 });
 
 test("a_text_sent_in_another_window_goes_away", () => {
