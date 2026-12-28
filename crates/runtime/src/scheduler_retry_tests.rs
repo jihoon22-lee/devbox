@@ -183,36 +183,49 @@ async fn scheduler_approval_retry_recovers_100_projects_without_stalling_a_healt
 
 #[tokio::test]
 async fn scheduler_startup_recovery_does_not_consume_the_first_live_minute() {
-    for (missed, runs) in [(MissedPolicy::Skip, 1), (MissedPolicy::RunOnce, 2)] {
+    for (missed, first, runs) in [
+        (MissedPolicy::Skip, ScheduleOutcome::SkippedMissed, 1),
+        (MissedPolicy::RunOnce, ScheduleOutcome::Running, 2),
+    ] {
         let h = Harness::new(missed).await;
         h.scheduler.tick(true).await.expect("baseline");
         h.now.store(BASE + 119_900, Ordering::SeqCst);
         break_approvals(&h.f).await;
+        // Keep the retry asleep until the wall clock and approval read are both ready.
+        let still = hold_batch_clock();
         let scheduler = make_scheduler(&h.f, h.now.clone(), h.started.clone());
         let handle = scheduler
             .start()
             .await
             .expect("start just before minute two");
+        let mut changes = h.f.hub.subscribe("runtime.changed");
         h.now.store(BASE + 120_900, Ordering::SeqCst);
         repair_approvals(&h.f).await;
-        let result = tokio::time::timeout(Duration::from_secs(4), async {
-            while h.count() < runs {
-                tokio::time::sleep(Duration::from_millis(20)).await;
+        tokio::time::advance(Duration::from_secs(1)).await;
+        tokio::time::resume();
+        drop(still);
+
+        // A claim can be visible before authorization and the worker's result.
+        let settled = tokio::time::timeout(Duration::from_secs(4), async {
+            loop {
+                changes.recv().await.expect("scheduler change");
+                let claims = restart::claims(&h.f).await;
+                if claims.len() >= 2 && claims.iter().all(|c| c.2 != ScheduleOutcome::Claimed) {
+                    break;
+                }
             }
         })
         .await;
         handle.stop().await;
-        let ticks =
-            h.f.db
-                .read(|tx| {
-                    tx.prepare("SELECT at_ms FROM runtime_schedule_claims ORDER BY at_ms")?
-                        .query_map([], |row| row.get::<_, i64>(0))?
-                        .collect::<rusqlite::Result<Vec<_>>>()
-                })
-                .await
-                .expect("read claimed minutes");
-        assert_eq!(ticks, [BASE + 60_000, BASE + 120_000]);
-        assert!(result.is_ok());
+        let owner = RunOwner::of(Some(&h.f.project)).key();
+        assert_eq!(
+            restart::claims(&h.f).await,
+            [
+                (owner.clone(), BASE + 60_000, first),
+                (owner, BASE + 120_000, ScheduleOutcome::Running),
+            ]
+        );
+        settled.expect("both minutes settled");
         assert_eq!(h.count(), runs);
     }
 }

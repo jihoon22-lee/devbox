@@ -11,6 +11,8 @@ export interface ToastInput {
   body?: string;
   undo?: () => void;
   action?: { label: string; run: () => void };
+  /** A recovery action with no other entry point stays until handled or dismissed. */
+  persistent?: boolean;
 }
 interface Toast extends ToastInput {
   id: number;
@@ -35,12 +37,14 @@ export const useToasts = create<Toasts>((set, get) => ({
         .push({ key: `error:${Date.now()}:${id}`, kind: "error", title: input.title, body: input.body ?? "" });
     const duration = input.undo ? 10000 : 5000;
     const items = get().items;
-    if (items.length >= 5) items.slice(0, items.length - 4).forEach((item) => get().dismiss(item.id));
-    timers.set(
-      id,
-      setTimeout(() => get().dismiss(id), duration),
-    );
-    set({ items: [...get().items, { ...input, id, expiresAt: Date.now() + duration }] });
+    if (items.length >= 5) get().dismiss((items.find((item) => !item.persistent) ?? items[0]!).id);
+    if (!input.persistent)
+      timers.set(
+        id,
+        setTimeout(() => get().dismiss(id), duration),
+      );
+    const expiresAt = input.persistent ? Number.POSITIVE_INFINITY : Date.now() + duration;
+    set({ items: [...get().items, { ...input, id, expiresAt }] });
     return id;
   },
   dismiss: (id) => {

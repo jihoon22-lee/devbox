@@ -89,7 +89,7 @@ async fn windows_observation_rejects_wrong_kind_malformed_overflow_and_failed_he
         }
     );
 }
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn windows_observation_timeout_and_dropped_caller_reap_owned_probe_without_empty_result() {
     let temp = tempfile::tempdir().expect("fixture");
     let marker = temp.path().join("pid");
@@ -100,21 +100,44 @@ async fn windows_observation_timeout_and_dropped_caller_reap_owned_probe_without
             marker.to_str().expect("path")
         ),
     );
-    assert_eq!(
+    // The helper is a real OS process. Wait for its PID before advancing the
+    // probe clock, even when the interpreter takes longer than the deadline.
+    let first = path.clone();
+    let timeout = tokio::spawn(async move {
         query_with_timeout(
-            &path,
+            &first,
             WindowsProbe::Observation {
-                assigned: assigned()
+                assigned: assigned(),
             },
             CancellationToken::new(),
-            Duration::from_millis(150)
+            Duration::from_millis(150),
         )
-        .await,
+        .await
+    });
+    let started = std::time::Instant::now();
+    let pid = loop {
+        if let Ok(pid) = fs::read_to_string(&marker)
+            && pid.parse::<u32>().is_ok()
+        {
+            break pid;
+        }
+        assert!(started.elapsed() < Duration::from_secs(2), "probe startup");
+        // Keep this task ready so the paused runtime cannot auto-advance.
+        tokio::task::yield_now().await;
+    };
+    assert!(Path::new(&format!("/proc/{pid}")).exists());
+    assert!(!timeout.is_finished());
+    tokio::time::advance(Duration::from_millis(150)).await;
+    tokio::time::resume();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(2), timeout)
+            .await
+            .expect("timeout reaps the helper before natural exit")
+            .expect("probe"),
         WindowsProbeResult::Observation {
             state: ObservationState::Unavailable
         }
     );
-    let pid = fs::read_to_string(&marker).expect("pid");
     assert!(!Path::new(&format!("/proc/{pid}")).exists());
     fs::remove_file(&marker).expect("own marker");
     let task = tokio::spawn(async move {

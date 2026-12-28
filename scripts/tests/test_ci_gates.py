@@ -66,7 +66,7 @@ class CiGates(unittest.TestCase):
     def test_workspace_parts_cover_the_packages_once_and_publish_one_search_report(self):
         job = jobs("ci.yml")["workspace-tests"]
         self.assertIn("fail-fast: false", job)
-        self.assertIn("matrix: { part: [agents, cli, rest] }", job)
+        self.assertIn("matrix: { part: [agents, cli-a, cli-b, rest] }", job)
         self.assertIn("timeout-minutes: 20", job)
         steps = job.split("\n      - ")
         def only(part, command):
@@ -76,11 +76,12 @@ class CiGates(unittest.TestCase):
             if command.startswith("cargo test"):
                 self.assertTrue(found[0].rstrip().endswith(command))
         only("agents", "cargo test -p devbox-agents -p devbox-harness --locked --no-fail-fast")
-        self.assertEqual(job.count("cargo test "), 3)
-        fixture = "cargo build -p devbox-lsp --locked --example fake_lsp"
-        only("cli", fixture)
-        self.assertLess(job.index(fixture), job.index("cargo test -p devbox-cli"))
-        only("cli", "cargo test -p devbox-cli --locked --no-fail-fast")
+        self.assertEqual(job.count("cargo test "), 2)
+        cli = [step.strip() for step in steps if "scripts/ci-cli.py" in step]
+        self.assertEqual(cli, [
+            "if: matrix.part == 'cli-a' || matrix.part == 'cli-b'\n"
+            "        run: python3 scripts/verify-resources.py -- python3 -B scripts/ci-cli.py ${{ matrix.part }}"
+        ])
         only("rest", "cargo test --workspace --locked --no-fail-fast --exclude devbox-agents --exclude devbox-harness --exclude devbox-cli")
         only("agents", "scripts/performance.py --suite search")
         only("agents", "name: performance-search")

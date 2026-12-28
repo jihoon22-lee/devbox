@@ -66,6 +66,7 @@ test("a different drawn block cannot keep a vanished cell's focus", async () => 
 test.each(["- 위", "> 위"])("a table attached to %s stays source even at its cursor", (prefix) => {
   const view = make(prefix + "\n" + table);
   try {
+    expect(forceParsing(view, view.state.doc.length, 5000)).toBe(true);
     expect(view.dom.querySelector("table")).toBeNull();
     view.dispatch({ selection: { anchor: prefix.length + 3 } });
     expect(view.dom.querySelector(".cm-note-reason")?.textContent).toContain("윗글");

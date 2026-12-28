@@ -133,7 +133,8 @@ describe("a_long_change_is_read_before_it_is_allowed", () => {
     // For every file its path is there from the start.
     for (const { path } of list) expect(log().textContent).toContain(path);
     expect(log().textContent).not.toContain(last);
-    expect(screen.getByText(WAITS)).toBeInTheDocument();
+    const waiting = screen.getByText(WAITS);
+    expect(waiting).toBeInTheDocument();
     expectOff(allow());
     await press(allow());
     expect(chat.sent()).toHaveLength(0);
@@ -142,13 +143,19 @@ describe("a_long_change_is_read_before_it_is_allowed", () => {
     // For a copy: the button says it on the screen.
     const rest = Number(/\d+/.exec(name)![0]) - 2000;
     const cut = `처음 2,000줄만 보입니다 · 나머지 ${rest.toLocaleString("ko")}줄`;
-    expect(screen.getByText(cut)).not.toBeVisible();
-    all()!.focus();
-    await press(all()!);
-    expect(screen.queryByText(cut)).not.toBeInTheDocument();
+    const label = screen.getByText(cut);
+    expect(label).not.toBeVisible();
+    const more = all()!;
+    more.focus();
+    await press(more);
+    // Check the actual controls and all text, including hidden text. Avoid
+    // asking the DOM test adapter to visit every element of a 5,001-line diff.
+    expect(label).not.toBeInTheDocument();
     expect(box(1)).toHaveFocus();
     expect(log().textContent).toContain(last);
-    expect(screen.queryByText(WAITS)).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toContain(cut);
+    expect(waiting).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toContain(WAITS);
     expect(all()).not.toBeInTheDocument();
     // The buttons went down with it.
     await later(100);
