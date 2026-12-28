@@ -1,6 +1,6 @@
 import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { EditorView, type WidgetType } from "@codemirror/view";
 import { afterEach, expect, test, vi } from "vitest";
 import { documentId } from "../../../documents/editorLayer";
 import { useDocuments } from "../../../documents/store";
@@ -131,6 +131,34 @@ test("neither a refused request nor a missing image is kept", async () => {
   expect(render).toHaveBeenCalledTimes(3);
 });
 
+test("estimating repeated picture blocks reads current sizes without serializing a key per block", () => {
+  const id = "estimates";
+  const note = state(id, async () => answer("unused"), [line, line, "![둘](missing.png)"].join("\n\n"));
+  const widgets: WidgetType[] = [];
+  for (const set of note.facet(EditorView.decorations)) {
+    if (typeof set === "function") continue;
+    set.between(0, note.doc.length, (_from, _to, { spec }) => {
+      if (spec.block && spec.widget) widgets.push(spec.widget);
+    });
+  }
+  expect(widgets).toHaveLength(3);
+  const measure = () => {
+    const stringify = vi.spyOn(JSON, "stringify");
+    try {
+      const heights = widgets.map((widget) => widget.estimatedHeight);
+      return { heights, serializations: stringify.mock.calls.length };
+    } finally {
+      stringify.mockRestore();
+    }
+  };
+  keepPictureSize("other-note", "file.png", { width: 32, height: 7 });
+  expect(measure()).toEqual({ heights: [-1, -1, -1], serializations: 0 });
+  keepPictureSize(id, "file.png", { width: 32, height: 19 });
+  expect(measure()).toEqual({ heights: [19, 19, -1], serializations: 0 });
+  keepPictureSize(id, "file.png", { width: 32, height: 27 });
+  expect(measure()).toEqual({ heights: [27, 27, -1], serializations: 0 });
+});
+
 test("the last 500 sizes are keyed by document and address, including a recent read", () => {
   for (let i = 0; i < 500; i++) keepPictureSize("sizes", String(i), { width: 100, height: i + 1 });
   expect(pictureSize("sizes", "0")).toEqual({ width: 100, height: 1 });
@@ -138,6 +166,13 @@ test("the last 500 sizes are keyed by document and address, including a recent r
   expect(pictureSize("sizes", "0")?.height).toBe(1);
   expect(pictureSize("sizes", "1")).toBeUndefined();
   expect(pictureSize("elsewhere", "0")?.height).toBe(2);
+  // Replacing the oldest entry renews it without consuming a second slot.
+  keepPictureSize("sizes", "2", { width: 16, height: 9 });
+  keepPictureSize("elsewhere", "1", { width: 8, height: 6 });
+  expect(pictureSize("sizes", "2")?.height).toBe(9);
+  expect(pictureSize("sizes", "3")).toBeUndefined();
+  expect(pictureSize("sizes", "4")?.height).toBe(5);
+  expect(pictureSize("elsewhere", "1")?.height).toBe(6);
 });
 
 test("closing a session forgets the picture bytes", async () => {

@@ -5,8 +5,8 @@ use crate::attachments::{self, AssetError, MAX_ASSET_BYTES};
 use crate::insert_model::InsertPlace;
 use crate::links::{join_relative, percent_decode};
 use crate::model::*;
-use crate::reading::render_reading;
-use crate::render::{Budget, ImageResult, OPTIONS, RESPONSE_BUDGET};
+use crate::reading::{self, Reading};
+use crate::render::{Budget, ImageResult, RESPONSE_BUDGET};
 use crate::service::{NotesService, VAULT, docs_fail, invalid};
 use crate::templates::{self, TemplateInput};
 use crate::vault::{self, MAX_TITLE_BYTES, hidden};
@@ -17,8 +17,6 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 const MAX_TRIES: usize = 100;
-/// Distinct images one render response loads; later ones become `budget` notices.
-pub(crate) const MAX_IMAGES: usize = 256;
 
 fn image_problem(e: AssetError) -> Fail<NotesError> {
     let problem = match e {
@@ -96,17 +94,6 @@ pub(crate) fn new_path(folder: &str, title: &str) -> R<(String, String)> {
     }
     let name = vault::note_file_name(title).ok_or(NotesError::InvalidName)?;
     Ok((vault::join(folder, &name), title.to_owned()))
-}
-
-/// Image `src` values in document order (remote ones are blocked by the renderer).
-fn image_sources(body: &str) -> Vec<String> {
-    use pulldown_cmark::{Event, Parser, Tag};
-    Parser::new_ext(body, OPTIONS)
-        .filter_map(|e| match e {
-            Event::Start(Tag::Image { dest_url, .. }) => Some(dest_url.to_string()),
-            _ => None,
-        })
-        .collect()
 }
 
 impl NotesService {
@@ -381,31 +368,38 @@ impl NotesService {
             }
             (None, None) => return invalid(),
         };
-        let (_, body) = crate::frontmatter::parse(&text);
-        let images = self.load_images(p.path.as_deref(), body).await;
-        // Parsing and sanitizing 2 MiB is too much work for an async worker.
-        let rendered = tokio::task::spawn_blocking(move || {
-            let loader = |src: &str| images.get(src).cloned().unwrap_or(ImageResult::NotFound);
-            render_reading(&text, &loader, Budget::default())
-        })
-        .await
-        .internal("join note render")?;
-        let (html, mermaid) = rendered.map_err(|_| NotesError::TooLarge {
+        let too_large = |_| NotesError::TooLarge {
             limit: RESPONSE_BUDGET as u64,
-        })?;
+        };
+        // The blocking worker parses the body once and never waits for vault I/O.
+        let step = tokio::task::spawn_blocking(move || reading::begin(text, Budget::default()))
+            .await
+            .internal("join note render")?
+            .map_err(too_large)?;
+        let (html, mermaid) = match step {
+            Reading::Ready(result) => result,
+            Reading::Load(sources, pending) => {
+                let images = self.load_images(p.path.as_deref(), sources).await;
+                tokio::task::spawn_blocking(move || pending.finish(&images))
+                    .await
+                    .internal("join note render")?
+                    .map_err(too_large)?
+            }
+        };
         Ok(RenderedNote { html, mermaid })
     }
     /// Loads local images in document order until the inline budget is spent or
-    /// [`MAX_IMAGES`] distinct images were seen; every later image gets a `budget`
+    /// [`reading::MAX_IMAGES`] distinct images were seen; every later image gets a `budget`
     /// notice without being read.
-    async fn load_images(&self, from: Option<&str>, body: &str) -> HashMap<String, ImageResult> {
-        let mut out = HashMap::new();
+    async fn load_images(
+        &self,
+        from: Option<&str>,
+        sources: Vec<String>,
+    ) -> HashMap<String, ImageResult> {
+        let mut out = HashMap::with_capacity(sources.len());
         let (mut spent, mut full) = (0, false);
-        for src in image_sources(body) {
-            if out.contains_key(&src) {
-                continue;
-            }
-            if full || out.len() >= MAX_IMAGES {
+        for src in sources {
+            if full {
                 out.insert(src, ImageResult::Budget);
                 continue;
             }
@@ -465,5 +459,54 @@ impl NotesService {
             }
             Err(_) => ImageResult::NotFound,
         }
+    }
+}
+
+#[cfg(test)]
+mod render_work {
+    use crate::reading::MAX_IMAGES;
+
+    fn sources(body: &str) -> Vec<String> {
+        match crate::reading::begin(body.to_owned(), crate::render::Budget::default())
+            .expect("read")
+        {
+            crate::reading::Reading::Ready(_) => Vec::new(),
+            crate::reading::Reading::Load(sources, _) => sources,
+        }
+    }
+
+    #[test]
+    fn image_work_depends_on_distinct_sources_not_the_number_of_sections() {
+        let text = "## 절\n\n![그림](attachments/pic.png)\n\n".repeat(4036);
+        let items = sources(&text);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0], "attachments/pic.png");
+        let text: String = (0..MAX_IMAGES + 4)
+            .map(|i| format!("![x]({i}.png)\n"))
+            .collect();
+        let items = sources(&text);
+        assert_eq!(items.len(), MAX_IMAGES);
+        assert_eq!(items.last(), Some(&format!("{}.png", MAX_IMAGES - 1)));
+    }
+
+    #[test]
+    fn image_work_uses_markdown_references_footnotes_and_document_order() {
+        let text = r"![처음][pic] ![두 번][pic] \![escape](no.png) [^one]
+
+![short] ![inline](third.png)
+
+`![code](skip.png)`
+
+[^one]: ![foot](fourth.png)
+
+[short]: second.png
+[pic]: first.png
+";
+        assert_eq!(
+            sources(text),
+            ["first.png", "second.png", "third.png", "fourth.png"]
+        );
+        assert!(sources(r"\![no](one.png) `![code](two.png)`").is_empty());
+        assert!(sources("[link](doc.md) and [!note]\n").is_empty());
     }
 }

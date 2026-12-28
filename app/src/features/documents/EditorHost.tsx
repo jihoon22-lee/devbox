@@ -1,10 +1,11 @@
 import type { LanguageSupport } from "@codemirror/language";
-import { Compartment, EditorState, type Extension, type StateEffect, Text } from "@codemirror/state";
+import { Compartment, EditorState, type Extension, type StateEffect, type Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import type { DocKey } from "../../rpc/gen/rpc";
 import { codeColors } from "../../ui/code/theme";
 import { whenQuiet } from "./composition";
+import type { DocumentText } from "./documentText";
 import {
   documentExtensions,
   editing,
@@ -25,6 +26,7 @@ import {
   failedLayers,
   leaveScreen,
 } from "./editorStates";
+import { initialText } from "./editorText";
 import type { DocState } from "./machine";
 import { keyId } from "./offlineJournal";
 import { bringIn, flushOutside, fullText, heldChanges, needsQuiet } from "./outsideText";
@@ -304,8 +306,10 @@ function createState(
   start: (doc: Text) => number = () => 0,
 ): EditorState {
   const dispatch = useDocuments.getState().dispatch;
+  const edit = (text: DocumentText) => dispatch(id, { type: "edit", text });
   const handlers = {
-    edit: (next: string) => dispatch(id, { type: "edit", text: next }),
+    edit,
+    editLarge: useDocuments.getState().docs[id]?.policy.kind === "note" ? edit : undefined,
     save: () => {
       const save = editorSaves.get(id);
       if (save) save();
@@ -313,10 +317,10 @@ function createState(
     },
   };
   // Starts locked; the editing effect unlocks it for editable states.
-  const doc = Text.of(text.split(/\r\n?|\n/));
+  const { doc, extension } = initialText(text);
   return EditorState.create({
     doc,
     selection: { anchor: start(doc) },
-    extensions: [documentExtensions(handlers, true, label), extraSlot.of(extensions), documentId.of(id)],
+    extensions: [extension, documentExtensions(handlers, true, label), extraSlot.of(extensions), documentId.of(id)],
   });
 }

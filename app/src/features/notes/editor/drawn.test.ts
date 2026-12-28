@@ -1,13 +1,15 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { ensureSyntaxTree } from "@codemirror/language";
-import { EditorState } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { EditorState, RangeSet } from "@codemirror/state";
+import { drawSelection, EditorView } from "@codemirror/view";
 import { afterEach, expect, test, vi } from "vitest";
+import { watchComposition } from "../../documents/composition";
 import { noteLanguage } from "../markdown/language";
 import { blocks, drawnAt } from "./blocks";
 import { DatabaseBox } from "./drawn/database";
 import { setFold } from "./folds";
+import { editLayer } from "./index";
 
 const render = vi.hoisted(() =>
   vi.fn(async (source: string) => {
@@ -32,12 +34,10 @@ function stateOf(doc: string, locked = false) {
 
 function widgets(state: EditorState) {
   const result = [];
-  for (const set of state.facet(EditorView.decorations)) {
-    if (typeof set === "function") continue;
-    for (const at = set.iter(); at.value; at.next()) {
-      const widget = at.value.spec.widget;
-      if (widget) result.push({ widget, line: state.doc.lineAt(at.from).number, replaces: at.from < at.to });
-    }
+  const sets = state.facet(EditorView.decorations).filter((set) => typeof set !== "function");
+  for (const at = RangeSet.iter(sets); at.value; at.next()) {
+    const widget = at.value.spec.widget;
+    if (widget) result.push({ widget, line: state.doc.lineAt(at.from).number, replaces: at.from < at.to });
   }
   return result;
 }
@@ -194,6 +194,91 @@ test("two copies have local marker, style and title references even after foldin
     view.dispatch({ effects: setFold.of({ at: 0, closed: true }) });
     expect(copies()).toHaveLength(1);
     expect(render).toHaveBeenCalledOnce();
+  } finally {
+    view.destroy();
+  }
+});
+
+test("typing leaves distant line and copy decorations separate from block replacements", () => {
+  const part = [
+    "~~~text\n한 줄\n~~~",
+    "> [!note]- 제목\n> 접은 글",
+    "![그림](a.png)",
+    '~~~devbox-db\n{"id":"ops"}\n~~~',
+    "| a | b |\n| --- | --- |\n| 1 | 2 |",
+    "~~~mermaid\ngraph TD\nA --> B\n~~~",
+  ].join("\n\n");
+  const gap = ("가나다 ".repeat(20) + "\n\n").repeat(500);
+  const doc = [part, gap, "여기", gap, part].join("\n\n");
+  const at = doc.indexOf("여기") + 2;
+  const start = stateOf(doc);
+  const changed = start.update({ changes: { from: at, insert: "한" }, selection: { anchor: at + 1 } }).state;
+  ensureSyntaxTree(changed, changed.doc.length, 5000);
+  for (const state of [start, changed.update({}).state]) {
+    const names = widgets(state).map(({ widget }) => widget.constructor.name);
+    const group = ["Copy", "Picture", "DatabaseBox", "Cells", "Diagram"];
+    expect(names).toEqual([...group, ...group]);
+    for (const set of state.facet(EditorView.decorations)) {
+      if (typeof set === "function" || !set.size) continue;
+      const first = set.iter();
+      const point = first.from === first.to;
+      // RangeSet.compare can skip shared chunks only if no point in them covers text.
+      for (const item = set.iter(); item.value; item.next()) expect(item.from === item.to).toBe(point);
+    }
+  }
+});
+
+test.each([
+  ["still", 160],
+  ["still", 15],
+  ["scrolled", 160],
+  ["scrolled", 15],
+  ["composing", 160],
+  ["composing", 15],
+] as const)("a late parse above the restored heading while %s (%i lines)", (action, lines) => {
+  // Beyond the initial parse, a tall fence becomes one widget. Both viewports are far from the fence.
+  const prefix = "앞 문단\n\n".repeat(640);
+  const fence = `~~~mermaid\ngraph TD\n${"  A --> B\n".repeat(lines)}~~~\n\n`;
+  const above = prefix + fence + "가운데\n\n".repeat(180);
+  const doc = above + "## 읽던 제목\n\n" + "아래\n\n".repeat(300);
+  const view = new EditorView({
+    parent: document.body,
+    doc,
+    extensions: [language, drawSelection(), watchComposition, editLayer],
+  });
+  try {
+    const { scrollDOM, contentDOM } = view;
+    scrollDOM.style.overflowY = "auto";
+    contentDOM.style.padding = "0";
+    Object.defineProperties(scrollDOM, {
+      clientHeight: { value: 240 },
+      clientWidth: { value: 600 },
+      scrollHeight: { get: () => view.contentHeight },
+    });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this === scrollDOM) return new DOMRect(0, 0, 600, 240);
+      if (this === contentDOM) return new DOMRect(0, -scrollDOM.scrollTop, 600, view.contentHeight);
+      return new DOMRect(0, 0, 600, 14);
+    });
+    const at = above.length;
+    const top = () => view.lineBlockAt(at).top;
+    scrollDOM.scrollTop = top();
+    view.lineBlockAtHeight(0);
+    expect(contentDOM).toHaveTextContent("읽던 제목");
+    expect(drawnAt(view.state, prefix.length)).toBeNull();
+
+    if (action === "scrolled") scrollDOM.scrollTop += 900;
+    if (action === "composing") contentDOM.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    const before = scrollDOM.scrollTop;
+    ensureSyntaxTree(view.state, doc.length, 5000);
+    view.dispatch({});
+    // Read the DOM before another frame or any geometry query that would flush the pending measure.
+    expect(drawnAt(view.state, prefix.length)).not.toBeNull();
+    if (action === "still") {
+      expect(contentDOM).toHaveTextContent("읽던 제목");
+      expect(Math.abs(top() - scrollDOM.scrollTop)).toBeLessThanOrEqual(1);
+    } else expect(scrollDOM.scrollTop).toBe(before);
+    expect(view.state.selection.main.head).toBe(0);
   } finally {
     view.destroy();
   }

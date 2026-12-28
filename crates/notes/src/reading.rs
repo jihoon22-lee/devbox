@@ -3,7 +3,7 @@
 //! is (`data-task`), a wiki link which note it names (`data-wiki`), and a table cell
 //! its side (`align`). Every position is a UTF-16 offset into the whole note text,
 //! front matter included, with CRLF counted as one, which is the editor's position.
-use crate::links::{ParsedWikilink, parse_wikilinks};
+use crate::links::{ParsedWikilink, wikilinks_excluding};
 use crate::pace::Until;
 use crate::render::{
     Budget, ImageResult, OPTIONS, OverBudget, Pictures, drawn, html_escape, rewrite_events,
@@ -11,7 +11,7 @@ use crate::render::{
 };
 use pulldown_cmark::{Alignment, BrokenLink, CodeBlockKind, Event, LinkType, Parser, Tag, TagEnd};
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -19,27 +19,183 @@ type Spanned<'a> = Vec<(Event<'a>, Range<usize>)>;
 /// Wiki links that may become links, by the byte of the body where their inner `[` is.
 type Wiki<'a> = HashMap<usize, &'a ParsedWikilink>;
 
-/// Renders a note for reading. [`OverBudget`] when it is too big or too costly to draw.
+/// Distinct image sources one response may load, in document order.
+pub(crate) const MAX_IMAGES: usize = 256;
+type Rendered = (String, Vec<String>);
+
+pub(crate) enum Reading {
+    Ready(Rendered),
+    Load(Vec<String>, Pending),
+}
+
+struct Marked<'a> {
+    base: usize,
+    nonce: String,
+    events: Vec<Event<'a>>,
+}
+
+/// A rendering waiting for image I/O. Retain the original for the unmarked fallback.
+pub(crate) struct Pending {
+    text: String,
+    marked: Marked<'static>,
+    budget: Budget,
+}
+
+impl Pending {
+    pub(crate) fn finish(
+        self,
+        images: &HashMap<String, ImageResult>,
+    ) -> Result<Rendered, OverBudget> {
+        let missing = if images.len() == MAX_IMAGES {
+            ImageResult::Budget
+        } else {
+            ImageResult::NotFound
+        };
+        self.finish_with(&|src| Cow::Borrowed(images.get(src).unwrap_or(&missing)))
+    }
+
+    fn finish_with<'a>(
+        self,
+        load: &dyn Fn(&str) -> Cow<'a, ImageResult>,
+    ) -> Result<Rendered, OverBudget> {
+        finish(
+            &self.text,
+            self.marked,
+            load,
+            self.budget,
+            Until::within(self.budget.time),
+        )
+    }
+}
+
+/// Do not start a second Markdown parser for the images. Reference images
+/// and escaping are decided by the same parser that produced the ranges.
+fn image_sources(body: &str, events: &Spanned<'_>) -> Vec<String> {
+    if !body.contains("![") {
+        return Vec::new();
+    }
+    let mut seen = HashSet::new();
+    events
+        .iter()
+        .filter_map(|(event, _)| {
+            let Event::Start(Tag::Image { dest_url, .. }) = event else {
+                return None;
+            };
+            let src: &str = dest_url;
+            seen.insert(src).then(|| src.to_owned())
+        })
+        .take(MAX_IMAGES)
+        .collect()
+}
+
+/// Finish on the first worker unless there is a Markdown image to load.
+pub(crate) fn begin(text: String, budget: Budget) -> Result<Reading, OverBudget> {
+    let until = Until::within(budget.time);
+    let body = crate::frontmatter::body(&text);
+    let base = text.len() - body.len();
+    let events = until
+        .paced(Parser::new_ext(body, OPTIONS).into_offset_iter())
+        .collect();
+    until.check()?;
+    let sources = image_sources(body, &events);
+    let marked = marked(&text, base, events, until)?;
+    if sources.is_empty() {
+        return finish(
+            &text,
+            marked,
+            &|_| Cow::Owned(ImageResult::NotFound),
+            budget,
+            until,
+        )
+        .map(Reading::Ready);
+    }
+    // Only a note with pictures needs to detach the events from their input.
+    let marked = Marked {
+        base,
+        nonce: marked.nonce,
+        events: marked.events.into_iter().map(Event::into_static).collect(),
+    };
+    let budget = Budget {
+        time: until.remaining()?,
+        ..budget
+    };
+    Ok(Reading::Load(
+        sources,
+        Pending {
+            text,
+            marked,
+            budget,
+        },
+    ))
+}
+
+#[cfg(test)]
 pub(crate) fn render_reading(
     text: &str,
     load_image: &dyn Fn(&str) -> ImageResult,
     budget: Budget,
-) -> Result<(String, Vec<String>), OverBudget> {
-    let until = Until::within(budget.time);
-    let base = text.len() - crate::frontmatter::parse(text).1.len();
-    let events = parse(&text[base..], base, &Wiki::new(), until);
+) -> Result<Rendered, OverBudget> {
+    match begin(text.to_owned(), budget)? {
+        Reading::Ready(done) => Ok(done),
+        Reading::Load(_, pending) => pending.finish_with(&|src| Cow::Owned(load_image(src))),
+    }
+}
+
+fn marked<'a>(
+    text: &'a str,
+    base: usize,
+    events: Spanned<'a>,
+    until: Until,
+) -> Result<Marked<'a>, OverBudget> {
+    let body = &text[base..];
+    let links = wikilinks_excluding(text, || {
+        events
+            .iter()
+            .filter_map(|(event, range)| crate::code_spans::hidden(body, base, event, range))
+            .collect()
+    });
+    let wiki = if links.is_empty() {
+        Wiki::new()
+    } else {
+        allowed_links(text, base, &events, &links)
+    };
     until.check()?;
+    let events = if wiki.is_empty() {
+        events
+    } else {
+        // Only the broken-reference pass needs the accepted wiki targets.
+        drop(events);
+        parse(body, base, &wiki, until)
+    };
+    let mut nonce = uuid::Uuid::new_v4().simple().to_string();
+    while text.contains(&nonce) {
+        nonce = uuid::Uuid::new_v4().simple().to_string();
+    }
+    let events = mark(text, base, events, &wiki, Some(&nonce), until);
+    until.check()?;
+    Ok(Marked {
+        base,
+        nonce,
+        events,
+    })
+}
+
+fn allowed_links<'a>(
+    text: &str,
+    base: usize,
+    events: &Spanned<'_>,
+    links: &'a [ParsedWikilink],
+) -> Wiki<'a> {
     // A link the Markdown parser reads wins over a wiki link inside or around it.
     let mut written: Vec<Range<usize>> = Vec::new();
-    for (event, range) in &events {
+    for (event, range) in events {
         let inside = |outer: &Range<usize>| range.start + base < outer.end;
         // A link inside another one, as `<…>` in a label, is covered by the outer range.
         if matches!(event, Event::Start(Tag::Link { .. })) && !written.last().is_some_and(inside) {
             written.push(range.start + base..range.end + base);
         }
     }
-    let links = parse_wikilinks(text);
-    let wiki: Wiki = links
+    links
         .iter()
         .filter(|link| may_link(text, link))
         .filter(|link| {
@@ -49,20 +205,22 @@ pub(crate) fn render_reading(
                 .is_none_or(|other| other.start >= link.to_byte)
         })
         .filter_map(|link| Some(((link.from_byte + 1).checked_sub(base)?, link)))
-        .collect();
-    let events = if wiki.is_empty() {
-        events
-    } else {
-        // The first reading goes before the second comes: each is large.
-        drop(events);
-        parse(&text[base..], base, &wiki, until)
-    };
-    let mut nonce = uuid::Uuid::new_v4().simple().to_string();
-    while text.contains(&nonce) {
-        nonce = uuid::Uuid::new_v4().simple().to_string();
-    }
+        .collect()
+}
+
+fn finish<'a>(
+    text: &str,
+    marked: Marked<'_>,
+    load_image: &dyn Fn(&str) -> Cow<'a, ImageResult>,
+    budget: Budget,
+    until: Until,
+) -> Result<Rendered, OverBudget> {
+    let Marked {
+        base,
+        nonce,
+        events,
+    } = marked;
     let marked = within_budget(load_image, budget, until, |load, pictures| {
-        let events = mark(text, base, events, &wiki, Some(&nonce), until);
         draw(events, load, pictures, Some(&nonce), budget.total, until)
     })?;
     if !marked.0.contains(&nonce) {
@@ -200,20 +358,24 @@ fn mark<'a>(
 ) -> Vec<Event<'a>> {
     let body = &text[base..];
     // The links the parser made of the answered references.
-    let links: HashMap<usize, Shown> = events
-        .iter()
-        .filter_map(|(event, range)| match event {
-            Event::Start(Tag::Link {
-                link_type: LinkType::ShortcutUnknown,
-                ..
-            }) => {
-                let link = wiki.get(&range.start)?;
-                let (from, to) = (link.from_byte - base, link.to_byte - base);
-                Some((range.start, shown(body, from, to)))
-            }
-            _ => None,
-        })
-        .collect();
+    let links: HashMap<usize, Shown> = if wiki.is_empty() {
+        HashMap::new()
+    } else {
+        events
+            .iter()
+            .filter_map(|(event, range)| match event {
+                Event::Start(Tag::Link {
+                    link_type: LinkType::ShortcutUnknown,
+                    ..
+                }) => {
+                    let link = wiki.get(&range.start)?;
+                    let (from, to) = (link.from_byte - base, link.to_byte - base);
+                    Some((range.start, shown(body, from, to)))
+                }
+                _ => None,
+            })
+            .collect()
+    };
     let mut hidden: Vec<Range<usize>> = links.values().flat_map(|l| l.hidden.clone()).collect();
     hidden.retain(|cut| !cut.is_empty());
     hidden.sort_by_key(|cut| cut.start);
@@ -336,7 +498,11 @@ fn mark<'a>(
             Event::SoftBreak => Event::HardBreak,
             event => event,
         };
-        out.extend(visible(body, event, &range, &hidden));
+        if hidden.is_empty() {
+            out.push(event);
+        } else {
+            out.extend(visible(body, event, &range, &hidden));
+        }
     }
     out
 }

@@ -28,7 +28,7 @@ function firstLine(paragraph: Element, into: Element): void {
   if (next instanceof Text) next.data = next.data.replace(/^\n/, "");
 }
 
-function dress(quote: HTMLElement): void {
+function dress(quote: HTMLElement, icons: boolean): void {
   const paragraph = quote.firstElementChild;
   const text = paragraph?.firstChild;
   if (!paragraph?.matches("p") || !(text instanceof Text)) return;
@@ -48,7 +48,8 @@ function dress(quote: HTMLElement): void {
   firstLine(paragraph, title);
   if (isEmpty(title)) title.textContent = label;
   if (isEmpty(paragraph)) paragraph.remove();
-  head.append(icon(name), title);
+  if (icons) head.append(icon(name));
+  head.append(title);
 
   const body = page.createElement("div");
   body.dataset.calloutBody = "";
@@ -61,12 +62,13 @@ function dress(quote: HTMLElement): void {
   const button = page.createElement("button");
   button.type = "button";
   button.dataset.calloutFold = "";
-  button.append(chevron());
+  if (icons) button.append(chevron());
   foldCallout(button, body, found.fold === "-");
   head.append(button);
 }
 
-/** Dresses the callouts of a fragment that is sanitized and has no marks any more. */
-export function dressCallouts(root: DocumentFragment): void {
-  for (const quote of root.querySelectorAll("blockquote")) dress(quote);
+/** The inert text pass needs the exact same titles and folds as a displayed
+ * section, but its SVG icons would be discarded before insertion. */
+export function dressCallouts(root: DocumentFragment, purpose?: "text"): void {
+  for (const quote of root.querySelectorAll("blockquote")) dress(quote, purpose !== "text");
 }

@@ -91,8 +91,9 @@ interface Span {
 }
 
 interface Screen {
-  drawn: DecorationSet;
-  /** Those of `drawn` that stand in place of a block. */
+  /** Keep line and widget points apart so RangeSet.compare can skip their unchanged chunks. */
+  points: DecorationSet;
+  /** Decorations that replace whole blocks, also used as atomic ranges. */
   whole: DecorationSet;
   /** Where the drawn blocks are. */
   parts: RangeSet<Part>;
@@ -113,7 +114,7 @@ interface Screen {
   selection: EditorSelection;
 }
 const EMPTY: Screen = {
-  drawn: Decoration.none,
+  points: Decoration.none,
   whole: Decoration.none,
   parts: RangeSet.empty,
   closed: [],
@@ -135,7 +136,8 @@ const replaces = ({ value, from, to }: Range<Decoration>) => !!value.spec.block 
 
 /** What is drawn anew: the decorations of the blocks that begin in `cuts`. */
 class Fresh {
-  readonly drawn: Range<Decoration>[] = [];
+  readonly points: Range<Decoration>[] = [];
+  readonly whole: Range<Decoration>[] = [];
   readonly parts: Range<Part>[] = [];
   readonly closed = new Map<number, Fold>();
   readonly cuts: Span[] = [];
@@ -149,10 +151,13 @@ class Fresh {
     for (const drawer of drawers) {
       const found = drawer.draw(this.state, seen);
       if (!found) continue;
-      if (drawer.closed?.(this.state, seen)) {
-        for (const range of found) if (replaces(range)) fixed.set(range.value, drawer);
+      const closed = drawer.closed?.(this.state, seen);
+      for (const range of found) {
+        if (replaces(range)) {
+          if (closed) fixed.set(range.value, drawer);
+          this.whole.push(range);
+        } else this.points.push(range);
       }
-      this.drawn.push(...found);
       this.parts.push(part.range(from, to));
       return;
     }
@@ -335,8 +340,8 @@ function build(state: EditorState, made: Screen): Screen {
   const closed = [...fresh.closed.values()];
   return {
     ...made,
-    drawn: Decoration.set(fresh.drawn, true),
-    whole: Decoration.set(fresh.drawn.filter(replaces), true),
+    points: Decoration.set(fresh.points, true),
+    whole: Decoration.set(fresh.whole, true),
     parts: RangeSet.of(fresh.parts, true),
     closed,
     ...visibility(closed, made),
@@ -470,7 +475,7 @@ function update(value: Screen, tr: Transaction): Screen {
             retained.add(from);
             const range = databaseRange(state, from, to, widget.source, widget.id);
             fixed.set(range.value, database);
-            fresh.drawn.push(range);
+            fresh.whole.push(range);
             fresh.parts.push(part.range(from, to));
           } else if (!fixed.has(value) && entered(state, from, to)) opened.add(from);
         });
@@ -482,15 +487,15 @@ function update(value: Screen, tr: Transaction): Screen {
     bounds.filterFrom = Math.min(bounds.filterFrom, from);
     bounds.filterTo = Math.max(bounds.filterTo, Math.min(to, state.doc.length));
   }
-  const stays = (from: number, to: number, value: Decoration) =>
-    !fresh.has(from) && !(opened.has(from) && replaces({ from, to, value } as Range<Decoration>));
+  const stays = (from: number) => !fresh.has(from);
+  const kept = (from: number) => stays(from) && !opened.has(from);
   const closed =
     checkFolds && (value.closed.length || fresh.closed.size) ? closedAfter(value, made, tr, fresh) : value.closed;
   return {
     ...made,
-    drawn: value.drawn.map(changes).update({ ...bounds, filter: stays, add: fresh.drawn, sort: true }),
-    whole: whole.update({ ...bounds, filter: stays, add: fresh.drawn.filter(replaces), sort: true }),
-    parts: carried.update({ ...bounds, filter: (from) => !fresh.has(from), add: fresh.parts, sort: true }),
+    points: value.points.map(changes).update({ ...bounds, filter: stays, add: fresh.points, sort: true }),
+    whole: whole.update({ ...bounds, filter: kept, add: fresh.whole, sort: true }),
+    parts: carried.update({ ...bounds, filter: stays, add: fresh.parts, sort: true }),
     closed,
     ...visibility(closed, made, value),
   };
@@ -502,7 +507,7 @@ const screen = field<Screen>({
   update,
   empty: EMPTY,
   moved: () => EMPTY,
-  provide: (own) => [drawn(own, (value) => value.drawn), drawn(own, (value) => value.folded)],
+  provide: (own) => [drawn(own, (v) => v.points), drawn(own, (v) => v.whole), drawn(own, (v) => v.folded)],
 });
 
 /** The folds that hide something now, none of them in another one. */
