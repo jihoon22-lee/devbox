@@ -114,6 +114,13 @@ function scan(html: string): Section[] | null {
     if (closing) {
       if (stack.pop() !== tag) return null;
     } else {
+      // A database slot is mounted in the full document. Quoted markup or
+      // a description of the language in a large note is still ordinary text.
+      if (tag === "code") {
+        const names = / class="([^"]*)"/.exec(html.slice(start, next))?.[1];
+        // The browser decodes the serializer's non-breaking spaces before safeHtml splits the class list.
+        if (names?.split(/\s+|&nbsp;/).includes("language-devbox-db")) return null;
+      }
       if (line && !stack.length && /^h[1-6]$/.test(tag)) line.heading = tag;
       if (line && !line.callout) {
         if (tag === "pre" && !line.pre) {
@@ -153,8 +160,7 @@ function scan(html: string): Section[] | null {
 }
 
 export function sections(result: RenderedNote) {
-  if (result.html.length < MIN_HTML || !result.html.includes(MARK) || result.html.includes("language-devbox-db"))
-    return null;
-  if (!layouts.has(result)) layouts.set(result, scan(result.html));
+  if (result.html.length < MIN_HTML) return null;
+  if (!layouts.has(result)) layouts.set(result, result.html.includes(MARK) ? scan(result.html) : null);
   return layouts.get(result);
 }

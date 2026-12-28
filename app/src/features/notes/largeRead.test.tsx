@@ -45,6 +45,21 @@ test("a nested source mark among ordinary sections keeps its own selection bound
   expect(sections({ html, mermaid: [] }) === null).toBe(true);
 });
 
+test("only the database code class needs the full document when the language name occurs in a note", () => {
+  const layout = (code: string) => sections({ html: body.replace("내용", code), mermaid: [] });
+  for (const sample of [
+    "language-devbox-db",
+    "<code>language-devbox-db</code>",
+    '<code class="language-devbox-db-extra">example</code>',
+    '<code class="language-css" title="a > language-devbox-db">.language-devbox-db {}</code>',
+  ])
+    expect(layout(sample)).not.toBeNull();
+  for (const classes of ["language-txt language-devbox-db", "language-devbox-db&nbsp;more"]) {
+    const db = `<pre><code title="a > b" class="${classes}">definition</code></pre>`;
+    expect(sections({ html: body.replace(/<p>.*?<\/p>/, db), mermaid: [] }) === null).toBe(true);
+  }
+});
+
 const graph = "graph TD; A-->B";
 const diagram = { source: "```mermaid\n" + graph + "\n```", html: '<div class="mermaid-block" data-idx="0"></div>' };
 const compact = (edge: { source: string; html: string }, first = false) => {
