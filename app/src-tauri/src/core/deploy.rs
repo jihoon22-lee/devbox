@@ -96,7 +96,7 @@ pub fn setup_and_doctor_script() -> String {
 /// Checks PID 1 is systemd (exit 67 if off) and the systemd user manager responds in one `wsl.exe` spawn.
 pub const SYSTEMD_OFF_EXIT: i32 = 67;
 pub const SYSTEMD_SCRIPT: &str = r#"set -eu
-[ "$(cat /proc/1/comm 2>/dev/null || true)" = systemd ] || exit 67
+IFS= read -r init 2>/dev/null < /proc/1/comm && [ "$init" = systemd ] || exit 67
 exec systemctl --user show --property=Version --value
 "#;
 
@@ -245,10 +245,10 @@ size="${2-}"
 if [ -n "$size" ]; then
  case "$size" in *[!0-9]*|0) exit 61;; esac
 fi
-mkdir -p -- "$root"
+[ -d "$root" ] || mkdir -p -- "$root"
 [ -d "$root" ] && [ ! -L "$root" ] || exit 62
-if mkdir "$d" 2>/dev/null; then printf '%s\n' 'devbox-desktop-bin-v1' > "$d/.owner"; fi
-[ ! -L "$d" ] && [ -d "$d" ] && [ "$(stat -c %u "$d")" = "$(id -u)" ] && [ "$(stat -c %a "$d")" = 700 ] || exit 63
+if [ ! -d "$d" ] && mkdir "$d" 2>/dev/null; then printf '%s\n' 'devbox-desktop-bin-v1' > "$d/.owner"; fi
+[ ! -L "$d" ] && [ -d "$d" ] && [ "$(stat -c '%u %a' "$d")" = "$(id -u) 700" ] || exit 63
 [ ! -L "$d/.owner" ] && [ -f "$d/.owner" ] && [ "$(cat "$d/.owner")" = devbox-desktop-bin-v1 ] || exit 63
 exec 9<"$d"
 flock -x -w 15 9

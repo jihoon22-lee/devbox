@@ -70,15 +70,20 @@ where
     P: Future<Output = Result<Option<ReadyBridge>, PreparationError>>,
     W: Future<Output = ()>,
 {
+    let mut started = tokio::time::Instant::now();
     let mut result = attempt().await;
     if trigger == SetupTrigger::Launch && result.as_ref().is_err_and(PreparationError::retryable) {
         reconnecting();
         for seconds in [2, 5, 10] {
+            // Space out starts. A probe that already timed out and reaped
+            // its child has usually consumed the whole interval.
+            let remaining = Duration::from_secs(seconds).saturating_sub(started.elapsed());
             tokio::select! {
                 biased;
                 _ = cancel.cancelled() => return Err(ShellError::Cancelled),
-                _ = sleep(Duration::from_secs(seconds)) => {}
+                _ = sleep(remaining) => {}
             }
+            started = tokio::time::Instant::now();
             result = attempt().await;
             if !result.as_ref().is_err_and(PreparationError::retryable) {
                 break;
@@ -184,7 +189,7 @@ mod tests {
         stop.cancel();
         task.await.unwrap();
     }
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_timeout_then_a_success_deploys_once_without_a_restart() {
         let trigger = SetupTrigger::Launch;
         let mut calls = 0;
@@ -225,7 +230,61 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
+    async fn waiting_for_the_probe_and_reaping_its_child_count_towards_backoff() {
+        let mut attempts = [3_000, 15_000, 250, 40].into_iter();
+        let mut delays = Vec::new();
+        prepare_wsl(
+            SetupTrigger::Launch,
+            &CancellationToken::new(),
+            || {
+                let elapsed = Duration::from_millis(attempts.next().unwrap());
+                async move {
+                    tokio::time::advance(elapsed).await;
+                    match elapsed.as_millis() {
+                        40 => Ok(None),
+                        250 => Err(PreparationError::Probe(exit("", "vsock"))),
+                        _ => Err(PreparationError::Probe(ShellError::Timeout)),
+                    }
+                }
+            },
+            || {},
+            |delay| {
+                delays.push(delay.as_millis());
+                std::future::ready(())
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(attempts.len(), 0);
+        assert_eq!(delays, [0, 0, 9750]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancellation_during_cleanup_wins_when_no_backoff_remains() {
+        let cancel = CancellationToken::new();
+        let mut calls = 0;
+        let result = prepare_wsl(
+            SetupTrigger::Launch,
+            &cancel,
+            || {
+                calls += 1;
+                let token = cancel.clone();
+                async move {
+                    tokio::time::advance(Duration::from_secs(3)).await;
+                    token.cancel();
+                    Err(PreparationError::Probe(ShellError::Timeout))
+                }
+            },
+            || {},
+            |_| std::future::ready(()),
+        )
+        .await;
+        assert!(matches!(result, Err(ShellError::Cancelled)));
+        assert_eq!(calls, 1);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn three_failed_retries_return_the_last_error_for_setup_failed() {
         let mut failures = [
             ShellError::Timeout,
