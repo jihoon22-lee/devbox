@@ -5,7 +5,7 @@ import { inlineOffset } from "./markdown/inline";
 import { Markdown } from "./markdown/Markdown";
 import { read } from "./markdown/read";
 import { insideOf } from "./rowPlace";
-import { bindReading, lineInSource, sourceChunk, sourceTop } from "./sourcePlace";
+import { bindReading, lineInSource, sourceChunk, sourcePending, sourceTop } from "./sourcePlace";
 
 afterEach(() => {
   cleanup();
@@ -16,6 +16,8 @@ function page(y: (node: Node, at: number) => number) {
   const doc = document.implementation.createHTMLDocument();
   const box = doc.body.appendChild(doc.createElement("div"));
   const row = box.appendChild(doc.createElement("div"));
+  box.getBoundingClientRect = () => new DOMRect(0, 0, 540, 560);
+  row.getBoundingClientRect = () => new DOMRect(0, 0, 540, 20_000);
   Object.defineProperty(row, "offsetHeight", { value: 20_000 });
   const create = doc.createRange.bind(doc);
   vi.spyOn(doc, "createRange").mockImplementation(() => {
@@ -53,6 +55,43 @@ it("finds the first visible line if the pointer initially hits the skipped span 
   expect(vi.mocked(doc.createRange).mock.calls.length).toBeLessThan(20);
 });
 
+it("reads a clipped source at the viewport edge but keeps the offset from the zoomed panel top", () => {
+  const { doc, box, row } = page((_, at) => at * 20 - 203);
+  Object.defineProperty(box, "currentCSSZoom", { value: 2 });
+  box.getBoundingClientRect = () => new DOMRect(-80, -200, 1080, 1120);
+  row.getBoundingClientRect = () => new DOMRect(-60, -203, 1040, 20_000);
+  const part = row.appendChild(doc.createElement("span"));
+  part.dataset.sourceStart = "100";
+  part.dataset.sourceEnd = "120";
+  part.textContent = "a".repeat(20);
+  let hit: Node = part.firstChild!;
+  const caret = vi.fn((x: number, y: number) => (x < 0 || y < 0 ? null : { offsetNode: hit, offset: 10 }));
+  Object.defineProperty(doc, "caretPositionFromPoint", { value: caret });
+  expect(lineInSource(box, row)).toEqual({ source: 110, offset: -98.5 });
+  expect(caret).toHaveBeenCalledWith(1, 1);
+  hit = part;
+  expect(lineInSource(box, row)).toEqual({ source: 110, offset: -98.5 });
+});
+
+it("does not probe a hidden source or keep a hit in a different answer", () => {
+  const { doc, box, row } = page(() => 0);
+  const other = box.appendChild(doc.createElement("span"));
+  other.dataset.sourceStart = "10";
+  other.dataset.sourceEnd = "11";
+  other.textContent = "x";
+  const caret = vi.fn(() => ({ offsetNode: other.firstChild, offset: 0 }));
+  Object.defineProperty(doc, "caretPositionFromPoint", { value: caret });
+  box.getBoundingClientRect = () => new DOMRect(0, -600, 540, 560);
+  expect(lineInSource(box, row)).toBeUndefined();
+  box.getBoundingClientRect = () => new DOMRect(0, 0, 540, 560);
+  row.getBoundingClientRect = () => new DOMRect(-600, 0, 540, 20_000);
+  expect(lineInSource(box, row)).toBeUndefined();
+  expect(caret).not.toHaveBeenCalled();
+  row.getBoundingClientRect = () => new DOMRect(10, 0, 500, 20_000);
+  expect(lineInSource(box, row)).toBeUndefined();
+  expect(caret).toHaveBeenCalledWith(11, 1);
+});
+
 it("follows the actual item when adjacent items have different heights and numbers of characters", () => {
   const { doc, row } = page((node) => Number(node.parentElement?.dataset.y));
   const values = Array.from({ length: 154 }, (_, n) => `line ${n} ${"가".repeat(n % 21)}`);
@@ -86,6 +125,44 @@ it("does not settle on the short loading placeholder before a saved source posit
   const row = document.createElement("div");
   row.appendChild(document.createElement("div")).dataset.reading = "";
   expect(insideOf(row, { source: 100, offset: 2 })).toBeUndefined();
+});
+
+it("keeps an overflowing preview in view until its part can reveal the saved code line", () => {
+  let y = 7200;
+  const { doc, row } = page(() => y);
+  const text = "word ".repeat(5400) + "\n\n~~~\n지점\n~~~";
+  const reading = read(text, false);
+  const source = text.indexOf("지점");
+  const place = { source, offset: 3 };
+  const root = row.appendChild(doc.createElement("div"));
+  root.dataset.markdown = "";
+  const off = bindReading(root, reading);
+  const part = root.appendChild(doc.createElement("div"));
+  part.dataset.pendingPart = "";
+  const rect = new DOMRect(0, 100, 540, 2822);
+  part.getBoundingClientRect = () => rect;
+  const chunk = part.appendChild(doc.createElement("div"));
+  chunk.dataset.chunk = String(sourceChunk(reading, source));
+  chunk.dataset.plainChunk = "";
+  chunk.textContent = "지점";
+  expect(sourcePending(row, source)).toBe(true);
+  const initial = insideOf(row, place);
+  expect(initial).toBeGreaterThanOrEqual(rect.top);
+  expect(initial).toBeLessThan(rect.bottom);
+  y = 400;
+  expect(insideOf(row, place)).toBe(403);
+
+  // Some chunks already have their own controls while the rest of the part is a preview.
+  delete chunk.dataset.plainChunk;
+  const block = doc.createElement("div");
+  block.appendChild(doc.createElement("pre")).textContent = "지점";
+  chunk.replaceChildren(block);
+  y = 7310;
+  expect(insideOf(row, place)).toBeLessThan(rect.bottom);
+  delete part.dataset.pendingPart;
+  expect(sourcePending(row, source)).toBe(false);
+  expect(insideOf(row, place)).toBe(7313);
+  off();
 });
 
 const repeated = "word ".repeat(500);
