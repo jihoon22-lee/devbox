@@ -376,22 +376,27 @@ pub fn render_bounded(
     budget: Budget,
 ) -> Result<(String, Vec<String>), OverBudget> {
     let until = Until::within(budget.time);
-    within_budget(load_image, budget, until, |load, pictures| {
-        let parser = Parser::new_ext(body, OPTIONS);
-        let mut mermaid = Vec::new();
-        let events = rewrite_events(until.paced(parser), &mut mermaid, load);
-        let mut builder = sanitizer();
-        builder.attribute_filter(move |element, attribute, value| {
-            pictures.filter(element, attribute, value)
-        });
-        Ok((drawn(events, &builder, budget.total, until)?, mermaid))
-    })
+    within_budget(
+        &|src| Cow::Owned(load_image(src)),
+        budget,
+        until,
+        |load, pictures| {
+            let parser = Parser::new_ext(body, OPTIONS);
+            let mut mermaid = Vec::new();
+            let events = rewrite_events(until.paced(parser), &mut mermaid, load);
+            let mut builder = sanitizer();
+            builder.attribute_filter(move |element, attribute, value| {
+                pictures.filter(element, attribute, value)
+            });
+            Ok((drawn(events, &builder, budget.total, until)?, mermaid))
+        },
+    )
 }
 
 /// Runs `render` with the image budget, then fits its output into the response budget, all
 /// before `until` passes.
-pub(crate) fn within_budget(
-    load_image: &dyn Fn(&str) -> ImageResult,
+pub(crate) fn within_budget<'a>(
+    load_image: &dyn Fn(&str) -> Cow<'a, ImageResult>,
     budget: Budget,
     until: Until,
     render: impl FnOnce(
@@ -402,20 +407,23 @@ pub(crate) fn within_budget(
     let pictures = Arc::new(Pictures::new());
     let used = std::cell::Cell::new(0_usize);
     let full = std::cell::Cell::new(false);
-    let bounded = |src: &str| match load_image(src) {
-        ImageResult::Inlined(uri) => {
+    let bounded = |src: &str| {
+        let image = load_image(src);
+        // Charge each occurrence before copying a potentially large cached data URI.
+        if let ImageResult::Inlined(uri) = image.as_ref() {
             let cost = uri
                 .split_once(',')
                 .map_or(uri.len(), |(_, data)| data.len());
             if full.get() || used.get() + cost > budget.images {
                 full.set(true);
-                ImageResult::Budget
-            } else {
-                used.set(used.get() + cost);
-                ImageResult::Inlined(pictures.hold(uri))
+                return ImageResult::Budget;
             }
+            used.set(used.get() + cost);
         }
-        other => other,
+        match image.into_owned() {
+            ImageResult::Inlined(uri) => ImageResult::Inlined(pictures.hold(uri)),
+            other => other,
+        }
     };
     let (mut html, mut mermaid) = render(&bounded, pictures.clone())?;
     let item = |s: &String| escaped_len(s) + 3;

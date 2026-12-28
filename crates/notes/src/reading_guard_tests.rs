@@ -204,9 +204,12 @@ fn trimming_diagrams_takes_no_longer_than_the_time() {
     };
     // Of this thread's own time. All the blocks take several times this, in any build.
     let enough = Until::within(Duration::from_secs(2));
-    let trimmed = within_budget(&no_images, tight, Until::within(tight.time), |_, _| {
-        Ok((html, vec![String::new(); blocks]))
-    });
+    let trimmed = within_budget(
+        &|src| std::borrow::Cow::Owned(no_images(src)),
+        tight,
+        Until::within(tight.time),
+        |_, _| Ok((html, vec![String::new(); blocks])),
+    );
     assert!(trimmed.is_err());
     assert!(enough.check().is_ok(), "trimmed on past its time");
 }

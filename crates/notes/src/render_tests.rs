@@ -3,6 +3,42 @@ use crate::render::{Budget, ImageResult, render, render_bounded};
 use crate::*;
 use data_encoding::BASE64;
 
+#[test]
+fn repeated_images_count_per_occurrence_and_keep_failure_reasons() {
+    use crate::reading::{Reading, begin};
+    use std::collections::HashMap;
+
+    let text = "![a](p.png) ".repeat(7)
+        + "![b](big.png) ![c](gone.png) ![d](../out.png) ![e](//example.invalid/x)";
+    let budget = Budget {
+        images: 8,
+        ..Budget::default()
+    };
+    let Reading::Load(_, pending) = begin(text, budget).expect("read") else {
+        panic!("expected pictures");
+    };
+    let images = HashMap::from([
+        (
+            "p.png".into(),
+            ImageResult::Inlined("data:image/png;base64,AAAA".into()),
+        ),
+        ("big.png".into(), ImageResult::TooLarge),
+        ("../out.png".into(), ImageResult::OutsideRoot),
+    ]);
+    let (html, _) = pending.finish(&images).expect("fits");
+    assert_eq!(
+        html.matches("src=\"data:image/png;base64,AAAA\"").count(),
+        2
+    );
+    assert_eq!(html.matches("data-reason=\"budget\"").count(), 5);
+    for reason in ["too-large", "not-found", "outside-root", "remote-blocked"] {
+        assert_eq!(
+            html.matches(&format!("data-reason=\"{reason}\"")).count(),
+            1
+        );
+    }
+}
+
 fn png(size: usize) -> Vec<u8> {
     let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x02\0\0\0\x02\x08\x06\0\0\0".to_vec();
     bytes.resize(size, 0);
@@ -232,7 +268,7 @@ async fn note_render_marks_images_past_the_budget_and_the_count_limit() -> T {
     assert_eq!(out.html.matches(r#"data-reason="budget""#).count(), 2);
     assert!(!out.html.contains("not-found"), "{}", &out.html[..200]);
     // More distinct images than one response loads: the rest are budget notices too.
-    let count = crate::ops::MAX_IMAGES + 2;
+    let count = crate::reading::MAX_IMAGES + 2;
     for i in 0..count {
         n.write(&format!("s/{i}.png"), png(64));
     }
@@ -240,7 +276,7 @@ async fn note_render_marks_images_past_the_budget_and_the_count_limit() -> T {
     let out = render(text).await.map_err(|e| format!("{e:?}"))?;
     assert_eq!(
         out.html.matches("src=\"data:image/png").count(),
-        crate::ops::MAX_IMAGES
+        crate::reading::MAX_IMAGES
     );
     assert_eq!(out.html.matches(r#"data-reason="budget""#).count(), 2);
     Ok(())

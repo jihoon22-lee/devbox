@@ -42,7 +42,22 @@ pub(crate) struct Pending {
 }
 
 impl Pending {
-    pub(crate) fn finish(self, load: &dyn Fn(&str) -> ImageResult) -> Result<Rendered, OverBudget> {
+    pub(crate) fn finish(
+        self,
+        images: &HashMap<String, ImageResult>,
+    ) -> Result<Rendered, OverBudget> {
+        let missing = if images.len() == MAX_IMAGES {
+            ImageResult::Budget
+        } else {
+            ImageResult::NotFound
+        };
+        self.finish_with(&|src| Cow::Borrowed(images.get(src).unwrap_or(&missing)))
+    }
+
+    fn finish_with<'a>(
+        self,
+        load: &dyn Fn(&str) -> Cow<'a, ImageResult>,
+    ) -> Result<Rendered, OverBudget> {
         finish(
             &self.text,
             self.marked,
@@ -85,8 +100,14 @@ pub(crate) fn begin(text: String, budget: Budget) -> Result<Reading, OverBudget>
     let sources = image_sources(body, &events);
     let marked = marked(&text, base, events, until)?;
     if sources.is_empty() {
-        return finish(&text, marked, &|_| ImageResult::NotFound, budget, until)
-            .map(Reading::Ready);
+        return finish(
+            &text,
+            marked,
+            &|_| Cow::Owned(ImageResult::NotFound),
+            budget,
+            until,
+        )
+        .map(Reading::Ready);
     }
     // Only a note with pictures needs to detach the events from their input.
     let marked = Marked {
@@ -116,7 +137,7 @@ pub(crate) fn render_reading(
 ) -> Result<Rendered, OverBudget> {
     match begin(text.to_owned(), budget)? {
         Reading::Ready(done) => Ok(done),
-        Reading::Load(_, pending) => pending.finish(load_image),
+        Reading::Load(_, pending) => pending.finish_with(&|src| Cow::Owned(load_image(src))),
     }
 }
 
@@ -187,10 +208,10 @@ fn allowed_links<'a>(
         .collect()
 }
 
-fn finish(
+fn finish<'a>(
     text: &str,
     marked: Marked<'_>,
-    load_image: &dyn Fn(&str) -> ImageResult,
+    load_image: &dyn Fn(&str) -> Cow<'a, ImageResult>,
     budget: Budget,
     until: Until,
 ) -> Result<Rendered, OverBudget> {

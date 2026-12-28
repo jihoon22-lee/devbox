@@ -5,7 +5,6 @@ use crate::attachments::{self, AssetError, MAX_ASSET_BYTES};
 use crate::insert_model::InsertPlace;
 use crate::links::{join_relative, percent_decode};
 use crate::model::*;
-pub(crate) use crate::reading::MAX_IMAGES;
 use crate::reading::{self, Reading};
 use crate::render::{Budget, ImageResult, RESPONSE_BUDGET};
 use crate::service::{NotesService, VAULT, docs_fail, invalid};
@@ -381,23 +380,16 @@ impl NotesService {
             Reading::Ready(result) => result,
             Reading::Load(sources, pending) => {
                 let images = self.load_images(p.path.as_deref(), sources).await;
-                tokio::task::spawn_blocking(move || {
-                    let missing = if images.len() == MAX_IMAGES {
-                        ImageResult::Budget
-                    } else {
-                        ImageResult::NotFound
-                    };
-                    pending.finish(&|src| images.get(src).unwrap_or(&missing).clone())
-                })
-                .await
-                .internal("join note render")?
-                .map_err(too_large)?
+                tokio::task::spawn_blocking(move || pending.finish(&images))
+                    .await
+                    .internal("join note render")?
+                    .map_err(too_large)?
             }
         };
         Ok(RenderedNote { html, mermaid })
     }
     /// Loads local images in document order until the inline budget is spent or
-    /// [`MAX_IMAGES`] distinct images were seen; every later image gets a `budget`
+    /// [`reading::MAX_IMAGES`] distinct images were seen; every later image gets a `budget`
     /// notice without being read.
     async fn load_images(
         &self,
@@ -472,7 +464,7 @@ impl NotesService {
 
 #[cfg(test)]
 mod render_work {
-    use super::MAX_IMAGES;
+    use crate::reading::MAX_IMAGES;
 
     fn sources(body: &str) -> Vec<String> {
         match crate::reading::begin(body.to_owned(), crate::render::Budget::default())
