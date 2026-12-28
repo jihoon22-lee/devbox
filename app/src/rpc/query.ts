@@ -21,6 +21,7 @@ import {
   invalidateIfNewer,
   revOf,
   shareByRevision,
+  shareDelegation,
   shareRuntimeList,
   shareTerminalLive,
 } from "./revisions";
@@ -90,7 +91,9 @@ export function useRpcQuery<M extends QueryMethod>(
         ? shareTerminalLive
         : method === "runtime.list" || method === "runtime.overview"
           ? shareRuntimeList
-          : shareByRevision,
+          : method === "agents.delegation"
+            ? shareDelegation
+            : shareByRevision,
     queryFn: ({ signal }) =>
       method === "agents.list"
         ? (readAgentList(client, params as Methods["agents.list"]["params"], signal) as Promise<Methods[M]["result"]>)
