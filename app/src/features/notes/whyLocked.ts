@@ -1,4 +1,4 @@
-import { EDITABLE } from "../documents/EditorHost";
+import { EDITABLE } from "../documents/editorStates";
 import { keyId } from "../documents/offlineJournal";
 import { type DocumentsStore, useDocuments } from "../documents/store";
 import { noteKey } from "./notePaths";

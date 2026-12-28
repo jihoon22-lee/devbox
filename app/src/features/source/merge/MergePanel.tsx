@@ -5,10 +5,12 @@ import { messageFor } from "../../../rpc/messages";
 import { useRpcMutation, useRpcQuery } from "../../../rpc/query";
 import { useRpc, useRpcSession } from "../../../rpc/RpcProvider";
 import { Banner, Button } from "../../../ui";
+import { deferredScreen } from "../../../ui/deferredScreen";
 import { useKept } from "../../../workbench/kept";
-import { MergeView } from "./MergeView";
 import s from "./merge.module.css";
 import { choose, mergeKey, useMergeDrafts } from "./model";
+
+const MergeView = deferredScreen("충돌 해결", async () => (await import("./MergeView")).MergeView);
 
 function errorText(error: unknown) {
   if (!(error instanceof RpcError)) return "충돌 정보를 불러오지 못했습니다. 다시 시도하세요.";
@@ -73,6 +75,8 @@ function MergeFile({ target, path, onApplied }: { target: SourceTarget; path: st
   const apply = useRpcMutation("git.conflict_apply");
   const key = mergeKey(target, path);
   const draft = useMergeDrafts((s) => s.entries[key]);
+  // Keep the file query live, but do not allow an unseen resolution to be applied.
+  const { View } = MergeView.useScreen(!!draft?.preview?.textSupported);
   const [notice, setNotice] = useState("");
   const applying = useRef(false);
   const projectId = target.projectId,
@@ -96,6 +100,7 @@ function MergeFile({ target, path, onApplied }: { target: SourceTarget; path: st
   const submit = async () => {
     const current = useMergeDrafts.getState().entries[key];
     if (
+      !View ||
       applying.current ||
       current?.loading ||
       current?.error ||
@@ -129,7 +134,7 @@ function MergeFile({ target, path, onApplied }: { target: SourceTarget; path: st
         {(["ours", "theirs", "both"] as const).map((side, index) => (
           <Button
             key={side}
-            disabled={!draft?.preview?.textSupported || draft.loading}
+            disabled={!View || !draft?.preview?.textSupported || draft.loading}
             onClick={() => {
               if (draft?.preview) useMergeDrafts.getState().edit(key, choose(draft.preview, side));
             }}
@@ -139,7 +144,12 @@ function MergeFile({ target, path, onApplied }: { target: SourceTarget; path: st
         ))}
         <Button
           disabled={
-            !draft?.preview?.textSupported || draft.loading || !!draft.error || apply.isPending || state !== "ready"
+            !View ||
+            !draft?.preview?.textSupported ||
+            draft.loading ||
+            !!draft.error ||
+            apply.isPending ||
+            state !== "ready"
           }
           onClick={() => void submit()}
         >

@@ -1,15 +1,16 @@
 import type { Parser, Tree } from "@lezer/common";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { Button } from "../../../../ui";
 import { MoreButton } from "../CardButton";
 import { CutMark } from "../CutMark";
 import { cutText } from "../chatText";
 import { useOpened } from "../opened";
-import { SAID_MS, useSay } from "../Spoken";
+import { Copy } from "./Copy";
 import { FOLD_OVER } from "./cut";
 import { codeParser, colouredPart, paint, parseCode, type Segment, tokenStyle } from "./highlight";
 import s from "./Markdown.module.css";
 import { own } from "./own";
+
+export { Copy };
 
 const FOLDED = 30;
 const GROUP = 50;
@@ -89,43 +90,6 @@ const Group = memo(function Group({ segments }: { segments: Segment[] }) {
     </span>
   );
 });
-
-export function Copy({
-  text,
-  label = "복사",
-  className,
-  onFail,
-}: {
-  /** A function: made only when it is asked for. */
-  text: string | (() => string);
-  label?: string;
-  className?: string;
-  /** Says that it failed, in place of the button. */
-  onFail?(): void;
-}) {
-  const say = useSay();
-  const [said, setSaid] = useState<string>();
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  const copy = async () => {
-    let now: string | undefined = "복사했습니다";
-    try {
-      await navigator.clipboard.writeText(typeof text === "string" ? text : text());
-    } catch {
-      onFail?.();
-      now = onFail ? undefined : "복사하지 못했습니다";
-    }
-    setSaid(now);
-    if (now) say(now);
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => setSaid(undefined), SAID_MS);
-  };
-  return (
-    <Button size="sm" className={className} onClick={() => void copy()}>
-      {said ?? label}
-    </Button>
-  );
-}
 
 export function CodeBlock({ info, code, open, keep }: { info: string; code: string; open: boolean; keep: string }) {
   const language = languageOf(info);

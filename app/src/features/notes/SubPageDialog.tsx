@@ -1,4 +1,3 @@
-import { isolateHistory } from "@codemirror/commands";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Banner, Button, Dialog } from "../../ui";
@@ -6,9 +5,8 @@ import { startedHere } from "../../workbench/input";
 import { useKept } from "../../workbench/kept";
 import { openTarget, requestFocus } from "../../workbench/open";
 import { targetKey } from "../../workbench/target";
-import { whenQuiet } from "../documents/composition";
-import { activeEditors, cacheHiddenEdits, editorStates } from "../documents/editorStates";
-import { fullText } from "../documents/outsideText";
+import { whenQuiet } from "../documents/compositionState";
+import { activeEditors, cacheHiddenEdits, editorStates, editsFor } from "../documents/editorStates";
 import { useDocuments } from "../documents/store";
 import { errorText } from "./actions";
 import { noteKey, noteTarget, titleProblem } from "./notePaths";
@@ -38,6 +36,7 @@ function putLink(id: string, child: string, title: string): boolean {
   const linkChange = state?.facet(linkPlacement);
   if (!state || !linkChange || view?.state.readOnly) return false;
   const link = `[${linkLabel(title)}](${relativeLink(parent.key.path, child)})`;
+  const { fullText, isolateHistory } = editsFor(state);
   const change = state.update({ changes: linkChange(state, link), annotations: isolateHistory.of("full") });
   if (!change.docChanged) return false;
   if (view) view.dispatch(change);

@@ -1,3 +1,4 @@
+import { isolateHistory } from "@codemirror/commands";
 import type { LanguageSupport } from "@codemirror/language";
 import { Compartment, EditorState, type Extension, type StateEffect, Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
@@ -19,15 +20,15 @@ import {
   activeEditors,
   cacheEditor,
   cacheScroll,
+  documentEdits,
+  EDITABLE,
   editorSaves,
   editorScrolls,
   editorStates,
   failedLayers,
-  leaveScreen,
 } from "./editorStates";
-import type { DocState } from "./machine";
 import { keyId } from "./offlineJournal";
-import { bringIn, flushOutside, fullText, heldChanges, needsQuiet } from "./outsideText";
+import { bringIn, flushOutside, fullText, heldChanges, needsQuiet, settled, takeOutside } from "./outsideText";
 import { useDocuments } from "./store";
 
 export interface EditorHostProps {
@@ -53,9 +54,18 @@ export interface EditorHostProps {
   onLayerFailed?(error: unknown): void;
 }
 
+const edits = documentEdits.of({ fullText, isolateHistory, needsQuiet, takeOutside });
 const extraSlot = new Compartment();
 const none: Extension = [];
-export const EDITABLE: ReadonlySet<DocState> = new Set<DocState>(["Clean", "Dirty", "Saving", "Conflict", "Orphaned"]);
+
+/**
+ * A document that is not on screen never runs the edit layer: its kept state is updated with no net
+ * around it, and an extension that threw there would leave the old text to be saved over the newer one.
+ * The layer goes back in when the document is shown. What is held from outside goes in after it is off.
+ */
+function leaveScreen(id: string, state: EditorState) {
+  cacheEditor(id, settled(withLayer(state, undefined)));
+}
 
 /**
  * One CodeMirror view for every open document. Each document keeps its own `EditorState`
@@ -317,6 +327,6 @@ function createState(
   return EditorState.create({
     doc,
     selection: { anchor: start(doc) },
-    extensions: [documentExtensions(handlers, true, label), extraSlot.of(extensions), documentId.of(id)],
+    extensions: [documentExtensions(handlers, true, label), extraSlot.of(extensions), documentId.of(id), edits],
   });
 }

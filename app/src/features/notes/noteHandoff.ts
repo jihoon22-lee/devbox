@@ -1,5 +1,5 @@
 import { emitTo, listen } from "@tauri-apps/api/event";
-import { EDITABLE } from "../documents/EditorHost";
+import { EDITABLE } from "../documents/editorStates";
 import { noteHandoffTimeout as timeout } from "../documents/effects";
 import { useDocuments } from "../documents/store";
 import { windowId } from "../documents/windowId";

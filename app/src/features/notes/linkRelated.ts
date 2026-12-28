@@ -1,7 +1,6 @@
-import { isolateHistory } from "@codemirror/commands";
 import { create } from "zustand";
-import { composing } from "../documents/composition";
-import { activeEditors } from "../documents/editorStates";
+import { composing } from "../documents/compositionState";
+import { activeEditors, editsFor } from "../documents/editorStates";
 import { useDocuments } from "../documents/store";
 import { type DevboxLink, devboxLinkText } from "./devboxLinks";
 import { linkPlacement, whyNoSubPage } from "./subPage";
@@ -31,6 +30,7 @@ export function insertRelated(docId: string, item: Related): string | undefined 
   const linkChange = view?.state.facet(linkPlacement);
   if (!view || !linkChange || view.state.readOnly) return READ_ONLY;
   if (composing(view)) return "글자를 입력하는 중입니다. 입력을 마친 뒤 다시 고르세요.";
+  const { isolateHistory } = editsFor(view.state);
   const change = view.state.update({
     changes: linkChange(view.state, devboxLinkText(item.link, item.name)),
     annotations: isolateHistory.of("full"),

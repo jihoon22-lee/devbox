@@ -1,10 +1,9 @@
 import type { EditorView } from "@codemirror/view";
 import type { RewriteRequest, TextEdit } from "../../rpc/gen/rpc";
-import { quiet, whenQuiet } from "../documents/composition";
-import { activeEditors } from "../documents/editorStates";
+import { quiet, whenQuiet } from "../documents/compositionState";
+import { activeEditors, editsFor } from "../documents/editorStates";
 import type { Doc } from "../documents/machine";
 import { keyId } from "../documents/offlineJournal";
-import { needsQuiet } from "../documents/outsideText";
 import { type DocumentsClient, useDocuments } from "../documents/store";
 import { noteKey } from "./notePaths";
 
@@ -123,7 +122,7 @@ export async function handleRewrite(client: DocumentsClient, request: RewriteReq
   if (next === null || !fitsNoteRewrite(doc, next)) return reply(false, request.leaseId);
   const view = activeEditors.get(doc.id);
   const deadline = Date.now() + REPLY_WITHIN_MS;
-  if (view && needsQuiet(view, next, request.edits)) {
+  if (view && editsFor(view.state).needsQuiet(view, next, request.edits)) {
     const ready = await waitForComposition(view);
     const latest = useDocuments.getState();
     const fresh = latest.find(request.key);

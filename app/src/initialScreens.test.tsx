@@ -30,6 +30,24 @@ vi.mock("./features/settings/SettingsPage", () => screenModule("SettingsPage"));
 vi.mock("./features/source/editor/CodeEditor", () => screenModule("CodeEditor"));
 vi.mock("./features/source/GitPane", () => screenModule("GitPane"));
 vi.mock("./features/notes/NoteBody", () => screenModule("NoteBody"));
+vi.mock("./ui/code/CodeView", () => screenModule("CodeView"));
+vi.mock("./features/source/merge/MergeView", () => screenModule("MergeView"));
+vi.mock(import("./features/documents/outsideText"), async (load) => {
+  evaluated.push("outsideText");
+  return load();
+});
+vi.mock(import("./features/documents/composition"), async (load) => {
+  evaluated.push("watchComposition");
+  return load();
+});
+vi.mock(import("./features/documents/EditorHost"), async (load) => {
+  evaluated.push("EditorHost");
+  return load();
+});
+vi.mock(import("./features/agents/chat/markdown/CodeBlock"), async (load) => {
+  evaluated.push("CodeBlock");
+  return load();
+});
 vi.mock(import("@codemirror/lang-markdown"), async (load) => {
   evaluated.push("Markdown");
   return load();

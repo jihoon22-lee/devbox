@@ -1,56 +1,12 @@
 /** Whether something is composed anywhere in an editor, and what has to wait until it is not. */
 import { type Extension, StateField } from "@codemirror/state";
 import { EditorView, ViewPlugin } from "@codemirror/view";
+import { quiet, type Watch, watches } from "./compositionState";
 
-interface Waiter {
-  run(): void;
-  dropped?(): void;
-}
-
-/** One for each view. It outlives the plugin, which a rebuilt editor makes again. */
-interface Watch {
-  watcher?: object;
-  document?: object;
-  /** The element that is composed in. One that has left the editor composes nothing. */
-  at?: Node;
-  /** Runs between the end of a composition and the first moment a new one has not begun. */
-  beat?: ReturnType<typeof setTimeout>;
-  /** The `code` of a key pressed while composing and not released yet. */
-  pressed?: string;
-  waiting: Waiter[];
-}
-const watches = new WeakMap<EditorView, Watch>();
+export { composing, quiet, whenQuiet } from "./compositionState";
 
 /** Tells documents apart: one object for each state that was created, whatever became of it since. */
 const identity = StateField.define<object>({ create: () => ({}), update: (value) => value });
-
-/** Something is composed in this editor: in its text, a table cell or a field inside a block. */
-export function composing(view: EditorView): boolean {
-  const at = watches.get(view)?.at;
-  return !!at && view.dom.contains(at);
-}
-
-/** Nothing is composed, and the last composition did not end just now. */
-export function quiet(view: EditorView): boolean {
-  return !composing(view) && watches.get(view)?.beat === undefined;
-}
-
-/**
- * Calls `run` at once, or once after the composition. Not when the editor is gone or shows another
- * document by then: `dropped` is called instead. The function returned takes the call back.
- */
-export function whenQuiet(view: EditorView, run: () => void, dropped?: () => void): () => void {
-  const watch = watches.get(view);
-  if (!watch || quiet(view)) {
-    run();
-    return () => {};
-  }
-  const waiter: Waiter = { run, dropped };
-  watch.waiting.push(waiter);
-  return () => {
-    watch.waiting = watch.waiting.filter((other) => other !== waiter);
-  };
-}
 
 /** The keydown that is handled now is of a key that was pressed while composing. True until its release. */
 export function heldSinceComposing(view: EditorView): boolean {
