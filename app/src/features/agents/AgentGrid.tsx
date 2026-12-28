@@ -182,7 +182,7 @@ export function AgentGrid({
 }
 /** The grid once the tasks are read. */
 function ListedGrid({ onOpen }: { onOpen: (id: string) => void }) {
-  const data = useAgentsData();
+  const data = useAgentsData("list");
   const home = useRpcQuery("system.info", {}).data?.homeDir;
   if (data.list.error) return <QueryError query={data.list} />;
   if (!data.list.data) return <p role="status">에이전트 작업을 불러오는 중…</p>;

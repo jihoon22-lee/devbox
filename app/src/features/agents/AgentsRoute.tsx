@@ -16,7 +16,7 @@ export function agentsSearch(search: Record<string, unknown>) {
 
 /** What `/agents` draws: the list beside the one body. */
 export function AgentsRoute() {
-  const data = useAgentsData();
+  const data = useAgentsData("list");
   const target = useWorkbench((workbench) => activePane(workbench.layout));
   const setCreating = useAgentsUi((state) => state.setCreating);
   const page = (name: "agents-grid" | "agents-history", label: string) => (
