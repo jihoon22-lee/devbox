@@ -55,9 +55,10 @@ export function useNoteLinks(
 ): { follow(link: NoteLink): void; choice: ReactNode } {
   const { client } = useRpcSession();
   const { id } = usePane();
-  const shown = useRef(path);
+  // The same pane can move away and back while a relative link is being resolved.
+  const shown = useRef({ path });
   useLayoutEffect(() => {
-    shown.current = path;
+    shown.current = { path };
   }, [path]);
   const [candidates, setCandidates] = useState<Candidates>();
   useEffect(() => setCandidates((now) => (now?.from === path ? now : undefined)), [path]);
@@ -82,6 +83,8 @@ export function useNoteLinks(
   };
 
   const follow = (link: NoteLink) => {
+    const origin = shown.current;
+    if (origin.path !== path) return;
     const devbox = link.kind === "md" ? readDevboxLink(link.href) : null;
     if (!devbox && !followable(link)) return;
     presses += 1;
@@ -90,7 +93,7 @@ export function useNoteLinks(
     // Not whether this component is still drawn: a tab the user left is not, and its note still is.
     const current = () =>
       press === presses &&
-      shown.current === path &&
+      shown.current === origin &&
       (id === undefined || findPane(useWorkbench.getState().layout, targetKey(noteTarget(path)))?.id === id);
     const warn = (title: string) => useToasts.getState().push({ tone: "warn", title });
     if (devbox) {

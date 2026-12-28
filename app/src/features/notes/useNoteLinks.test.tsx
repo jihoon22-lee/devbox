@@ -76,6 +76,32 @@ test("an answer after the pane went to another note opens nothing", async () => 
   expect(opened).toEqual([]);
 });
 
+test("a popout ignores a link resolved after its note moved away and back", async () => {
+  const preview = (path: string) => (
+    <RpcProvider client={wire.client}>
+      <Preview path={path} onOpenNote={onOpen} />
+    </RpcProvider>
+  );
+  holdNote("a.md", "x");
+  const view = render(preview("a.md"));
+  await screen.findByRole("link", { name: "가" });
+  press("가");
+  await asked(1);
+  for (const path of ["sub/a.md", "a.md"]) {
+    act(() => {
+      holdNote(path, "x");
+      view.rerender(preview(path));
+    });
+    await screen.findByRole("link", { name: "나" });
+  }
+  await answer(0, one("b.md"));
+  expect(opened).toEqual([]);
+  press("나");
+  await asked(2);
+  await answer(1, one("c.md"));
+  expect(opened).toEqual([["c.md"]]);
+});
+
 test("after the user went to another tab the note opens behind", async () => {
   await show();
   const stop = watchInput(window);
