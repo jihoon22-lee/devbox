@@ -107,8 +107,6 @@ test("a task in its project's folder with nothing of Git ends the same way", asy
 test("a project task whose base branch is gone ends through the same dialog", async () => {
   const wire = await show({ ...folderTask, location: "project", projectId: "a", baseBranch: "feat-x" });
   await userEvent.click(within(await menu()).getByRole("menuitem", { name: "세션 끝내기" }));
-  // Discarding asks about the project's trust first.
-  await wire.answer("projects.trust_preview", { requiresApproval: false, approved: false });
   await wire.sends("agents.discard_check");
   await wire.refuse("agents.discard_check", "agents.no_base_branch");
   const dialog = await screen.findByRole("dialog", { name: "세션 끝내기 · 노트 정리" });
@@ -201,7 +199,6 @@ test("a worktree lost after opening the menu switches discard to session end", a
   const wire = await show(item);
   await wire.answer("agents.rebase_status", { owned: false, files: [] });
   await userEvent.click(within(await menu()).getByRole("menuitem", { name: "폐기" }));
-  await wire.answer("projects.trust_preview", { requiresApproval: false, approved: false });
   await wire.sends("agents.discard_check");
   await wire.refuse("agents.discard_check", "agents.worktree_gone");
   const dialog = await screen.findByRole("dialog", { name: "세션 끝내기 · 노트 정리" });
@@ -221,7 +218,6 @@ test.each(["project", "worktree"] as const)(
     const wire = await show(item);
     if (worktree) await wire.answer("agents.rebase_status", { owned: false, files: [] });
     await userEvent.click(within(await menu()).getByRole("menuitem", { name: worktree ? "폐기" : "세션 끝내기" }));
-    await wire.answer("projects.trust_preview", { requiresApproval: false, approved: false });
     await wire.sends("agents.discard_check");
     await wire.refuse("agents.discard_check", "agents.no_base_branch");
     const dialog = await screen.findByRole("dialog", { name: "세션 끝내기 · 노트 정리" });
@@ -232,8 +228,22 @@ test.each(["project", "worktree"] as const)(
     await confirm(dialog);
     await wire.sends("agents.close");
     expect(mutations(wire)).toEqual(["agents.close"]);
+    expect(wire.requests("projects.trust_preview")).toHaveLength(0);
+    expect(wire.requests("projects.trust_approve")).toHaveLength(0);
   },
 );
+
+test("a valid discard still requires a successful trust check before deletion can be offered", async () => {
+  const wire = await show({ ...task("a1", "idle"), title: "노트 정리" });
+  await wire.answer("agents.rebase_status", { owned: false, files: [] });
+  await userEvent.click(within(await menu()).getByRole("menuitem", { name: "폐기" }));
+  await wire.answer("agents.discard_check", { headOid: "h1", unmergedCommits: 0, dirtyFiles: 0, fingerprint: "f" });
+  await wire.sends("projects.trust_preview");
+  expect(screen.getByRole("button", { name: "작업 폴더와 브랜치 삭제" })).toBeDisabled();
+  await wire.refuse("projects.trust_preview", "internal");
+  expect(screen.queryByRole("button", { name: "작업 폴더와 브랜치 삭제" })).toBeNull();
+  expect(mutations(wire)).toEqual([]);
+});
 
 async function discardAfterReview(code: string, project = false) {
   const item: AgentTask = project
@@ -242,8 +252,8 @@ async function discardAfterReview(code: string, project = false) {
   const wire = await show(item);
   if (!project) await wire.answer("agents.rebase_status", { owned: false, files: [] });
   await userEvent.click(within(await menu()).getByRole("menuitem", { name: project ? "세션 끝내기" : "폐기" }));
-  await wire.answer("projects.trust_preview", { requiresApproval: false, approved: false });
   await wire.answer("agents.discard_check", { headOid: "h1", unmergedCommits: 0, dirtyFiles: 0, fingerprint: "f" });
+  await wire.answer("projects.trust_preview", { requiresApproval: false, approved: false });
   await userEvent.click(screen.getByRole("button", { name: project ? "세션 끝내기" : "작업 폴더와 브랜치 삭제" }));
   const { id } = await wire.sends("agents.discard");
   await act(async () => wire.deliver({ type: "response", id, error: { code }, diagnosticId: "discard-1" }));

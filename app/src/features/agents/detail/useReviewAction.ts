@@ -66,7 +66,7 @@ export function useReviewAction(
     return () => {
       version.current++;
     };
-  }, [task.id, task.projectId, task.state === "closed"]);
+  }, [task.id, task.projectId, task.state === "closed", generation]);
   const errorText = (error: RpcError, kind?: Intent["kind"]) => {
     // A discard's teardown failed while the task is still open, so it is not in the cleanup list:
     // once the command is fixed, the discard is what to try again.
@@ -90,22 +90,25 @@ export function useReviewAction(
     const owner = ownerProject(task);
     if (!owner) return false;
     setLoading(true);
-    if (
-      !(await trust.ensure({
+    const approved = async () => {
+      const ok = await trust.ensure({
         id: owner,
         operation: intent.kind,
         agentId: task.id,
         worktrees: [],
         worktree: null,
-      }))
-    ) {
-      if (stamp === version.current) {
+      });
+      if (stamp !== version.current) return false;
+      if (!ok) {
         setLoading(false);
         if (snapshot) setNotice("프로젝트 명령 실행 승인을 완료한 뒤 다시 확인하세요.");
+        else setSnapshot(undefined);
       }
-      return false;
-    }
-    if (stamp !== version.current) return false;
+      return ok;
+    };
+    // No project command is needed to check whether a task can only be closed
+    // without deleting its files. Wait for that read before asking about teardown.
+    if (intent.kind !== "discard" && !(await approved())) return false;
     setSnapshot({ intent });
     const keys = [
       ["agents.changes", { id: task.id }],
@@ -141,10 +144,13 @@ export function useReviewAction(
       );
     }
     if (stamp !== version.current) return;
-    setLoading(false);
-    if (offerSessionEnd(intent, response.error)) return false;
+    if (offerSessionEnd(intent, response.error)) {
+      setLoading(false);
+      return false;
+    }
     const failed = reviewed.find((result) => result.status === "rejected");
     if (response.error || !response.data || failed) {
+      setLoading(false);
       const error =
         response.error ??
         (failed?.status === "rejected" && failed.reason instanceof RpcError ? failed.reason : undefined);
@@ -153,6 +159,8 @@ export function useReviewAction(
       );
       return false;
     }
+    if (intent.kind === "discard" && !(await approved())) return false;
+    setLoading(false);
     // Only enable the new frozen snapshot once every visible review query succeeds.
     setSnapshot(
       intent.kind === "discard"
@@ -310,7 +318,7 @@ export function useReviewAction(
             : "현재 상태 확인 중…",
         );
   return {
-    snapshot,
+    snapshot: trust.dialog ? undefined : snapshot,
     trustDialog: trust.dialog,
     trustNotice: trust.notice,
     askDialogs: ask.dialogs,
