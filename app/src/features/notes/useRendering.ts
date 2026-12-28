@@ -83,7 +83,7 @@ export function useRendering(
     // A displayed note is still editable offline. Only its reuse across modes expires.
     if (last.current?.path !== path || last.current.docId !== docId) last.current = undefined;
   }, [docId, path, client, online]);
-  const ask = useRef<() => void>(() => {});
+  const ask = useRef<() => void>(undefined);
 
   useEffect(() => {
     if (!on || !docId) return;
@@ -113,6 +113,7 @@ export function useRendering(
     offline.current = undefined;
     if (!online) return;
     let live = true;
+    let requests: AbortController | undefined;
     let failed: string | undefined;
     const cached = recent.current?.drawing;
     const reuse = now && cached?.docId === docId && cached.path === path && cached.text === read() ? cached : undefined;
@@ -133,7 +134,9 @@ export function useRendering(
         return undefined;
       }
       const source = now ? undefined : previewSource(docId, text);
-      return client.call("notes.render", { path, text }).then(
+      // A cache hit needs no request. All calls in this turn belong to the same reader or preview.
+      requests ??= new AbortController();
+      return client.call("notes.render", { path, text }, { signal: requests.signal }).then(
         (rendered) => {
           // The document can have ended, or another one come, in the meantime.
           if (!live || !documentAt(path, docId) || (validate && read() !== text)) return;
@@ -182,6 +185,8 @@ export function useRendering(
       live = false;
       off();
       turn.stop();
+      ask.current = undefined;
+      requests?.abort();
     };
   }, [client, online, path, docId, on, now, offline]);
 
@@ -197,7 +202,7 @@ export function useRendering(
   return {
     drawing,
     error: shown.error?.docId === docId ? shown.error?.text : undefined,
-    again: () => ask.current(),
+    again: () => ask.current?.(),
     locked: why ?? (stale ? "" : undefined),
     onTask(at, checked) {
       const doc = documentAt(path, docId);

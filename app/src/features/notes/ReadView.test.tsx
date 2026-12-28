@@ -4,6 +4,7 @@ import { EditorView } from "@codemirror/view";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcError } from "../../rpc/client";
+import { jsonFrame } from "../../rpc/frame";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { ToastHost, TooltipProvider, useToasts } from "../../ui";
 import { PaneContext } from "../../workbench/pane";
@@ -154,6 +155,31 @@ test("a note opened to be read is blank until its drawing is there, never the ed
   await waiting[0]?.answer();
   expect(page()).toHaveTextContent("처음 하나 둘 셋 글");
   expect(editor()).not.toBeVisible();
+});
+
+test.each(["late response", "reconnect"])("leaving the reader cancels only the pending render (%s)", async (after) => {
+  hold();
+  await open();
+  await asked(1);
+  const first = wire.sent.find(({ method }) => method === "notes.render")!;
+  const send = vi.spyOn(wire, "send");
+  fireEvent.click(screen.getByRole("button", { name: "원문" }));
+  await waitFor(() => expect(screen.queryByRole("region", { name: "읽기" })).toBeNull());
+  expect(send).toHaveBeenCalledWith(jsonFrame({ type: "cancel", id: first.id }));
+  if (after === "reconnect") {
+    await act(async () => wire.close());
+    await act(async () => wire.connect());
+  }
+  fireEvent.click(screen.getByRole("button", { name: "읽기" }));
+  await asked(2);
+  const next = wire.sent.findLast(({ method }) => method === "notes.render")!;
+  expect(send).not.toHaveBeenCalledWith(jsonFrame({ type: "cancel", id: next.id }));
+  await waiting[1]!.answer();
+  expect(page()).toHaveTextContent("처음");
+  if (after === "late response") await waiting[0]!.answer({ html: "<p>지난 결과</p>", mermaid: [] });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(page()).toHaveTextContent("처음");
+  expect(page()).not.toHaveTextContent("지난 결과");
 });
 
 test("a drawing that comes when another note is shown is dropped", async () => {

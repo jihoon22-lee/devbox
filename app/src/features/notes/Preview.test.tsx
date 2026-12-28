@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcError } from "../../rpc/client";
+import { jsonFrame } from "../../rpc/frame";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { Preview } from "./Preview";
 import { RenderedPreview } from "./RenderedPreview";
@@ -63,6 +64,31 @@ async function shown() {
 test("the render request carries the note path so relative images resolve from its folder", async () => {
   await shown();
   expect(wire.requests("notes.render")).toEqual([{ path: "sub/a.md", text: "# a" }]);
+});
+
+test("closing a preview cancels only the unanswered render", async () => {
+  const requests = () => wire.sent.filter(({ method }) => method === "notes.render");
+  wire.handlers["notes.render"] = () => ({ html: "<h1>a</h1>", mermaid: [] });
+  const view = render(
+    <RpcProvider client={wire.client}>
+      <Preview path="sub/a.md" onOpenNote={opened} />
+    </RpcProvider>,
+  );
+  await screen.findByRole("heading", { name: "a" });
+  const send = vi.spyOn(wire, "send");
+  let finish!: (value: unknown) => void;
+  wire.handlers["notes.render"] = () =>
+    new Promise((resolve) => {
+      finish = resolve;
+    });
+  act(() => holdNote("sub/a.md", "# b"));
+  await waitFor(() => expect(requests()).toHaveLength(2));
+  const [first, second] = requests();
+  view.rerender(<RpcProvider client={wire.client}>{null}</RpcProvider>);
+  expect(send).not.toHaveBeenCalledWith(jsonFrame({ type: "cancel", id: first!.id }));
+  expect(send).toHaveBeenCalledWith(jsonFrame({ type: "cancel", id: second!.id }));
+  await act(async () => finish({ html: "<h1>b</h1>", mermaid: [] }));
+  expect(screen.queryByRole("heading")).toBeNull();
 });
 
 test("while an answer is on its way nothing more is asked, then the newest text", async () => {
