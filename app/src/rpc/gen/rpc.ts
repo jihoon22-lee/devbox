@@ -213,6 +213,8 @@ export type Backlinks = { rev: string, items: Array<Backlink>, truncated: boolea
 export type BlameLine = { oid: string, originalLine: number, line: number, author: string, timeMs: number, text: string, };
 export type Body = { "kind": "none" } | { "kind": "raw", text: string, encoding?: RawEncoding, contentType: string | null, } | { "kind": "json", text: string, } | { "kind": "form", fields: Array<Pair>, } | { "kind": "multipart", parts: Array<Part>, } | { "kind": "binary", path: string, } | { "kind": "graphql", query: string, variables: string, operationName: string | null, method: GraphqlMethod, };
 export type Candidate = { path: string, name: string, isGit: boolean, registered: boolean, };
+export type CaptureCheck = { text: string, };
+export type CaptureStatus = { path: string, similar: boolean, };
 export type CarryOn = { "state": "ready", alone: boolean, } | { "state": "held", task: TaskRef, } | { "state": "no", reason: PastReason, };
 export type CatalogSource = "reflection" | "protoFiles";
 export type Cell = { value: CellValue | null, issue: CellIssue | null, };
@@ -2401,6 +2403,7 @@ export interface Methods {
   "notes.append_response": { kind: "mutation"; confirm: "none"; params: AppendResponseNote; result: ResponseNoteAppended; error: NotesError };
   "notes.attach": { kind: "mutation"; confirm: "none"; params: AttachImage; result: Attached; error: NotesError };
   "notes.backlinks": { kind: "query"; confirm: "none"; params: NotePath; result: Backlinks; error: NotesError };
+  "notes.capture_status": { kind: "query"; confirm: "none"; params: CaptureCheck; result: CaptureStatus; error: NotesError };
   "notes.create": { kind: "mutation"; confirm: "none"; params: CreateNote; result: CreatedNote; error: NotesError };
   "notes.daily": { kind: "mutation"; confirm: "none"; params: DailyParams; result: DailyNote; error: NotesError };
   "notes.database_create": { kind: "mutation"; confirm: "none"; params: CreateDatabase; result: DatabaseCreated; error: NotesError };
@@ -2687,6 +2690,7 @@ export const METHOD_INFO = {
   "notes.append_response": { kind: "mutation", confirm: "none" },
   "notes.attach": { kind: "mutation", confirm: "none" },
   "notes.backlinks": { kind: "query", confirm: "none" },
+  "notes.capture_status": { kind: "query", confirm: "none" },
   "notes.create": { kind: "mutation", confirm: "none" },
   "notes.daily": { kind: "mutation", confirm: "none" },
   "notes.database_create": { kind: "mutation", confirm: "none" },
