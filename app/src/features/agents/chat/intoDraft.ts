@@ -1,4 +1,4 @@
-import { latestDraft, putLast, useDrafts } from "../detail/drafts";
+import { checkedDraft, putLast, useDrafts } from "../detail/drafts";
 import { useParts, wasDeleted } from "./parts/parts";
 
 /**
@@ -10,9 +10,11 @@ export function intoDraft(
   text: string,
   command?: string,
   images?: string[],
-  current = latestDraft(task),
-): void {
-  if (wasDeleted(task)) return;
+  current = checkedDraft(task),
+): boolean {
+  // A failed read does not mean the editor's older text is still current.
+  // Keep the recovery row (including its images) available for a later try.
+  if (current === undefined || wasDeleted(task)) return false;
   // A queue row holds only IDs. The composer reads the metadata before sending is allowed.
   if (images?.length)
     useParts.getState().change(task, (now) => ({
@@ -27,4 +29,5 @@ export function intoDraft(
   const drafts = useDrafts.getState();
   if (current.trim()) putLast(task, text, current);
   else drafts.write(task, text, command === undefined ? { origin: "outside" } : { name: command, origin: "typed" });
+  return true;
 }

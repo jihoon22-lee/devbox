@@ -219,13 +219,16 @@ export interface Draft {
 }
 
 /** Nothing if the storage holds nothing that can be read. */
-export function stored(): Stored | undefined {
+export function stored(missing?: Stored): Stored | undefined {
   try {
-    return parsed(localStorage.getItem(DRAFT_KEY));
+    const raw = localStorage.getItem(DRAFT_KEY);
+    return raw === null ? missing : parsed(raw);
   } catch {
     return undefined;
   }
 }
+/** Only a successful read can tell a new profile from an unavailable store. */
+export const checkedDrafts = () => stored({ text: {}, marks: {} });
 /** An empty draft is no entry: it would stay for good, of each task there ever was. */
 export function filled<T>(all: Record<string, T>, text: Record<string, string>): Record<string, T> {
   return Object.fromEntries(Object.entries(all).filter(([id]) => text[id]));

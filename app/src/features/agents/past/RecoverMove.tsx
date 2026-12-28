@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Button } from "../../../ui";
 import { codeOf, HIDDEN } from "../chat/unseen";
-import { appendLast, composingDrafts, dismissMove, latestDraft, moveOf, sameMove, useDrafts } from "../detail/drafts";
+import { appendLast, checkedDraft, composingDrafts, dismissMove, moveOf, sameMove, useDrafts } from "../detail/drafts";
 import { writing } from "../detail/writing";
 import s from "./Past.module.css";
 
@@ -16,7 +16,9 @@ export function RecoverMove({ id, terminal }: { id: string; terminal: boolean })
     const ok = await writing(() => {
       if (!sameMove(moveOf(id), saved) || composingDrafts.has(id)) return false;
       if (!insert) return dismissMove(id, saved);
-      useDrafts.getState().set(id, appendLast(latestDraft(id), text), true, saved);
+      const before = checkedDraft(id);
+      if (before === undefined) return false;
+      useDrafts.getState().set(id, appendLast(before, text), true, saved);
       return !useDrafts.getState().moves[id];
     });
     if (!ok) setError("저장 상태를 확인하지 못했습니다. 최신 초안과 보관한 글을 확인하세요.");

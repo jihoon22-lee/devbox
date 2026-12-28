@@ -3,7 +3,7 @@ import { create } from "zustand";
 import { type RpcClient, RpcError } from "../../../rpc/client";
 import type { MaskedText } from "../../../rpc/gen/rpc";
 import { partsOf, sameChildAnswer, savedChildAnswer, useParts, wasDeleted } from "../chat/parts/parts";
-import { appendQuote, latestDraft } from "../detail/drafts";
+import { appendQuote, checkedDraft } from "../detail/drafts";
 import { writing } from "../detail/writing";
 import { INPUT_BYTES, MASK_BYTES, QUOTES } from "../limits";
 import { type AgentTask, isChat } from "../model";
@@ -176,7 +176,8 @@ export function putQuote(task: AgentTask, quote: Quote, replaceId?: string): Quo
 
   if (!isChat(task))
     return appendQuote(task.id, terminalText(quote.source, quote.text), (next) => bytes(next) <= INPUT_BYTES);
-  const draft = latestDraft(task.id);
+  const draft = checkedDraft(task.id);
+  if (draft === undefined) return "storage";
   // Nobody is asked for a task whose record was deleted meanwhile.
   let answer: QuoteAnswer = "closed";
   useParts.getState().change(

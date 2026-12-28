@@ -22,7 +22,7 @@ export function restore(task: string, instruction: string, expected?: Recovery) 
     const back = returns(task).find((row) => row.instruction === instruction);
     if (!back || (expected && !sameRecovery(back, expected))) return true;
     if (composingDrafts.has(task)) return false;
-    intoDraft(task, back.text, back.command, back.images);
+    if (!intoDraft(task, back.text, back.command, back.images)) return false;
     if (sharedDraft(task) !== "same" || !persistedImages(task, back.images ?? [])) return false;
     returned(task, instruction, back);
     return true;

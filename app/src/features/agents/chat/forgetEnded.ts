@@ -1,4 +1,5 @@
-import { draftOf, latestDraft, otherEdits, storedEdits } from "../detail/drafts";
+import { checkedDrafts } from "../detail/draftStorage";
+import { draftOf } from "../detail/drafts";
 import { writing } from "../detail/writing";
 import { dropReadings } from "./opened";
 import { isEdited, useQueueEdits } from "./queueEditing";
@@ -12,11 +13,13 @@ export function forgetEnded(task: string): void {
   dropReadings(task);
   void writing(() => {
     const { edits, set } = useQueueEdits.getState();
+    const saved = checkedDrafts();
+    if (!saved || saved.text[task] || draftOf(task).text) return;
     // An edit that was begun in another window is only in the storage.
-    const edited = [edits[task], storedEdits()[task], ...(otherEdits()[task] ?? [])].some(
+    const edited = [edits[task], saved.edits?.[task], ...(saved.alternatives?.[task] ?? [])].some(
       (edit) => edit && isEdited(edit),
     );
-    if (draftOf(task).text || latestDraft(task) || returns(task).length > 0 || edited) return;
+    if (returns(task).length > 0 || edited) return;
     if (edits[task]) set(task);
     forgetNumbers(task);
   });

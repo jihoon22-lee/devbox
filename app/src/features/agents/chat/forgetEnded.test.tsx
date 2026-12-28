@@ -59,6 +59,32 @@ test("a reservation that was edited in another window stays", () => {
   expect(storedEdits().ended?.text).toBe("저기서 고친 글");
 });
 
+test.each(["draft", "edit"])(
+  "a transient read failure while checking the shared %s must not forget its number",
+  (kind) => {
+    const sent = submission("ended", "보낸 글", "send");
+    const record =
+      kind === "draft"
+        ? { text: { ended: "보낸 글" } }
+        : { edits: { ended: { instruction: "i", original: "예약한 글", text: "고친 글" } } };
+    const key = "devbox.agentDrafts";
+    localStorage.setItem(key, JSON.stringify({ state: record, version: 0 }));
+    const before = kept();
+    const read = Storage.prototype.getItem;
+    const fault = vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, name) {
+      if (name === key) throw new Error("read failed");
+      return read.call(this, name);
+    });
+    try {
+      forgetEnded("ended");
+    } finally {
+      fault.mockRestore();
+    }
+    expect(kept()).toBe(before);
+    expect(outAs("ended", "보낸 글")).toBe(sent.requestId);
+  },
+);
+
 test("a task is forgotten once the list has it as ended", async () => {
   submission("a", "보낸 글", "send");
   submission("b", "보낸 글", "send");
