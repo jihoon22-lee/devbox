@@ -64,6 +64,7 @@ async fn end(f: &Fixture, id: &str, stop_running: bool) -> crate::service::Resul
             id: id.into(),
             stop_running,
             confirmed: None,
+            missing_git: false,
         })
         .await
 }

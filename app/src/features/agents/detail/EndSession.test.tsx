@@ -190,7 +190,7 @@ test("a missing worktree leaves the branch and record and offers only session en
     /지금 이 위치에 작업 폴더가 없습니다.*다른 디스크.*먼저 연결.*agent\/a1.*Git 등록.*기록.*남습니다/,
   );
   await confirm(dialog);
-  await wire.sends("agents.close");
+  expect((await wire.sends("agents.close")).params).toEqual({ id: "a1", stopRunning: true });
   expect(mutations(wire)).toEqual(["agents.close"]);
 });
 
@@ -204,7 +204,7 @@ test("a worktree lost after opening the menu switches discard to session end", a
   const dialog = await screen.findByRole("dialog", { name: "세션 끝내기 · 노트 정리" });
   expect(dialog).toHaveAccessibleDescription(/작업 폴더가 없습니다.*agent\/a1/);
   await confirm(dialog);
-  await wire.sends("agents.close");
+  expect((await wire.sends("agents.close")).params).toEqual({ id: "a1", stopRunning: true });
   expect(wire.requests("agents.discard")).toHaveLength(0);
 });
 
@@ -226,7 +226,8 @@ test.each(["project", "worktree"] as const)(
     expect(mutations(wire)).toEqual([]);
     expect(within(dialog).getByRole("button", { name: "취소" })).toHaveFocus();
     await confirm(dialog);
-    await wire.sends("agents.close");
+    const request = { id: "a1", stopRunning: true };
+    expect((await wire.sends("agents.close")).params).toEqual(worktree ? { ...request, missingGit: true } : request);
     expect(mutations(wire)).toEqual(["agents.close"]);
     expect(wire.requests("projects.trust_preview")).toHaveLength(0);
     expect(wire.requests("projects.trust_approve")).toHaveLength(0);
@@ -263,7 +264,8 @@ async function discardAfterReview(code: string, project = false) {
 test.each(["agents.not_repo", "agents.unsafe_worktree", "internal"])(
   "a stale discard refused with %s needs fresh consent for a non-deleting end",
   async (code) => {
-    const wire = await discardAfterReview(code, code === "internal");
+    const project = code === "internal";
+    const wire = await discardAfterReview(code, project);
     await wire.sends("agents.discard_check", 2);
     await wire.refuse("agents.discard_check", "agents.no_base_branch");
     const dialog = await screen.findByRole("dialog", { name: "세션 끝내기 · 노트 정리" });
@@ -272,7 +274,8 @@ test.each(["agents.not_repo", "agents.unsafe_worktree", "internal"])(
     expect(mutations(wire)).toEqual(["agents.discard"]);
     expect(wire.requests("projects.trust_preview")).toHaveLength(1);
     await confirm(dialog);
-    await wire.sends("agents.close");
+    const request = { id: "a1", stopRunning: true };
+    expect((await wire.sends("agents.close")).params).toEqual(project ? request : { ...request, missingGit: true });
     expect(mutations(wire)).toEqual(["agents.discard", "agents.close"]);
   },
 );
@@ -294,4 +297,30 @@ test("a stale discard blocked on trust does not issue another Git query", async 
   expect(await screen.findByRole("button", { name: "다시 확인" })).toBeVisible();
   expect(wire.requests("agents.discard_check")).toHaveLength(1);
   expect(mutations(wire)).toEqual(["agents.discard"]);
+});
+
+test("a reappeared worktree requires a fresh check and confirmation before ending", async () => {
+  const wire = await show({ ...task("a1", "idle"), title: "노트 정리" });
+  await wire.refuse("agents.rebase_status", "agents.worktree_gone");
+  const old = await openEnd();
+  expect(old).toHaveAccessibleDescription(/작업 폴더가 없습니다/);
+  await confirm(old);
+  expect((await wire.sends("agents.close")).params).toEqual({ id: "a1", stopRunning: true });
+  await wire.refuse("agents.close", "agents.close_unavailable");
+  expect(await within(old).findByRole("alert")).toHaveTextContent(/취소.*다시 확인/);
+  expect(within(old).getByRole("button", { name: "세션 끝내기" })).toBeDisabled();
+  const cancel = within(old).getByRole("button", { name: "취소" });
+  expect(cancel).toHaveFocus();
+  expect((await wire.sends("agents.rebase_status", 2)).params).toEqual({ id: "a1" });
+  await wire.refuse("agents.rebase_status", "agents.unsafe_worktree");
+  await userEvent.click(cancel);
+  await userEvent.click(within(await menu()).getByRole("menuitem", { name: "폐기" }));
+  await wire.sends("agents.discard_check");
+  await wire.refuse("agents.discard_check", "agents.no_base_branch");
+  const current = await screen.findByRole("dialog", { name: "세션 끝내기 · 노트 정리" });
+  expect(current).toHaveAccessibleDescription(/Git.*폴더와 파일.*그대로/);
+  expect(mutations(wire)).toEqual(["agents.close"]);
+  await confirm(current);
+  expect((await wire.sends("agents.close", 2)).params).toEqual({ id: "a1", stopRunning: true, missingGit: true });
+  expect(mutations(wire)).toEqual(["agents.close", "agents.close"]);
 });

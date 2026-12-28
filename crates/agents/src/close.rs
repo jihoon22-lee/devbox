@@ -22,6 +22,10 @@ pub struct CloseAgent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub confirmed: Option<String>,
+    // The user confirmed keeping an existing worktree without comparable Git history.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub missing_git: bool,
 }
 
 /// A folder task, or a task in its project's folder that has nothing of Git to compare with. Any
@@ -144,16 +148,26 @@ impl AgentsService {
         if !cancelling {
             can_end(&task)?;
         }
-        // Checkout or copying may still be in progress. The held actor will see Closed
-        // before it can launch. Only a normal worktree end needs proof of absence.
         let worktree = task.location == TaskLocation::Worktree;
-        let available = if worktree {
-            cancelling || self.worktree_gone(&task).await
+        if p.missing_git && (!worktree || cancelling) {
+            return Err(AgentsError::CloseUnavailable.into());
+        }
+        // A missing folder and an existing folder without history have different
+        // confirmations. Check the same condition before and after stopping the tool.
+        let missing_history = if worktree {
+            p.missing_git
         } else {
-            ends_here(&task).await
+            !ends_here(&task).await
         };
-        let missing_history = !available && self.without_git_history(&task).await;
-        if !available && !missing_history {
+        let matches_confirmation = async || {
+            if missing_history {
+                self.without_git_history(&task).await
+            } else {
+                // A cancelled start may still be creating the checkout.
+                !worktree || cancelling || self.worktree_gone(&task).await
+            }
+        };
+        if !matches_confirmation().await {
             return Err(AgentsError::CloseUnavailable.into());
         }
         // A conversation has no terminal, and was asked about.
@@ -165,12 +179,7 @@ impl AgentsService {
         }
         self.quiesce(&task).await?;
         let usage = self.closure_usage(&task.id).await;
-        let changed = if missing_history {
-            !self.without_git_history(&task).await
-        } else {
-            worktree && !cancelling && !self.worktree_gone(&task).await
-        };
-        if changed {
+        if !matches_confirmation().await {
             return Err(AgentsError::CloseUnavailable.into());
         }
         self.close_task(&task.id, CloseHow::Ended, usage, |_, task| {

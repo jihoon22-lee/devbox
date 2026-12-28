@@ -521,7 +521,7 @@ stopRunning: boolean,
 /**
  * `state` of the `agents.work_running` the user confirmed.
  */
-confirmed?: string, };
+confirmed?: string, missingGit?: boolean, };
 export type CloseHow = "merged" | "pullRequest" | "discarded" | "archived" | "ended" | "imported";
 export type CloseSession = { id: string, };
 export type CollectionExpect = { "kind": "digest", digest: string, } | { "kind": "absent" };

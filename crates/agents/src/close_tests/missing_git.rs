@@ -79,6 +79,34 @@ async fn owned_checkout(f: &Fixture) -> PathBuf {
     work
 }
 
+fn missing_git_confirmation() -> CloseAgent {
+    serde_json::from_value(serde_json::json!({
+        "id": SEEDED, "stopRunning": false, "missingGit": true
+    }))
+    .expect("confirmed missing history in an existing worktree")
+}
+
+#[tokio::test]
+async fn missing_git_confirmation_does_not_cover_a_vanished_worktree() {
+    let f = Fixture::new().await;
+    let work = owned_checkout(&f).await;
+    fs::rename(work.join(".git"), f.root.path().join("old-link")).expect("move marker");
+    assert!(matches!(
+        f.svc.discard_check(SEEDED).await,
+        Err(Fail::Domain(AgentsError::NoBaseBranch))
+    ));
+    fs::rename(&work, f.root.path().join("moved")).expect("move folder");
+    assert!(matches!(
+        f.svc.discard_check(SEEDED).await,
+        Err(Fail::Domain(AgentsError::WorktreeGone))
+    ));
+    assert!(matches!(
+        f.svc.close(missing_git_confirmation()).await,
+        Err(Fail::Domain(AgentsError::CloseUnavailable))
+    ));
+    assert_eq!(sessions(&f).await.len(), 1);
+}
+
 #[tokio::test]
 async fn an_unborn_project_head_does_not_skip_review_of_a_healthy_checkout() {
     let f = Fixture::new().await;
@@ -86,7 +114,7 @@ async fn an_unborn_project_head_does_not_skip_review_of_a_healthy_checkout() {
     git(&f.repo, &["checkout", "--orphan", "empty", "-q"]);
     assert!(f.svc.discard_check(SEEDED).await.is_ok());
     assert!(matches!(
-        end(&f, SEEDED, true).await,
+        f.svc.close(missing_git_confirmation()).await,
         Err(Fail::Domain(AgentsError::CloseUnavailable))
     ));
     assert_eq!(sessions(&f).await.len(), 1);
@@ -99,7 +127,7 @@ async fn a_replacement_repository_does_not_prove_an_owned_unborn_worktree() {
     fs::rename(work.join(".git"), f.root.path().join("original-link")).expect("relocate gitfile");
     git(&work, &["init", "-q", "-b", "unrelated"]);
     assert!(matches!(
-        end(&f, SEEDED, true).await,
+        f.svc.close(missing_git_confirmation()).await,
         Err(Fail::Domain(AgentsError::CloseUnavailable))
     ));
     assert_eq!(sessions(&f).await.len(), 1);
@@ -148,7 +176,17 @@ async fn retained_worktree(gone: &str) {
         matches!(&asked, Err(Fail::Domain(AgentsError::NoBaseBranch))),
         "{asked:?}"
     );
-    let ended = end(&f, SEEDED, false).await.expect("end only");
+    // The old confirmation said the folder itself was gone.
+    assert!(matches!(
+        end(&f, SEEDED, true).await,
+        Err(Fail::Domain(AgentsError::CloseUnavailable))
+    ));
+    assert_eq!(sessions(&f).await.len(), 1);
+    let ended = f
+        .svc
+        .close(missing_git_confirmation())
+        .await
+        .expect("end only");
     assert_ended(&ended);
     assert_eq!(ended.branch.as_deref(), Some("agent/owned"));
     assert_eq!(ended.worktree_path.as_deref(), work.to_str());

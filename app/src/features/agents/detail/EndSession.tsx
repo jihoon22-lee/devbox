@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { RpcError } from "../../../rpc/client";
 import { messageText } from "../../../rpc/messages";
@@ -59,6 +60,8 @@ export function EndSession({
   onClose: () => void;
 }) {
   const close = useRpcMutation("agents.close");
+  const changed = close.error?.code === "agents.close_unavailable";
+  const qc = useQueryClient();
   const apply = useAgentResult();
   const known = useConversation(feedOf(useRpc(), task.id), (chat) => chat.delegates);
   const chat = useRpcQuery(
@@ -81,16 +84,17 @@ export function EndSession({
   // What the dialog said is what is sent: only the daemon's refusal changes it.
   const [stopRunning, setStopRunning] = useState(running);
   const [error, setError] = useState("");
-  // How often the daemon answered that the tool runs after all.
+  // Prompt again on a running tool. A changed folder needs a new confirmation.
   const [askedAgain, setAskedAgain] = useState(0);
   const end = async () => {
-    if (required) return;
+    if (required || changed) return;
     setError("");
     try {
-      // A conversation is first sent without a confirmation: the daemon lists what still runs.
+      const request = { id: task.id, ...(missingGit && task.location === "worktree" ? { missingGit: true } : {}) };
+      // A conversation first asks the daemon what still runs.
       const closed = isChat(task)
-        ? await ask.run("세션 끝내기", (answers) => close.mutateAsync({ id: task.id, stopRunning: false, ...answers }))
-        : await close.mutateAsync({ id: task.id, stopRunning });
+        ? await ask.run("세션 끝내기", (answers) => close.mutateAsync({ ...request, stopRunning: false, ...answers }))
+        : await close.mutateAsync({ ...request, stopRunning });
       if (!closed) return;
       apply(closed);
       onClose();
@@ -99,7 +103,14 @@ export function EndSession({
       if (failure.code === "agents.tool_running") {
         setStopRunning(true);
         setAskedAgain((count) => count + 1);
-      } else setError(messageText(failure.code, failure.detail, failure.diagnosticId));
+      } else {
+        if (failure.code === "agents.close_unavailable") {
+          if (task.worktreePath)
+            void qc.invalidateQueries({ queryKey: ["agents.rebase_status", { id: task.id }], exact: true });
+          setAskedAgain((count) => count + 1);
+        }
+        setError(messageText(failure.code, failure.detail, failure.diagnosticId));
+      }
     }
   };
   // A launch while the dialog is open does not mean the work folder disappeared.
@@ -122,12 +133,12 @@ export function EndSession({
         title={`세션 끝내기 · ${task.title}`}
         body={`${ends} ${left}`}
         confirmLabel="세션 끝내기"
-        disabled={!!required || close.isPending || ask.asking}
+        disabled={!!required || changed || close.isPending || ask.asking}
         onConfirm={() => void end()}
         // The request is already sent: closing now would hide its answer.
         onCancel={() => !close.isPending && onClose()}
         cancelDisabled={close.isPending}
-        focusCancel={askedAgain}
+        focusCancel={close.isPending ? 0 : askedAgain}
       >
         {required &&
           (required.isError ? (

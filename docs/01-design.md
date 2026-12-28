@@ -458,7 +458,7 @@ topic!(pub AgentsChanged = "agents.changed", AgentChanged);
 
 - **종류:** `query`, `mutation`, `subscription`, `stream`.
 - **확인 정책 `confirm`:** `none`, `always`, `reversible`(되돌리기 알림). 화면은 이 값으로 확인 대화상자나 되돌리기 알림을 자동으로 붙인다.
-- **본 것과 실행할 것의 결속(IR-11, AR-F01):** `confirm = always` 메서드의 파라미터는 확인 대화상자가 보여 준 대상 상태의 `expect`를 담는다(예: 병합·push·pull은 `{ branch, headOid, upstreamOid }`, 폐기는 `{ headOid, unmergedCount }`, 프로세스 종료는 `{ pid, startTimeMs }`). 데몬은 실행 직전 현재 상태와 비교해 다르면 실행하지 않고 `<domain>.state_changed`(세부 = 지금 상태, 예: `{ head, base, unmerged }`)를 돌려준다. 화면은 새 상태로 확인을 다시 받는다. 외부 프로그램과의 완전한 원자성을 주장하지 않는다. 확인 이후 바뀐 상태를 실행하지 않는 것이 목적이다. 예외는 `agents.close`다. 확인 창이 보여 주는 것은 도구가 도는지뿐이라 `expect` 대신 `stopRunning`을 받는다. 도구가 돈다고 보여 준 창만 `true`를 보내고, `false`인데 도구가 살아 있으면 `agents.tool_running`이다.
+- **본 것과 실행할 것의 결속(IR-11, AR-F01):** `confirm = always` 메서드의 파라미터는 확인 대화상자가 보여 준 대상 상태의 `expect`를 담는다(예: 병합·push·pull은 `{ branch, headOid, upstreamOid }`, 폐기는 `{ headOid, unmergedCount }`, 프로세스 종료는 `{ pid, startTimeMs }`). 데몬은 실행 직전 현재 상태와 비교해 다르면 실행하지 않고 `<domain>.state_changed`(세부 = 지금 상태, 예: `{ head, base, unmerged }`)를 돌려준다. 화면은 새 상태로 확인을 다시 받는다. 외부 프로그램과의 완전한 원자성을 주장하지 않는다. 확인 이후 바뀐 상태를 실행하지 않는 것이 목적이다. `agents.close`는 확인 창에 표시한 도구 실행 여부를 `stopRunning`으로 받는다. 도구가 돈다고 보여 준 창만 `true`를 보내고, `false`인데 도구가 살아 있으면 `agents.tool_running`이다.
 - **매크로가 만드는 것:**
   - 메서드마다 `impl Method { const NAME; const KIND; const CONFIRM; type Params; type Output; type Error; }`, 주제마다 `impl Topic { const NAME; type Payload; }`
   - 데몬은 `Router::add::<M, _, _>(handler)`로 메서드를 등록하고, `Router::names()`로 등록 목록을 낸다. 선언했는데 등록하지 않은 메서드는 데몬의 `every_declared_method_is_routed` 시험이 잡는다(03 Task 13).
@@ -1106,7 +1106,7 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
   5. 사용자가 "검토 시작"을 누른 작업 → `review`
   6. 그 밖 → `idle`. 도구가 꺼져 있어도 같고, 다음 지시가 같은 대화를 다시 연다.
 - **위치와 연결:** 작업이 도는 곳(`location`: `managed`·`directory`·`project`·`worktree`)과 목록에서 묶는 프로젝트(`projectId`, 없을 수 있음)는 따로다. 신뢰·복사·준비·정리 명령·테스트·병합·PR·정리는 `project`·`worktree`에만 적용한다. 앞의 둘은 연결한 프로젝트가 있어도 그 규칙이 없고, 시작할 때 Git을 보지 않는다.
-- **끝내기:** 작업 폴더가 없고 기준 브랜치도 없는 작업(`managed`·`directory`, Git 없는 `project`)과 기준 브랜치가 없어진 `project` 작업은 `agents.close`로 도구를 멈추고 `ended`로 닫는다. 등록한 `project`·`worktree`의 폴더가 그대로이고 `.git`이 사라졌거나 첫 커밋이 없음을 확인한 경우에도 파일과 브랜치를 남겨 두고 세션만 닫을 수 있다. 비교하지 못한 변경의 폐기는 허용하지 않는다. 나머지는 병합·PR·폐기로 닫는다.
+- **끝내기:** 작업 폴더가 없고 기준 브랜치도 없는 작업(`managed`·`directory`, Git 없는 `project`)과 기준 브랜치가 없어진 `project` 작업은 `agents.close`로 도구를 멈추고 `ended`로 닫는다. 등록한 `project`·`worktree`의 폴더가 그대로이고 `.git`이 사라졌거나 첫 커밋이 없음을 확인한 경우에도 파일과 브랜치를 남겨 두고 세션만 닫을 수 있다. `worktree`에서 폴더는 남아 있고 Git 이력이 없다는 안내를 확인한 요청만 `missingGit: true`를 보낸다. 폴더가 사라졌다는 확인과 이 확인은 서로 대신할 수 없다. 도구 중지 전후 같은 조건을 확인하고, 거절되면 해당 작업의 폴더 상태를 새로 읽는다. 비교하지 못한 변경의 폐기는 허용하지 않는다. 나머지는 병합·PR·폐기로 닫는다.
 - **재개의 폴더:** `managed`·`directory`는 저장한 `workdir`가 지금도 링크 없이 같은 폴더를 가리킬 때만 재개한다(`agents.folder_invalid`).
 - **전이 규칙:**
   - 도구 프로세스 종료는 scope unit 종료로 안다. 종료 코드가 128+신호이면 `failed(reason=killed:<신호>)`로 둔다. 다른 도구(이 PC의 wsl-resource-guard는 사용자 scope 프로세스를 화면에서 끝낼 수 있다)나 커널 OOM이 끝낸 경우다. 화면은 "외부에서 종료됨"과 [재개]를 보인다.
