@@ -240,7 +240,10 @@ export function Markdown({
   // the grouped prefix, but an append cannot absorb selected or focused text.
   const boundary = useRef<number>(undefined);
   const count = reading?.chunks.length ?? 0;
-  const initial = count >= 4096 && typeof IntersectionObserver !== "undefined" ? count : 0;
+  // At the end, a mixed answer can fill many screens before it reaches
+  // 4,096 chunks. A saved line still needs nearby parts at their usual size.
+  const threshold = anchor === undefined ? MANY_CHUNKS : 4096;
+  const initial = count >= threshold && typeof IntersectionObserver !== "undefined" ? count : 0;
   const groupUntil = Math.min(boundary.current ?? initial, Math.max(0, count - 2 * TOGETHER));
   useLayoutEffect(() => {
     if (count) boundary.current = groupUntil;
