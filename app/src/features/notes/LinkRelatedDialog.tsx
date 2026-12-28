@@ -1,5 +1,5 @@
 import { Activity, Bot, Folder, type LucideIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { RpcError } from "../../rpc/client";
 import { messageText } from "../../rpc/messages";
 import { useRpcQuery } from "../../rpc/query";
@@ -134,13 +134,7 @@ export function useLinkRelated(path: string) {
     setFailure(undefined);
     setDocId(useDocuments.getState().find(noteKey(path))?.id);
   };
-  const asked = useRelatedAsk((state) => state.path === path);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only what the palette asks opens it.
-  useEffect(() => {
-    if (!asked) return;
-    useRelatedAsk.setState({ path: undefined });
-    ask();
-  }, [asked]);
+  useRelatedAsk(path, ask);
   const choose = async (item: Related) => {
     if (!docId || chosen.current) return;
     const own = { item };

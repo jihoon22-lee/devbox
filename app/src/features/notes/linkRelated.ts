@@ -1,8 +1,8 @@
-import { create } from "zustand";
 import { composing } from "../documents/compositionState";
 import { activeEditors, editsFor } from "../documents/editorStates";
 import { useDocuments } from "../documents/store";
 import { type DevboxLink, devboxLinkText } from "./devboxLinks";
+import { noteRequest } from "./noteRequest";
 import { linkPlacement, whyNoSubPage } from "./subPage";
 import { READ_ONLY } from "./whyLocked";
 
@@ -14,8 +14,7 @@ export interface Related {
 }
 
 /** The palette asks the screen of the note `path` for the dialog. */
-export const useRelatedAsk = create<{ path?: string }>(() => ({}));
-export const askRelated = (path: string) => useRelatedAsk.setState({ path });
+export const { ask: askRelated, useRequest: useRelatedAsk } = noteRequest();
 
 /**
  * Puts the link at the cursor the document has now, as one step of its own for the undo. Answers why it

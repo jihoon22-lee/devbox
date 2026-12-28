@@ -429,6 +429,7 @@ test("what the palette asks for opens the dialog of that note", async () => {
   showNotes(wire);
   await userEvent.click(await screen.findByRole("button", { name: "장애" }, { timeout: 15_000 }));
   await screen.findByRole("article", { name: "노트 장애" });
+  await waitFor(() => expect(note().getByRole("button", { name: "하위 페이지 추가" })).toBeEnabled());
   act(() => askSubPage(parent));
   expect(await screen.findByRole("dialog", { name: "하위 페이지 추가" })).toBeVisible();
 });

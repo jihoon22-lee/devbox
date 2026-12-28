@@ -17,6 +17,7 @@ import { useVaultNotes } from "./noteMemory";
 import { EDIT_FAILED, useNoteMode, whyNotView } from "./noteMode";
 import { noteKey, stem } from "./notePaths";
 import { useForgetFailedPlace } from "./notePlace";
+import { WAIT_FOR_EDITOR } from "./noteRequest";
 import s from "./notes.module.css";
 import { type NoteMode, useNoteViews } from "./noteViews";
 import { openNotePopout } from "./openNoteWindow";
@@ -79,6 +80,8 @@ export function NoteView({
   const favorite = favorites.includes(path);
   const subPage = useSubPage(path, popout, onOpen);
   const related = useLinkRelated(path);
+  // The body starts the import. The header only observes it so its link buttons wait for the editor.
+  const { View: body } = NoteBody.useScreen(false);
   const { mode, failed } = useNoteMode(path);
   const wide = useNoteViews((views) => views.wide);
   const online = useRpcSession().state === "ready";
@@ -152,7 +155,7 @@ export function NoteView({
         notes={candidates}
         popout={popout}
         onOpen={onOpen}
-        locked={subPage.locked}
+        locked={subPage.locked ?? (body ? undefined : WAIT_FOR_EDITOR)}
         onRelated={related.ask}
         onSubPage={subPage.ask}
       />

@@ -5,11 +5,9 @@ import { useCommands } from "../../shell/commands";
 import { useToasts } from "../../ui";
 import { openTarget } from "../../workbench/open";
 import { resetWorkbench, useWorkbench } from "../../workbench/store";
-import { useBlockMenuAsk } from "./blockRequests";
 import { NotesCommands } from "./NotesCommands";
 import { noteTarget } from "./notePaths";
 import { useNoteViews } from "./noteViews";
-import { useSubPageAsk } from "./subPage";
 import { noteSelection } from "./test-selection";
 import { holdNote, NotesWire } from "./test-wire";
 import { listShown, useNoteList } from "./useNoteList";
@@ -63,6 +61,9 @@ test("a popout window leaves the daily and new-note shortcuts to the main window
   window.history.replaceState(null, "", "/popout/note/a.md");
   const navigate = show();
   await act(ready);
+  act(() => noteSelection().select("a.md"));
+  for (const id of ["notes.subPage", "notes.related", "notes.blockMenu", "notes.insertBlock"])
+    expect(useCommands.getState().items.has(id)).toBe(false);
   fireEvent.keyDown(window, { code: "KeyD", ctrlKey: true, altKey: true });
   fireEvent.keyDown(window, { code: "KeyN", ctrlKey: true });
   await new Promise((done) => setTimeout(done, 20));
@@ -123,7 +124,9 @@ test("favourites follow what the daemon renamed, also a rename heard before the 
   localStorage.clear();
 });
 
-test("the palette asks the note pane in front for a sub-page", async () => {
+test("the palette waits for the editor before offering a link or creating a sub-page", async () => {
+  useNoteViews.setState({ modes: {}, last: "edit" });
+  useToasts.setState({ items: [] });
   show();
   await act(ready);
   const command = () => useCommands.getState().items.get("notes.subPage");
@@ -131,9 +134,12 @@ test("the palette asks the note pane in front for a sub-page", async () => {
   holdNote("a.md", "x");
   act(() => void openTarget(noteTarget("a.md")));
   expect(command()).toMatchObject({ label: "하위 페이지 추가", pane: true });
-  act(() => command()?.run());
-  expect(useSubPageAsk.getState().path).toBe("a.md");
-  useSubPageAsk.setState({ path: undefined });
+  for (const id of ["notes.subPage", "notes.related"]) act(() => useCommands.getState().items.get(id)!.run());
+  expect(useToasts.getState().items.map(({ title }) => title)).toEqual([
+    expect.stringMatching(/편집기.*다시/),
+    expect.stringMatching(/편집기.*다시/),
+  ]);
+  expect(wire.requests("notes.create")).toEqual([]);
 });
 
 test("the palette changes the view of the note pane in front, and its width", async () => {
@@ -156,17 +162,19 @@ test("the palette changes the view of the note pane in front, and its width", as
     "노트: 넓게 보기",
   ]);
   run("notes.blockMenu");
-  expect(useBlockMenuAsk.getState()).toMatchObject({ path: "a.md", insert: false });
   run("notes.insertBlock");
-  expect(useBlockMenuAsk.getState()).toMatchObject({ path: "a.md", insert: true });
-  useBlockMenuAsk.setState({ path: undefined });
+  expect(useToasts.getState().items.map(({ title }) => title)).toEqual([
+    expect.stringMatching(/편집기.*다시/),
+    expect.stringMatching(/편집기.*다시/),
+  ]);
   expect(loadMenu).not.toHaveBeenCalled();
   run("notes.view.source");
   expect(useNoteViews.getState().modes["a.md"]).toBe("source");
+  run("notes.blockMenu");
+  expect(useToasts.getState().items.at(-1)?.title).toBe("편집 보기에서 열 수 있습니다.");
   run("notes.view.read");
   expect(useNoteViews.getState().modes["a.md"]).toBe("read");
   run("notes.subPage");
-  expect(useSubPageAsk.getState().path).toBeUndefined();
   expect(useToasts.getState().items.at(-1)?.title).toBe("편집이나 원문 보기에서 넣을 수 있습니다.");
   run("notes.view.edit");
   act(() => wire.close());

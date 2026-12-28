@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useId, useRef, useState } from "react";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Banner, Button, Dialog } from "../../ui";
 import { startedHere } from "../../workbench/input";
@@ -155,12 +155,10 @@ export function useSubPage(path: string, popout: boolean, onOpen: (path: string)
   const [lost, setLost] = useKept<Lost[]>("subPage.lost", () => []);
   // The note opened in front while the dialog, which holds the focus, was still there.
   const made = useRef<string>(undefined);
-  const asked = useSubPageAsk((state) => state.path === path);
-  useEffect(() => {
-    if (!asked) return;
-    useSubPageAsk.setState({ path: undefined });
-    setAsking(true);
-  }, [asked]);
+  const ask = () => {
+    if (!whyNoSubPage(path)) setAsking(true);
+  };
+  useSubPageAsk(path, ask);
 
   // A popout takes no tabs: it goes on to the note.
   const openChild = (child: string, here: boolean) => {
@@ -246,9 +244,7 @@ export function useSubPage(path: string, popout: boolean, onOpen: (path: string)
   );
   return {
     locked,
-    ask: () => {
-      if (!whyNoSubPage(path)) setAsking(true);
-    },
+    ask,
     banner,
     dialog,
   };
