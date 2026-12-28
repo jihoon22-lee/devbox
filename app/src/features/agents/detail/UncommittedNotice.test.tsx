@@ -81,17 +81,17 @@ async function showDetail(state: Task["state"]) {
 }
 async function renderActions(item: Task, onInstruct = vi.fn(), rebase = true) {
   const wire = new ProjectWire({ trustNotRequired: true });
-  const node = (next: Task) => (
+  const node = (next: Task | null) => (
     <TooltipProvider>
       <RpcProvider client={wire.client}>
-        <AgentActions task={next} sessionAlive onInstruct={onInstruct} />
+        {next && <AgentActions task={next} sessionAlive onInstruct={onInstruct} />}
       </RpcProvider>
     </TooltipProvider>
   );
   const view = render(node(item));
   await waitFor(() => expect(wire.client.state).toBe("ready"));
   if (rebase && item.worktreePath && item.state !== "closed") await answerRebase(wire);
-  return { wire, rerender: (next: Task) => view.rerender(node(next)) };
+  return { wire, rerender: (next: Task | null) => view.rerender(node(next)) };
 }
 const noticeOf = async (text: string) => (await screen.findByText(text)).closest<HTMLElement>('[role="status"]')!;
 /** The query library tells React about an answer in a `setTimeout(0)`: wait for it before checking that nothing shows. */
@@ -188,6 +188,64 @@ test("the folder is read only once the rebase status shows that no rebase owns i
   expect(wire.requests("git.overview")).toHaveLength(0);
   await act(async () => wire.reply("agents.rebase_status", { owned: false, files: [] }));
   await waitFor(() => expect(wire.requests("git.overview")).toHaveLength(1));
+});
+
+test.each(["owned", "failed", "free"])("a returning tab waits for the new rebase status (%s)", async (result) => {
+  const item = task("a1", "idle");
+  const { wire, rerender } = await renderActions(item);
+  await waitFor(() => expect(wire.requests("git.overview")).toHaveLength(1));
+  await act(async () => wire.reply("git.overview", status(2)));
+  await noticeOf(NOTICE(2));
+
+  // Leave the RPC session and its cache in place while the tab is away.
+  rerender(null);
+  rerender(item);
+  await waitFor(() => expect(wire.requests("agents.rebase_status")).toHaveLength(2));
+  await delivered();
+  expect(wire.requests("git.overview")).toHaveLength(1);
+  expect(screen.queryByText(SHOWN)).toBeNull();
+
+  if (result === "free") {
+    await answerRebase(wire);
+    await waitFor(() => expect(wire.requests("git.overview")).toHaveLength(2));
+    expect(screen.queryByText(SHOWN)).toBeNull();
+    await act(async () => wire.reply("git.overview", status(1)));
+    expect(await noticeOf(NOTICE(1))).toBeInTheDocument();
+    return;
+  }
+  if (result === "owned") {
+    await answerRebase(wire, true);
+    await screen.findByText(/충돌 파일 1개/);
+  } else {
+    await act(async () => wire.fail("agents.rebase_status"));
+    await screen.findByRole("button", { name: "다시 확인" });
+  }
+  expect(wire.requests("git.overview")).toHaveLength(1);
+  expect(screen.queryByText(SHOWN)).toBeNull();
+  expect(screen.queryByRole("button", { name: "커밋 지시 작성" })).toBeNull();
+});
+
+test("a background rebase check keeps the focused notice until a check fails", async () => {
+  const { wire } = await renderActions(task("a1", "idle"));
+  await waitFor(() => expect(wire.requests("git.overview")).toHaveLength(1));
+  await act(async () => wire.reply("git.overview", status(2)));
+  const write = await screen.findByRole("button", { name: "커밋 지시 작성" });
+  write.focus();
+  fireEvent(window, new Event("visibilitychange"));
+  await waitFor(() => expect(wire.requests("agents.rebase_status")).toHaveLength(2));
+  await delivered();
+  expect(write).toHaveFocus();
+  await answerRebase(wire);
+  await delivered();
+  expect(write).toHaveFocus();
+  expect(wire.requests("git.overview")).toHaveLength(1);
+
+  fireEvent(window, new Event("visibilitychange"));
+  await waitFor(() => expect(wire.requests("agents.rebase_status")).toHaveLength(3));
+  await act(async () => wire.fail("agents.rebase_status"));
+  await screen.findByRole("button", { name: "다시 확인" });
+  expect(screen.queryByText(SHOWN)).toBeNull();
+  expect(write).not.toBeInTheDocument();
 });
 
 test("an owned rebase shows neither the notice nor its button", async () => {
