@@ -35,6 +35,85 @@ beforeEach(async () => {
 });
 afterEach(cleanup);
 
+test.each(["success", "unknown", "later edit", "refusal"])(
+  "checking CLI delivery only looks up the original receipt (%s)",
+  async (outcome) => {
+    const { wire, requests } = await open();
+    edit(words);
+    await submit();
+    const original = requests()[0]!;
+    await act(async () => wire.close());
+    await act(async () => wire.connect());
+    await submit();
+    expect(requests()).toHaveLength(1);
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "전송 결과 확인" })));
+    const lookup = requests()[1]!;
+    expect(lookup).toMatchObject({
+      type: "lookup",
+      clientRequestId: original.clientRequestId,
+      params: original.params,
+    });
+    expect(requests().filter((row) => row.type === "request")).toHaveLength(1);
+    if (outcome === "later edit") edit("계속 쓴 새 글");
+    const reply =
+      outcome === "unknown"
+        ? { error: { code: "result_unknown" } }
+        : outcome === "refusal"
+          ? { error: { code: "agents.bad_state" } }
+          : { result: task(id) };
+    await act(async () => wire.deliver({ type: "response", id: lookup.id, ...reply }));
+    if (outcome === "unknown") {
+      expect(button()).toBeDisabled();
+      expect(saved().cliAttempts[id]).toBe(original.clientRequestId);
+      expect(screen.getByRole("alert")).toHaveTextContent("이전 요청의 결과를 확인하지 못했습니다.");
+      expect(field()).toHaveValue(words);
+    } else if (outcome === "refusal") {
+      expect(button()).toBeEnabled();
+      expect(field()).toHaveValue(words);
+      expect(stampOf(id)).not.toBe(original.clientRequestId);
+    } else {
+      expect(field()).toHaveValue(outcome === "later edit" ? "계속 쓴 새 글" : "");
+      expect(saved().cliAttempts?.[id]).toBeUndefined();
+    }
+    expect(requests()).toHaveLength(2);
+  },
+);
+
+test.each(["request_capacity", "invalid_params", "hello_required"])(
+  "a failed lookup does not release the original attempt on %s",
+  async (code) => {
+    const { wire, requests } = await open();
+    edit(words);
+    await submit();
+    const original = requests()[0]!;
+    await act(async () => wire.close());
+    await act(async () => wire.connect());
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "전송 결과 확인" })));
+    const lookup = requests()[1]!;
+    expect(lookup.type).toBe("lookup");
+    await act(async () => wire.deliver({ type: "response", id: lookup.id, error: { code } }));
+    expect(saved().cliAttempts[id]).toBe(original.clientRequestId);
+    expect(button()).toBeDisabled();
+    await submit();
+    expect(requests()).toHaveLength(2);
+  },
+);
+
+test("a capacity refusal permits a new press without silently retrying", async () => {
+  const { wire, requests } = await open();
+  edit(words);
+  await submit();
+  const original = requests()[0]!;
+  await act(async () => wire.deliver({ type: "response", id: original.id, error: { code: "request_capacity" } }));
+  expect(screen.getByRole("alert")).toHaveTextContent("새 요청을 실행하지 않았습니다.");
+  expect(field()).toHaveValue(words);
+  expect(button()).toBeEnabled();
+  expect(requests()).toHaveLength(1);
+  await submit();
+  expect(requests()[1]?.type).toBe("request");
+  expect(requests()[1]?.clientRequestId).not.toBe(original.clientRequestId);
+});
+
 test("a closed window and a new daemon cannot repeat a CLI request without a new edit", async () => {
   const first = await open();
   edit(words);
@@ -71,7 +150,7 @@ test.each(["internal", "cancelled", "connection_lost", "result_unknown", "timeou
     const { wire } = await open();
     edit(words);
     const stamp = stampOf(id);
-    // Inject at the RPC boundary, including outcomes newer than the generated wire schema.
+    // Inject uncertain outcomes at the RPC boundary.
     const call = vi.spyOn(wire.client, "call").mockRejectedValueOnce(new RpcError(code as ErrorCode));
     await submit();
     await submit();

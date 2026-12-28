@@ -9,7 +9,7 @@ export interface CliAttempt {
 }
 
 /** An existing request can only be looked up. The daemon may have forgotten it after a restart. */
-export async function prepareCli(task: string, value: string): Promise<CliAttempt | undefined> {
+export async function prepareCli(task: string, value: string, checkOnly = false): Promise<CliAttempt | undefined> {
   const stamp = stampOf(task);
   const revision = useDrafts.getState().revisions[task];
   return writing(() => {
@@ -22,6 +22,12 @@ export async function prepareCli(task: string, value: string): Promise<CliAttemp
       sharedDraft(task) !== "same"
     )
       return;
+    if (checkOnly) {
+      // A delayed check must never reserve a fresh number or mark a new
+      // revision as submitted, even if the editor contains the same words.
+      if (!stamp || current.cliAttempts?.[task] !== stamp) return;
+      return { requestId: stamp, version: revision ?? 0, action: "verify" as const };
+    }
     // A draft created before shared revisions gets its first number under the same lock.
     if (!stamp && current.cliAttempts?.[task]) return;
     if (!stamp) current.set(task, value);
@@ -49,4 +55,5 @@ export const cliRefusals = new Set<ErrorCode>([
   "invalid_params",
   "method_not_found",
   "hello_required",
+  "request_capacity",
 ]);
