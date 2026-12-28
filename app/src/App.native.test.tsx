@@ -1,5 +1,6 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
 import { version } from "../package.json";
 import { App } from "./App";
 import { useApiTabs } from "./features/tools/api/store";
@@ -98,6 +99,60 @@ test("native_main_window_mounts_the_api_quit_prompt", async () => {
   } finally {
     view.unmount();
     useApiTabs.getState().reset();
+    Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+  }
+});
+
+test("native main starts quit, tray and gate listeners in the initial task and waits for registration", async () => {
+  Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {}, configurable: true });
+  const root = createRoot(document.createElement("div"));
+  vi.doMock("react-dom/client", () => ({ createRoot: () => root }));
+  vi.doMock("./shell/fileDrop", () => ({ refuseFileDrops: vi.fn() }));
+  const registrations = new Map<string, (() => void)[]>();
+  mocks.listen.mockReset().mockImplementation(
+    (name: string) =>
+      new Promise<() => void>((resolve) => {
+        const pending = registrations.get(name) ?? [];
+        pending.push(() => resolve(() => {}));
+        registrations.set(name, pending);
+      }),
+  );
+  const registered = async (event: string) => {
+    const pending = registrations.get(`devbox://${event}`) ?? [];
+    expect(pending.length).toBeGreaterThan(0);
+    await act(async () => {
+      for (const resolve of pending) resolve();
+    });
+  };
+  mocks.invoke.mockReset().mockImplementation(async (cmd) => {
+    if (cmd === "gate_status") return { state: "connecting", instance: "prod", revision: "1" };
+  });
+  try {
+    let started: string[] = [];
+    await act(async () => {
+      await import("./main");
+      // Sample before act flushes deferred work. StrictMode may register twice.
+      started = [...new Set(mocks.listen.mock.calls.map(([name]) => name))];
+    });
+    expect(started).toEqual(["devbox://prepare-quit", "devbox://palette", "devbox://gate"]);
+    expect(mocks.invoke).not.toHaveBeenCalled();
+    await registered("prepare-quit");
+    await registered("palette");
+    await registered("bottom-terminal");
+    expect(mocks.invoke).not.toHaveBeenCalled();
+    await registered("gate");
+    expect(mocks.invoke.mock.calls.map(([cmd]) => cmd)).toEqual(["gate_status"]);
+    await registered("cancel-quit");
+    expect(mocks.invoke.mock.calls.map(([cmd]) => cmd)).toEqual(["gate_status", "quit_window_ready"]);
+    await registered("quit");
+    for (const command of ["quit_window_ready", "app_intents_ready", "gate_status"]) {
+      expect(mocks.invoke.mock.calls.filter(([cmd]) => cmd === command)).toHaveLength(1);
+    }
+    expect(mocks.invoke).not.toHaveBeenCalledWith("rpc_attach", expect.anything());
+  } finally {
+    act(() => root.unmount());
+    vi.doUnmock("react-dom/client");
+    vi.doUnmock("./shell/fileDrop");
     Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
   }
 });
