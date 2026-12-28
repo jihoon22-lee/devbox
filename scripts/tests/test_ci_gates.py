@@ -21,6 +21,30 @@ def shell_after(job, step):
 
 
 class CiGates(unittest.TestCase):
+    def test_changes_checkout_keeps_history_and_only_materializes_gate_inputs(self):
+        for name, inputs in {
+            "ci.yml": ["/.github/workflows/"],
+            "windows.yml": ["/scripts/release.py", "/scripts/dogfood.py", "/Cargo.toml",
+                            "/app/package.json", "/app/src-tauri/Cargo.toml", "/app/src-tauri/tauri.conf.json"],
+        }.items():
+            with self.subTest(workflow=name):
+                job = jobs(name)["changes"]
+                checkout = job.split("uses: actions/checkout@v4\n", 1)[1].split("\n      - ", 1)[0]
+                self.assertIn("sparse-checkout-cone-mode: false\n", checkout)
+                self.assertIn("fetch-depth: 0\n", checkout)
+                self.assertNotIn("filter:", checkout)  # checkout's sparse mode selects blob:none
+                paths = checkout.split("sparse-checkout: |\n", 1)[1].split()
+                self.assertCountEqual(paths, ["/scripts/ci-scope.sh", *inputs])
+                self.assertIn("timeout-minutes: 5\n", job)
+                self.assertIn("run: bash scripts/ci-scope.sh", job)
+                self.assertNotIn("continue-on-error", job)
+                if name == "windows.yml":
+                    self.assertIn("ref: ${{ env.SOURCE_SHA }}\n", checkout)
+                    self.assertIn("run: python3 scripts/release.py\n", job)
+                else:
+                    self.assertNotIn("ref:", checkout)
+                    self.assertIn("uses: docker://rhysd/actionlint:", job)
+
     def check_gate(self, body, variables, *, require_skips=True):
         def passes(**values):
             env = dict(PATH=os.environ["PATH"], SCOPE="success", CODE="true",
