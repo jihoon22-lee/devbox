@@ -9,6 +9,7 @@ import { openTarget } from "../../workbench/open";
 import { resetWorkbench } from "../../workbench/store";
 import { AgentDataProvider } from "../agents/AgentData";
 import { task } from "../agents/test-fixtures";
+import { useAgentsUi } from "../agents/ui";
 import { ProjectDataProvider } from "../projects/ProjectData";
 import { ProjectWire } from "../projects/test-wire";
 import { useShellPanes } from "./shellPanes";
@@ -32,6 +33,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  useAgentsUi.setState({ detailTabs: {} });
   focusManager.setFocused(undefined);
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -111,6 +113,97 @@ test("an agent terminal with a recent live session shares the list on return", a
   await f.choose("작업 task");
   expect(screen.getByTestId("attached")).toHaveTextContent("t");
   expect(f.count()).toBe(1);
+});
+
+const stats = { items: [{ id: "task", changedFiles: 1, added: 1, removed: 0, ahead: 1, behind: 2 }], failures: [] };
+
+test("returning to the agent terminal keeps its Git count until the original poll deadline", async () => {
+  const f = await setup(true);
+  await f.choose("작업 task");
+  f.wire.reply("agents.git_stats", stats);
+  f.wire.reply("agents.rebase_status", { owned: false, files: [] });
+  f.wire.reply("agents.resources", { items: [] });
+  await advance();
+  await f.choose("b");
+  await advance(6500);
+  await f.choose("작업 task");
+  expect(screen.getByTestId("attached")).toHaveTextContent("t");
+  expect(screen.getByText("뒤처짐 2")).toBeInTheDocument();
+  expect(f.wire.requests("agents.rebase_status")).toHaveLength(2);
+  expect(f.wire.requests("agents.resources")).toHaveLength(2);
+  await advance(3400);
+  expect(f.wire.requests("agents.git_stats")).toHaveLength(1);
+  await advance(150);
+  expect(f.wire.requests("agents.git_stats")).toHaveLength(2);
+});
+
+test("returning to another task view still refreshes recent Git counts", async () => {
+  const f = await setup(true);
+  await f.choose("작업 task");
+  f.wire.reply("agents.git_stats", stats);
+  await advance();
+  await f.choose("b");
+  useAgentsUi.getState().setDetailTab("task", "instructions");
+  await f.choose("작업 task");
+  expect(screen.queryByTestId("attached")).not.toBeInTheDocument();
+  expect(f.wire.requests("agents.git_stats")).toHaveLength(2);
+});
+
+test("an agent terminal immediately checks missing, invalidated, failed and expired Git counts", async () => {
+  const f = await setup(true);
+  const count = () => f.wire.requests("agents.git_stats").length;
+  await f.choose("작업 task");
+  f.wire.reply("agents.git_stats", { items: [{ ...stats.items[0], id: "other" }], failures: [] });
+  await advance();
+  await f.choose("b");
+  await f.choose("작업 task");
+  expect(count()).toBe(2);
+  f.wire.reply("agents.git_stats", stats);
+  await advance();
+  await f.choose("b");
+  const subId = f.wire.sent.find((msg) => msg.topic === "agents.changed")!.id;
+  f.wire.deliver({ type: "event", subId, rev: "2", payload: { rev: "2" } });
+  await advance();
+  expect(count()).toBe(2);
+  await f.choose("작업 task");
+  expect(count()).toBe(3);
+  f.wire.fail("agents.git_stats");
+  await advance();
+  await f.choose("b");
+  await f.choose("작업 task");
+  expect(count()).toBe(4);
+  f.wire.reply("agents.git_stats", stats);
+  await advance();
+  await f.choose("b");
+  await advance(10_000);
+  expect(count()).toBe(4);
+  await f.choose("작업 task");
+  expect(count()).toBe(5);
+});
+
+test("a window shown again and a reconnect each reread recent agent Git counts", async () => {
+  let visible = true;
+  vi.spyOn(document, "visibilityState", "get").mockImplementation(() => (visible ? "visible" : "hidden"));
+  const f = await setup(true);
+  await f.choose("작업 task");
+  f.wire.reply("agents.git_stats", stats);
+  await advance();
+  await f.choose("b");
+  await f.choose("작업 task");
+  expect(f.wire.requests("agents.git_stats")).toHaveLength(1);
+  for (const shown of [false, true]) {
+    visible = shown;
+    fireEvent(document, new Event("visibilitychange"));
+    await advance();
+  }
+  expect(f.wire.requests("agents.git_stats")).toHaveLength(2);
+  f.wire.reply("agents.git_stats", stats);
+  await advance();
+  act(() => f.wire.close());
+  await advance();
+  act(() => f.wire.connect());
+  await advance();
+  expect(f.wire.requests("agents.git_stats")).toHaveLength(3);
 });
 
 test("shell and agent tab switches keep one terminal subscription beside the workbench", async () => {

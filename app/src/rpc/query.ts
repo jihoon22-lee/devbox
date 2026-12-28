@@ -37,7 +37,8 @@ export function useRpcQuery<M extends QueryMethod>(
   opts: {
     enabled?: boolean;
     staleTime?: UseQueryOptions<Methods[M]["result"], RpcError>["staleTime"];
-    refetchInterval?: number | false;
+    refetchOnMount?: UseQueryOptions<Methods[M]["result"], RpcError>["refetchOnMount"];
+    refetchInterval?: UseQueryOptions<Methods[M]["result"], RpcError>["refetchInterval"];
     refetchIntervalInBackground?: boolean;
     refetchOnWindowFocus?: boolean | "always";
   } = {},
@@ -46,7 +47,8 @@ export function useRpcQuery<M extends QueryMethod>(
   const enabled = (opts.enabled ?? true) && state === "ready";
   // An interval query is a display poll: it stops while the user cannot see this window.
   // `refetchIntervalInBackground: true` leaves the hidden behaviour to the caller.
-  const polls = typeof opts.refetchInterval === "number" && !opts.refetchIntervalInBackground;
+  const polls =
+    opts.refetchInterval !== undefined && opts.refetchInterval !== false && !opts.refetchIntervalInBackground;
   const paused = !usePageVisible(polls);
   const qc = useQueryClient();
   const keyHash = hashKey([method, params]);
@@ -80,6 +82,7 @@ export function useRpcQuery<M extends QueryMethod>(
     networkMode: "always",
     retry: false,
     ...(opts.staleTime === undefined ? {} : { staleTime: opts.staleTime }),
+    ...(opts.refetchOnMount === undefined ? {} : { refetchOnMount: opts.refetchOnMount }),
     refetchInterval: paused ? false : opts.refetchInterval,
     refetchIntervalInBackground: opts.refetchIntervalInBackground,
     ...(opts.refetchOnWindowFocus === undefined ? {} : { refetchOnWindowFocus: opts.refetchOnWindowFocus }),
