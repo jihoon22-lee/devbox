@@ -309,7 +309,10 @@ export function useTopicInvalidation<T extends keyof Topics>(
     const release = () => {
       for (const entry of member.paced) releasePacedKey(qc, entry);
     };
-    if (topic !== "runtime.changed" && topic !== "observe.problems.changed" && topic !== "notes.changed") {
+    // Every terminal observer watches the same whole list. A joining pane or a first ACK
+    // must not restart that read. Explicit resync, retry and reconnect still refresh it.
+    const terminal = topic === "terminal.changed";
+    if (!terminal && topic !== "runtime.changed" && topic !== "observe.problems.changed" && topic !== "notes.changed") {
       const off = client.subscribe(
         topic,
         (rev, payload) => {
@@ -336,7 +339,7 @@ export function useTopicInvalidation<T extends keyof Topics>(
     const shared: SharedTopic = current ?? { client, topic, members: new Set() };
     const allKeys = () => [...shared.members].flatMap((member) => member.keys);
     const allPaced = () => [...shared.members].flatMap((member) => member.paced);
-    const registered = current && current.acknowledged === client.welcomeCount && client.state === "ready";
+    const registered = !terminal && current && current.acknowledged === client.welcomeCount && client.state === "ready";
     const covered = registered ? allKeys() : undefined;
     const coveredPaced = registered ? new Set(allPaced()) : undefined;
     shared.members.add(member);
@@ -363,7 +366,7 @@ export function useTopicInvalidation<T extends keyof Topics>(
           void invalidateIfNewer(qc, allKeys(), null);
           readPaced(qc, allPaced(), null);
         },
-        { resyncOnSubscribe: true },
+        { resyncOnSubscribe: !terminal },
       );
     } else if (covered && !session.restoring) {
       void invalidateIfNewer(qc, member.keys, null, covered);

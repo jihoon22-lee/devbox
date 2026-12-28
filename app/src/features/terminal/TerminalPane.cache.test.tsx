@@ -13,7 +13,7 @@ import { ProjectDataProvider } from "../projects/ProjectData";
 import { ProjectWire } from "../projects/test-wire";
 import { useShellPanes } from "./shellPanes";
 import { openShell } from "./test-shells";
-import type { Session } from "./useSessions";
+import { type Session, useSessions } from "./useSessions";
 
 vi.mock("./TerminalView", () => ({
   TerminalView: ({ id }: { id: string }) => <div data-testid="attached">{id}</div>,
@@ -111,6 +111,67 @@ test("an agent terminal with a recent live session shares the list on return", a
   await f.choose("작업 task");
   expect(screen.getByTestId("attached")).toHaveTextContent("t");
   expect(f.count()).toBe(1);
+});
+
+test("shell and agent tab switches keep one terminal subscription beside the workbench", async () => {
+  const f = await setup(true);
+  const subscriptions = () => f.wire.sent.filter((msg) => msg.topic === "terminal.changed");
+  const first = subscriptions()[0]!;
+  for (const name of ["a", "작업 task", "b", "작업 task"]) await f.choose(name);
+  expect(screen.getByTestId("attached")).toHaveTextContent("t");
+  expect(subscriptions()).toHaveLength(1);
+  expect(f.wire.sent).not.toContainEqual({ type: "unsubscribe", subId: first.id });
+  expect(f.count()).toBe(1);
+});
+
+function WatchSession({ id }: { id: string }) {
+  const list = useSessions({ shownId: id, poll: false });
+  return <span data-testid={id}>{list.data?.rev}</span>;
+}
+
+test("a joining pane keeps an in-flight read across the initial ACK and a later resync", async () => {
+  const wire = new ProjectWire();
+  const page = (...ids: string[]) => (
+    <RpcProvider client={wire.client}>
+      {ids.map((id) => (
+        <WatchSession key={id} id={id} />
+      ))}
+    </RpcProvider>
+  );
+  const view = render(page());
+  await advance();
+  expect(wire.client.state).toBe("ready");
+  // ProjectWire acknowledges in a microtask. The first pane leaves while the second still needs that ACK.
+  view.rerender(page("a"));
+  view.rerender(page("a", "b"));
+  view.rerender(page("b"));
+  const subId = wire.sent.find((msg) => msg.topic === "terminal.changed")!.id;
+  expect(wire.client.diagnostics().subscriptions.waiting).toBe(1);
+  await advance();
+  expect(wire.sent.filter((msg) => msg.topic === "terminal.changed")).toHaveLength(1);
+  expect(wire.requests("terminal.list")).toHaveLength(1);
+  wire.reply("terminal.list", { rev: "1", items });
+  await advance();
+  expect(screen.getByTestId("b")).toHaveTextContent("1");
+
+  wire.deliver({ type: "resync", subId });
+  await advance();
+  const refresh = wire.request("terminal.list", 1);
+  view.rerender(page("b", "c"));
+  await advance();
+  expect(wire.sent).not.toContainEqual({ type: "cancel", id: refresh.id });
+  expect(wire.requests("terminal.list")).toHaveLength(2);
+  // A real change, unlike joining, must supersede the pending read for both panes.
+  wire.deliver({ type: "event", subId, rev: "3", payload: { rev: "3" } });
+  await advance();
+  expect(wire.sent).toContainEqual({ type: "cancel", id: refresh.id });
+  expect(wire.requests("terminal.list")).toHaveLength(3);
+  wire.reply("terminal.list", { rev: "3", items });
+  wire.deliver({ type: "response", id: refresh.id, result: { rev: "2", items } });
+  await advance();
+  for (const id of ["b", "c"]) expect(screen.getByTestId(id)).toHaveTextContent("3");
+  view.rerender(page());
+  expect(wire.sent.filter((msg) => msg.type === "unsubscribe")).toEqual([{ type: "unsubscribe", subId }]);
 });
 
 test("a focus refresh leaves buttons alone until the labels change", async () => {
