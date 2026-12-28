@@ -1,5 +1,5 @@
 import { Text as Doc } from "@codemirror/state";
-import { expect, onTestFinished, test } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { dressCallouts } from "./dressCallouts";
 import { pickedBlocks } from "./readMarks";
 import { sections } from "./readSections";
@@ -71,6 +71,21 @@ test.each(["direct", "forward", "backward"])(
     expect(picked()).toBe(line);
   },
 );
+
+test("an empty block at the same offset cannot claim a selected link", () => {
+  const line = "[링크](a.md)";
+  const { last, selection, picked, enter } = reader([
+    ["<div></div>", "<div></div>"],
+    [line, '<p><a href="a.md">링크</a></p>'],
+  ]);
+  const text = last.firstChild!;
+  selection.setBaseAndExtent(text, 0, text, 2);
+  expect(picked()).toBe(line);
+  enter("forward");
+  expect(document.activeElement).toHaveAttribute("data-href", "a.md");
+  expect(selection.toString()).toBe("링크");
+  expect(picked()).toBe(line);
+});
 
 test("entering a selected task keeps the far endpoint without rendering the intervening sections", () => {
   const { last, host, selection, picked, enter } = reader([
@@ -160,4 +175,36 @@ test.each(["첫", "둘"])("a raw HTML block keeps its source when selecting %s a
   expect(document.activeElement).toHaveAttribute("data-href", "a.md");
   expect(selection.toString()).toBe(word);
   expect(picked()).toBe(line);
+});
+
+test("resting text resolves repeated headings and paragraphs by position without creating each Text in JS", () => {
+  const created = vi.spyOn(document, "createTextNode");
+  onTestFinished(() => {
+    created.mockRestore();
+  });
+  const title = "## [반복](b.md)";
+  const body = "**&lt;img&gt;**";
+  const { last, selection, picked, enter } = reader([
+    ["## [반복](a.md)", '<h2><a href="a.md">반복</a></h2>'],
+    ["&lt;img&gt;", "<p>&lt;img&gt;</p>"],
+    [title, '<h2><a href="b.md">반복</a></h2>'],
+    ["앞", "<p>앞</p>"],
+    [body, "<p><strong>&lt;img&gt;</strong></p>"],
+  ]);
+  const eager = created.mock.calls.filter(([text]) => text === "반복" || text.includes("<img>"));
+  expect(last.querySelector("img, a")).toBeNull();
+  const paragraph = last.lastChild as Text;
+  const at = paragraph.data.indexOf("<img>");
+  expect(at).toBeGreaterThan(0);
+  selection.setBaseAndExtent(paragraph, at + 3, paragraph, at);
+  expect(picked()).toBe(body);
+  const heading = last.querySelectorAll("h2")[1]!.firstChild!;
+  selection.setBaseAndExtent(heading, 2, heading, 0);
+  expect(picked()).toBe(title);
+  enter("backward");
+  expect(document.activeElement).toHaveAttribute("data-href", "b.md");
+  expect(selection.anchorNode?.parentElement).toBe(document.activeElement);
+  expect(selection.anchorOffset).toBe(2);
+  expect(picked()).toBe(title);
+  expect(eager).toHaveLength(0);
 });

@@ -1,3 +1,5 @@
+import type { ReadBlock } from "./readMarks";
+
 export interface ReadingLine {
   at: number;
   text: string;
@@ -19,7 +21,6 @@ export interface ReadingText {
   offsets: Span[];
   heading?: string;
 }
-const spans = new WeakMap<Text, Span[]>();
 const entities: Record<string, string> = {
   "&lt;": "<",
   "&gt;": ">",
@@ -60,26 +61,36 @@ export function groupLines(lines: ReadingLine[], next: number, visible?: Map<num
   return groups;
 }
 
-export function restingText(groups: ReadingText[]): Node[] {
-  return groups.map(({ value, offsets, heading }) => {
-    const node = document.createTextNode(value);
-    spans.set(node, offsets);
-    if (!heading) return node;
+/** append and replaceChildren insert strings as text without returning each leaf to JS. */
+export function restingText(groups: readonly ReadingText[]): (string | HTMLElement)[] {
+  return groups.map(({ value, heading }) => {
+    if (!heading) return value;
     // The scanner accepts only h1 through h6 here; links and controls
     // are installed by the sanitized, fully rendered version only.
     const element = document.createElement(heading);
-    element.append(node);
+    element.append(value);
     return element;
   });
 }
 
-export function restingSpan(node: Text, offset: number) {
-  return spans.get(node)?.find(({ start, stop }) => start <= offset && offset <= stop);
+/** Each group has one direct child, at most 36 per section. Position
+ * distinguishes equal headings or paragraphs without indexing their Text nodes. */
+function spans(node: Text, mark: ReadBlock) {
+  const heading = node.parentElement instanceof HTMLHeadingElement ? node.parentElement : undefined;
+  const child = heading ?? node;
+  if (child.parentElement !== mark.element) return [];
+  let index = 0;
+  for (let prev = child.previousSibling; prev; prev = prev.previousSibling) index++;
+  const group = mark.resting?.[index];
+  return group && group.heading === heading?.localName && group.value === node.data ? group.offsets : [];
 }
 
-export function selectedLines(node: Text, range: Range) {
-  const saved = spans.get(node);
-  if (!saved) return;
+export function restingSpan(node: Text, offset: number, mark: ReadBlock) {
+  return spans(node, mark).find(({ start, stop }) => start < stop && start <= offset && offset <= stop);
+}
+
+export function selectedLines(node: Text, range: Range, mark: ReadBlock) {
+  const saved = spans(node, mark);
   const lo = node === range.startContainer ? range.startOffset : 0;
   const hi = node === range.endContainer ? range.endOffset : node.length;
   return saved.filter(

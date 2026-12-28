@@ -24,7 +24,8 @@ function character(source: string, at: number, visible: string) {
 
 /** Only focus may replace a selected section. Match each endpoint by source
  * block and exact visible text while the sanitized content is still detached. */
-export function mapRestingSelection(box: HTMLElement, content: DocumentFragment, rows: ReadBlock[]) {
+export function mapRestingSelection(mark: ReadBlock, content: DocumentFragment, rows: ReadBlock[]) {
+  const box = mark.element;
   const selection = box.ownerDocument.getSelection();
   if (!selection || selection.rangeCount !== 1 || selection.isCollapsed) return;
   const range = selection.getRangeAt(0);
@@ -32,7 +33,7 @@ export function mapRestingSelection(box: HTMLElement, content: DocumentFragment,
     if (!node) return;
     if (!box.contains(node)) return { node, offset };
     if (!(node instanceof Text)) return;
-    const span = restingSpan(node, offset);
+    const span = restingSpan(node, offset, mark);
     if (!span) return;
     const index = rows.findIndex(({ at }) => at === span.at);
     if (index < 0) return;

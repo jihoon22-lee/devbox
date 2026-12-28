@@ -2,12 +2,14 @@
 
 import type { Text as Doc } from "@codemirror/state";
 import { bySource } from "./blockIndex";
-import { selectedLines } from "./restingText";
+import { type ReadingText, selectedLines } from "./restingText";
 
 /** A top-level block of the note: where its source begins and what shows it. */
 export interface ReadBlock {
   at: number;
   element: HTMLElement;
+  /** Groups displayed by this reader while the section is off screen. */
+  resting?: readonly ReadingText[];
 }
 
 const NAME_CHARS = 80;
@@ -108,12 +110,12 @@ export function pickedBlocks(root: HTMLElement, blocks: readonly ReadBlock[], do
     const text = root.contains(range.commonAncestorContainer) ? selection.toString() : inside.toString();
     return text.trim() ? text : "";
   }
-  const starts = new Map<Node, number>();
+  const starts = new Map<Node, ReadBlock>();
   for (const [i, row] of blocks.entries()) {
     // Only windowed notes guarantee top-level marks in source order.
     if (outer(row).parentElement?.hasAttribute("data-reading-section"))
-      visitBlock(blocks, i, (node) => starts.set(node, row.at));
-    else starts.set(row.element, row.at);
+      visitBlock(blocks, i, (node) => starts.set(node, row));
+    else starts.set(row.element, row);
   }
   const nodes = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, (node) => {
     if (node instanceof Text || node instanceof HTMLImageElement || node instanceof HTMLHRElement)
@@ -133,21 +135,21 @@ export function pickedBlocks(root: HTMLElement, blocks: readonly ReadBlock[], do
   let last = -1;
   let restingEnd = -1;
   while (nodes.nextNode()) {
-    if (!picked(nodes.currentNode, range)) continue;
-    let node: Node | null = nodes.currentNode;
-    const resting = node instanceof Text && selectedLines(node, range);
-    if (resting) {
-      for (const span of resting) {
+    const target = nodes.currentNode;
+    if (!picked(target, range)) continue;
+    let node: Node | null = target;
+    while (node && !starts.has(node)) node = node.parentNode;
+    if (!node) continue;
+    const block = starts.get(node)!;
+    if (block.resting && target instanceof Text) {
+      for (const span of selectedLines(target, range, block)) {
         from = Math.min(from, span.at);
         restingEnd = Math.max(restingEnd, span.end);
       }
       continue;
     }
-    while (node && !starts.has(node)) node = node.parentNode;
-    if (!node) continue;
-    const at = starts.get(node)!;
-    from = Math.min(from, at);
-    last = Math.max(last, at);
+    from = Math.min(from, block.at);
+    last = Math.max(last, block.at);
   }
   if (last < 0 && restingEnd < 0) return "";
   // In a raw table the marks do not come in the order of the text.

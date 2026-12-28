@@ -72,15 +72,15 @@ export function readWindow(
   const slots = sections.map((part, i) => {
     const box = document.createElement("div");
     box.dataset.readingSection = String(i);
-    const mark = { at: part.at, element: box };
+    const mark: ReadBlock = { at: part.at, element: box };
     marks.push(mark);
     const rest = (shown?: ReadBlock[]) => {
-      const groups = restingCallouts(part, result.html, decorate, shown);
+      mark.resting = restingCallouts(part, result.html, decorate, shown);
       box.dataset.resting = "";
       box.style.height = part.height + "px";
       if (part.controls) box.tabIndex = 0;
       else box.removeAttribute("tabindex");
-      box.replaceChildren(...restingText(groups));
+      box.replaceChildren(...restingText(mark.resting));
     };
     fragment.append(box);
     return {
@@ -117,11 +117,12 @@ export function readWindow(
       }
     }
     if (entry) {
-      entry.restore = mapRestingSelection(box, content, rows);
+      entry.restore = mapRestingSelection(slot.mark, content, rows);
       if (!entry.restore) return false;
       expanded.delete(box);
       box.removeAttribute("data-selection-end");
     }
+    slot.mark.resting = undefined;
     box.removeAttribute("data-resting");
     if (box === host.ownerDocument.activeElement) box.tabIndex = -1;
     else box.removeAttribute("tabindex");
