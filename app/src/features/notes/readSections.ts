@@ -8,6 +8,7 @@ export interface Section {
   height: number;
   groups: ReadingText[];
   controls?: boolean;
+  tasks?: boolean;
   callouts?: { lines: ReadingLine[]; next: number };
 }
 const layouts = new WeakMap<RenderedNote, Section[] | null>();
@@ -142,12 +143,9 @@ function scan(html: string): Section[] | null {
       if (part) {
         // Only keyboard destinations need an off-screen tab stop. Link attributes
         // and check marks still go through the sanitizer when they come on screen.
-        if (
-          (tag === "a" && / (?:href|data-wiki)="/.test(html.slice(start, next))) ||
-          (tag === "span" && html.startsWith('<span data-task="', start)) ||
-          tag === "summary"
-        )
+        if ((tag === "a" && / (?:href|data-wiki)="/.test(html.slice(start, next))) || tag === "summary")
           part.controls = true;
+        if (tag === "span" && html.startsWith('<span data-task="', start)) part.tasks = true;
         if (tag === "tr" || tag === "li" || tag === "br") part.height += 22;
         if (tag === "pre" || tag === "blockquote") part.height += 48;
         if (tag === "img") part.height += 70;

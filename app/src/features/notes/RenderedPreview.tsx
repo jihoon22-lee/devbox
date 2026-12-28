@@ -68,14 +68,17 @@ export function RenderedPreview({
   );
   const installed = useRef<RenderedNote | undefined>(undefined);
   const off = locked !== undefined || !onTask;
+  const windowTasks = useRef<ReturnType<typeof readWindow>["setTasks"] | undefined>(undefined);
   const setBoxes = useRef<(node?: HTMLElement) => void>(() => {});
   useLayoutEffect(() => {
     setBoxes.current = (node) => {
+      const disabled = off || installed.current !== result;
+      if (!node && windowTasks.current) return windowTasks.current(!disabled, setBoxes.current);
       for (const box of (node ?? host.current)?.querySelectorAll<HTMLInputElement>("input[data-task]") ?? []) {
         if (box.closest("[data-database-host]")) continue;
         const done = installed.current === result ? checked?.get(Number(box.dataset.task)) : undefined;
         if (done !== undefined) box.checked = done;
-        box.disabled = off || installed.current !== result;
+        box.disabled = disabled;
         box.title = locked ?? "";
       }
     };
@@ -111,7 +114,14 @@ export function RenderedPreview({
           },
           end,
         );
-        release.current = windowed.stop;
+        windowTasks.current = windowed.setTasks;
+        release.current = () => {
+          windowTasks.current = undefined;
+          windowed.stop();
+        };
+        // A database may have held focus across a lock change. Use the latest
+        // settings before onDrawn can prepare the first window.
+        setBoxes.current();
         drawn.current?.(windowed.marks, windowed.prepare);
         windowed.start();
         return;

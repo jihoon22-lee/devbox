@@ -67,6 +67,9 @@ export function readWindow(
   const checkboxes = new Map<string, boolean>();
   const folded = new Map<number, boolean[]>();
   const active = new Set<number>();
+  // A shared layout can be open in two readers with different editing rights.
+  const taskStops = new Set<HTMLElement>();
+  let tasksEnabled = true;
   let live = true;
   const slots = sections.map((part, i) => {
     const box = document.createElement("div");
@@ -83,6 +86,11 @@ export function readWindow(
   });
   host.dataset.windowed = "";
 
+  function tabStop(box: HTMLElement, enabled: boolean | undefined) {
+    if (enabled) box.tabIndex = 0;
+    else box.removeAttribute("tabindex");
+  }
+
   function rest(i: number, previews?: QuotePreviews) {
     const { part, box, mark, blocks } = slots[i]!;
     mark.resting = restingCallouts(part, result.html, decorate, blocks, previews);
@@ -91,8 +99,8 @@ export function readWindow(
     box.setAttribute("data-resting", "");
     if (box.hasAttribute("style")) box.style.height = part.height + "px";
     else box.setAttribute("style", `height: ${part.height}px`);
-    if (part.controls) box.tabIndex = 0;
-    else box.removeAttribute("tabindex");
+    if (part.tasks && !part.controls) taskStops.add(box);
+    tabStop(box, part.controls || (part.tasks && tasksEnabled));
     box.replaceChildren(...restingText(mark.resting));
   }
 
@@ -123,6 +131,7 @@ export function readWindow(
       expanded.delete(box);
       box.removeAttribute("data-selection-end");
     }
+    taskStops.delete(box);
     slot.mark.resting = undefined;
     box.removeAttribute("data-resting");
     if (box === host.ownerDocument.activeElement) box.tabIndex = -1;
@@ -302,6 +311,13 @@ export function readWindow(
   return {
     marks,
     prepare,
+    setTasks(enabled: boolean, update: (box: HTMLElement) => void) {
+      if (tasksEnabled !== enabled) {
+        tasksEnabled = enabled;
+        for (const box of taskStops) tabStop(box, enabled);
+      }
+      for (const index of active) update(slots[index]!.box);
+    },
     // Let the reader restore its anchor before choosing a default window.
     start() {
       if (live && !initialized) reveal(0);
@@ -319,6 +335,7 @@ export function readWindow(
       marks.length = 0;
       slots.length = 0;
       active.clear();
+      taskStops.clear();
       expanded.clear();
       host.replaceChildren();
     },
