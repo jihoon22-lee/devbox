@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { compareRev } from "../../rpc/query";
 import { useRpc } from "../../rpc/RpcProvider";
 import { useLayout } from "../../shell/layout";
@@ -9,11 +9,12 @@ import { startedHere } from "../../workbench/input";
 import { interrupted } from "../../workbench/open";
 import { useCurrentProject } from "../projects/store";
 import { ensureBottomSession, projectKey, readBottomSession, rememberBottomSession } from "./bottomSession";
+import { useCreateRecovery } from "./CreateRecovery";
 import { ShellElsewhere } from "./ShellElsewhere";
 import { useShellPlace } from "./shown";
 import { demoteBottom } from "./shownPlaces";
 import { TerminalView } from "./TerminalView";
-import { useCreateSession, useSessions } from "./useSessions";
+import { type NewSession, useSessions } from "./useSessions";
 
 /** Everything and unlinked share the one shell that belongs to no project. */
 const bottomKey = (projectId: string | null) => (projectId ? projectKey(projectId) : "none");
@@ -69,12 +70,24 @@ export function BottomTerminal() {
   );
 }
 function ProjectBottomTerminal({ projectId }: { projectId: string | null }) {
+  const recovery = useCreateRecovery();
   const client = useRpc();
   const project = bottomKey(projectId);
   const list = useSessions();
-  const create = useCreateSession();
-  const createRef = useRef(create);
-  createRef.current = create;
+  const params = useMemo<NewSession>(
+    () => ({
+      projectId,
+      cwd: null,
+      title: "하단",
+      command: null,
+      attachZellij: null,
+    }),
+    [projectId],
+  );
+  const actions = useRef(recovery);
+  actions.current = recovery;
+  const [attempt, setAttempt] = useState<Promise<string>>();
+  const retry = useRef(false);
   const [id, setId] = useState(() => readBottomSession(client, project));
   const [error, setError] = useState(false);
   const [ended, setEnded] = useState(false);
@@ -86,9 +99,10 @@ function ProjectBottomTerminal({ projectId }: { projectId: string | null }) {
   const createdRev = useRef<string | undefined>(undefined);
   const confirmed = useRef<string | undefined>(undefined);
   snapshot.current = list;
-  const canPrepare = !!list.data && !list.isError && !list.isFetching;
+  const canPrepare =
+    client.state === "ready" && list.isFetchedAfterMount && !!list.data && !list.isError && !list.isFetching;
   useEffect(() => {
-    if (!canPrepare || prepared || ended || error) return;
+    if (!canPrepare || prepared || ended || error || attempt) return;
     setPrepared(false);
     const remembered = readBottomSession(client, project);
     if (remembered && snapshot.current.items.some((session) => session.id === remembered && session.alive)) {
@@ -98,18 +112,20 @@ function ProjectBottomTerminal({ projectId }: { projectId: string | null }) {
       return;
     }
     if (attachOnly) return;
-    let disposed = false;
+    if (!retry.current && actions.current.uncertain(params)) {
+      setError(true);
+      return;
+    }
+    retry.current = false;
     createdRev.current = snapshot.current.data?.rev;
-    void ensureBottomSession(client, project, async () => {
-      const session = await createRef.current({
-        projectId,
-        cwd: null,
-        title: "하단",
-        command: null,
-        attachZellij: null,
-      });
-      return session.id;
-    })
+    setAttempt(ensureBottomSession(client, project, async () => (await actions.current.create(params)).id));
+  }, [client, project, params, canPrepare, prepared, ended, error, attachOnly, attempt]);
+  // A poll or reconnect can change the list before the attempt settles. Keep observing the
+  // same promise until the user explicitly requests another attempt.
+  useEffect(() => {
+    if (!attempt) return;
+    let disposed = false;
+    void attempt
       .then((created) => {
         if (!disposed) {
           setId(created);
@@ -122,7 +138,7 @@ function ProjectBottomTerminal({ projectId }: { projectId: string | null }) {
     return () => {
       disposed = true;
     };
-  }, [client, project, projectId, canPrepare, prepared, ended, error, attachOnly]);
+  }, [attempt]);
   useEffect(() => {
     if (!prepared || !id || !list.data || list.isError || list.isFetching) return;
     const session = list.items.find((item) => item.id === id);
@@ -141,6 +157,8 @@ function ProjectBottomTerminal({ projectId }: { projectId: string | null }) {
     }
   }, [client, project, prepared, id, list.data, list.items, list.isError, list.isFetching]);
   const retryCreate = () => {
+    setAttempt(undefined);
+    retry.current = true;
     request(true);
     setError(false);
     setEnded(false);
@@ -155,6 +173,7 @@ function ProjectBottomTerminal({ projectId }: { projectId: string | null }) {
   useLayoutEffect(() => {
     if (list.isError) demoteBottom();
   }, [list.isError]);
+  if (recovery.dialog) return recovery.dialog;
   if (list.isError)
     return (
       <ErrorState
@@ -165,8 +184,18 @@ function ProjectBottomTerminal({ projectId }: { projectId: string | null }) {
   if (error || ended)
     return (
       <ErrorState
-        title={ended ? "하단 터미널이 끝났습니다" : "하단 터미널을 만들지 못했습니다"}
-        action={<Button onClick={retryCreate}>다시 시도</Button>}
+        title={
+          ended
+            ? "하단 터미널이 끝났습니다"
+            : recovery.uncertain(params)
+              ? "하단 터미널이 열렸는지 확인하지 못했습니다. 다시 시도를 누르면 이전 요청을 확인합니다."
+              : "하단 터미널을 만들지 못했습니다"
+        }
+        action={
+          <Button disabled={client.state !== "ready"} onClick={retryCreate}>
+            다시 시도
+          </Button>
+        }
       />
     );
   if (id && prepared && place.elsewhere) return <ShellElsewhere at={place.elsewhere} from="bottom" onTake={takeHere} />;
