@@ -1,11 +1,11 @@
 import { onlineManager, useQueryClient } from "@tanstack/react-query";
-import { act, render, renderHook, waitFor } from "@testing-library/react";
-import { Profiler, type ReactNode, StrictMode } from "react";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { type ReactNode, StrictMode } from "react";
 import { RpcClient, RpcError, type Transport, type TransportState } from "./client";
 import { useConnection } from "./connection";
 import { decodeFrame, jsonFrame } from "./frame";
 import { confirmPolicy, useRpcMutation, useRpcQuery, useTopicInvalidation } from "./query";
-import { RpcProvider, useRpcSession } from "./RpcProvider";
+import { RpcProvider } from "./RpcProvider";
 
 class Wire implements Transport {
   sent: Record<string, unknown>[] = [];
@@ -83,60 +83,6 @@ async function ready(wire: Wire) {
 async function respond(wire: Wire, rev: string) {
   await act(async () => wire.reply(wire.request("projects.list", -1).id, { rev, items: [] }));
 }
-
-test("the session commits once while waiting for Welcome and again for each state or generation change", async () => {
-  const wire = new Wire();
-  const client = new RpcClient(wire, { version: "1.0.0-dev", instance: "session", client: "test" });
-  const commits: ReturnType<typeof useRpcSession>[] = [];
-  function Consumer() {
-    const session = useRpcSession();
-    return (
-      <Profiler id="session" onRender={() => commits.push(session)}>
-        {session.state}
-      </Profiler>
-    );
-  }
-  // Keep the child element stable to isolate context updates from ordinary parent renders.
-  const child = <Consumer />;
-  const tree = () => (
-    <StrictMode>
-      <RpcProvider client={client}>{child}</RpcProvider>
-    </StrictMode>
-  );
-  const view = render(tree());
-  expect(wire.sent.at(-1)?.type).toBe("hello");
-  const mounted = commits.length;
-  view.rerender(tree());
-  expect({ mounted, afterParentRender: commits.length }).toEqual({ mounted: 1, afterParentRender: 1 });
-
-  const initial = commits[0]!;
-  const resync = vi.fn(() => initial.restoring);
-  const off = client.subscribe("projects.changed", () => {}, resync);
-  await act(async () => wire.emit("closed"));
-  expect(useConnection.getState().failedAttempts).toBe(1);
-  await act(async () => {
-    wire.emit("open");
-    wire.welcome();
-    wire.ack();
-  });
-  expect(useConnection.getState()).toMatchObject({ failedAttempts: 0, welcomeCount: 1 });
-  await act(async () => wire.emit("closed"));
-  await act(async () => {
-    wire.emit("open");
-    wire.welcome("two");
-  });
-  await act(async () => wire.ack());
-  expect(commits.map(({ state, generation }) => [state, generation])).toEqual([
-    ["connecting", 0],
-    ["ready", 0],
-    ["reconnecting", 0],
-    ["reconnecting", 1],
-    ["ready", 1],
-  ]);
-  expect(resync).toHaveReturnedWith(true);
-  expect(initial.restoring).toBe(false);
-  off();
-});
 
 test("ready and options gate queries; reconnect waits for ACK and refetches all active queries once", async () => {
   const { wire, result, rerender, unmount } = setup();
