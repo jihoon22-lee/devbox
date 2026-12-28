@@ -53,7 +53,8 @@ export function useNoteScreen(path: string, docId: string | undefined, wanted: N
         mode: wanted,
         change: {
           place,
-          effect: place && placeEffect(place),
+          // The reader uses kept.current. A hidden editor cannot measure a scroll target.
+          effect: place && wanted !== "read" ? placeEffect(place) : undefined,
           // A failure takes the focus from nobody.
           focus: !!area.current?.contains(document.activeElement) || (!failed && holdsFocus()),
         },

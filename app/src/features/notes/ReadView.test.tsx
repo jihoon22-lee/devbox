@@ -385,6 +385,23 @@ test("a new task made in the middle of a syllable gets it, and the note keeps it
   expect(viewOf().state.doc.toString()).toBe(`${NOTE}하`);
 });
 
+test.each(["원문", "편집"])("only scrolls the visible editor when returning from reading to %s", async (name) => {
+  await openDrawn();
+  const switchToEditor = async () => {
+    fireEvent.click(screen.getByRole("button", { name }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "읽기" })).toBeNull());
+  };
+  await switchToEditor();
+  const before = viewOf().state.doc;
+  const scroll = vi.spyOn(EditorView, "scrollIntoView");
+  fireEvent.click(screen.getByRole("button", { name: "읽기" }));
+  await screen.findByRole("region", { name: "읽기" });
+  expect(scroll.mock.calls.some(([, options]) => options?.y === "start")).toBe(false);
+  await switchToEditor();
+  expect(scroll.mock.calls.some(([, options]) => options?.y === "start")).toBe(true);
+  expect(viewOf().state.doc).toBe(before);
+});
+
 test("a large unchanged note reuses one drawing across mode switches, never across edits", async () => {
   const first = "# 처음\n\n" + "긴 본문\n".repeat(4_000);
   wire.docs.write(noteKey("a.md"), first);
