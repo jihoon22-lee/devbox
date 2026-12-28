@@ -3,6 +3,9 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcError } from "../../rpc/client";
 import { jsonFrame } from "../../rpc/frame";
 import { RpcProvider } from "../../rpc/RpcProvider";
+import { useDocuments } from "../documents/store";
+import { createSlot } from "./database/slot";
+import { noteKey } from "./notePaths";
 import { Preview } from "./Preview";
 import { RenderedPreview } from "./RenderedPreview";
 import { holdNote, NotesWire } from "./test-wire";
@@ -64,6 +67,60 @@ async function shown() {
 test("the render request carries the note path so relative images resolve from its folder", async () => {
   await shown();
   expect(wire.requests("notes.render")).toEqual([{ path: "sub/a.md", text: "# a" }]);
+});
+
+test("an offline preview keeps its drawing only at the path that supplied it", async () => {
+  const preview = (path: string) => (
+    <RpcProvider client={wire.client}>
+      <Preview path={path} onOpenNote={opened} />
+    </RpcProvider>
+  );
+  const view = render(preview("sub/a.md"));
+  const link = await screen.findByRole("link", { name: "note b" });
+  await act(async () => wire.close());
+  expect(link).toBeInTheDocument();
+  const doc = useDocuments.getState().find(noteKey("sub/a.md"))!;
+  act(() => {
+    useDocuments.setState({ docs: { [doc.id]: { ...doc, key: noteKey("a.md") } } });
+    view.rerender(preview("a.md"));
+  });
+  expect(link).not.toBeInTheDocument();
+  await act(async () => wire.connect());
+  await screen.findByRole("link", { name: "note b" });
+  expect(wire.requests("notes.render").at(-1)).toEqual({ path: "a.md", text: "# a" });
+});
+
+test("old links and pictures expire while database focus holds the previous drawing in place", () => {
+  const database = createSlot();
+  const cell = database.host.appendChild(document.createElement("input"));
+  const body = (name: string) => ({
+    html: `<a href="${name}.md">${name}</a><img src="data:image/png;base64,AA" alt="${name}"><pre><code class="language-devbox-db">{}</code></pre>`,
+    mermaid: [],
+  });
+  const preview = (name?: string) => (
+    <RenderedPreview database={database} result={name ? body(name) : undefined} onNoteLink={opened} tabIndex={0} />
+  );
+  const view = render(preview("이전"));
+  const link = screen.getByRole("link");
+  const image = screen.getByAltText("이전");
+  const icon = database.host.appendChild(document.createElement("img"));
+  expect(image).toBeVisible();
+  cell.focus();
+  for (const name of [undefined, "새로"]) {
+    view.rerender(preview(name));
+    expect(cell).toHaveFocus();
+    expect(icon).toBeVisible();
+    expect(link).toBeInTheDocument();
+    expect(image).not.toBeVisible();
+    fireEvent.click(link);
+    fireEvent.keyDown(link, { key: "Enter" });
+    expect(opened).not.toHaveBeenCalled();
+  }
+  act(() => screen.getByRole("region").focus());
+  expect(image).not.toBeInTheDocument();
+  expect(screen.getByAltText("새로")).toBeVisible();
+  fireEvent.click(screen.getByRole("link", { name: "새로" }));
+  expect(opened).toHaveBeenCalledExactlyOnceWith({ kind: "md", href: "새로.md" });
 });
 
 test("closing a preview cancels only the unanswered render", async () => {

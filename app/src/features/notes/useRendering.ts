@@ -70,7 +70,10 @@ export function useRendering(
 ): Rendering {
   const { client, state } = useRpcSession();
   const online = state === "ready";
-  const [shown, setShown] = useState<{ drawing?: Drawing; error?: { docId: string; text: string } }>({});
+  const [shown, setShown] = useState<{
+    drawing?: Drawing;
+    error?: { docId: string; path: string; text: string };
+  }>({});
   const last = useRef<Drawing>(undefined);
   type Entry = { drawing: Drawing; client: typeof client };
   const recent = useRef<Entry>(undefined);
@@ -162,7 +165,10 @@ export function useRendering(
           const e = failure instanceof RpcError ? failure : new RpcError("internal");
           if (e.code === "connection_lost") return;
           failed = text;
-          setShown((before) => ({ ...before, error: { docId, text: messageText(e.code, e.detail, e.diagnosticId) } }));
+          setShown((before) => ({
+            ...before,
+            error: { docId, path, text: messageText(e.code, e.detail, e.diagnosticId) },
+          }));
         },
       );
     });
@@ -190,7 +196,12 @@ export function useRendering(
     };
   }, [client, online, path, docId, on, now, offline]);
 
-  const drawing = shown.drawing?.docId === docId ? shown.drawing : undefined;
+  // A move keeps the document and its reading position, but changes relative links and pictures.
+  // Forget the old answer even if the note moves back before the next request finishes.
+  const owner = shown.drawing ?? shown.error;
+  const moved = owner && (owner.docId !== docId || owner.path !== path);
+  if (moved) setShown({});
+  const { drawing, error } = moved ? {} : shown;
   const why = useWhyLocked(path);
   const stale = useDocuments((docs) => {
     if (!drawing) return false;
@@ -201,7 +212,7 @@ export function useRendering(
   });
   return {
     drawing,
-    error: shown.error?.docId === docId ? shown.error?.text : undefined,
+    error: error?.text,
     again: () => ask.current?.(),
     locked: why ?? (stale ? "" : undefined),
     onTask(at, checked) {

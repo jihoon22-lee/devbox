@@ -195,22 +195,74 @@ test("a drawing that comes when another note is shown is dropped", async () => {
   expect(page()).toHaveTextContent(/^다른 글$/);
 });
 
+async function move(view: Awaited<ReturnType<typeof open>>, old: string, path: string, rev = "2") {
+  const from = noteKey(old);
+  const to = noteKey(path);
+  await act(async () => {
+    wire.docs.move(from, to);
+    wire.emit("documents.moved", { from, to }, rev);
+    await useDocuments.getState().settled();
+    view.rerender(screenOf(path));
+  });
+}
+
 test("of two answers in the wrong order the one asked for last stays", async () => {
   hold();
   const view = await open();
   await asked(1);
   // A new name asks again at once: relative pictures are found from it.
-  const to = noteKey("sub/a.md");
-  await act(async () => {
-    wire.docs.move(noteKey("a.md"), to);
-    wire.emit("documents.moved", { from: noteKey("a.md"), to });
-    await useDocuments.getState().settled();
-    view.rerender(screenOf("sub/a.md"));
-  });
+  await move(view, "a.md", "sub/a.md");
   await asked(2);
   await waiting[1]?.answer({ html: "<p>나중 것</p>", mermaid: [] });
   await waiting[0]?.answer({ html: "<p>먼저 것</p>", mermaid: [] });
   expect(page()).toHaveTextContent(/^나중 것$/);
+});
+
+test("a moved note waits for its own links and boxes and keeps the reading position through a retry", async () => {
+  const drawing = drawLines({ text: NOTE });
+  drawing.html += '<a href="b.md">다음</a><img alt="그림" src="data:image/png;base64,AAAA">';
+  wire.handlers["notes.render"] = () => drawing;
+  wire.handlers["notes.resolve"] = () => ({ paths: ["sub/b.md"], ambiguous: false });
+  const view = await openDrawn();
+  const id = useDocuments.getState().find(noteKey("a.md"))?.id;
+  expect(box("하나")).toBeEnabled();
+  page().scrollTop = 2 * BLOCK;
+  hold();
+  await move(view, "a.md", "sub/a.md");
+  await asked(1);
+  expect(useDocuments.getState().find(noteKey("sub/a.md"))?.id).toBe(id);
+  expect(page().querySelector("input, a, img")).toBeNull();
+  // jsdom does not clamp the offset when the page is emptied.
+  page().scrollTop = 0;
+  await waiting[0]!.fail(new RpcError("notes.too_large", { limit: 1 }));
+  expect(page()).toHaveTextContent(/^$/);
+  fireEvent.click(within(await screen.findByRole("alert")).getByRole("button", { name: "다시 시도" }));
+  await asked(2);
+  expect(waiting.map(({ path }) => path)).toEqual(["sub/a.md", "sub/a.md"]);
+  await waiting[1]!.answer(drawing);
+  expect(page().scrollTop).toBe(2 * BLOCK);
+  fireEvent.click(within(page()).getByRole("link", { name: "다음" }));
+  expect(wire.requests("notes.resolve")).toEqual([{ from: "sub/a.md", kind: "md", target: "b.md" }]);
+  fireEvent.click(box("하나"));
+  expect(textOf("sub/a.md")).toBe(NOTE.replace("[ ] 하나", "[x] 하나"));
+});
+
+test("moving back before the answer does not revive an old drawing or carry a failure to another path", async () => {
+  const view = await openDrawn();
+  hold();
+  await move(view, "a.md", "sub/a.md");
+  await asked(1);
+  await move(view, "sub/a.md", "a.md", "3");
+  await asked(2);
+  await waiting[0]!.answer();
+  expect(page()).toHaveTextContent(/^$/);
+  await waiting[1]!.fail(new RpcError("notes.too_large", { limit: 1 }));
+  await screen.findByRole("alert");
+  await move(view, "a.md", "sub/a.md", "4");
+  await asked(3);
+  expect(screen.queryByRole("alert")).toBeNull();
+  await waiting[2]!.answer();
+  expect(box("하나")).toBeEnabled();
 });
 
 test("the boxes of a drawing that is older than the note are off until the next one", async () => {

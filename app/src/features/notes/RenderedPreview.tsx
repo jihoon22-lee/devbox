@@ -142,7 +142,16 @@ export function RenderedPreview({
       schedule.watch(el);
     };
     const placed = el.querySelector<HTMLElement>("[data-database-host]");
-    if (placed?.contains(document.activeElement) && installed.current !== result) el.setAttribute("aria-busy", "true");
+    if (placed?.contains(document.activeElement) && installed.current !== result) {
+      el.setAttribute("aria-busy", "true");
+      // A move invalidates the old path before its replacement is ready. Keep
+      // the grid and its scroll position until blur, but hide the old pictures.
+      if (!result) {
+        for (const image of el.querySelectorAll("img")) {
+          if (!placed.contains(image)) image.style.visibility = "hidden";
+        }
+      }
+    }
     const cancel = afterHostFocus(placed ?? undefined, draw);
     return () => {
       diagrams?.stop();
@@ -150,6 +159,8 @@ export function RenderedPreview({
     };
   }, [result, callouts, database, besideEditor]);
   const follow = (link: Element) => {
+    // A focused database can keep the previous drawing on screen after a move.
+    if (!result || installed.current !== result || !host.current?.contains(link)) return;
     const target = link.getAttribute("data-wiki");
     if (target !== null) {
       onNoteLink?.({ kind: "wiki", target });
