@@ -4,6 +4,8 @@
 //! raw HTML `src="http…"` is dropped (01 §6.4, CSP `img-src 'self' data:`).
 //! Image loading is injected, so this module stays pure.
 
+mod diagrams;
+
 use crate::nesting;
 use crate::pace::{self, RENDER_TIME, Until};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd, html};
@@ -425,25 +427,8 @@ pub(crate) fn within_budget<'a>(
             other => other,
         }
     };
-    let (mut html, mut mermaid) = render(&bounded, pictures.clone())?;
-    let item = |s: &String| escaped_len(s) + 3;
-    let mut size = escaped_len(&html) + mermaid.iter().map(item).sum::<usize>();
-    for idx in (0..mermaid.len()).rev() {
-        if size <= budget.total {
-            break;
-        }
-        until.check()?;
-        size -= escaped_len(&mermaid[idx]);
-        mermaid[idx].clear();
-        let from = format!(r#"<div class="mermaid-block" data-idx="{idx}"></div>"#);
-        let to =
-            format!(r#"<div class="mermaid-block" data-idx="{idx}" data-reason="budget"></div>"#);
-        html = html.replacen(&from, &to, 1);
-        size += to.len() - from.len();
-    }
-    if size > budget.total {
-        return Err(OverBudget);
-    }
+    let (html, mut mermaid) = render(&bounded, pictures.clone())?;
+    let html = diagrams::fit(html, &mut mermaid, budget.total, until)?;
     Ok((html, mermaid))
 }
 

@@ -191,7 +191,58 @@ fn a_costly_note_takes_no_longer_than_its_time() {
     }
 }
 
-/// Each diagram trimmed goes over the whole answer again, and an empty one gives nothing back.
+fn fit_diagrams(
+    html: &str,
+    diagrams: &[&str],
+    total: usize,
+) -> Result<(String, Vec<String>), crate::render::OverBudget> {
+    within_budget(
+        &|_| std::borrow::Cow::Borrowed(&ImageResult::NotFound),
+        Budget {
+            total,
+            ..budget(AMPLE)
+        },
+        Until::within(AMPLE),
+        |_, _| {
+            Ok((
+                html.to_owned(),
+                diagrams.iter().map(|s| (*s).to_owned()).collect(),
+            ))
+        },
+    )
+}
+
+#[test]
+fn trimming_diagrams_counts_json_quotes_even_at_the_last_byte() {
+    let original = r#"<div class="mermaid-block" data-idx="0"></div>"#;
+    let marked = r#"<div class="mermaid-block" data-idx="0" data-reason="budget"></div>"#;
+    let limit = crate::render::escaped_len(marked) + 3;
+    let sources = ["graph TD\n가-->나\n가-->다\n가-->라\n"];
+    assert_eq!(
+        fit_diagrams(original, &sources, limit).expect("exactly fits"),
+        (marked.to_owned(), vec![String::new()])
+    );
+    assert!(fit_diagrams(original, &sources, limit - 1).is_err());
+}
+
+#[test]
+fn trimming_diagrams_only_marks_the_first_exact_match_and_charges_real_changes() {
+    let tag = |index: &str| format!(r#"<div class="mermaid-block" data-idx="{index}"></div>"#);
+    let source = "한글 \\ \"\n".repeat(16);
+    let html = [tag("01"), tag("1"), tag("1"), tag("0")].join("초");
+    let expected = html.replacen(
+        &tag("1"),
+        r#"<div class="mermaid-block" data-idx="1" data-reason="budget"></div>"#,
+        1,
+    );
+    let limit = crate::render::escaped_len(&expected) + crate::render::escaped_len(&source) + 3 * 3;
+    // A missing third placeholder must not displace the first source.
+    let (body, sources) = fit_diagrams(&html, &[&source, &source, &source], limit).expect("fits");
+    assert_eq!(body, expected);
+    assert_eq!(sources, [source.as_str(), "", ""]);
+}
+
+/// Empty sources cannot pay for any additional markers.
 #[test]
 fn trimming_diagrams_takes_no_longer_than_the_time() {
     let blocks = 16_000;
@@ -202,7 +253,7 @@ fn trimming_diagrams_takes_no_longer_than_the_time() {
         total: html.len(),
         ..budget(Duration::from_millis(50))
     };
-    // Of this thread's own time. All the blocks take several times this, in any build.
+    // This bound also allows a slow debug build to notice the exhausted budget.
     let enough = Until::within(Duration::from_secs(2));
     let trimmed = within_budget(
         &|src| std::borrow::Cow::Owned(no_images(src)),
@@ -212,6 +263,33 @@ fn trimming_diagrams_takes_no_longer_than_the_time() {
     );
     assert!(trimmed.is_err());
     assert!(enough.check().is_ok(), "trimmed on past its time");
+}
+
+#[test]
+fn trimming_diagrams_fits_many_markers_in_the_normal_cpu_budget() {
+    let blocks = 16_000;
+    let html: String = (0..blocks)
+        .map(|i| format!("<div class=\"mermaid-block\" data-idx=\"{i}\"></div>\n"))
+        .collect();
+    let reason = r#" data-reason="budget""#;
+    let target =
+        crate::render::escaped_len(&html) + blocks * (3 + crate::render::escaped_len(reason));
+    let tight = Budget {
+        total: target,
+        ..Budget::default()
+    };
+    let sources = vec!["a".repeat(64); blocks];
+    let (marked, sources) = within_budget(
+        &|_| std::borrow::Cow::Borrowed(&ImageResult::NotFound),
+        tight,
+        Until::within(tight.time),
+        |_, _| Ok((html, sources)),
+    )
+    .expect("the trimmed diagrams fit");
+    assert_eq!(marked.matches(reason).count(), blocks);
+    assert_eq!(sources.len(), blocks);
+    assert!(sources.iter().all(String::is_empty));
+    assert_eq!(crate::render::escaped_len(&marked) + blocks * 3, target);
 }
 
 #[test]
