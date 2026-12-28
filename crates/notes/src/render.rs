@@ -40,32 +40,23 @@ pub enum ImageResult {
 /// `load_image` gets the image `src` as written; a failure only replaces that image.
 pub fn render(body: &str, load_image: &dyn Fn(&str) -> ImageResult) -> (String, Vec<String>) {
     let parser = Parser::new_ext(body, OPTIONS);
-    let (events, mermaid_blocks) = events_of(parser, load_image);
+    let mut mermaid = Vec::new();
+    let events = rewrite_events(parser, &mut mermaid, load_image);
     let mut raw_html = String::new();
-    html::push_html(&mut raw_html, events.into_iter());
-    (clean(&raw_html), mermaid_blocks)
-}
-
-/// The events of a body as they are written, and its mermaid sources.
-fn events_of<'a>(
-    parsed: impl Iterator<Item = Event<'a>>,
-    load_image: &dyn Fn(&str) -> ImageResult,
-) -> (Vec<Event<'a>>, Vec<String>) {
-    let mut mermaid_blocks: Vec<String> = Vec::new();
-    let events = rewrite_events(parsed, &mut mermaid_blocks, load_image);
-    (events, mermaid_blocks)
+    html::push_html(&mut raw_html, events);
+    (clean(&raw_html), mermaid)
 }
 
 /// Writes the events and sanitizes them with `builder`: [`OverBudget`] when the HTML nests
 /// too deep, builds too much, grows past `max` bytes or `until` passes.
-pub(crate) fn drawn(
-    events: Vec<Event>,
+pub(crate) fn drawn<'a>(
+    events: impl Iterator<Item = Event<'a>>,
     builder: &ammonia::Builder,
     max: usize,
     until: Until,
 ) -> Result<String, OverBudget> {
     let mut raw_html = String::new();
-    html::push_html(&mut raw_html, until.paced(events.into_iter()));
+    html::push_html(&mut raw_html, until.paced(events));
     until.check()?;
     nesting::check(&raw_html, until)?;
     pace::sanitize(builder, &raw_html, max, until)
@@ -121,104 +112,105 @@ impl Pictures {
     }
 }
 
-/// Replaces mermaid code blocks and images in the event stream.
+/// Feed the writer directly. A second vector of all the events can cost more than the HTML.
 pub(crate) fn rewrite_events<'a>(
-    events: impl Iterator<Item = Event<'a>>,
+    mut events: impl Iterator<Item = Event<'a>>,
     mermaid: &mut Vec<String>,
     load_image: &dyn Fn(&str) -> ImageResult,
-) -> Vec<Event<'a>> {
-    let mut out: Vec<Event<'a>> = Vec::new();
+) -> impl Iterator<Item = Event<'a>> {
     let mut in_mermaid = false;
     let mut mermaid_buf = String::new();
+    let mut in_image = false;
 
-    let mut iter = events;
-    while let Some(event) = iter.next() {
-        match event {
-            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(ref lang)))
-                if lang.as_ref() == "mermaid" =>
-            {
-                in_mermaid = true;
-                mermaid_buf.clear();
-            }
-            Event::Text(text) if in_mermaid => {
-                mermaid_buf.push_str(&text);
-            }
-            Event::End(TagEnd::CodeBlock) if in_mermaid => {
-                in_mermaid = false;
-                let idx = mermaid.len();
-                mermaid.push(std::mem::take(&mut mermaid_buf));
-                out.push(Event::Html(
-                    format!(r#"<div class="mermaid-block" data-idx="{idx}"></div>"#).into(),
-                ));
-            }
-            Event::Start(Tag::Image {
-                link_type,
-                dest_url,
-                title,
-                id,
-            }) => {
-                // Collect the alt text until End(Image): the notice uses it on failure,
-                // success puts the events back.
-                let mut alt_events: Vec<Event<'a>> = Vec::new();
-                let mut alt_text = String::new();
-                for child in iter.by_ref() {
-                    if matches!(child, Event::End(TagEnd::Image)) {
-                        break;
-                    }
-                    if let Event::Text(ref t) = child {
-                        alt_text.push_str(t);
-                    }
-                    alt_events.push(child);
+    std::iter::from_fn(move || {
+        if in_image {
+            // The writer takes the original alt events, including emphasis and code.
+            let child = events.next().unwrap_or(Event::End(TagEnd::Image));
+            in_image = !matches!(child, Event::End(TagEnd::Image));
+            return Some(child);
+        }
+        while let Some(event) = events.next() {
+            match event {
+                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(ref lang)))
+                    if lang.as_ref() == "mermaid" =>
+                {
+                    in_mermaid = true;
+                    mermaid_buf.clear();
                 }
+                Event::Text(text) if in_mermaid => {
+                    mermaid_buf.push_str(&text);
+                }
+                Event::End(TagEnd::CodeBlock) if in_mermaid => {
+                    in_mermaid = false;
+                    let idx = mermaid.len();
+                    mermaid.push(std::mem::take(&mut mermaid_buf));
+                    return Some(Event::Html(
+                        format!(r#"<div class="mermaid-block" data-idx="{idx}"></div>"#).into(),
+                    ));
+                }
+                Event::Start(Tag::Image {
+                    link_type,
+                    dest_url,
+                    title,
+                    id,
+                }) => {
+                    let lower = dest_url.trim().to_ascii_lowercase();
+                    let is_remote = lower.starts_with("http://")
+                        || lower.starts_with("https://")
+                        || lower.starts_with("//");
+                    let result = if is_remote {
+                        ImageResult::RemoteBlocked
+                    } else {
+                        load_image(&dest_url)
+                    };
 
-                let lower = dest_url.trim().to_ascii_lowercase();
-                let is_remote = lower.starts_with("http://")
-                    || lower.starts_with("https://")
-                    || lower.starts_with("//");
-                let result = if is_remote {
-                    ImageResult::RemoteBlocked
-                } else {
-                    load_image(&dest_url)
-                };
-
-                match result {
-                    ImageResult::Inlined(data_uri) => {
-                        out.push(Event::Start(Tag::Image {
+                    if let ImageResult::Inlined(data_uri) = result {
+                        in_image = true;
+                        return Some(Event::Start(Tag::Image {
                             link_type,
                             dest_url: data_uri.into(),
                             title,
                             id,
                         }));
-                        out.extend(alt_events);
-                        out.push(Event::End(TagEnd::Image));
                     }
-                    failed => {
-                        let (reason_attr, reason_label) = match failed {
-                            ImageResult::NotFound => ("not-found", "파일 없음"),
-                            ImageResult::TooLarge => ("too-large", "크기 초과(2MB)"),
-                            ImageResult::OutsideRoot => ("outside-root", "루트 밖 경로"),
-                            ImageResult::RemoteBlocked => ("remote-blocked", "외부 이미지 차단"),
-                            _ => ("budget", "응답 크기 초과"),
-                        };
-                        let alt = if alt_text.is_empty() {
-                            dest_url.to_string()
-                        } else {
-                            alt_text
-                        };
-                        out.push(Event::Html(
-                            format!(
-                                r#"<span class="md-image-missing" data-reason="{reason_attr}">이미지를 표시할 수 없습니다 ({reason_label}): {alt}</span>"#,
-                                alt = html_escape(&alt),
-                            )
-                            .into(),
-                        ));
-                    }
+                    return Some(missing_image(result, &dest_url, &mut events));
                 }
+                other => return Some(other),
             }
-            other => out.push(other),
+        }
+        None
+    })
+}
+
+/// Only a missing image needs a plain-text copy of its label.
+fn missing_image<'a>(
+    failed: ImageResult,
+    src: &str,
+    events: &mut impl Iterator<Item = Event<'a>>,
+) -> Event<'a> {
+    let mut text = String::new();
+    for child in events {
+        match child {
+            Event::End(TagEnd::Image) => break,
+            Event::Text(t) => text.push_str(&t),
+            _ => {}
         }
     }
-    out
+    let (reason_attr, reason_label) = match failed {
+        ImageResult::NotFound => ("not-found", "파일 없음"),
+        ImageResult::TooLarge => ("too-large", "크기 초과(2MB)"),
+        ImageResult::OutsideRoot => ("outside-root", "루트 밖 경로"),
+        ImageResult::RemoteBlocked => ("remote-blocked", "외부 이미지 차단"),
+        _ => ("budget", "응답 크기 초과"),
+    };
+    let alt = if text.is_empty() { src } else { &text };
+    Event::Html(
+        format!(
+            r#"<span class="md-image-missing" data-reason="{reason_attr}">이미지를 표시할 수 없습니다 ({reason_label}): {alt}</span>"#,
+            alt = html_escape(alt),
+        )
+        .into(),
+    )
 }
 
 pub(crate) fn html_escape(s: &str) -> String {
@@ -386,7 +378,8 @@ pub fn render_bounded(
     let until = Until::within(budget.time);
     within_budget(load_image, budget, until, |load, pictures| {
         let parser = Parser::new_ext(body, OPTIONS);
-        let (events, mermaid) = events_of(until.paced(parser), load);
+        let mut mermaid = Vec::new();
+        let events = rewrite_events(until.paced(parser), &mut mermaid, load);
         let mut builder = sanitizer();
         builder.attribute_filter(move |element, attribute, value| {
             pictures.filter(element, attribute, value)

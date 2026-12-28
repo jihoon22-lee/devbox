@@ -10,6 +10,46 @@ fn png(size: usize) -> Vec<u8> {
 }
 
 #[test]
+fn image_and_mermaid_rewriting_streams_in_document_order() {
+    use pulldown_cmark::{Parser, html};
+    use std::cell::Cell;
+
+    let body = "![**첫째**](a.png)\n\n```mermaid\nA\n```\n\n\
+                ![둘째](https://example.invalid/b.png)\n\n![셋째](c.png)\n\n```mermaid\nB\n```\n";
+    let seen = Cell::new(0);
+    let parsed = Parser::new_ext(body, render::OPTIONS).inspect(|_| seen.set(seen.get() + 1));
+    let load = |src: &str| match src {
+        "a.png" => ImageResult::Inlined("data:image/png;base64,AAAA".to_owned()),
+        "c.png" => ImageResult::NotFound,
+        _ => panic!("unexpected image"),
+    };
+    let mut diagrams = Vec::new();
+    let events = render::rewrite_events(parsed, &mut diagrams, &load);
+    let mut written = Vec::new();
+    for event in events {
+        if written.is_empty() {
+            assert_eq!(seen.get(), 1, "only the opening paragraph was needed");
+        }
+        written.push(event);
+    }
+    let mut output = String::new();
+    html::push_html(&mut output, written.into_iter());
+    assert_eq!(diagrams, ["A\n", "B\n"]);
+    let mut rest = output.as_str();
+    for part in [
+        r#"alt="첫째""#,
+        r#"data-idx="0""#,
+        r#"data-reason="remote-blocked""#,
+        "둘째",
+        r#"data-reason="not-found""#,
+        "셋째",
+        r#"data-idx="1""#,
+    ] {
+        rest = rest.split_once(part).expect("next image or diagram").1;
+    }
+}
+
+#[test]
 fn render_strips_scripts_event_handlers_and_remote_images() {
     let body = "<script>alert(1)</script>\n\n<p onclick=\"steal()\" onmouseover=\"x()\">hi</p>\n\n\
                 <iframe src=\"https://e/\"></iframe>\n\n![r](https://e/x.png)\n\n<img src=\"http://e/y.png\" onerror=\"z()\">";
