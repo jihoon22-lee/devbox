@@ -41,8 +41,7 @@ afterEach(() => {
 const frames = () =>
   act(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 const calls = (name: string) => mocks.invoke.mock.calls.filter(([command]) => command === name);
-async function mount(reply = true) {
-  const wire = new ProjectWire();
+async function mount(reply = true, wire = new ProjectWire()) {
   const view = render(
     <StrictMode>
       <RpcProvider client={wire.client}>
@@ -52,7 +51,11 @@ async function mount(reply = true) {
       </RpcProvider>
     </StrictMode>,
   );
-  await waitFor(() => expect(wire.requests("agents.list").length).toBeGreaterThan(0));
+  await waitFor(() => {
+    for (const method of ["agents.list", "projects.list", "agents.profiles"]) {
+      expect(wire.requests(method).length).toBeGreaterThan(0);
+    }
+  });
   if (reply) await respond(wire);
   return { wire, view };
 }
@@ -63,6 +66,37 @@ async function respond(wire: ProjectWire) {
     wire.reply("agents.profiles", { items: profiles });
   });
 }
+test.each(["main", "popout-agents-grid-main"])("only main starts its list on the final ACK (%s)", async (label) => {
+  mocks.label = label;
+  if (label !== "main") window.history.replaceState({}, "", "/popout/agents-grid");
+  const wire = new ProjectWire();
+  const deliver = wire.deliver.bind(wire);
+  const reads = vi.fn();
+  vi.spyOn(wire, "deliver").mockImplementation((message) => {
+    const state = wire.client.state;
+    const before = wire.requests("agents.list").length;
+    deliver(message);
+    // The final subscription ACK has been handled, before React renders the ready session.
+    if (state === "connecting" && wire.client.state === "ready") reads(before, wire.requests("agents.list").length);
+  });
+  await mount(false, wire);
+  expect(reads).toHaveBeenCalledExactlyOnceWith(0, label === "main" ? 1 : 0);
+  expect(wire.requests("agents.list")).toHaveLength(1);
+  if (label !== "main") return;
+
+  const { id } = wire.request("agents.list");
+  const { id: subId } = wire.sent.findLast((m) => m.topic === "agents.changed")!;
+  await act(async () => wire.deliver({ type: "event", subId, rev: "2", payload: { rev: "2", id: "new" } }));
+  expect(wire.sent).toContainEqual({ type: "cancel", id });
+  expect(wire.requests("agents.list")).toHaveLength(2);
+  await act(async () => wire.deliver({ type: "response", id, result: { rev: "1", items: [] } }));
+  await frames();
+  expect(screen.queryByText("에이전트 작업이 없습니다")).not.toBeInTheDocument();
+  await act(async () => wire.fail("agents.list"));
+  for (const alert of await screen.findAllByText("예상하지 못한 문제가 생겼습니다.")) expect(alert).toBeVisible();
+  await frames();
+  expect(calls("first_data_painted")).toHaveLength(0);
+});
 test("popouts never acknowledge first data paint before main does", async () => {
   mocks.label = "popout-agents-grid-main";
   window.history.replaceState({}, "", "/popout/agents-grid");

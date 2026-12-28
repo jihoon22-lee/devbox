@@ -140,7 +140,7 @@ export function Shell() {
   const screens = <RouterProvider router={router} />;
   return (
     <ProjectDataProvider>
-      <AgentDataProvider>
+      <AgentDataProvider startOnReady={ownsAttention && "__TAURI_INTERNALS__" in window}>
         {ownsAttention && <AttentionBridge />}
         <ActivityUplink />
         <WorkspaceOwner value={ownsAttention}>

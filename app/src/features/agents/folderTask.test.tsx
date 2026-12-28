@@ -8,6 +8,7 @@ import { useNotifications } from "../notifications/store";
 import { ProjectDataProvider } from "../projects/ProjectData";
 import { ProjectWire, projects } from "../projects/test-wire";
 import { AgentDataProvider } from "./AgentData";
+import { PlaceSelect } from "./AgentFilterBar";
 import { AgentGrid } from "./AgentGrid";
 import { AgentList } from "./AgentList";
 import { AgentDetail } from "./detail/AgentDetail";
@@ -57,6 +58,26 @@ test("a task's place is its project's name, and a folder task's folder without o
   expect(taskPlace({ ...folder, projectId: "a" }, projects, home)).toBe("devbox");
   expect(taskPlace({ ...folder, projectId: "gone" }, projects, home)).toBe("~/devbox-work/x");
   expect(taskPlace({ ...task("a"), projectId: "gone" }, projects, home)).toBe("프로젝트를 찾을 수 없음");
+});
+
+test("a project list that has not arrived cannot declare a task's project missing", async () => {
+  const wire = new ProjectWire();
+  const change = vi.fn();
+  render(
+    <RpcProvider client={wire.client}>
+      <ProjectDataProvider>
+        <PlaceSelect value="project:a" onChange={change} />
+      </ProjectDataProvider>
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(1));
+  const selected = screen.getByRole("combobox", { name: "위치 필터" });
+  expect(selected).toHaveDisplayValue("프로젝트 이름 확인 전");
+  expect(taskPlace({ ...task("a"), projectId: "a" }, undefined)).toBe("프로젝트 이름 확인 전");
+  expect(taskPlace(folder, undefined, "/home/tester")).toBe("~/devbox-work/x");
+  await act(async () => wire.reply("projects.list", { rev: "1", items: projects }));
+  await waitFor(() => expect(selected).toHaveDisplayValue("devbox"));
+  expect(change).not.toHaveBeenCalled();
 });
 
 function Screens() {

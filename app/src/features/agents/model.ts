@@ -31,6 +31,10 @@ export function elapsed(seconds: number) {
   if (hours > 0) return `${hours}시간 ${minutes % 60}분`;
   return minutes > 0 ? `${minutes}분` : `${seconds}초`;
 }
+/** The task list can arrive before the list of projects. */
+export function unresolvedProjectName(listed: boolean) {
+  return listed ? "프로젝트를 찾을 수 없음" : "프로젝트 이름 확인 전";
+}
 /** The name lists show a task under: its project, or a folder task's folder without one. */
 export function taskPlace(
   task: Pick<AgentTask, "projectId" | "location" | "workdir">,
@@ -39,7 +43,7 @@ export function taskPlace(
 ): string {
   const name = projects?.find((project) => project.id === task.projectId)?.name;
   if (name) return name;
-  return inProject(task.location) ? "프로젝트를 찾을 수 없음" : shortFolder(task.workdir, home);
+  return inProject(task.location) ? unresolvedProjectName(!!projects) : shortFolder(task.workdir, home);
 }
 /** A folder task's folder, for where no project names it. */
 export function taskFolder(task: AgentTask, home?: string) {

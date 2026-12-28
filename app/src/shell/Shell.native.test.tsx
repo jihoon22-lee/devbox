@@ -84,7 +84,11 @@ async function setup() {
       </RpcProvider>
     </StrictMode>,
   );
-  await waitFor(() => expect(wire.requests("agents.list").length).toBeGreaterThan(0));
+  await waitFor(() => {
+    for (const method of ["agents.list", "projects.list", "agents.profiles"]) {
+      expect(wire.requests(method).length).toBeGreaterThan(0);
+    }
+  });
   await act(async () => {
     wire.reply("projects.list", { rev: "1", items: projects });
     wire.reply("agents.list", { rev: "1", items: [task("a1", "waiting"), task("b2", "idle")] });

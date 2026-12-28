@@ -78,8 +78,8 @@ function nextDeadlineMs(tasks: AgentTask[], profiles: ToolProfile[], nowMs: numb
 }
 
 const Context = createContext<ReturnType<typeof useSharedAgents> | null>(null);
-function useSharedAgents() {
-  const list = useRpcQuery("agents.list", { includeClosedHours: 24 });
+function useSharedAgents(startOnReady: boolean) {
+  const list = useRpcQuery("agents.list", { includeClosedHours: 24 }, { startOnReady });
   const profiles = useRpcQuery("agents.profiles", {});
   useTopicInvalidation("agents.changed", AGENT_KEYS);
   useForget();
@@ -118,8 +118,8 @@ function useSharedAgents() {
   };
 }
 /** Shell owns this once; badges, status and navigation share its live list and subscription. */
-export function AgentDataProvider({ children }: { children: ReactNode }) {
-  const data = useSharedAgents();
+export function AgentDataProvider({ children, startOnReady = false }: { children: ReactNode; startOnReady?: boolean }) {
+  const data = useSharedAgents(startOnReady);
   return <Context.Provider value={data}>{children}</Context.Provider>;
 }
 export function useAgentSummary() {
