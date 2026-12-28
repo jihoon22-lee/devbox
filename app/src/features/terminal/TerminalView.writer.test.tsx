@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { FitAddon } from "@xterm/addon-fit";
 import type { StreamHandlers } from "../../rpc/client-streams";
 import { advance, installTerminalClient, warnings } from "./ime-view-fixture";
+import { TerminalLink } from "./link";
 import type { TerminalViewProps } from "./TerminalView";
 
 const previous = Object.getOwnPropertyDescriptor(navigator, "locks");
@@ -9,7 +11,7 @@ afterEach(() => {
   else Reflect.deleteProperty(navigator, "locks");
 });
 
-async function fixture(available: boolean, props: Omit<TerminalViewProps, "id"> = {}) {
+async function fixture(available: boolean | "pending", props: Omit<TerminalViewProps, "id"> = {}) {
   const post = vi.fn();
   let channel!: BroadcastChannel;
   let allow!: () => void;
@@ -23,14 +25,21 @@ async function fixture(available: boolean, props: Omit<TerminalViewProps, "id"> 
       close() {}
     },
   );
-  const request = async (_name: string, options: LockOptions, run: LockGrantedCallback) => {
-    if (options.ifAvailable) return run(available ? ({} as Lock) : null);
-    await new Promise<void>((resolve, reject) => {
-      allow = resolve;
-      options.signal?.addEventListener("abort", () => reject(options.signal?.reason));
-    });
-    return run({} as Lock);
-  };
+  const released = vi.fn();
+  const request = vi.fn(async (_name: string, options: LockOptions, run: LockGrantedCallback) => {
+    if (options.ifAvailable && !available) return run(null);
+    if (!options.ifAvailable || available === "pending") {
+      await new Promise<void>((resolve, reject) => {
+        allow = resolve;
+        options.signal?.addEventListener("abort", () => reject(options.signal?.reason));
+      });
+    }
+    try {
+      await run({} as Lock);
+    } finally {
+      released();
+    }
+  });
   Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
   const streams: Array<{ handlers: StreamHandlers; write: ReturnType<typeof vi.fn> }> = [];
   let pending: Promise<void> | undefined;
@@ -45,6 +54,7 @@ async function fixture(available: boolean, props: Omit<TerminalViewProps, "id"> 
     },
   });
   const opened = vi.spyOn(Terminal.prototype, "open");
+  const focus = vi.spyOn(Terminal.prototype, "focus");
   const renderTab = (show = true, id = "shared") => (
     <>
       {show && <TerminalView id={id} {...props} />}
@@ -75,6 +85,10 @@ async function fixture(available: boolean, props: Omit<TerminalViewProps, "id"> 
     expect(post).toHaveBeenLastCalledWith("take");
   }
   return {
+    request,
+    released,
+    opened,
+    focus,
     area: term.textarea!,
     other: screen.getByLabelText("지시"),
     streams,
@@ -95,6 +109,51 @@ async function fixture(available: boolean, props: Omit<TerminalViewProps, "id"> 
     show: (visible: boolean, id?: string) => view.rerender(renderTab(visible, id)),
   };
 }
+
+test.each([true, "pending"] as const)("the writer request overlaps xterm setup (grant: %s)", async (grant) => {
+  const fit = vi.spyOn(FitAddon.prototype, "fit");
+  vi.spyOn(FitAddon.prototype, "proposeDimensions").mockReturnValue({ cols: 103, rows: 37 });
+  const open = vi.spyOn(TerminalLink.prototype, "open");
+  const input = vi.spyOn(TerminalLink.prototype, "input");
+  const f = await fixture(grant, { autoFocus: true });
+  expect(f.request).toHaveBeenCalledOnce();
+  expect(f.request).toHaveBeenCalledBefore(f.opened);
+  expect(f.opened).toHaveBeenCalledBefore(fit);
+  if (grant === "pending") {
+    expect(open).not.toHaveBeenCalled();
+    expect(f.focus).not.toHaveBeenCalled();
+    fireEvent.keyDown(f.area, { key: "a", code: "KeyA", keyCode: 65 });
+    expect(input).not.toHaveBeenCalled();
+    await f.grant();
+  }
+  expect(fit).toHaveBeenCalledBefore(open);
+  expect(open).toHaveBeenCalledExactlyOnceWith(103, 37);
+  expect(f.focus).toHaveBeenCalledOnce();
+  expect(f.area).toHaveFocus();
+  expect(f.streams).toHaveLength(1);
+  expect(f.streams[0]!.write).not.toHaveBeenCalled();
+});
+
+test("failed xterm setup releases an early writer without attaching or taking focus", async () => {
+  vi.spyOn(FitAddon.prototype, "fit").mockImplementationOnce(() => {
+    throw new Error("fit failed");
+  });
+  const f = await fixture(true, { autoFocus: true });
+  expect(screen.getByRole("status")).toHaveTextContent("연결 끊김");
+  expect(f.request).toHaveBeenCalledOnce();
+  expect(f.released).toHaveBeenCalledOnce();
+  expect(f.streams).toHaveLength(0);
+  expect(f.focus).not.toHaveBeenCalled();
+});
+
+test("a first grant after teardown releases the writer without reviving the tab", async () => {
+  const f = await fixture("pending", { autoFocus: true });
+  f.show(false);
+  await f.resume();
+  expect(f.released).toHaveBeenCalledOnce();
+  expect(f.streams).toHaveLength(0);
+  expect(f.focus).not.toHaveBeenCalled();
+});
 
 test.each([{ focusRequest: 1 }, { autoFocus: true }])("giving input back does not repeat %j", async (props) => {
   const f = await fixture(true, props);
@@ -194,6 +253,32 @@ test("queued terminal replies cannot reach the next writer or claim user input w
 
 const dropped = "연결이 끊겨 입력을 보내지 못했습니다";
 const unsent = "조합 중인 글자를 보내지 못했습니다. 입력 내용을 다시 확인해 주세요";
+test.each(["compositionend", "229"])("the first attach warns once for %s and never replays it", async (mode) => {
+  const f = await fixture("pending", { autoFocus: true });
+  const connected = f.deferAttach();
+  await f.resume();
+  expect(f.area).toHaveFocus();
+  if (mode === "229") {
+    fireEvent.keyDown(f.area, { key: "Process", keyCode: 229, code: "Digit2" });
+    f.area.value += "2";
+  } else {
+    fireEvent.compositionStart(f.area);
+    fireEvent.compositionUpdate(f.area, { data: "한" });
+    f.area.value += "한";
+    await advance();
+    fireEvent.compositionEnd(f.area, { data: "한" });
+  }
+  await advance();
+  await connected();
+  expect(f.streams).toHaveLength(1);
+  expect(f.streams[0]!.write).not.toHaveBeenCalled();
+  expect.soft(warnings()).toEqual([dropped]);
+  fireEvent.keyDown(f.area, { key: "a", code: "KeyA", keyCode: 65 });
+  await advance();
+  expect(f.streams[0]!.write).toHaveBeenCalledExactlyOnceWith(new TextEncoder().encode("a"));
+  expect(warnings()).toEqual([dropped]);
+});
+
 test.each(["compositionend", "229"])("a take before the %s callback warns once and sends nothing", async (mode) => {
   const f = await fixture(true, { autoFocus: true });
   if (mode === "229") {
@@ -337,10 +422,12 @@ test("early keys during a take warn once and never replay in the next stream", a
   f.take();
   await f.resume();
   expect(f.area).toHaveFocus();
+  expect.soft(f.area.readOnly).toBe(true);
   fireEvent.keyDown(f.area, { key: "a", code: "KeyA", keyCode: 65 });
   fireEvent.keyDown(f.area, { key: "Enter", code: "Enter", keyCode: 13 });
   expect(warnings()).toEqual([dropped]);
   await connected();
+  expect(f.area.readOnly).toBe(false);
   fireEvent.keyDown(f.area, { key: "b", code: "KeyB", keyCode: 66 });
   expect(f.streams[0]!.write).toHaveBeenCalledExactlyOnceWith(new TextEncoder().encode("b"));
 });

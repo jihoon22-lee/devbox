@@ -82,6 +82,7 @@ export function TerminalView({
     title.current = id;
     let disposed = false;
     let opened = false;
+    let hasWriter = false;
     setState("connecting");
     setSearching(false);
     const warn = (title: string) => {
@@ -98,7 +99,7 @@ export function TerminalView({
       scrollback: 10_000,
       theme: terminalTheme(),
       minimumContrastRatio: 4.5,
-      disableStdin: preview,
+      disableStdin: true,
       cursorBlink: !preview,
       screenReaderMode: !preview,
       linkHandler: { activate: (_event, uri) => external(uri) },
@@ -134,12 +135,12 @@ export function TerminalView({
     const subscriptions = [
       sink,
       term.onData((data) => {
-        if (disposed || preview) return;
+        if (disposed || !hasWriter) return;
         if (ime) ime.input(data, sink.writing);
         else link.input(data);
       }),
       term.onBinary((data) => {
-        if (!disposed && !preview) link.input(Uint8Array.from(data, (char) => char.charCodeAt(0)));
+        if (!disposed && hasWriter) link.input(Uint8Array.from(data, (char) => char.charCodeAt(0)));
       }),
       term.onResize(({ cols, rows }) => {
         if (disposed || preview) return;
@@ -229,35 +230,46 @@ export function TerminalView({
     void font.ready
       .then(() => {
         if (disposed) return;
+        // Request the lock while xterm opens. The fallback grants it synchronously.
+        let initialRequest = true;
+        const start = () => {
+          if (disposed || !opened || (!preview && !hasWriter)) return;
+          // Only a direct grant of the initial request enables onData early to report dropped IME edits.
+          if (initialRequest && hasWriter) term.options.disableStdin = false;
+          void link.open(term.cols, term.rows);
+          if (hasWriter) focus.open(term);
+        };
+        if (!preview) {
+          writer.current = ownWriter(id, !mainWindow(), {
+            open: () => {
+              hasWriter = true;
+              start();
+            },
+            suspend: () => {
+              hasWriter = false;
+              if (!disposed) {
+                term.options.disableStdin = true;
+                focus.suspend();
+                ime?.attached(false);
+              }
+              return link.suspend();
+            },
+            elsewhere: () => {
+              initialRequest = false;
+              focus.suspend();
+              setSearching(false);
+              setState("elsewhere");
+            },
+            failed: () => setState("lost"),
+          });
+        }
         term.open(el);
         if (term.textarea) token = trackInputToken(term.textarea, () => link.inputTarget);
         if (!preview) ime = guardIme(term, el, link, () => warn(UNSENT));
-        opened = true;
         loadRenderer(term, subscriptions, () => disposed);
-        fitView();
-        if (preview) return void link.open(term.cols, term.rows);
-        const start = () => {
-          void link.open(term.cols, term.rows);
-          focus.open(term);
-        };
-        writer.current = ownWriter(id, !mainWindow(), {
-          open: start,
-          suspend: async () => {
-            if (!disposed) {
-              term.options.disableStdin = true;
-              focus.suspend();
-              ime?.attached(false);
-            }
-            await link.suspend();
-          },
-          elsewhere: () => {
-            focus.suspend();
-            term.options.disableStdin = true;
-            setSearching(false);
-            setState("elsewhere");
-          },
-          failed: () => setState("lost"),
-        });
+        if (!preview) fit.fit();
+        opened = true;
+        start();
       })
       .catch(() => {
         if (disposed) return;
