@@ -30,6 +30,8 @@ vi.mock("./features/settings/SettingsPage", () => screenModule("SettingsPage"));
 vi.mock("./features/source/editor/CodeEditor", () => screenModule("CodeEditor"));
 vi.mock("./features/source/GitPane", () => screenModule("GitPane"));
 vi.mock("./features/notes/NoteBody", () => screenModule("NoteBody"));
+vi.mock("./features/notes/NotesList", () => screenModule("NotesList"));
+vi.mock("./features/notes/RenameReport", () => screenModule("RenameReport"));
 vi.mock("./ui/code/CodeView", () => screenModule("CodeView"));
 vi.mock("./features/source/merge/MergeView", () => screenModule("MergeView"));
 vi.mock(import("./features/documents/outsideText"), async (load) => {
@@ -55,6 +57,10 @@ vi.mock(import("@codemirror/lang-markdown"), async (load) => {
 
 test("loading the application and its pane registry never evaluates inactive screens", async () => {
   expect(App).toBeTypeOf("function");
+  const { component: Notes, validateSearch } = PAGES["/notes"]!;
+  const link = { path: "폴더/기록.MD", rename: "ab12" };
+  expect(validateSearch?.(link)).toEqual(link);
+  expect(validateSearch?.({ path: "기록.txt", rename: "ab12!" })).toEqual({});
   expect(evaluated).toEqual([]);
   const page = KINDS.page!;
   const view = render(<>{page.render({ kind: "page", name: "settings" })}</>);
@@ -78,4 +84,8 @@ test("loading the application and its pane registry never evaluates inactive scr
   view.rerender(<Runs />);
   await screen.findByText("RunsRoute");
   expect(evaluated).toEqual(["SettingsPage", "WsPanel", "ApiWorkspace", "importPlan", "RunsRoute"]);
+  const beforeNotes = evaluated.length;
+  view.rerender(<Notes />);
+  await screen.findByText("NotesList");
+  expect(evaluated.slice(beforeNotes).sort()).toEqual(["NotesList", "RenameReport"]);
 });

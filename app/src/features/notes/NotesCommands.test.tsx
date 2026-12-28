@@ -2,15 +2,16 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { useCommands } from "../../shell/commands";
-import { useToasts } from "../../ui";
+import { TooltipProvider, useToasts } from "../../ui";
 import { openTarget } from "../../workbench/open";
 import { resetWorkbench, useWorkbench } from "../../workbench/store";
 import { NotesCommands } from "./NotesCommands";
+import { NotesRoute } from "./NotesRoute";
 import { noteTarget } from "./notePaths";
 import { useNoteViews } from "./noteViews";
 import { noteSelection } from "./test-selection";
 import { holdNote, NotesWire } from "./test-wire";
-import { listShown, useNoteList } from "./useNoteList";
+import { listShown, newNoteFolder, useNoteList } from "./useNoteList";
 
 const loadMenu = vi.hoisted(() => vi.fn());
 vi.mock(import("./BlockMenu"), async (load) => {
@@ -95,6 +96,37 @@ test("Ctrl+N beside the list makes the note in the chosen folder", async () => {
     expect(wire.requests("notes.create")).toEqual([{ folder: "운영", title: "새 노트", template: null }]),
   );
   hide();
+});
+
+test("Ctrl+N uses the revealed folder while the list loads and forgets it on leaving", async () => {
+  const frame = (visible: boolean) => (
+    <RpcProvider client={wire.client}>
+      <TooltipProvider>
+        <NotesCommands navigate={vi.fn()} />
+        <button type="button">다른 위치</button>
+        {visible && <NotesRoute />}
+      </TooltipProvider>
+    </RpcProvider>
+  );
+  const view = render(frame(false));
+  await act(ready);
+  useNoteList.getState().reveal("운영");
+  view.rerender(frame(true));
+  expect(screen.getByText("노트 목록 화면을 여는 중…")).toBeVisible();
+  fireEvent.keyDown(window, { code: "KeyN", ctrlKey: true });
+  view.rerender(frame(false));
+  const elsewhere = screen.getByRole("button", { name: "다른 위치" });
+  elsewhere.focus();
+  await act(async () => vi.dynamicImportSettled());
+  expect(wire.requests("notes.create")).toEqual([{ folder: "운영", title: "새 노트", template: null }]);
+  expect(wire.requests("notes.tree")).toEqual([]);
+  expect(useNoteList.getState().folder).toBeUndefined();
+  expect(useNoteList.getState().revealed).toBeUndefined();
+  expect(elsewhere).toHaveFocus();
+  view.rerender(frame(true));
+  expect(screen.getByRole("searchbox", { name: "노트 찾기" })).toBeVisible();
+  expect(newNoteFolder()).toBe("");
+  expect(elsewhere).toHaveFocus();
 });
 
 test("favourites follow what the daemon renamed, also a rename heard before the vault was known", async () => {
