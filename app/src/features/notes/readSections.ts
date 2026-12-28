@@ -58,17 +58,18 @@ function scan(html: string): Section[] | null {
     next = 0;
   while (next < html.length) {
     const start = html.indexOf("<", next);
-    if (start < 0) break;
-    // Only letters between tags are kept in an off-screen block. They
-    // are installed as Text nodes, never parsed as markup or attributes.
-    if (line && !line.callout && start > next) {
-      const text = html.slice(next, start);
+    // A raw HTML block can end with text after its last tag. Keep that
+    // text in the same source block and insert it only as text nodes.
+    const end = start < 0 ? html.length : start;
+    if (line && !line.callout && end > next) {
+      const text = html.slice(next, end);
       // Only the actual callout renderer can tell how much of the quote is visible.
       if (stack.at(-2) === "blockquote" && stack.at(-1) === "p" && /^[ \t]{0,4}\[!/.test(text)) {
         line.text = "";
         line.callout = { start: marker, end: html.length };
       } else if (!line.pre || !text.includes("\n") || stack.includes("pre") || text.trim()) line.text += text;
     }
+    if (start < 0) break;
     if (html.startsWith(MARK, start)) {
       // Raw HTML can nest a source marker or move it inside a table.
       // Only the full DOM knows the actual selection boundaries then.

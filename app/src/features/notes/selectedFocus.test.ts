@@ -41,7 +41,7 @@ function reader(tail: [string, string][]) {
     const relatedTarget = way === "backward" ? after : way === "forward" ? before : null;
     last.dispatchEvent(new FocusEvent("focusin", { bubbles: true, relatedTarget }));
   };
-  return { host, last, selection, picked, enter, show: () => windowed.prepare(doc.length) };
+  return { host, last, source, selection, picked, enter, show: (at = doc.length) => windowed.prepare(at) };
 }
 
 test.each(["direct", "forward", "backward"])(
@@ -175,6 +175,29 @@ test.each(["첫", "둘"])("a raw HTML block keeps its source when selecting %s a
   expect(document.activeElement).toHaveAttribute("data-href", "a.md");
   expect(selection.toString()).toBe(word);
   expect(picked()).toBe(line);
+});
+
+test("text after the final HTML tag keeps its source on and off screen", () => {
+  const line = "<div></div>마지막  글 📝 &amp;amp; &lt;img&gt;&nbsp;끝  ";
+  const text = "마지막  글 📝 &amp; <img>\u00a0끝";
+  const { host, last, source, selection, picked, show } = reader([[line, line]]);
+  const check = (resting: boolean) => {
+    expect(last.hasAttribute("data-resting")).toBe(resting);
+    expect(last.querySelector("img")).toBeNull();
+    const tail = last.lastChild as Text;
+    expect(tail.data).toBe(resting ? text : text + "  \n");
+    selection.setBaseAndExtent(tail, text.length, tail, 0);
+    expect(selection.toString()).toBe(text);
+    expect(picked()).toBe(line);
+    selection.selectAllChildren(host);
+    expect(picked()).toBe(source.slice(0, -2));
+    selection.removeAllRanges();
+  };
+  check(true);
+  show();
+  check(false);
+  show(0);
+  check(true);
 });
 
 test("resting text resolves repeated headings and paragraphs by position without creating each Text in JS", () => {
