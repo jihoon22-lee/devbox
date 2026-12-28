@@ -19,6 +19,21 @@ export function mutationOptions(client: RpcClient, attempt: MutationAttempt, ret
   return { clientRequestId, retryOnly: true };
 }
 
-export function resultUncertain(error: unknown) {
-  return error instanceof RpcError && (error.code === "connection_lost" || error.code === "result_unknown");
+/** A refusal of the lookup says nothing about the earlier write. */
+export function lookupRefused(code: string) {
+  return [
+    "cancelled",
+    "request_capacity",
+    "invalid_params",
+    "hello_required",
+    "method_not_found",
+    "daemon_restarting",
+  ].includes(code);
+}
+
+export function resultUncertain(error: unknown, lookup = false) {
+  return (
+    error instanceof RpcError &&
+    (error.code === "connection_lost" || error.code === "result_unknown" || (lookup && lookupRefused(error.code)))
+  );
 }

@@ -213,24 +213,68 @@ it("retries an uncertain selection with the same reservation ID but retries a re
   expect(ids[2]).not.toBe(ids[1]);
 });
 
-it("an unknown selection requires explicit reselection before the response can be appended", async () => {
+it.each(["before", "after"])("a page request begun %s a lost selection cannot remove the recheck", async (order) => {
   const backend = new FakeBackend();
   const user = userEvent.setup();
-  backend.selectResponseTarget
-    .mockRejectedValueOnce(new SendFailure("connection_lost"))
-    .mockRejectedValueOnce(new SendFailure("result_unknown"));
+  let reject!: (error: Error) => void;
+  backend.noteTargets
+    .mockResolvedValueOnce({
+      rev: "1",
+      items: [{ path: "chosen.md", title: "고른 노트", dir: false }],
+      nextCursor: "more",
+      truncated: false,
+      incomplete: false,
+    })
+    .mockImplementationOnce(
+      () =>
+        new Promise((_, fail) => {
+          reject = fail;
+        }),
+    );
+  backend.selectResponseTarget.mockRejectedValueOnce(new SendFailure("result_unknown"));
   mount(backend);
   await user.click(screen.getByRole("button", { name: "노트에 붙이기" }));
+  await user.selectOptions(screen.getByLabelText("붙일 곳"), "existing");
+  await screen.findByRole("option", { name: /chosen.md/ });
+  await user.selectOptions(screen.getByLabelText("노트"), "chosen.md");
+  const more = () => screen.getByRole("button", { name: "더 불러오기" });
   const append = () => screen.getByRole("button", { name: "붙이기" });
+  if (order === "before") await user.click(more());
   await user.click(append());
-  await screen.findByRole("alert");
-  const first = backend.selectResponseTarget.mock.calls[0]![1];
-  await user.click(append());
-  expect(backend.selectResponseTarget).toHaveBeenLastCalledWith({ kind: "daily" }, first, true);
-  expect(backend.appendResponse).not.toHaveBeenCalled();
   expect(append()).toBeDisabled();
-  await user.click(screen.getByRole("button", { name: "대상 다시 선택" }));
+  if (order === "after") await user.click(more());
+  await act(async () => reject(new SendFailure("internal")));
+  expect(append()).toBeDisabled();
   await user.click(append());
-  expect(backend.selectResponseTarget.mock.calls[2]![1].requestId).not.toBe(first.requestId);
+  expect(backend.selectResponseTarget).toHaveBeenCalledOnce();
+  expect(backend.appendResponse).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "대상 다시 선택" }));
+  expect(append()).toBeEnabled();
+  await user.click(append());
   expect(backend.appendResponse).toHaveBeenCalledOnce();
 });
+
+it.each(["result_unknown", "request_capacity", "cancelled"])(
+  "a %s selection lookup requires explicit reselection before the response can be appended",
+  async (code) => {
+    const backend = new FakeBackend();
+    const user = userEvent.setup();
+    backend.selectResponseTarget
+      .mockRejectedValueOnce(new SendFailure("connection_lost"))
+      .mockRejectedValueOnce(new SendFailure(code));
+    mount(backend);
+    await user.click(screen.getByRole("button", { name: "노트에 붙이기" }));
+    const append = () => screen.getByRole("button", { name: "붙이기" });
+    await user.click(append());
+    await screen.findByRole("alert");
+    const first = backend.selectResponseTarget.mock.calls[0]![1];
+    await user.click(append());
+    expect(backend.selectResponseTarget).toHaveBeenLastCalledWith({ kind: "daily" }, first, true);
+    expect(backend.appendResponse).not.toHaveBeenCalled();
+    expect(append()).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "대상 다시 선택" }));
+    await user.click(append());
+    expect(backend.selectResponseTarget.mock.calls[2]![1].requestId).not.toBe(first.requestId);
+    expect(backend.appendResponse).toHaveBeenCalledOnce();
+  },
+);

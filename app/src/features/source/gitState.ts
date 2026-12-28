@@ -38,7 +38,7 @@ export type GitEntry = {
   operationDaemonId?: string;
   lostOperation?: { id: string; daemonId?: string };
   uncertain?: GitAttempt;
-  observed?: SourceStatus;
+  observed?: { status: SourceStatus; daemonId?: string; welcomeCount: number };
   cleanupFailure?: CleanupCandidate[];
 };
 export type GitConfirmation = { id: string; action: GitAction; error?: string; busy?: boolean };
@@ -112,7 +112,7 @@ export async function runGit(client: RpcClient, input: GitAction, requestId: str
     updateGit(target, {
       busy: false,
       error: gitError(error),
-      uncertain: resultUncertain(error) ? attempt : undefined,
+      uncertain: resultUncertain(error, !!previous?.uncertain) ? attempt : undefined,
       ...(action.method === "git.cleanup" ? { cleanupFailure: action.params.candidates } : {}),
     });
     if (error instanceof RpcError && error.code === "result_unknown") await inspectUncertain(client, target);
@@ -163,14 +163,21 @@ export async function commitSource(
     action: { method: "git.commit", params, push },
     ...newAttempt(client, requestId),
   };
-  updateGit(target, { busy: true, error: undefined, notice: undefined, committed: false, needsPush: false });
+  updateGit(target, {
+    busy: true,
+    error: undefined,
+    notice: undefined,
+    observed: undefined,
+    committed: false,
+    needsPush: false,
+  });
   try {
     await client.call("git.commit", params, mutationOptions(client, attempt, !!previous?.uncertain));
   } catch (error) {
     updateGit(target, {
       busy: false,
       error: gitError(error),
-      uncertain: resultUncertain(error) ? attempt : undefined,
+      uncertain: resultUncertain(error, !!previous?.uncertain) ? attempt : undefined,
     });
     if (error instanceof RpcError && error.code === "result_unknown") await inspectUncertain(client, target);
     return;
@@ -191,6 +198,7 @@ export async function retryUncertain(client: RpcClient, target: SourceTarget) {
   const entry = useSourceGit.getState().entries[sourceTargetKey(target)],
     attempt = entry?.uncertain;
   if (!attempt || entry.busy) return;
+  if (entry.observed) updateGit(target, { observed: undefined });
   if (attempt.daemonId !== client.daemonId) {
     updateGit(target, { error: "데몬이 바뀌어 같은 요청을 다시 보낼 수 없습니다. 현재 Git 상태를 확인하세요." });
     await inspectUncertain(client, target);
@@ -203,16 +211,33 @@ export async function retryUncertain(client: RpcClient, target: SourceTarget) {
       useSourceGit.setState({ confirmation: undefined });
   }
 }
+export function currentInspection(client: RpcClient, observed: GitEntry["observed"]) {
+  return observed &&
+    client.state === "ready" &&
+    observed.daemonId === client.daemonId &&
+    observed.welcomeCount === client.welcomeCount
+    ? observed.status
+    : undefined;
+}
+
 export async function inspectUncertain(client: RpcClient, target: SourceTarget) {
-  const entry = useSourceGit.getState().entries[sourceTargetKey(target)];
-  const uncertain = entry?.uncertain ?? entry?.lostOperation;
-  if (!uncertain) return;
+  const key = sourceTargetKey(target);
+  const entry = useSourceGit.getState().entries[key];
+  if (!entry?.lostOperation && (!entry?.uncertain || entry.busy)) return;
+  // Every read replaces the immutable entry. A second read, retry, or operation
+  // event invalidates this one, even when the original request is unchanged.
+  const { daemonId, welcomeCount } = client;
+  updateGit(target, { observed: undefined });
+  const reading = useSourceGit.getState().entries[key];
+  const current = () =>
+    reading === useSourceGit.getState().entries[key] &&
+    client.daemonId === daemonId &&
+    client.welcomeCount === welcomeCount;
   try {
-    const observed = await client.call("git.status", { target });
-    const current = useSourceGit.getState().entries[sourceTargetKey(target)];
-    if ((current?.uncertain ?? current?.lostOperation) === uncertain) updateGit(target, { observed });
+    const status = await client.call("git.status", { target });
+    if (current() && client.state === "ready") updateGit(target, { observed: { status, daemonId, welcomeCount } });
   } catch (error) {
-    updateGit(target, { error: gitError(error) });
+    if (current()) updateGit(target, { error: gitError(error) });
   }
 }
 

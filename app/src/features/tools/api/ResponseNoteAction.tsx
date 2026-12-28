@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { AppendResponseNote, NoteTree, ResponseNoteTarget } from "../../../rpc/gen/rpc";
 import { messageFor } from "../../../rpc/messages";
-import type { MutationAttempt } from "../../../rpc/mutationAttempt";
+import { lookupRefused, type MutationAttempt } from "../../../rpc/mutationAttempt";
 import { Button, Dialog } from "../../../ui";
 import s from "./Api.module.css";
 import { SendFailure, useApiBackend } from "./backend";
@@ -18,6 +18,7 @@ function Action({ historyId }: { historyId: string }) {
   const [path, setPath] = useState("");
   const [tree, setTree] = useState<NoteTree | null>(null);
   const [loading, setLoading] = useState(false);
+  const [pageError, setPageError] = useState<string>();
   const [pending, setPending] = useState(false);
   const [intent, setIntent] = useState<AppendResponseNote | null>(null);
   const [error, setError] = useState<{ code: string; detail?: unknown } | null>(null);
@@ -37,12 +38,18 @@ function Action({ historyId }: { historyId: string }) {
   async function load(cursor: string | null) {
     const at = generation.current;
     setLoading(true);
+    setPageError(undefined);
     try {
       const page = await backend.noteTargets(cursor);
       if (at !== generation.current) return;
       setTree((before) => (cursor && before ? { ...page, items: [...before.items, ...page.items] } : page));
     } catch (e) {
-      if (at === generation.current) fail(e);
+      // Paging and selecting may finish in either order. A list failure
+      // cannot replace the delivery status or permit a fresh selection.
+      if (at === generation.current)
+        setPageError(
+          e instanceof SendFailure ? messageFor(e.code as never, e.detail).title : messageFor("internal").title,
+        );
     } finally {
       if (at === generation.current) setLoading(false);
     }
@@ -53,12 +60,12 @@ function Action({ historyId }: { historyId: string }) {
     setPending(true);
     setError(null);
     const at = generation.current;
+    const retryOnly = selectionRequest.current !== null;
     try {
       let request = intent;
       if (!request) {
         const target: ResponseNoteTarget = kind === "daily" ? { kind: "daily" } : { kind: "existing", path };
         // The original selection may refer to a different day or file than a fresh one.
-        const retryOnly = selectionRequest.current !== null;
         const attempt = (selectionRequest.current ??= backend.newSelectionAttempt());
         const selected = await backend.selectResponseTarget(target, attempt, retryOnly);
         selectionRequest.current = null;
@@ -74,8 +81,9 @@ function Action({ historyId }: { historyId: string }) {
       setIntent(null);
     } catch (e) {
       if (at === generation.current) {
+        const refused = retryOnly && selectionRequest.current && e instanceof SendFailure && lookupRefused(e.code);
         if (!(e instanceof SendFailure && e.code === "connection_lost")) selectionRequest.current = null;
-        fail(e);
+        fail(refused ? new SendFailure("result_unknown") : e);
       }
     } finally {
       if (at === generation.current) {
@@ -175,6 +183,7 @@ function Action({ historyId }: { historyId: string }) {
               </select>
             </label>
             {loading && <p role="status">노트 목록을 읽는 중…</p>}
+            {pageError && <p role="alert">노트 목록을 읽지 못했습니다. {pageError}</p>}
             {tree?.nextCursor && (
               <Button
                 variant="ghost"

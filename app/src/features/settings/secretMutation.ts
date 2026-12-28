@@ -109,7 +109,7 @@ export function useSecretMutation() {
       } else unresolved.current.delete(key);
       return { lookup: retry };
     } catch (error) {
-      if (resultUncertain(error)) {
+      if (resultUncertain(error, retry)) {
         if (error instanceof RpcError && error.code === "result_unknown") {
           intent.check = {
             list: afterSaveRead(qc, "secrets.list"),

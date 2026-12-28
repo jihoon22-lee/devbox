@@ -171,7 +171,7 @@ export function useRpcMutation<M extends MutationMethod>(method: M, retained?: {
         return result;
       } catch (error) {
         if (unresolved.current === operation) {
-          if (resultUncertain(error) && (ready || operation.retry)) operation.ambiguous = true;
+          if (resultUncertain(error, operation.retry) && (ready || operation.retry)) operation.ambiguous = true;
           else unresolved.current = null;
         }
         if (error instanceof RpcError && error.code === "result_unknown") {
