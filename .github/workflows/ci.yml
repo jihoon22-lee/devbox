@@ -17,12 +17,18 @@ jobs:
   # 바뀐 파일이 docs/ 와 루트 Markdown뿐이면 무거운 job을 건너뛴다(계획 갱신에 전체 CI를 돌리지 않음, 사용자 요청 2026-10-08). 단 docs/config.md와 THIRD_PARTY_NOTICES.md는 시험이 읽으므로 코드다.
   changes:
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
+        with:
+          # Keep merge bases, but fetch file contents only for actionlint and scope.
+          fetch-depth: 0
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/workflows/
+            /scripts/ci-scope.sh
       - uses: docker://rhysd/actionlint:1.7.11
       - id: diff
         env:
