@@ -67,10 +67,20 @@ function firstVisible(part: HTMLElement, length: number, top: number) {
   return from;
 }
 
-/** Keep the character on the first visible line and the fraction of that line already scrolled away. */
+/** Hit-test inside the viewport, but keep the line's distance from the original panel top. */
 export function lineInSource(box: HTMLElement, source: HTMLElement) {
-  const top = box.getBoundingClientRect().top;
-  const point = box.ownerDocument.caretPositionFromPoint?.(source.getBoundingClientRect().left + 1, top + 1);
+  const panel = box.getBoundingClientRect();
+  const text = source.getBoundingClientRect();
+  const view = box.ownerDocument.defaultView ?? window;
+  const left = Math.max(0, panel.left, text.left);
+  const right = Math.min(view.innerWidth, panel.right, text.right);
+  const top = Math.max(0, panel.top);
+  const bottom = Math.min(view.innerHeight, panel.bottom, text.bottom);
+  if (left >= right || top >= bottom) return;
+  const x = left + Math.min(1, (right - left) / 2);
+  const y = top + Math.min(1, (bottom - top) / 2);
+  if (y < text.top) return;
+  const point = box.ownerDocument.caretPositionFromPoint?.(x, y);
   if (!point) return;
   const node = point.offsetNode;
   const part = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>("[data-source-start]");
@@ -83,9 +93,9 @@ export function lineInSource(box: HTMLElement, source: HTMLElement) {
     range.selectNodeContents(part);
     range.setEnd(node, point.offset);
     at = range.toString().length;
-  } else at = firstVisible(part, length, top + 1);
+  } else at = firstVisible(part, length, y);
   if (at === undefined || at >= length) return;
-  return { source: start + at, offset: (top - glyph(part, at)) / (box.currentCSSZoom || 1) };
+  return { source: start + at, offset: (panel.top - glyph(part, at)) / (box.currentCSSZoom || 1) };
 }
 
 function inCode(box: Element, offset: number) {
@@ -186,10 +196,20 @@ function rich(root: HTMLElement, reading: Reading, source: number) {
   const start = Number(block.key);
   const body = block.kind === "code" ? reading.text.indexOf("\n", start) + 1 : start;
   const at = Math.max(0, source - body);
-  if (box.hasAttribute("data-plain-chunk")) return pending(box, index, blocks, i, at);
-  const before = blocks.slice(0, i).filter((item) => item.kind !== "node" || item.node.name !== "LinkReference");
-  const element = box.children[before.length] as HTMLElement | undefined;
-  return element ? rendered(element, block, at) : glyph(box, 0);
+  let y: number;
+  if (box.hasAttribute("data-plain-chunk")) y = pending(box, index, blocks, i, at);
+  else {
+    const before = blocks.slice(0, i).filter((item) => item.kind !== "node" || item.node.name !== "LinkReference");
+    const element = box.children[before.length] as HTMLElement | undefined;
+    y = element ? rendered(element, block, at) : glyph(box, 0);
+  }
+  if (part.hasAttribute("data-pending-part")) {
+    // Wrapped text can overflow the fixed box the observer watches. Bring the part into
+    // view first so the next measurement can use the formatted line.
+    const { top, bottom, height } = part.getBoundingClientRect();
+    if (height && (y < top || y >= bottom)) return top;
+  }
+  return y;
 }
 
 const partFor = (root: Element, index: number) =>
