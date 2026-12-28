@@ -8,6 +8,9 @@ const LATEST = 300;
 const TYPES = 1000;
 /** Leave the other half of a 60 Hz frame for layout and paint. A single drawing may take longer. */
 const BUDGET = 8;
+// An isolated frame can reach the store before the browser starts its paint.
+// Bursts and overlapping answers still go through the shared animation frame.
+const QUIET = 2 * BUDGET;
 
 interface Piece {
   since: number;
@@ -24,6 +27,7 @@ const waiting = new Map<() => void, Piece>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 let frame: Frame | undefined;
 let typed = Number.NEGATIVE_INFINITY;
+let drawn = Number.NEGATIVE_INFINITY;
 
 // A terminal takes the key and lets no input come of it; a step of a composition may come without a key.
 for (const event of ["keydown", "input"])
@@ -35,7 +39,7 @@ for (const event of ["keydown", "input"])
     { capture: true, passive: true },
   );
 
-function arm(gave = false) {
+function arm(reason: "request" | "yielded" | "resume" = "resume") {
   const [first] = waiting.values();
   if (!first || timer !== undefined || frame?.started !== undefined) return;
   if (!frame) {
@@ -47,7 +51,25 @@ function arm(gave = false) {
       }, ms);
       return;
     }
-    frame = { before: typed, gave };
+    frame = { before: typed, gave: reason === "yielded" };
+    const now = performance.now();
+    const [only] = waiting.keys();
+    if (reason === "request" && waiting.size === 1 && only && now - typed >= TYPES && now - drawn >= QUIET) {
+      const idle = frame;
+      queueMicrotask(() => {
+        if (
+          frame !== idle ||
+          idle.started !== undefined ||
+          idle.before !== typed ||
+          waiting.size !== 1 ||
+          waiting.get(only) !== first ||
+          document.hidden
+        )
+          return;
+        if (first.asked !== undefined) cancelAnimationFrame(first.asked);
+        take(idle, only, first);
+      });
+    }
   }
   // The external store can commit React's work after draw() returns. Separate callbacks in the
   // same frame let the browser run those microtasks before we decide whether another piece fits.
@@ -61,7 +83,7 @@ function postpone(gave = false) {
     piece.asked = undefined;
   }
   frame = undefined;
-  arm(gave);
+  arm(gave ? "yielded" : "resume");
 }
 
 function advance() {
@@ -80,11 +102,16 @@ function take(current: Frame, draw: () => void, piece: Piece) {
     current.started = now;
   } else if (now - current.started >= BUDGET || now - typed < TYPES) return postpone();
   waiting.delete(draw);
+  // Cancelling the last waiting piece during draw() can clear frame. Even
+  // then, a replacement must not get an early turn in this same paint.
+  drawn = Number.POSITIVE_INFINITY;
   try {
     draw();
   } catch (error) {
     postpone();
     throw error;
+  } finally {
+    drawn = performance.now();
   }
   advance();
 }
@@ -94,7 +121,7 @@ export function drawPieces(draw: () => void): () => void {
   const piece: Piece = waiting.get(draw) ?? { since: performance.now() };
   if (!waiting.has(draw)) {
     waiting.set(draw, piece);
-    arm();
+    arm("request");
   }
   return () => {
     if (waiting.get(draw) !== piece) return;
