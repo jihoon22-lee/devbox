@@ -467,22 +467,23 @@ export async function post(
     running = undefined;
     return status;
   };
+  let interrupted = false;
   // A question is an answer to the RPC. Its dialog may be left open indefinitely.
   const during = async (rpc: () => Promise<QueuedInstruction>) => {
+    if (interrupted) throw new Blocked("storage");
     if (!running) {
       running = await writing(() => {
         const saved = sharedBook();
-        if (unsavedParts(task) || !saved) throw new Blocked("storage");
-        if (composingDrafts.has(task)) throw new Blocked("changed");
+        const shared = sharedDraft(task);
+        if (unsavedParts(task) || !saved || shared === "storage") throw new Blocked("storage");
+        // A peer may have sent and cleared this draft while the question was open.
+        // A stale confirmation must never put those words back into the editor.
+        if (shared !== "same" || composingDrafts.has(task) || !sameSnapshot(task, out, version))
+          throw new Blocked("changed");
         const current = read(saved);
         const live = activeAttempts();
         const retry = heldFor(current, task, hash, out.parts, live);
-        if (
-          sharedDraft(task) !== "same" ||
-          !sameSnapshot(task, out, version) ||
-          checking(task, { ...out, version }, live) ||
-          !confirmsMode(sent, retry, prepared.held, feed)
-        )
+        if (checking(task, { ...out, version }, live) || !confirmsMode(sent, retry, prepared.held, feed))
           throw new Blocked("checking");
         const resumed = reserveCall(current, sent, live);
         if (resumed) {
@@ -501,8 +502,18 @@ export async function post(
         (error.code === "agents.folder_trust" ||
           error.code === "agents.work_running" ||
           error.code === "agents.seats_full")
-      )
-        await writing(() => finish("cancel"));
+      ) {
+        const closed = await writing(() => finish("cancel"));
+        if (!closed) {
+          // No lock means the earlier call is still recorded. Stop renewing
+          // our attempt and never offer to replay it without a new check.
+          if (running?.attempt) stopAttempt(running.attempt.id);
+          interrupted = true;
+          mine.delete(requestId);
+          firstSent.delete(requestId);
+          throw new Blocked("storage");
+        }
+      }
       throw error;
     }
   };
@@ -554,9 +565,14 @@ export async function post(
   } catch (failed) {
     const result = await writing(() => {
       if (failed instanceof Blocked) {
+        if (interrupted) finish("cancel");
         firstSent.delete(requestId);
-        if (failed.why === "changed") return { notice: { why: "changed" } } as const;
-        return blocked(failed.why);
+        // The first call already reserved a copy. A peer can settle it even
+        // between the failed recheck and this lock. Never create another copy.
+        const why = failed.why;
+        if (why === "storage" && returns(task).some((entry) => entry.instruction === requestId))
+          return { notice: { why, kept: "listed" } } as const;
+        return { notice: { why } };
       }
       const why = asRpcError(failed);
       const lost = unanswered(why);
