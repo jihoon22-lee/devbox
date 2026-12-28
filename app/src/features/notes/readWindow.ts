@@ -1,9 +1,9 @@
 import type { RenderedNote } from "../../rpc/gen/rpc";
 import { invalidateBlocks } from "./blockIndex";
-import { foldCallout } from "./dressCallouts";
+import { type dressCallouts, foldCallout } from "./dressCallouts";
 import { liftMarks, type ReadBlock } from "./readMarks";
 import type { Section } from "./readSections";
-import { restingCallouts } from "./restingCallouts";
+import { type QuotePreviews, restingCallouts } from "./restingCallouts";
 import { mapRestingSelection, type SectionEntry } from "./restingFocus";
 import { restingText } from "./restingText";
 import { sanitizePreview } from "./safeHtml";
@@ -58,7 +58,7 @@ export function readWindow(
   host: HTMLElement,
   result: RenderedNote,
   sections: Section[],
-  decorate: (content: DocumentFragment) => void,
+  decorate: typeof dressCallouts,
   draw: Draw,
   end = trackReadingEnd(host),
 ) {
@@ -86,9 +86,9 @@ export function readWindow(
   host.dataset.windowed = "";
   host.replaceChildren(fragment);
 
-  function rest(i: number) {
+  function rest(i: number, previews?: QuotePreviews) {
     const { part, box, mark, blocks } = slots[i]!;
-    mark.resting = restingCallouts(part, result.html, decorate, blocks);
+    mark.resting = restingCallouts(part, result.html, decorate, blocks, previews);
     // Fresh boxes only need attributes. Avoid asking for a DOMStringMap and a
     // CSSStyleDeclaration for every section before it ever reaches the screen.
     box.setAttribute("data-resting", "");
@@ -142,7 +142,9 @@ export function readWindow(
   const refresh = (first: number, last: number, anchor?: HTMLElement, atEnd = false, entry?: SectionEntry) => {
     if (!initialized) {
       initialized = true;
-      for (let i = 0; i < slots.length; i++) if (i < first || i > last) rest(i);
+      // Only the initial pass shares text labels. Never keep a detached DOM or a changed fold.
+      const previews: QuotePreviews = new Map();
+      for (let i = 0; i < slots.length; i++) if (i < first || i > last) rest(i, previews);
     }
     const removed: number[] = [];
     const saved = anchor?.getBoundingClientRect().top;

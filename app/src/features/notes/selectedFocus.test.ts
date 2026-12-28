@@ -237,3 +237,30 @@ test("resting sections keep their heights and links without requesting style and
   expect(last.querySelector("[href], [style], [onclick]")).toBeNull();
   expect(resting.filter((box) => touched.has(box)).length).toBe(0);
 });
+
+test("resting callouts keep their fold and source without drawing either icon until shown", () => {
+  const create = vi.spyOn(document, "createElementNS");
+  onTestFinished(() => {
+    create.mockRestore();
+  });
+  const source = "> [!NOTE]- **제목**\n> ![숨김](https://example.invalid/a.png)";
+  const { last, selection, picked, show } = reader([
+    [
+      source,
+      '<blockquote><p>[!NOTE]- <strong>제목</strong><br><img alt="숨김" src="https://example.invalid/a.png"></p></blockquote>',
+    ],
+  ]);
+  expect(last.textContent).toBe("제목");
+  expect(last).toHaveAttribute("tabindex", "0");
+  selection.setBaseAndExtent(last.firstChild!, 2, last.firstChild!, 0);
+  expect(picked()).toBe(source);
+  selection.removeAllRanges();
+  const early = create.mock.calls.filter(([, name]) => name === "svg" || name === "path").length;
+  show();
+  expect(last.querySelectorAll("svg")).toHaveLength(2);
+  expect(last.querySelector("button")).toHaveAttribute("aria-expanded", "false");
+  expect(last.querySelector("[data-callout-body]")).toHaveAttribute("hidden");
+  expect(last.querySelector("img")).toBeNull();
+  expect(last.querySelector("[data-reason]")).toHaveAttribute("data-reason", "remote-blocked");
+  expect(early).toBe(0);
+});

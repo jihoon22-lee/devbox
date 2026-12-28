@@ -1,3 +1,4 @@
+import type { dressCallouts } from "./dressCallouts";
 import { liftMarks, type ReadBlock, visitBlock } from "./readMarks";
 import type { Section } from "./readSections";
 import { groupLines } from "./restingText";
@@ -43,29 +44,73 @@ export function visibleText(
   return text;
 }
 
+export type QuotePreviews = Map<string, { labels: string[]; fold: boolean }>;
+
+// Compare the entire sequence of quotes, excluding only their own source
+// offsets. A foreign marker or unusual encoding keeps the uncached path.
+function previewKey(slices: string[], offsets: number[]) {
+  const bodies: string[] = [];
+  for (const [i, slice] of slices.entries()) {
+    const mark = `<span data-at="${offsets[i]}"></span>`;
+    const body = slice.slice(mark.length);
+    if (!slice.startsWith(mark) || /data-at/i.test(body)) return;
+    bodies.push(body);
+  }
+  return JSON.stringify(bodies);
+}
+
 /** Before first display, dress just the candidate blocks in an inert fragment.
  * On retirement, read the live buttons' effects without changing the shared default. */
 export function restingCallouts(
   part: Section,
   html: string,
-  decorate: (content: DocumentFragment) => void,
+  decorate: typeof dressCallouts,
   shown?: ReadBlock[],
+  previews?: QuotePreviews,
 ) {
   if (!part.callouts || (!shown && part.groups.length)) return part.groups;
   const { lines, next } = part.callouts;
   let rows = shown;
+  const offsets: number[] = [];
+  const slices: string[] = [];
+  for (const { at, callout } of lines) {
+    if (!callout) continue;
+    offsets.push(at);
+    if (!shown) slices.push(html.slice(callout.start, callout.end));
+  }
+  let key: string | undefined;
+  let fold = false;
   if (!rows) {
-    const quotes = lines.map(({ callout }) => (callout ? html.slice(callout.start, callout.end) : "")).join("");
+    const quotes = slices.join("");
+    key = previews && quotes.length <= 4096 ? previewKey(slices, offsets) : undefined;
+    const saved = key ? previews?.get(key) : undefined;
+    if (saved) {
+      if (saved.fold) part.controls = true;
+      // Rebuild the source spans even when every visible label is identical.
+      const visible = new Map(offsets.map((at, i) => [at, saved.labels[i]!]));
+      part.groups = groupLines(lines, next, visible);
+      return part.groups;
+    }
     const content = sanitizePreview(quotes);
     rows = liftMarks(content);
-    decorate(content);
-    if (content.querySelector("[data-callout-fold]")) part.controls = true;
+    decorate(content, "text");
+    fold = !!content.querySelector("[data-callout-fold]");
+    if (fold) part.controls = true;
   }
   const visible = new Map<number, string>();
-  for (const line of lines) if (line.callout) visible.set(line.at, "");
+  for (const at of offsets) visible.set(at, "");
   for (const [i, row] of rows.entries()) {
     if (!visible.has(row.at)) continue;
     visible.set(row.at, visibleText(rows, i));
+  }
+  if (
+    previews &&
+    key &&
+    previews.size < 32 &&
+    rows.length === offsets.length &&
+    rows.every((row, i) => row.at === offsets[i])
+  ) {
+    previews.set(key, { labels: offsets.map((at) => visible.get(at)!), fold });
   }
   const groups = groupLines(lines, next, visible);
   if (!shown) part.groups = groups;
