@@ -208,3 +208,32 @@ test("resting text resolves repeated headings and paragraphs by position without
   expect(picked()).toBe(title);
   expect(eager).toHaveLength(0);
 });
+
+test("resting sections keep their heights and links without requesting style and dataset objects on entry", () => {
+  const data = vi.spyOn(HTMLElement.prototype, "dataset", "get");
+  const style = vi.spyOn(HTMLElement.prototype, "style", "get");
+  onTestFinished(() => {
+    data.mockRestore();
+    style.mockRestore();
+  });
+  const title = "## [제목](a.md)";
+  const { host, last, selection, picked, show } = reader([
+    [title, '<h2><a href="a.md" style="color:red" onclick="bad()">제목</a></h2>'],
+  ]);
+  const touched = new Set<unknown>([...data.mock.contexts, ...style.mock.contexts]);
+  const resting = [...host.querySelectorAll("[data-resting]")];
+  expect(resting.length).toBeGreaterThan(1);
+  expect(last).toHaveAttribute("data-reading-section", String(host.childElementCount - 1));
+  expect(last).toHaveAttribute("tabindex", "0");
+  expect(Number.parseFloat(last.style.height)).toBeGreaterThan(0);
+  const heading = last.querySelector("h2")!.firstChild!;
+  selection.setBaseAndExtent(heading, 2, heading, 0);
+  expect(picked()).toBe(title);
+  selection.removeAllRanges();
+  show();
+  expect(last).not.toHaveAttribute("data-resting");
+  expect(last.style.height).toBe("");
+  expect(last.querySelector("a")).toHaveAttribute("data-href", "a.md");
+  expect(last.querySelector("[href], [style], [onclick]")).toBeNull();
+  expect(resting.filter((box) => touched.has(box)).length).toBe(0);
+});

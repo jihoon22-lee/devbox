@@ -71,29 +71,33 @@ export function readWindow(
   let live = true;
   const slots = sections.map((part, i) => {
     const box = document.createElement("div");
-    box.dataset.readingSection = String(i);
+    box.setAttribute("data-reading-section", String(i));
     const mark: ReadBlock = { at: part.at, element: box };
     marks.push(mark);
-    const rest = (shown?: ReadBlock[]) => {
-      mark.resting = restingCallouts(part, result.html, decorate, shown);
-      box.dataset.resting = "";
-      box.style.height = part.height + "px";
-      if (part.controls) box.tabIndex = 0;
-      else box.removeAttribute("tabindex");
-      box.replaceChildren(...restingText(mark.resting));
-    };
     fragment.append(box);
     return {
       part,
       box,
       mark,
-      rest,
       blocks: undefined as ReadBlock[] | undefined,
       cancel: undefined as (() => void) | undefined,
     };
   });
   host.dataset.windowed = "";
   host.replaceChildren(fragment);
+
+  function rest(i: number) {
+    const { part, box, mark, blocks } = slots[i]!;
+    mark.resting = restingCallouts(part, result.html, decorate, blocks);
+    // Fresh boxes only need attributes. Avoid asking for a DOMStringMap and a
+    // CSSStyleDeclaration for every section before it ever reaches the screen.
+    box.setAttribute("data-resting", "");
+    if (box.hasAttribute("style")) box.style.height = part.height + "px";
+    else box.setAttribute("style", `height: ${part.height}px`);
+    if (part.controls) box.tabIndex = 0;
+    else box.removeAttribute("tabindex");
+    box.replaceChildren(...restingText(mark.resting));
+  }
 
   function remember(box: HTMLElement) {
     for (const input of box.querySelectorAll<HTMLInputElement>("input[data-task]"))
@@ -138,7 +142,7 @@ export function readWindow(
   const refresh = (first: number, last: number, anchor?: HTMLElement, atEnd = false, entry?: SectionEntry) => {
     if (!initialized) {
       initialized = true;
-      for (let i = 0; i < slots.length; i++) if (i < first || i > last) slots[i]!.rest();
+      for (let i = 0; i < slots.length; i++) if (i < first || i > last) rest(i);
     }
     const removed: number[] = [];
     const saved = anchor?.getBoundingClientRect().top;
@@ -189,7 +193,7 @@ export function readWindow(
       }
       slot.cancel?.();
       slot.cancel = undefined;
-      slot.rest(slot.blocks);
+      rest(index);
       slot.blocks = undefined;
       active.delete(index);
     }
