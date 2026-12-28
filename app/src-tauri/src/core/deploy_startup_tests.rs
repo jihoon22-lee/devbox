@@ -164,6 +164,8 @@ async fn startup_installs_then_rechecks_the_same_binary_without_loading_it_again
         assert_eq!(
             *phases.lock().unwrap(),
             [
+                StartPhase::ProbeStart,
+                StartPhase::ProbeSpawned,
                 StartPhase::Systemd,
                 StartPhase::UserManager,
                 StartPhase::BundleRead,
@@ -413,76 +415,6 @@ async fn a_large_unexpected_response_cannot_deadlock_a_transfer() {
             ShellError::OutputLimit | ShellError::Io(_)
         ))
     ));
-}
-
-#[tokio::test]
-async fn a_stalled_first_probe_returns_before_the_next_cold_start_window() {
-    let mut cmd = Command::new("sh");
-    cmd.args(["-c", "exec sleep 30"]);
-    let work = startup::run(
-        cmd,
-        SetupTrigger::Launch,
-        true,
-        CancellationToken::new(),
-        async || panic!("no install before the systemd confirmation"),
-        |_| panic!("no completed phases"),
-    );
-    tokio::pin!(work);
-    tokio::time::pause();
-    tokio::select! {
-        biased;
-        result=&mut work=>panic!("unexpected return {result:?}"),
-        _=std::future::ready(())=>{},
-    }
-    tokio::time::advance(Duration::from_secs(3)).await;
-    tokio::time::resume();
-    let result = tokio::time::timeout(Duration::from_secs(2), work)
-        .await
-        .expect("stalled probe");
-    assert!(matches!(
-        result,
-        Err(PreparationError::Probe(ShellError::Timeout))
-    ));
-}
-
-#[tokio::test]
-async fn cold_probe_window_is_kept_on_a_second_attempt_and_on_explicit_choices() {
-    for (trigger, first) in [
-        (SetupTrigger::Launch, false),
-        (SetupTrigger::DistroChoice, true),
-        (SetupTrigger::Retry, true),
-    ] {
-        let mut cmd = Command::new("sh");
-        cmd.args(["-c", "exec sleep 30"]);
-        let cancel = CancellationToken::new();
-        let work = startup::run(
-            cmd,
-            trigger,
-            first,
-            cancel.clone(),
-            async || panic!("no installation"),
-            |_| panic!("no completed phases"),
-        );
-        tokio::pin!(work);
-        tokio::time::pause();
-        tokio::select! {
-            biased;
-            result=&mut work=>panic!("unexpected return {result:?}"),
-            _=std::future::ready(())=>{},
-        }
-        tokio::time::advance(Duration::from_secs(14)).await;
-        tokio::select! {
-            biased;
-            result=&mut work=>panic!("cold probe cut short {result:?}"),
-            _=std::future::ready(())=>{},
-        }
-        tokio::time::resume();
-        cancel.cancel();
-        assert!(matches!(
-            work.await,
-            Err(PreparationError::Probe(ShellError::Cancelled))
-        ));
-    }
 }
 
 #[tokio::test]

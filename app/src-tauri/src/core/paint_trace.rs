@@ -76,6 +76,11 @@ pub enum StartPhase {
     Supervise,
     /// The distro list from the registry and the saved choice.
     Distro,
+    /// A read-only probe may be retried before installation is authorized.
+    ProbeStart,
+    ProbeSpawned,
+    ProbeTimeout,
+    ProbeReaped,
     /// `wsl.exe` 1: PID 1 is systemd.
     Systemd,
     /// The same systemd probe confirmed the user manager.
@@ -100,6 +105,10 @@ impl StartPhase {
         match self {
             Self::Supervise => "supervise",
             Self::Distro => "distro",
+            Self::ProbeStart => "probe-start",
+            Self::ProbeSpawned => "probe-spawned",
+            Self::ProbeTimeout => "probe-timeout",
+            Self::ProbeReaped => "probe-reaped",
             Self::Systemd => "systemd",
             Self::UserManager => "user-manager",
             Self::BundleRead => "bundle-read",
@@ -171,6 +180,10 @@ mod tests {
         let phases = [
             StartPhase::Supervise,
             StartPhase::Distro,
+            StartPhase::ProbeStart,
+            StartPhase::ProbeSpawned,
+            StartPhase::ProbeTimeout,
+            StartPhase::ProbeReaped,
             StartPhase::Systemd,
             StartPhase::UserManager,
             StartPhase::BundleRead,

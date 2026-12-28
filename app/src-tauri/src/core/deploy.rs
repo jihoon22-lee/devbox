@@ -198,6 +198,10 @@ pub mod startup;
 #[path = "deploy_startup_tests.rs"]
 mod startup_tests;
 
+#[cfg(all(test, unix))]
+#[path = "deploy_probe_tests.rs"]
+mod probe_tests;
+
 /// Splits a combined `setup + doctor` failure into its original `ReportKind` and phase-local stdout.
 pub fn split_setup_doctor_error(error: ShellError) -> (ShellError, ReportKind) {
     match error {

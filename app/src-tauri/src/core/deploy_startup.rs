@@ -285,9 +285,11 @@ pub async fn run(
         COLD_PROBE
     };
     let (timer, mut deadline) = watch::channel(Instant::now() + probe);
+    mark(StartPhase::ProbeStart);
     let mut owned = PipedChild::spawn(command)
         .await
         .map_err(PreparationError::Probe)?;
+    mark(StartPhase::ProbeSpawned);
     let mut progress = Progress {
         step: Step::Probe,
         trigger,
@@ -319,8 +321,15 @@ pub async fn run(
         }
         Err(error) => error,
     };
+    let probing = matches!(progress.step, Step::Probe);
+    if probing && matches!(error, ShellError::Timeout) {
+        mark(StartPhase::ProbeTimeout);
+    }
     // A failed or cancelled generation never leaves a child for its successor.
     owned.reap().await;
+    if probing {
+        mark(StartPhase::ProbeReaped);
+    }
     Err(match progress.step {
         Step::Probe => PreparationError::Probe(match error {
             ShellError::Exit {
