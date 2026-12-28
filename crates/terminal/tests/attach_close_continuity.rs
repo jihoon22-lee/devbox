@@ -117,6 +117,121 @@ fn all_rows(output: &Output) {
 }
 
 #[tokio::test]
+async fn cancelling_the_control_probe_reaps_only_the_owned_peers_and_snapshot() {
+    interrupt_probe(true).await;
+}
+
+#[tokio::test]
+async fn missing_sentinel_at_cleanup_fails_before_output_and_reaps_the_clients() {
+    interrupt_probe(false).await;
+}
+
+async fn interrupt_probe(cancel: bool) {
+    let h = Arc::new(support::Harness::new());
+    let id = if cancel {
+        seeded(&h).await
+    } else {
+        h.terminal
+            .create(CreateSession {
+                project_id: None,
+                cwd: Some(h.home.path().display().to_string()),
+                title: None,
+                command: Some("exec sleep 60".into()),
+                attach_zellij: None,
+            })
+            .await
+            .expect("empty history")
+            .id
+    };
+    let tmux = h.terminal.tmux();
+    tmux.run(&["set-buffer", "-b", "fixture-preserved", "original"])
+        .await
+        .expect("unrelated buffer");
+    tmux.run(&[
+        "set-hook",
+        "-g",
+        "after-list-buffers",
+        "set-buffer -b fixture-probed ready; wait-for fixture-finish-probe",
+    ])
+    .await
+    .expect("stop the helper after it sees our snapshot");
+    let closed = CancellationToken::new();
+    let output = Arc::new(Output::default());
+    let ctx = context(10, output.clone(), closed.clone(), Arc::default());
+    let attach_h = h.clone();
+    let request = tokio::spawn(async move {
+        attach_h
+            .terminal
+            .attach(
+                ctx,
+                AttachSession {
+                    id,
+                    cols: 100,
+                    rows: 30,
+                    read_only: false,
+                },
+            )
+            .await
+    });
+    until(async || {
+        tmux.run(&["show-buffer", "-b", "fixture-probed"])
+            .await
+            .is_ok()
+    })
+    .await;
+    tmux.run(&["set-hook", "-gu", "after-list-buffers"])
+        .await
+        .expect("remove hook");
+    let buffers = || tmux.run(&["list-buffers", "-F", "#{buffer_name}"]);
+    let pending = buffers().await.expect("pending snapshot");
+    let owned = pending
+        .lines()
+        .find(|name| name.starts_with("devbox-history-"))
+        .expect("owned buffer");
+    assert!(!request.is_finished());
+    assert!(output.0.lock().expect("output").is_empty());
+    let release = || tmux.run(&["wait-for", "-S", "fixture-finish-probe"]);
+    if cancel {
+        closed.cancel();
+        let result = support::bounded(request).await.expect("attach task");
+        assert!(matches!(
+            result,
+            Err(devbox_protocol::Fail::Domain(
+                TerminalError::StreamUnavailable {}
+            ))
+        ));
+        release().await.expect("release hook");
+    } else {
+        tmux.run(&["delete-buffer", "-b", owned])
+            .await
+            .expect("remove sentinel");
+        release().await.expect("release hook");
+        let result = support::bounded(request).await.expect("attach task");
+        assert!(
+            matches!(result, Err(devbox_protocol::Fail::Internal(reason)) if reason.contains("sentinel cleanup failed"))
+        );
+        assert!(closed.is_cancelled());
+    }
+    assert!(
+        tmux.run(&["list-clients"])
+            .await
+            .expect("clients")
+            .is_empty()
+    );
+    let names = buffers().await.expect("remaining buffers");
+    let mut names = names.lines().collect::<Vec<_>>();
+    names.sort_unstable();
+    assert_eq!(names, ["fixture-preserved", "fixture-probed"]);
+    assert_eq!(
+        tmux.run(&["show-buffer", "-b", "fixture-preserved"])
+            .await
+            .expect("user buffer"),
+        "original"
+    );
+    assert!(output.0.lock().expect("output").is_empty());
+}
+
+#[tokio::test]
 async fn closing_writer_cannot_restore_grid_during_readonly_initialization() {
     let h = Arc::new(support::Harness::new());
     let id = seeded(&h).await;

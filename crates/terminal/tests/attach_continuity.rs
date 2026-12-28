@@ -266,6 +266,21 @@ impl StreamOpener for PlainOpener {
 }
 #[tokio::test]
 async fn empty_history_does_not_prefill_the_first_visible_row() {
+    snapshot(true, "").await;
+    snapshot(false, "").await;
+}
+#[tokio::test]
+async fn real_blank_lines_and_utf8_are_preserved_before_the_redraw() {
+    for history in [
+        "\n",
+        "\n\n\n",
+        " \n한글 한 줄\n",
+        &format!("{}\n", "a".repeat(46)),
+    ] {
+        snapshot(false, history).await;
+    }
+}
+async fn snapshot(read_only: bool, expected: &str) {
     let h = support::Harness::new();
     let session = h
         .terminal
@@ -273,11 +288,39 @@ async fn empty_history_does_not_prefill_the_first_visible_row() {
             project_id: None,
             cwd: Some(h.home.path().display().to_string()),
             title: None,
-            command: Some("printf 'visible-only-marker'; exec sleep 60".into()),
+            command: Some(
+                "while [ ! -f rows ]; do sleep 0.01; done; cat rows; exec sleep 60".into(),
+            ),
             attach_zellij: None,
         })
         .await
         .expect("create");
+    // tmux can use its default size for a detached session. Measure the real
+    // grid before printing, then scroll exactly the requested lines offscreen.
+    let dimensions = h
+        .terminal
+        .tmux()
+        .run(&[
+            "display-message",
+            "-p",
+            "-t",
+            &session.id,
+            "#{pane_width} #{pane_height}",
+        ])
+        .await
+        .expect("detached grid");
+    let (cols, rows) = dimensions.trim().split_once(' ').expect("dimensions");
+    let cols = cols.parse::<u16>().expect("columns");
+    let rows = rows.parse::<u16>().expect("rows");
+    let padding = if expected.is_empty() {
+        0
+    } else {
+        usize::from(rows - 1)
+    };
+    let content = format!("{expected}{}visible-only-marker", "\n".repeat(padding));
+    let pending = h.home.path().join("pending");
+    std::fs::write(&pending, content).expect("prepare rows");
+    std::fs::rename(pending, h.home.path().join("rows")).expect("release producer");
     until(async || {
         h.terminal
             .tmux()
@@ -287,6 +330,21 @@ async fn empty_history_does_not_prefill_the_first_visible_row() {
             .contains("visible-only-marker")
     })
     .await;
+    // The fixture has stopped printing and the writable grid matches the
+    // detached one. tmux 3.2 pads joined cells with spaces. Compare the wire
+    // byte-for-byte with an independent snapshot, including that padding.
+    let mut prefill = h
+        .terminal
+        .tmux()
+        .capture_history(&session.id, 2000)
+        .await
+        .expect("history before the first redraw");
+    let captured = std::str::from_utf8(&prefill).expect("UTF-8 history");
+    assert_eq!(captured.lines().count(), expected.lines().count());
+    for (line, original) in captured.lines().zip(expected.lines()) {
+        let padding = line.strip_prefix(original).expect("original line");
+        assert!(padding.bytes().all(|byte| byte == b' '));
+    }
     let output = Arc::new(Output::default());
     let closed = CancellationToken::new();
     let (_input, input) = tokio::sync::mpsc::channel(4);
@@ -309,9 +367,9 @@ async fn empty_history_does_not_prefill_the_first_visible_row() {
             },
             AttachSession {
                 id: session.id.clone(),
-                cols: 5,
-                rows: 5,
-                read_only: true,
+                cols: if read_only { 5 } else { cols },
+                rows: if read_only { 5 } else { rows },
+                read_only,
             },
         )
         .await
@@ -321,11 +379,12 @@ async fn empty_history_does_not_prefill_the_first_visible_row() {
     })
     .await;
     let bytes = output.0.lock().expect("output").clone();
-    assert_eq!(
-        bytes.first(),
-        Some(&0x1b),
-        "empty history must begin with PTY redraw"
-    );
+    if !expected.is_empty() {
+        assert!(prefill.ends_with(b"\r\n"));
+        prefill.extend_from_slice(&b"\r\n".repeat(padding));
+    }
+    let redraw = bytes.iter().position(|b| *b == 0x1b).expect("PTY redraw");
+    assert_eq!(&bytes[..redraw], prefill);
     closed.cancel();
     until(async || {
         h.terminal

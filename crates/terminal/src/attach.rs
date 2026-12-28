@@ -265,8 +265,8 @@ async fn initialize(
     let mut command = CommandBuilder::new("tmux");
     command.args(["-L", tmux.socket(), "-f"]);
     command.arg(tmux.conf());
-    let history = crate::attach_history::History::new(tmux);
-    history.queue(&mut command, &p);
+    let history = crate::attach_history::History::new(tmux, &p.id);
+    history.queue(&mut command, p.read_only);
     command.env("TERM", "xterm-256color");
     command.env_remove("TMUX");
     command.env_remove("TMUX_TMPDIR");
@@ -291,7 +291,7 @@ async fn initialize(
     let bytes = tokio::select! {
         biased;
         _ = startup_closed.cancelled() => Err(TerminalError::StreamUnavailable {}.into()),
-        result = guard.history.as_ref().expect("history boundary").read(pid, &io) => result,
+        result = guard.history.as_ref().expect("history boundary").read(pid, &io, guard.resize_helper.as_mut()) => result,
     };
     let bytes = match bytes {
         Ok(bytes) => bytes,
