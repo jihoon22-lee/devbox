@@ -80,25 +80,34 @@ test("a task in a pane of the active tab is not announced by Windows, a hidden t
   expect(mocks.attention).toHaveBeenCalledTimes(8);
   expect(wire.sent.filter((message) => message.topic === "agents.attention")).toHaveLength(1);
 });
-test("startup and unmount badge zeros never become a proven empty task snapshot", async () => {
-  const { useNativeRuntime } = await import("../../shell/nativeRuntime");
-  useNativeRuntime.setState({ openTasks: null, snapshotCurrent: false });
-  const wire = new ProjectWire();
-  const view = render(
-    <RpcProvider client={wire.client}>
-      <AgentDataProvider>
-        <AttentionBridge />
-      </AgentDataProvider>
-    </RpcProvider>,
-  );
-  await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(1));
-  expect(useNativeRuntime.getState().openTasks).toBeNull();
-  await act(async () => wire.reply("agents.list", { rev: "1", items: [task("retained", "running")] }));
-  await waitFor(() => expect(useNativeRuntime.getState().openTasks).toBe(1));
-  view.unmount();
-  expect(useNativeRuntime.getState().openTasks).toBe(1);
-  expect(useNativeRuntime.getState().snapshotCurrent).toBe(false);
-});
+test.each([false, true])(
+  "startup and unmount badge zeros never become a proven empty task snapshot (start on ready %s)",
+  async (startOnReady) => {
+    mocks.badge.mockReset();
+    const { useNativeRuntime } = await import("../../shell/nativeRuntime");
+    useNativeRuntime.setState({ openTasks: null, snapshotCurrent: false });
+    const wire = new ProjectWire();
+    const view = render(
+      <RpcProvider client={wire.client}>
+        <AgentDataProvider startOnReady={startOnReady}>
+          <AttentionBridge />
+        </AgentDataProvider>
+      </RpcProvider>,
+    );
+    await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(1));
+    expect(mocks.badge.mock.calls).toEqual([[0, 0]]);
+    expect(useNativeRuntime.getState().openTasks).toBeNull();
+    expect(useNativeRuntime.getState().snapshotCurrent).toBe(false);
+    await act(async () => wire.reply("agents.list", { rev: "1", items: [task("retained", "running")] }));
+    await waitFor(() => expect(useNativeRuntime.getState().openTasks).toBe(1));
+    expect(useNativeRuntime.getState().snapshotCurrent).toBe(true);
+    expect(mocks.badge).toHaveBeenLastCalledWith(0, 1);
+    view.unmount();
+    expect(mocks.badge).toHaveBeenLastCalledWith(0, 0);
+    expect(useNativeRuntime.getState().openTasks).toBe(1);
+    expect(useNativeRuntime.getState().snapshotCurrent).toBe(false);
+  },
+);
 test("run failure deduplicates the event before both native toast and notification center", async () => {
   mocks.attention.mockReset();
   const wire = new ProjectWire();

@@ -321,11 +321,21 @@ export function AttentionBridge() {
       if (seen && "stamp" in seen) seen.awaitingLive = undefined;
     }
   }, [client, qc, state, data.list.data, data.tasks, data.profiles.data, system.isPending, home]);
+  const hasList = !!data.list.data;
   useEffect(() => {
-    nativeBadge(data.attention, data.tasks.filter((item) => item.state !== "closed").length);
+    if (hasList) return;
+    // Connecting and fetching can both render an empty placeholder. Clear the
+    // native badge once, keeping the last known open count for the exit check.
+    nativeBadge(0, 0);
+    useNativeRuntime.setState({ snapshotCurrent: false });
+  }, [hasList]);
+  useEffect(() => {
+    if (!data.list.data) return;
+    const openTasks = data.tasks.filter((item) => item.state !== "closed").length;
+    nativeBadge(data.attention, openTasks);
     useNativeRuntime.setState({
-      snapshotCurrent: state === "ready" && !!data.list.data && !data.list.isFetching && !data.list.isError,
-      ...(data.list.data ? { openTasks: data.tasks.filter((item) => item.state !== "closed").length } : {}),
+      snapshotCurrent: state === "ready" && !data.list.isFetching && !data.list.isError,
+      openTasks,
     });
   }, [data.attention, data.tasks, data.list.data, data.list.isFetching, data.list.isError, state]);
   useEffect(
