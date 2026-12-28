@@ -8,10 +8,11 @@ pub(crate) struct FileStamp {
     len: u64,
     modified: Option<std::time::SystemTime>,
 }
-pub(crate) struct Scanned {
-    stamp: FileStamp,
-    // Replay this file once another run retires and releases row capacity.
-    limited: bool,
+pub(crate) enum Scanned {
+    Complete(FileStamp),
+    // Resume at offset zero when capacity returns, including lines appended
+    // while full. This is never evidence that a file was completely read.
+    Limited,
 }
 async fn stamp(path: &std::path::Path) -> Option<FileStamp> {
     let meta = tokio::fs::metadata(path).await.ok()?;
@@ -41,12 +42,15 @@ impl ObserveService {
     /// problem_refresh_lock; a changed durable attempt discards the batch.
     pub async fn read_problem_batch(&self, run: &ProblemRun) -> R<ProblemBatch> {
         let tracked = self.has_problem_source(&run.run_id);
-        if tracked && let Some(stamp) = stamp(&run.path).await {
+        if tracked {
+            let current = stamp(&run.path).await;
             let state = self.problems.state.lock().expect("problem state");
             if state.sources.get(&run.run_id) == Some(run)
                 && let Some(seen) = state.completed.get(&run.run_id)
-                && seen.stamp == stamp
-                && (!seen.limited || state.remaining(&run.project_id) == 0)
+                && match seen {
+                    Scanned::Complete(saved) => current.as_ref() == Some(saved),
+                    Scanned::Limited => state.remaining(&run.project_id) == 0,
+                }
             {
                 return Ok(ProblemBatch::default());
             }
@@ -153,23 +157,22 @@ impl ObserveService {
                     return Ok(());
                 }
             }
-            // Uncached live files can use a stamp too. An append, rotation
-            // or a new attempt will read again, even at the handle limit.
-            if let Some(stamp) = stamp(&run.path).await
+            let seen = if !complete {
+                // A partial last line or a concurrent append must not cause
+                // repeated full-file scans when no rows can be accepted.
+                Scanned::Limited
+            } else if let Some(stamp) = stamp(&run.path).await
                 && !reader.file.has_pending_line()
                 && stamp.id == reader.file.file_identity()
                 && stamp.len == reader.file.offset
             {
-                let mut state = self.problems.state.lock().expect("problem state");
-                if state.sources.get(&run.run_id) == Some(&run) {
-                    state.completed.insert(
-                        run.run_id,
-                        Scanned {
-                            stamp,
-                            limited: !complete,
-                        },
-                    );
-                }
+                Scanned::Complete(stamp)
+            } else {
+                return Ok(());
+            };
+            let mut state = self.problems.state.lock().expect("problem state");
+            if state.sources.get(&run.run_id) == Some(&run) {
+                state.completed.insert(run.run_id, seen);
             }
         }
         Ok(())
