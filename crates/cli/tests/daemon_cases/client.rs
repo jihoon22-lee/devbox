@@ -55,6 +55,7 @@ async fn immediate_subscription_event_is_registered_and_overflow_reports_resync(
                     version: devbox_cli::VERSION.into(),
                     protocol: devbox_protocol::PROTOCOL_VERSION,
                     daemon_id: "fake".into(),
+                    supports_lookup: None,
                 },
             ))
             .await
@@ -192,6 +193,7 @@ async fn client_rejects_mismatched_welcome() {
                         version: version.into(),
                         protocol,
                         daemon_id: "fake".into(),
+                        supports_lookup: None,
                     },
                 ))
                 .await
@@ -226,6 +228,7 @@ async fn dropping_subscription_sends_unsubscribe() {
                     version: devbox_cli::VERSION.into(),
                     protocol: devbox_protocol::PROTOCOL_VERSION,
                     daemon_id: "fake".into(),
+                    supports_lookup: None,
                 },
             ))
             .await

@@ -24,6 +24,7 @@ impl Wire {
             .await
             .expect("open channel");
         wire.send(&ClientMessage::Hello {
+            supports_lookup: true,
             version: crate::VERSION.into(),
             protocol: devbox_protocol::PROTOCOL_VERSION,
             client: ClientKind::Test,

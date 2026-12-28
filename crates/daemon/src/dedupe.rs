@@ -1,13 +1,18 @@
 use super::state::Services;
 use devbox_protocol::{CommonError, Ctx, DispatchError, MethodKind, Router};
+use futures::FutureExt;
 use serde_json::value::RawValue;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::sync::watch;
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 const MAX_DEDUPE_ENTRIES: usize = 4096;
+const MAX_RESULT_BYTES: usize = 8 * 1024 * 1024;
+const RECEIPT_TTL: Duration = Duration::from_secs(600);
 
 fn fingerprint(text: &str) -> [u8; 32] {
     use sha2::{Digest, Sha256};
@@ -15,40 +20,143 @@ fn fingerprint(text: &str) -> [u8; 32] {
 }
 
 type ResultValue = Result<Box<RawValue>, DispatchError>;
+type Receiver = watch::Receiver<Option<ResultValue>>;
+type Sender = watch::Sender<Option<ResultValue>>;
+type Key = (String, [u8; 32]);
+
 struct Entry {
     params: [u8; 32],
-    result: watch::Sender<Option<ResultValue>>,
-    completed: Mutex<Option<Instant>>,
+    // All current waiters own a receiver too. Dropping this copy only affects later lookups.
+    result: Option<Receiver>,
 }
+
+#[derive(Default)]
+struct Cache {
+    entries: HashMap<Key, Entry>,
+    // Both queues are in completion order. In-flight calls have no expiry.
+    expires: VecDeque<(Instant, Key)>,
+    results: VecDeque<(Key, usize)>,
+    bytes: usize,
+    timer: Option<tokio::task::AbortHandle>,
+}
+
+impl Drop for Cache {
+    fn drop(&mut self) {
+        if let Some(timer) = self.timer.take() {
+            timer.abort();
+        }
+    }
+}
+
+fn result_bytes(result: &ResultValue) -> usize {
+    match result {
+        Ok(raw) => raw.get().len(),
+        Err(e) => {
+            e.error.code.len()
+                + e.error.detail.as_ref().map_or(0, |d| d.get().len())
+                + e.diagnostic_id.as_ref().map_or(0, String::len)
+        }
+    }
+}
+
+fn unknown() -> DispatchError {
+    DispatchError::common(CommonError::ResultUnknown)
+}
+
+impl Cache {
+    fn forget_oldest_result(&mut self) {
+        let (key, size) = self.results.pop_front().expect("cached result");
+        self.entries.get_mut(&key).expect("receipt").result = None;
+        self.bytes -= size;
+    }
+
+    fn expire(&mut self, now: Instant) {
+        while self.expires.front().is_some_and(|(at, _)| *at <= now) {
+            let (_, key) = self.expires.pop_front().expect("expired");
+            if self.results.front().is_some_and(|(k, _)| *k == key) {
+                self.forget_oldest_result();
+            }
+            self.entries.remove(&key);
+        }
+    }
+
+    fn admit(
+        &mut self,
+        key: &Key,
+        params: [u8; 32],
+        retry_only: bool,
+    ) -> Result<(Receiver, Option<Sender>), DispatchError> {
+        self.expire(Instant::now());
+        if let Some(entry) = self.entries.get(key) {
+            if entry.params != params {
+                return Err(DispatchError::common(CommonError::InvalidParams {
+                    reason: "clientRequestId was already used with different params".into(),
+                }));
+            }
+            return Ok((entry.result.clone().ok_or_else(unknown)?, None));
+        }
+        if retry_only {
+            return Err(unknown());
+        }
+        if self.entries.len() >= MAX_DEDUPE_ENTRIES {
+            return Err(DispatchError::common(CommonError::RequestCapacity));
+        }
+        let (send, receive) = watch::channel(None);
+        self.entries.insert(
+            key.clone(),
+            Entry {
+                params,
+                result: Some(receive.clone()),
+            },
+        );
+        Ok((receive, Some(send)))
+    }
+
+    fn complete(owner: &Arc<Mutex<Self>>, key: Key, bytes: usize) {
+        let mut cache = owner.lock().expect("dedupe");
+        let now = Instant::now();
+        cache.expire(now);
+        let until = now + RECEIPT_TTL;
+        cache.expires.push_back((until, key.clone()));
+        if bytes > MAX_RESULT_BYTES {
+            cache.entries.get_mut(&key).expect("receipt").result = None;
+        } else {
+            while cache.bytes + bytes > MAX_RESULT_BYTES {
+                cache.forget_oldest_result();
+            }
+            cache.results.push_back((key, bytes));
+            cache.bytes += bytes;
+        }
+        if cache.timer.is_some() {
+            return;
+        }
+        // One timer for the oldest completion. It cannot retain results or delay shutdown.
+        let weak = Arc::downgrade(owner);
+        let timer = tokio::spawn(async move {
+            let mut next = until;
+            loop {
+                tokio::time::sleep_until(next).await;
+                let Some(owner) = weak.upgrade() else { break };
+                let mut cache = owner.lock().expect("dedupe");
+                cache.expire(Instant::now());
+                let Some((at, _)) = cache.expires.front() else {
+                    cache.timer = None;
+                    break;
+                };
+                next = *at;
+            }
+        });
+        cache.timer = Some(timer.abort_handle());
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Dedupe {
-    entries: Mutex<HashMap<(String, String), Arc<Entry>>>,
+    cache: Arc<Mutex<Cache>>,
     pub tracker: tokio_util::task::TaskTracker,
 }
 
 impl Dedupe {
-    fn prune_locked(map: &mut HashMap<(String, String), Arc<Entry>>, cap: usize) {
-        map.retain(|_, entry| {
-            entry
-                .completed
-                .lock()
-                .expect("completion")
-                .is_none_or(|at| at.elapsed() < Duration::from_secs(600))
-        });
-        while map.len() >= cap {
-            let oldest = map
-                .iter()
-                .filter_map(|(k, e)| {
-                    (*e.completed.lock().expect("completion")).map(|at| (k.clone(), at))
-                })
-                .min_by_key(|(_, at)| *at)
-                .map(|(k, _)| k);
-            let Some(oldest) = oldest else {
-                break;
-            };
-            map.remove(&oldest);
-        }
-    }
     pub async fn dispatch(
         &self,
         router: &Router<Services>,
@@ -56,51 +164,32 @@ impl Dedupe {
         ctx: Ctx,
         params: Box<RawValue>,
         crid: Option<String>,
+        retry_only: bool,
     ) -> ResultValue {
         if router.kind_of(method) != Some(MethodKind::Mutation) {
+            if retry_only {
+                return Err(unknown());
+            }
             return router.dispatch(method, ctx, params).await;
         }
         if ctx.cancel.is_cancelled() {
             return Err(DispatchError::common(CommonError::Cancelled));
         }
-        let (entry, execute) = if let Some(crid) = crid {
-            let mut map = self.entries.lock().expect("dedupe");
-            let key = (method.to_owned(), crid);
-            if let Some(entry) = map.get(&key)
-                && entry
-                    .completed
-                    .lock()
-                    .expect("completion")
-                    .is_none_or(|at| at.elapsed() < Duration::from_secs(600))
-            {
-                if entry.params != fingerprint(params.get()) {
-                    return Err(DispatchError::common(CommonError::InvalidParams {
-                        reason: "clientRequestId was already used with different params".into(),
-                    }));
-                }
-                (entry.clone(), false)
-            } else {
-                Self::prune_locked(&mut map, MAX_DEDUPE_ENTRIES);
-                let entry = Arc::new(Entry {
-                    params: fingerprint(params.get()),
-                    result: watch::channel(None).0,
-                    completed: Mutex::new(None),
-                });
-                map.insert(key, entry.clone());
-                (entry, true)
-            }
+        let key = crid.map(|id| (method.to_owned(), fingerprint(&id)));
+        let (mut receiver, execute) = if let Some(key) = &key {
+            // Hash outside the shared lock, even for a large request.
+            let hash = fingerprint(params.get());
+            self.cache
+                .lock()
+                .expect("dedupe")
+                .admit(key, hash, retry_only)?
+        } else if retry_only {
+            return Err(unknown());
         } else {
-            (
-                Arc::new(Entry {
-                    params: fingerprint(params.get()),
-                    result: watch::channel(None).0,
-                    completed: Mutex::new(None),
-                }),
-                true,
-            )
+            let (send, receive) = watch::channel(None);
+            (receive, Some(send))
         };
-        let mut receiver = entry.result.subscribe();
-        if execute {
+        if let Some(send) = execute {
             // An accepted mutation owns its execution. Cancelling a waiter must not
             // discard a DB job's eventual committed result or permit a retry effect.
             let execution = router.dispatch(
@@ -112,11 +201,24 @@ impl Dedupe {
                 },
                 params,
             );
+            let cache = self.cache.clone();
             self.tracker.spawn(async move {
-                let result = execution.await;
-                *entry.completed.lock().expect("completion") = Some(Instant::now());
-                entry.result.send_replace(Some(result));
+                let result = if let Some(key) = key {
+                    // A panicked handler may have committed. Keep its receipt and unblock waiters.
+                    let result = AssertUnwindSafe(execution)
+                        .catch_unwind()
+                        .await
+                        .unwrap_or_else(|_| Err(unknown()));
+                    Cache::complete(&cache, key, result_bytes(&result));
+                    result
+                } else {
+                    execution.await
+                };
+                send.send_replace(Some(result));
             });
+        } else {
+            // The fingerprint is sufficient while we wait for an in-flight call.
+            drop(params);
         }
         loop {
             if let Some(result) = receiver.borrow_and_update().clone() {
@@ -171,13 +273,22 @@ mod tests {
         };
         for _ in 0..2 {
             dedupe
-                .dispatch(&router, "secrets.set", ctx(), raw(), Some("same".into()))
+                .dispatch(
+                    &router,
+                    "secrets.set",
+                    ctx(),
+                    raw(),
+                    Some("same".into()),
+                    false,
+                )
                 .await
                 .expect("same mutation");
         }
         assert_eq!(count.load(Ordering::SeqCst), 1);
         assert_eq!(
-            dedupe.entries.lock().expect("entries")[&("secrets.set".into(), "same".into())].params,
+            dedupe.cache.lock().expect("entries").entries
+                [&("secrets.set".into(), fingerprint("same"))]
+                .params,
             fingerprint(raw().get())
         );
         let different = serde_json::value::to_raw_value(&devbox_secrets::SetSecret {
@@ -192,7 +303,8 @@ mod tests {
                     "secrets.set",
                     ctx(),
                     different,
-                    Some("same".into())
+                    Some("same".into()),
+                    false
                 )
                 .await
                 .expect_err("different params")
@@ -210,6 +322,7 @@ mod tests {
                 })
                 .expect("delete"),
                 Some("same".into()),
+                false,
             )
             .await
             .expect("different method identity");
@@ -264,6 +377,7 @@ mod tests {
                         },
                         raw(),
                         Some("same".into()),
+                        false,
                     )
                     .await
             }
@@ -280,7 +394,8 @@ mod tests {
                 cancel: CancellationToken::new()
             },
             raw(),
-            Some("same".into())
+            Some("same".into()),
+            true,
         ));
         poll_fn(|cx| {
             assert!(
@@ -317,6 +432,7 @@ mod tests {
                 },
                 raw(),
                 Some("same".into()),
+                false,
             )
             .await
             .expect("dispatch fixture request");
@@ -325,34 +441,8 @@ mod tests {
         dedupe.tracker.close();
         dedupe.tracker.wait().await;
     }
-
-    #[test]
-    fn prune_locked_evicts_oldest_completed_entries_at_cap() {
-        let mut map = HashMap::new();
-        let now = Instant::now();
-        for (i, age_secs) in [(0_usize, 30_u64), (1, 10), (2, 20)] {
-            map.insert(
-                ("m".into(), format!("id-{i}")),
-                Arc::new(Entry {
-                    params: [i as u8; 32],
-                    result: watch::channel(None).0,
-                    completed: Mutex::new(Some(now - Duration::from_secs(age_secs))),
-                }),
-            );
-        }
-        map.insert(
-            ("m".into(), "inflight".into()),
-            Arc::new(Entry {
-                params: [99; 32],
-                result: watch::channel(None).0,
-                completed: Mutex::new(None),
-            }),
-        );
-        Dedupe::prune_locked(&mut map, 3);
-        assert_eq!(map.len(), 2);
-        assert!(map.contains_key(&("m".into(), "inflight".into())));
-        assert!(map.contains_key(&("m".into(), "id-1".into())));
-        assert!(!map.contains_key(&("m".into(), "id-0".into())));
-        assert!(!map.contains_key(&("m".into(), "id-2".into())));
-    }
 }
+
+#[cfg(test)]
+#[path = "dedupe_tests.rs"]
+mod limits;

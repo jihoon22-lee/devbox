@@ -1,16 +1,15 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { RpcError } from "../../rpc/client";
-import type { LogQuote, Methods } from "../../rpc/gen/rpc";
+import type { LogQuote } from "../../rpc/gen/rpc";
 import { messageFor } from "../../rpc/messages";
 import { useRpc } from "../../rpc/RpcProvider";
-import { isInvalidationPending } from "../../rpc/revisions";
 import { Button, Dialog, useToasts } from "../../ui";
 import { openTarget } from "../../workbench/open";
 import { useAgentSummary } from "../agents/AgentData";
 import { QueryError } from "../agents/detail/QueryError";
-import { addQuote } from "../agents/detail/quotes";
+import { addQuote, useQuoteInsertion } from "../agents/detail/quotes";
 import { type AgentTask, ownerProject, taskPlace } from "../agents/model";
+import { QUOTE_REFUSED } from "../agents/quotes/addQuote";
 import { useProjectList } from "../projects/ProjectData";
 import { shownText, shownTime } from "./LogBody";
 import s from "./LogView.module.css";
@@ -19,6 +18,7 @@ import { describeSources, type PickedLog } from "./logSelection";
 const REFUSED = {
   closed: "그사이 닫힌 에이전트 작업입니다. 다른 에이전트 작업을 선택해 주세요.",
   tooLong: "초안이 너무 깁니다. 초안을 줄인 뒤 다시 붙여 주세요.",
+  storage: QUOTE_REFUSED.storage,
 };
 
 /** The daemon's masked text of the lines. The lines themselves are never shown here. */
@@ -96,46 +96,41 @@ export function QuoteDialog({
 }) {
   const { quote, error, retry, projectId: sourceProject } = useQuote(picked);
   const agents = useAgentSummary();
-  const qc = useQueryClient();
   const [chosen, setChosen] = useState<string>();
   const [refused, setRefused] = useState<keyof typeof REFUSED>();
   const { open, target, options, name } = useTargets(sourceProject ?? projectId, chosen);
+  const { busy, close, insert } = useQuoteInsertion(target, quote, onClose);
   // Made once the sources are read, which the quote waits for. A list that changes later must not
   // move the paste to another task.
   if (quote && chosen === undefined && open[0]) setChosen(open[0].id);
-  const paste = () => {
+  const paste = async () => {
     if (!quote || !chosen || !agents?.list.data || agents.list.error || agents.list.isFetching) return;
-    // A completed query can already have replaced the list before React paints it.
-    const key = ["agents.list", { includeClosedHours: 24 }];
-    if (isInvalidationPending(qc, key)) return;
-    const latest = qc.getQueryState<Methods["agents.list"]["result"]>(key);
-    if (latest && (latest.status !== "success" || latest.fetchStatus !== "idle" || latest.isInvalidated)) return;
-    const verified = (latest?.data ?? agents.list.data).items.find((item) => item.id === chosen);
-    const result = !verified || verified.state === "closed" ? "closed" : addQuote(chosen, quote.text);
-    if (result !== "added") return setRefused(result);
+    const inserted = await insert((task) => addQuote(task.id, quote.text));
+    if (!inserted) return;
+    if (inserted.answer !== "added") return setRefused(inserted.answer);
     useToasts.getState().push({
       tone: "ok",
-      title: `‘${verified!.title}’의 초안에 붙였습니다`,
+      title: `‘${inserted.task.title}’의 초안에 붙였습니다`,
       action: { label: "열기", run: () => openTarget({ kind: "agent", id: chosen }) },
     });
-    onClose();
+    close();
   };
   const code = error instanceof RpcError ? error.code : undefined;
   const locked = code === "secrets_locked";
   return (
     <Dialog
       open
-      onOpenChange={(next) => !next && onClose()}
+      onOpenChange={(next) => !next && close()}
       title="대화에 인용"
       width={720}
       footer={
         <>
-          <Button onClick={onClose}>닫기</Button>
+          <Button onClick={close}>닫기</Button>
           {quote && (
             <Button
               variant="primary"
-              disabled={!target || !agents?.list.data || !!agents.list.error || agents.list.isFetching}
-              onClick={paste}
+              disabled={busy || !target || !agents?.list.data || !!agents.list.error || agents.list.isFetching}
+              onClick={() => void paste()}
             >
               초안에 붙이기
             </Button>
@@ -164,6 +159,7 @@ export function QuoteDialog({
             <label>
               에이전트 작업{" "}
               <select
+                disabled={busy}
                 value={target?.id ?? ""}
                 onChange={(event) => {
                   setChosen(event.target.value);

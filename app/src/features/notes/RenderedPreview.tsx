@@ -3,35 +3,19 @@ import type { RenderedNote } from "../../rpc/gen/rpc";
 import { openExternal } from "../../shell/external";
 import c from "./callouts.module.css";
 import { afterHostFocus, type DatabaseSlot, placeDatabase } from "./database/slot";
-import { drawDiagram } from "./diagram";
 import { dressCallouts, foldCallout } from "./dressCallouts";
 import type { NoteLink } from "./linkTarget";
-import s from "./notes.module.css";
+import s from "./preview.module.css";
+import { readDiagrams } from "./readDiagrams";
 import { liftMarks, type ReadBlock } from "./readMarks";
+import { sections } from "./readSections";
+import { readWindow, trackReadingEnd } from "./readWindow";
 import { sanitizePreview } from "./safeHtml";
-
-/** Draws each mermaid block from its source list. Strict mode: no HTML labels, no click handlers. */
-async function drawMermaid(host: HTMLElement, sources: string[], current: () => boolean) {
-  const blocks = [...host.querySelectorAll<HTMLElement>(".mermaid-block")].filter(
-    (el) => el.dataset.reason !== "budget" && (sources[Number(el.dataset.idx)] ?? "").trim() !== "",
-  );
-  for (const el of blocks) {
-    if (!current()) return;
-    const source = sources[Number(el.dataset.idx)] as string;
-    const result = await drawDiagram(source);
-    if (!current()) return;
-    if ("svg" in result) el.replaceChildren(result.svg);
-    else {
-      const text = document.createElement("pre");
-      text.textContent = source;
-      el.replaceChildren(result.refused, text);
-    }
-  }
-}
 
 /** Shared inert HTML/Mermaid renderer; callers own data loading and relative links. */
 export function RenderedPreview({
   result,
+  checked,
   database,
   besideEditor = false,
   error,
@@ -46,6 +30,8 @@ export function RenderedPreview({
   scrollRef,
 }: {
   result?: RenderedNote;
+  /** Successful edits since this HTML was drawn, keyed by the source bracket. */
+  checked?: ReadonlyMap<number, boolean>;
   database?: DatabaseSlot;
   besideEditor?: boolean;
   error?: string;
@@ -62,8 +48,9 @@ export function RenderedPreview({
   onNoteLink?(link: NoteLink): void;
   /** The box whose `[` is at `at` was pressed. `false` puts it back. */
   onTask?(at: number, checked: boolean): boolean;
-  /** The blocks of a note just drawn, before the browser paints them. */
-  onDrawn?(blocks: ReadBlock[]): void;
+  /** Called before paint. Windowed blocks can still be detached here.
+   * Call prepare(at) before measuring them, or wait until this callback returns. */
+  onDrawn?(blocks: ReadBlock[], prepare?: (at: number) => void): void;
   scrollRef?: Ref<HTMLElement>;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -81,21 +68,26 @@ export function RenderedPreview({
   );
   const installed = useRef<RenderedNote | undefined>(undefined);
   const off = locked !== undefined || !onTask;
-  const setBoxes = useRef(() => {});
+  const windowTasks = useRef<ReturnType<typeof readWindow>["setTasks"] | undefined>(undefined);
+  const setBoxes = useRef<(node?: HTMLElement) => void>(() => {});
   useLayoutEffect(() => {
-    setBoxes.current = () => {
-      for (const box of host.current?.querySelectorAll<HTMLInputElement>("input[data-task]") ?? []) {
+    setBoxes.current = (node) => {
+      const disabled = off || installed.current !== result;
+      if (!node && windowTasks.current) return windowTasks.current(!disabled, setBoxes.current);
+      for (const box of (node ?? host.current)?.querySelectorAll<HTMLInputElement>("input[data-task]") ?? []) {
         if (box.closest("[data-database-host]")) continue;
-        box.disabled = off || installed.current !== result;
+        const done = installed.current === result ? checked?.get(Number(box.dataset.task)) : undefined;
+        if (done !== undefined) box.checked = done;
+        box.disabled = disabled;
         box.title = locked ?? "";
       }
     };
     setBoxes.current();
-  }, [off, locked, result]);
+  }, [off, locked, result, checked]);
   useLayoutEffect(() => {
     const el = host.current;
     if (!el) return;
-    let live = true;
+    let diagrams: ReturnType<typeof readDiagrams> | undefined;
     const draw = () => {
       el.removeAttribute("aria-busy");
       installed.current = undefined;
@@ -105,25 +97,70 @@ export function RenderedPreview({
         el.replaceChildren();
         return;
       }
+      const pieces = callouts && sections(result);
+      const end = trackReadingEnd(el);
+      const schedule = readDiagrams(el, result.mermaid, !!pieces, end);
+      diagrams = schedule;
+      if (pieces) {
+        installed.current = result;
+        const windowed = readWindow(
+          el,
+          result,
+          pieces,
+          dressCallouts,
+          (node) => {
+            setBoxes.current(node);
+            return schedule.watch(node);
+          },
+          end,
+        );
+        windowTasks.current = windowed.setTasks;
+        release.current = () => {
+          windowTasks.current = undefined;
+          windowed.stop();
+        };
+        // A database may have held focus across a lock change. Use the latest
+        // settings before onDrawn can prepare the first window.
+        setBoxes.current();
+        drawn.current?.(windowed.marks, windowed.prepare);
+        windowed.start();
+        return;
+      }
       const content = sanitizePreview(result.html);
       const blocks = liftMarks(content);
       if (callouts) dressCallouts(content);
       el.replaceChildren(content);
       installed.current = result;
-      if (database) release.current = placeDatabase(el, blocks, database, besideEditor);
+      const stopEnd = end.watch();
+      const releaseDatabase = database && placeDatabase(el, blocks, database, besideEditor);
+      release.current = () => {
+        stopEnd();
+        releaseDatabase?.();
+      };
       drawn.current?.(blocks);
       setBoxes.current();
-      void drawMermaid(el, result.mermaid, () => live);
+      schedule.watch(el);
     };
     const placed = el.querySelector<HTMLElement>("[data-database-host]");
-    if (placed?.contains(document.activeElement) && installed.current !== result) el.setAttribute("aria-busy", "true");
+    if (placed?.contains(document.activeElement) && installed.current !== result) {
+      el.setAttribute("aria-busy", "true");
+      // A move invalidates the old path before its replacement is ready. Keep
+      // the grid and its scroll position until blur, but hide the old pictures.
+      if (!result) {
+        for (const image of el.querySelectorAll("img")) {
+          if (!placed.contains(image)) image.style.visibility = "hidden";
+        }
+      }
+    }
     const cancel = afterHostFocus(placed ?? undefined, draw);
     return () => {
-      live = false;
+      diagrams?.stop();
       cancel();
     };
   }, [result, callouts, database, besideEditor]);
   const follow = (link: Element) => {
+    // A focused database can keep the previous drawing on screen after a move.
+    if (!result || installed.current !== result || !host.current?.contains(link)) return;
     const target = link.getAttribute("data-wiki");
     if (target !== null) {
       onNoteLink?.({ kind: "wiki", target });

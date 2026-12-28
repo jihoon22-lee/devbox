@@ -382,6 +382,7 @@ for (const platform of ["browser", "native"] as const) {
       const call = wire.docs.call.bind(wire.docs);
       const target = pause();
       const sender = pause();
+      const claimed = pause();
       let provisional: string | undefined;
       let returning = false;
       let reclaiming = false;
@@ -394,6 +395,7 @@ for (const platform of ["browser", "native"] as const) {
         if (method === "documents.claim" && "windowId" in params) {
           if (params.windowId === label) {
             provisional = [...wire.docs.leases.keys()][0];
+            claimed.resume();
             if (stage === "journal" || stage === "return")
               vi.spyOn(journal, "get").mockRejectedValueOnce(new Error("unavailable"));
             if (stage !== "return") await target.wait;
@@ -408,7 +410,10 @@ for (const platform of ["browser", "native"] as const) {
       const count = wire.docs.count("documents.claim");
       await act(async () => {
         const sending = openNotePopout(key.path);
-        await vi.waitFor(() => expect(provisional).toBeDefined());
+        // Native window labels require an asynchronous digest. Advance only
+        // the handoff clock, after the actual provisional lease is visible.
+        await claimed.wait;
+        expect(provisional).toBeDefined();
         if (stage === "route" || stage === "sender")
           history.replaceState({}, "", `/popout/note/${encodeURIComponent(other.path)}`);
         const close = stage === "close" ? peer().prepareWindowClose() : undefined;

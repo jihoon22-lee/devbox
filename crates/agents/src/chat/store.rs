@@ -33,6 +33,7 @@ pub struct ChatRow {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ItemRow {
+    pub change: u64,
     pub position: u64,
     pub key: String,
     pub open: bool,
@@ -233,11 +234,14 @@ pub fn put_item(
 /// One row of `position,key,change,kind,open,body`, its change and the size of its body.
 /// A body this version cannot read is a hidden item of its kind.
 pub(crate) fn item_row(row: &Row<'_>) -> rusqlite::Result<(ItemRow, u64, usize)> {
-    let body = row.get::<_, String>(5).ok();
-    let size = body.as_ref().map_or(0, String::len);
-    let stored = match body.and_then(|body| serde_json::from_str::<StoredItem>(&body).ok()) {
+    // Borrow the serialized body until parsing finishes. It can be a megabyte
+    // even when a returning reader only needs a few new bytes.
+    let body = row.get_ref(5).ok().and_then(|value| value.as_str().ok());
+    let size = body.map_or(0, str::len);
+    let stored = match body.and_then(|body| serde_json::from_str::<StoredItem>(body).ok()) {
         Some(stored) => stored,
         None => StoredItem {
+            tail: None,
             own: false,
             by_parent: false,
             at_ms: 0,
@@ -247,13 +251,15 @@ pub(crate) fn item_row(row: &Row<'_>) -> rusqlite::Result<(ItemRow, u64, usize)>
             item: ChatItemBody::Hidden { name: row.get(3)? },
         },
     };
+    let change = number(row, 2)?;
     let item = ItemRow {
+        change,
         position: number(row, 0)?,
         key: row.get(1)?,
         open: row.get(4)?,
         stored,
     };
-    Ok((item, number(row, 2)?, size))
+    Ok((item, change, size))
 }
 
 /// `open=1` is written out: a bound value cannot use the partial index.

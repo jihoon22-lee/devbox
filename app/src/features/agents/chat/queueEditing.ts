@@ -3,6 +3,7 @@ import type { ChatContent, QueuedInstruction } from "../../../rpc/gen/rpc";
 import {
   composingDrafts,
   followEdits,
+  otherEdits,
   type QueueEditing,
   sameEdit,
   storedEdits,
@@ -20,11 +21,22 @@ const own = new Set<string>();
 /** One for each task. Stored beside the drafts, so that what was written is there again after a reload. */
 export const useQueueEdits = create<{
   edits: Record<string, QueueEditing>;
+  unsaved: Record<string, QueueEditing | undefined>;
   set(task: string, edit?: QueueEditing): void;
 }>()((set, get) => ({
   edits: storedEdits(),
+  unsaved: {},
   set: (task, edit) => {
     const { [task]: before, ...others } = get().edits;
+    if (!edit && before) {
+      const rest = otherEdits()[task];
+      const next = rest && [storedEdits()[task], ...rest].find((row) => row && !sameEdit(row, before));
+      if (next) {
+        set({ edits: { ...others, [task]: next } });
+        void storeEdit(task, undefined, before);
+        return;
+      }
+    }
     // An edit begun in another window has no box here until this row is opened.
     const opening = edit && edit.instruction !== before?.instruction;
     const seen = opening ? storedEdits()[task] : before;
@@ -33,7 +45,16 @@ export const useQueueEdits = create<{
     set({ edits: next ? { ...others, [task]: next } : others });
     if (edit) own.add(task);
     else own.delete(task);
-    if (!sameEdit(next, seen)) storeEdit(task, next, seen);
+    if (!sameEdit(next, seen)) {
+      void storeEdit(task, next, seen).then((saved) => {
+        if (get().edits[task] !== next) return;
+        if (!saved && next) set({ unsaved: { ...get().unsaved, [task]: next } });
+        else if (get().unsaved[task]) {
+          const { [task]: _, ...unsaved } = get().unsaved;
+          set({ unsaved });
+        }
+      });
+    }
   },
 }));
 
@@ -83,8 +104,8 @@ export type EditPlace =
 
 /**
  * Where an instruction that is being edited is now. `gone`: what `Feed.gone` says of it. `sentText`: what went
- * out, as far as its row is held. Texts are compared, not versions: one that was to go out and came back has
- * another version and the same text.
+ * out, as far as its row is held. A reservation can have been edited back to the
+ * original text. Only pre-versioned drafts need the text-only comparison.
  */
 export function editPlace(
   edit: QueueEditing,
@@ -103,7 +124,8 @@ export function editPlace(
     if (edited && key === contentKey(mine)) return { state: "saved" };
     if (row.state === "sending" || row.state === "unknown") return { state: row.state };
     const { version, content } = row;
-    return key === edit.original ? { state: "open", version } : { state: "changed", version, content };
+    const unchanged = key === edit.original && (edit.version === undefined || edit.version === version);
+    return unchanged ? { state: "open", version } : { state: "changed", version, content };
   }
   switch (gone) {
     case "sent":

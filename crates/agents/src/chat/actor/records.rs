@@ -1,7 +1,7 @@
 //! From the records of the host to the store, and from the store to the tool.
 
 use super::{
-    Actor, BATCH, BATCH_BYTES, OPEN, Panicked, SAVE,
+    Actor, OPEN, Panicked,
     end_host::tell,
     link::{Link, add_unsent, process_of},
     wake::Wake,
@@ -31,7 +31,6 @@ use devbox_harness::{
     wire::{Entry, ToHost},
 };
 use devbox_protocol::{Fail, Internal};
-use futures::FutureExt;
 use rusqlite::Transaction;
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -185,47 +184,8 @@ impl AgentsService {
 }
 
 impl Actor {
-    /// Takes in what has arrived and stores it, at once unless it is added text alone.
-    pub(super) async fn records(&mut self, first: Option<Received>) {
-        if let Some(first) = first {
-            self.batch(first, BATCH).await;
-        } else if self.link.is_some() {
-            // The host and the tool stay.
-            self.release().await;
-            self.again();
-        }
-    }
-
-    pub(super) async fn batch(&mut self, first: Received, limit: usize) -> usize {
-        let (mut bytes, mut count, mut next) = (0, 0, Some(first));
-        while let Some(entry) = next {
-            self.rest.told(&entry);
-            bytes += entry.body.len();
-            count += 1;
-            if self.take(entry).is_err() {
-                self.panicked().await;
-                return count;
-            }
-            next = match &mut self.link {
-                Some(link) if count < limit.min(BATCH) && bytes < BATCH_BYTES => {
-                    link.client.next().now_or_never().flatten()
-                }
-                _ => None,
-            };
-        }
-        if let Some(link) = &mut self.link {
-            if link.urgent {
-                self.commit(true).await;
-            } else if link.save_at.is_none() {
-                link.save_at = Some(Instant::now() + SAVE);
-            }
-            self.caught_up().await;
-        }
-        count
-    }
-
     /// One record of the host, into the adapter and into the next write.
-    fn take(&mut self, entry: Received) -> std::result::Result<(), Panicked> {
+    pub(super) fn take(&mut self, entry: Received) -> std::result::Result<(), Panicked> {
         let Some(link) = &mut self.link else {
             return Ok(());
         };
@@ -592,9 +552,7 @@ impl Actor {
             (link.change, link.head) = (chat.change, chat.record.head);
         }
         for item in items {
-            let text = link.texts.entry(item.key).or_default();
-            text.position = Some(item.position);
-            text.part = text.part.max(item.stored.part);
+            link.stored_text(item);
         }
     }
 }

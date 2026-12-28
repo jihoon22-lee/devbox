@@ -2,10 +2,11 @@
 //! before it is opened, and what an installed tool can do.
 
 use super::model::{ChatFailure, ChatProcess, ChatQueue};
+use crate::model::AgentTask;
 use devbox_harness::{
     adapter::{
-        ChatCommand, ChatFeatures, ChatWork, FolderSettings, IgnoredOption, Support, SupportItem,
-        TokenCount, TurnBy,
+        ChatCommand, ChatContent, ChatFeatures, ChatWork, FolderSettings, IgnoredOption, Support,
+        SupportItem, TokenCount, TurnBy,
     },
     model::{Applies, ChatModel, ChosenSettings, PermissionChoice, ReportedSettings, SettingKey},
 };
@@ -247,4 +248,42 @@ pub enum ChatSupport {
         /// command cannot be read as words.
         ignored: Option<Vec<IgnoredOption>>,
     },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToTerminal {
+    pub id: String,
+    /// The one the window shows.
+    pub generation: u32,
+    /// Only a confirmation that showed what still runs sends true. A turn is not ended for it.
+    pub stop_running: bool,
+    /// `state` of the `agents.work_running` the user confirmed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub confirmed: Option<String>,
+    // The queued instructions copied before the move, in order. Older
+    // windows can move only an empty queue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reservations: Option<Vec<(String, u32)>>,
+    // The exact terminal plan that the user confirmed.
+    pub plan: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MovedToTerminal {
+    pub task: AgentTask,
+    /// What the reservations said that were taken back, in the order in which they would have
+    /// gone out. The window keeps its recovery copy until these reach the draft.
+    pub withdrawn: Vec<ChatContent>,
+    // What the resume command passes, including a narrower level than the pending choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub carried_permission: Option<String>,
+    // An explicit choice for which no permission could be passed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub uncarried_permission: Option<String>,
 }

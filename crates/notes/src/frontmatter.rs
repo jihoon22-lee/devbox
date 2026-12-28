@@ -28,29 +28,9 @@ fn parse_scalar(value: &str) -> String {
 /// body...
 /// ```
 pub fn parse(content: &str) -> (DocMeta, &str) {
-    let Some(rest) = content
-        .strip_prefix("---\r\n")
-        .or_else(|| content.strip_prefix("---\n"))
-    else {
+    let Some((front, body)) = split(content) else {
         return (DocMeta::default(), content);
     };
-    let mut offset = 0;
-    let mut closing = None;
-    for line in rest.split_inclusive('\n') {
-        let fence = line.strip_suffix('\n').unwrap_or(line);
-        let fence = fence.strip_suffix('\r').unwrap_or(fence);
-        if fence == "---" {
-            closing = Some(offset);
-            break;
-        }
-        offset += line.len();
-    }
-    let Some(end) = closing else {
-        return (DocMeta::default(), content);
-    };
-    let front = &rest[..end];
-    // Retain the exact original line endings and bytes after the closing fence.
-    let body = &rest[end + 3..];
     let mut meta = DocMeta::default();
 
     for line in front.lines() {
@@ -81,6 +61,28 @@ pub fn parse(content: &str) -> (DocMeta, &str) {
         }
     }
     (meta, body)
+}
+
+/// The reader needs the boundary, but not a decoded title or tag list.
+pub(crate) fn body(content: &str) -> &str {
+    split(content).map_or(content, |(_, body)| body)
+}
+
+fn split(content: &str) -> Option<(&str, &str)> {
+    let rest = content
+        .strip_prefix("---\r\n")
+        .or_else(|| content.strip_prefix("---\n"))?;
+    let mut offset = 0;
+    for line in rest.split_inclusive('\n') {
+        let fence = line.strip_suffix('\n').unwrap_or(line);
+        let fence = fence.strip_suffix('\r').unwrap_or(fence);
+        if fence == "---" {
+            // A source mark counts the original line ending after the fence.
+            return Some((&rest[..offset], &rest[offset + 3..]));
+        }
+        offset += line.len();
+    }
+    None
 }
 
 #[cfg(test)]

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { documentText, sameText } from "../../documents/documentText";
 import { useDocuments } from "../../documents/store";
 import { noteKey } from "../notePaths";
 import type { ReadBlock } from "../readMarks";
@@ -103,18 +104,18 @@ export function useDatabaseSlot(path: string, docId: string | undefined) {
   }, [docId]);
   useEffect(() => {
     const key = noteKey(path);
-    const text = () => (docId ? useDocuments.getState().docs[docId]?.text : useDocuments.getState().find(key)?.text);
+    const text = () => documentText(docId ? useDocuments.getState().docs[docId] : useDocuments.getState().find(key));
     let last = text();
     let cancel: (() => void) | undefined;
     const check = () => {
-      if (last && fence.test(last)) setPresent(slot);
+      if (last && fence.test(typeof last === "string" ? last : last.text)) setPresent(slot);
       else cancel = afterHostFocus(slot.host, () => setPresent(undefined));
     };
     check();
     let timer: ReturnType<typeof setTimeout>;
     const off = useDocuments.subscribe(() => {
       const now = text();
-      if (last === now) return;
+      if (sameText(last, now)) return;
       const first = last === undefined;
       cancel?.();
       last = now;

@@ -1,9 +1,18 @@
 import { type ErrorCode, RpcError } from "../../rpc/client";
 import type { DiskRev, DocKey, LeaseLoss } from "../../rpc/gen/rpc";
+import { reopenAfterMove } from "./drafts";
 import { durableClose } from "./durableClose";
 import { journalWriter } from "./journalWriter";
 import { type Doc, type DocEvent, type Effect, sameRev } from "./machine";
-import { entrySeq, keyId, type OfflineEntry, type OfflineJournal, pendingDrop, type Tombstone } from "./offlineJournal";
+import {
+  entrySeq,
+  keyId,
+  movedKey,
+  type OfflineEntry,
+  type OfflineJournal,
+  pendingDrop,
+  type Tombstone,
+} from "./offlineJournal";
 import type { DocumentsClient } from "./store";
 
 /** A late handoff can overlap the sender's own recovery claim. */
@@ -26,6 +35,8 @@ export interface SavedDocument {
   text: string;
 }
 
+export type MoveIssue = { status: "conflict"; kept: DocKey[] } | { status: "failed"; read: () => Promise<DocKey[]> };
+
 export interface EffectDeps {
   client: DocumentsClient;
   journal: OfflineJournal;
@@ -35,6 +46,7 @@ export interface EffectDeps {
   acceptsOffline(id: string): boolean | undefined;
   applyText(id: string, text: string): void;
   saved?(ack: SavedDocument): void;
+  moveIssue?(issue: MoveIssue): void;
 }
 
 const codeOf = (error: unknown): ErrorCode => (error instanceof RpcError ? error.code : "internal");
@@ -61,17 +73,20 @@ const revOf = (error: unknown): DiskRev | null => {
   const rev = detailOf(error).rev;
   return isRev(rev) ? rev : null;
 };
-const under = (key: DocKey, folder: DocKey) =>
-  key.root === folder.root && (key.path === folder.path || key.path.startsWith(`${folder.path}/`));
-/** `key` moved with `from` → `to` (a file, or a folder and everything below it). */
-export function movedKey(key: DocKey, from: DocKey, to: DocKey): DocKey | undefined {
-  return under(key, from) ? { root: to.root, path: to.path + key.path.slice(from.path.length) } : undefined;
-}
+
+export { movedKey };
 
 /** Runs reducer effects against the daemon and this device's journal, feeding results back as events. */
 export function createEffectRunner(deps: EffectDeps) {
   const { client, journal, timers, dispatch } = deps;
   const writer = journalWriter(journal);
+  // A conflict action opens the old path as a new tab. Keep just the keys until
+  // that tab confirms what is on the device, even if the toast has gone away.
+  const retained = new Set<string>();
+  const remember = (keys: DocKey[]) => {
+    for (const key of keys) retained.add(keyId(key));
+    return keys;
+  };
   const journalTimers = new Map<string, unknown>();
   const saveTimers = new Map<string, unknown>();
   type Owners = string | string[] | undefined;
@@ -187,6 +202,10 @@ export function createEffectRunner(deps: EffectDeps) {
       }
       // Observe the successor without taking its lease back.
       if (revoked()) return claim(id, { ...e, take: false });
+      if (claimed.leaseId && !handoff && deps.acceptsOffline(id) && retained.has(keyId(e.key))) {
+        if (offline === undefined) return dispatch(id, { type: "claimed", claimed, retained: true });
+        retained.delete(keyId(e.key));
+      }
       dispatch(id, { type: "claimed", claimed, offline });
     } catch (error) {
       if (handoff && !current()) handoff.progress?.("unconfirmed");
@@ -385,7 +404,9 @@ export function createEffectRunner(deps: EffectDeps) {
       if (pending?.handoff) {
         pending.handoff.movedTo = key;
         pending.handoff.refresh?.finish();
-      } else if (pending) track(claim(doc.id, { type: "claim", key, policy: doc.policy, take: false }, moved), doc.id);
+      } else if (pending || reopenAfterMove(doc)) {
+        track(claim(doc.id, { type: "claim", key, policy: doc.policy, take: false }, moved), doc.id);
+      }
     },
     claimForHandoff(doc: Doc, handoff: Handoff) {
       const work = claim(doc.id, { type: "claim", key: doc.key, policy: doc.policy, take: false }, undefined, handoff);
@@ -414,15 +435,24 @@ export function createEffectRunner(deps: EffectDeps) {
       await Promise.all((await batch).values());
       if (replaying === batch) replaying = undefined;
     },
-    /** Carries this device's journal entries along a rename (CV-F03): new key first, then the old one goes. */
+    /** The daemon already moved the file. Leave unresolved drafts where the user can recover them. */
     async moveOffline(from: DocKey, to: DocKey) {
-      await journal
-        .move((key) => {
-          const moved = movedKey(key, from, to);
-          if (moved) writer.move(key, moved);
-          return moved;
-        })
-        .catch(() => undefined);
+      const conflicts = await writer.move(from, to).catch(() => undefined);
+      if (!conflicts) {
+        // Even listing the draft keys may have failed. Read them when the user asks to recover.
+        deps.moveIssue?.({
+          status: "failed",
+          read: async () => {
+            const keys = (await journal.list()).flatMap(({ key, entry }) =>
+              entry.kind === "draft" && movedKey(key, from, to) ? [key] : [],
+            );
+            return remember(keys);
+          },
+        });
+      } else if (conflicts.length) {
+        const kept = conflicts.flatMap(({ key, entry }) => (entry.kind === "draft" ? [key] : []));
+        deps.moveIssue?.({ status: "conflict", kept: remember(kept) });
+      }
     },
     track,
     cancel(id: string) {

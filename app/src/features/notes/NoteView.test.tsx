@@ -12,6 +12,7 @@ import { noteKey } from "./notePaths";
 import { useNoteViews } from "./noteViews";
 import { NotesSession } from "./session";
 import { drawLines, NotesWire } from "./test-wire";
+import * as places from "./viewPlace";
 
 Object.defineProperties(Range.prototype, {
   getClientRects: { configurable: true, value: () => [] },
@@ -82,6 +83,40 @@ test("the view of one note is its own; a note not opened yet takes the last one"
   expect(chosen()).toEqual(["원문"]);
   expect(page()).toBeNull();
 });
+
+test.each([32, 96])(
+  "the first read starts before measuring the editor and leaves focus there during composition (%i KiB)",
+  async (kiB) => {
+    const source = `${"a".repeat(127)}\n`.repeat(kiB * 8);
+    wire.docs.write(noteKey("a.md"), source);
+    const draw = vi.fn(() => ({ html: "<p>한</p>", mermaid: [] }));
+    wire.handlers["notes.render"] = draw;
+    render(screenOf("a.md"));
+    await editable();
+    const shown = EditorView.findFromDOM(editor())!;
+    act(() => shown.focus());
+    fireEvent.compositionStart(editor());
+    act(() => shown.dispatch({ changes: { from: 0, to: 3, insert: "한" }, userEvent: "input.type.compose" }));
+    expect(draw).not.toHaveBeenCalled();
+    const place = vi.spyOn(places, "editorPlace");
+    try {
+      await act(async () => {
+        fireEvent.click(view("읽기"));
+      });
+      expect(place).toHaveBeenCalled();
+      expect(draw).toHaveBeenCalledBefore(place);
+      expect(draw).toHaveBeenCalledExactlyOnceWith({ path: "a.md", text: "한" + source.slice(3) });
+      expect(page()).toBeNull();
+      expect(editor()).toHaveFocus();
+    } finally {
+      place.mockRestore();
+      fireEvent.compositionEnd(editor());
+    }
+    await waitFor(() => expect(page()).toHaveFocus());
+    expect(page()).toHaveTextContent("한");
+    expect(draw).toHaveBeenCalledTimes(1);
+  },
+);
 
 test("the editor stays on the screen until the drawing is there, with what is typed meanwhile", async () => {
   let answer = () => {};

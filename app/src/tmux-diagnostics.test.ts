@@ -52,18 +52,20 @@ test("owned tmux diagnostics retain version, verbose server logs and teardown st
 });
 
 test.each(["stale", "listening", "replaced"])("owned tmux cleanup preserves identity for %s sockets", async (state) => {
-  const home = mkdtempSync(join(tmpdir(), "devbox-e2e-socket-"));
   const instance = `test-${randomBytes(6).toString("hex")}`;
   const name = `devbox-${instance}`;
   const directory = `/tmp/tmux-${process.getuid!()}`;
   const path = join(directory, name);
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  requireUnusedTmuxSocket(instance);
+  // Replacement must be a rename, even when TMPDIR is on another device.
+  // Across devices mv would create a new socket inode and break this test.
+  const home = mkdtempSync(join(directory, "devbox-e2e-socket-"));
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: home };
   delete env.TMUX_TMPDIR;
   delete env.TMUX;
   let created = false;
   try {
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    requireUnusedTmuxSocket(instance);
     if (state === "listening") {
       execFileSync(
         "tmux",

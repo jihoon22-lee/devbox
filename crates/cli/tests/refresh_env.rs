@@ -1,12 +1,11 @@
 mod support;
-use devbox_cli::client::{Client, ClientError};
+use devbox_cli::client::ClientError;
 use devbox_core::{Env, Instance, Paths};
-use devbox_protocol::message::ClientKind;
 use devbox_protocol::system::{Ping, PingParams, RefreshEnv};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
-use support::{ChildGuard, TestDaemon};
+use support::TestDaemon;
 
 struct FixtureEnv(PathBuf, PathBuf);
 impl Env for FixtureEnv {
@@ -54,23 +53,9 @@ async fn refresh_rpc_keeps_foreground_alive_and_restarts_managed_test_instance()
         daemon
             .extra_env
             .push(("PATH".into(), format!("{}:/usr/bin:/bin", bin.display())));
-        let mut command = daemon.environment(env!("CARGO_BIN_EXE_devbox"));
-        command.arg("daemon");
-        if foreground {
-            command.arg("--foreground");
-        }
-        daemon.child = Some(ChildGuard(command.spawn().expect("owned fixture")));
-        let client = support::bounded(async {
-            loop {
-                if let Ok(client) =
-                    Client::connect(&daemon.socket, ClientKind::Test, &daemon.instance).await
-                {
-                    break client;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await;
+        daemon.foreground = foreground;
+        daemon.launch();
+        let client = daemon.client().await;
         let first = client
             .raw_call(
                 "system.refresh_env",

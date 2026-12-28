@@ -20,6 +20,7 @@ import { chatTask, conversation, task } from "../test-fixtures";
 import { useAgentsUi } from "../ui";
 import { pastText } from "./carryText";
 import { MoveNotices, useMoves } from "./MoveNotices";
+import { RecoverMove } from "./RecoverMove";
 
 beforeEach(() => {
   sizedList({ width: 800, height: 600, row: 100 });
@@ -194,6 +195,7 @@ test("a move waits for confirmation of what is still running", async () => {
     id: "c",
     generation: 1,
     plan: "first",
+    reservations: [],
     confirmed: "running",
     stopRunning: true,
   });
@@ -214,6 +216,7 @@ test("a move waits for confirmation of what is still running", async () => {
     id: "c",
     generation: 1,
     plan: "second",
+    reservations: [],
     stopRunning: false,
   });
 });
@@ -387,7 +390,7 @@ test("a_move_keeps_every_word", async () => {
     "작성칸의 그림 2개",
     "모두 허용",
     "터미널 시작 명령에 넣을 권한은 읽기만",
-    "다시 받지 못",
+    "옮기기 전에 예약한 글을 이 기기에 보관",
   ])
     expect(dialog).toHaveTextContent(text);
   fireEvent.click(button(move));
@@ -396,9 +399,14 @@ test("a_move_keeps_every_word", async () => {
     id: "c",
     generation: 1,
     plan: "first",
+    reservations: [
+      ["q", 1],
+      ["w", 1],
+    ],
     stopRunning: false,
   });
   await act(async () => wire.fail("agents.to_terminal"));
+  expect(screen.getByRole("alert")).toHaveTextContent("결과 확인 필요");
   const retry = await screen.findByRole("button", { name: "다시 시도" });
   expect(localStorage.getItem("devbox.agentParts")).toBe(parts);
   expect(draftOf("c").text).toBe("쓰던 글");
@@ -414,6 +422,7 @@ test("a_move_keeps_every_word", async () => {
   );
   await screen.findByText(/터미널 시작 명령에 읽기만/);
   expect(draftOf("c").text).toMatch(/쓰던 글\n\n예약\n\n\/help 한국어\n\n\[인용 1\][\s\S]*인용문/);
+  expect(useDrafts.getState().moves.c).toBeUndefined();
   expect(JSON.parse(localStorage.getItem("devbox.agentParts")!)).not.toHaveProperty("c");
   expect(screen.getByText(/\/help 한국어/)).toHaveTextContent("예약");
   expect(useAgentsUi.getState().detailTabs.c).toBe("terminal");
@@ -440,3 +449,90 @@ test("waiting_for_codex_is_said", async () => {
   expect(await screen.findByText(/다른 프로그램이 이 대화를 쓰고 있습니다/)).toBeVisible();
   expect(button("재연결")).toBeVisible();
 });
+
+test("a move cannot cancel reservations before keeping a durable copy", async () => {
+  const items = [row("r", { state: "queued", content: { type: "text", text: "보관할 글" } })];
+  const wire = await mountTab({ queue: { items, direct: null, paused: "user" }, tool: "codex" });
+  await ask(wire);
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("quota");
+  });
+  try {
+    fireEvent.click(button(move));
+    await act(async () => {});
+    expect(wire.requests("agents.to_terminal")).toHaveLength(0);
+    expect(screen.getByRole("alert")).toHaveTextContent("저장");
+  } finally {
+    write.mockRestore();
+  }
+});
+
+test("a window reopening after a lost move can recover the cancelled text exactly once", async () => {
+  const items = [row("r", { state: "queued", content: { type: "text", text: "예약 글" } })];
+  useDrafts.getState().set("c", "기존 초안");
+  const wire = await mountTab({ queue: { items, direct: null, paused: "user" }, tool: "codex" });
+  await ask(wire);
+  fireEvent.click(button(move));
+  await waitFor(() => expect(wire.requests("agents.to_terminal")).toHaveLength(1));
+  await act(async () => wire.close());
+  expect(await screen.findByText(/결과 확인 필요/)).toBeVisible();
+  // The daemon changed the task to CLI before losing its reply. Simulate a
+  // reload with no in-memory draft or move.
+  wire.show(<RecoverMove id="c" terminal />);
+  await act(async () => {
+    useDrafts.setState({ text: {}, marks: {}, moves: {}, stamps: {} });
+    await useDrafts.persist.rehydrate();
+  });
+  fireEvent.click(screen.getByText(/결과 확인 필요/));
+  expect(screen.getByText("예약 글")).toBeVisible();
+  expect(draftOf("c").text).toBe("기존 초안");
+  fireEvent.click(button("터미널 초안에 넣기"));
+  await waitFor(() => expect(screen.queryByText(/결과 확인 필요/)).toBeNull());
+  await act(async () => {
+    await useDrafts.persist.rehydrate();
+  });
+  expect(draftOf("c").text).toBe("기존 초안\n\n예약 글");
+  expect(useDrafts.getState().moves.c).toBeUndefined();
+  expect(wire.requests("agents.submit")).toHaveLength(0);
+});
+
+test.each(["refused", "moved"])(
+  "a late move reply cannot consume another identical backup, first move %s",
+  async (outcome) => {
+    const content = { type: "text" as const, text: "같은 예약 글" };
+    const items = [row("r", { state: "queued", content })];
+    const begin = async () => {
+      const wire = await mountTab({ queue: { items, direct: null, paused: "user" }, tool: "codex" });
+      await ask(wire);
+      fireEvent.click(button(move));
+      await waitFor(() => expect(wire.requests("agents.to_terminal")).toHaveLength(1));
+      return wire;
+    };
+    const a = await begin();
+    a.show(<RecoverMove id="c" terminal={false} />);
+    fireEvent.click(screen.getByText(/결과 확인 필요/));
+    fireEvent.click(button("보관본만 지우기"));
+    await waitFor(() => expect(useDrafts.getState().moves.c).toBeUndefined());
+    a.show(null);
+    const b = await begin();
+    const second = useDrafts.getState().moves.c;
+    expect(second).toBeDefined();
+    const result = { task: task("c"), withdrawn: [content] };
+    await act(async () => {
+      if (outcome === "moved") a.reply("agents.to_terminal", result);
+      else
+        a.deliver({
+          type: "response",
+          id: a.request("agents.to_terminal").id,
+          error: { code: "agents.instruction_changed" },
+        });
+    });
+    expect(useDrafts.getState().moves.c).toEqual(second);
+    expect(draftOf("c").text).toBe("");
+    if (outcome === "refused") {
+      await act(async () => b.reply("agents.to_terminal", result));
+      expect(draftOf("c").text).toBe(content.text);
+      expect(useDrafts.getState().moves.c).toBeUndefined();
+    } else await act(async () => b.fail("agents.to_terminal"));
+  },
+);

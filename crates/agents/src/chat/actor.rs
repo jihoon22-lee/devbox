@@ -5,6 +5,7 @@
 mod asker;
 mod attach;
 mod backstop;
+mod batch;
 #[cfg(test)]
 mod delegated_tests;
 mod end_host;
@@ -68,9 +69,6 @@ use tokio::{
     time::{Duration, Instant, sleep, sleep_until, timeout_at},
 };
 
-/// How many records, and bytes of them, are taken in before anything else gets a turn.
-const BATCH: usize = 256;
-const BATCH_BYTES: usize = 1024 * 1024;
 /// How long added text alone may stay unstored.
 const SAVE: Duration = Duration::from_secs(5);
 /// The least time between two notices of added text.

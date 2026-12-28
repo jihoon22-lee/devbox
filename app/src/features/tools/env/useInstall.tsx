@@ -1,7 +1,7 @@
 import { type ReactNode, useRef, useState } from "react";
 import { ConfirmDialog } from "../../../ui";
+import { useCreateRecovery } from "../../terminal/CreateRecovery";
 import { openPopout } from "../../terminal/popout";
-import { useCreateSession } from "../../terminal/useSessions";
 import { type ExecutablePlan, executeInstallation, installationDetails } from "./installAction";
 
 export const WINDOWS_STARTED = "Windows 설치 창을 열었습니다";
@@ -14,7 +14,7 @@ export function useInstall(): {
   sessionId: string | null;
   dialog: ReactNode;
 } {
-  const create = useCreateSession();
+  const terminal = useCreateRecovery();
   const [selected, setSelected] = useState<ExecutablePlan | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -28,7 +28,7 @@ export function useInstall(): {
     setNotice("");
     setSessionId(null);
     try {
-      const session = await executeInstallation(selected, create);
+      const session = await executeInstallation(selected, terminal.create);
       if (session) {
         setSessionId(session.id);
         try {
@@ -51,7 +51,7 @@ export function useInstall(): {
     busy,
     notice,
     sessionId,
-    dialog: (
+    dialog: terminal.dialog ?? (
       <ConfirmDialog
         open={selected !== null}
         title={detail?.title ?? "설치"}

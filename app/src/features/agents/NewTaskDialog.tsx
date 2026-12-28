@@ -1,6 +1,7 @@
 import { useCallback, useId, useRef, useState } from "react";
 import type { PastReason } from "../../rpc/gen/rpc";
 import { messageFor } from "../../rpc/messages";
+import { resultUncertain } from "../../rpc/mutationAttempt";
 import { useRpcQuery } from "../../rpc/query";
 import { Button, Dialog, Select, TextArea } from "../../ui";
 import { composing } from "../../workbench/input";
@@ -129,8 +130,7 @@ function NewTaskForm(props: Props & { opening: Opening; replacing: boolean }) {
     refusal?.code === "agents.past_unavailable"
       ? pastText((refusal.detail as { reason: PastReason }).reason, toolName(prior?.tool ?? profile?.id ?? ""))
       : message && [message.title, message.action].filter(Boolean).join(" ");
-  const failure =
-    refusal?.code === "connection_lost" ? (handover ? LOST_HANDOVER : LOST) : guarded && said ? shown(said) : said;
+  const failure = resultUncertain(refusal) ? (handover ? LOST_HANDOVER : LOST) : guarded && said ? shown(said) : said;
   const folderRefused =
     !past &&
     kind === "directory" &&

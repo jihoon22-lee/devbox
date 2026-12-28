@@ -1,7 +1,7 @@
 //! Saved searches: user data, so they live in `devbox.db` (backed up), not index.db.
 use crate::R;
 use crate::model::*;
-use devbox_core::{Db, Migration};
+use devbox_core::{Db, Migration, current_rev};
 use devbox_protocol::{Done, Internal};
 
 pub const MIGRATIONS: &[Migration] = &[Migration {
@@ -11,15 +11,17 @@ pub const MIGRATIONS: &[Migration] = &[Migration {
 }];
 
 pub(crate) async fn list(db: &Db) -> R<SavedSearches> {
-    let rows: Vec<(String, String, String)> = db
+    let (rows, rev) = db
         .read(|tx| {
             let mut st = tx.prepare(
                 "SELECT id, name, query FROM search_saved ORDER BY created_ms, id LIMIT ?1",
             )?;
-            st.query_map([MAX_SAVED as i64], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-            })?
-            .collect()
+            let rows: Vec<(String, String, String)> = st
+                .query_map([MAX_SAVED as i64], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok((rows, current_rev(tx)?))
         })
         .await
         .internal("read saved searches")?;
@@ -31,7 +33,7 @@ pub(crate) async fn list(db: &Db) -> R<SavedSearches> {
         })
         .collect();
     Ok(SavedSearches {
-        rev: db.rev().to_string(),
+        rev: rev.to_string(),
         items,
     })
 }
@@ -82,4 +84,34 @@ pub(crate) async fn unsave(db: &Db, p: SavedId) -> R<Done> {
     Ok(Done {
         rev: rev.to_string(),
     })
+}
+
+#[tokio::test]
+async fn saved_list_revision_comes_from_the_same_snapshot_as_the_rows() -> crate::fixture::T {
+    use crate::fixture::{fail, fixture, q};
+    let s = fixture();
+    // A separate connection changes the snapshot without updating the reader's
+    // cached revision. Mixing the two can hide a save when reconciling a lost reply.
+    let writer = Db::open(
+        &s.base.join("devbox.db"),
+        &s.base.join("backups"),
+        "1.0.0",
+        MIGRATIONS,
+    )?;
+    let before = list(&s.db).await.map_err(fail)?;
+    let saved = save(
+        &writer,
+        SaveSearch {
+            name: "검색".into(),
+            query: q("needle", &[Scope::Notes]),
+        },
+        1,
+    )
+    .await
+    .map_err(fail)?;
+    let after = list(&s.db).await.map_err(fail)?;
+    assert_ne!(saved.rev, before.rev);
+    assert_eq!(after.items[0].id, saved.id);
+    assert_eq!(after.rev, saved.rev);
+    Ok(())
 }

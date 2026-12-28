@@ -20,6 +20,7 @@ import type {
   WsInput,
   WsOpen,
 } from "../../../rpc/gen/rpc";
+import type { MutationAttempt } from "../../../rpc/mutationAttempt";
 import {
   type ApiBackend,
   type LineHandlers,
@@ -96,7 +97,8 @@ export class FakeBackend implements ApiBackend {
       incomplete: false,
     }),
   );
-  selectResponseTarget = vi.fn(async (target: ResponseNoteTarget, _clientRequestId: string) => ({
+  newSelectionAttempt = () => ({ requestId: crypto.randomUUID(), sentAt: Date.now() });
+  selectResponseTarget = vi.fn(async (target: ResponseNoteTarget, _attempt: MutationAttempt) => ({
     selection: "a".repeat(32),
     path: target.kind === "daily" ? "daily/today.md" : target.path,
     target,

@@ -1,9 +1,10 @@
 // An answer as words to be read aloud. The text comes from a tool: it is long, deep or broken as it likes.
 import type { SyntaxNode } from "@lezer/common";
 import { decodeHTMLStrict } from "entities";
+import { lineCount } from "./codeLines";
 import { FOLD_OVER } from "./cut";
 import { DEPTH } from "./inline";
-import { type Block, type Refs, read, name as refName } from "./read";
+import { type Block, type Refs, read, name as refName, startOf } from "./read";
 
 /** Enough for what is said of an answer. */
 const READ = 4096;
@@ -12,12 +13,20 @@ const READ = 4096;
 const whole = (text: string) => text.replace(/[\ud800-\udbff]$/, "");
 
 /** The words of `node` between `from` and `to`. */
-function words(node: SyntaxNode, text: string, refs: Refs, depth: number, from = node.from, to = node.to): string {
+function words(
+  node: SyntaxNode,
+  text: string,
+  refs: Refs,
+  depth: number,
+  numberLists = false,
+  from = node.from,
+  to = node.to,
+): string {
   let out = "";
   let at = from;
   for (let child = node.firstChild; child; child = child.nextSibling) {
     if (child.from < from || child.to > to) continue;
-    out += text.slice(at, child.from) + element(child, text, refs, depth + 1);
+    out += text.slice(at, child.from) + element(child, text, refs, depth + 1, numberLists);
     at = child.to;
   }
   return out + text.slice(at, to);
@@ -30,13 +39,24 @@ function link(node: SyntaxNode, text: string, refs: Refs, depth: number): string
   if (!open || !close) return text.slice(node.from, node.to);
   const own = label && label.to - label.from > 2 ? label : { from: open.to - 1, to: close.from + 1 };
   if (!paren && !refs.has(refName(text.slice(own.from + 1, own.to - 1)))) return text.slice(node.from, node.to);
-  const inner = words(node, text, refs, depth, open.to, close.from);
+  const inner = words(node, text, refs, depth, false, open.to, close.from);
   if (node.name === "Link") return inner;
   return inner ? `이미지: ${inner}` : "이미지";
 }
 
-function element(node: SyntaxNode, text: string, refs: Refs, depth: number): string {
+/** Like <ol>, count from the first marker even when every following line starts with "1)". */
+function itemLines(items: SyntaxNode[], text: string, refs: Refs, depth: number, start?: number): string {
+  const lines = items.map((item, index) => {
+    const body = element(item, text, refs, depth + 1, true).trim();
+    return start === undefined ? body : `${start + index}. ${body}`;
+  });
+  return lines.join("\n");
+}
+
+function element(node: SyntaxNode, text: string, refs: Refs, depth: number, numberLists = false): string {
   if (depth > DEPTH) return "";
+  if (numberLists && node.name === "OrderedList")
+    return itemLines(node.getChildren("ListItem"), text, refs, depth, startOf(node, text));
   switch (node.name) {
     case "FencedCode":
     case "CodeBlock":
@@ -63,7 +83,7 @@ function element(node: SyntaxNode, text: string, refs: Refs, depth: number): str
     case "ListItem":
     case "Blockquote":
     case "Table":
-      return ` ${words(node, text, refs, depth)} `;
+      return ` ${words(node, text, refs, depth, numberLists)} `;
     case "Emphasis":
     case "StrongEmphasis":
     case "Strikethrough":
@@ -106,7 +126,7 @@ export function plainText(markdown: string, most: number): string {
 }
 
 interface Preview {
-  heading?: Block;
+  heading?: { name: string; text: string };
   text: string;
 }
 
@@ -116,23 +136,25 @@ const previews = new WeakMap<readonly Block[], Preview | null>();
 /** Use the normal drawing for interactive content and nested structure that plain words would omit. */
 function previewOf(chunk: readonly Block[]): Preview | null {
   const lines: string[] = [];
-  let heading: Block | undefined;
+  let heading: Preview["heading"];
   for (const block of chunk) {
     // One that will be folded shows no line that then goes away.
-    if (block.kind === "code") return block.code.split("\n").length > FOLD_OVER ? null : { text: block.code };
+    if (block.kind === "code") return lineCount(block.code, FOLD_OVER + 1) > FOLD_OVER ? null : { text: block.code };
     if (block.kind === "text") return { text: block.text };
-    if (block.kind === "items" || (block.kind === "table" && block.rest)) return null;
-    const { node, text } = block;
+    if (block.kind === "table" && block.rest) return null;
+    const { text } = block;
+    const node = block.kind === "items" ? block.list : block.node;
     // A file path is a button even without Markdown link syntax.
     if (/\.\w/.test(text.slice(node.from, node.to))) return null;
     let complex = false;
+    let title = false;
     let depth = 0;
     node.cursor().iterate(
       (child) => {
         if (++depth > DEPTH || structured.has(child.name)) complex = true;
         if (child.name.includes("Heading")) {
           if (block !== chunk[0] || child.from !== node.from || child.name !== node.name) complex = true;
-          else heading = block;
+          else title = true;
         }
         if (complex) return false;
       },
@@ -141,7 +163,11 @@ function previewOf(chunk: readonly Block[]): Preview | null {
       },
     );
     if (complex) return null;
-    if (block !== heading) lines.push(said(block).trim());
+    if (block.kind === "items") {
+      const start = node.name === "OrderedList" ? block.start : undefined;
+      lines.push(itemLines(block.items, text, block.refs, 0, start));
+    } else if (title) heading = { name: node.name, text: said(block).trim() };
+    else lines.push(element(node, text, block.refs, 0, true).trim());
   }
   return { heading, text: lines.join("\n\n") };
 }

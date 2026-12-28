@@ -1,8 +1,8 @@
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import type { LanguageSupport, syntaxTree } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
+import { NoteParser } from "./reuse";
 
-/** `@lezer/common` and `@lezer/markdown` are not packages of the app: their types come from what gives them. */
 export type SyntaxNode = ReturnType<typeof syntaxTree>["topNode"];
 type Extensions = NonNullable<NonNullable<Parameters<typeof markdown>[0]>["extensions"]>;
 type Rules = Exclude<Extensions, readonly unknown[]>;
@@ -124,6 +124,7 @@ const rules: Rules = {
 };
 
 const support = markdown({ base: markdownLanguage, codeLanguages: languages, extensions: rules });
+support.language.parser = new NoteParser(support.language.parser);
 
 /** The language of a note, with that of the code in its fences. */
 export const noteLanguage = (): Promise<LanguageSupport> => Promise.resolve(support);

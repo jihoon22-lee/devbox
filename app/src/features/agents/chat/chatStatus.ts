@@ -19,7 +19,7 @@ export interface StatusInput {
   /** Something is written, and it is marked as a command. */
   text: boolean;
   command: boolean;
-  parts?: "none" | "ready" | "loading" | "failed" | "masking" | "checking" | "tooLong";
+  parts?: "none" | "ready" | "loading" | "failed" | "masking" | "checking" | "tooLong" | "conflict";
   images?: boolean;
 }
 export type StatusAction = "retry" | "newTask" | "inTerminal" | "reopen" | "stop" | "cancelSetting" | "confirmSetting";
@@ -92,21 +92,23 @@ export function chatStatus({
   /** With nothing written, going on with a queue that was stopped comes before writing. */
   const next = resumable(chat, failed) && !text ? "queue" : "compose";
   const reason =
-    command && parts !== "none"
-      ? "명령에는 그림과 인용을 함께 보낼 수 없습니다. 빼거나 명령 표시를 떼세요."
-      : parts === "tooLong"
-        ? QUOTE_REFUSED.tooLong
-        : parts === "checking"
-          ? "앞의 지시를 보냈는지 확인하는 중입니다. 확인이 끝난 뒤 다시 보내세요."
-          : parts === "masking"
-            ? "비밀을 확인하는 중입니다"
-            : parts === "loading"
-              ? "그림을 올리는 중입니다"
-              : parts === "failed"
-                ? "올리지 못한 그림을 빼거나 다시 넣으세요"
-                : images && !text
-                  ? "그림과 함께 보낼 글을 쓰세요"
-                  : undefined;
+    parts === "conflict"
+      ? "보내기 전에 어느 창의 변경을 쓸지 선택하세요."
+      : command && parts !== "none"
+        ? "명령에는 그림과 인용을 함께 보낼 수 없습니다. 빼거나 명령 표시를 떼세요."
+        : parts === "tooLong"
+          ? QUOTE_REFUSED.tooLong
+          : parts === "checking"
+            ? "앞의 지시를 보냈는지 확인하는 중입니다. 확인이 끝난 뒤 다시 보내세요."
+            : parts === "masking"
+              ? "비밀을 확인하는 중입니다"
+              : parts === "loading"
+                ? "그림을 올리는 중입니다"
+                : parts === "failed"
+                  ? "올리지 못한 그림을 빼거나 다시 넣으세요"
+                  : images && !text
+                    ? "그림과 함께 보낼 글을 쓰세요"
+                    : undefined;
   const open = (
     row: number,
     actions: StatusAction[] = [],

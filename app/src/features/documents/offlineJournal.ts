@@ -1,4 +1,4 @@
-import { createStore, del, entries, get, set, type UseStore } from "idb-keyval";
+import { createStore, entries, get, set, type UseStore } from "idb-keyval";
 import type { DiskRev, DocKey, DropJournal } from "../../rpc/gen/rpc";
 
 export type DropOrigins = Pick<DropJournal, "origin" | "pendingOrigin">;
@@ -19,32 +19,62 @@ export interface OfflineJournal {
   /** Removes the entry only when its seq (or a tombstone's `dropUpto`) is at or below `uptoSeq`. */
   drop(key: DocKey, uptoSeq: number): Promise<void>;
   dropIf(key: DocKey, replace: (existing: OfflineEntry | undefined) => boolean): Promise<boolean>;
-  list(): Promise<{ key: DocKey; entry: OfflineEntry }[]>;
-  /** Re-keys every entry `rekey` maps (a rename), each read and moved inside its key's queue. */
-  move(rekey: (key: DocKey) => DocKey | undefined): Promise<void>;
+  list(): Promise<Stored[]>;
+  /** Check both paths and commit each rename as a unit. Known snapshots include moves already made by a peer. */
+  move(rekey: (key: DocKey) => DocKey | undefined, known?: Iterable<Stored>): Promise<JournalMove[]>;
 }
 
 export const keyId = (key: DocKey) => JSON.stringify([key.root, key.path]);
 export const entrySeq = (entry: OfflineEntry) => (entry.kind === "draft" ? entry.seq : entry.dropUpto);
 
-type Stored = { key: DocKey; entry: OfflineEntry };
+const under = (key: DocKey, folder: DocKey) =>
+  key.root === folder.root && (key.path === folder.path || key.path.startsWith(`${folder.path}/`));
+/** `key` moved with `from` → `to` (a file, or a folder and everything below it). */
+export function movedKey(key: DocKey, from: DocKey, to: DocKey): DocKey | undefined {
+  return under(key, from) ? { root: to.root, path: to.path + key.path.slice(from.path.length) } : undefined;
+}
+
+export const sameEntry = (a: OfflineEntry | undefined, b: OfflineEntry | undefined) =>
+  a === b || JSON.stringify(a) === JSON.stringify(b);
+
+export type Stored = { key: DocKey; entry: OfflineEntry };
+export type JournalMove = Stored & { to: DocKey; status: "moved" | "conflict" | "gone" };
+
+type Change = (rows: Map<string, Stored | undefined>) => void;
+
+function apply(
+  ids: string[],
+  before: (Stored | undefined)[],
+  change: Change,
+  write: (id: string, next?: Stored) => void,
+) {
+  const rows = new Map(ids.map((id, i) => [id, before[i]]));
+  change(rows);
+  ids.forEach((id, i) => {
+    const next = rows.get(id);
+    if (next !== before[i]) write(id, next);
+  });
+}
+
 interface Backend {
   get(id: string): Promise<Stored | undefined>;
   set(id: string, value: Stored): Promise<void>;
-  del(id: string): Promise<void>;
   all(): Promise<Stored[]>;
-  update(id: string, change: (value: Stored | undefined) => Stored | undefined): Promise<void>;
+  update(ids: string[], change: Change): Promise<void>;
 }
 
 /** Serialize one document's operations without blocking any other document. */
 export function serialByKey() {
   const chains = new Map<string, Promise<unknown>>();
-  return <T>(id: string, task: () => Promise<T>): Promise<T> => {
-    const next = (chains.get(id) ?? Promise.resolve()).then(task, task);
+  return <T>(key: string | string[], task: () => Promise<T>): Promise<T> => {
+    const ids = typeof key === "string" ? [key] : key;
+    const before =
+      typeof key === "string" ? (chains.get(key) ?? Promise.resolve()) : Promise.all(ids.map((id) => chains.get(id)));
+    const next = before.then(task, task);
     const settled = next.catch(() => {});
-    chains.set(id, settled);
+    for (const id of ids) chains.set(id, settled);
     void settled.then(() => {
-      if (chains.get(id) === settled) chains.delete(id);
+      for (const id of ids) if (chains.get(id) === settled) chains.delete(id);
     });
     return next;
   };
@@ -52,13 +82,15 @@ export function serialByKey() {
 
 function journalOver(backend: Backend): OfflineJournal {
   const serial = serialByKey();
-  let moves: Promise<unknown> = Promise.resolve();
+  let moves = Promise.resolve();
+  const update = (id: string, change: (value: Stored | undefined) => Stored | undefined) =>
+    backend.update([id], (rows) => rows.set(id, change(rows.get(id))));
   const journal: OfflineJournal = {
     put: (key, entry) => serial(keyId(key), () => backend.set(keyId(key), { key, entry })),
     putIf: (key, entry, replace) =>
       serial(keyId(key), async () => {
         let written = false;
-        await backend.update(keyId(key), (stored) => {
+        await update(keyId(key), (stored) => {
           if (!replace(stored?.entry)) return stored;
           written = true;
           return { key, entry };
@@ -68,14 +100,12 @@ function journalOver(backend: Backend): OfflineJournal {
     get: (key) => serial(keyId(key), async () => (await backend.get(keyId(key)))?.entry),
     drop: (key, uptoSeq) =>
       serial(keyId(key), async () => {
-        await backend.update(keyId(key), (stored) =>
-          stored && entrySeq(stored.entry) <= uptoSeq ? undefined : stored,
-        );
+        await update(keyId(key), (stored) => (stored && entrySeq(stored.entry) <= uptoSeq ? undefined : stored));
       }),
     dropIf: (key, replace) =>
       serial(keyId(key), async () => {
         let removed = false;
-        await backend.update(keyId(key), (stored) => {
+        await update(keyId(key), (stored) => {
           if (!replace(stored?.entry)) return stored;
           removed = true;
           return undefined;
@@ -83,30 +113,47 @@ function journalOver(backend: Backend): OfflineJournal {
         return removed;
       }),
     list: async () => backend.all(),
-    // Moves run one at a time: a move holds its source key's queue while it waits on the target's,
-    // so two concurrent moves in opposite directions could otherwise wait on each other.
-    move: (rekey) => {
-      const run = moves.then(() => moveAll(rekey));
-      moves = run.catch(() => {});
+    // The next rename must enumerate after the previous one has committed.
+    move: (rekey, known) => {
+      const run = moves.then(() => moveAll(rekey, known));
+      // Hold the order only. The result may contain a folder's worth of draft text.
+      moves = run.then(
+        () => {},
+        () => {},
+      );
       return run;
     },
   };
-  async function moveAll(rekey: (key: DocKey) => DocKey | undefined) {
-    for (const { key } of await backend.all()) {
+  async function moveAll(rekey: (key: DocKey) => DocKey | undefined, known?: Iterable<Stored>) {
+    const snapshots = new Map((await backend.all()).map((stored) => [keyId(stored.key), stored]));
+    for (const stored of known ?? []) snapshots.set(keyId(stored.key), stored);
+    const pairs = [...snapshots.values()].flatMap(({ key, entry }) => {
       const to = rekey(key);
-      // A key mapped onto itself would wait on its own queue.
-      if (!to || keyId(to) === keyId(key)) continue;
-      await serial(keyId(key), async () => {
-        const stored = await backend.get(keyId(key));
-        if (!stored) return;
-        await serial(keyId(to), async () => {
-          const existing = (await backend.get(keyId(to)))?.entry;
-          if (!existing || entrySeq(existing) < entrySeq(stored.entry))
-            await backend.set(keyId(to), { key: to, entry: stored.entry });
-        });
-        await backend.del(keyId(key));
+      return to && keyId(to) !== keyId(key) ? [{ key, entry, to }] : [];
+    });
+    if (!pairs.length) return [];
+    const ids = [...new Set(pairs.flatMap(({ key, to }) => [keyId(to), keyId(key)]))];
+    return serial(ids, async () => {
+      const results: JournalMove[] = [];
+      await backend.update(ids, (rows) => {
+        for (const pair of pairs) {
+          const { key, entry, to } = pair;
+          const source = rows.get(keyId(key));
+          const target = rows.get(keyId(to));
+          // Only a missing source can mean a peer already completed this move. Two occupied
+          // paths are independent, even when their current contents and sequence match.
+          if (!source) results.push({ ...pair, status: sameEntry(target?.entry, entry) ? "moved" : "gone" });
+          else if (target || !sameEntry(source.entry, entry))
+            results.push({ ...pair, entry: source.entry, status: "conflict" });
+          else {
+            rows.set(keyId(to), { key: to, entry });
+            rows.delete(keyId(key));
+            results.push({ ...pair, status: "moved" });
+          }
+        }
       });
-    }
+      return results;
+    });
   }
   return journal;
 }
@@ -119,14 +166,17 @@ export function memoryJournal(): OfflineJournal {
     set: async (id, value) => {
       map.set(id, value);
     },
-    del: async (id) => {
-      map.delete(id);
-    },
     all: async () => [...map.values()],
-    update: async (id, change) => {
-      const next = change(map.get(id));
-      if (next) map.set(id, next);
-      else map.delete(id);
+    update: async (ids, change) => {
+      apply(
+        ids,
+        ids.map((id) => map.get(id)),
+        change,
+        (id, next) => {
+          if (next) map.set(id, next);
+          else map.delete(id);
+        },
+      );
     },
   });
 }
@@ -141,10 +191,9 @@ export function indexedDbJournal(): OfflineJournal {
   return journalOver({
     get: (id) => get<Stored>(id, db()),
     set: (id, value) => set(id, value, db()),
-    del: (id) => del(id, db()),
     all: async () => (await entries<string, Stored>(db())).map(([, value]) => value),
     // The read and conditional write share one readwrite transaction across renderers.
-    update: (id, change) =>
+    update: (ids, change) =>
       db()(
         "readwrite",
         (objectStore) =>
@@ -152,12 +201,19 @@ export function indexedDbJournal(): OfflineJournal {
             const transaction = objectStore.transaction;
             transaction.oncomplete = () => resolve();
             transaction.onabort = transaction.onerror = () => reject(transaction.error);
-            const request = objectStore.get(id);
-            request.onsuccess = () => {
+            const requests = ids.map((id) => objectStore.get(id));
+            // Requests in a transaction finish in order. Issue the writes before returning to the event loop.
+            requests.at(-1)!.onsuccess = () => {
               try {
-                const next = change(request.result as Stored | undefined);
-                if (next) objectStore.put(next, id);
-                else objectStore.delete(id);
+                apply(
+                  ids,
+                  requests.map((request) => request.result),
+                  change,
+                  (id, next) => {
+                    if (next) objectStore.put(next, id);
+                    else objectStore.delete(id);
+                  },
+                );
               } catch {
                 transaction.abort();
               }

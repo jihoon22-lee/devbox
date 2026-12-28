@@ -295,12 +295,11 @@ mod tests {
         assert_eq!(result(&s).items[0].source, "run:r");
         assert_eq!(result(&s).items.len(), 1);
     }
-    #[test]
-    fn lsp_truncation_and_project_cursor_are_independent_of_run_registration() {
+    #[tokio::test]
+    async fn lsp_truncation_and_project_cursor_are_independent_of_run_registration() {
         let s = ObserveService::default();
         let hub = Hub::new();
-        s.register_problem_project("p").expect("register");
-        s.register_problem_run("r", "p").expect("register run");
+        s.register_problem_project("p", Some("r")).await;
         let rows = (0..2050)
             .map(|i| row("/owned/a.rs", &format!("error {i}")))
             .collect();

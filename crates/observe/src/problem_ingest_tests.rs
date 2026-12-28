@@ -1,6 +1,8 @@
 use crate::*;
 use devbox_core::{Hub, run_log::attempt_marker};
 use std::sync::Arc;
+#[path = "problem_capacity_tests.rs"]
+mod capacity;
 fn problem(n: u32) -> Problem {
     Problem {
         file: "x.ts".into(),
@@ -438,9 +440,10 @@ async fn problems_completed_run_does_not_cache_a_pending_fragment_as_complete() 
     assert!(
         !service
             .problems
-            .completed
+            .state
             .lock()
-            .await
+            .expect("problem state")
+            .completed
             .contains_key(&r.run_id)
     );
     let mut file = std::fs::OpenOptions::new()
@@ -462,9 +465,10 @@ async fn problems_completed_run_does_not_cache_a_pending_fragment_as_complete() 
     assert!(
         service
             .problems
-            .completed
+            .state
             .lock()
-            .await
+            .expect("problem state")
+            .completed
             .contains_key(&r.run_id)
     );
     service.shutdown().await;
@@ -524,5 +528,65 @@ async fn problems_replacement_must_reestablish_the_current_attempt() {
         .expect("replacement batch");
     assert_eq!(next.problems.len(), 1);
     assert_eq!(next.problems[0].line, 2);
+    service.shutdown().await;
+}
+
+#[tokio::test]
+async fn all_reader_slots_in_use_leave_completed_and_newer_live_logs_readable() {
+    let temp = tempfile::tempdir().expect("fixture");
+    let hub = Hub::new();
+    let service = ObserveService::default();
+    let limit = crate::problem_store::MAX_LIVE_READERS;
+    for i in 0..limit {
+        let r = run(temp.path(), &format!("live-{i}"), "one");
+        std::fs::write(&r.path, record("s", &attempt_marker("one"))).expect("fixture");
+        let batch = service.read_problem_batch(&r).await.expect("read");
+        service
+            .commit_problem_batch(r, batch, true, &hub)
+            .await
+            .expect("live");
+    }
+    assert_eq!(service.problems.readers.lock().await.len(), limit);
+    for live in [false, true] {
+        let mut r = run(temp.path(), if live { "another" } else { "done" }, "one");
+        r.project_id = "other".into();
+        std::fs::write(
+            &r.path,
+            record("s", &attempt_marker("one")) + &record("e", "x.ts(1,1): error fixture"),
+        )
+        .expect("fixture");
+        let batch = service.read_problem_batch(&r).await.expect("read through");
+        assert_eq!(batch.problems.len(), 1);
+        service
+            .commit_problem_batch(r.clone(), batch, live, &hub)
+            .await
+            .expect("commit");
+        assert_eq!(service.problems.readers.lock().await.len(), limit);
+        // An unchanged file outside the reader cache is not parsed again.
+        assert!(
+            service
+                .read_problem_batch(&r)
+                .await
+                .expect("unchanged")
+                .problems
+                .is_empty()
+        );
+    }
+    service
+        .retain_problem_runs("project", &std::collections::HashSet::new(), &hub)
+        .await;
+    assert!(service.problems.readers.lock().await.is_empty());
+    assert_eq!(
+        service
+            .problem_result(ProblemsQuery {
+                project_id: "other".into(),
+                cursor: None,
+                limit: None,
+            })
+            .expect("other results")
+            .items
+            .len(),
+        2
+    );
     service.shutdown().await;
 }

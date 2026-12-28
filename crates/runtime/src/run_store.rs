@@ -126,6 +126,34 @@ pub(crate) fn problem_history(
         .collect()
 }
 
+/// One snapshot so a run finishing during a refresh cannot fall between
+/// the history and live queries. Keep unit identity checks from live_unit_runs.
+pub(crate) fn problem_page(
+    tx: &Transaction<'_>,
+    owner: &RunOwner,
+    paths: &devbox_core::Paths,
+) -> rusqlite::Result<(Vec<StoredRun>, bool)> {
+    let mut runs = problem_history(tx, owner)?;
+    let truncated = runs.len() > 128;
+    runs.truncate(128);
+    let mut live = tx.prepare_cached(run_index::PROBLEM_LIVE)?;
+    for row in live
+        .query_map([owner.key()], |row| decode(tx, row))?
+        .filter_map(Result::transpose)
+    {
+        let stored = row?;
+        let run = &stored.run;
+        if crate::exit_record::validate_identity(&run.id).is_err()
+            || crate::launch::unit_name(&run.id, paths) != run.unit
+        {
+            tracing::warn!(run_id = %run.id, "mismatched run unit skipped");
+            continue;
+        }
+        runs.push(stored);
+    }
+    Ok((runs, truncated))
+}
+
 /// Live service runs of the whole owner, or of one definition identity
 /// (worktree, definition id), ready first, then newest.
 /// `IS` also matches the NULL worktree of a start that named none.
@@ -192,6 +220,16 @@ pub(crate) fn live_service_ids(tx: &Transaction<'_>) -> rusqlite::Result<Vec<Str
     tx.prepare(run_index::LIVE_SERVICE_IDS)?
         .query_map([], |row| row.get(0))?
         .collect()
+}
+
+/// Only commands need the independent lost-notice path. Long-lived services
+/// already have a probe with restart and readiness semantics of its own.
+pub(crate) fn live_command_ids(tx: &Transaction<'_>) -> rusqlite::Result<Vec<String>> {
+    tx.prepare_cached(
+        "SELECT id FROM runtime_runs INDEXED BY runtime_runs_live
+         WHERE live=1 AND json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.kind')!='service'
+         ORDER BY started_ms DESC,id",
+    )?.query_map([], |row| row.get(0))?.collect()
 }
 
 pub(crate) fn has_any(tx: &Transaction<'_>) -> rusqlite::Result<bool> {

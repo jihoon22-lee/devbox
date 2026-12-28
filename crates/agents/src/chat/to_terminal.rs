@@ -4,7 +4,7 @@
 
 use super::{
     model::{ChatRecord, InstructionState, PauseReason, TimelineChanged},
-    queue::pause,
+    queue::{direct_promotion, pause},
     store::{self as chats, ChatRow, ReadChat},
     takes_input, terminal_policy,
 };
@@ -23,7 +23,7 @@ use crate::{
     store,
     tracker::Binding,
 };
-use devbox_harness::adapter::{ChatContent, Family};
+use devbox_harness::adapter::Family;
 use devbox_protocol::{Fail, Internal};
 use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
@@ -31,40 +31,7 @@ use sha2::{Digest, Sha256};
 use std::{path::Path, sync::Arc};
 use ts_rs::TS;
 
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ToTerminal {
-    pub id: String,
-    /// The one the window shows.
-    pub generation: u32,
-    /// Only a confirmation that showed what still runs sends true. A turn is not ended for it.
-    pub stop_running: bool,
-    /// `state` of the `agents.work_running` the user confirmed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub confirmed: Option<String>,
-    // The exact terminal plan that the user confirmed.
-    pub plan: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct MovedToTerminal {
-    pub task: AgentTask,
-    /// What the reservations said that were taken back, in the order in which they would have
-    /// gone out. The timeline keeps the withdrawn rows, but only this reply returns the texts
-    /// for reuse. Keep them in the window until copied or dismissed. Losing the reply loses that
-    /// opportunity.
-    pub withdrawn: Vec<ChatContent>,
-    // What the resume command passes, including a narrower level than the pending choice.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub carried_permission: Option<String>,
-    // An explicit choice for which no permission could be passed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub uncarried_permission: Option<String>,
-}
+pub use super::wire::{MovedToTerminal, ToTerminal};
 
 type Checked<T> = rusqlite::Result<std::result::Result<T, AgentsError>>;
 
@@ -328,6 +295,8 @@ struct Movable {
     chat: ChatRow,
     /// What that program calls it.
     session: String,
+    /// The one change to reservation order that stopping the tool will make.
+    promotion: Option<(usize, usize)>,
 }
 
 impl Movable {
@@ -367,17 +336,18 @@ impl Movable {
             task,
             chat,
             session,
+            promotion: None,
         }))
     }
 
     /// The same for one in which nothing is under way. That is never cut, whatever the user has
     /// confirmed: it is stopped or answered first.
-    fn at_rest(tx: &Transaction<'_>, p: &ToTerminal) -> Checked<Self> {
-        let found = match Self::read(tx, p)? {
+    fn at_rest(tx: &Transaction<'_>, p: &ToTerminal, held: bool) -> Checked<Self> {
+        let mut found = match Self::read(tx, p)? {
             Ok(found) => found,
             Err(error) => return Ok(Err(error)),
         };
-        let instructions = chats::unfinished(tx, &p.id)?;
+        let mut instructions = chats::unfinished(tx, &p.id)?;
         let some = |state| instructions.iter().any(|row| row.state == state);
         if answers(&found.chat.record)
             || some(InstructionState::Sending)
@@ -390,6 +360,27 @@ impl Movable {
         }
         if some(InstructionState::Unknown) {
             return Ok(Err(AgentsError::DeliveryUnknown));
+        }
+        if let Some(direct) = &found.chat.record.direct {
+            found.promotion = direct_promotion(&instructions, direct);
+            // A new actor pauses on startup, an existing actor on shutdown.
+            // While held, compare the order both will have after the pause.
+            if held && let Some((first, at)) = found.promotion {
+                instructions[first..=at].rotate_right(1);
+            }
+        }
+        // Check before shutdown and again in the transaction that withdraws
+        // the rows. A changed or unreadable row must remain in the chat.
+        let backed_up = p.reservations.as_deref().unwrap_or_default();
+        if instructions.len() != backed_up.len()
+            || instructions
+                .iter()
+                .zip(backed_up)
+                .any(|(row, (id, version))| {
+                    row.stored.is_none() || row.id != *id || row.version != *version
+                })
+        {
+            return Ok(Err(AgentsError::InstructionChanged {}));
         }
         Ok(Ok(found))
     }
@@ -424,7 +415,8 @@ pub(super) fn put_moved(
         mut task,
         mut chat,
         session,
-    } = match Movable::at_rest(tx, p)? {
+        ..
+    } = match Movable::at_rest(tx, p, false)? {
         Ok(found) => found,
         Err(AgentsError::ChatUnreadable {} | AgentsError::NotChat {}) => {
             return Ok(Err(terminal_policy::changed()));
@@ -534,23 +526,26 @@ impl AgentsService {
     /// command-line task whose tool has ended.
     pub(crate) async fn leave_chat(&self, p: &ToTerminal) -> Result<MovedToTerminal> {
         let _guard = self.actions.lock().await;
-        let task = self.at_rest(p).await?.task;
-        can_end(&task)?;
+        let Movable {
+            task, promotion, ..
+        } = {
+            let ready = self.at_rest(p, false).await?;
+            can_end(&ready.task)?;
+            // A stale move must not prompt the user to end newly discovered work.
+            self.confirmed_move_profile(&ready.task, &ready.chat, &p.plan)?;
+            ready
+        };
+        // The initial order matched the window. Predict only the actor's own promotion.
+        let mut p = p.clone();
+        if let (Some((first, at)), Some(rows)) = (promotion, &mut p.reservations) {
+            rows[first..=at].rotate_right(1);
+        }
         let _held = self
             .hold_chat(&task, p.stop_running, p.confirmed.as_deref())
             .await?;
         // What the tool said until then is stored now, and no instruction goes out any more.
-        let Movable { task, chat, .. } = self.at_rest(p).await?;
-        let (profile, family) = self.chat_profile(&task, &chat.record.tool)?;
-        let checked = checked_plan(&chat, &profile, family, &task, &self.paths.home, None)?;
-        if p.plan != checked.plan {
-            return Err(AgentsError::StateChanged {
-                head: checked.plan,
-                base: String::new(),
-                unmerged: 0,
-            }
-            .into());
-        }
+        let Movable { task, chat, .. } = self.at_rest(&p, true).await?;
+        let (profile, family) = self.confirmed_move_profile(&task, &chat, &p.plan)?;
         if let Err(error) = self.quiesce(&task).await {
             return Err(match error {
                 Fail::Domain(error) => error.into(),
@@ -566,7 +561,7 @@ impl AgentsService {
         private_dir(&folder).internal("data folder of a moved conversation")?;
         private_file(&self.phase_path(&task, &launch), "exit:0\n", false)
             .internal("phase of a moved conversation")?;
-        let (p, hub) = (p.clone(), self.hub.clone());
+        let hub = self.hub.clone();
         let home = self.paths.home.clone();
         let (moved, _) = self
             .db
@@ -590,9 +585,9 @@ impl AgentsService {
         Ok(moved.answer)
     }
 
-    async fn at_rest(&self, p: &ToTerminal) -> Result<Movable> {
+    async fn at_rest(&self, p: &ToTerminal, held: bool) -> Result<Movable> {
         let p = p.clone();
-        let read = self.db.read(move |tx| Movable::at_rest(tx, &p)).await;
+        let read = self.db.read(move |tx| Movable::at_rest(tx, &p, held)).await;
         read.internal("read a conversation that moves")?
             .map_err(Fail::Domain)
     }

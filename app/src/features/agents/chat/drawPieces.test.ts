@@ -52,6 +52,100 @@ it("all_conversations_are_drawn_in_one_frame", () => {
   expect(new Set(all.flatMap(({ drawn }) => drawn)).size).toBe(1);
 });
 
+it("commits one idle conversation before the next paint, leaving a later update to a frame", async () => {
+  const [one] = conversations(1);
+  drawPieces(one!.draw);
+  drawPieces(one!.draw);
+  expect(one!.drawn).toEqual([]);
+  await Promise.resolve();
+  expect(one!.drawn).toHaveLength(1);
+  drawPieces(one!.draw);
+  await Promise.resolve();
+  expect(one!.drawn).toHaveLength(1);
+  vi.advanceTimersByTime(FRAME);
+  expect(one!.drawn).toHaveLength(2);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("still gives keys, simultaneous answers and cancellation priority over an early drawing", async () => {
+  const [one, other] = conversations(2);
+  drawPieces(one!.draw)();
+  await Promise.resolve();
+  expect(one!.drawn).toEqual([]);
+  drawPieces(one!.draw);
+  const close = drawPieces(other!.draw);
+  await Promise.resolve();
+  expect([one!.drawn, other!.drawn]).toEqual([[], []]);
+  close();
+  type();
+  await Promise.resolve();
+  vi.advanceTimersByTime(99);
+  expect([one!.drawn, other!.drawn]).toEqual([[], []]);
+  vi.advanceTimersByTime(FRAME + 1);
+  expect(one!.drawn).toHaveLength(1);
+  drawPieces(one!.draw);
+  await Promise.resolve();
+  expect(one!.drawn).toHaveLength(1);
+});
+
+it.each([0, 20])("does not reenter the scheduler on an early drawing costing %i ms", async (cost) => {
+  const [other] = conversations(1);
+  drawPieces(() => {
+    took += cost;
+    drawPieces(other!.draw);
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(other!.drawn).toHaveLength(0);
+  vi.advanceTimersByTime(FRAME);
+  expect(other!.drawn).toHaveLength(1);
+});
+
+it("does not spend a postponed answer's budget until the next frame", async () => {
+  const [other] = conversations(1);
+  drawPieces(() => {
+    took += 20;
+  });
+  drawPieces(other!.draw);
+  vi.advanceTimersByTime(FRAME);
+  await Promise.resolve();
+  expect(other!.drawn).toEqual([]);
+  vi.advanceTimersByTime(FRAME);
+  expect(other!.drawn).toHaveLength(1);
+});
+
+it("cannot rush a replacement when a slow callback cancels the last scheduled answer", async () => {
+  const [other] = conversations(1);
+  drawPieces(() => {
+    took += 20;
+    close();
+    drawPieces(other!.draw);
+  });
+  const close = drawPieces(other!.draw);
+  vi.advanceTimersByTime(FRAME);
+  await Promise.resolve();
+  expect(other!.drawn).toEqual([]);
+  vi.advanceTimersByTime(FRAME);
+  expect(other!.drawn).toHaveLength(1);
+});
+
+it("does not bypass the frame budget while React commits an earlier drawing", async () => {
+  const [other] = conversations(1);
+  drawPieces(() => {
+    queueMicrotask(() => {
+      took += 20;
+    });
+    close();
+    drawPieces(other!.draw);
+  });
+  const close = drawPieces(other!.draw);
+  vi.advanceTimersByTime(FRAME);
+  await Promise.resolve();
+  expect(other!.drawn).toEqual([]);
+  vi.advanceTimersByTime(FRAME);
+  expect(other!.drawn).toHaveLength(1);
+});
+
 it.each([
   ["a letter", () => new InputEvent("input", { bubbles: true })],
   ["a key of a terminal", () => new KeyboardEvent("keydown", { key: "a", bubbles: true })],
@@ -121,6 +215,76 @@ it("while_nobody_types_every_piece_is_drawn_as_it_comes_however_long_a_drawing_t
   const [slow] = conversations(1, 300);
   pieces([slow!], 1000);
   expect(slow!.drawn).toHaveLength(20);
+});
+
+it("a costly conversation leaves the next frame to the one waiting longest, even if it asks again", () => {
+  const drawn: number[] = [];
+  const request = (n: number) => {
+    const draw = () => {
+      drawn.push(n);
+      took += 12;
+      if (drawn.length <= 4) drawPieces(draw);
+    };
+    drawPieces(draw);
+  };
+  for (let n = 0; n < 4; n++) request(n);
+  const counts: number[] = [];
+  for (let frame = 0; frame < 8; frame++) {
+    vi.advanceTimersByTime(FRAME);
+    counts.push(drawn.length);
+  }
+  expect(counts).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  expect(drawn).toEqual([0, 1, 2, 3, 0, 1, 2, 3]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("counts the time spent rendering between the frame callbacks", () => {
+  const all = conversations(4);
+  drawPieces(all[0]!.draw);
+  // As with an external store: drawing can happen after publishing has returned.
+  requestAnimationFrame(() => {
+    took += 12;
+  });
+  for (const { draw } of all.slice(1)) drawPieces(draw);
+  vi.advanceTimersByTime(FRAME);
+  expect(all.map(({ drawn }) => drawn.length)).toEqual([1, 0, 0, 0]);
+  vi.advanceTimersByTime(FRAME);
+  expect(all.map(({ drawn }) => drawn.length)).toEqual([1, 1, 1, 1]);
+});
+
+it("a key during the first drawing goes before the remaining pieces", () => {
+  const [one] = conversations(1);
+  drawPieces(() => type());
+  drawPieces(one!.draw);
+  vi.advanceTimersByTime(FRAME + 99);
+  expect(one!.drawn).toHaveLength(0);
+  vi.advanceTimersByTime(1 + FRAME);
+  expect(one!.drawn).toHaveLength(1);
+});
+
+it("closing another conversation during a drawing cancels its pending frame", () => {
+  const [one, other] = conversations(2);
+  drawPieces(() => close());
+  const close = drawPieces(one!.draw);
+  drawPieces(other!.draw);
+  vi.advanceTimersByTime(FRAME);
+  expect([one!.drawn.length, other!.drawn.length]).toEqual([0, 1]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("a cancelled drawing cannot take or cancel a new request for the same conversation", () => {
+  const [one] = conversations(1);
+  drawPieces(() => {
+    close();
+    drawPieces(one!.draw);
+    close();
+  });
+  const close = drawPieces(one!.draw);
+  vi.advanceTimersByTime(FRAME);
+  expect(one!.drawn).toHaveLength(0);
+  vi.advanceTimersByTime(FRAME);
+  expect(one!.drawn).toHaveLength(1);
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it("a drawing that throws holds up no other one, and its error comes out", () => {

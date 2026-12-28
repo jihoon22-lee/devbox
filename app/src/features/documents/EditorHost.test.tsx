@@ -1,7 +1,7 @@
-import { isolateHistory } from "@codemirror/commands";
+import { isolateHistory, redo } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
 import { language } from "@codemirror/language";
-import { EditorState, type Text } from "@codemirror/state";
+import { EditorState, Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { StrictMode } from "react";
@@ -11,7 +11,9 @@ import { editLayer } from "../notes/editor";
 import { noteLanguage } from "../notes/markdown/language";
 import { composing } from "./composition";
 import { EditorHost } from "./EditorHost";
+import { fromStore } from "./editorExtensions";
 import { cacheEditor, editorSaves, editorStates } from "./editorStates";
+import { editorText } from "./editorText";
 import { keyId, memoryJournal } from "./offlineJournal";
 import { useDocuments } from "./store";
 import { FakeDocumentsDaemon } from "./test-daemon";
@@ -99,6 +101,60 @@ test("a returning editor does not dispatch the extensions, lock and language alr
   expect(editor().view.state.readOnly).toBe(true);
   shown.rerender(note());
   expect(editor().view.state.readOnly).toBe(false);
+});
+
+test("a large edit, its undo and redo send the exact text without serializing the whole editor", async () => {
+  const middle = "중간 한글 문단\n".repeat(9000);
+  const original = "첫\r\n둘\r😀\n" + middle + "시작";
+  const rev = daemon.write(a, original);
+  daemon.emit("documents.changed", { key: a, rev });
+  await docs().settled();
+  render(<EditorHost docKey={a} />);
+  const { view, content } = editor();
+  const end = view.state.doc.length;
+  expect(end).toBeGreaterThan(64 * 1024);
+  const serialized = vi.spyOn(Text.prototype, "toString");
+  const first = view.state.update({
+    changes: [
+      { from: 0, to: 1, insert: "앞\r줄" },
+      { from: 4, to: 6, insert: "👩‍💻" },
+      { from: end - 2, to: end, insert: "끝" },
+    ],
+    annotations: isolateHistory.of("full"),
+  });
+  const last = first.state.update({ changes: { from: first.newDoc.length, insert: "\r\n!" } });
+  act(() => view.dispatch([first, last]));
+  const expected = "앞\n줄\n둘\n👩‍💻\n" + middle + "끝\n!";
+  expect(docs().find(a)?.text === expected).toBe(true);
+  type(view, " 한글");
+  expect(docs().find(a)?.text === expected + " 한글").toBe(true);
+  undo(content);
+  expect(docs().find(a)?.text === expected).toBe(true);
+  act(() => {
+    redo(view);
+  });
+  expect(docs().find(a)?.text === expected + " 한글").toBe(true);
+  expect(editorText(view.state) === expected + " 한글").toBe(true);
+  const sizes = serialized.mock.contexts.map((doc) => (doc as Text).length);
+  expect(sizes.filter((n) => n >= 64 * 1024)).toEqual([]);
+});
+
+test("a store change alone stays silent and a mixed batch publishes the complete editor text", () => {
+  render(<EditorHost docKey={a} />);
+  const { view } = editor();
+  act(() => view.dispatch({ changes: { from: 0, to: 5, insert: "other" }, annotations: fromStore.of(true) }));
+  expect(docs().find(a)?.text).toBe("alpha");
+  expect(editorText(view.state)).toBe("other");
+  const incoming = view.state.update({
+    changes: { from: 0, to: 5, insert: "한글" },
+    annotations: fromStore.of(true),
+  });
+  const mine = incoming.state.update({ changes: { from: 2, insert: " 😀" } });
+  act(() => view.dispatch([incoming, mine]));
+  expect(docs().find(a)?.text).toBe("한글 😀");
+  type(view, "!");
+  expect(docs().find(a)?.text).toBe("한글 😀!");
+  expect(editorText(view.state)).toBe("한글 😀!");
 });
 
 test("each document keeps its own undo history across switches (AU-K1)", () => {
@@ -215,23 +271,32 @@ test.each(["Ctrl+S", "autosave", "switch", "close", "journal"] as const)(
   },
 );
 
-test.each(["end", "switch"] as const)("a clean pending disk revision reaches the editor after %s", async (mode) => {
+const reloadAfter = ["end", "lost keyup", "switch"] as const;
+test.each(reloadAfter)("a clean pending disk revision reaches the editor after %s", async (mode) => {
   vi.useFakeTimers();
   try {
     const { mounted, view, old, incoming, waiting } = await pendingDisk();
-    fireEvent.keyDown(view.contentDOM, { key: "s", code: "KeyS", keyCode: 83, ctrlKey: true });
+    const saveKey = { key: "s", code: "KeyS", keyCode: 83, ctrlKey: true };
+    fireEvent.keyDown(view.contentDOM, saveKey);
     await pass(0);
     expect(docs().find(a)?.diskRev).toEqual(old);
-    if (mode === "switch") mounted.rerender(host(b));
-    else
-      act(() => {
-        view.contentDOM.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
-      });
-    await pass(0);
     if (mode === "switch") {
+      mounted.rerender(host(b));
+      await pass(0);
+      expect(view.state.doc.toString()).toBe("beta");
       expect(editorStates.get(waiting.id)?.doc.toString() === external).toBe(true);
       mounted.rerender(host(a));
       await pass(0);
+    } else {
+      act(() => {
+        view.contentDOM.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+      });
+      // A held save key keeps the old base until release or the 50 ms fallback.
+      await pass(mode === "end" ? 0 : 49);
+      expect(view.state.doc.toString() === base).toBe(true);
+      expect(docs().find(a)?.diskRev).toEqual(old);
+      if (mode === "end") fireEvent.keyUp(view.contentDOM, saveKey);
+      await pass(mode === "end" ? 0 : 1);
     }
     expect(view.state.doc.toString() === external).toBe(true);
     expect(docs().find(a)?.diskRev).toEqual(incoming);

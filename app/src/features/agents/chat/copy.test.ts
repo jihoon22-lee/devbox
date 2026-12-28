@@ -19,6 +19,12 @@ const move = { path: "b.ts", change: { type: "move", to: "c.ts" }, diff: "", lef
 const table: [string, ChatItemBody, folded: string, whole: string][] = [
   ["user", { kind: "user", text: "고쳐 줘\n지금" }, "고쳐 줘\n지금", "고쳐 줘\n지금"],
   [
+    "answer with repeated list markers",
+    { kind: "answer", text: "7) 하나\n1) 둘", questions: [] },
+    "7) 하나\n1) 둘",
+    "7) 하나\n1) 둘",
+  ],
+  [
     "answer",
     { kind: "answer", text: "**어느** 쪽?", questions: [field("side", "방향"), field("why")] },
     "**어느** 쪽?",

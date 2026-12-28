@@ -10,8 +10,10 @@ import tempfile
 import time
 from collections import deque
 from contextlib import ExitStack
+from pathlib import Path
 
 THREADS = '--test-threads=' + (os.environ.get('RUST_TEST_THREADS') or '2')
+FALLBACK_TMP = Path('/var/tmp')
 BEFORE = [
     ['python3', '-B', '-m', 'unittest', 'discover', '-s', suite]
     for suite in ('scripts/tests', 'xtask/tests', 'acceptance/harness')
@@ -30,6 +32,34 @@ RUST = [
 ]
 FRONTEND = [['pnpm', '--filter', 'app', stage] for stage in ('typecheck', 'test', 'build')]
 E2E = [['pnpm', '--filter', 'app', 'exec', 'playwright', 'test']]
+
+
+def under_git(path):
+    """Match the folder view's same-device search, including .git files and links."""
+    path = path.resolve(strict=True)
+    device = path.stat().st_dev
+    for directory in (path, *path.parents):
+        if directory.stat().st_dev != device:
+            break
+        try:
+            (directory / '.git').lstat()
+        except FileNotFoundError:
+            continue
+        return True
+    return False
+
+
+def workspace_env():
+    # Rust's temp_dir() on Linux uses TMPDIR or /tmp. Plain folder fixtures
+    # should not inherit an unrelated repository in that directory's ancestors.
+    try:
+        if (under_git(Path(os.environ.get('TMPDIR', '/tmp')))
+                and FALLBACK_TMP.is_dir() and os.access(FALLBACK_TMP, os.W_OK | os.X_OK)
+                and not under_git(FALLBACK_TMP)):
+            return dict(os.environ, TMPDIR=str(FALLBACK_TMP))
+    except (OSError, RuntimeError):  # Unavailable paths or symlink loops.
+        pass
+    return None
 
 
 def relay(selector, pipe, *, final=False):
@@ -94,11 +124,13 @@ def main():
                         command = next(group, None)
                         if not command:
                             continue
+                        env = workspace_env() if command[:3] == ['cargo', 'test', '--workspace'] else None
                         log('start', command)
                         if interrupted:  # A blocked output stream can outlast cancellation.
                             break
                         try:
-                            child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+                            child = subprocess.Popen(command, env=env, stdout=subprocess.PIPE,
+                                                     stderr=subprocess.PIPE, bufsize=0)
                         except OSError as error:
                             log(f'launch failed ({error})', command)
                             failed.append(command)
