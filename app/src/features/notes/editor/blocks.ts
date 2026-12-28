@@ -308,9 +308,10 @@ function basis(state: EditorState): Screen {
   return { ...EMPTY, tree, body, known: knownTo(state.doc, tree, body), selection: state.selection };
 }
 
-// Only the initial decorations, never a view or the active edit layer. The two most recently
-// opened documents can reuse them while their exact Text still lives in the document store.
+// Weakly key initial screens by Text: two with drawn parts or closed folds, two plain.
+// Drop the id from both caches on replacement. Neither cache holds a view or an edit layer.
 const recent = new Map<string, WeakMap<Text, { inputs: unknown[]; screen: Screen }>>();
+const plain: typeof recent = new Map();
 
 function create(state: EditorState): Screen {
   const made = basis(state);
@@ -325,12 +326,14 @@ function create(state: EditorState): Screen {
     state.field(held, false),
     state.field(rowNote, false),
   ];
-  const previous = recent.get(id)?.get(state.doc);
+  const previous = (recent.get(id) ?? plain.get(id))?.get(state.doc);
   const same = previous && inputs.every((input, index) => previous.inputs[index] === input);
   const screen = same && made.selection.eq(previous.screen.selection, true) ? previous.screen : build(state, made);
   recent.delete(id);
-  recent.set(id, new WeakMap([[state.doc, { inputs, screen }]]));
-  if (recent.size > 2) recent.delete(recent.keys().next().value!);
+  plain.delete(id);
+  const cache = screen.parts === RangeSet.empty && !screen.closed.length ? plain : recent;
+  cache.set(id, new WeakMap([[state.doc, { inputs, screen }]]));
+  if (cache.size > 2) cache.delete(cache.keys().next().value!);
   return screen;
 }
 

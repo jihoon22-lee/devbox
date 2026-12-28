@@ -323,18 +323,78 @@ test("dense folded callouts take one pass for drag boundaries and a binary searc
   expect(hiddenFolds(inside.update({ selection: { anchor } }).state)).toEqual(hidden);
 });
 
-test("restoring the same note skips the full block walk, but a third note evicts the oldest", () => {
+test.each(["", "일반 문단 $& $1 [태그] (괄호)"])("restoring both decorated notes after %j", (plain) => {
+  const text = "> [!NOTE]- 제목\n> 본문\n\n".repeat(64);
+  const data = '~~~devbox-db\n{"id":"ops","name":"$& $1 [열]"}\n~~~';
+  const note = afresh(read(make(text, "blocks")));
+  const db = afresh(read(make(data, "database")));
+  const other = afresh(read(make(plain, "plain")));
+  expect(other.sliceDoc()).toBe(plain);
+  expect(given(other)).toEqual({ drawn: [], atoms: [], hidden: [] });
+  const draw = vi.spyOn(drawers[0]!, "draw");
+  const restore = (state: EditorState, source: string) => {
+    const back = afresh(state);
+    expect(back.sliceDoc()).toBe(source);
+    expect(given(back)).toEqual(given(state));
+  };
+  restore(note, text);
+  restore(db, data);
+  restore(other, plain);
+  expect(draw).not.toHaveBeenCalled();
+});
+
+test("restoring a long plain note skips the full block walk until a third plain note evicts it", () => {
+  const a = afresh(read(make("문단\n\n".repeat(300), "plain-large")));
+  const draw = vi.spyOn(drawers[0]!, "draw");
+  expect(given(afresh(a))).toEqual(given(a));
+  expect(draw).not.toHaveBeenCalled();
+  const b = afresh(read(make("다른 문단", "plain-next")));
+  draw.mockClear();
+  expect(given(afresh(a))).toEqual(given(a));
+  expect(draw).not.toHaveBeenCalled();
+  expect(given(afresh(b))).toEqual(given(b));
+  expect(draw).not.toHaveBeenCalled();
+  afresh(read(make("셋째 문단", "plain-third")));
+  draw.mockClear();
+  expect(given(afresh(a))).toEqual(given(a));
+  expect(draw).toHaveBeenCalledTimes(300);
+});
+
+test("restoring a note with only a closed heading keeps the plain note too", () => {
+  const note = read(make("# 제목\n\n본문", "heading"));
+  const closed = afresh(note.update({ effects: setFold.of({ at: 0, closed: true }) }).state);
+  expect(hiddenFolds(closed)).toHaveLength(1);
+  const plain = afresh(read(make("일반 문단", "paragraph")));
+  afresh(read(make("다른 문단", "paragraph-next")));
+  const draw = vi.spyOn(drawers[0]!, "draw");
+  expect(given(afresh(closed))).toEqual(given(closed));
+  expect(given(afresh(plain))).toEqual(given(plain));
+  expect(draw).not.toHaveBeenCalled();
+});
+
+test("restoring the same note skips the full block walk, but a third decorated note evicts the oldest", () => {
   const a = afresh(read(make("문단\n\n".repeat(300) + '~~~devbox-db\n{"id":"ops"}\n~~~', "a")));
-  const b = afresh(read(make("둘째 문서", "b")));
+  const b = afresh(read(make("> [!NOTE] 둘째 문서", "b")));
   const draw = vi.spyOn(drawers[0]!, "draw");
   const back = afresh(a);
   expect(given(back)).toEqual(given(a));
   expect(draw.mock.calls.length).toBe(0);
   afresh(b);
-  afresh(read(make("셋째 문서", "c")));
+  afresh(read(make("> [!NOTE] 셋째 문서", "c")));
   draw.mockClear();
   expect(given(afresh(a))).toEqual(given(a));
   expect(draw).toHaveBeenCalledTimes(301);
+});
+
+test("restoring a plain revision drops the previous decorations for that document", () => {
+  const note = afresh(read(make('~~~devbox-db\n{"id":"old"}\n~~~', "revision")));
+  const bare = note.update({ effects: slot.reconfigure([]) }).state;
+  const changed = bare.update({ changes: { from: 0, to: bare.doc.length, insert: "일반 문단" } }).state;
+  const plain = changed.update({ effects: slot.reconfigure(blocks) }).state;
+  expect(given(plain)).toEqual({ drawn: [], atoms: [], hidden: [] });
+  const draw = vi.spyOn(drawers[0]!, "draw");
+  expect(given(afresh(note))).toEqual(given(note));
+  expect(draw).toHaveBeenCalledTimes(1);
 });
 
 test("restoring a note after a change while hidden draws the new text and fold state", () => {
