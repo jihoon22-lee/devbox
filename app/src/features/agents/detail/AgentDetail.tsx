@@ -1,5 +1,5 @@
 import { useParams } from "@tanstack/react-router";
-import { useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { useRpcQuery } from "../../../rpc/query";
 import { useStartSource } from "../../../shell/startSource";
 import { Button, EmptyState, Tabs, useToasts } from "../../../ui";
@@ -21,7 +21,7 @@ import { useDeleted } from "../history/deleted";
 import { useAgentsData } from "../hooks";
 import { type AgentTask, isChat, stateLabel, taskFolder, taskPlace, toolLabel } from "../model";
 import { RecoverQuotes } from "../past/MoveNotices";
-import { RecoverMove } from "../past/RecoverMove";
+import { RecoverMove, RecoverWriting } from "../past/RecoverMove";
 import { useAgentsUi } from "../ui";
 import { AgentActions } from "./AgentActions";
 import { AgentHeader } from "./AgentHeader";
@@ -204,7 +204,12 @@ export function AgentDetail({
         behind={data.stats.get(id)?.behind}
         popout={popout}
       />
-      {task.wasChat && task.mode === "cli" && <RecoverQuotes key={id} id={id} closed={task.state === "closed"} />}
+      {task.wasChat && task.mode === "cli" && (
+        <Fragment key={id}>
+          <RecoverQuotes id={id} closed={task.state === "closed"} />
+          <RecoverWriting id={id} />
+        </Fragment>
+      )}
       {(isChat(task) || task.wasChat) && (
         <RecoverMove id={id} terminal={task.mode === "cli" && task.state !== "closed"} />
       )}

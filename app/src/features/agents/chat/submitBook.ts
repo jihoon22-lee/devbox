@@ -276,6 +276,13 @@ function persist(book: Book, verify: boolean) {
 }
 /** Return whether the change reached storage, even when it can also be kept locally. */
 export function write(before: Book | undefined, book: Book, requireShared = false) {
+  // A window may have closed before it could release a waiting interrupt.
+  // Once its previous submission is settled, holding() can never accept it.
+  if (book.stops?.some((stop) => stop.pending && !stop.copy)) {
+    const pending = new Set(book.sent.map((row) => row.requestId));
+    const stops = book.stops.filter((stop) => stop.copy || !stop.pending || pending.has(stop.pending));
+    if (stops.length !== book.stops.length) book = { ...book, stops };
+  }
   const saved = !!before && persist(book, requireShared);
   if (saved) unsaved = null;
   else if (requireShared) return false;

@@ -72,7 +72,7 @@ export async function receiveMove(
         return { ...q, changed: seen ? seen.changed : ("unknown" as const) };
       });
       const words = instructionOf([before, text].filter(Boolean).join("\n\n"), current, "terminal");
-      if (words !== before) useDrafts.getState().set(task.id, words, true, backup);
+      if (words !== before) useDrafts.getState().set(task.id, words, state, backup);
       return { images: [], pending: [], quotes: quotes.length && !draftStored(task.id, words) ? quotes : [] };
     });
     return state;
@@ -150,10 +150,11 @@ export function RecoverQuotes({ id, closed }: { id: string; closed: boolean }) {
         id,
         (now) => {
           if (!now.quotes.length) return now;
-          const before = checkedDraft(id);
+          const saved = checkedDrafts();
+          const before = saved && checkedDraft(id, saved);
           if (before === undefined || composingDrafts.has(id)) return now;
           const words = appendLast(before, quoteText(now.quotes));
-          useDrafts.getState().set(id, words, true);
+          useDrafts.getState().set(id, words, saved);
           if (!draftStored(id, words)) return now;
           return { ...now, quotes: [] };
         },

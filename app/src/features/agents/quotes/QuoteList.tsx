@@ -31,11 +31,7 @@ function QuoteRow({ task, quote, disabled, at }: { at: number; task: string; quo
   const [expanded, expand] = useState(false);
   const { id, source, text, masked, note } = quote;
   const label = `인용 ${at} ${sourceText(source)}`;
-  const change = (note: string) =>
-    useParts.getState().change(task, (now) => ({
-      ...now,
-      quotes: now.quotes.map((q) => (q.id === id ? { ...q, note, edit: crypto.randomUUID() } : q)),
-    }));
+  const change = (note?: string) => useParts.getState().change(task, { quote, note });
   return (
     <div className={s.item} data-quote={id} data-changed={quote.changed}>
       <strong>{sourceText(source)}</strong>
@@ -55,12 +51,7 @@ function QuoteRow({ task, quote, disabled, at }: { at: number; task: string; quo
           if (!disabled) change(event.target.value);
         }}
       />
-      <PassingButton
-        size="sm"
-        aria-label={`빼기 · ${label}`}
-        off={disabled}
-        onClick={() => useParts.getState().sent(task, { images: [], quotes: [id] })}
-      >
+      <PassingButton size="sm" aria-label={`빼기 · ${label}`} off={disabled} onClick={() => change()}>
         빼기
       </PassingButton>
     </div>
