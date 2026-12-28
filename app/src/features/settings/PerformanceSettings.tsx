@@ -1,10 +1,10 @@
 import { Activity, Cpu, Network, RefreshCw, Search, Timer } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ClientState } from "../../rpc/client";
 import type { DaemonPerformance } from "../../rpc/gen/rpc";
 import { useRpcQuery } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
-import { usePageVisible } from "../../shell/visibility";
+import { pageVisible, usePageVisible } from "../../shell/visibility";
 import { Badge, Button } from "../../ui";
 import { useOptionalProjectData } from "../projects/ProjectData";
 import { useCurrentProject } from "../projects/store";
@@ -13,6 +13,7 @@ import s from "./PerformanceSettings.module.css";
 import { RunStoragePanel, useStorageSample } from "./RunStoragePanel";
 import { useStartupTimings } from "./startupTimings";
 
+const performanceKey = ["system.performance", {}] as const;
 const stateNames: Record<ClientState, string> = {
   connecting: "연결 중",
   ready: "연결됨",
@@ -174,22 +175,28 @@ function Startup({ firstReady, native }: { firstReady: number | null; native: Re
 export function PerformanceSettings() {
   const { client, state, qc } = useRpcSession();
   const visible = usePageVisible();
-  const daemon = useRpcQuery("system.performance", {}, { enabled: visible, staleTime: 0, refetchOnWindowFocus: false });
+  const daemon = useRpcQuery(...performanceKey, { enabled: visible, staleTime: 0, refetchOnWindowFocus: false });
   const native = useStartupTimings(visible);
   const storage = useStorageSample(visible);
+  const manual = useRef<Promise<unknown>>(undefined);
+  useLayoutEffect(() => {
+    if (!visible) void qc.cancelQueries({ queryKey: performanceKey, exact: true });
+    return () => {
+      manual.current = undefined;
+    };
+  }, [qc, visible]);
   const [delayed, setDelayed] = useState(false);
   useEffect(() => {
-    if (!daemon.isFetching || state !== "ready") return;
+    if (!visible || !daemon.isFetching || state !== "ready") return;
     setDelayed(false);
     const timer = window.setTimeout(() => {
-      const queryKey = ["system.performance", {}];
-      if (qc.getQueryState(queryKey)?.fetchStatus === "fetching") {
+      if (qc.getQueryState(performanceKey)?.fetchStatus === "fetching") {
         setDelayed(true);
-        void qc.cancelQueries({ queryKey, exact: true });
+        void qc.cancelQueries({ queryKey: performanceKey, exact: true });
       }
     }, 5000);
     return () => window.clearTimeout(timer);
-  }, [daemon.isFetching, state, qc]);
+  }, [visible, daemon.isFetching, state, qc]);
   const [requested, setRequested] = useState(Date.now);
   const at = Math.max(requested, daemon.dataUpdatedAt, daemon.errorUpdatedAt);
   const snapshot = useMemo(
@@ -205,9 +212,16 @@ export function PerformanceSettings() {
   const online = snapshot.state === "ready";
   const refresh = () => {
     setRequested(Date.now());
-    if (online && visible) {
-      void daemon.refetch();
-      storage.measure();
+    if (online && visible && !manual.current) {
+      // Scanning history consumes daemon CPU. Wait for this sample, including a failed or timed-out read.
+      const welcome = client.welcomeCount;
+      const request = daemon.refetch();
+      manual.current = request;
+      void request.then(() => {
+        if (manual.current !== request) return;
+        manual.current = undefined;
+        if (client.state === "ready" && client.welcomeCount === welcome && pageVisible()) storage.measure();
+      });
     }
     if (native.main && visible) void native.timings.refetch();
   };
