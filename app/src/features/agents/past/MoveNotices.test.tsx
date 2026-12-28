@@ -1,13 +1,14 @@
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { openTarget } from "../../../workbench/open";
 import { resetWorkbench } from "../../../workbench/store";
 import { useParts } from "../chat/parts/parts";
+import { useQueueEdits } from "../chat/queueEditing";
 import { forgetCheck } from "../chat/recordCheck";
-import { forgetWindow } from "../chat/submission";
+import { forgetWindow, returning, returns } from "../chat/submission";
 import { history, mountTab } from "../chat/test-tab";
 import { sizedList } from "../chat/testing";
 import { forgetChanges } from "../chat/useConfigure";
-import { draftOf, useDrafts } from "../detail/drafts";
+import { draftOf, editStored, reserveMove, storeEdit, useDrafts } from "../detail/drafts";
 import { chatTask, conversation, task } from "../test-fixtures";
 import { renderAgents } from "../test-panes";
 import { useAgentsUi } from "../ui";
@@ -27,7 +28,8 @@ beforeEach(() => {
   forgetCheck("c");
   forgetCheck("going");
   localStorage.clear();
-  useDrafts.setState({ text: {}, marks: {}, revisions: {}, added: {} });
+  useDrafts.setState({ text: {}, marks: {}, revisions: {}, added: {}, moves: {}, alternatives: {} });
+  useQueueEdits.setState({ edits: {} });
   useParts.setState({ parts: {} });
   useMoves.setState({ notices: [] });
   useAgentsUi.setState({ detailTabs: {} });
@@ -38,6 +40,75 @@ afterEach(() => {
 });
 const move = "터미널로 옮기기";
 const button = (name: string) => screen.getByRole("button", { name });
+const left = "터미널로 옮긴 뒤 남은 글";
+
+test.each(["running", "closed"] as const)("a lost reply leaves late versions available to copy (%s)", async (state) => {
+  const id = "lost";
+  const moved = { ...task(id, state), wasChat: true };
+  useDrafts.getState().set(id, "터미널 초안");
+  const original = { instruction: "r", text: "예약", original: "예약" };
+  const first = { ...original, text: "첫 번째\u202e글", images: ["one"] };
+  const second = { ...original, text: "다른 창의 글", images: ["one"] };
+  if (state === "running") expect(reserveMove(id, { owner: "move", text: original.text })).toBe(true);
+  await storeEdit(id, original);
+  await storeEdit(id, first, original);
+  await storeEdit(id, second, original);
+  returning(id, "other", "전달을 확인할 글");
+  // The daemon committed the move, but no window received the move notice.
+  forgetWindow();
+  await useDrafts.persist.rehydrate();
+  const writeText = vi.fn().mockRejectedValueOnce(new Error("busy")).mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const { wire } = await renderAgents(state === "closed" ? [] : [moved], { gets: [moved] });
+  await act(async () => void openTarget({ kind: "agent", id }));
+  await screen.findByRole("article", { name: "에이전트 작업 상세" });
+  const summary = screen.getByText(left);
+  fireEvent.click(summary);
+  const panel = within(summary.closest("details")!);
+  expect(panel.getByText("첫 번째\\u{202e}글")).toBeVisible();
+  expect(panel.getByText(second.text)).toBeVisible();
+  expect(panel.getByText("전달을 확인할 글")).toBeVisible();
+  expect(panel.getByText(/그림 1개/)).toBeVisible();
+  expect(panel.getByText(/보이지 않는 문자/)).toBeVisible();
+  expect(panel.queryByRole("button", { name: /넣기|보내기/ })).toBeNull();
+  expect(writeText).not.toHaveBeenCalled();
+  const copy = panel.getByRole("button", { name: "1번 글 복사" });
+  fireEvent.click(copy);
+  expect(await panel.findByRole("alert")).toHaveTextContent("복사하지 못했습니다");
+  fireEvent.click(copy);
+  await waitFor(() => expect(panel.queryByRole("alert")).toBeNull());
+  expect(writeText).toHaveBeenLastCalledWith(first.text);
+  fireEvent.click(panel.getByRole("button", { name: "2번 글 복사" }));
+  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(second.text));
+  expect(editStored(id, first)).toBe(true);
+  expect(editStored(id, second)).toBe(true);
+  expect(returns(id)).toMatchObject([{ text: "전달을 확인할 글" }]);
+  expect(draftOf(id).text).toBe("터미널 초안");
+  expect(wire.requests("agents.send")).toHaveLength(0);
+  expect(wire.requests("agents.submit")).toHaveLength(0);
+  expect(wire.requests("agents.queue")).toHaveLength(0);
+});
+
+test("a moved task follows new edits and returns even with no original reservation backup", async () => {
+  const id = "late";
+  const moved = { ...task(id), wasChat: true };
+  const { wire } = await renderAgents([moved]);
+  await act(async () => void openTarget({ kind: "agent", id }));
+  await screen.findByRole("article", { name: "에이전트 작업 상세" });
+  expect(screen.queryByText(left)).toBeNull();
+  const key = "devbox.agentDrafts";
+  const oldValue = localStorage.getItem(key);
+  await storeEdit(id, { instruction: "r", original: "예약", text: "다른 창에서 고친 글" });
+  const newValue = localStorage.getItem(key);
+  act(() => void window.dispatchEvent(new StorageEvent("storage", { key, oldValue, newValue })));
+  fireEvent.click(screen.getByText(left));
+  expect(screen.getByText("다른 창에서 고친 글")).toBeVisible();
+  act(() => void returning(id, "r2", "나중에 돌아온 글"));
+  expect(screen.getByText("나중에 돌아온 글")).toBeVisible();
+  expect(draftOf(id).text).toBe("");
+  expect(wire.requests("agents.send")).toHaveLength(0);
+});
+
 async function ask(
   wire: Pick<import("../../projects/test-wire").ProjectWire, "requests" | "reply">,
   chosenPermission?: string,

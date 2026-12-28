@@ -1,4 +1,5 @@
-import { useSyncExternalStore } from "react";
+import { replaceEqualDeep } from "@tanstack/react-query";
+import { useCallback, useRef, useSyncExternalStore } from "react";
 import { create } from "zustand";
 import type { ChatConversation } from "../../../rpc/gen/rpc";
 import { contentText } from "../chat/content";
@@ -6,10 +7,10 @@ import { partsOf, useParts } from "../chat/parts/parts";
 import { subscribeParts } from "../chat/parts/status";
 import { uploadsOf } from "../chat/parts/upload";
 import { isEdited, useQueueEdits } from "../chat/queueEditing";
-import { returns } from "../chat/submission";
+import { returns, subscribeSubmissions } from "../chat/submission";
 import { activeAttempts } from "../chat/submitAttempts";
 import { checkedDrafts, type Stored } from "../detail/draftStorage";
-import { storedEdits, useSending } from "../detail/drafts";
+import { storedEdits, useDrafts, useSending } from "../detail/drafts";
 import { usePendingQuotes } from "../quotes/addQuote";
 
 export const useQueueVisit = create<{ request?: { task: string } }>(() => ({}));
@@ -75,4 +76,29 @@ export function moreWriting(task: string, saved?: Stored) {
     texts: [...new Set([...texts, ...back.map((entry) => entry.text)])],
     images: [...edits, ...back].flatMap((entry) => entry?.images ?? []),
   };
+}
+
+/** A peer can begin an edit that has no editor in this window, even after the terminal opened. */
+export function useMoreWriting(task: string) {
+  const held = useRef<ReturnType<typeof moreWriting>>(undefined);
+  const subscribe = useCallback(
+    (run: () => void) => {
+      const edits = useQueueEdits.subscribe(run);
+      const submissions = subscribeSubmissions(run);
+      const drafts = useDrafts.subscribe((next, before) => {
+        // A receipt may become visible again when its text leaves this draft.
+        if (next.text[task] !== before.text[task] || next.alternatives[task] !== before.alternatives[task]) run();
+      });
+      return () => {
+        edits();
+        submissions();
+        drafts();
+      };
+    },
+    [task],
+  );
+  return useSyncExternalStore(subscribe, () => {
+    held.current = replaceEqualDeep(held.current, moreWriting(task, checkedDrafts()));
+    return held.current;
+  });
 }
