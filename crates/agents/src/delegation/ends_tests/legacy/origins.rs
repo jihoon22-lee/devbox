@@ -61,6 +61,81 @@ async fn enable_request(f: &Fixture) -> SetDelegation {
 }
 
 #[tokio::test]
+async fn preview_reads_the_spent_budget_without_a_grant_or_repair() {
+    let f = open_sibling().await;
+    for dormant in [false, true] {
+        if dormant {
+            f.svc
+                .db
+                .write(|tx| {
+                    grant(tx, "open", 0)?;
+                    tx.execute(
+                        "UPDATE agents_delegation SET version=0 WHERE parent='open'",
+                        [],
+                    )?;
+                    Ok(())
+                })
+                .await
+                .expect("pre-grant link");
+        }
+        let request = GetAgent { id: "open".into() };
+        let revision = f.svc.db.rev();
+        let budget = f.svc.delegation(request.clone()).await.expect("preview");
+        assert_eq!(
+            (
+                budget.used,
+                budget.version,
+                budget.enabled,
+                budget.pairs.len()
+            ),
+            (3, 0, false, 0)
+        );
+        assert!(
+            !f.svc
+                .conversation(request)
+                .await
+                .expect("conversation")
+                .delegates
+        );
+        assert_eq!(f.svc.db.rev(), revision);
+        assert_eq!(
+            count(&f, "SELECT count(*) FROM agents_delegation").await,
+            1 + u32::from(dormant)
+        );
+        assert_eq!(
+            count(&f, "SELECT count(*) FROM agents_lines").await,
+            1 + u32::from(dormant)
+        );
+    }
+}
+
+#[tokio::test]
+async fn preview_refuses_conflicting_spent_lines_without_changing_history() {
+    let f = open_sibling().await;
+    f.svc
+        .db
+        .write(|tx| grant(tx, "switched", 2))
+        .await
+        .expect("second spent line");
+    let revision = f.svc.db.rev();
+    let request = GetAgent { id: "open".into() };
+    assert!(matches!(
+        f.svc.delegation(request.clone()).await,
+        Err(Fail::Domain(AgentsError::PastUnavailable { .. }))
+    ));
+    assert!(
+        !f.svc
+            .conversation(request)
+            .await
+            .expect("conversation")
+            .delegates
+    );
+    assert_eq!(f.svc.db.rev(), revision);
+    assert_eq!(count(&f, "SELECT count(*) FROM agents_delegation").await, 2);
+    assert_eq!(count(&f, "SELECT sum(used) FROM agents_lines").await, 5);
+}
+
+#[tokio::test]
 async fn first_grant_on_the_open_sibling_keeps_the_spent_line() {
     for dormant in [false, true] {
         let f = open_sibling().await;

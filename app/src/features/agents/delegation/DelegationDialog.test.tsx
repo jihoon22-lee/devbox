@@ -316,19 +316,19 @@ test("targets can be prepared before switching on, and saving off explains what 
   fireEvent.click(toggle());
   expect((await save()).pairs[0]).toMatchObject({ confirm: true, settings: { permission: "read-only" } });
 });
-test("the daemon supplies the budget of a continued conversation", async () => {
+test.each(["before", undefined])("the budget still shows after a predecessor is removed (%s)", async (continues) => {
   const wire = new StartWire({});
   wire.answers["agents.delegation"] = () => ({ result: { ...fresh, limit: 6, runningLimit: 4, used: 2 } });
   wire.answers["agents.profiles"] = () => ({ result: { items: profiles } });
   render(
     <RpcProvider client={wire.client}>
       <DelegationDialog
-        of={{ task: { ...chatTask("after"), continues: "before" }, chat: conversation("after") }}
+        of={{ task: { ...chatTask("after"), continues }, chat: conversation("after") }}
         onClose={vi.fn()}
       />
     </RpcProvider>,
   );
-  expect(await screen.findByText("앞 대화에서 2번 썼습니다. 4번 남았습니다.")).toBeVisible();
+  expect(await screen.findByText("지금까지 2번 썼습니다. 4번 남았습니다.")).toBeVisible();
   expect(screen.getByText(/모두 6번, 함께 4개까지/)).toBeVisible();
 });
 

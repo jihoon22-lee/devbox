@@ -229,15 +229,44 @@ impl Family {
         .exists(params![line, id])
     }
 
-    pub(super) fn before_grant(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<()> {
-        let link = counter(tx, id)?;
-        if Self::another_line(tx, id, link.as_ref().map(|(line, _)| line.as_str()))?
+    fn for_grant(tx: &Transaction<'_>, id: &str, line: Option<&str>) -> rusqlite::Result<Self> {
+        let mut family = Self::default();
+        if Self::another_line(tx, id, line)?
             && let Some(root) = Entry::read(tx, id)?
         {
-            let mut family = Self::default();
             family.walk(tx, root, None)?;
-            family.save(tx)?;
         }
+        Ok(family)
+    }
+
+    // Report only the charge. Looking at the settings must not link a task,
+    // merge a dormant counter, or approve a target.
+    pub(super) fn preview(
+        tx: &Transaction<'_>,
+        id: &str,
+        line: Option<&str>,
+    ) -> rusqlite::Result<Option<u32>> {
+        let family = Self::for_grant(tx, id, line)?;
+        let effective = match family.lines.len() {
+            0 => return Ok(None),
+            1 => family
+                .lines
+                .into_keys()
+                .next()
+                .ok_or(rusqlite::Error::QueryReturnedNoRows)?,
+            _ => family.spent_line(tx)?,
+        };
+        tx.query_row(
+            "SELECT used FROM agents_lines WHERE line=?1",
+            [&effective],
+            |r| r.get(0),
+        )
+        .map(Some)
+    }
+
+    pub(super) fn before_grant(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<()> {
+        let link = counter(tx, id)?;
+        Self::for_grant(tx, id, link.as_ref().map(|(line, _)| line.as_str()))?.save(tx)?;
         Ok(())
     }
 

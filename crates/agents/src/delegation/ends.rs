@@ -209,6 +209,26 @@ pub(crate) fn start(
     Ok(Ok(()))
 }
 
+fn checked_budget<T>(result: rusqlite::Result<T>) -> rusqlite::Result<Result<T, AgentsError>> {
+    match result {
+        Err(
+            rusqlite::Error::QueryReturnedNoRows | rusqlite::Error::FromSqlConversionFailure(..),
+        ) => Ok(Err(uncertain())),
+        other => other.map(Ok),
+    }
+}
+
+pub(super) fn preview(
+    tx: &Transaction<'_>,
+    task: &AgentTask,
+    line: Option<&str>,
+) -> rusqlite::Result<Result<Option<u32>, AgentsError>> {
+    if task.state == AgentState::Closed || task.imported || task.delegated_by.is_some() {
+        return Ok(Ok(None));
+    }
+    checked_budget(legacy::Family::preview(tx, &task.id, line))
+}
+
 /// An already open v1.1.0 chat can receive its first grant without resuming
 /// or deleting a task. Recover its counter inside the checked settings write.
 pub(super) fn first_grant(
@@ -217,14 +237,8 @@ pub(super) fn first_grant(
     stored: &Stored,
 ) -> crate::service::Result<()> {
     use devbox_protocol::Internal;
-    match legacy::Family::before_grant(tx, id) {
-        Err(
-            rusqlite::Error::QueryReturnedNoRows | rusqlite::Error::FromSqlConversionFailure(..),
-        ) => {
-            return Err(uncertain().into());
-        }
-        result => result.internal("recover delegation budget")?,
-    }
+    checked_budget(legacy::Family::before_grant(tx, id))
+        .internal("recover delegation budget")??;
     save_first(tx, id, stored, true).internal("create delegation")
 }
 

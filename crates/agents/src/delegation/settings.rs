@@ -420,7 +420,16 @@ impl AgentsService {
                 if task.mode != AgentMode::Chat {
                     return Ok(Err(AgentsError::NotChat {}));
                 }
-                Ok(Ok(Snapshot::read(&svc, tx, &task)?))
+                let mut snapshot = Snapshot::read(&svc, tx, &task)?;
+                if snapshot.row.as_ref().is_none_or(|row| row.version == 0) {
+                    let line = snapshot.row.as_ref().map(|row| row.line.as_str());
+                    match super::ends::preview(tx, &task, line)? {
+                        Ok(Some(used)) => snapshot.used = used,
+                        Ok(None) => {}
+                        Err(error) => return Ok(Err(error)),
+                    }
+                }
+                Ok(Ok(snapshot))
             })
             .await
             .internal("read delegation")??;
