@@ -4,7 +4,7 @@
 use crate::model::SearchHit;
 use crate::snippet::{MAX_RANGES, find_all};
 use grep_regex::RegexMatcher;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -141,26 +141,23 @@ pub async fn ls_files(git: &GitConfig, root: &Path) -> Listed {
         out.truncate(keep);
     }
     let mut names = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    // Budget one deduplication slot per 64 output bytes. Shorter paths can grow it.
+    let mut seen = HashSet::with_capacity(git.max_files.min(out.len() / 64));
     for (i, name) in out.split(|b| *b == 0).enumerate() {
         // The caller can cancel between batches even after Git has exited.
         if i > 0 && i.is_multiple_of(1024) {
             tokio::task::yield_now().await;
         }
-        if name.is_empty() {
-            continue;
+        if !name.is_empty()
+            && let Ok(name) = std::str::from_utf8(name)
+            && seen.insert(name)
+        {
+            if names.len() == git.max_files {
+                truncated = true;
+                break;
+            }
+            names.push(name.to_owned());
         }
-        let Ok(name) = std::str::from_utf8(name) else {
-            continue;
-        };
-        if !seen.insert(name) {
-            continue;
-        }
-        if names.len() == git.max_files {
-            truncated = true;
-            break;
-        }
-        names.push(name.to_owned());
     }
     Listed::Files(names, truncated)
 }
@@ -244,15 +241,19 @@ fn read_listing(
                 .iter()
                 .filter_map(|p| p.strip_prefix(root).ok())
                 .collect();
-            let visible = |part: &str| !part.is_empty() && !part.starts_with('.');
+            let visible = |part: &[u8]| !part.is_empty() && part[0] != b'.';
             names.retain(|name| {
                 !cancel.is_cancelled()
                     && !root_hidden
-                    && name.split('/').all(visible)
+                    && name.as_bytes().split(|&b| b == b'/').all(visible)
                     && !devbox_documents::is_internal(name)
                     && (overrides.is_empty() || !excluded(name, &overrides))
                     && !private.iter().any(|p| Path::new(name).starts_with(p))
             });
+            // Avoid caching the full allocation after most names were filtered out.
+            if names.len() < names.capacity() / 2 {
+                names.shrink_to_fit();
+            }
             let outcome = crate::code::Outcome {
                 truncated,
                 incomplete: false,

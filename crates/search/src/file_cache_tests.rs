@@ -1,4 +1,4 @@
-use crate::files::{FileNames, GitConfig};
+use crate::files::{FileNames, GitConfig, Listed, ls_files};
 use crate::fixture::script;
 use std::time::Duration;
 
@@ -115,4 +115,56 @@ async fn private_git_names_match_whole_components_and_the_current_settings() {
             assert!(hidden.names.is_empty() && !hidden.failed && !hidden.truncated);
         }
     }
+}
+
+#[tokio::test]
+async fn git_listing_counts_distinct_utf8_names_before_applying_the_file_cap() {
+    let folder = tempfile::tempdir().expect("fixture");
+    let root = folder.path();
+    let mut git = GitConfig {
+        program: script(&root.join("git"), r#"exec /usr/bin/cat "$0.names""#),
+        max_files: 3,
+        ..GitConfig::default()
+    };
+    let mut output = b"z\0\0bad-\xff\0".to_vec();
+    output.extend_from_slice("한글/둘.rs\0a\0z\0한글/둘.rs\0".as_bytes());
+    output.extend_from_slice(b"\xff\0\0");
+    let expected = ["z", "한글/둘.rs", "a"].map(str::to_owned).to_vec();
+    let data = root.join("git.names");
+    std::fs::write(&data, &output).expect("exact cap with trailing duplicates");
+    assert_eq!(
+        ls_files(&git, root).await,
+        Listed::Files(expected.clone(), false)
+    );
+    let end = output.len();
+    output.extend_from_slice("다음.rs\0".as_bytes());
+    std::fs::write(&data, output).expect("one more entry");
+    assert_eq!(
+        ls_files(&git, root).await,
+        Listed::Files(expected.clone(), true)
+    );
+    git.max_files = usize::MAX;
+    git.max_output = end + 1;
+    assert_eq!(ls_files(&git, root).await, Listed::Files(expected, true));
+}
+
+#[tokio::test]
+async fn git_listing_drops_filtered_storage_but_keeps_the_original_cap() {
+    let folder = tempfile::tempdir().expect("fixture");
+    let root = folder.path();
+    let mut output = String::new();
+    for i in 0..2048 {
+        output.push_str(&format!("src/.hidden/{i}.rs\0"));
+    }
+    output.push_str("visible.rs\0");
+    std::fs::write(root.join("git.names"), output).expect("hidden names followed by a visible one");
+    let files = FileNames::new(GitConfig {
+        program: script(&root.join("git"), r#"exec /usr/bin/cat "$0.names""#),
+        max_files: 2048,
+        ..GitConfig::default()
+    });
+    let listing = files.list(root, &[], &[]).await;
+    assert!(listing.truncated && !listing.failed);
+    assert!(listing.names.is_empty() && listing.hints.is_empty());
+    assert_eq!(listing.names.capacity(), 0);
 }
