@@ -62,6 +62,12 @@ export function OpenError({ docKey, onClose }: { docKey: DocKey; onClose?: () =>
   const message = messageText(doc.error);
   const retry = () => {
     const docs = useDocuments.getState();
+    if (docs.windowClosing || docs.closingDocs[doc.id]) return;
+    if (doc.awaitingJournal) {
+      // Preserve the retry requirement across more than one failed device read.
+      docs.dispatch(doc.id, { type: "reconnected" });
+      return;
+    }
     docs.close(docKey);
     docs.open(docKey, doc.policy);
   };

@@ -118,6 +118,9 @@ test("delegate: stop, restart and continue", async ({ page, context, stack }) =>
     await resume.getByRole("button", { name: /^권한 도구 설정대로/ }).click();
     await page.getByRole("menuitemradio", { name: /^실행 전에 묻기/ }).click();
     await resume.getByRole("button", { name: "시작", exact: true }).click();
+    // The delegation dialog takes a snapshot. Wait for the tool to report the selected permission.
+    const settings = page.getByRole("group", { name: "대화 설정" });
+    await expect(settings.getByRole("button", { name: "권한: 실행 전에 묻기", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "작업 위임: 꺼짐", exact: true }).click();
     await expect(page.getByRole("dialog", { name: "작업 위임" })).toContainText("3번 썼습니다. 0번 남았습니다.");
   });
