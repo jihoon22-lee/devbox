@@ -27,6 +27,20 @@ test("event wins over stale snapshot; ready children stay mounted through bridge
   act(() => event({ payload: status("bridgeFailed", "11") }));
   expect(screen.getByLabelText("prod")).toHaveValue("retained");
 });
+test("an active gate event survives a late failure of the initial status request", async () => {
+  let fail!: () => void;
+  mocks.invoke.mockReturnValue(
+    new Promise((_, reject) => {
+      fail = () => reject(new Error("offline"));
+    }),
+  );
+  render(<ConnectionGate>native child</ConnectionGate>);
+  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("gate_status"));
+  act(() => mocks.listen.mock.calls[0]?.[1]({ payload: status("ready", "10") }));
+  await act(async () => fail());
+  expect(screen.getByText("native child")).toBeInTheDocument();
+  expect(screen.queryByText(/연결 상태를 확인하지 못했습니다/)).toBeNull();
+});
 test("retry rejection is actionable and pending listeners clean up after unmount", async () => {
   mocks.invoke.mockResolvedValueOnce(status("noWsl")).mockRejectedValueOnce({ kind: "busy" });
   const view = render(<ConnectionGate>content</ConnectionGate>);

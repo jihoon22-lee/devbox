@@ -1,9 +1,10 @@
 // app/src/shell/ConnectionGate.tsx
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import type { MainStartup } from "../startup";
 import { Banner, Button, EmptyState } from "../ui";
 import { GateDetails } from "./GateDetails";
+import { watchGate } from "./watchGate";
 
 export interface GateStatus {
   instance: "dev" | "prod";
@@ -160,9 +161,11 @@ export function GateView({
 export function ConnectionGate({
   children,
   onReady,
+  startup,
 }: {
   children: ReactNode | ((instance: "dev" | "prod") => ReactNode);
   onReady?: () => void;
+  startup?: MainStartup;
 }) {
   const readyCallback = useRef(onReady);
   readyCallback.current = onReady;
@@ -176,13 +179,15 @@ export function ConnectionGate({
   const [detailsOpen, setDetailsOpen] = useState(false);
   const lifetime = useRef(0);
   const revision = useRef(-1n);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: an explicit retry restarts initialization.
   useEffect(() => {
     const generation = ++lifetime.current;
-    let off: (() => void) | undefined;
-    const current = () => lifetime.current === generation;
-    const receive = (value: GateStatus) => {
-      if (!current() || !/^\d+$/.test(value.revision) || BigInt(value.revision) <= revision.current) return;
+    const receive = (value: GateStatus | null) => {
+      if (lifetime.current !== generation) return;
+      if (!value) {
+        setError("연결 상태를 확인하지 못했습니다. 다시 시도하세요.");
+        return;
+      }
+      if (BigInt(value.revision) <= revision.current) return;
       revision.current = BigInt(value.revision);
       setStatus(value);
       setError(null);
@@ -196,24 +201,12 @@ export function ConnectionGate({
     };
     setError(null);
     setRetrying(false);
-    void (async () => {
-      try {
-        const stop = await listen<GateStatus>("devbox://gate", (event) => receive(event.payload));
-        if (!current()) {
-          stop();
-          return;
-        }
-        off = stop;
-        receive(await invoke<GateStatus>("gate_status"));
-      } catch {
-        if (current()) setError("연결 상태를 확인하지 못했습니다. 다시 시도하세요.");
-      }
-    })();
+    const off = (attempt === 0 ? startup?.(receive) : undefined) ?? watchGate(receive);
     return () => {
       lifetime.current++;
-      off?.();
+      off();
     };
-  }, [attempt]);
+  }, [attempt, startup]);
   const retry = (distro?: string) => {
     if (retrying) return;
     const generation = lifetime.current;

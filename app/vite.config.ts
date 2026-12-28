@@ -3,8 +3,32 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { version } from "./package.json";
 
+// Keep the small startup module executable while the static React graph loads in parallel.
+export const entries = ["index.html", "src/startup.ts"];
+
 export default defineConfig({
-  plugins: [react()],
+  build: { rollupOptions: { input: entries } },
+  plugins: [
+    react(),
+    {
+      name: "devbox-main-startup",
+      apply: "build",
+      transformIndexHtml(_, { path, bundle }) {
+        if (path !== "/index.html" || !bundle) return;
+        const entry = Object.values(bundle).find(
+          (file) => file.type === "chunk" && file.isEntry && file.name === "startup",
+        );
+        if (!entry) throw new Error("Missing startup entry");
+        return [
+          {
+            tag: "script",
+            injectTo: "head-prepend",
+            attrs: { type: "module", async: true, crossorigin: true, src: `/${entry.fileName}` },
+          },
+        ];
+      },
+    },
+  ],
   define: { __APP_VERSION__: JSON.stringify(version) },
   clearScreen: false,
   server: { port: 1450, strictPort: true, fs: { allow: [".."] }, watch: { ignored: ["**/src-tauri/**"] } },

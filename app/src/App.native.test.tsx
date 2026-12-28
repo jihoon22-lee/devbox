@@ -108,6 +108,11 @@ test("native main starts quit, tray and gate listeners in the initial task and w
   const root = createRoot(document.createElement("div"));
   vi.doMock("react-dom/client", () => ({ createRoot: () => root }));
   vi.doMock("./shell/fileDrop", () => ({ refuseFileDrops: vi.fn() }));
+  let beforeApp: string[] | undefined;
+  vi.doMock("./App", () => {
+    beforeApp = mocks.listen.mock.calls.map(([name]) => name);
+    return { App };
+  });
   const registrations = new Map<string, (() => void)[]>();
   mocks.listen.mockReset().mockImplementation(
     (name: string) =>
@@ -134,7 +139,9 @@ test("native main starts quit, tray and gate listeners in the initial task and w
       // Sample before act flushes deferred work. StrictMode may register twice.
       started = [...new Set(mocks.listen.mock.calls.map(([name]) => name))];
     });
-    expect(started).toEqual(["devbox://prepare-quit", "devbox://palette", "devbox://gate"]);
+    expect(beforeApp).toEqual(["devbox://gate"]);
+    expect(started).toEqual(["devbox://gate", "devbox://prepare-quit", "devbox://palette"]);
+    expect(registrations.get("devbox://gate")).toHaveLength(1);
     expect(mocks.invoke).not.toHaveBeenCalled();
     await registered("prepare-quit");
     await registered("palette");
@@ -151,8 +158,45 @@ test("native main starts quit, tray and gate listeners in the initial task and w
     expect(mocks.invoke).not.toHaveBeenCalledWith("rpc_attach", expect.anything());
   } finally {
     act(() => root.unmount());
+    vi.doUnmock("./App");
     vi.doUnmock("react-dom/client");
     vi.doUnmock("./shell/fileDrop");
     Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+  }
+});
+
+test("main adopts an already ready gate but attaches and sends Hello only after mounting", async () => {
+  Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {}, configurable: true });
+  vi.resetModules();
+  const releaseGate = vi.fn();
+  mocks.listen.mockReset().mockImplementation(async (name) => (name === "devbox://gate" ? releaseGate : vi.fn()));
+  mocks.invoke.mockReset().mockImplementation(async (cmd, args) => {
+    if (cmd === "gate_status") return { state: "ready", instance: "prod", revision: "5" };
+    if (cmd === "rpc_attach") return { attachmentId: args.attachmentId, state: "open", revision: "1" };
+  });
+  const calls = (name: string) => mocks.invoke.mock.calls.filter(([cmd]) => cmd === name);
+  try {
+    const { startup } = await import("./startup");
+    await waitFor(() => expect(calls("gate_status")).toHaveLength(1));
+    expect(mocks.invoke).toHaveBeenCalledTimes(1);
+    const view = render(
+      <StrictMode>
+        <App startup={startup} />
+      </StrictMode>,
+    );
+    await screen.findByText("연결된 앱 화면");
+    await waitFor(() => expect(calls("rpc_send")).toHaveLength(1));
+    expect(calls("rpc_attach")).toHaveLength(1);
+    expect(calls("gate_status")).toHaveLength(1);
+    expect(mocks.listen.mock.calls.filter(([name]) => name === "devbox://gate")).toHaveLength(1);
+    expect(JSON.parse(new TextDecoder().decode(decodeFrame(calls("rpc_send")[0]?.[1]).body))).toMatchObject({
+      type: "hello",
+      instance: "prod",
+    });
+    view.unmount();
+    await waitFor(() => expect(releaseGate).toHaveBeenCalledTimes(1));
+  } finally {
+    Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+    vi.resetModules();
   }
 });

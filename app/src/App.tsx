@@ -11,6 +11,7 @@ import { ConnectionGate } from "./shell/ConnectionGate";
 import { NativeMainController } from "./shell/NativeMainController";
 import { NativeQuitPreparation } from "./shell/NativeQuitPreparation";
 import { Shell } from "./shell/Shell";
+import type { MainStartup } from "./startup";
 import { Button, ErrorState, TooltipProvider } from "./ui";
 
 declare const __APP_VERSION__: string;
@@ -25,7 +26,13 @@ export async function pickTransport(
   if (!["ws:", "wss:"].includes(url.protocol)) throw new Error("gateway_invalid");
   return wsTransport(url.href);
 }
-export function App({ loadTransport = pickTransport }: { loadTransport?: () => Promise<Transport> }) {
+export function App({
+  loadTransport = pickTransport,
+  startup,
+}: {
+  loadTransport?: () => Promise<Transport>;
+  startup?: MainStartup;
+}) {
   const native = "__TAURI_INTERNALS__" in window;
   const [ready, setReady] = useState(false);
   if (native)
@@ -37,7 +44,7 @@ export function App({ loadTransport = pickTransport }: { loadTransport?: () => P
         <ApiQuitDialog />
         <NativeMainController ready={ready} />
         <NativeCaptureSession>
-          <ConnectionGate onReady={() => setReady(true)}>
+          <ConnectionGate startup={startup} onReady={() => setReady(true)}>
             {(instance) => <ConnectedApp loadTransport={loadTransport} instance={instance} native />}
           </ConnectionGate>
         </NativeCaptureSession>

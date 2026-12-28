@@ -1,3 +1,4 @@
+import { startup } from "./startup";
 import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
 import "./ui/tokens.css";
 import "./ui/global.css";
@@ -14,9 +15,9 @@ refuseFileDrops(window);
 const root = createRoot(document.getElementById("root") as HTMLElement);
 const app = (
   <StrictMode>
-    <App />
+    <App startup={startup} />
   </StrictMode>
 );
-// Start quit, tray and gate listeners in this task. Their replies and the connected shell stay async.
+// Start quit and tray listeners and adopt the gate in this task. Their replies stay async.
 if ("__TAURI_INTERNALS__" in window && getCurrentWindow().label === "main") flushSync(() => root.render(app));
 else root.render(app);
