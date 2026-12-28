@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { installSeen } from "./measure";
 import { expect, test } from "./support";
 
 test("new task → approval in terminal → idle → instruct → diff → squash closes", async ({ page, stack }, info) => {
@@ -34,13 +35,28 @@ test("new task → approval in terminal → idle → instruct → diff → squas
   await expect(page.getByRole("dialog", { name: "새 에이전트 작업", exact: true })).toBeVisible();
   expect((await stack.rpc("agents.list", { includeClosedHours: 24 })).items).toEqual([]);
   await page.getByRole("radio", { name: "작업 폴더", exact: true }).check();
+  // Playwright may poll long after the first visible frame. Record that frame
+  // in the browser, still requiring both the matching title and the hook text.
+  await page.evaluate(installSeen);
+  const arrival = await page.evaluateHandle(() => ({
+    at: window
+      .seen(() => {
+        const task = [...document.querySelectorAll('section[aria-label="입력·지시 대기"] button')].find(
+          (node) => node.querySelector("strong")?.textContent === "Fix login",
+        );
+        return task && { root: task, text: "needs Bash", control: task };
+      }, 10_000)
+      .then((time) => (time === null ? null : Math.ceil(performance.timeOrigin + time))),
+  }));
   const createdAt = Date.now();
   await page.getByRole("button", { name: "시작", exact: true }).click();
   const group = page.getByRole("region", { name: "입력·지시 대기", exact: true });
   const taskButton = group.getByRole("button").filter({ has: page.getByText("Fix login", { exact: true }) });
   await expect(taskButton).toBeVisible({ timeout: 10_000 });
   await expect(group.getByText("needs Bash", { exact: true })).toBeVisible({ timeout: 2000 });
-  const listAt = Date.now();
+  const listAt = await arrival.evaluate(({ at }) => at);
+  await arrival.dispose();
+  if (listAt === null) throw new Error("The waiting task and its hook text did not reach the screen");
   // The started task's own tab, with the address left alone.
   const opened = page.locator('[data-pane-target^="agent:"][data-active]');
   const id = (await opened.getAttribute("data-pane-target"))?.slice("agent:".length);

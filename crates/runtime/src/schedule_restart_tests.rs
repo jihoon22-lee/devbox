@@ -352,6 +352,13 @@ async fn an_orderly_stop_is_not_a_failure() {
     .await;
     f.runs.shutdown().await;
     assert_eq!(states(&f, "task").await, []);
+    // A WAL reader can see Failed before the writer has run the post-commit
+    // alert callback. Queue a rollback on that same writer to wait for every
+    // accepted callback without advancing the revision or relying on a sleep.
+    f.db.write_checked(|_| Ok(Err::<(), _>(())))
+        .await
+        .expect("drain schedule commits")
+        .expect_err("no change");
     assert_eq!(raised(&mut alerts).await, 1);
 
     // What comes due while the daemon stops is left to the next one.

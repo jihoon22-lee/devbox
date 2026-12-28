@@ -1,3 +1,4 @@
+import { timeoutManager } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
@@ -114,6 +115,8 @@ function Reopen() {
   );
 }
 test("summary is open-only, visible config is cached for 30 seconds and unknown Git state stays unknown", async () => {
+  // Measure requests due to opening the UI independently of the two-second poll.
+  const interval = vi.spyOn(timeoutManager, "setInterval").mockReturnValue(0);
   const wire = new ProjectWire({ trustNotRequired: true });
   render(
     <RpcProvider client={wire.client}>
@@ -154,6 +157,7 @@ test("summary is open-only, visible config is cached for 30 seconds and unknown 
   await userEvent.keyboard("{Escape}");
   await userEvent.click(screen.getByRole("button", { name: "열기" }));
   await waitFor(() => expect(wire.requests("projects.summary")).toHaveLength(2));
+  expect(interval).toHaveBeenCalledWith(expect.any(Function), 2000);
   expect(wire.requests("projects.config")).toHaveLength(2);
 });
 
