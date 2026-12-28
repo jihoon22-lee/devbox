@@ -8,10 +8,11 @@ import { findPane, openPane } from "../../workbench/layout";
 import { usePane } from "../../workbench/pane";
 import { useWorkbench } from "../../workbench/store";
 import { type Target, targetKey } from "../../workbench/target";
+import { useDocuments } from "../documents/store";
 import { openDevboxLink, readDevboxLink } from "./devboxLinks";
 import { followable, type NoteLink, resolveLink } from "./linkTarget";
 import { NoteRow } from "./NoteRow";
-import { folderOf, noteTarget, stem } from "./notePaths";
+import { folderOf, noteKey, noteTarget, stem } from "./notePaths";
 import { forgetPlace, requestPlace } from "./notePlace";
 import s from "./notes.module.css";
 import { useNoteTree } from "./useNoteTree";
@@ -56,10 +57,14 @@ export function useNoteLinks(
   const { client } = useRpcSession();
   const { id } = usePane();
   // The same pane can move away and back while a relative link is being resolved.
-  const shown = useRef({ path });
+  const shown = useRef<{ path: string } | undefined>({ path });
   useLayoutEffect(() => {
     shown.current = { path };
-  }, [path]);
+    return () => {
+      // Hidden tabs can still open a link behind the active tab. A popout cannot.
+      if (id === undefined) shown.current = undefined;
+    };
+  }, [path, id]);
   const [candidates, setCandidates] = useState<Candidates>();
   useEffect(() => setCandidates((now) => (now?.from === path ? now : undefined)), [path]);
 
@@ -84,7 +89,13 @@ export function useNoteLinks(
 
   const follow = (link: NoteLink) => {
     const origin = shown.current;
-    if (origin.path !== path) return;
+    if (origin?.path !== path) return;
+    // A split preview remounts on rename. The document keeps its key while
+    // editing or hidden, but receives a new key on each move, even back here.
+    // Cancelling a window close can reopen the same key with a new document ID.
+    const doc = useDocuments.getState().find(noteKey(path));
+    if (!doc) return;
+    const { id: sourceId, key: source } = doc;
     const devbox = link.kind === "md" ? readDevboxLink(link.href) : null;
     if (!devbox && !followable(link)) return;
     presses += 1;
@@ -94,6 +105,7 @@ export function useNoteLinks(
     const current = () =>
       press === presses &&
       shown.current === origin &&
+      useDocuments.getState().docs[sourceId]?.key === source &&
       (id === undefined || findPane(useWorkbench.getState().layout, targetKey(noteTarget(path)))?.id === id);
     const warn = (title: string) => useToasts.getState().push({ tone: "warn", title });
     if (devbox) {

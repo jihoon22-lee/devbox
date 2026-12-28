@@ -4,14 +4,17 @@ import { RpcError } from "../../rpc/client";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { ToastHost, useToasts } from "../../ui";
 import { watchInput } from "../../workbench/input";
-import { emptyLayout, findPane, LIMITS } from "../../workbench/layout";
+import { emptyLayout, findPane, LIMITS, retarget } from "../../workbench/layout";
 import { closeTargets, openTarget } from "../../workbench/open";
 import { PaneContext } from "../../workbench/pane";
-import { useWorkbench } from "../../workbench/store";
+import { changeLayout, useWorkbench } from "../../workbench/store";
 import { targetKey } from "../../workbench/target";
-import { noteTarget } from "./notePaths";
+import { memoryJournal } from "../documents/offlineJournal";
+import { useDocuments } from "../documents/store";
+import { noteKey, noteTarget } from "./notePaths";
 import { usePlaces } from "./notePlace";
 import { Preview } from "./Preview";
+import { NotesSession } from "./session";
 import { holdNote, NotesWire } from "./test-wire";
 
 let wire: NotesWire;
@@ -76,24 +79,87 @@ test("an answer after the pane went to another note opens nothing", async () => 
   expect(opened).toEqual([]);
 });
 
-test("a popout ignores a link resolved after its note moved away and back", async () => {
-  const preview = (path: string) => (
-    <RpcProvider client={wire.client}>
-      <Preview path={path} onOpenNote={onOpen} />
-    </RpcProvider>
-  );
+test.each(["reader", "split popout", "split pane"])(
+  "ignore a link resolved after a move away and back (%s)",
+  async (kind) => {
+    if (kind === "split pane") openTarget(noteTarget("a.md"));
+    const id = findPane(useWorkbench.getState().layout, key("a.md"))?.id;
+    if (kind === "split pane") expect(id).toBeDefined();
+    const preview = (path: string) => (
+      <RpcProvider client={wire.client}>
+        <PaneContext.Provider value={{ id, active: true, holdsFocus: () => true }}>
+          <Preview key={kind === "reader" ? "reader" : path} path={path} onOpenNote={onOpen} />
+        </PaneContext.Provider>
+      </RpcProvider>
+    );
+    holdNote("a.md", "x");
+    const view = render(preview("a.md"));
+    await screen.findByRole("link", { name: "가" });
+    press("가");
+    await asked(1);
+    let from = "a.md";
+    for (const path of ["sub/a.md", "a.md"]) {
+      act(() => {
+        if (id !== undefined) changeLayout((layout) => retarget(layout, key(from), noteTarget(path)));
+        holdNote(path, "x");
+        view.rerender(preview(path));
+      });
+      if (id !== undefined) expect(findPane(useWorkbench.getState().layout, key(path))?.id).toBe(id);
+      await screen.findByRole("link", { name: "나" });
+      from = path;
+    }
+    await answer(0, one("b.md"));
+    expect(opened).toEqual([]);
+    press("나");
+    await asked(2);
+    await answer(1, one("c.md"));
+    expect(opened).toEqual([["c.md"]]);
+  },
+);
+
+test("a closed popout preview cannot navigate even when the file remains open", async () => {
   holdNote("a.md", "x");
-  const view = render(preview("a.md"));
+  const view = render(
+    <RpcProvider client={wire.client}>
+      <Preview key="a.md" path="a.md" onOpenNote={onOpen} />
+    </RpcProvider>,
+  );
   await screen.findByRole("link", { name: "가" });
   press("가");
   await asked(1);
-  for (const path of ["sub/a.md", "a.md"]) {
-    act(() => {
-      holdNote(path, "x");
-      view.rerender(preview(path));
-    });
-    await screen.findByRole("link", { name: "나" });
-  }
+  view.rerender(<RpcProvider client={wire.client}>{null}</RpcProvider>);
+  await answer(0, one("b.md"));
+  expect(opened).toEqual([]);
+});
+
+test("a cancelled window close reuses the key but not the old preview's link request", async () => {
+  const source = noteKey("a.md");
+  useDocuments.setState({ docs: {} });
+  wire.docs.write(source, "x");
+  render(
+    <RpcProvider client={wire.client}>
+      <NotesSession journal={memoryJournal()} windowId="other" />
+      <Preview key="a.md" path="a.md" onOpenNote={onOpen} />
+    </RpcProvider>,
+  );
+  const docs = useDocuments.getState;
+  act(() => {
+    docs().open(source, { kind: "note" });
+  });
+  await screen.findByRole("link", { name: "가" });
+  const before = docs().find(source)!;
+  press("가");
+  await asked(1);
+  const owner = Symbol();
+  await act(async () => {
+    expect(await docs().prepareWindowClose(undefined, owner)).toBe(true);
+  });
+  expect(docs().find(source)).toBeUndefined();
+  act(() => docs().cancelWindowClose(owner));
+  await screen.findByRole("link", { name: "나" });
+  const restored = docs().find(source)!;
+  expect(restored.key).toBe(before.key);
+  expect(restored.id).not.toBe(before.id);
   await answer(0, one("b.md"));
   expect(opened).toEqual([]);
   press("나");
@@ -103,11 +169,12 @@ test("a popout ignores a link resolved after its note moved away and back", asyn
 });
 
 test("after the user went to another tab the note opens behind", async () => {
-  await show();
+  const view = await show();
   const stop = watchInput(window);
   press("가");
   await asked(1);
   act(() => void openTarget(noteTarget("other.md")));
+  view.rerender(<RpcProvider client={wire.client}>{null}</RpcProvider>);
   // The user types in the note they went to.
   const field = document.body.appendChild(document.createElement("textarea"));
   fireEvent.input(field);
