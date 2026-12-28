@@ -23,7 +23,7 @@ function withoutText({ text: _, ...fields }: Doc): Fields {
 export function editedDocument(
   previous: Doc,
   source: DocumentText,
-  patch: Pick<Doc, "state" | "typed" | "editSeq" | "closeRequested">,
+  patch: Pick<Doc, "state" | "typed" | "editSeq" | "closeRequested"> | Pick<Doc, "submitted" | "serverJournal">,
 ): Doc {
   const known = pending.get(previous);
   if (typeof source === "string") return { ...(known?.fields ?? previous), ...patch, text: source };
@@ -39,6 +39,15 @@ export function editedDocument(
 }
 
 export const documentText = (doc?: Doc) => doc && (pending.get(doc)?.source ?? doc.text);
+
+/** The user can type again before a journal write returns. Its reply
+ * updates the receipt only. Keep the newer lines lazy for the next write. */
+export function journalAcknowledged(doc: Doc, seq: number) {
+  return editedDocument(doc, pending.get(doc)?.source ?? doc.text, {
+    submitted: undefined,
+    serverJournal: { seq, origin: doc.journalOrigin },
+  });
+}
 
 /** Metadata updates (e.g. journal acknowledgement) can copy the already materialized string. */
 const comparable = (text?: DocumentText) => (typeof text === "object" ? (text.cached ?? text) : text);

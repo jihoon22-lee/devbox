@@ -1,6 +1,6 @@
 import type { ErrorCode } from "../../rpc/client";
 import type { Claimed, DiskRev, DocKey, DocPolicy, Eol, Expect, LeaseLoss, ReadOnly } from "../../rpc/gen/rpc";
-import { type DocumentText, editedDocument } from "./documentText";
+import { type DocumentText, editedDocument, journalAcknowledged } from "./documentText";
 import * as drafts from "./drafts";
 import { type DropOrigins, entrySeq, type OfflineEntry, type Tombstone } from "./offlineJournal";
 
@@ -510,7 +510,7 @@ export function reduce(d: Doc, e: DocEvent): Step {
       return out(drafts.submitted(d, e.seq));
     case "journalOk":
       if (staleLease(d, e.leaseId) || e.seq < (d.serverJournal?.seq ?? 0)) return out(d);
-      return out({ ...d, submitted: undefined, serverJournal: { seq: e.seq, origin: d.journalOrigin } });
+      return out(journalAcknowledged(d, e.seq));
     case "journalFailed":
       if (staleLease(d, e.leaseId)) return out(d);
       if (e.code === "documents.lease_lost") return loseLease(d, e.reason ?? "expired");
