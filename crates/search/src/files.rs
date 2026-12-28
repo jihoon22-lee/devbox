@@ -194,19 +194,6 @@ impl Listing {
     }
 }
 
-/// Names a search may show: no hidden or internal component, not excluded, not private.
-fn visible(
-    root: &Path,
-    name: &str,
-    exclude: &ignore::overrides::Override,
-    private: &[PathBuf],
-) -> bool {
-    name.split('/').all(|c| !c.starts_with('.'))
-        && !devbox_documents::is_internal(name)
-        && !excluded(name, exclude)
-        && !private.iter().any(|p| root.join(name).starts_with(p))
-}
-
 /// Like the code walk, which prunes an excluded folder: the name itself and
 /// every parent folder are checked (`dist/`, `dist` and `**/dist/**` all exclude
 /// `web/dist/a.js`).
@@ -250,14 +237,27 @@ fn read_listing(
             let Ok(overrides) = overrides.build() else {
                 return Listing::failure();
             };
-            names.retain(|name| !cancel.is_cancelled() && visible(root, name, &overrides, private));
-            (
-                names,
-                crate::code::Outcome {
-                    truncated,
-                    incomplete: false,
-                },
-            )
+            // A private ancestor covers the whole root. Only descendants can
+            // match a valid relative Git name, so strip the root once per rule.
+            let root_hidden = private.iter().any(|p| root.starts_with(p));
+            let private: Vec<_> = private
+                .iter()
+                .filter_map(|p| p.strip_prefix(root).ok())
+                .collect();
+            let visible = |part: &str| !part.is_empty() && !part.starts_with('.');
+            names.retain(|name| {
+                !cancel.is_cancelled()
+                    && !root_hidden
+                    && name.split('/').all(visible)
+                    && !devbox_documents::is_internal(name)
+                    && (overrides.is_empty() || !excluded(name, &overrides))
+                    && !private.iter().any(|p| Path::new(name).starts_with(p))
+            });
+            let outcome = crate::code::Outcome {
+                truncated,
+                incomplete: false,
+            };
+            (names, outcome)
         }
         Listed::NotRepo => {
             // Git also exits 128 for a corrupt index. The walk can miss large

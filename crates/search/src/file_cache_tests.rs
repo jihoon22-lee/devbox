@@ -44,3 +44,75 @@ async fn a_late_listing_cannot_replace_a_newer_result_for_the_same_root() {
     let cached = names.list(root, &[], &[]).await;
     assert!(std::sync::Arc::ptr_eq(&fresh.names, &cached.names));
 }
+
+#[tokio::test]
+async fn git_listing_rejects_malformed_names_before_comparing_relative_paths() {
+    let folder = tempfile::tempdir().expect("fixture");
+    let root = folder.path();
+    let mut output = Vec::new();
+    for name in [
+        "한글/첫째.rs",
+        "/absolute.rs",
+        "src//empty.rs",
+        "folder/",
+        "../escape.rs",
+        "src/../back.rs",
+        "./local.rs",
+        "dir/./local.rs",
+        ".hidden",
+        "nested/.hidden/file",
+        "nested/.trash/toss",
+        "nested/.git/index",
+        "tmp/.devbox-tmp-test",
+        "한글/첫째.rs",
+        r"src/a\b.rs",
+        "line\nbreak",
+        "끝/😀.md",
+    ] {
+        output.extend_from_slice(name.as_bytes());
+        output.push(0);
+    }
+    output.extend_from_slice(b"\0bad-\xff.rs\0");
+    std::fs::write(root.join("git.names"), output).expect("NUL-delimited names");
+    let files = FileNames::new(GitConfig {
+        program: script(&root.join("git"), r#"exec /usr/bin/cat "$0.names""#),
+        ..GitConfig::default()
+    });
+    let listing = files.list(root, &[], &[root.join("private")]).await;
+    assert!(!listing.failed && !listing.truncated);
+    assert_eq!(
+        listing.names.as_slice(),
+        ["한글/첫째.rs", r"src/a\b.rs", "line\nbreak", "끝/😀.md"]
+    );
+    assert_eq!(listing.hints.len(), listing.names.len());
+}
+
+#[tokio::test]
+async fn private_git_names_match_whole_components_and_the_current_settings() {
+    let folder = tempfile::tempdir().expect("fixture");
+    let files = FileNames::new(GitConfig {
+        program: script(
+            &folder.path().join("git"),
+            r#"printf 'src/비밀/a\0src/비밀2/a\0src/비밀\0dist/out\0keep\0'"#,
+        ),
+        ..GitConfig::default()
+    });
+    for root in [folder.path().join("repo"), "parent/repo".into()] {
+        let parent = root.parent().expect("parent");
+        let private = [parent.join("repo2"), root.join("src/./비밀/")];
+        let first = files.list(&root, &[], &private).await;
+        assert_eq!(first.names.as_slice(), ["src/비밀2/a", "dist/out", "keep"]);
+        let glob = ["dist/".to_owned()];
+        let filtered = files.list(&root, &glob, &private).await;
+        assert_eq!(filtered.names.as_slice(), ["src/비밀2/a", "keep"]);
+        let changed = files.list(&root, &glob, &[root.join("keep")]).await;
+        assert_eq!(
+            changed.names.as_slice(),
+            ["src/비밀/a", "src/비밀2/a", "src/비밀"]
+        );
+        for ancestor in [root.clone(), parent.to_owned()] {
+            let hidden = files.list(&root, &[], &[ancestor]).await;
+            assert!(hidden.names.is_empty() && !hidden.failed && !hidden.truncated);
+        }
+    }
+}
