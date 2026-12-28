@@ -21,6 +21,14 @@ async function readCapture(): Promise<CaptureDraft | null> {
     : null;
 }
 
+function unchangedCapture(before: CaptureDraft, current: CaptureDraft) {
+  if (before.hasDraft !== current.hasDraft || before.revision !== current.revision) return false;
+  if (before.lease === current.lease) return true;
+  // A missing window has lease zero. Its first registration may finish during
+  // confirmation. Only an untouched empty session can take over that decision.
+  return before.lease === 0 && current.lease > 0 && current.revision === 0 && !current.hasDraft;
+}
+
 /** Mount outside ConnectionGate so tray quit is always available, including startup failures. */
 export function NativeMainController({ ready }: { ready: boolean }) {
   const [main] = useState(() => isNative() && getCurrentWindow().label === "main");
@@ -47,13 +55,7 @@ export function NativeMainController({ ready }: { ready: boolean }) {
       const capture = await readCapture();
       if (request.current !== own) return;
       const expected = quit.capture;
-      if (
-        !capture ||
-        !expected ||
-        capture.lease !== expected.lease ||
-        capture.revision !== expected.revision ||
-        capture.hasDraft !== expected.hasDraft
-      ) {
+      if (!capture || !expected || !unchangedCapture(expected, capture)) {
         setQuit({ tasks: quit.tasks, capture, changed: !!capture && !!expected });
         return;
       }

@@ -287,6 +287,34 @@ test("a failed draft check blocks exit and retry asks about the actual draft", a
   expect(called("quit_app")).toEqual([]);
 });
 
+test("an untouched empty capture preloaded during confirmation supplies its current lease to quit", async () => {
+  let draft = { ...emptyCapture, lease: 0 };
+  mocks.invoke.mockImplementation(async (name) => (name === "capture_has_draft" ? draft : undefined));
+  await requestQuit();
+  const confirm = await screen.findByRole("button", { name: "종료" });
+  draft = emptyCapture;
+  await userEvent.click(confirm);
+  expect(called("quit_app")).toEqual([["quit_app", { capture: emptyCapture }]]);
+  expect(screen.queryByText(/빠른 캡처 내용이 바뀌었습니다/)).toBeNull();
+});
+
+test.each([
+  [0, { ...emptyCapture, hasDraft: true }],
+  [0, { ...emptyCapture, revision: 2 }],
+  [41, emptyCapture],
+  [42, { ...emptyCapture, lease: 0 }],
+] as const)("a changed capture after lease %i still needs a decision for %o", async (lease, next) => {
+  let draft = { ...emptyCapture, lease: Number(lease) };
+  mocks.invoke.mockImplementation(async (name) => (name === "capture_has_draft" ? draft : undefined));
+  await requestQuit();
+  const confirm = await screen.findByRole("button", { name: "종료" });
+  draft = next;
+  await userEvent.click(confirm);
+  expect(called("quit_app")).toEqual([]);
+  expect(screen.getByRole("dialog")).toHaveTextContent("빠른 캡처 내용이 바뀌었습니다");
+  expect(screen.getByRole("button", { name: "취소" })).toHaveFocus();
+});
+
 test("a new edit to a non-empty draft requires a new discard decision", async () => {
   let revision = 1;
   mocks.invoke.mockImplementation(async (name) =>
