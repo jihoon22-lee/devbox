@@ -4,163 +4,17 @@
 use crate::model::SearchHit;
 use crate::snippet::{MAX_RANGES, find_all};
 use grep_regex::RegexMatcher;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-use tokio::io::AsyncReadExt;
+use std::time::Instant;
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-#[derive(Debug, Clone)]
-pub struct GitConfig {
-    /// `git` (tests point it at a script).
-    pub program: PathBuf,
-    pub timeout: Duration,
-    /// Names kept per project; more set `truncated`.
-    pub max_files: usize,
-    /// `ls-files` stdout bytes read at most.
-    pub max_output: usize,
-    pub ttl: Duration,
-}
-impl Default for GitConfig {
-    fn default() -> Self {
-        Self {
-            program: "git".into(),
-            timeout: Duration::from_secs(3),
-            max_files: 100_000,
-            max_output: 16 << 20,
-            ttl: Duration::from_secs(30),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Listed {
-    /// Paths as `ls-files` printed them, and whether a cap cut them.
-    Files(Vec<String>, bool),
-    /// No Git list. The fallback walker checks whether this is a work tree.
-    NotRepo,
-    TimedOut,
-}
-
-/// Kills the command's own process group (helpers that inherited its pipes too).
-struct Group(Option<rustix::process::Pid>);
-impl Drop for Group {
-    fn drop(&mut self) {
-        if let Some(pid) = self.0 {
-            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-        }
-    }
-}
-
-/// Runs `git ls-files -z` in `root`. Repository configuration cannot run a
-/// command here: `core.fsmonitor` is forced off (it is a hook path otherwise),
-/// no optional index lock is taken, and the caller's `GIT_*` location variables
-/// are removed. Output and time are bounded; the process group is killed on exit.
-pub async fn ls_files(git: &GitConfig, root: &Path) -> Listed {
-    let mut command = tokio::process::Command::new(&git.program);
-    command
-        .arg("--literal-pathspecs")
-        .arg("-C")
-        .arg(root)
-        .args([
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "core.quotepath=false",
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-        ])
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("LC_ALL", "C")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .kill_on_drop(true);
-    for key in [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_COMMON_DIR",
-        "GIT_INDEX_FILE",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_NAMESPACE",
-        "GIT_CEILING_DIRECTORIES",
-        "GIT_DISCOVERY_ACROSS_FILESYSTEM",
-        "GIT_CONFIG_PARAMETERS",
-        "GIT_CONFIG_COUNT",
-    ] {
-        command.env_remove(key);
-    }
-    let Ok(mut child) = command.spawn() else {
-        return Listed::NotRepo;
-    };
-    let group = Group(
-        child
-            .id()
-            .and_then(|id| rustix::process::Pid::from_raw(id as i32)),
-    );
-    let Some(stdout) = child.stdout.take() else {
-        return Listed::NotRepo;
-    };
-    let mut out = Vec::new();
-    let run = async {
-        stdout
-            .take(git.max_output as u64 + 1)
-            .read_to_end(&mut out)
-            .await?;
-        if out.len() > git.max_output {
-            return Ok(None);
-        }
-        child.wait().await.map(Some)
-    };
-    let status = match tokio::time::timeout(git.timeout, run).await {
-        Err(_) => return Listed::TimedOut,
-        Ok(Err(_)) => return Listed::NotRepo,
-        Ok(Ok(status)) => status,
-    };
-    drop(group);
-    drop(child);
-    let mut truncated = status.is_none();
-    if status.is_some_and(|s| !s.success()) {
-        return Listed::NotRepo;
-    }
-    if truncated {
-        // Drop the name cut by the byte cap.
-        let keep = out[..git.max_output]
-            .iter()
-            .rposition(|b| *b == 0)
-            .map_or(0, |i| i + 1);
-        out.truncate(keep);
-    }
-    // Budget one deduplication slot per 64 output bytes. Shorter paths can grow it.
-    let mut seen = HashSet::with_capacity(git.max_files.min(out.len() / 64));
-    let mut names = Vec::with_capacity(git.max_files.min(seen.capacity()));
-    for (i, name) in out.split(|b| *b == 0).enumerate() {
-        // The caller can cancel between batches even after Git has exited.
-        if i > 0 && i.is_multiple_of(1024) {
-            tokio::task::yield_now().await;
-        }
-        if !name.is_empty()
-            && let Ok(name) = std::str::from_utf8(name)
-            && seen.insert(name)
-        {
-            if names.len() == git.max_files {
-                truncated = true;
-                break;
-            }
-            names.push(name.to_owned());
-        }
-    }
-    Listed::Files(names, truncated)
-}
+#[path = "file_git.rs"]
+mod git;
+pub use git::{GitConfig, Listed, ls_files};
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Listing {
@@ -215,67 +69,87 @@ struct Cached {
     listing: Listing,
 }
 
-fn read_listing(
-    listed: Listed,
+enum Batch {
+    Names(Vec<String>),
+    Done { truncated: bool },
+}
+
+// The producer retains the only sender. Dropping it without Done (e.g. on
+// cancellation) must discard all work, even when the queue contains names.
+fn prepare_git(
+    mut batches: mpsc::Receiver<Batch>,
+    capacity: usize,
+    root: &Path,
+    exclude: &[String],
+    private: &[PathBuf],
+    cancel: &CancellationToken,
+) -> Listing {
+    let mut overrides = ignore::overrides::OverrideBuilder::new(root);
+    for glob in exclude {
+        if overrides.add(&format!("!{glob}")).is_err() {
+            return Listing::failure();
+        }
+    }
+    let Ok(overrides) = overrides.build() else {
+        return Listing::failure();
+    };
+    // A private ancestor covers the whole root. Only descendants can
+    // match a valid relative Git name, so strip the root once per rule.
+    let skip_all = private.iter().any(|p| root.starts_with(p));
+    let private: Vec<_> = private
+        .iter()
+        .filter_map(|p| p.strip_prefix(root).ok())
+        .collect();
+    let mut names = Vec::with_capacity(capacity);
+    let mut hints = Vec::with_capacity(capacity);
+    let truncated = loop {
+        let batch = match batches.blocking_recv() {
+            Some(Batch::Names(batch)) => batch,
+            Some(Batch::Done { truncated }) => break truncated,
+            None => return Listing::failure(),
+        };
+        for (i, name) in batch.into_iter().enumerate() {
+            if i.is_multiple_of(64) && cancel.is_cancelled() {
+                return Listing::failure();
+            }
+            if !skip_all
+                && devbox_documents::has_only_visible_components(&name)
+                && (overrides.is_empty() || !excluded(&name, &overrides))
+                && !private.iter().any(|p| Path::new(&name).starts_with(p))
+            {
+                hints.push(scoring::NameHint::new(&name));
+                names.push(name);
+            }
+        }
+    };
+    // Cached lists may be much smaller than Git's output after filtering.
+    names.shrink_to_fit();
+    hints.shrink_to_fit();
+    Listing {
+        names: Arc::new(names),
+        hints: Arc::new(hints),
+        truncated,
+        failed: false,
+    }
+}
+
+fn walk_listing(
     root: &Path,
     exclude: &[String],
     private: &[PathBuf],
     max: usize,
     cancel: &CancellationToken,
 ) -> Listing {
-    let (names, outcome) = match listed {
-        Listed::Files(mut names, truncated) => {
-            let mut overrides = ignore::overrides::OverrideBuilder::new(root);
-            for glob in exclude {
-                if overrides.add(&format!("!{glob}")).is_err() {
-                    return Listing::failure();
-                }
-            }
-            let Ok(overrides) = overrides.build() else {
-                return Listing::failure();
-            };
-            // A private ancestor covers the whole root. Only descendants can
-            // match a valid relative Git name, so strip the root once per rule.
-            let mut skip_rest = private.iter().any(|p| root.starts_with(p));
-            let private: Vec<_> = private
-                .iter()
-                .filter_map(|p| p.strip_prefix(root).ok())
-                .collect();
-            let mut i = 0usize;
-            names.retain(|name| {
-                skip_rest |= i.is_multiple_of(64) && cancel.is_cancelled();
-                i += 1;
-                !skip_rest
-                    && devbox_documents::has_only_visible_components(name)
-                    && (overrides.is_empty() || !excluded(name, &overrides))
-                    && !private.iter().any(|p| Path::new(name).starts_with(p))
-            });
-            // Do not cache a buffer past the file limit or keep it mostly empty.
-            if names.len() < names.capacity() / 2 || names.capacity() > max {
-                names.shrink_to_fit();
-            }
-            let outcome = crate::code::Outcome {
-                truncated,
-                incomplete: false,
-            };
-            (names, outcome)
-        }
-        Listed::NotRepo => {
-            // Git also exits 128 for a corrupt index. The walk can miss large
-            // files, so only trust it if no ancestor has a .git file or folder.
-            let plain = root.canonicalize().is_ok_and(|path| {
-                path.ancestors().all(|dir| {
-                    dir.join(".git")
-                        .symlink_metadata()
-                        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-                })
-            });
-            let (names, mut outcome) = crate::code::list(root, exclude, private, max, cancel);
-            outcome.incomplete |= !plain;
-            (names, outcome)
-        }
-        Listed::TimedOut => return Listing::failure(),
-    };
+    // Git also exits 128 for a corrupt index. The walk can miss large
+    // files, so only trust it if no ancestor has a .git file or folder.
+    let plain = root.canonicalize().is_ok_and(|path| {
+        path.ancestors().all(|dir| {
+            dir.join(".git")
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        })
+    });
+    let (names, outcome) = crate::code::list(root, exclude, private, max, cancel);
     let mut hints = Vec::with_capacity(names.len());
     for (i, path) in names.iter().enumerate() {
         if i.is_multiple_of(64) && cancel.is_cancelled() {
@@ -287,8 +161,49 @@ fn read_listing(
         hints: Arc::new(hints),
         names: Arc::new(names),
         truncated: outcome.truncated,
-        failed: outcome.incomplete,
+        failed: outcome.incomplete || !plain,
     }
+}
+
+async fn read_listing(
+    git: &GitConfig,
+    root: &Path,
+    exclude: &[String],
+    private: &[PathBuf],
+    cancel: &CancellationToken,
+) -> Listing {
+    let output = git::read(git, root).await;
+    let (path, skips, hidden, stop) = (
+        root.to_owned(),
+        exclude.to_owned(),
+        private.to_owned(),
+        cancel.clone(),
+    );
+    let max = git.max_files;
+    let worker = match output {
+        Err(git::Failure::TimedOut) => return Listing::failure(),
+        Err(git::Failure::NotRepo) => {
+            tokio::task::spawn_blocking(move || walk_listing(&path, &skips, &hidden, max, &stop))
+        }
+        Ok(output) => {
+            // One worker preserves Git order while the producer parses the
+            // next batch. Do not occupy a blocking thread while Git runs.
+            let capacity = output.capacity();
+            let (tx, rx) = mpsc::channel(2);
+            let worker = tokio::task::spawn_blocking(move || {
+                prepare_git(rx, capacity, &path, &skips, &hidden, &stop)
+            });
+            let send = |names| {
+                let tx = &tx;
+                async move { tx.send(Batch::Names(names)).await.is_ok() }
+            };
+            if let Some(truncated) = output.parse(send).await {
+                let _ = tx.send(Batch::Done { truncated }).await;
+            }
+            worker
+        }
+    };
+    worker.await.unwrap_or_else(|_| Listing::failure())
 }
 
 impl FileNames {
@@ -327,25 +242,10 @@ impl FileNames {
         }
         let order = self.sequence.fetch_add(1, Ordering::Relaxed);
         let started = Instant::now();
-        let listed = tokio::select! {
-            biased;
-            _ = cancel.cancelled() => return None,
-            listed = ls_files(&self.git, root) => listed,
-        };
-        let (path, skips, hidden, stop) = (
-            root.to_owned(),
-            exclude.to_owned(),
-            private.to_owned(),
-            cancel.clone(),
-        );
-        let max = self.git.max_files;
-        let read = tokio::task::spawn_blocking(move || {
-            read_listing(listed, &path, &skips, &hidden, max, &stop)
-        });
         let listing = tokio::select! {
             biased;
             _ = cancel.cancelled() => return None,
-            result = read => result.unwrap_or_else(|_| Listing::failure()),
+            listing = read_listing(&self.git, root, exclude, private, cancel) => listing,
         };
         if cancel.is_cancelled() {
             return None;
@@ -597,4 +497,25 @@ pub(crate) fn rank<'a>(
         hits.push(candidate.into_hit(ranges));
     }
     (hits, total > limit)
+}
+
+#[cfg(test)]
+#[test]
+fn interrupted_git_batches_discard_prepared_names_and_hints() {
+    let (tx, rx) = mpsc::channel(1);
+    assert!(
+        tx.try_send(Batch::Names(vec!["src/first.rs".into()]))
+            .is_ok()
+    );
+    drop(tx);
+    let listing = prepare_git(
+        rx,
+        1,
+        Path::new("repo"),
+        &[],
+        &[],
+        &CancellationToken::new(),
+    );
+    assert!(listing.failed && !listing.truncated);
+    assert!(listing.names.is_empty() && listing.hints.is_empty());
 }

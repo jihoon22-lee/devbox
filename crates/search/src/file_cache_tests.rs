@@ -1,6 +1,148 @@
 use crate::files::{FileNames, GitConfig, Listed, ls_files};
 use crate::fixture::script;
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
+
+#[tokio::test]
+async fn a_half_filtered_git_listing_does_not_keep_a_full_batch_of_empty_slots() {
+    let folder = tempfile::tempdir().expect("fixture");
+    let root = folder.path();
+    let prefix = "p".repeat(64);
+    let mut output = String::new();
+    for dir in ["private", "src"] {
+        for i in 0..1024 {
+            output.push_str(&format!("{dir}/{prefix}/{i}.rs\0"));
+        }
+    }
+    std::fs::write(root.join("git.names"), output).expect("two batches");
+    let files = FileNames::new(GitConfig {
+        program: script(&root.join("git"), r#"exec /usr/bin/cat "$0.names""#),
+        max_files: 2048,
+        ..GitConfig::default()
+    });
+    let listing = files.list(root, &[], &[root.join("private")]).await;
+    assert!(!listing.truncated && !listing.failed);
+    assert_eq!(listing.names.len(), 1024);
+    assert_eq!(listing.hints.len(), listing.names.len());
+    for capacity in [listing.names.capacity(), listing.hints.capacity()] {
+        assert!(capacity - listing.names.len() < 1024, "capacity {capacity}");
+    }
+}
+
+#[tokio::test]
+async fn git_batches_keep_distinct_utf8_order_caps_and_matching_hints() {
+    let folder = tempfile::tempdir().expect("fixture");
+    let root = folder.path();
+    let program = script(&root.join("git"), r#"exec /usr/bin/cat "$0.names""#);
+    let mut raw: Vec<_> = (0..2051).map(|i| format!("src/{i}.rs")).collect();
+    raw[1023] = "private/a.rs".into();
+    raw[1024] = "src/components/Needle.ts".into();
+    raw[2047] = "src/한글/📦.md".into();
+    raw[2048] = "web/dist/a.js".into();
+    raw[2049] = ".hidden/a.rs".into();
+    raw[2050] = "src/Needle.rs".into();
+    let visible: Vec<_> = raw
+        .iter()
+        .filter(|s| s.starts_with("src/"))
+        .cloned()
+        .collect();
+    let mut output = Vec::new();
+    for (i, name) in raw.iter().enumerate() {
+        if i == 1024 || i == 2048 {
+            output.extend_from_slice(b"src/0.rs\0\0bad-\xff\0");
+        }
+        output.extend_from_slice(name.as_bytes());
+        output.push(0);
+    }
+    output.extend_from_slice(b"src/0.rs\0\0bad-\xff\0");
+    let exact = output.len();
+    output.extend_from_slice("다음.rs\0".as_bytes());
+    for (size, max_output, truncated) in [
+        (exact, exact, false),
+        (output.len(), output.len(), true),
+        (output.len(), exact + 1, true),
+    ] {
+        std::fs::write(root.join("git.names"), &output[..size]).expect("Git output");
+        let files = FileNames::new(GitConfig {
+            program: program.clone(),
+            max_files: raw.len(),
+            max_output,
+            ..GitConfig::default()
+        });
+        assert_eq!(
+            ls_files(&files.git, root).await,
+            Listed::Files(raw.clone(), truncated)
+        );
+        let listing = files
+            .list(root, &["dist/".into()], &[root.join("private")])
+            .await;
+        assert!(!listing.failed);
+        assert_eq!(listing.truncated, truncated);
+        assert_eq!(*listing.names, visible);
+        assert_eq!(listing.hints.len(), visible.len());
+        let cancel = CancellationToken::new();
+        let cached = crate::files::rank("needle", None, listing.paths("p"), false, 5, &cancel);
+        let plain = visible.iter().map(|path| ("p", path.as_str()));
+        assert_eq!(cached.0.len(), 2);
+        assert_eq!(
+            cached,
+            crate::files::rank("needle", None, plain, false, 5, &cancel)
+        );
+    }
+}
+
+#[tokio::test]
+async fn cancelled_or_failed_git_output_cannot_publish_a_prefix_or_replace_a_retry() {
+    let folder = tempfile::tempdir().expect("fixture");
+    let base = folder.path();
+    let root = base.join("repo");
+    std::fs::create_dir_all(root.join(".git")).expect("work tree");
+    std::fs::write(root.join("fallback.rs"), "").expect("walk result");
+    let output: String = (0..4096).map(|i| format!("stale/{i}.rs\0")).collect();
+    std::fs::write(base.join("git.names"), output).expect("partial output");
+    let files = FileNames::new(GitConfig {
+        program: script(
+            &base.join("git"),
+            r#"
+            if [ ! -e "$0.started" ]; then
+                /usr/bin/cat "$0.names"
+                : > "$0.started"
+                exec sleep 30
+            fi
+            if [ ! -e "$0.failed" ]; then
+                /usr/bin/cat "$0.names"
+                : > "$0.failed"
+                exit 1
+            fi
+            printf 'fresh.rs\0'
+        "#,
+        ),
+        timeout: Duration::from_secs(30),
+        ..GitConfig::default()
+    });
+    let cancel = CancellationToken::new();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let stop = async {
+            while !base.join("git.started").exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            cancel.cancel();
+        };
+        let (listing, ()) = tokio::join!(files.list_cancellable(&root, &[], &[], &cancel), stop);
+        assert!(listing.is_none());
+    })
+    .await
+    .expect("cancel after Git wrote several batches");
+    let failed = files.list(&root, &[], &[]).await;
+    assert!(failed.failed && !failed.truncated);
+    assert_eq!(failed.names.as_slice(), ["fallback.rs"]);
+    let fresh = files.list(&root, &[], &[]).await;
+    assert!(!fresh.failed && !fresh.truncated);
+    assert_eq!(fresh.names.as_slice(), ["fresh.rs"]);
+    let cached = files.list(&root, &[], &[]).await;
+    assert!(std::sync::Arc::ptr_eq(&fresh.names, &cached.names));
+    assert!(std::sync::Arc::ptr_eq(&fresh.hints, &cached.hints));
+}
 
 #[tokio::test]
 async fn a_late_listing_cannot_replace_a_newer_result_for_the_same_root() {
@@ -8,12 +150,15 @@ async fn a_late_listing_cannot_replace_a_newer_result_for_the_same_root() {
     let root = folder.path();
     let started = root.join("reading");
     let release = root.join("release");
+    let hidden: String = (0..2048).map(|i| format!(".hidden/{i}.rs\0")).collect();
+    std::fs::write(root.join("git.names"), hidden).expect("old listing prefix");
     let names = FileNames::new(GitConfig {
         program: script(
             &root.join("git"),
             &format!(
                 "if mkdir '{0}' 2>/dev/null; then
                      while [ ! -e '{1}' ]; do sleep .01; done
+                     /usr/bin/cat \"$0.names\"
                      printf 'old.rs\\0'
                  else
                      printf 'current.rs\\0'
@@ -43,6 +188,7 @@ async fn a_late_listing_cannot_replace_a_newer_result_for_the_same_root() {
     assert_eq!(fresh.names.as_slice(), ["current.rs"]);
     let cached = names.list(root, &[], &[]).await;
     assert!(std::sync::Arc::ptr_eq(&fresh.names, &cached.names));
+    assert!(std::sync::Arc::ptr_eq(&fresh.hints, &cached.hints));
 }
 
 #[tokio::test]
