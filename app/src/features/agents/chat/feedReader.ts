@@ -2,6 +2,8 @@ import { type RpcClient, RpcError } from "../../../rpc/client";
 import type { ChatConversation, LiveText, Methods, TimelineChanged, TimelineItem } from "../../../rpc/gen/rpc";
 import { drawPieces } from "./drawPieces";
 import { deliver, finish, forget, type Store, takeState, type Waiting } from "./feedStore";
+import { cursors, restored } from "./resume";
+import { returnReads } from "./returnReads";
 import { around, empty, keeping, type Timeline, withChanges, withLive, withNewer, withOlder } from "./timeline";
 
 /** Rows kept while the reader follows the end, and while the reader is elsewhere. */
@@ -52,6 +54,8 @@ export function follow(client: RpcClient, store: Store, publish: () => void, onF
   /** No state was read since the subscription was acknowledged. */
   let fresh = false;
   let subscribed = false;
+  let pending: ReturnType<typeof returnReads>;
+  let approved: ReturnType<typeof returnReads>;
   /** Those who wait for a state that is asked for after `after`. */
   let restating: { after: number; resolve(read: boolean): void }[] = [];
   /** The highest `head` the state was asked for, so that one is asked for once. */
@@ -104,7 +108,21 @@ export function follow(client: RpcClient, store: Store, publish: () => void, onF
     });
 
   const read = async (params: Params) => {
-    const page = await client.call("agents.timeline", { id: store.id, ...params });
+    const resume = params.afterChange === store.timeline.change ? cursors(store.timeline.items) : [];
+    const request = { id: store.id, ...params };
+    const raw = await (
+      approved?.rows(params.afterChange) ??
+      client.call("agents.timeline", resume.length ? { ...request, resume } : request)
+    ).catch((error) => {
+      // A retained tab may reconnect to a previous build which rejects
+      // the optional field before reading a single row.
+      if (resume.length && error instanceof RpcError && error.code === "invalid_params") return;
+      throw error;
+    });
+    if (closed) throw new RpcError("cancelled");
+    let page = raw && restored(raw, store.timeline.items, resume);
+    if (!page && resume.length) page = restored(await client.call("agents.timeline", request), [], []);
+    if (!page) throw new RpcError("internal");
     // Ends the job: nothing of a late answer may be taken.
     if (closed) throw new RpcError("cancelled");
     // A page of changes is not in the order of the places.
@@ -174,7 +192,7 @@ export function follow(client: RpcClient, store: Store, publish: () => void, onF
     }
     if (files.length) onFiles(files);
   };
-  const newest = async () => {
+  const newest = async (checked?: Set<number>) => {
     if (!store.timeline.items.length) return latest();
     // Taken when whole: rows come in the order of their changes, not of their places, so a part
     // of the pages would show a gap.
@@ -183,6 +201,7 @@ export function follow(client: RpcClient, store: Store, publish: () => void, onF
       const afterChange = next.change;
       const page = await answer({ afterChange, limit: 200 }, afterChange);
       if (!page) return;
+      if (checked) for (const row of page.items) checked.add(row.position);
       reportFiles(page.items);
       next = withChanges(next, page);
       if (!page.more || page.change <= afterChange) break;
@@ -191,9 +210,9 @@ export function follow(client: RpcClient, store: Store, publish: () => void, onF
     store.timeline = next;
   };
   // Only this, or a whole sync, says that the newest rows are here again.
-  const changes = async () => {
+  const changes = async (checked?: Set<number>) => {
     const number = ++store.started;
-    await newest();
+    await newest(checked);
     returning = false;
     finish(store, number);
     store.readError = null;
@@ -274,15 +293,16 @@ export function follow(client: RpcClient, store: Store, publish: () => void, onF
     store.timeline = withNewer(store.timeline, items, end);
   };
 
-  // What was missed while away, then each open row once more, because a restarted daemon numbers
-  // the pieces of text again.
+  // A page of changes also confirms resumable open rows. Cards, omitted
+  // rows and old daemons still require an authoritative single-row read.
   const catchUp = async () => {
     // One asked for while this one reads is not settled by it.
     const settles = asked;
     const open = store.timeline.items.filter((item) => item.open);
-    await changes();
-    // A row the answer replaced, or that was let go, is not the same object any more.
-    for (const row of open) if (store.timeline.items.includes(row)) await again(row.position);
+    const checked = new Set<number>();
+    await changes(checked);
+    for (const row of open)
+      if (!checked.has(row.position) && store.timeline.items.includes(row)) await again(row.position);
     covered = settles;
   };
   const sync = () => {
@@ -320,7 +340,10 @@ export function follow(client: RpcClient, store: Store, publish: () => void, onF
       let answered = 0;
       const first = fresh;
       try {
-        const next = await client.call("agents.conversation", { id: store.id });
+        const offer = !restating.length && approved?.state(number);
+        const early = offer ? await offer : undefined;
+        if (closed) return;
+        const next = early ?? (await client.call("agents.conversation", { id: store.id }));
         if (closed) return;
         // An accepted answer may have ended it while this one was out.
         const anyHead = first && fresh;
@@ -359,19 +382,25 @@ export function follow(client: RpcClient, store: Store, publish: () => void, onF
     live.push(...changed.live);
     cancelDraw = drawPieces(draw);
   };
+  const registered = (initial = false) => {
+    approved = initial ? pending : undefined;
+    if (!initial) pending?.cancel();
+    pending = undefined;
+    askedHead = 0;
+    subscribed = true;
+    fresh = true;
+    void readState();
+    sync();
+    // Only the reads issued synchronously by this ACK may take the offers.
+    approved = undefined;
+  };
   const unsubscribe = client.subscribe(
     "agents.timeline_changed",
     (_rev, changed) => notice(changed),
-    // The state is read once the subscription is there, so no change falls between the two.
-    () => {
-      askedHead = 0;
-      subscribed = true;
-      fresh = true;
-      void readState();
-      sync();
-    },
-    { resyncOnSubscribe: true },
+    () => registered(),
+    { resyncOnSubscribe: true, onFirstAck: () => registered(true) },
   );
+  if (returning && !subscribed && client.state === "ready") pending = returnReads(client, store);
 
   return {
     reread,
@@ -456,6 +485,7 @@ export function follow(client: RpcClient, store: Store, publish: () => void, onF
     },
     close() {
       closed = true;
+      pending?.cancel();
       cancelDraw();
       unsubscribe();
       for (const job of [...urgent.splice(0), ...waiting.splice(0), ...restating.splice(0)]) job.resolve(false);

@@ -1,6 +1,6 @@
 // Turns an answer into the blocks to draw, parsing again only what a growing text changed.
 import { type SyntaxNode, Tree, TreeFragment } from "@lezer/common";
-import { type Cut, cut, finishedPieces, type Piece, source } from "./cut";
+import { type Cut, finishedPieces, type Piece, prepareCut, source } from "./cut";
 import { hold } from "./hold";
 import { own } from "./own";
 import { parser } from "./parser";
@@ -94,13 +94,30 @@ export function startOf(list: SyntaxNode, text: string): number {
 const isList = (node: SyntaxNode) => node.name === "BulletList" || node.name === "OrderedList";
 export const name = (label: string) => label.replace(/\s+/g, " ").trim().toLowerCase();
 
-function looksUp(entry: Entry, tree: Tree, text: string) {
-  if (!text.slice(entry.from, entry.to).includes("[")) return;
-  tree.iterate({
-    from: entry.from,
-    to: entry.to,
+type Parsed = Extract<Block, { refs: Refs }>;
+
+/**
+ * Only the entry and its key use source offsets. A reused block must keep neither a previous
+ * version of the entire text nor a SyntaxNode whose parent still points at that version's tree.
+ */
+function localBlock(block: Parsed, from: number, to: number): Parsed {
+  const text = own(block.text.slice(from, to));
+  if (block.kind !== "items") return { ...block, text, node: block.node.toTree().topNode };
+  const list = new Tree(
+    block.list.type,
+    block.items.map((item) => item.toTree()),
+    block.items.map((item) => item.from - from),
+    to - from,
+  ).topNode;
+  return { ...block, text, list, items: list.getChildren("ListItem") };
+}
+
+function looksUp(entry: Entry, block: Parsed) {
+  const { text } = block;
+  if (!text.includes("[")) return;
+  const root = block.kind === "items" ? block.list : block.node;
+  root.toTree().iterate({
     enter(ref) {
-      if (ref.from < entry.from || ref.to > entry.to) return;
       if (ref.name === "LinkReference") {
         const node = ref.node;
         const label = node.getChild("LinkLabel");
@@ -111,12 +128,12 @@ function looksUp(entry: Entry, tree: Tree, text: string) {
         }
       } else if (ref.name === "Link" || ref.name === "Image") {
         const node = ref.node;
-        if (node.getChild("URL")) return;
+        const [open, close, paren] = node.getChildren("LinkMark");
+        if (!open || !close || paren) return;
         const label = node.getChild("LinkLabel");
-        const [open, close] = node.getChildren("LinkMark");
         const own = label && label.to - label.from > 2 ? text.slice(label.from + 1, label.to - 1) : null;
         if (own !== null) entry.names.push(name(own));
-        else if (open && close) entry.names.push(name(text.slice(open.to, close.from)));
+        else entry.names.push(name(text.slice(open.to, close.from)));
       }
     },
   });
@@ -170,7 +187,7 @@ function* markdown(piece: Piece, text: string, held: boolean, prior: Part | unde
   const parse = parser.startParse(content.slice(offset), fragments);
   let tree = parse.advance();
   for (; !tree; tree = parse.advance()) yield;
-  // Block keys, links and inline nodes all use positions in the original piece.
+  // The incremental reader compares entry offsets within the original piece.
   if (offset)
     tree = new Tree(
       tree.type,
@@ -182,13 +199,13 @@ function* markdown(piece: Piece, text: string, held: boolean, prior: Part | unde
   let entries = old.slice(0, count);
   const changing = new Map(old.slice(count).map((entry) => [entry.from, entry]));
 
-  const add = (from: number, to: number, make: () => Block) => {
-    const block = make();
+  const add = (from: number, to: number, found: Parsed) => {
     const known = changing.get(from);
-    if (known && known.to === to && to <= changed && sameKind(known.block, block)) entries.push(known);
+    if (known && known.to === to && to <= changed && sameKind(known.block, found)) entries.push(known);
     else {
+      const block = localBlock(found, from, to);
       const entry: Entry = { block, from, to, names: [], defines: [] };
-      looksUp(entry, tree, content);
+      looksUp(entry, block);
       entries.push(entry);
     }
   };
@@ -225,21 +242,18 @@ function* markdown(piece: Piece, text: string, held: boolean, prior: Part | unde
         item = item.nextSibling;
         if (items.length === GROUP || (!item && items.length)) {
           const group = items;
-          const isFirst = first;
           const from = (group[0] as SyntaxNode).from;
-          const start = number;
-          number += group.length;
-          // A block that is kept holds the `list` of an older tree: only its kind may be read from it.
-          add(from, (group.at(-1) as SyntaxNode).to, () => ({
+          add(from, (group.at(-1) as SyntaxNode).to, {
             kind: "items",
             key: key(from),
             text: content,
             list,
             items: group,
             refs: NO_REFS,
-            first: isFirst,
-            start,
-          }));
+            first,
+            start: number,
+          });
+          number += group.length;
           first = false;
           items = [];
           yield;
@@ -247,13 +261,13 @@ function* markdown(piece: Piece, text: string, held: boolean, prior: Part | unde
       }
     } else {
       const block = list;
-      add(block.from, block.to, () => ({
+      add(block.from, block.to, {
         kind: block.name === "Table" ? "table" : "node",
         key: key(block.from),
         text: content,
         node: block,
         refs: NO_REFS,
-      }));
+      });
       if (entries.length % GROUP === 0) yield;
     }
   }
@@ -263,7 +277,13 @@ function* markdown(piece: Piece, text: string, held: boolean, prior: Part | unde
 
 function sameKind(a: Block, b: Block): boolean {
   if (a.kind === "items")
-    return b.kind === "items" && a.first === b.first && a.start === b.start && a.items.length === b.items.length;
+    return (
+      b.kind === "items" &&
+      a.list.name === b.list.name &&
+      a.first === b.first &&
+      a.start === b.start &&
+      a.items.length === b.items.length
+    );
   if (a.kind === "node") return b.kind === "node" && a.node.name === b.node.name;
   return a.kind === b.kind;
 }
@@ -324,10 +344,20 @@ function refsOf(parts: Part[], state: State | undefined, start: number): Refs {
   return same ? known : refs;
 }
 
-/**
- * Gives new blocks their map. Tables may look up names later, when expanded. Only the parts
- * that changed are walked, and those that look names up when the definitions changed.
- */
+// A reused block must not keep the whole map from an earlier version of the answer.
+// Only tables need every definition, since more rows can be parsed on expansion.
+function usedRefs(block: Parsed, names: string[], refs: Refs): Refs {
+  if (block.kind === "table") return refs;
+  if (!names.length) return NO_REFS;
+  if (!names.some((key) => block.refs.get(key) !== refs.get(key))) return block.refs;
+  const used = new Map<string, string>();
+  for (const key of names) {
+    const url = refs.get(key);
+    if (url !== undefined) used.set(key, url);
+  }
+  return used.size ? used : NO_REFS;
+}
+
 function resolve(parts: Part[], refs: Refs, state: State | undefined, start: number) {
   for (let index = start; index < parts.length; index++) {
     const now = parts[index]!;
@@ -336,15 +366,10 @@ function resolve(parts: Part[], refs: Refs, state: State | undefined, start: num
     now.entries.forEach((found, at) => {
       const { block } = found;
       if (!("refs" in block)) return;
-      // A block made just now has no map yet.
-      if (block.refs === NO_REFS) block.refs = refs;
-      else if (
-        block.refs !== refs &&
-        (block.kind === "table" || found.names.some((key) => block.refs.get(key) !== refs.get(key)))
-      ) {
-        changed ??= now.entries.slice();
-        changed[at] = { ...found, block: { ...block, refs } };
-      }
+      const used = usedRefs(block, found.names, refs);
+      if (block.refs === used) return;
+      changed ??= now.entries.slice();
+      changed[at] = { ...found, block: { ...block, refs: used } };
     });
     if (changed) parts[index] = { ...now, entries: changed };
   }
@@ -401,10 +426,17 @@ function chunksOf(blocks: Block[], stayed: number, state: State | undefined, old
   return { chunks, chunkEnds };
 }
 
-export function* readSlowly(text: string, open: boolean, before?: Reading, long?: number): Generator<void, Reading> {
-  const old = before && text.startsWith(before.text) ? before : undefined;
+/** Scheduling, cutting and parsing all use the same verified prefix. */
+export function prepareReading(text: string, open: boolean, before?: Reading, long?: number) {
+  const cut = prepareCut(text, before && kept.get(before)?.cut, long);
+  const old = cut.old && before;
+  const steps = () => parse(text, open, cut.steps(), old);
+  return { text, open, old, steps, read: () => finish(steps()) };
+}
+
+function* parse(text: string, open: boolean, cut: Generator<void, Cut>, old?: Reading): Generator<void, Reading> {
   const state = old && kept.get(old);
-  const pieces = cut(text, state?.cut, long);
+  const pieces = yield* cut;
   // A final fence can already be complete but still be the held end of an open answer.
   const finished = state ? Math.min(finishedPieces(state.cut), Math.max(0, state.parts.length - 1)) : 0;
   const known = new Map(state?.parts.slice(finished).map((found) => [found.piece.from, found]));
@@ -436,9 +468,16 @@ export function* readSlowly(text: string, open: boolean, before?: Reading, long?
   return reading;
 }
 
-export function read(text: string, open: boolean, before?: Reading, long?: number): Reading {
-  const steps = readSlowly(text, open, before, long);
+function finish(steps: Generator<void, Reading>): Reading {
   let step = steps.next();
   while (!step.done) step = steps.next();
   return step.value;
+}
+
+export function* readSlowly(text: string, open: boolean, before?: Reading, long?: number): Generator<void, Reading> {
+  return yield* prepareReading(text, open, before, long).steps();
+}
+
+export function read(text: string, open: boolean, before?: Reading, long?: number): Reading {
+  return prepareReading(text, open, before, long).read();
 }

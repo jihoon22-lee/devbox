@@ -24,6 +24,24 @@ test("a reader at the end has none", () => {
   expect(readPlace("b", false)).toEqual(place(8));
 });
 
+test("a place in unformatted text keeps only the numeric offset and ignores broken values", () => {
+  const raw = { ...place(7), source: 0 };
+  savePlace("raw", false, raw);
+  expect(readPlace("raw", false)).toEqual(raw);
+  for (const source of [-1, 1.5, null, "100", Number.MAX_SAFE_INTEGER + 1]) {
+    localStorage.setItem(MAIN, JSON.stringify({ raw: { ...raw, source }, old: place(2) }));
+    expect(readPlace("raw", false)).toBeUndefined();
+    expect(readPlace("old", false)).toEqual(place(2));
+  }
+});
+
+test.each([-2, 0.5, null, "2", Number.MAX_SAFE_INTEGER + 1])("rejects an invalid saved chunk index %s", (chunk) => {
+  const valid = { ...place(2), chunk: 0, offset: 3.5 };
+  localStorage.setItem(MAIN, JSON.stringify({ broken: { ...place(7), chunk }, valid }));
+  expect(readPlace("broken", false)).toBeUndefined();
+  expect(readPlace("valid", false)).toEqual(valid);
+});
+
 test("the 101st task lets the oldest go", () => {
   // Not the first one written.
   savePlace("old", false, place(1, 0));

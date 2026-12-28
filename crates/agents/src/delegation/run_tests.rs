@@ -437,6 +437,7 @@ async fn an_instruction_keeps_its_owner() {
     let screen = f
         .svc
         .timeline(GetTimeline {
+            resume: vec![],
             id: "a".into(),
             before: None,
             after_change: None,

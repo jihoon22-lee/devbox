@@ -8,6 +8,8 @@ import { omit } from "../detail/storage";
 export interface Place {
   position: number;
   chunk?: number;
+  /** UTF-16 position when the line was read before Markdown chunks existed. */
+  source?: number;
   offset: number;
   last: number;
   atMs: number;
@@ -22,7 +24,9 @@ const isPlace = (value: unknown): value is Place => {
   const place = value as Place | null;
   return (
     typeof place === "object" &&
-    [place?.position, place?.offset, place?.last, place?.atMs, place?.chunk ?? 0].every(Number.isFinite)
+    [place?.position, place?.offset, place?.last, place?.atMs].every(Number.isFinite) &&
+    (place?.chunk === undefined || (Number.isSafeInteger(place.chunk) && place.chunk >= 0)) &&
+    (place?.source === undefined || (Number.isSafeInteger(place.source) && place.source >= 0))
   );
 };
 

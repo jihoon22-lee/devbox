@@ -14,8 +14,20 @@ const space = /\s|^$/;
 const strong = { resolve: "StrongEmphasis", mark: "EmphasisMark" };
 const STAR = 42;
 
-const cjkStrong: MarkdownConfig = {
+const chatInline: MarkdownConfig = {
   parseInline: [
+    {
+      // HardBreak scans to the end of a run at *each* space if it finds no newline.
+      // Ordinary spaces have no token. Skip the run, leaving real breaks to the grammar.
+      name: "PlainSpaces",
+      before: "HardBreak",
+      parse(cx, next, start) {
+        if (next !== 32 || cx.char(start + 1) !== 32) return -1;
+        let end = start + 2;
+        while (cx.char(end) === 32) end++;
+        return cx.char(end) === 10 ? -1 : end;
+      },
+    },
     {
       name: "CjkStrong",
       before: "Emphasis",
@@ -36,4 +48,4 @@ const cjkStrong: MarkdownConfig = {
   ],
 };
 
-export const parser: MarkdownParser = commonmark.configure([GFM, cjkStrong]);
+export const parser: MarkdownParser = commonmark.configure([GFM, chatInline]);

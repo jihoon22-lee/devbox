@@ -148,8 +148,8 @@ test("notices_in_one_frame_are_applied_once", async () => {
   const told = listen(chat.feed(), 1);
   await act(async () => {
     [..."abcdef"].forEach((text, index) => chat.notice(7, [{ position: 1, part: index + 1, text }]));
+    expect(told).not.toHaveBeenCalled();
   });
-  expect(told).not.toHaveBeenCalled();
   await nextFrame();
   expect(told).toHaveBeenCalledTimes(1);
   expect(chat.texts()).toEqual(["abcdef"]);
