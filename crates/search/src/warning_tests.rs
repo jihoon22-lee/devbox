@@ -162,6 +162,74 @@ async fn unavailable_project_is_independent_of_truncation_and_recovers_on_retry(
 }
 
 #[tokio::test]
+async fn git_listing_failure_keeps_other_hits_and_recovers_on_retry() -> T {
+    let s = fixture();
+    let repo = s.project("broken");
+    git(&repo, &["init", "-q"]);
+    let index = repo.join(".git/index");
+    write(&index, "corrupt");
+    std::fs::File::create(repo.join("needle-large.rs"))?.set_len(code::MAX_FILE_BYTES + 1)?;
+    write(&repo.join("needle.rs"), "ok");
+    write(&s.project("plain").join("needle.rs"), "ok");
+    let request = q("needle-large", &[Scope::Files]);
+    let empty = s.run(request.clone()).await.map_err(|e| e.to_string())?;
+    assert!(found(&empty, Scope::Files).is_empty());
+    assert_eq!(
+        issues(&empty, Scope::Files),
+        [SearchWarning::ListingUnavailable]
+    );
+    let partial = s
+        .run(q("needle", &[Scope::Files]))
+        .await
+        .map_err(|e| e.to_string())?;
+    assert_eq!(
+        found(&partial, Scope::Files),
+        [
+            ("project:broken".into(), "needle.rs".into()),
+            ("project:plain".into(), "needle.rs".into())
+        ]
+    );
+    assert_eq!(issues(&partial, Scope::Files), issues(&empty, Scope::Files));
+    assert!(partial.iter().all(|chunk| !chunk.truncated));
+    std::fs::remove_file(index)?;
+    let retry = s.run(request).await.map_err(|e| e.to_string())?;
+    assert!(issues(&retry, Scope::Files).is_empty());
+    assert_eq!(
+        found(&retry, Scope::Files),
+        [("project:broken".into(), "needle-large.rs".into())]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn git_listing_spawn_failure_distinguishes_nested_worktrees_from_plain_folders() -> T {
+    let t = tempfile::tempdir()?;
+    let config = files::GitConfig {
+        program: t.path().join("missing-git"),
+        ..Default::default()
+    };
+    let s = fixture_with(SearchSettings::default(), config, |_| vec![]);
+    let plain = s.project("plain");
+    write(&plain.join("needle.rs"), "ok");
+    let request = q("needle", &[Scope::Files]);
+    let normal = s.run(request.clone()).await.map_err(|e| e.to_string())?;
+    assert!(issues(&normal, Scope::Files).is_empty());
+    let nested = s.project("tree/src");
+    git(
+        &s.base.join("tree"),
+        &["init", "-q", "--separate-git-dir=../meta"],
+    );
+    write(&nested.join("needle.rs"), "ok");
+    let partial = s.run(request).await.map_err(|e| e.to_string())?;
+    assert_eq!(found(&partial, Scope::Files).len(), 2);
+    assert_eq!(
+        issues(&partial, Scope::Files),
+        [SearchWarning::ListingUnavailable]
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_failed_ignore_rule_marks_the_scan_but_keeps_readable_files() -> T {
     let s = fixture();
     let live = s.project("partial");

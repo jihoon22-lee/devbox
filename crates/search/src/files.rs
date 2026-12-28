@@ -40,7 +40,7 @@ impl Default for GitConfig {
 pub enum Listed {
     /// Paths as `ls-files` printed them, and whether a cap cut them.
     Files(Vec<String>, bool),
-    /// Not a Git work tree (or `ls-files` failed).
+    /// No Git list. The fallback walker checks whether this is a work tree.
     NotRepo,
     TimedOut,
 }
@@ -259,7 +259,20 @@ fn read_listing(
                 },
             )
         }
-        Listed::NotRepo => crate::code::list(root, exclude, private, max, cancel),
+        Listed::NotRepo => {
+            // Git also exits 128 for a corrupt index. The walk can miss large
+            // files, so only trust it if no ancestor has a .git file or folder.
+            let plain = root.canonicalize().is_ok_and(|path| {
+                path.ancestors().all(|dir| {
+                    dir.join(".git")
+                        .symlink_metadata()
+                        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                })
+            });
+            let (names, mut outcome) = crate::code::list(root, exclude, private, max, cancel);
+            outcome.incomplete |= !plain;
+            (names, outcome)
+        }
         Listed::TimedOut => return Listing::failure(),
     };
     let mut hints = Vec::with_capacity(names.len());
