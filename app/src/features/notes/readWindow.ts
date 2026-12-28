@@ -3,6 +3,7 @@ import { invalidateBlocks } from "./blockIndex";
 import { foldCallout } from "./dressCallouts";
 import { liftMarks, type ReadBlock } from "./readMarks";
 import type { Section } from "./readSections";
+import { restingCallouts } from "./restingCallouts";
 import { restingText } from "./restingText";
 import { sanitizePreview } from "./safeHtml";
 
@@ -72,12 +73,13 @@ export function readWindow(
     box.dataset.readingSection = String(i);
     const mark = { at: part.at, element: box };
     marks.push(mark);
-    const rest = () => {
+    const rest = (shown?: ReadBlock[]) => {
+      const groups = restingCallouts(part, result.html, decorate, shown);
       box.dataset.resting = "";
       box.style.height = part.height + "px";
       if (part.controls) box.tabIndex = 0;
       else box.removeAttribute("tabindex");
-      box.replaceChildren(...restingText(part.groups));
+      box.replaceChildren(...restingText(groups));
     };
     fragment.append(box);
     return {
@@ -148,15 +150,17 @@ export function readWindow(
       const slot = slots[index]!;
       remember(slot.box);
       const titles = slot.box.querySelectorAll("[data-callout-title] > button");
-      if (titles.length)
+      if (titles.length) {
+        slot.part.controls = true;
         folded.set(
           index,
           [...titles].map((button) => button.getAttribute("aria-expanded") === "true"),
         );
+      }
       slot.cancel?.();
       slot.cancel = undefined;
+      slot.rest(slot.blocks);
       slot.blocks = undefined;
-      slot.rest();
       active.delete(index);
     }
     for (let i = Math.max(0, first); i <= Math.min(slots.length - 1, last); i++) {

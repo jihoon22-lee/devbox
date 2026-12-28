@@ -115,6 +115,202 @@ test.each<{ name: string; source: string; html: string; first?: boolean }>([
   }
 });
 
+function lastBlock(markup: string) {
+  const { html, source } = compact({ html: markup, source: markup });
+  let go: ((at: number) => void) | undefined;
+  const view = render(
+    <RenderedPreview
+      result={{ html, mermaid: [] }}
+      callouts
+      tabIndex={0}
+      onDrawn={(_, prepare) => {
+        go = prepare;
+      }}
+    />,
+  );
+  const root = view.getByRole("region");
+  const last = () => root.querySelector<HTMLElement>('[data-reading-section="4"]')!;
+  const away = () => {
+    root.focus();
+    act(() => go?.(0));
+    expect(last()).toHaveAttribute("data-resting");
+  };
+  const show = () => {
+    act(() => go?.(source.length - 1));
+    expect(last()).not.toHaveAttribute("data-resting");
+  };
+  expect(last()).toHaveAttribute("data-resting");
+  return { last, away, show };
+}
+
+test("resting code preserves leading blanks and tabs across a round trip", () => {
+  const code = "    first\n\tchild\n        next & more\n";
+  const { last, show, away } = lastBlock(`<pre><code>${code.replace("&", "&amp;")}</code></pre>`);
+  expect(last().textContent).toBe(code);
+  show();
+  expect(last().querySelector("code")).toHaveTextContent("first");
+  expect(last().querySelector("code")?.textContent).toBe(code);
+  away();
+  expect(last().textContent).toBe(code);
+});
+
+test("resting code in an ordinary quote keeps its own line ends and ignores markup padding", () => {
+  const code = "    first\n\tchild\n \n";
+  const { last, show, away } = lastBlock(`<blockquote>\n<pre><code>${code}</code></pre>\n</blockquote>`);
+  expect(last().textContent).toBe(code);
+  show();
+  expect(last().querySelector("code")?.textContent).toBe(code);
+  away();
+  expect(last().textContent).toBe(code);
+});
+
+test("resting text between inline siblings keeps their separating space", () => {
+  const { last } = lastBlock("<strong>첫</strong> <em>둘</em>");
+  expect(last().textContent).toBe("첫 둘");
+});
+
+test("inline words following quoted code keep their separation when the section is at rest", () => {
+  const { last, show, away } = lastBlock(
+    "<blockquote>\n<pre><code>    x\n</code></pre>\n<p><strong>첫</strong> <em>둘</em></p>\n</blockquote>",
+  );
+  expect(last().textContent).toContain("첫 둘");
+  show();
+  expect(last().querySelector("p")).toHaveTextContent("첫 둘");
+  away();
+  expect(last().textContent).toContain("첫 둘");
+});
+
+test.each(["+", "-"])("a resting callout keeps the visible title and fold state (%s)", (fold) => {
+  const { last, show, away } = lastBlock(
+    `<blockquote><p>[!NOTE]${fold} <strong>제목</strong><br>숨긴 본문</p><p>줄 둘</p></blockquote>`,
+  );
+  const verify = (expanded: boolean) => {
+    expect(last().textContent).toContain("제목");
+    expect(last().textContent).not.toContain("[!NOTE]");
+    expect(last().textContent?.includes("숨긴 본문")).toBe(expanded);
+    expect(last().textContent?.includes("줄 둘")).toBe(expanded);
+  };
+  let expanded = fold === "+";
+  verify(expanded);
+  for (let i = 0; i < 2; i++) {
+    show();
+    const button = last().querySelector("button")!;
+    expect(button).toHaveAttribute("aria-expanded", String(expanded));
+    fireEvent.click(button);
+    expanded = !expanded;
+    away();
+    verify(expanded);
+  }
+});
+
+test("a resting nested callout decodes text once, preserves code and selects just its source", () => {
+  const before = compact({ source: "앞", html: "<p>앞</p>" });
+  const quote = "> [!NOTE]+ &amp;\n> > [!TIP]-\n> > 숨김\n>\n>     indent";
+  const after = "뒤";
+  const source = [before.source, quote, after].join("\n\n");
+  const at = before.source.length + 2;
+  const html =
+    before.html +
+    mark(at) +
+    "<blockquote>\n<p>[!NOTE]+ &amp;amp;</p>\n<blockquote><p>[!TIP]-<br>숨김</p></blockquote>" +
+    "<pre><code>    indent\n</code></pre>\n</blockquote>\n" +
+    mark(at + quote.length + 2) +
+    "<p>뒤</p>";
+  let blocks!: ReadBlock[];
+  let show!: (at: number) => void;
+  const view = render(
+    <RenderedPreview
+      result={{ html, mermaid: [] }}
+      callouts
+      tabIndex={0}
+      onDrawn={(rows, prepare) => {
+        blocks = rows;
+        show = prepare!;
+      }}
+    />,
+  );
+  const root = view.getByRole("region");
+  const last = root.querySelector<HTMLElement>('[data-reading-section="4"]')!;
+  const selection = window.getSelection()!;
+  const pick = (word: string) => {
+    const walk = document.createTreeWalker(last, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) {
+      const index = walk.currentNode.textContent!.indexOf(word);
+      if (index < 0) continue;
+      selection.setBaseAndExtent(walk.currentNode, index, walk.currentNode, index + word.length);
+      try {
+        return pickedBlocks(root, blocks, linesOf(source));
+      } finally {
+        selection.removeAllRanges();
+      }
+    }
+    throw new Error("Expected visible text");
+  };
+  for (const expanded of [false, true]) {
+    expect(last).toHaveAttribute("data-resting");
+    expect(last.querySelector("blockquote, button, svg")).toBeNull();
+    expect(last.textContent?.includes("숨김")).toBe(expanded);
+    expect(pick("앞")).toBe("앞");
+    expect(pick("&amp;")).toBe(quote);
+    expect(pick("팁")).toBe(quote);
+    expect(pick("    indent")).toBe(quote);
+    expect(pick("뒤")).toBe(after);
+    act(() => show(at));
+    const buttons = last.querySelectorAll("button");
+    expect(buttons[1]).toHaveAttribute("aria-expanded", String(expanded));
+    fireEvent.click(buttons[expanded ? 0 : 1]!);
+    root.focus();
+    act(() => show(0));
+  }
+  expect(last.textContent).toBe("앞\n&amp;\n뒤");
+  expect(pick("뒤")).toBe(after);
+});
+
+test("a resting plain quote and an unfolded callout are distinguished without adding a tab stop", () => {
+  const { last } = lastBlock(
+    "<blockquote><p>[!TIP]<strong>붙인 제목</strong></p></blockquote>" +
+      "<blockquote><p>[!NOTE]<br>본문</p></blockquote>",
+  );
+  expect(last()).not.toHaveAttribute("tabindex");
+  expect(last().textContent).toContain("[!TIP]붙인 제목");
+  expect(last().textContent).toContain("안내\n본문");
+});
+
+test("the first visible callout acquires a keyboard stop when retired and a fresh reader uses its default", () => {
+  const html = "<blockquote><p>[!TIP]- 제목<br>내용</p></blockquote>";
+  const note = compact({ source: "> [!TIP]- 제목\n> 내용", html }, true);
+  const result = { html: note.html, mermaid: [] };
+  let show!: (at: number) => void;
+  const draw = (last: boolean) =>
+    render(
+      <RenderedPreview
+        result={result}
+        callouts
+        tabIndex={0}
+        onDrawn={(_, prepare) => {
+          show = prepare!;
+          if (last) show(note.source.length);
+        }}
+      />,
+    );
+  const view = draw(false);
+  fireEvent.click(view.getByRole("button"));
+  view.getByRole("region").focus();
+  act(() => show(note.source.length));
+  const first = view.container.querySelector<HTMLElement>('[data-reading-section="0"]')!;
+  expect(first).toHaveAttribute("data-resting");
+  expect(first).toHaveTextContent("내용");
+  first.focus();
+  expect(view.getByRole("button")).toHaveFocus();
+  expect(view.getByRole("button")).toHaveAttribute("aria-expanded", "true");
+  view.unmount();
+  const fresh = draw(true);
+  const defaultFirst = fresh.container.querySelector('[data-reading-section="0"]')!;
+  expect(defaultFirst).toHaveAttribute("data-resting");
+  expect(defaultFirst).toHaveTextContent("제목");
+  expect(defaultFirst).not.toHaveTextContent("내용");
+});
+
 test("scrolling away and back keeps native details closed or open as the reader left them", () => {
   const markup = "<details><summary>제목</summary>숨긴 본문</details>";
   const { html } = compact({ html: markup, source: markup }, true);

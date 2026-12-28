@@ -8,6 +8,7 @@ export interface Section {
   height: number;
   groups: ReadingText[];
   controls?: boolean;
+  callouts?: { lines: ReadingLine[]; next: number };
 }
 const layouts = new WeakMap<RenderedNote, Section[] | null>();
 const VOID = new Set(["br", "hr", "img", "wbr", "col", "input", "source", "area", "meta", "link", "embed", "track"]);
@@ -36,6 +37,11 @@ const MIN_HTML = 16 * 1024;
 const MARK = '<span data-at="';
 const END = '"></span>';
 
+function finish(part: Section, lines: ReadingLine[], next: number) {
+  if (lines.some((line) => line.callout)) part.callouts = { lines, next };
+  else part.groups = groupLines(lines, next);
+}
+
 /**
  * The daemon serializes HTML before sending it. Use its source marks only
  * at complete, top-level boundaries. Unbalanced or unusual HTML stays on
@@ -47,6 +53,7 @@ function scan(html: string): Section[] | null {
   const stack: string[] = [];
   let lines: ReadingLine[] = [];
   let line: ReadingLine | undefined;
+  let marker = 0;
   let previous = -1,
     next = 0;
   while (next < html.length) {
@@ -54,17 +61,20 @@ function scan(html: string): Section[] | null {
     if (start < 0) break;
     // Only letters between tags are kept in an off-screen block. They
     // are installed as Text nodes, never parsed as markup or attributes.
-    if (line && start > next) {
+    if (line && !line.callout && start > next) {
       const text = html.slice(next, start);
-      line.text += text;
-      // A folded callout acquires a button once the quoted text is dressed.
-      if (stack.at(-2) === "blockquote" && stack.at(-1) === "p" && /^[ \t]*\[![^\]\n]+\][+-]/.test(text))
-        parts.at(-1)!.controls = true;
+      // Only the actual callout renderer can tell how much of the quote is visible.
+      if (stack.at(-2) === "blockquote" && stack.at(-1) === "p" && /^[ \t]{0,4}\[!/.test(text)) {
+        line.text = "";
+        line.callout = { start: marker, end: html.length };
+      } else if (!line.pre || !text.includes("\n") || stack.includes("pre") || text.trim()) line.text += text;
     }
     if (html.startsWith(MARK, start)) {
       // Raw HTML can nest a source marker or move it inside a table.
       // Only the full DOM knows the actual selection boundaries then.
       if (stack.length) return null;
+      if (line?.callout) line.callout.end = start;
+      marker = start;
       const close = html.indexOf(END, start + MARK.length);
       if (close < 0 || close - start > MARK.length + 10) return null;
       const at = Number(html.slice(start + MARK.length, close));
@@ -75,7 +85,7 @@ function scan(html: string): Section[] | null {
       if (!prior || lines.length >= 36 || start - prior.start >= 24 * 1024) {
         if (prior) {
           prior.end = start;
-          prior.groups = groupLines(lines, at);
+          finish(prior, lines, at);
           lines = [];
         }
         parts.push({ at, start: prior ? start : 0, end: html.length, height: 0, groups: [] });
@@ -105,14 +115,21 @@ function scan(html: string): Section[] | null {
       if (stack.pop() !== tag) return null;
     } else {
       if (line && !stack.length && /^h[1-6]$/.test(tag)) line.heading = tag;
-      if (line && BREAK.has(tag) && line.text) line.text += "\n";
-      // Give visual blocks a selectable span even when this is the only
-      // block in the section. Never copy diagram source into the preview.
-      if (line && tag === "div" && / class="mermaid-block"/.test(html.slice(start, next))) line.text += "다이어그램";
-      if (line && tag === "hr") line.text += "구분선";
-      if (line && tag === "img") {
-        const label = / alt="([^"]*)"/.exec(html.slice(start, next))?.[1];
-        line.text += label?.replaceAll("&nbsp;", " ").trim() ? label : "그림";
+      if (line && !line.callout) {
+        if (tag === "pre" && !line.pre) {
+          // Trim the writer's spacing around the mark and any outer quote, never the code.
+          line.text = line.text.trim();
+          line.pre = true;
+        }
+        if (BREAK.has(tag) && line.text) line.text += "\n";
+        // Give visual blocks a selectable span even when this is the only
+        // block in the section. Never copy diagram source into the preview.
+        if (tag === "div" && / class="mermaid-block"/.test(html.slice(start, next))) line.text += "다이어그램";
+        if (tag === "hr") line.text += "구분선";
+        if (tag === "img") {
+          const label = / alt="([^"]*)"/.exec(html.slice(start, next))?.[1];
+          line.text += label?.replaceAll("&nbsp;", " ").trim() ? label : "그림";
+        }
       }
       if (part) {
         // Only keyboard destinations need an off-screen tab stop. Link attributes
@@ -131,7 +148,7 @@ function scan(html: string): Section[] | null {
     }
   }
   if (stack.length || parts.length < 5) return null;
-  parts.at(-1)!.groups = groupLines(lines, Number.POSITIVE_INFINITY);
+  finish(parts.at(-1)!, lines, Number.POSITIVE_INFINITY);
   return parts;
 }
 

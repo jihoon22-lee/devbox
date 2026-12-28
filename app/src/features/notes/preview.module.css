@@ -126,5 +126,5 @@
 .previewBody [data-reading-section][data-resting] {
   overflow: clip;
   content-visibility: auto;
-  white-space: pre-line;
+  white-space: pre-wrap;
 }

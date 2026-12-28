@@ -2,6 +2,8 @@ export interface ReadingLine {
   at: number;
   text: string;
   heading?: string;
+  pre?: boolean;
+  callout?: { start: number; end: number };
 }
 
 /** One text node for each group of paragraphs. Keep the offsets of the
@@ -27,13 +29,13 @@ const entities: Record<string, string> = {
   "&#39;": "'",
 };
 function letters(line: ReadingLine) {
-  const text = line.text.trim();
+  const text = line.pre ? line.text : line.text.trim();
   return text.includes("&") ? text.replace(/&(?:lt|gt|amp|quot|nbsp|#39);/g, (entity) => entities[entity]!) : text;
 }
 
-/** Decode and index the text once per rendering. The index holds no DOM
- * references and replaces the individual input lines after each section. */
-export function groupLines(lines: ReadingLine[], next: number): ReadingText[] {
+/** The index holds no DOM references. Only sections with callouts keep
+ * the original lines as well, to rebuild spans when a fold changes. */
+export function groupLines(lines: ReadingLine[], next: number, visible?: Map<number, string>): ReadingText[] {
   const groups: ReadingText[] = [];
   let value = "";
   let offsets: Span[] = [];
@@ -48,7 +50,8 @@ export function groupLines(lines: ReadingLine[], next: number): ReadingText[] {
     if (line.heading) flush();
     if (value) value += "\n";
     const start = value.length;
-    value += letters(line);
+    // DOM text from a dressed quote has already been decoded.
+    value += visible?.get(line.at) ?? letters(line);
     const end = lines[i + 1]?.at ?? next;
     offsets.push({ at: line.at, end, start, stop: value.length });
     if (line.heading) flush(line.heading);
