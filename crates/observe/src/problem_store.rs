@@ -112,6 +112,49 @@ impl ProblemState {
         }
         (count >= HISTORY_PER_PROJECT).then(|| oldest.run_id.clone())
     }
+    pub(crate) fn needs_eviction(&self, project: &str) -> bool {
+        self.projects.len() >= MAX_PROJECTS && !self.projects.iter().any(|id| id == project)
+    }
+    pub(crate) fn register(&mut self, project: &str, selected: Option<&str>) -> Option<String> {
+        let mut evicted = None;
+        if let Some(pos) = self.projects.iter().position(|p| p == project) {
+            let existing = self.projects.remove(pos);
+            self.projects.push(existing);
+        } else {
+            if self.projects.len() >= MAX_PROJECTS {
+                let removed = self.projects.remove(0);
+                let prev_rows = self.rows.len();
+                self.rows.retain(|(p, _)| p != &removed);
+                let removed_trunc = self.truncated.remove(&removed);
+                if self.rows.len() != prev_rows || removed_trunc {
+                    self.rev += 1;
+                }
+                self.sources.retain(|_, r| r.project_id != removed);
+                let sources = &self.sources;
+                self.live.retain(|id| sources.contains_key(id));
+                self.completed.retain(|id, _| sources.contains_key(id));
+                self.explicit.retain(|_, p| p != &removed);
+                let remaining = &self.explicit;
+                self.explicit_order.retain(|id| remaining.contains_key(id));
+                evicted = Some(removed);
+            }
+            self.projects.push(project.into());
+        }
+        if let Some(run) = selected {
+            self.select_run(run, project);
+        }
+        evicted
+    }
+    fn select_run(&mut self, run: &str, project: &str) {
+        if let Some(pos) = self.explicit_order.iter().position(|id| id == run) {
+            self.explicit_order.remove(pos);
+        } else if self.explicit.len() >= MAX_EXPLICIT_RUNS && !self.explicit_order.is_empty() {
+            let evicted = self.explicit_order.remove(0);
+            self.explicit.remove(&evicted);
+        }
+        self.explicit.insert(run.into(), project.into());
+        self.explicit_order.push(run.into());
+    }
 }
 impl ObserveService {
     pub(crate) fn has_problem_source(&self, run_id: &str) -> bool {
@@ -132,49 +175,6 @@ impl ObserveService {
             .expect("problem state")
             .projects
             .clone()
-    }
-    pub fn register_problem_project(&self, project: &str) -> R<Option<String>> {
-        let mut guard = self.problems.state.lock().expect("problem state");
-        let state = &mut *guard;
-        let mut evicted = None;
-        if let Some(pos) = state.projects.iter().position(|p| p == project) {
-            let existing = state.projects.remove(pos);
-            state.projects.push(existing);
-        } else {
-            if state.projects.len() >= MAX_PROJECTS {
-                let removed = state.projects.remove(0);
-                let prev_rows = state.rows.len();
-                state.rows.retain(|(p, _)| p != &removed);
-                let removed_trunc = state.truncated.remove(&removed);
-                if state.rows.len() != prev_rows || removed_trunc {
-                    state.rev += 1;
-                }
-                state.sources.retain(|_, r| r.project_id != removed);
-                let sources = &state.sources;
-                state.live.retain(|id| sources.contains_key(id));
-                state.completed.retain(|id, _| sources.contains_key(id));
-                state.explicit.retain(|_, p| p != &removed);
-                let remaining = &state.explicit;
-                state.explicit_order.retain(|id| remaining.contains_key(id));
-                evicted = Some(removed);
-            }
-            state.projects.push(project.into());
-        }
-        self.problems.wake.notify_one();
-        Ok(evicted)
-    }
-    pub fn register_problem_run(&self, run: &str, project: &str) -> R<()> {
-        let mut state = self.problems.state.lock().expect("problem state");
-        if let Some(pos) = state.explicit_order.iter().position(|id| id == run) {
-            state.explicit_order.remove(pos);
-        } else if state.explicit.len() >= MAX_EXPLICIT_RUNS && !state.explicit_order.is_empty() {
-            let evicted = state.explicit_order.remove(0);
-            state.explicit.remove(&evicted);
-        }
-        state.explicit.insert(run.into(), project.into());
-        state.explicit_order.push(run.into());
-        self.problems.wake.notify_one();
-        Ok(())
     }
     pub fn explicit_problem_runs(&self, project: &str) -> Vec<String> {
         self.problems
@@ -248,12 +248,16 @@ impl ObserveService {
     /// The caller holds the refresh gate. Keep only the current history page,
     /// live commands and selected runs. Never touch log files or execution rows.
     pub async fn retain_problem_runs(&self, project: &str, keep: &HashSet<&str>, hub: &Hub) {
-        self.retain_problem_readers(project, keep).await;
+        let mut readers = self.problems.readers.lock().await;
         let mut state = self.problems.state.lock().expect("problem state");
+        // Log search can select a run after the refresh captured its page.
+        let retained =
+            |id: &str| keep.contains(id) || state.explicit.get(id).is_some_and(|p| p == project);
+        readers.retain(|id, reader| reader.run.project_id != project || retained(id));
         let removed: Vec<_> = state
             .sources
             .values()
-            .filter(|run| run.project_id == project && !keep.contains(run.run_id.as_str()))
+            .filter(|run| run.project_id == project && !retained(&run.run_id))
             .map(|run| run.run_id.clone())
             .collect();
         if state.forget(&removed.iter().map(String::as_str).collect()) {
@@ -382,10 +386,8 @@ mod tests {
             message: "TS1005: expected".into(),
             source: String::new(),
         };
-        for project in ["p", "other"] {
-            service.register_problem_project(project).expect("observe");
-        }
-        service.register_problem_run("pin", "p").expect("select");
+        service.register_problem_project("p", Some("pin")).await;
+        service.register_problem_project("other", None).await;
         for (id, project, live) in [
             ("pin", "p", false),
             ("live", "p", true),
@@ -480,12 +482,9 @@ mod tests {
         )
         .expect("write done");
         for i in 0..8 {
-            assert!(
-                service
-                    .register_problem_project(&format!("p-{i}"))
-                    .expect("register")
-                    .is_none()
-            );
+            let id = format!("p-{i}");
+            let selected = (i == 1).then_some("r-1-live");
+            assert_eq!(service.register_problem_project(&id, selected).await, None);
         }
         for (r, live) in [(&live_p1, true), (&done_p1, false)] {
             let batch = service.read_problem_batch(r).await.expect("ingest");
@@ -495,16 +494,22 @@ mod tests {
                 .expect("commit");
         }
         let rev_before = service.problem_rev();
-        assert!(
-            service
-                .register_problem_project("p-0")
-                .expect("refresh")
-                .is_none()
-        );
-        let evicted = service.register_problem_project("p-8").expect("evict LRU");
+        let gate = service.problem_refresh_lock().await;
+        let mut ninth = std::pin::pin!(service.register_problem_project("p-8", None));
+        let mut select = std::pin::pin!(service.register_problem_project("p-0", Some("r-0")));
+        // The pending eviction must respect a selection made during that scan.
+        std::future::poll_fn(|cx| {
+            assert!(ninth.as_mut().poll(cx).is_pending());
+            assert_eq!(select.as_mut().poll(cx), std::task::Poll::Ready(None));
+            std::task::Poll::Ready(())
+        })
+        .await;
+        drop(gate);
+        let evicted = ninth.await;
+        assert!(service.explicit_problem_runs("p-1").is_empty());
+        assert_eq!(service.explicit_problem_runs("p-0"), ["r-0"]);
         assert_eq!(evicted.as_deref(), Some("p-1"));
         assert!(service.problem_rev() > rev_before);
-        service.discard_problem_project("p-1").await;
         assert!(
             !service
                 .problems
@@ -523,9 +528,7 @@ mod tests {
                 .contains_key("r-1-done")
         );
         // Re-registering p-1 replays both live and completed diagnostics.
-        let _ = service
-            .register_problem_project("p-1")
-            .expect("re-register");
+        service.register_problem_project("p-1", None).await;
         for (r, live) in [(&live_p1, true), (&done_p1, false)] {
             let batch = service.read_problem_batch(r).await.expect("re-ingest");
             assert_eq!(batch.problems.len(), 1);
@@ -546,10 +549,26 @@ mod tests {
                 .len(),
             2
         );
+        // A selection newer than the captured page also protects the live reader.
+        service
+            .register_problem_project("p-1", Some("r-1-live"))
+            .await;
+        service
+            .retain_problem_runs("p-1", &HashSet::new(), &hub)
+            .await;
+        assert!(service.has_problem_source("r-1-live"));
+        assert!(
+            service
+                .problems
+                .readers
+                .lock()
+                .await
+                .contains_key("r-1-live")
+        );
         for i in 0..40 {
             service
-                .register_problem_run(&format!("exp-{i}"), "p-0")
-                .expect("explicit LRU");
+                .register_problem_project("p-0", Some(&format!("exp-{i}")))
+                .await;
         }
         let explicit = service.explicit_problem_runs("p-0");
         assert_eq!(explicit.len(), 32);

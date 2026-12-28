@@ -23,7 +23,7 @@ async fn stamp(path: &std::path::Path) -> Option<FileStamp> {
     })
 }
 pub(crate) struct ProblemReader {
-    run: ProblemRun,
+    pub(crate) run: ProblemRun,
     file: FileSource,
     stdout: ProblemParser,
     stderr: ProblemParser,
@@ -186,23 +186,40 @@ impl ObserveService {
             .completed
             .remove(id);
     }
-    pub async fn discard_problem_project(&self, project: &str) {
-        self.problems
-            .readers
-            .lock()
-            .await
-            .retain(|_, r| r.run.project_id != project);
-    }
-    pub(crate) async fn retain_problem_readers(
+    /// Registration and selection are a single LRU update. Only eviction
+    /// can invalidate an in-flight batch, so only that case waits for a scan.
+    pub async fn register_problem_project(
         &self,
         project: &str,
-        keep: &std::collections::HashSet<&str>,
-    ) {
-        self.problems
-            .readers
-            .lock()
+        selected: Option<&str>,
+    ) -> Option<String> {
+        {
+            let mut state = self.problems.state.lock().expect("problem state");
+            if !state.needs_eviction(project) {
+                let evicted = state.register(project, selected);
+                self.problems.wake.notify_one();
+                return evicted;
+            }
+        }
+        let _guard = self.problem_refresh_lock().await;
+        self.register_problem_project_locked(project, selected)
             .await
-            .retain(|id, reader| reader.run.project_id != project || keep.contains(id.as_str()));
+    }
+    /// Caller holds the refresh gate. Recheck the LRU after waiting and
+    /// acquire readers before changing state so cancellation leaves no gap.
+    pub async fn register_problem_project_locked(
+        &self,
+        project: &str,
+        selected: Option<&str>,
+    ) -> Option<String> {
+        let mut readers = self.problems.readers.lock().await;
+        let mut state = self.problems.state.lock().expect("problem state");
+        let evicted = state.register(project, selected);
+        if let Some(id) = &evicted {
+            readers.retain(|_, reader| &reader.run.project_id != id);
+        }
+        self.problems.wake.notify_one();
+        evicted
     }
     pub fn start_problem_watch(&self, task: impl Future<Output = ()> + Send + 'static) -> bool {
         struct WatchingGuard(std::sync::Arc<std::sync::atomic::AtomicBool>);

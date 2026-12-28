@@ -22,8 +22,7 @@ async fn resolve(
                     .map_err(|_| Fail::Domain(ObserveError::RunNotFound))?;
                 // Problems belong to a project; a personal log opens without them.
                 if let Some(project_id) = &meta.project_id {
-                    super::problems::register(s, project_id).await?;
-                    s.observe.register_problem_run(run_id, project_id)?;
+                    super::problems::register(s, project_id, Some(run_id)).await?;
                 }
                 Some(s.runs.log_path(run_id).await.map_err(|e| match e {
                     Fail::Domain(devbox_runtime::RuntimeError::RunNotFound { .. }) => {
