@@ -1257,9 +1257,7 @@ export type MissedPolicy = "skip" | "runOnce";
 export type MovedToTerminal = { task: AgentTask, 
 /**
  * What the reservations said that were taken back, in the order in which they would have
- * gone out. The timeline keeps the withdrawn rows, but only this reply returns the texts
- * for reuse. Keep them in the window until copied or dismissed. Losing the reply loses that
- * opportunity.
+ * gone out. The window keeps its recovery copy until these reach the draft.
  */
 withdrawn: Array<ChatContent>, carriedPermission?: string, uncarriedPermission?: string, };
 export type Name = { name: string, };
@@ -2054,7 +2052,7 @@ stopRunning: boolean,
 /**
  * `state` of the `agents.work_running` the user confirmed.
  */
-confirmed?: string, plan: string, };
+confirmed?: string, reservations?: Array<[string, number]>, plan: string, };
 export type TokenCount = { 
 /**
  * All input, including what was read from and written to a cache.

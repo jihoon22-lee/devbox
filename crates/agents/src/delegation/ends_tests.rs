@@ -131,6 +131,7 @@ async fn moved(f: &Fixture, id: &str) {
         generation: 1,
         stop_running: false,
         confirmed: None,
+        reservations: None,
     };
     let task = f.svc.leave_chat(&p).await.expect("move").task;
     assert_eq!(task.mode, AgentMode::Cli);

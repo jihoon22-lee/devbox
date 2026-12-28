@@ -225,6 +225,57 @@ test("a task in a terminal gets the text it always got, masked", async () => {
   expect(draftOf("c").text).toBe(draft);
 });
 
+const draftKey = "devbox.agentDrafts";
+function replaceElsewhere(text: string) {
+  const state = { text: text ? { c: text } : {}, stamps: text ? { c: "other" } : {}, marks: {} };
+  localStorage.setItem(draftKey, JSON.stringify({ state, version: 0 }));
+}
+
+test.each(["다른 창의 글", ""])("a CLI quote follows the shared text %j before the storage event", async (next) => {
+  const { client } = daemon();
+  useDrafts.getState().set("c", "처음 글");
+  replaceElsewhere(next);
+  expect(await addQuote(client, task("c"), { source: build, raw: SECRET })).toBe("added");
+  const expected = (next ? next + "\n" : "") + terminalText(build, "[REDACTED]");
+  expect(draftOf("c").text).toBe(expected);
+  expect(JSON.parse(localStorage.getItem(draftKey)!).state.text.c).toBe(expected);
+});
+
+test.each([task("c"), chatTask("c")])("a quote checks the shared byte limit for $mode", async (target) => {
+  const { client } = daemon();
+  useDrafts.getState().set("c", "짧은 글");
+  replaceElsewhere("가".repeat(Math.floor(INPUT_BYTES / 3)));
+  const before = localStorage.getItem(draftKey);
+  expect(await addQuote(client, target, { source: build, raw: "글" })).toBe("tooLong");
+  expect(localStorage.getItem(draftKey)).toBe(before);
+  expect(partsOf("c").quotes).toEqual([]);
+});
+
+test("a failed CLI quote write can be retried without a second copy", async () => {
+  const { client } = daemon();
+  useDrafts.getState().set("c", "보존");
+  vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new Error("full");
+  });
+  const picked = { source: build, raw: "글" };
+  expect(await addQuote(client, task("c"), picked)).toBe("storage");
+  expect(draftOf("c").text).toBe("보존");
+  expect(await addQuote(client, task("c"), picked)).toBe("added");
+  expect(draftOf("c").text).toBe("보존\n" + terminalText(build, "글"));
+});
+
+test("a failed chat quote write leaves no duplicate on retry", async () => {
+  const { client } = daemon();
+  const picked = { source: build, raw: "글" };
+  vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new Error("full");
+  });
+  expect(await addQuote(client, chatTask("c"), picked)).toBe("storage");
+  expect(partsOf("c").quotes).toEqual([]);
+  expect(await addQuote(client, chatTask("c"), picked)).toBe("added");
+  expect(partsOf("c").quotes).toHaveLength(1);
+});
+
 test.each(["", "글\n", "글"])("a CLI draft fits exactly after %j", async (before) => {
   const { client } = daemon();
   useDrafts.getState().set("c", before);

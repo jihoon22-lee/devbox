@@ -7,7 +7,17 @@ import { contentText } from "../chat/content";
 import { partsOf, storedParts, useParts, wasDeleted } from "../chat/parts/parts";
 import { dropUploads, uploadsOf } from "../chat/parts/upload";
 import { codeOf, HIDDEN } from "../chat/unseen";
-import { appendLast, draftStored, latestDraft, useDrafts } from "../detail/drafts";
+import {
+  appendLast,
+  composingDrafts,
+  draftStored,
+  latestDraft,
+  type MoveCopy,
+  moveOf,
+  sameMove,
+  useDrafts,
+} from "../detail/drafts";
+import { writing as locked } from "../detail/writing";
 import { checkQuotes } from "../quotes/checkQuotes";
 import { canChange, instructionOf, type Quote } from "../quotes/quote";
 import { moreWriting } from "./moveWriting";
@@ -29,6 +39,7 @@ export async function receiveMove(
   client: RpcClient,
   chat: ChatConversation,
   { task, withdrawn, carriedPermission, uncarriedPermission }: MovedToTerminal,
+  backup?: MoveCopy,
 ) {
   const text = withdrawn.map(contentText).join("\n\n");
   const permission = carriedPermission
@@ -46,7 +57,8 @@ export async function receiveMove(
     ...withdrawn.flatMap((row) => (row.type === "text" ? (row.images ?? []) : [])),
   ]);
   // The user may have picked more files while the move was awaiting its reply.
-  if (!wasDeleted(task.id))
+  await locked(() => {
+    if (wasDeleted(task.id) || composingDrafts.has(task.id) || (backup && !sameMove(moveOf(task.id), backup))) return;
     useParts.getState().change(task.id, ({ quotes, images, pending }) => {
       for (const { id } of [...images, ...pending]) missing.add(id);
       const before = latestDraft(task.id);
@@ -57,9 +69,10 @@ export async function receiveMove(
         return { ...q, changed: seen ? seen.changed : ("unknown" as const) };
       });
       const words = instructionOf([before, text].filter(Boolean).join("\n\n"), current, "terminal");
-      if (words !== before) useDrafts.getState().set(task.id, words, true);
+      if (words !== before) useDrafts.getState().set(task.id, words, true, backup);
       return { images: [], pending: [], quotes: quotes.length && !draftStored(task.id, words) ? quotes : [] };
     });
+  });
   const files = uploadsOf(task.id).filter((row) => !missing.has(row.image)).length;
   dropUploads([task.id]);
   const images = missing.size;
@@ -83,8 +96,10 @@ function ClosedQuotes({ id, quotes }: { id: string; quotes: Quote[] }) {
     // Another window can add or edit a quote while the clipboard is busy.
     const seen = new Set(quotes.map((q) => JSON.stringify(q)));
     const unseen = (q: Quote) => !seen.has(JSON.stringify(q));
-    useParts.getState().change(id, (now) => ({ ...now, quotes: now.quotes.filter(unseen) }), true);
-    if (!partsOf(id).quotes.every(unseen)) setProblem("남은 인용을 지우지 못했습니다.");
+    void locked(() => {
+      useParts.getState().change(id, (now) => ({ ...now, quotes: now.quotes.filter(unseen) }), true);
+      if (!partsOf(id).quotes.every(unseen)) setProblem("남은 인용을 지우지 못했습니다.");
+    });
   };
   const copy = async () => {
     if (busy) return;
@@ -120,18 +135,20 @@ export function RecoverQuotes({ id, closed }: { id: string; closed: boolean }) {
   if (!quotes?.length) return null;
   if (closed) return <ClosedQuotes id={id} quotes={quotes} />;
   const recover = () => {
-    useParts.getState().change(
-      id,
-      (now) => {
-        if (!now.quotes.length) return now;
-        const words = appendLast(latestDraft(id), quoteText(now.quotes));
-        useDrafts.getState().set(id, words, true);
-        if (!draftStored(id, words)) return now;
-        return { ...now, quotes: [] };
-      },
-      true,
-    );
-    setFailed(!!partsOf(id).quotes.length);
+    void locked(() => {
+      useParts.getState().change(
+        id,
+        (now) => {
+          if (!now.quotes.length) return now;
+          const words = appendLast(latestDraft(id), quoteText(now.quotes));
+          useDrafts.getState().set(id, words, true);
+          if (!draftStored(id, words)) return now;
+          return { ...now, quotes: [] };
+        },
+        true,
+      );
+      setFailed(!!partsOf(id).quotes.length);
+    });
   };
   return (
     <div>

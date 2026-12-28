@@ -3,6 +3,7 @@ import { type RpcClient, RpcError } from "../../../../rpc/client";
 import type { ChatFeatures, ChatImage } from "../../../../rpc/gen/rpc";
 import { messageText } from "../../../../rpc/messages";
 import { base64, bytesOf } from "../../../fileBytes";
+import { writing } from "../../detail/writing";
 import { IMAGE_BYTES, IMAGE_COUNT, PIECE_BYTES } from "../../limits";
 import { type AgentTask, isChat } from "../../model";
 import { addQuote, QUOTE_REFUSED } from "../../quotes/addQuote";
@@ -150,7 +151,7 @@ async function run(row: Pick) {
     if (!features?.images) return outside({ unsupported: true });
     const limit = waitingLimit(id, size);
     if (limit) return fail(limitText(limit));
-    if (!reserveImage(id, image, name))
+    if (!(await writing(() => active() && reserveImage(id, image, name))))
       return fail("그림을 초안에 저장하지 못했습니다. 저장 공간을 확인한 뒤 다시 시도하세요.");
     const bytes = await bytesOf(file);
     if (!active()) return;

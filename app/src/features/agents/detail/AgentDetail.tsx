@@ -21,6 +21,7 @@ import { useDeleted } from "../history/deleted";
 import { useAgentsData } from "../hooks";
 import { type AgentTask, isChat, stateLabel, taskFolder, taskPlace, toolLabel } from "../model";
 import { RecoverQuotes } from "../past/MoveNotices";
+import { RecoverMove } from "../past/RecoverMove";
 import { useAgentsUi } from "../ui";
 import { AgentActions } from "./AgentActions";
 import { AgentHeader } from "./AgentHeader";
@@ -31,6 +32,7 @@ import s from "./Detail.module.css";
 import { holdUser } from "./holdUser";
 import { InstructionsTab } from "./InstructionsTab";
 import { MissingTask } from "./MissingTask";
+import { OtherDrafts } from "./OtherDrafts";
 import { QueryError } from "./QueryError";
 import { type Review, ReviewTab } from "./ReviewTab";
 import { RunTab, useAgentRuns } from "./RunTab";
@@ -203,6 +205,9 @@ export function AgentDetail({
         popout={popout}
       />
       {task.wasChat && task.mode === "cli" && <RecoverQuotes key={id} id={id} closed={task.state === "closed"} />}
+      {(isChat(task) || task.wasChat) && (
+        <RecoverMove id={id} terminal={task.mode === "cli" && task.state !== "closed"} />
+      )}
       <QueryError query={detail} />
       <QueryError query={sessions} />
       <AgentActions
@@ -223,6 +228,7 @@ export function AgentDetail({
   return (
     <article className={chat ? `${s.detail} ${s.conversation}` : s.detail} aria-label="에이전트 작업 상세">
       {chat ? <TaskFold fold={fold}>{about}</TaskFold> : about}
+      <OtherDrafts key={id} id={id} />
       <Tabs
         items={tabs}
         active={tab}

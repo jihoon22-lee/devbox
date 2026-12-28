@@ -3,7 +3,10 @@ import { createRef } from "react";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { ProjectWire } from "../../projects/test-wire";
 import { setEnterSends } from "../../settings/preferences";
-import { appendLast, draftOf, useDrafts } from "../detail/drafts";
+import { useDraftCopies } from "../detail/draftCopies";
+import { DRAFT_KEY, stored } from "../detail/draftStorage";
+import { appendLast, composingDrafts, draftOf, stampOf, takeSent, useDrafts } from "../detail/drafts";
+import { writing } from "../detail/writing";
 import { chatTask } from "../test-fixtures";
 import { ChatEditor, type ChatEditorHandle } from "./ChatEditor";
 import { ChatTab } from "./ChatTab";
@@ -288,6 +291,198 @@ describe("a_text_that_comes_in_during_a_composition_is_kept", () => {
     expect(boxText().trim()).toBe("/usage 12%");
     expect(draftOf("a").command).toBeUndefined();
   });
+});
+
+test.each(["elsewhere", "here", "during", "later"])(
+  "cancelling input cannot revive a confirmed submission (%s)",
+  async (when) => {
+    const { box } = mount();
+    typeText("이미 보낸 글");
+    const first = draftOf("a");
+    const stamp = stampOf("a");
+    const key = "devbox.agentDrafts";
+    fireEvent.compositionStart(box());
+    if (when === "during") composeText("ㅎ");
+    if (when === "elsewhere") {
+      const oldValue = localStorage.getItem(key);
+      const newValue = JSON.stringify({ state: { text: {}, marks: {} }, version: 0 });
+      localStorage.setItem(key, newValue);
+      act(() => void dispatchEvent(new StorageEvent("storage", { key, oldValue, newValue })));
+    } else if (when !== "later") {
+      await act(async () => {
+        await writing(() => takeSent("a", first.text, first.version, stamp));
+      });
+    }
+    expect(boxText()).toBe(first.text + (when === "during" ? "ㅎ" : ""));
+    if (when !== "during") composeText("ㅎ");
+    composeText("", 1);
+    fireEvent.compositionEnd(box());
+    await settled();
+    if (when === "later") {
+      await act(async () => {
+        await writing(() => takeSent("a", first.text, first.version, stamp));
+      });
+    }
+    expect(JSON.parse(localStorage.getItem(key)!).state.text.a).toBeUndefined();
+    expect([boxText(), draftOf("a").text]).toEqual(["", ""]);
+    expect(composingDrafts.has("a")).toBe(false);
+  },
+);
+
+test.each(["", "저장된 글 "])(
+  "a cancelled composition keeps unsaved input after %s when storage is full",
+  async (base) => {
+    const { box } = mount();
+    if (base) typeText(base);
+    const original = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (key === "devbox.agentDrafts") throw new Error("quota");
+      original.call(this, key, value);
+    });
+    typeText("아직 저장되지 않은 글");
+    fireEvent.compositionStart(box());
+    composeText("ㅎ");
+    composeText("", 1);
+    fireEvent.compositionEnd(box());
+    await settled();
+    expect(boxText()).toBe(base + "아직 저장되지 않은 글");
+  },
+);
+
+test("a new letter after the reply remains visible and survives closing mid-composition", async () => {
+  const { box, view } = mount();
+  typeText("보낸 글");
+  const first = draftOf("a");
+  const stamp = stampOf("a");
+  fireEvent.compositionStart(box());
+  await act(async () => {
+    await writing(() => takeSent("a", first.text, first.version, stamp));
+  });
+  composeText("한");
+  view.unmount();
+  await settled();
+  expect(JSON.parse(localStorage.getItem("devbox.agentDrafts")!).state.text.a).toBe("보낸 글한");
+  expect(composingDrafts.has("a")).toBe(false);
+});
+
+test.each([false, true])(
+  "an append from a second window survives final input before or after it (%s)",
+  async (done) => {
+    const { box } = mount();
+    typeText("앞 ");
+    fireEvent.compositionStart(box());
+    composeText(done ? "한" : "ㅎ");
+    const key = "devbox.agentDrafts";
+    const oldValue = localStorage.getItem(key);
+    const saved = JSON.parse(oldValue!);
+    saved.state.text.a += "\n외부 로그";
+    saved.state.stamps.a = crypto.randomUUID();
+    delete saved.state.inputs;
+    const newValue = JSON.stringify(saved);
+    localStorage.setItem(key, newValue);
+    act(() => void dispatchEvent(new StorageEvent("storage", { key, oldValue, newValue })));
+    if (!done) composeText("한", 1);
+    fireEvent.compositionEnd(box());
+    await settled();
+    expect(boxText()).toBe("앞 한\n외부 로그");
+    typeText("더");
+    expect(boxText()).toContain("외부 로그");
+    expect(JSON.parse(localStorage.getItem(key)!).state.text.a).toBe(boxText());
+  },
+);
+
+test.each(["during", "after", "cancel", "quota"])(
+  "a peer replaces the whole draft during composition (%s)",
+  async (phase) => {
+    const { box } = mount();
+    typeText("앞 ");
+    fireEvent.compositionStart(box());
+    composeText("ㅎ");
+    if (phase === "after") composeText("한", 1);
+    const other = "다른 창에서 새로 쓴 글";
+    const oldValue = localStorage.getItem(DRAFT_KEY);
+    const state = { text: { a: other }, marks: {}, stamps: { a: crypto.randomUUID() } };
+    const newValue = JSON.stringify({ state, version: 0 });
+    localStorage.setItem(DRAFT_KEY, newValue);
+    act(() => void dispatchEvent(new StorageEvent("storage", { key: DRAFT_KEY, oldValue, newValue })));
+    if (phase === "quota")
+      vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+        throw new Error("quota");
+      });
+    if (phase !== "after") composeText(phase === "cancel" ? "" : "한", 1);
+    fireEvent.compositionEnd(box());
+    await settled();
+    if (phase === "cancel") {
+      expect([boxText(), stored()?.text.a]).toEqual([other, other]);
+      expect(stored()?.copies?.a).toBeUndefined();
+    } else if (phase === "quota") {
+      expect(boxText()).toBe("앞 한");
+      expect(useDraftCopies.getState().failed.a).toBe(true);
+      expect(stored()?.text.a).toBe(other);
+    } else {
+      expect([boxText(), stored()?.text.a]).toEqual(["앞 한", "앞 한"]);
+      expect(stored()?.copies?.a).toMatchObject([{ text: other }]);
+    }
+  },
+);
+
+test.each([true, false])("a cancelled second syllable keeps the first, saved before the lock %s", async (saved) => {
+  const { box } = mount();
+  typeText("앞 ");
+  fireEvent.compositionStart(box());
+  composeText("ㅎ");
+  if (saved) composeText("한", 1);
+  const other = "다른 창";
+  const state = { text: { a: other }, stamps: { a: crypto.randomUUID() }, marks: {} };
+  await act(async () => {
+    await navigator.locks.request(DRAFT_KEY, async () => {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({ state, version: 0 }));
+      if (!saved) composeText("한", 1);
+      fireEvent.compositionEnd(box());
+      fireEvent.compositionStart(box());
+      composeText("ㄴ");
+      composeText("", 1);
+      fireEvent.compositionEnd(box());
+      await new Promise((ok) => setTimeout(ok, 5));
+    });
+    await navigator.locks.request(DRAFT_KEY, () => {});
+  });
+  await settled();
+  expect([boxText(), stored()?.text.a]).toEqual(["앞 한", "앞 한"]);
+  expect(stored()?.copies?.a).toMatchObject([{ text: other }]);
+});
+
+test.each(["", "새 초안"])("a peer consumes the final Korean letter then writes %s", async (replacement) => {
+  const { box } = mount();
+  typeText("앞 ");
+  fireEvent.compositionStart(box());
+  composeText("한");
+  const oldValue = localStorage.getItem(DRAFT_KEY);
+  expect(stored()?.text.a).toBe("앞 한");
+  const newValue = JSON.stringify({ state: { text: {}, marks: {} }, version: 0 });
+  localStorage.setItem(DRAFT_KEY, newValue);
+  act(() => void dispatchEvent(new StorageEvent("storage", { key: DRAFT_KEY, oldValue, newValue })));
+  if (replacement) {
+    const next = JSON.stringify({ state: { text: { a: replacement }, marks: {}, stamps: { a: crypto.randomUUID() } } });
+    localStorage.setItem(DRAFT_KEY, next);
+    act(() => void dispatchEvent(new StorageEvent("storage", { key: DRAFT_KEY, oldValue: newValue, newValue: next })));
+  }
+  fireEvent.compositionEnd(box());
+  await settled();
+  expect([boxText(), stored()?.text.a]).toEqual([replacement, replacement || undefined]);
+  expect(stored()?.copies?.a).toBeUndefined();
+});
+
+test("the final Korean letter remains visible with a warning if Web Locks rejects every write", async () => {
+  const { box } = mount();
+  typeText("앞 ");
+  vi.spyOn(navigator.locks, "request").mockRejectedValue(new Error("unavailable"));
+  fireEvent.compositionStart(box());
+  composeText("한");
+  fireEvent.compositionEnd(box());
+  await settled();
+  expect([boxText(), stored()?.text.a]).toEqual(["앞 한", "앞 "]);
+  expect(useDraftCopies.getState().failed.a).toBe(true);
 });
 
 test("a draft that became another text during a composition gives way to what is written", async () => {

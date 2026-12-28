@@ -2,8 +2,10 @@
 // stored now and leaves the other tasks as they are. The bytes of an image are never in here.
 import { create } from "zustand";
 import type { ChatImage } from "../../../../rpc/gen/rpc";
+import { writing, writingNow } from "../../detail/writing";
 import { markDeleted, wasDeleted } from "../../history/deleted";
 import type { Quote, QuoteSource } from "../../quotes/quote";
+import type { SentParts } from "../submitAttempts";
 
 export interface DraftParts {
   images: ChatImage[];
@@ -151,6 +153,14 @@ function withOwn(parts: Parts, task: string, own: DraftParts): Parts {
 const without = (parts: Parts, tasks: ReadonlySet<string>): Parts =>
   Object.fromEntries(Object.entries(parts).filter(([task]) => !tasks.has(task)));
 
+function withoutSent({ images, pending, quotes }: DraftParts, gone: SentParts) {
+  return {
+    images: images.filter(({ id }) => !gone.images.includes(id)),
+    pending,
+    quotes: quotes.filter(({ id, edit }) => !gone.quotes.includes(id) || (gone.edits && gone.edits[id] !== edit)),
+  };
+}
+
 export const useParts = create<{
   parts: Parts;
   conflicts: Record<string, boolean | "again">;
@@ -158,13 +168,14 @@ export const useParts = create<{
   /** `now` is what is stored now, also by another window. */
   change(task: string, change: (now: DraftParts) => DraftParts, requireStorage?: boolean): void;
   /** Takes away what went out with an instruction that was accepted. What was added since stays. */
-  sent(task: string, gone: { images: string[]; quotes: string[]; edits?: Record<string, string | undefined> }): void;
+  sent(task: string, gone: SentParts): void;
   /** Takes away all of these tasks for good. Their records were deleted. */
   forget(tasks: string[]): void;
 }>()((set, get) => ({
   parts: stored() ?? {},
   conflicts: {},
   resolve: (task, keep) => {
+    if (!writingNow()) return void writing(() => get().resolve(task, keep));
     const all = stored();
     const local = unsaved.get(task);
     if (!all || !local?.asked || wasDeleted(task)) return;
@@ -181,6 +192,7 @@ export const useParts = create<{
   },
   change: (task, change, requireStorage) => {
     if (wasDeleted(task)) return;
+    if (requireStorage && !writingNow()) return void writing(() => get().change(task, change, true));
     const held = get().parts;
     const all = stored();
     const local = unsaved.get(task);
@@ -200,29 +212,53 @@ export const useParts = create<{
     const { images, pending, quotes } = change(now);
     const next = { images, pending, quotes };
     if (!same(next, now) || local) {
-      if (!local?.asked && all && (same(next, shared) || store(withOwn(all, task, next)))) unsaved.delete(task);
+      if (!local?.asked && all && (same(next, shared) || (writingNow() && store(withOwn(all, task, next)))))
+        unsaved.delete(task);
       else if (requireStorage) return;
       else if (!local?.asked) unsaved.set(task, { base: all ? shared : (local?.base ?? shared) });
     }
     if (!same(next, held[task])) set({ parts: withOwn(held, task, next) });
+    // A controlled text area must see its edit immediately. Reconcile that
+    // change over the latest shared selection once the lock is granted.
+    if (!writingNow() && all && unsaved.has(task) && !local?.asked)
+      void writing(() => get().change(task, (now) => now));
   },
-  sent: (task, gone) =>
-    get().change(task, ({ images, pending, quotes }) => ({
-      images: images.filter(({ id }) => !gone.images.includes(id)),
-      pending,
-      quotes: quotes.filter(({ id, edit }) => !gone.quotes.includes(id) || (gone.edits && gone.edits[id] !== edit)),
-    })),
+  sent: (task, gone) => get().change(task, (now) => withoutSent(now, gone)),
   forget: (tasks) => {
     const gone = new Set(tasks);
     markDeleted(tasks);
     for (const task of gone) unsaved.delete(task);
-    const all = stored();
-    if (all && tasks.some((task) => task in all)) store(without(all, gone));
+    void writing(() => {
+      const all = stored();
+      if (all && tasks.some((task) => task in all)) store(without(all, gone));
+    });
     set({ parts: without(get().parts, gone) });
   },
 }));
 
 export const partsOf = (task: string): DraftParts => useParts.getState().parts[task] ?? NONE;
+export const unsavedParts = (task: string) => unsaved.has(task);
+
+/** Drop the shared request number only after its particular images and quote
+ * versions have left the persistent selection. Newer edits stay. */
+export function settleParts(task: string, sent: SentParts, consumeText: () => boolean) {
+  const before = storedParts(task);
+  if (!before) return false;
+  useParts.getState().change(task, (now) => withoutSent(now, sent), true);
+  const all = stored();
+  const now = all?.[task] ?? NONE;
+  if (all && same(now, withoutSent(now, sent)) && consumeText()) return true;
+  // The text and its selection use different keys. Restore the selection
+  // before releasing the lock if the second write or verification failed.
+  if (!same(before, partsOf(task))) useParts.getState().change(task, () => before);
+  return false;
+}
+
+/** A restored image that exists only in memory still needs its recovery copy. */
+export function persistedImages(task: string, ids: string[]) {
+  const saved = stored()?.[task]?.images;
+  return ids.every((id) => saved?.some((image) => image.id === id));
+}
 
 /** A local fallback must never consume a receipt shared by all windows. */
 export function savedChildAnswer(task: string, quote: Quote) {

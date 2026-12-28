@@ -23,7 +23,7 @@ use crate::{
     store,
     tracker::Binding,
 };
-use devbox_harness::adapter::{ChatContent, Family};
+use devbox_harness::adapter::Family;
 use devbox_protocol::{Fail, Internal};
 use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
@@ -31,40 +31,7 @@ use sha2::{Digest, Sha256};
 use std::{path::Path, sync::Arc};
 use ts_rs::TS;
 
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ToTerminal {
-    pub id: String,
-    /// The one the window shows.
-    pub generation: u32,
-    /// Only a confirmation that showed what still runs sends true. A turn is not ended for it.
-    pub stop_running: bool,
-    /// `state` of the `agents.work_running` the user confirmed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub confirmed: Option<String>,
-    // The exact terminal plan that the user confirmed.
-    pub plan: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct MovedToTerminal {
-    pub task: AgentTask,
-    /// What the reservations said that were taken back, in the order in which they would have
-    /// gone out. The timeline keeps the withdrawn rows, but only this reply returns the texts
-    /// for reuse. Keep them in the window until copied or dismissed. Losing the reply loses that
-    /// opportunity.
-    pub withdrawn: Vec<ChatContent>,
-    // What the resume command passes, including a narrower level than the pending choice.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub carried_permission: Option<String>,
-    // An explicit choice for which no permission could be passed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub uncarried_permission: Option<String>,
-}
+pub use super::wire::{MovedToTerminal, ToTerminal};
 
 type Checked<T> = rusqlite::Result<std::result::Result<T, AgentsError>>;
 
@@ -390,6 +357,19 @@ impl Movable {
         }
         if some(InstructionState::Unknown) {
             return Ok(Err(AgentsError::DeliveryUnknown));
+        }
+        // Check before shutdown and again in the transaction that withdraws
+        // the rows. A changed or unreadable row must remain in the chat.
+        let backed_up = p.reservations.as_deref().unwrap_or_default();
+        if instructions.len() != backed_up.len()
+            || instructions
+                .iter()
+                .zip(backed_up)
+                .any(|(row, (id, version))| {
+                    row.stored.is_none() || row.id != *id || row.version != *version
+                })
+        {
+            return Ok(Err(AgentsError::InstructionChanged {}));
         }
         Ok(Ok(found))
     }
