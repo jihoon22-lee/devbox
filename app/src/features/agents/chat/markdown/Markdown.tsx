@@ -236,12 +236,15 @@ export function Markdown({
   const windowed =
     typeof IntersectionObserver === "undefined" ? long && open : long || (reading?.chunks.length ?? 0) >= TOGETHER;
   const queue = useMemo(() => (windowed ? deferredParts() : undefined), [windowed]);
-  // Never regroup the live tail or the saved viewport as new text arrives.
-  const [groupUntil] = useState(() =>
-    reading && reading.chunks.length >= 4096 && typeof IntersectionObserver !== "undefined"
-      ? reading.chunks.length - 2 * TOGETHER
-      : 0,
-  );
+  // The first parse may take several turns. A shorter replacement can shrink
+  // the grouped prefix, but an append cannot absorb selected or focused text.
+  const boundary = useRef<number>(undefined);
+  const count = reading?.chunks.length ?? 0;
+  const initial = count >= 4096 && typeof IntersectionObserver !== "undefined" ? count : 0;
+  const groupUntil = Math.min(boundary.current ?? initial, Math.max(0, count - 2 * TOGETHER));
+  useLayoutEffect(() => {
+    if (count) boundary.current = groupUntil;
+  }, [count, groupUntil]);
   const latest = useRef(onPath);
   latest.current = onPath;
   const press = useCallback((path: string, line?: number) => latest.current?.(path, line), []);
@@ -265,11 +268,7 @@ export function Markdown({
     const next = endOf(chunks, from, tail ? RETURN_CHUNKS : TOGETHER);
     let end = next;
     if (from < groupUntil && (anchor === undefined || from > anchor + TOGETHER || next <= anchor)) {
-      const limit = Math.min(
-        groupUntil,
-        chunks.length - 2 * TOGETHER,
-        anchor !== undefined && from <= anchor ? anchor : Infinity,
-      );
+      const limit = anchor !== undefined && from <= anchor ? Math.min(groupUntil, anchor) : groupUntil;
       for (let n = 1; n < PREVIEW_GROUP && end < limit; n++) {
         const to = endOf(chunks, end);
         if (to > limit) break;
