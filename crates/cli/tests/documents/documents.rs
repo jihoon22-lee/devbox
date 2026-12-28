@@ -34,6 +34,7 @@ async fn wire(d: &TestDaemon) -> Wire {
         FrameCodec::default(),
     );
     let hello = ClientMessage::Hello {
+        supports_lookup: true,
         version: devbox_cli::VERSION.into(),
         protocol: devbox_protocol::PROTOCOL_VERSION,
         client: ClientKind::Test,

@@ -18,6 +18,14 @@ const GENERAL: Record<Exclude<RpcErrorCode, `${string}.${string}`>, Entry> = {
   hello_required: { title: "연결 준비가 끝나지 않았습니다.", action: "잠시 뒤 다시 시도해 주세요." },
   cancelled: { title: "요청이 취소되었습니다." },
   daemon_restarting: { title: "다시 시작하는 중이라 실행하지 않았습니다.", action: "잠시 뒤 다시 시도해 주세요." },
+  request_capacity: {
+    title: "처리한 요청이 많아 새 요청을 실행하지 않았습니다.",
+    action: "잠시 뒤 다시 시도해 주세요.",
+  },
+  result_unknown: {
+    title: "이전 요청의 결과를 확인하지 못했습니다.",
+    action: "같은 요청을 다시 실행하지 않았습니다. 현재 상태를 확인해 주세요.",
+  },
   not_found: { title: "대상을 찾을 수 없습니다." },
   secrets_locked: { title: "비밀 값을 아직 열지 못했습니다.", action: "앱을 연 상태에서 다시 시도해 주세요." },
 };

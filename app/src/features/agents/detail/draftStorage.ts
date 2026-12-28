@@ -1,5 +1,6 @@
 export const DRAFT_KEY = "devbox.agentDrafts";
 
+import type { MutationAttempt } from "../../../rpc/mutationAttempt";
 import { stringMap } from "./storage";
 
 /** What is known of a draft's first word: the command it is marked as, and where the word came from. */
@@ -41,6 +42,8 @@ export type DraftCopies = Record<string, MoveCopy[]>;
 
 /** What is written and not sent, as it is stored. */
 export interface Stored extends Drafts {
+  /** Only for looking up an existing CLI attempt. Absence is never permission to reissue it. */
+  cliReceipts?: Record<string, MutationAttempt>;
   /** Which revision an unfinished syllable may revert to. */
   inputs?: Record<string, string>;
   /** Last consumed stamp, including between syllables and before its storage event. */
@@ -128,23 +131,46 @@ function attemptMap(value: unknown, stamps: Record<string, string>): Record<stri
 
 /** Drafts stored before commands were marked have no `marks`. */
 export function draftsIn(state: unknown) {
-  const { text, marks, stamps, moves, alternatives, cliAttempts } = (state ?? {}) as Partial<Stored>;
+  const { text, marks, stamps, moves, alternatives, cliAttempts, cliReceipts } = (state ?? {}) as Partial<Stored>;
   const versions = stringMap(stamps);
+  const attempted = attemptMap(cliAttempts, versions);
+  // Either half of a partially recovered receipt is reason to hold the draft.
+  if (cliReceipts) {
+    for (const [id, stamp] of Object.entries(versions))
+      if (!attempted[id] && cliReceipts[id]?.requestId === stamp) attempted[id] = stamp;
+  }
   return {
     text: stringMap(text),
     marks: markMap(marks),
     stamps: versions,
-    cliAttempts: attemptMap(cliAttempts, versions),
+    cliAttempts: attempted,
     moves: moveMap(moves),
     alternatives: otherEditsIn(alternatives),
   };
+}
+function receiptsIn(value: unknown, attempts: Record<string, string>) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return;
+  const receipts: Record<string, MutationAttempt> = {};
+  for (const [task, requestId] of Object.entries(attempts)) {
+    const receipt = (value as Record<string, MutationAttempt | undefined>)[task];
+    if (
+      receipt?.requestId !== requestId ||
+      typeof receipt.daemonId !== "string" ||
+      !Number.isSafeInteger(receipt.sentAt)
+    )
+      continue;
+    receipts[task] = { requestId, daemonId: receipt.daemonId, sentAt: receipt.sentAt };
+  }
+  return Object.keys(receipts).length ? receipts : undefined;
 }
 export function parsed(raw: string | null): Stored | undefined {
   try {
     if (raw === null) return undefined;
     const state = (JSON.parse(raw) as { state?: Partial<Stored> | null } | null)?.state;
+    const drafts = draftsIn(state);
     return {
-      ...draftsIn(state),
+      ...drafts,
+      cliReceipts: receiptsIn(state?.cliReceipts, drafts.cliAttempts),
       copies: copiesIn(state?.copies),
       cleared: state?.cleared ? stringMap(state.cleared) : undefined,
       inputs: state?.inputs ? stringMap(state.inputs) : undefined,

@@ -56,6 +56,13 @@ function useArrived(
           setNotice((now) => (now?.requestId === requestId ? undefined : now));
           forgetMessage(task, requestId);
         }
+        // A peer may already have settled the receipt. Arrival alone can
+        // dismiss a pending refusal, never consume a draft or recovery copy.
+        const arrived = (notice: Pick<Notice, "pendingAfterRefusal" | "requestId">) =>
+          notice.pendingAfterRefusal && notice.requestId && ids.includes(notice.requestId);
+        setNotice((now) => (now && arrived(now) ? undefined : now));
+        const run = lastRun(task);
+        if (arrived(run)) forgetMessage(task, run.requestId);
       });
     settle();
     return useDrafts.subscribe((now, before) => {

@@ -4,6 +4,9 @@ use super::*;
 use crate::{CloseAgent, StartAgentTask, StartTarget, state::CloseHow};
 use devbox_protocol::Fail;
 
+#[path = "close_tests/missing_git.rs"]
+mod missing_git;
+
 const SEEDED: &str = "a00000000000000000000000000000e4d";
 
 /// An open task in `folder` whose terminal runs `cat` and whose launch recorded `phase`.
@@ -61,6 +64,7 @@ async fn end(f: &Fixture, id: &str, stop_running: bool) -> crate::service::Resul
             id: id.into(),
             stop_running,
             confirmed: None,
+            missing_git: false,
         })
         .await
 }

@@ -1,3 +1,4 @@
+import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { type ErrorCode, RpcError } from "../../../rpc/client";
 import { RpcProvider } from "../../../rpc/RpcProvider";
@@ -35,6 +36,162 @@ beforeEach(async () => {
 });
 afterEach(cleanup);
 
+test("a new daemon cannot receive a CLI press that waited for the shared lock", async () => {
+  const { wire, requests } = await open();
+  edit(words);
+  let release!: () => void;
+  const held = navigator.locks.request(
+    key,
+    () =>
+      new Promise<void>((done) => {
+        release = done;
+      }),
+  );
+  await submit();
+  wire.client.daemonId = "restarted";
+  await act(async () => {
+    release();
+    await held;
+  });
+  expect(requests()).toHaveLength(0);
+  expect(saved().cliAttempts?.[id]).toBeUndefined();
+  expect(field()).toHaveValue(words);
+  expect(button()).toBeEnabled();
+});
+
+test.each(["restarted", "expired", "clock reset", "legacy", "wrong receipt", "lost response"])(
+  "after reopening a CLI draft, %s refreshes task state without another delivery",
+  async (problem) => {
+    const first = await open();
+    const start = Date.now();
+    const now = vi.spyOn(Date, "now").mockReturnValue(start);
+    edit(words);
+    await submit();
+    const stamp = stampOf(id);
+    first.view.unmount();
+    const record = saved();
+    if (problem === "legacy") delete record.cliReceipts;
+    if (problem === "wrong receipt")
+      record.cliReceipts = { [id]: { requestId: "other", sentAt: start, daemonId: "projects" } };
+    localStorage.setItem(key, JSON.stringify({ state: record, version: 0 }));
+    await useDrafts.persist.rehydrate();
+    const { wire, requests } = await open();
+    if (problem === "restarted") wire.client.daemonId = "restarted";
+    if (problem === "expired") now.mockReturnValue(start + 600_000);
+    if (problem === "clock reset") now.mockReturnValue(start - 1);
+    const refresh = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "전송 결과 확인" })));
+    if (problem === "lost response") {
+      expect(requests()).toMatchObject([{ type: "lookup", clientRequestId: stamp }]);
+      await act(async () =>
+        wire.deliver({ type: "response", id: requests()[0]!.id, error: { code: "result_unknown" } }),
+      );
+    } else expect(requests()).toHaveLength(0);
+    expect(refresh).toHaveBeenCalledWith({ queryKey: ["agents.get", { id }] });
+    expect(screen.getByRole("alert")).toHaveTextContent("이전 요청의 결과를 확인하지 못했습니다.");
+    expect(button()).toBeDisabled();
+    expect(saved().cliAttempts[id]).toBe(stamp);
+    expect(field()).toHaveValue(words);
+  },
+);
+
+test.each(["success", "unknown", "later edit", "refusal"])(
+  "checking CLI delivery only looks up the original receipt (%s)",
+  async (outcome) => {
+    const { wire, requests } = await open();
+    edit(words);
+    await submit();
+    const original = requests()[0]!;
+    await act(async () => wire.close());
+    await act(async () => wire.connect());
+    await submit();
+    expect(requests()).toHaveLength(1);
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "전송 결과 확인" })));
+    const lookup = requests()[1]!;
+    expect(lookup).toMatchObject({
+      type: "lookup",
+      clientRequestId: original.clientRequestId,
+      params: original.params,
+    });
+    expect(requests().filter((row) => row.type === "request")).toHaveLength(1);
+    if (outcome === "later edit") edit("계속 쓴 새 글");
+    const reply =
+      outcome === "unknown"
+        ? { error: { code: "result_unknown" } }
+        : outcome === "refusal"
+          ? { error: { code: "agents.bad_state" } }
+          : { result: task(id) };
+    await act(async () => wire.deliver({ type: "response", id: lookup.id, ...reply }));
+    if (outcome === "unknown") {
+      expect(button()).toBeDisabled();
+      expect(saved().cliAttempts[id]).toBe(original.clientRequestId);
+      expect(screen.getByRole("alert")).toHaveTextContent("이전 요청의 결과를 확인하지 못했습니다.");
+      expect(field()).toHaveValue(words);
+    } else if (outcome === "refusal") {
+      expect(button()).toBeEnabled();
+      expect(field()).toHaveValue(words);
+      expect(stampOf(id)).not.toBe(original.clientRequestId);
+    } else {
+      expect(field()).toHaveValue(outcome === "later edit" ? "계속 쓴 새 글" : "");
+      expect(saved().cliAttempts?.[id]).toBeUndefined();
+    }
+    expect(requests()).toHaveLength(2);
+  },
+);
+
+test.each(["request_capacity", "invalid_params", "hello_required"])(
+  "a failed lookup does not release the original attempt on %s",
+  async (code) => {
+    const { wire, requests } = await open();
+    edit(words);
+    await submit();
+    const original = requests()[0]!;
+    await act(async () => wire.close());
+    await act(async () => wire.connect());
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "전송 결과 확인" })));
+    const lookup = requests()[1]!;
+    expect(lookup.type).toBe("lookup");
+    await act(async () => wire.deliver({ type: "response", id: lookup.id, error: { code } }));
+    expect(saved().cliAttempts[id]).toBe(original.clientRequestId);
+    expect(button()).toBeDisabled();
+    await submit();
+    expect(requests()).toHaveLength(2);
+  },
+);
+
+test("the saved CLI receipt still blocks replay when only the attempt marker is lost", async () => {
+  const first = await open();
+  edit(words);
+  const original = stampOf(id);
+  await submit();
+  first.view.unmount();
+  const record = saved();
+  delete record.cliAttempts;
+  localStorage.setItem(key, JSON.stringify({ state: record, version: 0 }));
+  await useDrafts.persist.rehydrate();
+  const next = await open();
+  next.wire.client.daemonId = "new";
+  await submit();
+  expect(next.requests()).toHaveLength(0);
+  expect(saved().cliReceipts[id].requestId).toBe(original);
+  expect(button()).toBeDisabled();
+});
+
+test("a capacity refusal permits a new press without silently retrying", async () => {
+  const { wire, requests } = await open();
+  edit(words);
+  await submit();
+  const original = requests()[0]!;
+  await act(async () => wire.deliver({ type: "response", id: original.id, error: { code: "request_capacity" } }));
+  expect(screen.getByRole("alert")).toHaveTextContent("새 요청을 실행하지 않았습니다.");
+  expect(field()).toHaveValue(words);
+  expect(button()).toBeEnabled();
+  expect(requests()).toHaveLength(1);
+  await submit();
+  expect(requests()[1]?.type).toBe("request");
+  expect(requests()[1]?.clientRequestId).not.toBe(original.clientRequestId);
+});
+
 test("a closed window and a new daemon cannot repeat a CLI request without a new edit", async () => {
   const first = await open();
   edit(words);
@@ -71,7 +228,7 @@ test.each(["internal", "cancelled", "connection_lost", "result_unknown", "timeou
     const { wire } = await open();
     edit(words);
     const stamp = stampOf(id);
-    // Inject at the RPC boundary, including outcomes newer than the generated wire schema.
+    // Inject uncertain outcomes at the RPC boundary.
     const call = vi.spyOn(wire.client, "call").mockRejectedValueOnce(new RpcError(code as ErrorCode));
     await submit();
     await submit();

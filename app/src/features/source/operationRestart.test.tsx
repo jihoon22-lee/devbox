@@ -88,6 +88,33 @@ test("temporary polling error remains running and cancel missing-ID opens reconc
   expect(wire.requests("git.operation_cancel")).toEqual([{ target, operationId: operation.id }]);
   expect(screen.getByRole("button", { name: "fetch" })).toBeDisabled();
 });
+
+test("a later Git change invalidates an acknowledgement for that target only", async () => {
+  const { wire } = await show();
+  const label = "이 상태를 확인하고 새 작업 허용";
+  fireEvent.click(await screen.findByRole("button", { name: "현재 Git 상태 읽기" }));
+  await screen.findByRole("button", { name: label });
+  await act(async () => wire.emit("git.changed", { ...other, worktreeId: null }));
+  expect(screen.getByRole("button", { name: label })).toBeEnabled();
+  await act(async () => wire.emit("git.changed", target));
+  expect(screen.queryByRole("button", { name: label })).toBeNull();
+  expect(screen.getByRole("button", { name: "fetch" })).toBeDisabled();
+});
+
+test("an earlier acknowledgement cannot release the hold after reconnecting", async () => {
+  const { wire } = await show();
+  fireEvent.click(await screen.findByRole("button", { name: "현재 Git 상태 읽기" }));
+  const label = "이 상태를 확인하고 새 작업 허용";
+  await screen.findByRole("button", { name: label });
+  await act(async () => {
+    wire.close();
+    wire.connect();
+  });
+  expect(screen.queryByRole("button", { name: label })).toBeNull();
+  expect(screen.getByRole("button", { name: "fetch" })).toBeDisabled();
+  fireEvent.click(await screen.findByRole("button", { name: "현재 Git 상태 읽기" }));
+  expect(await screen.findByRole("button", { name: label })).toBeEnabled();
+});
 test("a late terminal event can resolve a transient poll failure without a replay", async () => {
   const { wire } = await show("git.source_failed");
   await act(async () => wire.emit("git.operation_changed", { ...operation, state: "succeeded" }));

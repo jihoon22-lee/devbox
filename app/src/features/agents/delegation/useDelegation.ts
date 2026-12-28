@@ -11,7 +11,6 @@ export function useDelegation(task: AgentTask, chat: ChatConversation) {
   const { id } = task;
   const qc = useQueryClient();
   const client = useRpc();
-  const read = useRpcQuery("agents.delegation", { id }, { staleTime: 0 });
   const change = useRpcMutation("agents.set_delegation");
   const ask = useAskFirst();
   const [busy, setBusy] = useState(false);
@@ -19,7 +18,14 @@ export function useDelegation(task: AgentTask, chat: ChatConversation) {
   const [refusal, setRefusal] = useState<RpcError>();
   // A background read must never advance the version this form is allowed to replace.
   const [base, setBase] = useState<{ now: Delegation; generation: number; refreshed?: ChatConversation }>();
+  // Only the first snapshot and an explicit conflict refresh can change this form.
+  // Do not rescan earlier conversations for every unrelated agent event.
+  const read = useRpcQuery("agents.delegation", { id }, { staleTime: 0, enabled: !base });
   if (!base && read.isFetchedAfterMount && read.isSuccess) setBase({ now: read.data, generation: chat.generation });
+  const publish = (next: Delegation) =>
+    qc.setQueryData<Delegation>(["agents.delegation", { id }], (old) =>
+      old && old.version >= next.version ? old : next,
+    );
   const save = async (enabled: boolean, pairs: PairDraft[]): Promise<boolean> => {
     if (!base || sending.current) return false;
     sending.current = true;
@@ -35,8 +41,7 @@ export function useDelegation(task: AgentTask, chat: ChatConversation) {
     try {
       const next = await ask.run("저장", (answers) => change.mutateAsync({ ...request, ...answers }));
       if (!next) return false;
-      const queryKey = ["agents.delegation", { id }];
-      qc.setQueryData<Delegation>(queryKey, (old) => (old && old.version >= next.version ? old : next));
+      publish(next);
       return true;
     } catch (error) {
       const failure = error instanceof RpcError ? error : new RpcError("internal");
@@ -44,9 +49,11 @@ export function useDelegation(task: AgentTask, chat: ChatConversation) {
         try {
           const refreshed =
             failure.code === "agents.chat_changed" ? await client.call("agents.conversation", { id }) : base.refreshed;
-          const latest = await read.refetch({ throwOnError: true });
-          if (!latest.data) throw failure;
-          setBase({ now: latest.data, generation: refreshed?.generation ?? base.generation, refreshed });
+          // A global cache invalidation can cancel a refetch and revert it to
+          // the prior version. Only use a direct answer to resolve a conflict.
+          const latest = await client.call("agents.delegation", { id });
+          publish(latest);
+          setBase({ now: latest, generation: refreshed?.generation ?? base.generation, refreshed });
         } catch (refreshError) {
           setRefusal(refreshError instanceof RpcError ? refreshError : new RpcError("internal"));
           return false;

@@ -313,6 +313,10 @@ function store(
   if (attempt && attempt !== state.stamps?.[id] && attempt !== composing?.stamp && state.cliAttempts)
     state.cliAttempts = without(state.cliAttempts, id);
   if (!Object.keys(state.cliAttempts ?? {}).length) delete state.cliAttempts;
+  if (state.cliReceipts?.[id] && !state.cliAttempts?.[id]) {
+    state.cliReceipts = without(state.cliReceipts, id);
+    if (!Object.keys(state.cliReceipts).length) delete state.cliReceipts;
+  }
   // Remove the recovery copy in the same atomic write that saves its words.
   if (move) {
     if (!state.moves || !sameMove(state.moves[id], move)) return false;
@@ -373,26 +377,6 @@ export function dismissMove(id: string, copy: MoveCopy) {
 }
 
 export const stampOf = (id: string) => (useDrafts.getState().text[id] ? useDrafts.getState().stamps[id] : undefined);
-
-/** Under the draft lock. Persist before crossing the RPC boundary, even if this window never gets a reply. */
-export function reserveCli(task: string, stamp: string): "send" | "verify" | undefined {
-  const state = stored();
-  if (state?.stamps?.[task] !== stamp || !state.text[task]) return;
-  const prior = state.cliAttempts?.[task];
-  if (prior && prior !== stamp) return;
-  const cliAttempts = { ...state.cliAttempts, [task]: stamp };
-  if (!prior) {
-    try {
-      const raw = JSON.stringify({ state: { ...state, cliAttempts }, version: 0 });
-      localStorage.setItem(NAME, raw);
-      if (localStorage.getItem(NAME) !== raw) return;
-    } catch {
-      return;
-    }
-  }
-  useDrafts.setState({ cliAttempts });
-  return prior ? "verify" : "send";
-}
 
 /** Must be checked under the writing lock. The storage event for a different
  * revision (even with identical text) may still be in transit. */
@@ -462,6 +446,7 @@ export function dropDrafts(tasks: ReadonlySet<string>): void {
       marks: omit(marks, tasks),
       stamps: stamps && omit(stamps, tasks),
       cliAttempts: saved.cliAttempts && omit(saved.cliAttempts, tasks),
+      cliReceipts: saved.cliReceipts && omit(saved.cliReceipts, tasks),
       edits: edits && omit(edits, tasks),
       moves: moves && omit(moves, tasks),
       alternatives: alternatives && omit(alternatives, tasks),

@@ -132,6 +132,23 @@ test("ending a conversation sends no confirmation first", async () => {
   expect(await sent(wire, "agents.close", 2)).toEqual({ id: "a1", stopRunning: true, confirmed: "s1" });
 });
 
+test("a conversation keeps the missing Git confirmation when asked about running work", async () => {
+  const { wire } = await show(worktree());
+  await fromMenu("폐기");
+  await sent(wire, "agents.discard_check", 1);
+  await refuse(wire, "agents.discard_check", "agents.no_base_branch");
+  const dialog = await screen.findByRole("dialog", { name: "세션 끝내기 · 작업 a1" });
+  await confirmEnd(wire, dialog);
+  const request = { id: "a1", missingGit: true };
+  expect(await sent(wire, "agents.close", 1)).toEqual({ ...request, stopRunning: false });
+  await refuse(wire, "agents.close", "agents.work_running", busy);
+  const asking = await screen.findByRole("dialog", { name: "아직 실행 중인 작업이 있습니다" });
+  await later();
+  await userEvent.click(within(asking).getByRole("button", { name: "모두 끝내고 세션 끝내기" }));
+  expect(await sent(wire, "agents.close", 2)).toEqual({ ...request, stopRunning: true, confirmed: "s1" });
+  expect(wire.requests("agents.discard")).toHaveLength(0);
+});
+
 test("ending a conversation tells of the reserved instructions that will not go out", async () => {
   await show({ ...inPlace, chat: { ...inPlace.chat!, waiting: 2 } });
   await fromMenu("세션 끝내기");

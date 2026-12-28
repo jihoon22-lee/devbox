@@ -3,7 +3,7 @@ import { useDrafts, useSending } from "../detail/drafts";
 import { conversation } from "../test-fixtures";
 import { useParts } from "./parts/parts";
 import { forgetWindow } from "./submission";
-import { button, row as instruction, mount } from "./test-composer";
+import { button, row as instruction, mount, turn } from "./test-composer";
 import { mountTab } from "./test-tab";
 import { pressKey, row, sizedList, timelinePage, typeText } from "./testing";
 
@@ -17,6 +17,49 @@ beforeEach(() => {
   useParts.setState({ parts: {} });
   useParts.getState().change("c", (now) => ({ ...now, images: [image] }));
   sizedList({ width: 800, height: 700, row: 100 });
+});
+
+test.each(["queue", "timeline", "stop"])("a peer settles the retry before local confirmation (%s)", async (via) => {
+  useParts.getState().change("c", (now) => ({ ...now, images: [] }));
+  const chat = await mount();
+  chat.type("보낼 글");
+  chat.press();
+  await chat.sent(1);
+  const { requestId } = chat.params();
+  await chat.refuse("result_unknown");
+  if (via === "stop") {
+    chat.show({ state: { turn } });
+    fireEvent.click(button(/^중단하고 보내기/));
+    await waitFor(() => expect(chat.wire.requests("agents.interrupt")).toHaveLength(1));
+    await act(async () => chat.wire.reply("agents.interrupt", {}));
+    chat.show({});
+  } else chat.press();
+  await chat.sent(2);
+  expect(chat.params().requestId).toBe(requestId);
+  await chat.refuse("request_capacity");
+  expect(screen.getByRole("alert")).toHaveTextContent("결과 확인 필요");
+
+  // The peer either sees the edit before reading the queue, or gets its answer during the edit.
+  if (via !== "timeline") chat.type("새 초안");
+  vi.resetModules();
+  const peer = await import("./submission");
+  if (via !== "timeline") {
+    expect(peer.known("c", [requestId])).toHaveLength(1);
+  } else {
+    await peer.post({ id: "c", missed: vi.fn() }, peer.outgoing("c"), "send", async (request) => {
+      expect(request.requestId).toBe(requestId);
+      chat.type("새 초안");
+      return instruction(requestId, { state: "accepted" });
+    });
+  }
+  expect(peer.outAs("c", "보낼 글")).toBeUndefined();
+  chat.show({ state: { queue: { paused: null, direct: null, items: [instruction("unrelated")] } } });
+  expect(screen.getByRole("alert")).toHaveTextContent("결과 확인 필요");
+  if (via === "timeline") await chat.read([row(1, { kind: "user", instruction: requestId, text: "보낼 글" })]);
+  else chat.show({ state: { queue: { paused: null, direct: null, items: [instruction(requestId)] } } });
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(chat.text()).toBe("새 초안");
+  expect(chat.wire.requests("agents.submit")).toHaveLength(2);
 });
 
 const unsure = "앞에 보낸 지시가 닿았는지 확인하지 못했습니다. 다시 보내면 그림이나 인용이 두 번 갈 수 있습니다.";

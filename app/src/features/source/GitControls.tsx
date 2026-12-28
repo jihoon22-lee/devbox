@@ -4,6 +4,7 @@ import type { SourceTarget } from "../../rpc/gen/rpc";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Banner, Button } from "../../ui";
 import {
+  currentInspection,
   gitError,
   inspectUncertain,
   operationMissing,
@@ -20,6 +21,7 @@ export function GitControls({ target }: { target: SourceTarget }) {
   const [force, setForce] = useState(false),
     [rebase, setRebase] = useState(false);
   const entry = useSourceGit((state) => state.entries[sourceTargetKey(target)]);
+  const observed = currentInspection(client, entry?.observed);
   const operation = entry?.operation;
   const cancel = async () => {
     if (!operation || operation.state !== "running") return;
@@ -85,15 +87,22 @@ export function GitControls({ target }: { target: SourceTarget }) {
               같은 요청 결과 다시 확인
             </Button>
           )}
-          <Button onClick={() => void inspectUncertain(client, target)}>현재 Git 상태 읽기</Button>
-          {entry.observed && (
+          <Button
+            disabled={state !== "ready" || (!!entry.uncertain && entry.busy)}
+            onClick={() => void inspectUncertain(client, target)}
+          >
+            현재 Git 상태 읽기
+          </Button>
+          {observed && (
             <div>
               <p>
-                현재 {entry.observed.summary.branch ?? "분리된 HEAD"} ·{" "}
-                {entry.observed.expect.state.headOid ?? "커밋 없음"} · 변경 {entry.observed.files.length}개
+                현재 {observed.summary.branch ?? "분리된 HEAD"} · {observed.expect.state.headOid ?? "커밋 없음"} · 변경{" "}
+                {observed.files.length}개
               </p>
               <Button
                 onClick={() => {
+                  const current = useSourceGit.getState().entries[sourceTargetKey(target)];
+                  if (current !== entry || currentInspection(client, current.observed) !== observed) return;
                   updateGit(target, {
                     uncertain: undefined,
                     ...(entry.lostOperation

@@ -563,6 +563,7 @@ export async function post(
         settled(requestId);
         if (kept !== "listed") returned(task, requestId, "submission");
       }
+      if (pending && !lost) return { notice: { why, requestId, kept, pendingAfterRefusal: true } } as const;
       return { notice: { why, requestId, kept } };
     });
     return result ?? { notice: { why: "uncertain", requestId } };
