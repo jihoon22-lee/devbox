@@ -7,13 +7,13 @@ import { contentText } from "../chat/content";
 import { partsOf, storedParts, useParts, wasDeleted } from "../chat/parts/parts";
 import { dropUploads, uploadsOf } from "../chat/parts/upload";
 import { codeOf, HIDDEN } from "../chat/unseen";
+import { checkedDrafts } from "../detail/draftStorage";
 import {
   appendLast,
+  checkedDraft,
   composingDrafts,
   draftStored,
-  latestDraft,
   type MoveCopy,
-  moveOf,
   sameMove,
   useDrafts,
 } from "../detail/drafts";
@@ -50,18 +50,21 @@ export async function receiveMove(
   const picked = (storedParts(task.id) ?? partsOf(task.id)).quotes;
   const comparable = picked.filter((q) => canChange(q.source) && q.changed !== "changed" && q.hash);
   const checked = comparable.length ? await checkQuotes(client, comparable) : [];
-  const writing = moreWriting(task.id);
-  const extra = writing.texts.join("\n\n");
-  const missing = new Set([
-    ...writing.images,
-    ...withdrawn.flatMap((row) => (row.type === "text" ? (row.images ?? []) : [])),
-  ]);
+  const missing = new Set(withdrawn.flatMap((row) => (row.type === "text" ? (row.images ?? []) : [])));
   // The user may have picked more files while the move was awaiting its reply.
-  await locked(() => {
-    if (wasDeleted(task.id) || composingDrafts.has(task.id) || (backup && !sameMove(moveOf(task.id), backup))) return;
+  const saved = await locked(() => {
+    const state = checkedDrafts();
+    if (
+      !state ||
+      wasDeleted(task.id) ||
+      composingDrafts.has(task.id) ||
+      (backup && !sameMove(state.moves?.[task.id], backup))
+    )
+      return state;
+    const before = checkedDraft(task.id, state);
+    if (before === undefined) return;
     useParts.getState().change(task.id, ({ quotes, images, pending }) => {
       for (const { id } of [...images, ...pending]) missing.add(id);
-      const before = latestDraft(task.id);
       const current = quotes.map((q) => {
         if (!canChange(q.source) || q.changed === "changed") return q;
         // A quote added during the read has no comparison. Keep the latest comment in either case.
@@ -72,7 +75,14 @@ export async function receiveMove(
       if (words !== before) useDrafts.getState().set(task.id, words, true, backup);
       return { images: [], pending: [], quotes: quotes.length && !draftStored(task.id, words) ? quotes : [] };
     });
+    return state;
   });
+  // Reading again can recover a missing notice, never permission to overwrite a draft.
+  const writing = moreWriting(task.id, saved ?? checkedDrafts());
+  const extra = writing.texts.join("\n\n");
+  for (const id of writing.images) missing.add(id);
+  const left = storedParts(task.id) ?? partsOf(task.id);
+  for (const { id } of [...left.images, ...left.pending]) missing.add(id);
   const files = uploadsOf(task.id).filter((row) => !missing.has(row.image)).length;
   dropUploads([task.id]);
   const images = missing.size;
@@ -140,7 +150,9 @@ export function RecoverQuotes({ id, closed }: { id: string; closed: boolean }) {
         id,
         (now) => {
           if (!now.quotes.length) return now;
-          const words = appendLast(latestDraft(id), quoteText(now.quotes));
+          const before = checkedDraft(id);
+          if (before === undefined || composingDrafts.has(id)) return now;
+          const words = appendLast(before, quoteText(now.quotes));
           useDrafts.getState().set(id, words, true);
           if (!draftStored(id, words)) return now;
           return { ...now, quotes: [] };

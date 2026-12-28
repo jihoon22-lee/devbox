@@ -29,7 +29,7 @@ import { persistedImages } from "./parts/parts";
 import q from "./Queue.module.css";
 import { type EditPlace, editPlace, type QueueEditing, savingKey, useQueueEdits } from "./queueEditing";
 import { QueueRow, useQueueWork } from "./queueParts";
-import { changeInstead } from "./queueReturns";
+import { changeInstead, ReturnStorage } from "./queueReturns";
 import { asRpcError, intoDraft } from "./submission";
 import { PassingButton, ToComposerContext } from "./toComposer";
 import { codeOf, HIDDEN } from "./unseen";
@@ -148,6 +148,11 @@ function Box({ feed, id, edit }: { feed: Feed; id: string; edit: QueueEditing })
         change.mutateAsync({ id, generation, change: { type: "edit", instruction, version, content } }),
       );
     } catch (failed) {
+      if (failed instanceof ReturnStorage) {
+        markSending(key, false);
+        if (held() === mine) setFailure(failed.message);
+        return;
+      }
       refused = asRpcError(failed);
     }
     // Closed or explained by the list as it is after it.
@@ -180,8 +185,8 @@ function Box({ feed, id, edit }: { feed: Feed; id: string; edit: QueueEditing })
     void writing(() => {
       if (held() !== mine || composingDrafts.has(key) || composingDrafts.has(id)) return;
       if (mine.text.trim() || mine.images?.length) {
-        intoDraft(id, mine.text, content.type === "command" ? content.name : undefined, mine.images);
-        if (sharedDraft(id) !== "same" || !persistedImages(id, mine.images ?? [])) {
+        const inserted = intoDraft(id, mine.text, content.type === "command" ? content.name : undefined, mine.images);
+        if (!inserted || sharedDraft(id) !== "same" || !persistedImages(id, mine.images ?? [])) {
           setFailure("초안을 저장하지 못했습니다. 고친 글을 여기에 보관했습니다.");
           return;
         }

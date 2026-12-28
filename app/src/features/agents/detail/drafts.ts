@@ -16,6 +16,7 @@ import {
   type Alternatives,
   appended,
   appendLast,
+  checkedDrafts,
   type Draft,
   type Drafts,
   draftsIn,
@@ -63,6 +64,9 @@ const localEdits = new Map<string, number>();
 // still in the Web Locks queue. Only a successful write supersedes it.
 let serial = 0;
 const published = new Map<string, number>();
+// A failed readback can follow a successful insertion. Remember only the
+// generated version and the size of the suffix until a retry can verify it.
+const pendingAdditions = new Map<string, { stamp: string; length: number }>();
 /** An interrupt can outlive the box it was confirmed in. Only this window's
  * later writing allows its original, already confirmed words to go through. */
 export const wroteHereSince = (id: string, version: number) => (localEdits.get(id) ?? 0) > version;
@@ -159,6 +163,17 @@ export const useDrafts = create<
         const same = firstWord(text, name) === firstWord(get().text[id] ?? "", name);
         put(id, text, same ? get().marks[id] : undefined, change);
       };
+      const append = (id: string, text: string, once = false) => {
+        finishWriting(
+          id,
+          () => !wasDeleted(id),
+          () => {
+            const current = checkedDraft(id);
+            if (current === undefined) return saveStatus(id, true);
+            if (!once || !current.includes(text)) get().set(id, appended(current, text), true);
+          },
+        );
+      };
       return {
         text: {},
         stamps: {},
@@ -179,15 +194,8 @@ export const useDrafts = create<
           if (mark.late && now.origin === "typed" && now.text === text) set({ marks: withMark(get().marks, id, mark) });
           else put(id, text, mark, initial ? { composing: { ...initial, previous } } : {});
         },
-        append: (id, text) => {
-          void writing(() => get().set(id, appended(latestDraft(id), text), true));
-        },
-        appendOnce: (id, text) => {
-          void writing(() => {
-            const current = latestDraft(id);
-            if (!current.includes(text)) get().set(id, appended(current, text), true);
-          });
-        },
+        append: (id, text) => append(id, text),
+        appendOnce: (id, text) => append(id, text, true),
       };
     },
     {
@@ -210,16 +218,8 @@ export function latestDraft(id: string): string {
   return checkedDraft(id) ?? draftOf(id).text;
 }
 
-export function checkedDraft(id: string): string | undefined {
-  const here = draftOf(id).text;
-  try {
-    const raw = localStorage.getItem(NAME);
-    const saved = parsed(raw);
-    if (raw !== null && !saved) return;
-    return newest(id, here, saved?.text[id] ?? "");
-  } catch {
-    return;
-  }
+export function checkedDraft(id: string, saved = checkedDrafts()): string | undefined {
+  if (saved) return newest(id, draftOf(id).text, saved.text[id] ?? "");
 }
 function newest(id: string, here: string, shared: string) {
   const before = synchronized.get(id) ?? "";
@@ -238,30 +238,35 @@ export function appendQuote(
 ): "added" | "tooLong" | "storage" | "closed" {
   if (wasDeleted(id)) return "closed";
   if (composingDrafts.has(id)) return "storage";
-  let saved: Stored | undefined;
-  try {
-    const raw = localStorage.getItem(NAME);
-    saved = parsed(raw);
-    if (raw !== null && !saved) return "storage";
-  } catch {
-    return "storage";
-  }
-  const before = newest(id, draftOf(id).text, saved?.text[id] ?? "");
-  const joined = join(before, text);
+  const saved = checkedDrafts();
+  if (!saved) return "storage";
+  const before = newest(id, draftOf(id).text, saved.text[id] ?? "");
+  const pending = pendingAdditions.get(id);
+  const retry =
+    pending &&
+    pending.stamp === saved.stamps?.[id] &&
+    before === saved.text[id] &&
+    pending.length === text.length &&
+    before.endsWith(text);
+  const joined = retry ? before : join(before, text);
   if (!fits(joined)) return "tooLong";
+  const stamp = retry ? pending.stamp : crypto.randomUUID();
   const drafts = useDrafts.getState();
   const version = drafts.revisions[id] ?? 0;
-  const same = drafts.stamps[id] === saved?.stamps?.[id] && drafts.text[id] === saved?.text[id];
-  const mark = same ? drafts.marks[id] : saved?.marks[id];
+  const same = drafts.stamps[id] === saved.stamps?.[id] && drafts.text[id] === saved.text[id];
+  const mark = same ? drafts.marks[id] : saved.marks[id];
   const next = {
     text: { ...drafts.text, [id]: joined },
     marks: withMark(drafts.marks, id, before ? mark : undefined),
-    stamps: { ...drafts.stamps, [id]: crypto.randomUUID() },
+    stamps: { ...drafts.stamps, [id]: stamp },
     cliAttempts: drafts.cliAttempts && without(drafts.cliAttempts, id),
     added: same ? { ...drafts.added, [id]: drafts.added[id] ?? version } : without(drafts.added, id),
     revisions: { ...drafts.revisions, [id]: version + 1 },
   };
-  if (!store(id, next, { verify: true })) return "storage";
+  if (!store(id, next, { verify: true })) {
+    pendingAdditions.set(id, { stamp, length: text.length });
+    return "storage";
+  }
   localEdits.set(id, version + 1);
   useDrafts.setState(next);
   return "added";
@@ -318,6 +323,7 @@ function store(
     const raw = JSON.stringify({ state, version: 0 });
     localStorage.setItem(NAME, raw);
     if (verify && localStorage.getItem(NAME) !== raw) return false;
+    pendingAdditions.delete(id);
     published.set(id, order);
     synchronized.set(id, state.text[id] ?? "");
     if (others.copies !== state.copies) useDraftCopies.setState({ copies: state.copies ?? {} });
@@ -394,20 +400,15 @@ export function reserveCli(task: string, stamp: string): "send" | "verify" | und
  * revision (even with identical text) may still be in transit. */
 export function sharedDraft(task: string, settling?: { stamp?: string }): "same" | "changed" | "storage" {
   const { text, marks } = useDrafts.getState();
-  try {
-    const raw = localStorage.getItem(NAME);
-    const saved = parsed(raw);
-    if (raw !== null && !saved) return "storage";
-    if (wasDeleted(task)) return "changed";
-    // A later CLI submission may own both the original words and the quote appended to them.
-    const attempted = saved?.cliAttempts?.[task];
-    if (settling && attempted && attempted !== settling.stamp) return "changed";
-    if ((saved?.text[task] ?? "") !== (text[task] ?? "") || saved?.stamps?.[task] !== stampOf(task)) return "changed";
-    const mark = text[task] ? marks[task] : undefined;
-    return !mark?.late && !sameMark(saved?.marks[task], mark) ? "changed" : "same";
-  } catch {
-    return "storage";
-  }
+  const saved = checkedDrafts();
+  if (!saved) return "storage";
+  if (wasDeleted(task)) return "changed";
+  // A later CLI submission may own both the original words and the quote appended to them.
+  const attempted = saved.cliAttempts?.[task];
+  if (settling && attempted && attempted !== settling.stamp) return "changed";
+  if ((saved.text[task] ?? "") !== (text[task] ?? "") || saved.stamps?.[task] !== stampOf(task)) return "changed";
+  const mark = text[task] ? marks[task] : undefined;
+  return !mark?.late && !sameMark(saved.marks[task], mark) ? "changed" : "same";
 }
 
 /** A moved task can drop the local quote parts only after the terminal draft reached storage. */
@@ -439,6 +440,7 @@ export function dropDrafts(tasks: ReadonlySet<string>): void {
   useDraftCopies.setState(({ copies, failed }) => ({ copies: omit(copies, tasks), failed: omit(failed, tasks) }));
   for (const id of tasks) synchronized.delete(id);
   for (const id of tasks) published.delete(id);
+  for (const id of tasks) pendingAdditions.delete(id);
   for (const id of tasks) localEdits.delete(id);
   useDrafts.setState(({ text, marks, stamps, cliAttempts, moves, alternatives, revisions, added }) => ({
     text: omit(text, tasks),

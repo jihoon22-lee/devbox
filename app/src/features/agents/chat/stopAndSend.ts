@@ -2,13 +2,15 @@ import { create } from "zustand";
 import { type RpcClient, RpcError } from "../../../rpc/client";
 import type { AgentsError, TaskRef } from "../../../rpc/gen/rpc";
 import type { Seats } from "../delegation/SeatsDialog";
-import { markSending, sharedDraft, stampOf, useSending } from "../detail/drafts";
+import { checkedDrafts } from "../detail/draftStorage";
+import { composingDrafts, draftOf, markSending, sharedDraft, stampOf, useDrafts, useSending } from "../detail/drafts";
 import { writing } from "../detail/writing";
 import { contentKey } from "./content";
 import type { Feed } from "./feed";
+import { persistedImages } from "./parts/parts";
 import { canPost, written } from "./parts/status";
-import { keep, type Outgoing, outAs, outgoing, post, unsentText, withKept } from "./submission";
-import { holding, read, releaseStop, textHash, watchStop } from "./submitBook";
+import { covered, keep, type Outgoing, outAs, outgoing, post, unsentText, withKept } from "./submission";
+import { checkedBook, holding, releaseStop, textHash, watchStop } from "./submitBook";
 
 /** How long the answer may take to end. */
 const WAIT_MS = 10_000;
@@ -89,10 +91,33 @@ export async function stopAndSend(
       const state = sharedDraft(task);
       if (state === "storage") return;
       if (state !== "same" || stampOf(task) !== draft.stamp) return "changed" as const;
-      return watchStop(task, draft.stamp, textHash(key));
+      const { text, content } = draft;
+      // A whole name such as /review can acquire its mark only at this
+      // press. Preserve that choice before the first RPC, just as in post.
+      if (content.type === "command" && draft.lateText) {
+        const now = draftOf(task);
+        if (now.version !== draft.version || now.command !== content.name || !now.late || composingDrafts.has(task))
+          return "changed" as const;
+        const book = checkedBook();
+        if (!book) return;
+        const requestId = outAs(task, draft.lateText, book);
+        if (requestId) return { requestId };
+        useDrafts.getState().write(task, now.text, { name: content.name, origin: now.origin });
+        if (sharedDraft(task) !== "same") return;
+        draft = { ...draft, stamp: stampOf(task), version: draftOf(task).version };
+      }
+      return watchStop(task, draft.stamp, textHash(key), {
+        text,
+        command: content.type === "command" ? content.name : undefined,
+        images: content.type === "text" ? content.images : undefined,
+      });
     });
     if (!held || held === "changed") {
       last = { running: false, message: unsentText({ why: held ?? "storage" }) };
+      return;
+    }
+    if ("requestId" in held) {
+      last = { running: false, message: unsentText({ why: "uncertain" }), requestId: held.requestId };
       return;
     }
     stop = held;
@@ -132,26 +157,47 @@ export async function stopAndSend(
     }
     // Otherwise the stop was refused or its answer was lost.
   } finally {
-    if (last.message === UNCONFIRMED || last.message === NOT_SENT) {
-      // Another window may have reserved the same text meanwhile, out of the draft that they share.
+    const held = stop;
+    if (held) {
+      const failed = last.message === UNCONFIRMED || last.message === NOT_SENT;
+      // Another window may have reserved the same words since this press.
       const reserved = feed
         .conversation()
         ?.queue.items.some(({ id, content }) => !listed.has(id) && contentKey(content) === key);
-      // It was not sent now, but may have been before.
-      if (!reserved)
+      // Without a fresh read we cannot rule out the earlier delivery.
+      let pending = held.pending;
+      const kept = await writing(() => {
+        const book = checkedBook() ?? checkedBook();
+        if (!book) return;
+        if (pending && !book.sent.some((row) => row.requestId === pending && row.unresolved !== 0)) pending = undefined;
+        const active = holding(book, held);
+        const result =
+          active && failed && !reserved ? keep(feed, draft, held.pending, held.copy && held.key, book) : undefined;
+        // An edit in memory can disappear on close. Release an unsent copy
+        // only once the saved draft has it or another window took it.
+        if (active && held.copy && !reserved) {
+          const saved = checkedDrafts();
+          if (
+            !saved ||
+            composingDrafts.has(task) ||
+            saved.inputs?.[task] !== undefined ||
+            !covered((saved.text[task] ?? "").trim(), held.copy.text) ||
+            (held.copy.images?.length && !persistedImages(task, held.copy.images))
+          )
+            return result;
+        }
+        releaseStop(held, book);
+        return result;
+      });
+      if (failed && pending) {
+        const stopped = last.message === UNCONFIRMED ? "중단을 확인하지 못했습니다." : "답변을 중단했습니다.";
         last = {
           running: false,
-          message: withKept(
-            last.message,
-            await writing(() => {
-              if (stop && !holding(read(), stop)) return;
-              return keep(feed, draft, outAs(task, key));
-            }),
-          ),
+          requestId: pending,
+          message: `${stopped} 이전 전송 ${unsentText({ why: "uncertain" })}`,
         };
+      } else if (failed && last.message) last = { running: false, message: withKept(last.message, kept) };
     }
-    const held = stop;
-    if (held) await writing(() => releaseStop(held));
     release();
     markSending(task, false);
     put(task, last);

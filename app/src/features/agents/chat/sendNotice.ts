@@ -1,5 +1,24 @@
-import type { RpcError } from "../../../rpc/client";
+import { RpcError } from "../../../rpc/client";
 import { messageText } from "../../../rpc/messages";
+
+export class Blocked extends Error {
+  constructor(readonly why: "checking" | "storage" | "changed") {
+    super(why);
+  }
+}
+
+export const asRpcError = (error: unknown) => (error instanceof RpcError ? error : new RpcError("internal"));
+
+/** A failed request with an unknown outcome still needs its original number. */
+export const unanswered = (error: RpcError) =>
+  error.code === "connection_lost" ||
+  error.code === "cancelled" ||
+  error.code === "result_unknown" ||
+  error.code === "internal";
+
+export const asksAgain = (error: unknown) =>
+  error instanceof RpcError &&
+  (error.code === "agents.folder_trust" || error.code === "agents.work_running" || error.code === "agents.seats_full");
 
 /**
  * Where a text went that the draft does not have any more: to the list of those that may have arrived, or to the end

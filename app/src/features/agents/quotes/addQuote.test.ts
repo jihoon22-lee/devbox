@@ -31,6 +31,30 @@ beforeEach(() => {
   useDrafts.setState({ text: {}, marks: {}, revisions: {} });
 });
 
+test("a temporary read failure cannot bypass the latest shared draft's byte limit", async () => {
+  const { client } = daemon();
+  const key = "devbox.agentDrafts";
+  const shared = JSON.stringify({ state: { text: { a: "a".repeat(INPUT_BYTES) } }, version: 0 });
+  localStorage.setItem(key, shared);
+  const read = Storage.prototype.getItem;
+  let blocked = true;
+  const fault = vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, name) {
+    if (name === key && blocked) {
+      blocked = false;
+      throw new Error("read failed");
+    }
+    return read.call(this, name);
+  });
+  try {
+    expect(await addQuote(client, chatTask("a"), { source: build, raw: "내용" })).toBe("storage");
+  } finally {
+    fault.mockRestore();
+  }
+  expect(await addQuote(client, chatTask("a"), { source: build, raw: "내용" })).toBe("tooLong");
+  expect(partsOf("a").quotes).toHaveLength(0);
+  expect(localStorage.getItem(key)).toBe(shared);
+});
+
 test("a masked quote cannot be compared with the original", async () => {
   const { client } = daemon();
   const raw = `a\nkey = ${SECRET}`;
@@ -262,6 +286,39 @@ test("a failed CLI quote write can be retried without a second copy", async () =
   expect(draftOf("c").text).toBe("보존");
   expect(await addQuote(client, task("c"), picked)).toBe("added");
   expect(draftOf("c").text).toBe("보존\n" + terminalText(build, "글"));
+});
+
+test("a CLI quote already in storage is acknowledged once after a failed readback", async () => {
+  const { client } = daemon();
+  useDrafts.getState().set("c", "보존");
+  const read = Storage.prototype.getItem;
+  const write = Storage.prototype.setItem;
+  let written = false;
+  const save = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+    write.call(this, key, value);
+    if (key === draftKey) written = true;
+  });
+  const fault = vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, key) {
+    if (written && key === draftKey) throw new Error("unconfirmed");
+    return read.call(this, key);
+  });
+  const picked = { source: build, raw: "글" };
+  try {
+    expect(await addQuote(client, task("c"), picked)).toBe("storage");
+  } finally {
+    save.mockRestore();
+    fault.mockRestore();
+  }
+  const saved = () => JSON.parse(localStorage.getItem(draftKey)!).state;
+  const once = "보존\n" + terminalText(build, "글");
+  const stamp = saved().stamps.c;
+  expect(saved().text.c).toBe(once);
+  expect(await addQuote(client, task("c"), picked)).toBe("added");
+  expect(draftOf("c").text).toBe(once);
+  expect(saved().stamps.c).toBe(stamp);
+  expect(await addQuote(client, task("c"), picked)).toBe("added");
+  expect(draftOf("c").text).toBe(once + terminalText(build, "글"));
+  expect(saved().stamps.c).not.toBe(stamp);
 });
 
 test("a failed chat quote write leaves no duplicate on retry", async () => {
