@@ -7,13 +7,16 @@
   /* Without it the frame of a focused link, which is so wide, is cut off at the side. */
   overflow-clip-margin: 3px;
 }
-/* Tab can reach a link or path below the estimated height of a wrapped preview. */
-.part[data-pending-part]:focus-within {
+/* Tab, a drag or Find can reach words below the estimated height of a wrapped preview. */
+.part[data-pending-part]:focus-within,
+.part[data-pending-part][data-selecting] {
   min-height: max-content;
 }
 /* A code button replaces its keyboard placeholder before nearby chunks have been measured.
    Lay out this part when the browser scrolls to the focused control. */
-.part[data-full]:focus-within > .chunk {
+.part[data-full]:focus-within > .chunk,
+.part[data-pending-part][data-selecting],
+.part[data-pending-part][data-selecting] > .chunk {
   content-visibility: visible;
   contain: content;
 }

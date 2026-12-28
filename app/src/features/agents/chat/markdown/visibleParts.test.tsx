@@ -297,7 +297,7 @@ it.each([true, false])("keeps the selected text between two distant endpoints (f
   expect(Boolean(middle!.querySelector("table"))).toBe(!formatted);
 });
 
-it("keeps headings, paths and links in order without mounting distant tables or code controls", () => {
+it("keeps headings, paths and links in order without mounting distant tables or code controls", async () => {
   const text = "[first](https://first.example)\n\nsrc/a.ts\n\n" + mixed + "[last](https://last.example)";
   const { container } = render(<Markdown text={text} open keep="9:answer" onPath={() => {}} />);
   expect(container.querySelectorAll("table").length).toBeLessThan(30);
@@ -318,7 +318,7 @@ it("keeps headings, paths and links in order without mounting distant tables or 
   show(part, false);
   expect(document.activeElement).toBe(path);
   expect(part.querySelector("table")).not.toBeNull();
-  act(() => path.blur());
+  await act(async () => path.blur());
   expect(part.querySelector("table")).toBeNull();
 });
 
@@ -424,7 +424,7 @@ it("keeps the browser's find selection until its highlighted words are released"
   expect(first.querySelector("li")?.textContent).toContain("item 0 ");
 });
 
-it("preserves a pressed paragraph while crossing the threshold and a focused copy control off screen", () => {
+it("preserves a pressed paragraph while crossing the threshold and a focused copy control off screen", async () => {
   const head = "read here\n\n~~~\nfirst\n~~~\n\n";
   const answer = (text: string) => <Markdown text={text} open keep="17:answer" />;
   const { container, rerender } = render(answer(head));
@@ -441,7 +441,7 @@ it("preserves a pressed paragraph while crossing the threshold and a focused cop
   copy.focus();
   show(first, false);
   expect(document.activeElement).toBe(copy);
-  act(() => copy.blur());
+  await act(async () => copy.blur());
   expect(copy.isConnected).toBe(false);
 });
 
@@ -568,7 +568,7 @@ it("keeps the next link when focus moves inside a preview awaiting expansion", (
   expect(first).toHaveAttribute("data-pending-part");
 });
 
-it("resumes keyboard navigation at the first and last copy controls of an offscreen code group", () => {
+it("resumes keyboard navigation at the first and last copy controls of an offscreen code group", async () => {
   const { container } = render(
     <>
       <button type="button" id="before">
@@ -590,7 +590,7 @@ it("resumes keyboard navigation at the first and last copy controls of an offscr
   expect(document.activeElement?.textContent).toBe("복사");
   expect(document.activeElement?.closest("[data-chunk]")?.querySelector("pre")?.textContent).toBe("x = 0;");
   show(part, false);
-  focus(container.querySelector("#after"));
+  await act(async () => focus(container.querySelector("#after")));
   expect(part.querySelector("pre")).toBeNull();
   focus(part.querySelector("button"));
   expect(document.activeElement?.textContent).toBe("복사");
