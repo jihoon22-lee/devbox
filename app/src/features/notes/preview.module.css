@@ -128,3 +128,8 @@
   content-visibility: auto;
   white-space: pre-wrap;
 }
+.previewBody [data-reading-section][data-resting][data-selection-end] {
+  min-height: max-content;
+  content-visibility: visible;
+  overflow-wrap: anywhere;
+}

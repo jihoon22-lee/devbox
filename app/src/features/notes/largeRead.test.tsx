@@ -143,6 +143,64 @@ function lastBlock(markup: string) {
   return { last, away, show };
 }
 
+test("finding the end of resting code lets only selection endpoints grow without replacing their text", () => {
+  const code = "    " + "가나다라 ".repeat(500) + "변수끝\n";
+  const edge = { source: "~~~\n" + code + "~~~", html: `<pre><code>${code}</code></pre>` };
+  const { source, html } = compact(edge);
+  const selection = window.getSelection()!;
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+  try {
+    let blocks!: ReadBlock[];
+    const view = render(
+      <RenderedPreview
+        result={{ html, mermaid: [] }}
+        callouts
+        tabIndex={0}
+        onDrawn={(rows) => {
+          blocks = rows;
+        }}
+      />,
+    );
+    const root = view.getByRole("region");
+    root.focus();
+    const boxes = [...root.querySelectorAll<HTMLElement>("[data-reading-section]")];
+    vi.spyOn(root, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 700, 480));
+    boxes.forEach((box, i) => {
+      vi.spyOn(box, "getBoundingClientRect").mockReturnValue(new DOMRect(0, i * 1200, 700, 1200));
+    });
+    const update = () => {
+      document.dispatchEvent(new Event("selectionchange"));
+      vi.advanceTimersToNextFrame();
+    };
+    const last = boxes.at(-1)!;
+    const estimate = last.style.height;
+    const text = last.firstChild as Text;
+    const offset = code.indexOf("변수끝");
+    selection.setBaseAndExtent(text, offset, text, offset + 3);
+    update();
+    expect(last).toHaveAttribute("data-selection-end");
+    expect(last).toHaveAttribute("data-resting");
+    expect(selection.anchorNode).toBe(text);
+    expect(selection.toString()).toBe("변수끝");
+    expect(pickedBlocks(root, blocks, linesOf(source))).toBe(edge.source);
+    const earlier = boxes[2]!;
+    selection.extend(earlier.firstChild!, 0);
+    update();
+    expect([...root.querySelectorAll("[data-selection-end]")]).toEqual([earlier, last]);
+    expect(boxes[3]).toHaveAttribute("data-resting");
+    selection.collapse(text, offset);
+    update();
+    expect(root.querySelector("[data-selection-end]")).toBeNull();
+    expect(last.style.height).toBe(estimate);
+    expect(root).toHaveFocus();
+    expect(root.scrollTop).toBe(0);
+    view.unmount();
+  } finally {
+    selection.removeAllRanges();
+    vi.useRealTimers();
+  }
+});
+
 test("resting code preserves leading blanks and tabs across a round trip", () => {
   const code = "    first\n\tchild\n        next & more\n";
   const { last, show, away } = lastBlock(`<pre><code>${code.replace("&", "&amp;")}</code></pre>`);

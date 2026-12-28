@@ -124,6 +124,7 @@ export function readWindow(
     active.add(i);
     slot.cancel = draw(box) || undefined;
   }
+  const expanded = new Set<HTMLElement>();
   let initialized = false;
   const refresh = (first: number, last: number, anchor?: HTMLElement, atEnd = false) => {
     if (!initialized) {
@@ -135,15 +136,35 @@ export function readWindow(
     // Replacing descendants between the two endpoints preserves the range.
     // Pinning every section it crosses would grow the DOM with each drag.
     const selection = host.ownerDocument.getSelection();
-    const endpoint = (box: HTMLElement) =>
-      selection && !selection.isCollapsed && (box.contains(selection.anchorNode) || box.contains(selection.focusNode));
+    const endpoints = new Set<HTMLElement>();
+    if (selection && !selection.isCollapsed) {
+      for (let node of [selection.anchorNode, selection.focusNode]) {
+        while (node && node.parentNode !== host) node = node.parentNode;
+        if (node instanceof HTMLElement) endpoints.add(node);
+      }
+    }
     for (const index of active) {
       const { part, box } = slots[index]!;
-      if ((index >= first && index <= last) || box.contains(host.ownerDocument.activeElement) || endpoint(box))
+      if ((index >= first && index <= last) || box.contains(host.ownerDocument.activeElement) || endpoints.has(box))
         continue;
       // Measure old sections together before changing the tree.
       if (box.offsetHeight) part.height = box.offsetHeight;
       removed.push(index);
+    }
+    // Find can select a wrapped line below the estimated height. Give only
+    // its endpoints room, keeping the native range and source offsets intact.
+    let resized = false;
+    for (const box of expanded) {
+      if (endpoints.has(box)) continue;
+      expanded.delete(box);
+      box.removeAttribute("data-selection-end");
+      resized = true;
+    }
+    for (const box of endpoints) {
+      if (expanded.has(box) || !box.hasAttribute("data-resting")) continue;
+      expanded.add(box);
+      box.dataset.selectionEnd = "";
+      resized = true;
     }
     let changed = removed.length > 0;
     for (const index of removed) {
@@ -164,17 +185,19 @@ export function readWindow(
       active.delete(index);
     }
     for (let i = Math.max(0, first); i <= Math.min(slots.length - 1, last); i++) {
-      if (active.has(i) || endpoint(slots[i]!.box)) continue;
+      if (active.has(i) || endpoints.has(slots[i]!.box)) continue;
       materialize(i);
       changed = true;
     }
-    if (!changed) return false;
-    marks.length = 0;
-    for (const slot of slots) {
-      if (slot.blocks?.length) for (const block of slot.blocks) marks.push(block);
-      else marks.push(slot.mark);
+    if (!changed && !resized) return false;
+    if (changed) {
+      marks.length = 0;
+      for (const slot of slots) {
+        if (slot.blocks?.length) for (const block of slot.blocks) marks.push(block);
+        else marks.push(slot.mark);
+      }
+      invalidateBlocks(marks);
     }
-    invalidateBlocks(marks);
     if (atEnd) end.restore();
     else if (anchor && saved !== undefined) {
       const height = viewport.getBoundingClientRect().height;
@@ -275,6 +298,7 @@ export function readWindow(
       marks.length = 0;
       slots.length = 0;
       active.clear();
+      expanded.clear();
       host.replaceChildren();
     },
   };
