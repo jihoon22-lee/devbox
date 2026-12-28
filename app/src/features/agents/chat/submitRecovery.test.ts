@@ -68,7 +68,7 @@ async function open() {
         resolve(queued(id));
         return done;
       },
-      fail: (code: "connection_lost" | "agents.chat_changed") => {
+      fail: (code: "connection_lost" | "agents.chat_changed" | "result_unknown" | "request_capacity") => {
         reject(new rpc.RpcError(code));
         return done;
       },
@@ -79,6 +79,42 @@ async function open() {
 
 beforeEach(() => localStorage.clear());
 afterEach(() => vi.restoreAllMocks());
+
+test.each([true, false])("capacity refusal keeps an earlier unknown delivery visible (%s)", async (retry) => {
+  const client = await open();
+  client.write(first);
+  const initial = await client.begin();
+  if (retry) await initial.fail("result_unknown");
+  const latest = retry ? await client.begin() : initial;
+  expect(latest.id).toBe(initial.id);
+  const result = await latest.fail("request_capacity");
+  if (!result || !("notice" in result)) throw new Error("missing refusal");
+  const message = client.unsentText(result.notice);
+  if (retry) {
+    expect(message).toContain("결과 확인 필요");
+    expect(message).not.toContain("잠시 뒤 다시 시도");
+    expect(result.notice.requestId).toBe(initial.id);
+    expect((await open()).outAs(task, first)).toBe(initial.id);
+  } else {
+    expect(message).toContain("새 요청을 실행하지 않았습니다");
+    expect(message).not.toContain("결과 확인 필요");
+    expect((await open()).outAs(task, first)).toBeUndefined();
+  }
+});
+
+test("a first capacity refusal with an unwritable receipt does not claim an earlier send", async () => {
+  const client = await open();
+  client.write(first);
+  const press = await client.begin();
+  atQuota(true);
+  const result = await press.fail("request_capacity");
+  if (!result || !("notice" in result)) throw new Error("missing refusal");
+  const message = client.unsentText(result.notice);
+  expect(message).toContain("결과 확인 필요");
+  expect(message).not.toContain("이전 전송");
+  expect(client.draftOf(task).text).toBe(first);
+  expect(client.outAs(task, first)).toBe(press.id);
+});
 
 const duringTurn = (id: string | null) => ({
   ...feed,

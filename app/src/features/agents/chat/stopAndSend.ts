@@ -24,6 +24,7 @@ interface Run {
   seats?: Seats;
   /** The request that `message` is about, which may still have arrived. */
   requestId?: string;
+  pendingAfterRefusal?: true;
   /** The instruction was taken and goes to the tool now. */
   sent?: boolean;
 }
@@ -142,11 +143,11 @@ export async function stopAndSend(
       );
       if (done && "notice" in done) {
         const { notice } = done;
-        const { why } = notice;
+        const { why, requestId, pendingAfterRefusal } = notice;
         last =
           typeof why !== "string" && why.code === "agents.seats_full" && why.detail
             ? { running: false, seats: why.detail as Seats }
-            : { running: false, message: unsentText(notice), requestId: notice.requestId };
+            : { running: false, message: unsentText(notice), requestId, pendingAfterRefusal };
       } else last = { running: false, sent: !!done && done.how !== "queue" };
     }
   } catch (error) {
