@@ -7,12 +7,12 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::sync::Mutex;
+use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 
 type Last = Option<(Instant, RunSummary)>;
 #[derive(Default)]
-pub(crate) struct Meter(Arc<Mutex<Last>>);
+pub(crate) struct Meter(Arc<RwLock<Last>>);
 
 const WALK_BUDGET: Duration = Duration::from_secs(3);
 
@@ -64,6 +64,12 @@ fn logs(path: &Path, usage: &mut RunStorage, mut cancelled: impl FnMut(&RunStora
 }
 
 impl RuntimeService {
+    /// Samples can run together. Each excludes history counts and log walks.
+    pub async fn sample_process<T>(&self, sample: impl Future<Output = T>) -> T {
+        let _guard = self.storage.0.read().await;
+        sample.await
+    }
+
     pub(crate) async fn measure_storage(&self, path: PathBuf) -> R<RunSummary> {
         self.measure_with(move |usage, cancel| logs(&path, usage, |_| cancel.is_cancelled()))
             .await
@@ -76,7 +82,7 @@ impl RuntimeService {
         // Each service has one run directory. Concurrent windows share a
         // completed scan, while an explicit later sample always reads again.
         let requested = Instant::now();
-        let last = self.storage.0.clone().lock_owned().await;
+        let last = self.storage.0.clone().write_owned().await;
         if let Some((at, value)) = last.as_ref()
             && *at > requested
         {
@@ -120,6 +126,56 @@ impl RuntimeService {
 }
 
 #[cfg(test)]
+#[tokio::test]
+async fn process_samples_can_overlap_but_exclude_storage_until_cancelled() {
+    let f = crate::service_tests::Fixture::new().await;
+    let mut first = Box::pin(f.runs.sample_process(std::future::pending::<()>()));
+    tokio::select! {
+        biased;
+        () = &mut first => unreachable!(),
+        () = f.runs.sample_process(async {}) => {}
+        () = std::future::ready(()) => panic!("another window should be able to sample"),
+    }
+    assert!(f.runs.storage.0.try_write().is_err(), "storage must wait");
+    drop(first);
+    f.runs
+        .measure_storage(f.root.path().join("runs"))
+        .await
+        .expect("storage resumes after cancellation");
+}
+
+#[cfg(test)]
+#[test]
+fn process_sample_waits_for_a_dropped_storage_requests_database_read() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .expect("runtime");
+    runtime.block_on(async {
+        let f = crate::service_tests::Fixture::new().await;
+        // Hold the sole blocking worker so the dropped request leaves Db::read queued.
+        let (release, wait) = std::sync::mpsc::channel();
+        let barrier = tokio::task::spawn_blocking(move || wait.recv().expect("released"));
+        tokio::select! {
+            biased;
+            _ = f.runs.measure_storage(f.root.path().join("runs")) => panic!("read is queued"),
+            () = std::future::ready(()) => {}
+        }
+        let mut sample = std::pin::pin!(f.runs.sample_process(async {}));
+        let blocked = tokio::select! {
+            biased;
+            () = &mut sample => false,
+            () = std::future::ready(()) => true,
+        };
+        release.send(()).expect("release");
+        barrier.await.expect("barrier");
+        assert!(blocked, "sample started before the detached database read");
+        sample.await;
+    });
+}
+
+#[cfg(test)]
 #[test]
 fn cancelled_log_walk_skips_even_the_directory_probe() {
     let file = tempfile::NamedTempFile::new().expect("owned file");
@@ -145,7 +201,7 @@ async fn dropped_storage_request_stops_log_walk_without_caching_partial_usage() 
     let path = runs.clone();
     let (paused, waiting) = oneshot::channel();
     let (release, resume) = std::sync::mpsc::channel();
-    let (report, observed) = oneshot::channel();
+    let (report, mut observed) = oneshot::channel();
     let request = f.runs.measure_with(move |usage, cancel| {
         let mut paused = Some(paused);
         logs(&path, usage, |progress| {
@@ -165,17 +221,16 @@ async fn dropped_storage_request_stops_log_walk_without_caching_partial_usage() 
         _ = request => panic!("walk completed without checking cancellation between logs"),
         ready = waiting => ready.expect("paused between logs"),
     }
-    assert!(f.runs.storage.0.try_lock().is_err());
+    assert!(f.runs.storage.0.try_read().is_err());
 
-    // Queue the cache inspection and next window before resuming the worker.
-    let ((), next, stopped) = tokio::join!(biased;
-        async { assert!(f.runs.storage.0.lock().await.is_none()) },
+    // The CPU sample must not start until the detached worker has reported its result.
+    let (stopped, (), next, ()) = tokio::join!(biased;
+        f.runs.sample_process(async { observed.try_recv() }),
+        async { assert!(f.runs.storage.0.read().await.is_none()) },
         f.runs.measure_storage(runs),
-        async {
-            release.send(()).expect("resume walk");
-            observed.await.expect("walk result")
-        },
+        async { release.send(()).expect("resume walk") },
     );
+    let stopped = stopped.expect("walk completed before sampling");
     assert_eq!((stopped.log_files, stopped.partial), (1, false));
     let next = next.expect("fresh sample").storage.expect("logs");
     assert_eq!((next.log_files, next.partial), (2, false));
