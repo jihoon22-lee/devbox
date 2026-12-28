@@ -6,6 +6,7 @@ import { deletedEdit, pendingJournal } from "./drafts";
 import {
   browserTimers,
   createEffectRunner,
+  type EffectDeps,
   type EffectRunner,
   movedKey,
   type NoteHandoffProgress,
@@ -17,7 +18,7 @@ import { indexedDbJournal, keyId, type OfflineJournal } from "./offlineJournal";
 import { windowId } from "./windowId";
 
 export type DocumentsClient = Pick<RpcClient, "state" | "call" | "subscribe" | "onState">;
-export interface DocumentsDeps {
+export interface DocumentsDeps extends Pick<EffectDeps, "moveIssue"> {
   journal?: OfflineJournal;
   windowId?: string;
   timers?: Timers;
@@ -133,7 +134,6 @@ export interface DocumentsStore {
   /** Resolves once no effect is running (tests and shutdown). */
   settled(): Promise<void>;
 }
-
 const findIn = (docs: Record<string, Doc>, key: DocKey) => {
   const id = keyId(key);
   return Object.values(docs).find((doc) => keyId(doc.key) === id);
@@ -438,6 +438,7 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
       const own = createEffectRunner({
         client,
         journal,
+        moveIssue: deps.moveIssue,
         windowId: deps.windowId ?? windowId(),
         timers: deps.timers ?? browserTimers,
         dispatch: (id, event) => {

@@ -5,7 +5,7 @@ import { ProjectWire } from "../../projects/test-wire";
 import { useDrafts, useSending } from "../detail/drafts";
 import { chatTask, conversation, profiles } from "../test-fixtures";
 import { ChatTab } from "./ChatTab";
-import { forgetWindow, returned, returns } from "./submission";
+import { forgetWindow, returned, returns, textHash } from "./submission";
 import { sizedList } from "./testing";
 
 beforeEach(() => {
@@ -115,9 +115,45 @@ test.each(["초안으로 옮기기", "닫기"])("a window drawn anew only offers
   await screen.findByText(LOST);
   expect(screen.getByText("u의 글")).toBeInTheDocument();
   expect(useDrafts.getState().text.c).toBe("초안");
-  fireEvent.click(screen.getByRole("button", { name }));
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name })));
   expect(screen.queryByText(LOST)).not.toBeInTheDocument();
   expect(useDrafts.getState().text.c).toBe(name === "닫기" ? "초안" : "초안\n\nu의 글");
+});
+
+test.each(["초안으로 옮기기", "닫기"])("a stale submission's [%s] leaves a later withdrawal alone", async (name) => {
+  const chat = await lost();
+  chat.view.unmount();
+  chat.anew();
+  forgetWindow();
+  const key = "devbox.chatSubmits";
+  const text = "원래 보낸 글";
+  const sent = { task: "c", requestId: "u", how: "queue", hash: textHash(text), copy: { text }, unresolved: 1 };
+  localStorage.setItem(key, JSON.stringify({ sent: [sent], back: [] }));
+  await chat.open([]);
+  await screen.findByText(LOST);
+  expect(screen.getByText(text)).toBeInTheDocument();
+  const action = screen.getByRole("button", { name });
+  // The other window saw this reservation, edited it and started taking it back.
+  // This window's storage event is still in transit.
+  const next = { task: "c", instruction: "u", text: "다른 창에서 고친 예약", owner: "later" };
+  localStorage.setItem(key, JSON.stringify({ sent: [], back: [next] }));
+  await act(async () => void fireEvent.click(action));
+  expect(useDrafts.getState().text.c).toBe("초안");
+  expect(JSON.parse(localStorage.getItem(key)!).back).toEqual([next]);
+  expect(screen.getByText(next.text)).toBeInTheDocument();
+  expect(chat.wire.requests("agents.submit")).toHaveLength(0);
+});
+
+test("a late verdict for an earlier withdrawal never restores another owner's copy", async () => {
+  const chat = await lost();
+  await chat.dropped();
+  const key = "devbox.chatSubmits";
+  const next = { task: "c", instruction: "u", text: "u의 글", owner: "later" };
+  localStorage.setItem(key, JSON.stringify({ sent: [], back: [next] }));
+  await chat.read([]);
+  expect(useDrafts.getState().text.c).toBe("초안");
+  expect(JSON.parse(localStorage.getItem(key)!).back).toEqual([next]);
+  await screen.findByText(LOST);
 });
 
 test("a window that did not ask only offers a returned text", async () => {
@@ -128,7 +164,7 @@ test("a window that did not ask only offers a returned text", async () => {
   await chat.read([]);
   await screen.findByText(LOST);
   expect(useDrafts.getState().text.c).toBe("초안");
-  fireEvent.click(screen.getByRole("button", { name: "초안으로 옮기기" }));
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: "초안으로 옮기기" })));
   expect(useDrafts.getState().text.c).toBe("초안\n\nu의 글");
 });
 

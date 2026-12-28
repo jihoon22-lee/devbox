@@ -172,6 +172,28 @@ pub(crate) fn checked_plan(
     Ok(plan)
 }
 
+impl crate::AgentsService {
+    /// Verify the window's plan both before asking about work and after flushing the host.
+    pub(super) fn confirmed_move_profile(
+        &self,
+        task: &AgentTask,
+        chat: &ChatRow,
+        expected: &str,
+    ) -> Result<(ToolProfile, Family)> {
+        let (profile, family) = self.chat_profile(task, &chat.record.tool)?;
+        let checked = checked_plan(chat, &profile, family, task, &self.paths.home, None)?;
+        if expected != checked.plan {
+            return Err(AgentsError::StateChanged {
+                head: checked.plan,
+                base: String::new(),
+                unmerged: 0,
+            }
+            .into());
+        }
+        Ok((profile, family))
+    }
+}
+
 impl crate::AgentProfiles {
     pub(crate) fn for_start(items: Vec<ToolProfile>) -> Self {
         let handover_blocked = items
@@ -373,6 +395,73 @@ mod codex_switch;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_stale_terminal_plan_is_rejected_before_asking_about_new_work() {
+        use crate::chat::terminal_fixture::{CODEX, Place, asked, domain};
+
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let place = Place::new().await;
+        place.chat(&id, &CODEX).await;
+        let svc = &place.f.svc;
+        let job = async || {
+            // Wait until the process has finished exec before reading its identity.
+            let mut child = tokio::process::Command::new("/usr/bin/python3")
+                .args([
+                    "-IS",
+                    "-c",
+                    "import time; print(flush=True); time.sleep(60)",
+                ])
+                .stdout(std::process::Stdio::piped())
+                .env("DEVBOX_AGENT_ID", &id)
+                .env("DEVBOX_INSTANCE", svc.paths.instance.as_str())
+                .kill_on_drop(true)
+                .spawn()
+                .expect("owned job");
+            let mut ready = child.stdout.take().expect("owned pipe");
+            tokio::io::AsyncReadExt::read_u8(&mut ready)
+                .await
+                .expect("ready");
+            child
+        };
+        let mut first = job().await;
+        let mut request = asked(svc, &id).await.expect("plan");
+        let AgentsError::WorkRunning {
+            state, total: 1, ..
+        } = domain(svc.leave_chat(&request).await)
+        else {
+            panic!("the first job needs consent");
+        };
+        request.stop_running = true;
+        request.confirmed = Some(state);
+
+        // Both approvals lapse while the work dialog is open, in the same generation.
+        let mut second = job().await;
+        place
+            .f
+            .write(&id, |_, chat, _| {
+                chat.record.settings_version += 1;
+                Ok(())
+            })
+            .await;
+        let current = asked(svc, &id).await.expect("updated plan");
+        assert_eq!(current.generation, request.generation);
+        assert_ne!(current.plan, request.plan);
+        assert!(matches!(
+            domain(svc.leave_chat(&request).await),
+            AgentsError::StateChanged { head, .. } if head == current.plan
+        ));
+        request.plan = current.plan;
+        assert!(matches!(
+            domain(svc.leave_chat(&request).await),
+            AgentsError::WorkRunning { total: 2, .. }
+        ));
+        for child in [&mut first, &mut second] {
+            assert!(child.try_wait().expect("job").is_none());
+            child.kill().await.expect("cleanup");
+        }
+        assert!(place.starts(&CODEX).is_empty());
+    }
 
     #[test]
     fn an_opencode_handover_excludes_project_settings_even_without_a_chat() {

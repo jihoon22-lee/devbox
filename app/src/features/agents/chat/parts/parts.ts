@@ -2,8 +2,10 @@
 // stored now and leaves the other tasks as they are. The bytes of an image are never in here.
 import { create } from "zustand";
 import type { ChatImage } from "../../../../rpc/gen/rpc";
+import { writing, writingNow } from "../../detail/writing";
 import { markDeleted, wasDeleted } from "../../history/deleted";
 import type { Quote, QuoteSource } from "../../quotes/quote";
+import type { SentParts } from "../submitAttempts";
 
 export interface DraftParts {
   images: ChatImage[];
@@ -15,7 +17,7 @@ type Parts = Record<string, DraftParts>;
 
 const KEY = "devbox.agentParts";
 const NONE: DraftParts = { images: [], pending: [], quotes: [] };
-/** Shared state at the last failed write. Apply local edits only over their original version. */
+/** The version on which this window's pending changes were made. */
 const unsaved = new Map<string, { base: DraftParts; asked?: DraftParts }>();
 
 export { wasDeleted };
@@ -151,23 +153,72 @@ function withOwn(parts: Parts, task: string, own: DraftParts): Parts {
 const without = (parts: Parts, tasks: ReadonlySet<string>): Parts =>
   Object.fromEntries(Object.entries(parts).filter(([task]) => !tasks.has(task)));
 
+function withoutSent({ images, pending, quotes }: DraftParts, gone: SentParts) {
+  return {
+    images: images.filter(({ id }) => !gone.images.includes(id)),
+    pending,
+    quotes: quotes.filter(({ id, edit }) => !gone.quotes.includes(id) || (gone.edits && gone.edits[id] !== edit)),
+  };
+}
+
+type QuoteChange = { quote: Quote; note?: string };
+
+/** Storage may have advanced since the row was rendered. Stage each edit or
+ * removal on the displayed quote, retaining the base through further input. */
+function stageQuote(task: string, mine: DraftParts, { quote, note }: QuoteChange): DraftParts {
+  const index = mine.quotes.findIndex((q) => q.id === quote.id);
+  const at = index < 0 ? mine.quotes.length : index;
+  const quotes = mine.quotes.slice();
+  if (!unsaved.has(task)) {
+    quotes[at] = quote;
+    unsaved.set(task, { base: { ...mine, quotes: quotes.slice() } });
+  }
+  if (note === undefined) quotes.splice(at, 1);
+  else quotes[at] = { ...quote, note, edit: crypto.randomUUID() };
+  return { ...mine, quotes };
+}
+
+/** Show the saved comments that the pending choice can replace, including removals. */
+export function disputedQuotes(task: string) {
+  const local = unsaved.get(task);
+  const saved = local?.asked;
+  if (!local || !saved) return [];
+  return local.base.quotes.flatMap((quote, index) => {
+    const mine = partsOf(task).quotes.find((q) => q.id === quote.id);
+    const other = saved.quotes.find((q) => q.id === quote.id);
+    if (JSON.stringify(mine) === JSON.stringify(quote) || JSON.stringify(mine) === JSON.stringify(other)) return [];
+    return [{ quote, at: index + 1, removed: !mine, other }];
+  });
+}
+
 export const useParts = create<{
   parts: Parts;
   conflicts: Record<string, boolean | "again">;
   resolve(task: string, keep: boolean): void;
-  /** `now` is what is stored now, also by another window. */
-  change(task: string, change: (now: DraftParts) => DraftParts, requireStorage?: boolean): void;
+  /** Functions operate on the latest selection. A comment or removal is relative to the rendered quote. */
+  change(task: string, change: ((now: DraftParts) => DraftParts) | QuoteChange, requireStorage?: boolean): void;
   /** Takes away what went out with an instruction that was accepted. What was added since stays. */
-  sent(task: string, gone: { images: string[]; quotes: string[]; edits?: Record<string, string | undefined> }): void;
+  sent(task: string, gone: SentParts): void;
   /** Takes away all of these tasks for good. Their records were deleted. */
   forget(tasks: string[]): void;
 }>()((set, get) => ({
   parts: stored() ?? {},
   conflicts: {},
   resolve: (task, keep) => {
-    const all = stored();
     const local = unsaved.get(task);
-    if (!all || !local?.asked || wasDeleted(task)) return;
+    if (!local?.asked || wasDeleted(task)) return;
+    if (!writingNow()) {
+      // Two presses can wait behind one write. Neither accepts a newer
+      // question, or discards typing that followed the press.
+      const { asked } = local;
+      const mine = get().parts[task];
+      return void writing(() => {
+        if (unsaved.get(task) === local && local.asked === asked && get().parts[task] === mine)
+          get().resolve(task, keep);
+      });
+    }
+    const all = stored();
+    if (!all) return;
     const shared = all[task] ?? NONE;
     if (!same(shared, local.asked)) {
       local.asked = shared;
@@ -181,48 +232,75 @@ export const useParts = create<{
   },
   change: (task, change, requireStorage) => {
     if (wasDeleted(task)) return;
+    if (requireStorage && !writingNow()) return void writing(() => get().change(task, change, true));
     const held = get().parts;
     const all = stored();
+    const current = held[task] ?? NONE;
+    const mine = typeof change === "function" ? current : stageQuote(task, current, change);
     const local = unsaved.get(task);
     const shared = (all ?? held)[task] ?? NONE;
     // Keep the original base and this window's changes separate from the other
     // window's additions while the question is open.
-    let now = shared;
+    let now = all ? shared : mine;
     if (all && local && !local.asked) {
-      now = recovered(shared, local.base, held[task], () => {
+      now = recovered(shared, local.base, mine, () => {
         local.asked = shared;
       });
     }
     if (local?.asked) {
-      now = held[task] ?? NONE;
+      now = mine;
       if (!get().conflicts[task]) set({ conflicts: { ...get().conflicts, [task]: true } });
     }
-    const { images, pending, quotes } = change(now);
+    const { images, pending, quotes } = typeof change === "function" ? change(now) : now;
     const next = { images, pending, quotes };
     if (!same(next, now) || local) {
-      if (!local?.asked && all && (same(next, shared) || store(withOwn(all, task, next)))) unsaved.delete(task);
+      if (!local?.asked && all && (same(next, shared) || (writingNow() && store(withOwn(all, task, next)))))
+        unsaved.delete(task);
       else if (requireStorage) return;
       else if (!local?.asked) unsaved.set(task, { base: all ? shared : (local?.base ?? shared) });
     }
     if (!same(next, held[task])) set({ parts: withOwn(held, task, next) });
+    // A controlled text area must see its edit immediately. Reconcile that
+    // change over the latest shared selection once the lock is granted.
+    if (!writingNow() && all && unsaved.has(task) && !local?.asked)
+      void writing(() => get().change(task, (now) => now));
   },
-  sent: (task, gone) =>
-    get().change(task, ({ images, pending, quotes }) => ({
-      images: images.filter(({ id }) => !gone.images.includes(id)),
-      pending,
-      quotes: quotes.filter(({ id, edit }) => !gone.quotes.includes(id) || (gone.edits && gone.edits[id] !== edit)),
-    })),
+  sent: (task, gone) => get().change(task, (now) => withoutSent(now, gone)),
   forget: (tasks) => {
     const gone = new Set(tasks);
     markDeleted(tasks);
     for (const task of gone) unsaved.delete(task);
-    const all = stored();
-    if (all && tasks.some((task) => task in all)) store(without(all, gone));
+    void writing(() => {
+      const all = stored();
+      if (all && tasks.some((task) => task in all)) store(without(all, gone));
+    });
     set({ parts: without(get().parts, gone) });
   },
 }));
 
 export const partsOf = (task: string): DraftParts => useParts.getState().parts[task] ?? NONE;
+export const unsavedParts = (task: string) => unsaved.has(task);
+
+/** Drop the shared request number only after its particular images and quote
+ * versions have left the persistent selection. Newer edits stay. */
+export function settleParts(task: string, sent: SentParts, consumeText: () => boolean) {
+  const before = storedParts(task);
+  if (!before) return false;
+  useParts.getState().change(task, (now) => withoutSent(now, sent), true);
+  const all = stored();
+  const now = all?.[task] ?? NONE;
+  if (all && same(now, withoutSent(now, sent)) && consumeText()) return true;
+  // The text and its selection use different keys. Restore the selection
+  // before releasing the lock if the second write or verification failed.
+  if (!same(before, partsOf(task))) useParts.getState().change(task, () => before);
+  return false;
+}
+
+/** A restored image that exists only in memory still needs its recovery copy. */
+export function persistedImages(task: string, ids: string[]) {
+  const saved = stored()?.[task]?.images;
+  return ids.every((id) => saved?.some((image) => image.id === id));
+}
 
 /** A local fallback must never consume a receipt shared by all windows. */
 export function savedChildAnswer(task: string, quote: Quote) {

@@ -11,7 +11,7 @@ import { agentTaskKeys } from "../AgentData";
 import { wasDeleted } from "../chat/parts/parts";
 import { useAskFirst } from "../chat/useAskFirst";
 import { choiceFor } from "../delegation/pairs";
-import { latestDraft, putLast } from "../detail/drafts";
+import { continueInDraft } from "../detail/drafts";
 import { terminalTakesPrompt, useReceiver } from "../handover/ConfirmReceiver";
 import { rememberProfile } from "../lastProfile";
 import { AloneDialog } from "../past/AloneDialog";
@@ -262,7 +262,15 @@ export function useStart(
         if (error.code === "agents.conversation_held") {
           const { task } = error.detail as { task: string };
           if (wasDeleted(task)) return;
-          if (sent.prompt) putLast(task, sent.prompt, latestDraft(task));
+          if (sent.prompt && !(await continueInDraft(task, sent.prompt))) {
+            useToasts.getState().push({
+              tone: "danger",
+              title: "다른 창의 작업에 지시문을 저장하지 못했습니다.",
+              body: "이 창에 지시문을 보관했습니다. 입력 중인 글과 저장 공간을 확인하세요.",
+            });
+            return;
+          }
+          if (wasDeleted(task)) return;
           clearSent(sent);
           useToasts.getState().push({ tone: "info", title: "다른 창에서 먼저 이어서 하고 있어 그 작업을 열었습니다." });
           onStarted(task);

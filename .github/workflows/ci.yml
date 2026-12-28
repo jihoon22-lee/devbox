@@ -17,12 +17,18 @@ jobs:
   # 바뀐 파일이 docs/ 와 루트 Markdown뿐이면 무거운 job을 건너뛴다(계획 갱신에 전체 CI를 돌리지 않음, 사용자 요청 2026-10-08). 단 docs/config.md와 THIRD_PARTY_NOTICES.md는 시험이 읽으므로 코드다.
   changes:
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
+        with:
+          # Keep merge bases, but fetch file contents only for actionlint and scope.
+          fetch-depth: 0
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/workflows/
+            /scripts/ci-scope.sh
       - uses: docker://rhysd/actionlint:1.7.11
       - id: diff
         env:
@@ -62,7 +68,7 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
-      matrix: { part: [agents, cli, rest] }
+      matrix: { part: [agents, cli-a, cli-b, rest] }
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -74,10 +80,8 @@ jobs:
       - run: command -v systemd-analyze
       - if: matrix.part == 'agents'
         run: python3 scripts/verify-resources.py -- cargo test -p devbox-agents -p devbox-harness --locked --no-fail-fast
-      - if: matrix.part == 'cli'
-        run: python3 scripts/verify-resources.py -- cargo build -p devbox-lsp --locked --example fake_lsp
-      - if: matrix.part == 'cli'
-        run: python3 scripts/verify-resources.py -- cargo test -p devbox-cli --locked --no-fail-fast
+      - if: matrix.part == 'cli-a' || matrix.part == 'cli-b'
+        run: python3 scripts/verify-resources.py -- python3 -B scripts/ci-cli.py ${{ matrix.part }}
       - if: matrix.part == 'rest'
         run: python3 scripts/verify-resources.py -- cargo test --workspace --locked --no-fail-fast --exclude devbox-agents --exclude devbox-harness --exclude devbox-cli
       - if: matrix.part == 'agents'
