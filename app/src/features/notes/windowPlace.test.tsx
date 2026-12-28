@@ -25,7 +25,9 @@ const paragraphs = Array.from({ length: 360 }, (_, i) => `문단 ${i} ${"글".re
 
 /** Give jsdom a scrolling page. The reader sets the height of the resting
  * sections. Each paragraph takes a known height once it is on screen. */
-function layout(page: HTMLElement, height: number, paragraph: number) {
+function layout(page: HTMLElement, height: number, paragraph: number, zoom = 1) {
+  // Scrolling uses layout pixels while a client rect includes the UI scale.
+  const rect = (top: number, size: number) => new DOMRect(0, top * zoom, 400 * zoom, size * zoom);
   const host = page.querySelector<HTMLElement>("[data-preview]")!;
   const fullTop = new WeakMap<Element, number>();
   const rows = () => [...page.querySelectorAll<HTMLElement>("[data-reading-section]")];
@@ -52,12 +54,12 @@ function layout(page: HTMLElement, height: number, paragraph: number) {
     const row = this.closest<HTMLElement>("[data-reading-section]");
     if (!row && this.parentElement === host) {
       if (!fullTop.has(this)) [...host.children].forEach((child, i) => fullTop.set(child, i * paragraph));
-      return new DOMRect(0, fullTop.get(this)! - page.scrollTop, 400, paragraph);
+      return rect(fullTop.get(this)! - page.scrollTop, paragraph);
     }
-    if (!row) return new DOMRect(0, 0, 400, height);
+    if (!row) return rect(0, height);
     const y = top(row) - page.scrollTop;
-    if (row === this) return new DOMRect(0, y, 400, size(row));
-    return new DOMRect(0, y + [...row.children].indexOf(this) * paragraph, 400, paragraph);
+    if (row === this) return rect(y, size(row));
+    return rect(y + [...row.children].indexOf(this) * paragraph, paragraph);
   });
   const frames = () => {
     for (let i = 0; i < 6; i++) vi.advanceTimersToNextFrame();
@@ -70,6 +72,34 @@ function layout(page: HTMLElement, height: number, paragraph: number) {
   frames();
   return { move, frames, rows, top };
 }
+
+const tasks = drawLines({ text: Array.from({ length: 360 }, (_, i) => "- [ ] 할 일 " + i).join("\n") });
+
+test("a tall section keeps the next controls at rest until they approach the screen", () => {
+  const view = render(<RenderedPreview callouts result={tasks} onDrawn={(_, prepare) => prepare?.(7)} />);
+  const page = view.getByRole("region");
+  const second = page.querySelector<HTMLElement>('[data-reading-section="1"]')!;
+  expect(second).toHaveAttribute("data-resting");
+  const { move, top } = layout(page, 650, 70);
+  expect(second.querySelector("input")).toBeNull();
+  move(top(second) - 800);
+  const input = second.querySelector("input");
+  expect(input).not.toBeNull();
+  expect(second.getBoundingClientRect().top).toBe(800);
+  // Moving a little past the preload boundary does not redraw the controls.
+  move(top(second) - 1400);
+  expect(second.querySelector("input")).toBe(input);
+  move(0);
+  expect(second).toHaveAttribute("data-resting");
+});
+
+test("the first screen fills even when a tall section is much shorter than estimated", () => {
+  const view = render(<RenderedPreview callouts result={tasks} />);
+  const page = view.getByRole("region");
+  const { rows } = layout(page, 650, 8);
+  const resting = rows().find((row) => row.hasAttribute("data-resting"));
+  expect(resting?.getBoundingClientRect().top).toBeGreaterThanOrEqual(page.clientHeight);
+});
 
 test("a jump to the end stays at the end when the last section is taller than estimated", () => {
   const view = render(<RenderedPreview callouts result={drawLines({ text: paragraphs })} />);
@@ -179,6 +209,44 @@ test("a split preview follows the same source paragraph across a redraw with new
   expect(place()?.getBoundingClientRect().top).toBe(-20);
   expect(page.querySelectorAll("p").length).toBeLessThan(200);
 });
+
+test.each([
+  { zoom: 1, height: 650, tail: 10, remaining: 50 },
+  ...[0.9, 1, 1.25, 1.5].map((zoom) => ({ zoom, height: 768, tail: 16, remaining: 30 })),
+])(
+  "a short final estimate keeps the anchor at $zoom scale with $tail items",
+  async ({ zoom, height, tail, remaining }) => {
+    const root = document.documentElement;
+    const previous = root.style.zoom;
+    try {
+      root.style.zoom = String(zoom);
+      const text = Array.from({ length: 144 + tail }, (_, i) => `- [ ] 할 일 ${i} ${"글".repeat(80)}`).join("\n");
+      const wire = new NotesWire();
+      wire.handlers["notes.render"] = drawLines;
+      holdNote("a.md", text);
+      const view = render(
+        <RpcProvider client={wire.client}>
+          <Preview path="a.md" onOpenNote={() => {}} />
+        </RpcProvider>,
+      );
+      const page = view.getByRole("region");
+      await waitFor(() => expect(page.querySelector("[data-resting]")).not.toBeNull());
+      const { move, rows, top, frames } = layout(page, Math.floor(height / zoom), 70, zoom);
+      move(page.scrollHeight);
+      move(top(rows()[4]!) - remaining);
+      const item = () => [...page.querySelectorAll("ul")].find((ul) => ul.textContent?.trim().startsWith("할 일 143 "));
+      expect(item()?.getBoundingClientRect().top).toBeCloseTo((remaining - 70) * zoom);
+      const before = item()!;
+      // Each item is estimated at 50 layout pixels, then expands to 70.
+      act(() => holdNote("a.md", text + "!"));
+      await waitFor(() => expect(before.isConnected).toBe(false));
+      frames();
+      expect(item()?.getBoundingClientRect().top).toBeCloseTo((remaining - 70) * zoom);
+    } finally {
+      root.style.zoom = previous;
+    }
+  },
+);
 
 test.each(["details", "16 KiB"])(
   "a split preview keeps the same line across the %s boundary both ways",

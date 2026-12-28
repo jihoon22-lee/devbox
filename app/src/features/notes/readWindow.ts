@@ -178,6 +178,17 @@ export function readWindow(
     }
     return true;
   };
+  function reveal(index: number) {
+    // The first frame checks the actual viewport. Until then, use the window
+    // height as an upper bound so preparing an anchor needs no extra layout.
+    const zoom = Number(host.ownerDocument.documentElement.style.zoom) || 1;
+    const height = Math.ceil((host.ownerDocument.defaultView?.innerHeight ?? 0) / zoom);
+    const tall = !initialized && height > 0 && slots[index]!.part.height > 2 * height;
+    // A short estimate can clamp a restored anchor to the end of the page.
+    // Measure that neighbour now so the next frame will not follow a false End.
+    const room = (slots[index + 1]?.part.height ?? 0) > height;
+    refresh(index - 1, tall && room ? index : index + 1);
+  }
   /** Last source boundary no later than the requested line. */
   const prepare = (at: number) => {
     if (!live) return;
@@ -189,7 +200,7 @@ export function readWindow(
       else high = mid;
     }
     // A late resize can ask for the same line again. Keep any other visible sections.
-    if (!active.has(low)) refresh(low - 1, low + 1);
+    if (!active.has(low)) reveal(low);
   };
   const atScreen = (y: number) => {
     let lo = 0,
@@ -209,9 +220,13 @@ export function readWindow(
       const rect = viewport.getBoundingClientRect();
       if (!live || !rect.height) return;
       const first = atScreen(rect.top);
+      const last = atScreen(rect.bottom);
       const atEnd = end.atEnd();
-      // Shorter sections can expose more of the page without a scroll event.
-      if (refresh(first - 1, atScreen(rect.bottom) + 1, slots[first]!.box, atEnd)) moved();
+      // Expand the next section a screen ahead. Keep it for another screen
+      // when moving back, so crossing the boundary repeatedly keeps controls.
+      const ahead = active.has(last + 1) ? 2 : 1;
+      const near = slots[last]!.box.getBoundingClientRect().bottom <= rect.bottom + ahead * rect.height;
+      if (refresh(first - 1, near ? last + 1 : last, slots[first]!.box, atEnd)) moved();
     });
   };
   const focus = (event: FocusEvent) => {
@@ -241,7 +256,7 @@ export function readWindow(
     prepare,
     // Let the reader restore its anchor before choosing a default window.
     start() {
-      if (live && !initialized) refresh(0, 1);
+      if (live && !initialized) reveal(0);
     },
     stop() {
       live = false;
