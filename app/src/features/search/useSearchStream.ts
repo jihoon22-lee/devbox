@@ -20,6 +20,7 @@ const empty = (): Snapshot => ({ groups: groups(), truncated: [], warnings: {} }
 export function useSearchStream(
   query: SearchQuery | undefined,
   chosen?: [string | undefined, Dispatch<SetStateAction<string | undefined>>],
+  previewFull?: (groups: SearchGroups) => boolean,
 ) {
   const { client, state, generation } = useRpcSession();
   const identity = JSON.stringify(query ?? null);
@@ -51,6 +52,7 @@ export function useSearchStream(
       const own = { busy: true, done: false, stream: undefined as ClientStream | undefined };
       run = own;
       const accumulated: Snapshot = empty();
+      let previewComplete = false;
       let pending = "";
       const decoder = new TextDecoder("utf-8", { fatal: true });
       const current = () => live && run === own;
@@ -95,7 +97,11 @@ export function useSearchStream(
                   groups: { ...accumulated.groups },
                   truncated: [...accumulated.truncated],
                 };
-                if (!successful.rev || chunk.done) setResult(snapshot);
+                // Skip only redundant previews. Keep validating and accumulating every chunk until done.
+                if (chunk.done || (!successful.rev && !previewComplete)) {
+                  setResult(snapshot);
+                  if (!chunk.done && previewFull) previewComplete = previewFull(snapshot.groups);
+                }
                 if (chunk.done) {
                   own.done = true;
                   own.busy = false;
@@ -151,7 +157,7 @@ export function useSearchStream(
       off();
       run?.stream?.end();
     };
-  }, [client, state, generation, identity]);
+  }, [client, state, generation, identity, previewFull]);
   return {
     ...result,
     selection,

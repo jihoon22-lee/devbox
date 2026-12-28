@@ -117,6 +117,92 @@ test("only the last edit starts a request at 20 ms and an edit ends an active st
   expect(streams).toHaveLength(2);
 });
 
+test("the 20 ms debounce includes the time spent clearing the old list", async () => {
+  const { streams, change } = await show([a]);
+  const list = screen.getByRole("listbox");
+  const remove = list.removeChild.bind(list);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  Object.defineProperty(list, "removeChild", {
+    value(child: Node) {
+      vi.advanceTimersByTime(8);
+      return remove(child);
+    },
+  });
+  change("ts");
+  expect(list.children).toHaveLength(0);
+  await advance(11);
+  expect(streams).toHaveLength(0);
+  await advance(1);
+  expect(streams).toHaveLength(1);
+});
+
+test("composition and clearing the field each cancel a pending lookup", async () => {
+  const { streams, input, change } = await show();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  change("s");
+  await advance(19);
+  fireEvent.compositionStart(input());
+  await advance(20);
+  expect(streams).toHaveLength(0);
+  change("한");
+  fireEvent.compositionEnd(input(), { data: "한" });
+  await advance(19);
+  change("");
+  await advance(20);
+  expect(streams).toHaveLength(0);
+});
+
+test("a full preview stops measuring rows but accepts arrows and later warnings until done", async () => {
+  const { streams, open, change, deliver, press, claimed } = await show();
+  const keys = [a, b, ...Array.from({ length: 298 }, (_, i) => ({ ...a, path: `src/file-${i}.ts` }))];
+  change("ts");
+  await waitFor(() => expect(streams).toHaveLength(1));
+  expect(open.mock.calls[0]?.[1]).toMatchObject({ limit: 300 });
+  const list = screen.getByRole("listbox");
+  deliver(0, keys.slice(0, 50), "1", false);
+  expect(list.children).toHaveLength(50);
+  deliver(0, keys.slice(50, 100), "1", false);
+  expect(list.children).toHaveLength(100);
+  const measure = vi.fn(() => 0);
+  Object.defineProperty(list.children[0]!, "offsetTop", { get: measure });
+  deliver(0, keys.slice(100, 150), "1", false, false, ["listingUnavailable"]);
+  deliver(0, keys.slice(150, 200), "1", false);
+  expect(measure).not.toHaveBeenCalled();
+  press("ArrowDown");
+  deliver(0, keys.slice(200, 250), "1", false);
+  const selected = list.querySelector('[aria-selected="true"]');
+  expect(selected).toHaveTextContent(b.path);
+  expect(selected).toBeDisabled();
+  press("Enter");
+  expect(opened()).toEqual([]);
+  deliver(0, keys.slice(250), "1");
+  expect(selected).toBeEnabled();
+  expect(screen.getByRole("alert")).toHaveTextContent(/파일 이름.*목록/);
+  expect(screen.getByText(/검색어를 더 구체적으로 입력하세요/)).toBeVisible();
+  press("Enter");
+  await claimed(b);
+});
+
+test("a preview fills past invalid and duplicate hits and still rejects a 301st hit", async () => {
+  const { streams, change, deliver, press } = await show();
+  const keys = Array.from({ length: 300 }, (_, i) => ({ ...a, path: `src/file-${i}.ts` }));
+  change("ts");
+  await waitFor(() => expect(streams).toHaveLength(1));
+  const list = screen.getByRole("listbox");
+  deliver(0, [a, a, other, { ...a, path: "../file.ts" }, ...keys.slice(4, 50)], "1", false);
+  deliver(0, keys.slice(50, 100), "1", false);
+  expect(list.children).toHaveLength(97);
+  deliver(0, keys.slice(100, 150), "1", false);
+  expect(list.children).toHaveLength(100);
+  expect(list.lastElementChild).toHaveTextContent(keys[102]!.path);
+  for (const start of [150, 200, 250]) deliver(0, keys.slice(start, start + 50), "1", false);
+  deliver(0, [b]);
+  expect(screen.getByRole("alert")).toBeVisible();
+  expect(list.children).toHaveLength(0);
+  press("Enter");
+  expect(opened()).toEqual([]);
+});
+
 test("a late stream handle closes after a newer result, even when the user returns to the original text", async () => {
   let release!: () => void;
   const first = new Promise<void>((resolve) => {
