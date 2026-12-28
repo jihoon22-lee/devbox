@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { RunDef, RunOwner } from "../src/rpc/gen/rpc";
 import { expect, type Stack, test } from "./support";
 
@@ -116,14 +116,24 @@ test("a personal service outlives the project that has one of the same name", as
 
   const theirs = row(page, `project:${id}/service/web`);
   const mine = row(page, "personal/service/web");
-  const ready = (owner: string) => new RegExp(`${owner} · 이 PC · 실행 중 · 준비됨 · 포트 \\d+ · 재시작 0회`);
-  await theirs.getByRole("button", { name: "web · gamma 시작", exact: true }).click();
-  await expect(theirs).toContainText(ready("gamma"));
-  await expect(mine.getByRole("button", { name: "web · 개인 시작", exact: true })).toBeVisible();
-  await mine.getByRole("button", { name: "web · 개인 시작", exact: true }).click();
-  await expect(mine).toContainText(ready("개인"));
+  const ready = (label: string) => `${label} · 이 PC · 실행 중 · 준비됨`;
+  const listening = (label: string, port: number | null) => `${ready(label)} · 포트 ${port} · 재시작 0회`;
+  const start = async (service: Locator, owner: RunOwner, label: string) => {
+    const button = service.getByRole("button", { name: `web · ${label} 시작`, exact: true });
+    await expect(button).toBeVisible();
+    await button.click();
+    // Without port hints the service can be ready before the next scan sees its listener.
+    await expect(service).toContainText(ready(label));
+    const run = (await latest(stack, owner, "web"))!;
+    expect(run.projectId).toBe(owner.kind === "project" ? owner.id : null);
+    expect(run.port).toBeGreaterThan(0);
+    await expect(service).toContainText(`실행 ${run.id.slice(0, 8)}`);
+    await expect(service).toContainText(listening(label, run.port));
+    return run;
+  };
 
-  const [other, run] = [(await latest(stack, gamma, "web"))!, (await latest(stack, PERSONAL, "web"))!];
+  const other = await start(theirs, gamma, "gamma");
+  const run = await start(mine, PERSONAL, "개인");
   expect(run.id).not.toBe(other.id);
   expect(run.port).not.toBe(other.port);
   await expect(line(page, run.id, "from-personal")).toBeVisible();
@@ -139,7 +149,7 @@ test("a personal service outlives the project that has one of the same name", as
   // Alone with its name now, so its buttons no longer say whose it is.
   const stop = mine.getByRole("button", { name: "web 중지", exact: true });
   await expect(stop).toBeVisible();
-  await expect(mine).toContainText(ready("개인"));
+  await expect(mine).toContainText(listening("개인", run.port));
   expect((await stack.rpc("projects.list", {})).items).toEqual([]);
   expect(await latest(stack, PERSONAL, "web")).toMatchObject({ id: run.id, state: "running", pid: run.pid });
   expect((await fetch(`http://127.0.0.1:${run.port}/initial.txt`)).status).toBe(200);
