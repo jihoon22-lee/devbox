@@ -262,14 +262,15 @@ test.each(["the same window", "a window opened anew"])(
     await chat.sent(1);
     const first = chat.params().requestId;
     await chat.lose();
-    if (where === "the same window") {
-      chat.type("다른 일");
-      chat.type("계속");
-    } else {
+    if (where === "a window opened anew") {
       chat.view.unmount();
       forgetWindow();
       chat = await mount();
     }
+    // Make a new revision in either window. Reopening the same revision
+    // alone now proves it was this press, even without the in-memory copy.
+    chat.type("다른 일");
+    chat.type("계속");
     chat.press();
     await chat.sent(where === "the same window" ? 2 : 1);
     expect(chat.params().requestId).toBe(first);

@@ -32,7 +32,7 @@ test.each(["queue", "move", "edit"])(
     await navigator.locks.request(DRAFT_KEY, () => {
       aWrote = writing(() => {
         if (mode === "queue") putLast(id, returned);
-        if (mode === "move") useDrafts.getState().set(id, earlier, true, copy);
+        if (mode === "move") useDrafts.getState().set(id, earlier, held(), copy);
         if (mode === "edit") useDrafts.getState().set(id, earlier);
       });
       b.set(id, changed.slice(0, 2));
@@ -57,6 +57,24 @@ test("a later edit after reading the other window needs no recovery entry", asyn
   expect(held().text[id]).toBe(changed);
   expect(held().copies?.[id]).toBeUndefined();
 });
+
+test.each([true, false])(
+  "an append queued first preserves a newer local command choice (command %s)",
+  async (command) => {
+    const text = "/review 문서";
+    const marked = { origin: "typed", name: "review" } as const;
+    const plain = { origin: "outside" } as const;
+    useDrafts.getState().write(id, text, command ? plain : marked);
+    await navigator.locks.request(DRAFT_KEY, () => {
+      putLast(id, returned);
+      useDrafts.getState().write(id, text, command ? marked : plain);
+    });
+    await navigator.locks.request(DRAFT_KEY, () => {});
+    expect(held().text[id]).toBe(text + "\n\n" + returned);
+    expect(held().marks[id]).toEqual(command ? marked : plain);
+    expect(draftOf(id).command).toBe(command ? "review" : undefined);
+  },
+);
 
 test.each([first, ""])(
   "a peer consumed the last composition of '%s' even before either storage event",

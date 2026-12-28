@@ -1,5 +1,6 @@
 import type { ChatContent, QueuedInstruction, SubmitInstruction } from "../../../rpc/gen/rpc";
 import { acknowledgeInput } from "../detail/draftInput";
+import { checkedDrafts } from "../detail/draftStorage";
 import { asksAgain, asRpcError, Blocked, type Kept, type Notice, unanswered } from "./sendNotice";
 
 export { asRpcError, type Kept, type Notice, unanswered, unsentText, withKept } from "./sendNotice";
@@ -19,9 +20,9 @@ import { writing } from "../detail/writing";
 import { instructionOf } from "../quotes/quote";
 import { contentKey, contentOf } from "./content";
 import type { Feed } from "./feed";
-import { covered, intoDraft, savedCopy } from "./intoDraft";
+import { covered, intoDraft, returns, savedCopy } from "./intoDraft";
 
-export { covered, intoDraft };
+export { covered, intoDraft, returns };
 
 import { partsOf, persistedImages, settleParts, storedParts, unsavedParts, wasDeleted } from "./parts/parts";
 import { dropUploads, uploadTasks } from "./parts/upload";
@@ -40,7 +41,6 @@ import {
   type Recovery,
   type Result,
   read,
-  receiptCopy,
   removeSubmissions,
   reserveCall,
   type Sent,
@@ -227,29 +227,6 @@ export function returned(task: string, instruction: string, by?: "submission" | 
   return taken;
 }
 
-/** The texts of this task that are still on their way. */
-export function returns(task: string, { back, sent, stops } = read()): Recovery[] {
-  const rows = back.filter((entry) => entry.task === task);
-  const copies: Pick<Sent, "requestId" | "copy" | "outcome" | "unresolved">[] = sent.filter(
-    (entry) => entry.task === task && entry.copy,
-  );
-  // A stop has no outstanding submission. Matching words in the editor
-  // cannot stand in for the saved images when the window is reopened.
-  for (const stop of stops ?? [])
-    if (stop.task === task && stop.copy) copies.push({ requestId: stop.key, copy: stop.copy, unresolved: 0 });
-  if (copies.length) {
-    const now = checkedDraft(task)?.trim();
-    for (const entry of copies) {
-      const { requestId, unresolved } = entry;
-      const copy = receiptCopy(entry);
-      if (!copy || rows.some((row) => row.instruction === requestId)) continue;
-      if (now !== undefined && covered(now, copy.text) && (unresolved !== 0 || savedCopy(task, copy))) continue;
-      rows.push({ ...copy, task, instruction: requestId });
-    }
-  }
-  return rows.map(({ task: _, stopHash: _hash, ...row }) => row);
-}
-
 /** Takes away the requests and the texts of these tasks. Their records were deleted. */
 export function dropSubmits(tasks: ReadonlySet<string>): void {
   for (const { task, requestId } of [...mine.values()]) {
@@ -342,7 +319,8 @@ export function keep(
 ): Kept | undefined {
   if (requestId !== undefined) feed.missed(requestId);
   // A composing syllable may be cancelled. Keep a separate recovery row until it settles.
-  const checked = composingDrafts.has(feed.id) ? undefined : checkedDraft(feed.id);
+  const saved = composingDrafts.has(feed.id) ? undefined : checkedDrafts();
+  const checked = saved && checkedDraft(feed.id, saved);
   const now = checked?.trim();
   const command = content.type === "command" ? content.name : undefined;
   const images = content.type === "text" ? content.images : undefined;
@@ -351,7 +329,7 @@ export function keep(
     return undefined;
   }
   if (requestId === undefined && checked !== undefined) {
-    intoDraft(feed.id, text, command, images, checked);
+    intoDraft(feed.id, text, command, images, saved);
     if (!submitted || (sharedDraft(feed.id) === "same" && persistedImages(feed.id, images ?? [])))
       return now ? "behind" : undefined;
   }
@@ -456,7 +434,9 @@ export async function post(
   const { sent, prior, first } = prepared;
   let running: ReturnType<typeof reserveCall> = prepared.running;
   const { requestId, parts: sentParts } = sent;
-  const anew = !!prior && first?.version !== version;
+  // Only the stamp survives another window or a restart. For a legacy
+  // receipt, keep the conservative comparison with the local first press.
+  const anew = !!prior && (prior.stamp ? prior.stamp !== out.stamp : first?.version !== version);
   const finish = (result: Result, book?: Book | null) => {
     const status = finishCall(running, result, book);
     if (result === "answered" && !asked.get(requestId)) asked.delete(requestId);

@@ -105,6 +105,35 @@ test.each(["append", "appendOnce", "putLast"] as const)("an automatic %s uses th
   expect(saved().text[id]).toBe(newer + (method === "putLast" ? "\n\n" : "\n") + more);
 });
 
+test.each(["append", "appendOnce", "putLast"] as const)(
+  "an old acceptance cannot cut the prefix of a peer edit adopted during %s",
+  async (method) => {
+    const extended = first + "을 고쳤습니다";
+    await post({ id, missed: vi.fn() }, outgoing(id), "queue", async ({ requestId, content }) => {
+      elsewhere(extended);
+      if (method === "putLast") putLast(id, more);
+      else useDrafts.getState()[method](id, more);
+      return { id: requestId, content, state: "accepted", reason: null, version: 1, atMs: 1 };
+    });
+    const expected = extended + (method === "putLast" ? "\n\n" : "\n") + more;
+    expect(saved().text[id]).toBe(expected);
+    expect(useDrafts.getState().text[id]).toBe(expected);
+  },
+);
+
+test.each(["append", "putLast"] as const)("%s does not reinstate a command cleared in the other window", (method) => {
+  const text = "/review 문서";
+  useDrafts.getState().write(id, text, { origin: "typed", name: "review" });
+  const state = saved();
+  state.stamps[id] = crypto.randomUUID();
+  state.marks[id] = { origin: "outside" };
+  localStorage.setItem(key, JSON.stringify({ state, version: 0 }));
+  if (method === "putLast") putLast(id, more);
+  else useDrafts.getState().append(id, more);
+  expect(saved().marks[id]?.name).toBeUndefined();
+  expect(outgoing(id).content.type).toBe("text");
+});
+
 test("a queued keystroke cannot replace a later restoration saved under the same lock", async () => {
   let release!: () => void;
   let refuse!: () => void;

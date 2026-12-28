@@ -21,8 +21,8 @@ import {
   type Drafts,
   draftsIn,
   type Edits,
+  editBase,
   filled,
-  firstWord,
   type Mark,
   type MoveCopy,
   type Moves,
@@ -58,7 +58,7 @@ export {
 import { writing, writingNow } from "./writing";
 
 /** The value last taken from or successfully written to the shared store. */
-const synchronized = new Map<string, string>();
+const synchronized = new Map<string, Base>();
 const localEdits = new Map<string, number>();
 // A locked restore can publish a newer revision while an ordinary write is
 // still in the Web Locks queue. Only a successful write supersedes it.
@@ -89,11 +89,11 @@ export function finishEditorInput(id: string, input: Input) {
     const stamp = saved.stamps?.[id];
     const value = saved.text[id] ?? "";
     const now = { text: current, stamp: stampOf(id) };
-    const action = ending(input, now, { text: value, stamp, cleared: saved.cleared?.[id] }, synchronized.get(id));
-    if (action.append) return useDrafts.getState().set(id, action.append, true);
+    const action = ending(input, now, { text: value, stamp, cleared: saved.cleared?.[id] }, synchronized.get(id)?.text);
+    if (action.append) return useDrafts.getState().set(id, action.append, saved);
     if (action.commit) return saveStatus(id, !store(id, useDrafts.getState(), { base: input, verify: true }));
     if (!action.adopt) return;
-    synchronized.set(id, value);
+    synchronized.set(id, { text: value, stamp });
     localEdits.delete(id);
     useDrafts.setState(({ text, marks, stamps, revisions, added }) => ({
       text: { ...text, [id]: value },
@@ -124,8 +124,8 @@ export const useDrafts = create<
     revisions: Record<string, number>;
     /** Since which version of a draft the app only put texts behind it. Not there after any other change. */
     added: Record<string, number>;
-    /** The mark stays while the first word does. `added`: only something behind the draft is new. */
-    set: (id: string, text: string, added?: boolean, move?: MoveCopy) => void;
+    /** For an append, carry the snapshot read under the same lock as its words. */
+    set: (id: string, text: string, after?: Stored, move?: MoveCopy) => void;
     /** Keep intermediate input durable without forgetting an attempt if composition is cancelled. */
     compose: (id: string, text: string, initial: Input) => void;
     /** Of an editor, which knows the mark. */
@@ -158,19 +158,19 @@ export const useDrafts = create<
           if (get().revisions[id] === version + 1 && !initial) saveStatus(id, !ok);
         });
       };
-      const edit = (id: string, text: string, change: Change) => {
-        const name = get().marks[id]?.name;
-        const same = firstWord(text, name) === firstWord(get().text[id] ?? "", name);
-        put(id, text, same ? get().marks[id] : undefined, change);
+      const edit = (id: string, text: string, change: Change, after?: Stored) => {
+        const { mark, added } = editBase(id, text, get(), after, synchronized.get(id));
+        put(id, text, mark, { ...change, added });
       };
       const append = (id: string, text: string, once = false) => {
         finishWriting(
           id,
           () => !wasDeleted(id),
           () => {
-            const current = checkedDraft(id);
+            const saved = checkedDrafts();
+            const current = saved && checkedDraft(id, saved);
             if (current === undefined) return saveStatus(id, true);
-            if (!once || !current.includes(text)) get().set(id, appended(current, text), true);
+            if (!once || !current.includes(text)) get().set(id, appended(current, text), saved);
           },
         );
       };
@@ -182,7 +182,7 @@ export const useDrafts = create<
         marks: {},
         revisions: {},
         added: {},
-        set: (id, text, added, move) => edit(id, text, { added, move }),
+        set: (id, text, after, move) => edit(id, text, { move }, after),
         compose: (id, text, initial) => {
           const previous = { text: get().text[id] ?? "", stamp: get().stamps[id] };
           edit(id, text, { composing: { ...initial, previous } });
@@ -206,7 +206,7 @@ export const useDrafts = create<
         const drafts = draftsIn(saved);
         synchronized.clear();
         localEdits.clear();
-        for (const [id, value] of Object.entries(drafts.text)) synchronized.set(id, value);
+        for (const [id, text] of Object.entries(drafts.text)) synchronized.set(id, { text, stamp: drafts.stamps[id] });
         return { ...current, ...drafts };
       },
     },
@@ -222,7 +222,7 @@ export function checkedDraft(id: string, saved = checkedDrafts()): string | unde
   if (saved) return newest(id, draftOf(id).text, saved.text[id] ?? "");
 }
 function newest(id: string, here: string, shared: string) {
-  const before = synchronized.get(id) ?? "";
+  const before = synchronized.get(id)?.text ?? "";
   if (here === before && !composingDrafts.has(id)) return shared;
   if (!shared || shared === before || here.startsWith(shared)) return here;
   return shared.startsWith(here) ? shared : appendLast(here, shared);
@@ -253,14 +253,13 @@ export function appendQuote(
   const stamp = retry ? pending.stamp : crypto.randomUUID();
   const drafts = useDrafts.getState();
   const version = drafts.revisions[id] ?? 0;
-  const same = drafts.stamps[id] === saved.stamps?.[id] && drafts.text[id] === saved.text[id];
-  const mark = same ? drafts.marks[id] : saved.marks[id];
+  const { mark, added } = editBase(id, joined, drafts, saved, synchronized.get(id));
   const next = {
     text: { ...drafts.text, [id]: joined },
     marks: withMark(drafts.marks, id, before ? mark : undefined),
     stamps: { ...drafts.stamps, [id]: stamp },
     cliAttempts: drafts.cliAttempts && without(drafts.cliAttempts, id),
-    added: same ? { ...drafts.added, [id]: drafts.added[id] ?? version } : without(drafts.added, id),
+    added: added ? { ...drafts.added, [id]: drafts.added[id] ?? version } : without(drafts.added, id),
     revisions: { ...drafts.revisions, [id]: version + 1 },
   };
   if (!store(id, next, { verify: true })) {
@@ -325,7 +324,7 @@ function store(
     if (verify && localStorage.getItem(NAME) !== raw) return false;
     pendingAdditions.delete(id);
     published.set(id, order);
-    synchronized.set(id, state.text[id] ?? "");
+    synchronized.set(id, { text: state.text[id] ?? "", stamp: state.stamps?.[id] });
     if (others.copies !== state.copies) useDraftCopies.setState({ copies: state.copies ?? {} });
     saveStatus(id, false);
     if (move) useDrafts.setState({ moves: state.moves ?? {} });
@@ -512,7 +511,7 @@ window.addEventListener("storage", (event) => {
     )
       continue;
     if (held === value && sameMark(marks[id], mark) && stamps[id] === stamp) continue;
-    synchronized.set(id, value);
+    synchronized.set(id, { text: value, stamp });
     localEdits.delete(id);
     if (stamp) next.stamps[id] = stamp;
     else delete next.stamps[id];
@@ -555,11 +554,12 @@ export function continueInDraft(task: string, text: string) {
 }
 
 /** Puts a text at the end of the draft: one that did not go or was taken back, or an answer that is quoted. */
-export function putLast(task: string, text: string, checked?: string): void {
+export function putLast(task: string, text: string, checked?: Stored): void {
   const locked = writingNow();
   void writing(() => {
-    const now = locked && checked !== undefined ? checked : checkedDraft(task);
-    if (now !== undefined && !wasDeleted(task)) useDrafts.getState().set(task, withLast(task, now, text), true);
+    const saved = locked && checked ? checked : checkedDrafts();
+    const now = saved && checkedDraft(task, saved);
+    if (now !== undefined && !wasDeleted(task)) useDrafts.getState().set(task, withLast(task, now, text), saved);
   });
 }
 

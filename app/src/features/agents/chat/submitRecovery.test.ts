@@ -64,8 +64,8 @@ async function open() {
     return {
       id,
       key: contentKey(out.content),
-      answer: () => {
-        resolve(queued(id));
+      answer: (state: QueuedInstruction["state"] = "queued") => {
+        resolve({ ...queued(id), state });
         return done;
       },
       fail: (code: "connection_lost" | "agents.chat_changed") => {
@@ -79,6 +79,29 @@ async function open() {
 
 beforeEach(() => localStorage.clear());
 afterEach(() => vi.restoreAllMocks());
+
+test.each(["concurrent", "reopened"])(
+  "an accepted receipt in a %s window consumes the same saved revision even when the first reply is lost",
+  async (order) => {
+    const a = await open();
+    a.write(first);
+    const press = await a.begin("send");
+    if (order === "reopened") await press.fail("connection_lost");
+    const b = await open();
+    const other = await b.begin("send");
+    expect(other.id).toBe(press.id);
+    await other.answer("accepted");
+    if (order === "concurrent") await press.fail("connection_lost");
+    const c = await open();
+    expect(c.draftOf(task).text).toBe("");
+    expect(c.returns(task)).toEqual([]);
+    expect(c.outAs(task, first)).toBeUndefined();
+    c.write(first);
+    const deliberate = await c.begin("send");
+    expect(deliberate.id).not.toBe(press.id);
+    await deliberate.answer("accepted");
+  },
+);
 
 const duringTurn = (id: string | null) => ({
   ...feed,

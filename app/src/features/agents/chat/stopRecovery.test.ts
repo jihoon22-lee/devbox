@@ -183,7 +183,10 @@ test("the interrupt protects a legacy request without changing an owned withdraw
     { instruction: "row", text: "예약", images: ["pic"], owner: "peer" },
     { instruction: "earlier", text: first },
   ]);
+  const independent = watchStop("another-task", "stamp", "hash", { text: "별도 원문" });
   expect(peer.known(task, ["earlier"])).toHaveLength(1);
+  const book = JSON.parse(localStorage.getItem(SUBMISSIONS_KEY)!) as Book;
+  expect(book.stops).toEqual([independent]);
   expect((await open()).returns(task)).toMatchObject([{ instruction: "row", owner: "peer", images: ["pic"] }]);
 });
 
