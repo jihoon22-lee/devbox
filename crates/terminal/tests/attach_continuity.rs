@@ -345,6 +345,18 @@ async fn snapshot(read_only: bool, expected: &str) {
         let padding = line.strip_prefix(original).expect("original line");
         assert!(padding.bytes().all(|byte| byte == b' '));
     }
+    // Do not dispatch an after-save-buffer hook between the exact name
+    // check and removal. On 3.2a it could consume that buffer first.
+    h.terminal
+        .tmux()
+        .run(&[
+            "set-hook",
+            "-g",
+            "after-save-buffer",
+            "set-buffer -b fixture-unexpected saved",
+        ])
+        .await
+        .expect("owned buffer hook");
     let output = Arc::new(Output::default());
     let closed = CancellationToken::new();
     let (_input, input) = tokio::sync::mpsc::channel(4);

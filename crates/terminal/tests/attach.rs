@@ -316,7 +316,7 @@ async fn only_writable_attachments_query_the_running_server_for_extended_keys() 
 echo "$5" >> "$DEVBOX_TEST_TERMINAL_SERVER_VERSION/processes"
 # On the fallback path both subprocesses must still start concurrently.
 marker="$DEVBOX_TEST_TERMINAL_SERVER_VERSION/reading"
-if [ "$5" = save-buffer ]; then touch "$marker"; fi
+if [ "$5" = show-buffer ]; then touch "$marker"; fi
 if [ "$5" = list-clients ] && [ "$6" = -t ]; then
     echo pid-check >> "$DEVBOX_TEST_TERMINAL_SERVER_VERSION/processes"
     tries=0
@@ -546,7 +546,7 @@ async fn server_version_child(dir: std::path::PathBuf) {
             "{calls}"
         );
         assert_eq!(
-            calls.lines().filter(|op| *op == "save-buffer").count(),
+            calls.lines().filter(|op| *op == "show-buffer").count(),
             usize::from(server != "3.4"),
             "read raw bytes on control failure, with history or without a helper: {calls}"
         );

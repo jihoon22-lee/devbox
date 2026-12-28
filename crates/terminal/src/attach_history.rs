@@ -130,7 +130,7 @@ impl History {
             // make the PTY readable.
             pty.readable().await.map_err(pty_error)?.retain_ready();
             // Only the control client can acknowledge an empty snapshot without
-            // a new process. Always fetch real history as raw save-buffer bytes.
+            // a new process. Always fetch real history through a raw pipe.
             if let Some(grid) = grid
                 && let Some(empty) = grid.empty_history(pid, self).await
             {
@@ -163,24 +163,9 @@ impl History {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
-    // As with show-buffer above, a missing exact name must stop the queue
-    // before delete-buffer, including when an interrupted save already ran.
-    fn save_and_delete(&self) -> [&str; 8] {
-        [
-            "save-buffer",
-            "-b",
-            &self.buffer,
-            "-",
-            ";",
-            "delete-buffer",
-            "-b",
-            &self.buffer,
-        ]
-    }
     async fn take_buffer(&self) -> Result<Vec<u8>, Fail<TerminalError>> {
-        let save = self.save_and_delete();
         let value = loop {
-            if let Ok(value) = self.tmux.output(&save).await {
+            if let Ok(value) = self.tmux.take_buffer(&self.buffer).await {
                 break value;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -197,26 +182,12 @@ impl History {
         }
         Ok(bytes)
     }
-    fn cleanup_command(&self) -> std::process::Command {
-        let mut command = std::process::Command::new("tmux");
-        command
-            .args(["-L", self.tmux.socket(), "-f"])
-            .arg(self.tmux.conf())
-            .args(self.save_and_delete())
-            .env_remove("TMUX")
-            .env_remove("TMUX_TMPDIR")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        command
-    }
     pub async fn remove(&self) {
-        let mut command = tokio::process::Command::from(self.cleanup_command());
-        let _ = tokio::time::timeout(Duration::from_secs(10), command.kill_on_drop(true).status())
-            .await;
+        self.tmux.discard_buffer(&self.buffer).await;
     }
     pub fn remove_sync(&self) {
-        let Ok(mut child) = self.cleanup_command().spawn() else {
+        let mut command = self.tmux.discard_command(&self.buffer).into_std();
+        let Ok(mut child) = command.spawn() else {
             return;
         };
         let deadline = std::time::Instant::now() + Duration::from_secs(10);

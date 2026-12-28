@@ -6,6 +6,9 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
+#[path = "tmux_buffer.rs"]
+mod buffer;
+
 #[derive(Debug, thiserror::Error)]
 pub enum TmuxError {
     #[error("tmux {operation}: {stderr}")]
@@ -579,7 +582,7 @@ impl Tmux {
         }
         .await;
         if result.is_err() {
-            let _ = self.run(&["delete-buffer", "-b", &buffer]).await;
+            self.discard_buffer(&buffer).await;
         }
         result.map_err(|error| PasteFailure { error, delivery })
     }
