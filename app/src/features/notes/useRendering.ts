@@ -1,3 +1,4 @@
+import { Text } from "@codemirror/state";
 import { useEffect, useRef, useState } from "react";
 import { RpcError } from "../../rpc/client";
 import type { RenderedNote } from "../../rpc/gen/rpc";
@@ -5,7 +6,9 @@ import { messageText } from "../../rpc/messages";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { useKeptRef } from "../../workbench/kept";
 import { quiet } from "../documents/composition";
+import { documentText, LARGE_NOTE_LENGTH, sameText } from "../documents/documentText";
 import { activeEditors } from "../documents/editorStates";
+import { editorText } from "../documents/editorText";
 import { useDocuments } from "../documents/store";
 import { inTurn } from "./inTurn";
 import { noteKey } from "./notePaths";
@@ -19,6 +22,8 @@ interface Drawing {
   path: string;
   /** Follows a pressed box, so that the box alone changes and nothing is drawn again. */
   text: string;
+  /** Preview only: compare a same-length edit against shared, immutable lines. */
+  source?: Text;
   rendered: RenderedNote;
   checked: Map<number, boolean>;
 }
@@ -41,6 +46,15 @@ const REST_MS = 250;
 function documentAt(path: string, docId: string | undefined) {
   const doc = useDocuments.getState().find(noteKey(path));
   return docId !== undefined && doc?.id === docId && textArrived(doc) ? doc : undefined;
+}
+
+function previewSource(docId: string, text: string) {
+  if (text.length < LARGE_NOTE_LENGTH) return;
+  const state = activeEditors.get(docId)?.state;
+  if (state && state.doc.length === text.length && editorText(state) === text) return state.doc;
+  // Newline normalization or a pending external edit can leave the editor
+  // different from this drawing. Preserve the exact text sent to the renderer.
+  return Text.of(text.split("\n"));
 }
 
 /**
@@ -118,10 +132,11 @@ export function useRendering(
         setShown((before) => (before.error ? { drawing: before.drawing } : before));
         return undefined;
       }
+      const source = now ? undefined : previewSource(docId, text);
       return client.call("notes.render", { path, text }).then(
         (rendered) => {
           // The document can have ended, or another one come, in the meantime.
-          if (!live || read() === undefined || (validate && read() !== text)) return;
+          if (!live || !documentAt(path, docId) || (validate && read() !== text)) return;
           if (
             validate?.text === text &&
             last.current === validate &&
@@ -134,7 +149,7 @@ export function useRendering(
             return;
           }
           validate = undefined;
-          last.current = { docId, path, text, rendered, checked: new Map() };
+          last.current = { docId, path, text, source, rendered, checked: new Map() };
           recent.current = now && text.length >= 16 * 1024 ? { drawing: last.current, client } : undefined;
           setShown({ drawing: last.current });
         },
@@ -152,12 +167,12 @@ export function useRendering(
       failed = undefined;
       turn.changed(true);
     };
-    let seen = read();
+    let seen = documentText(documentAt(path, docId));
     if (seen !== undefined && (!reuse || validate)) turn.changed(now && !reuse);
     // Read from the store, not as a prop: a key typed draws nothing until the daemon answered.
     const off = useDocuments.subscribe(() => {
-      const text = read();
-      if (text === undefined || text === seen) return;
+      const text = documentText(documentAt(path, docId));
+      if (text === undefined || sameText(text, seen)) return;
       const arrived = seen === undefined;
       seen = text;
       failed = undefined;
@@ -172,7 +187,13 @@ export function useRendering(
 
   const drawing = shown.drawing?.docId === docId ? shown.drawing : undefined;
   const why = useWhyLocked(path);
-  const stale = useDocuments((docs) => !!drawing && docs.find(noteKey(path))?.text !== drawing.text);
+  const stale = useDocuments((docs) => {
+    if (!drawing) return false;
+    const text = documentText(docs.find(noteKey(path)));
+    if (text === undefined || typeof text === "string") return text !== drawing.text;
+    if (text.doc.length !== drawing.text.length) return true;
+    return drawing.source ? !text.doc.eq(drawing.source) : text.text !== drawing.text;
+  });
   return {
     drawing,
     error: shown.error?.docId === docId ? shown.error?.text : undefined,
@@ -190,6 +211,7 @@ export function useRendering(
       // holds the old check mark. Do not cache it under the edited text.
       recent.current = undefined;
       drawing.text = change.newDoc.toString();
+      if (drawing.source) drawing.source = change.newDoc;
       drawing.checked.set(at, checked);
       if (!online) offline.current = { drawing, client };
       view.dispatch(change);

@@ -1,6 +1,8 @@
 import { EditorState } from "@codemirror/state";
 import { useEffect, useState } from "react";
+import { type DocumentText, documentText, sameText } from "../documents/documentText";
 import { activeEditors } from "../documents/editorStates";
+import { editorText } from "../documents/editorText";
 import type { Doc } from "../documents/machine";
 import { useDocuments } from "../documents/store";
 import { noteKey } from "./notePaths";
@@ -14,16 +16,17 @@ const SLICE_MS = 20;
 export const textArrived = (doc: Doc | undefined): boolean =>
   !!doc && doc.state !== "Loading" && doc.state !== "Closed";
 
-function textOf(path: string): string | undefined {
+function textOf(path: string): DocumentText | undefined {
   const doc = useDocuments.getState().find(noteKey(path));
-  return textArrived(doc) ? doc?.text : undefined;
+  return textArrived(doc) ? documentText(doc) : undefined;
 }
 
 /** The state to read `text` from: the editor's, which has parsed a part already, or one of its own. */
-function stateOf(path: string, text: string): EditorState {
+function stateOf(path: string, text: DocumentText): EditorState {
   const id = useDocuments.getState().find(noteKey(path))?.id;
   const shown = id ? activeEditors.get(id)?.state : undefined;
-  return shown?.doc.toString() === text ? shown : EditorState.create({ doc: text });
+  if (typeof text !== "string") return shown?.doc === text.doc ? shown : EditorState.create({ doc: text.doc });
+  return shown && editorText(shown) === text ? shown : EditorState.create({ doc: text });
 }
 
 /**
@@ -56,7 +59,7 @@ export function useOutline(path: string, enabled: boolean): Heading[] | undefine
     if (!enabled) return;
     let read = textOf(path);
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const update = (text: string) => {
+    const update = (text: DocumentText) => {
       const body = bodyOf(stateOf(path, text));
       const step = () => {
         const list = headingsWithin(body, SLICE_MS);
@@ -68,7 +71,7 @@ export function useOutline(path: string, enabled: boolean): Heading[] | undefine
     if (read !== undefined) update(read);
     const off = useDocuments.subscribe(() => {
       const text = textOf(path);
-      if (text === undefined || text === read) return;
+      if (text === undefined || sameText(text, read)) return;
       const first = read === undefined;
       read = text;
       clearTimeout(timer);

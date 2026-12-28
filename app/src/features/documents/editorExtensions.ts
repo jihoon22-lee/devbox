@@ -8,8 +8,9 @@ import { loadLanguage } from "../../ui/code/languages";
 import { codePhrases } from "../../ui/code/phrases";
 import { codeColors, codeLook, codeTheme } from "../../ui/code/theme";
 import { watchComposition } from "./composition";
+import { type EditorSnapshot, LARGE_NOTE_LENGTH } from "./documentText";
 import { layerSlot } from "./editorLayer";
-import { editedText, forgetText } from "./editorText";
+import { editedSnapshot, editedText, forgetText } from "./editorText";
 import { fullText, heldChanges, outsideText } from "./outsideText";
 
 /** Marks text the store applied (external reload, restore, [disk]); it is not a user edit. */
@@ -34,6 +35,8 @@ export function editing(readOnly: boolean, label: string): Extension {
 export interface DocumentHandlers {
   /** Called with the full text after a user change in the active document, what is held from outside included. */
   edit(text: string): void;
+  /** Publish an ordinary large note edit before a string is needed. */
+  editLarge?(snapshot: EditorSnapshot): void;
   save(): void;
 }
 
@@ -67,7 +70,8 @@ export function documentExtensions(handlers: DocumentHandlers, readOnly: boolean
         if (transactions.some((tr) => tr.docChanged && !tr.annotation(fromStore))) handlers.edit(fullText(state));
         return;
       }
-      handlers.edit(editedText(update));
+      if (handlers.editLarge && state.doc.length >= LARGE_NOTE_LENGTH) handlers.editLarge(editedSnapshot(update));
+      else handlers.edit(editedText(update));
     }),
   ];
 }

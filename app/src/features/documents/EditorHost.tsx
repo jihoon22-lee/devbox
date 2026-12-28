@@ -5,6 +5,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import type { DocKey } from "../../rpc/gen/rpc";
 import { codeColors } from "../../ui/code/theme";
 import { whenQuiet } from "./composition";
+import type { DocumentText } from "./documentText";
 import {
   documentExtensions,
   editing,
@@ -305,8 +306,10 @@ function createState(
   start: (doc: Text) => number = () => 0,
 ): EditorState {
   const dispatch = useDocuments.getState().dispatch;
+  const edit = (text: DocumentText) => dispatch(id, { type: "edit", text });
   const handlers = {
-    edit: (next: string) => dispatch(id, { type: "edit", text: next }),
+    edit,
+    editLarge: useDocuments.getState().docs[id]?.policy.kind === "note" ? edit : undefined,
     save: () => {
       const save = editorSaves.get(id);
       if (save) save();

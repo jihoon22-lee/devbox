@@ -1,12 +1,28 @@
 import { type ChangeSet, type EditorState, Facet, Text } from "@codemirror/state";
 import type { ViewUpdate } from "@codemirror/view";
+import type { EditorSnapshot } from "./documentText";
+
+class Snapshot implements EditorSnapshot {
+  constructor(
+    readonly doc: Text,
+    public cached?: string,
+    public delta?: { source: string; changes: ChangeSet },
+  ) {}
+
+  get text() {
+    const delta = this.delta;
+    this.delta = undefined;
+    this.cached ??= (delta && splice(delta.source, delta.changes, this.doc.length)) ?? this.doc.toString();
+    return this.cached;
+  }
+}
 
 /**
  * One replaceable string per document, shared by its successive editor states. Keeping strings
  * on the states or in the undo history would keep an entire document for each keystroke.
  */
 interface Buffer {
-  current?: { doc: Text; text: string };
+  current?: Snapshot;
 }
 const buffer = Facet.define<Buffer, Buffer | undefined>({ combine: (values) => values[0] });
 
@@ -14,7 +30,7 @@ const buffer = Facet.define<Buffer, Buffer | undefined>({ combine: (values) => v
 export function initialText(source: string) {
   const text = source.includes("\r") ? source.replace(/\r\n?/g, "\n") : source;
   const doc = Text.of(text.split("\n"));
-  return { doc, extension: buffer.of({ current: { doc, text } }) };
+  return { doc, extension: buffer.of({ current: new Snapshot(doc, text) }) };
 }
 
 /** Visible text only. A store write that must include held outside changes uses fullText. */
@@ -25,7 +41,10 @@ export function editorText(state: EditorState): string {
 
 export function forgetText(state: EditorState) {
   const slot = state.facet(buffer);
-  if (slot) slot.current = undefined;
+  if (slot?.current) {
+    slot.current.delta = undefined;
+    slot.current = undefined;
+  }
 }
 
 /** ViewUpdate composes all transactions into one change from startState, including undo and redo. */
@@ -72,14 +91,21 @@ function follows(saved: Text, { startState, state, transactions }: Update) {
   return before === state.doc;
 }
 
-export function editedText(update: Update): string {
+export function editedSnapshot(update: Update): EditorSnapshot {
   const { state, changes } = update;
   const slot = state.facet(buffer);
   const saved = slot?.current;
   const { doc } = state;
   // An inactive document or a rebuilt editor can have changed without an update listener.
-  const next = saved && follows(saved.doc, update) ? splice(saved.text, changes, doc.length) : undefined;
-  const text = next ?? doc.toString();
-  if (slot) slot.current = { doc, text };
-  return text;
+  // A single ready string can speed up an immediate read. Never read the last pending edit to
+  // prepare the next: take that edit's immutable CodeMirror document when a string is needed.
+  const source = saved && follows(saved.doc, update) ? saved.cached : undefined;
+  if (saved) saved.delta = undefined;
+  const next = new Snapshot(doc, undefined, source === undefined ? undefined : { source, changes });
+  if (slot) slot.current = next;
+  return next;
+}
+
+export function editedText(update: Update): string {
+  return editedSnapshot(update).text;
 }
