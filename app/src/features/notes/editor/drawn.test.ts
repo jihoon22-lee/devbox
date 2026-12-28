@@ -2,12 +2,14 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorState, RangeSet } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { drawSelection, EditorView } from "@codemirror/view";
 import { afterEach, expect, test, vi } from "vitest";
+import { watchComposition } from "../../documents/composition";
 import { noteLanguage } from "../markdown/language";
 import { blocks, drawnAt } from "./blocks";
 import { DatabaseBox } from "./drawn/database";
 import { setFold } from "./folds";
+import { editLayer } from "./index";
 
 const render = vi.hoisted(() =>
   vi.fn(async (source: string) => {
@@ -223,5 +225,61 @@ test("typing leaves distant line and copy decorations separate from block replac
       // RangeSet.compare can skip shared chunks only if no point in them covers text.
       for (const item = set.iter(); item.value; item.next()) expect(item.from === item.to).toBe(point);
     }
+  }
+});
+
+test.each([
+  ["still", 160],
+  ["still", 15],
+  ["scrolled", 160],
+  ["scrolled", 15],
+  ["composing", 160],
+  ["composing", 15],
+] as const)("a late parse above the restored heading while %s (%i lines)", (action, lines) => {
+  // Beyond the initial parse, a tall fence becomes one widget. Both viewports are far from the fence.
+  const prefix = "앞 문단\n\n".repeat(640);
+  const fence = `~~~mermaid\ngraph TD\n${"  A --> B\n".repeat(lines)}~~~\n\n`;
+  const above = prefix + fence + "가운데\n\n".repeat(180);
+  const doc = above + "## 읽던 제목\n\n" + "아래\n\n".repeat(300);
+  const view = new EditorView({
+    parent: document.body,
+    doc,
+    extensions: [language, drawSelection(), watchComposition, editLayer],
+  });
+  try {
+    const { scrollDOM, contentDOM } = view;
+    scrollDOM.style.overflowY = "auto";
+    contentDOM.style.padding = "0";
+    Object.defineProperties(scrollDOM, {
+      clientHeight: { value: 240 },
+      clientWidth: { value: 600 },
+      scrollHeight: { get: () => view.contentHeight },
+    });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this === scrollDOM) return new DOMRect(0, 0, 600, 240);
+      if (this === contentDOM) return new DOMRect(0, -scrollDOM.scrollTop, 600, view.contentHeight);
+      return new DOMRect(0, 0, 600, 14);
+    });
+    const at = above.length;
+    const top = () => view.lineBlockAt(at).top;
+    scrollDOM.scrollTop = top();
+    view.lineBlockAtHeight(0);
+    expect(contentDOM).toHaveTextContent("읽던 제목");
+    expect(drawnAt(view.state, prefix.length)).toBeNull();
+
+    if (action === "scrolled") scrollDOM.scrollTop += 900;
+    if (action === "composing") contentDOM.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    const before = scrollDOM.scrollTop;
+    ensureSyntaxTree(view.state, doc.length, 5000);
+    view.dispatch({});
+    // Read the DOM before another frame or any geometry query that would flush the pending measure.
+    expect(drawnAt(view.state, prefix.length)).not.toBeNull();
+    if (action === "still") {
+      expect(contentDOM).toHaveTextContent("읽던 제목");
+      expect(Math.abs(top() - scrollDOM.scrollTop)).toBeLessThanOrEqual(1);
+    } else expect(scrollDOM.scrollTop).toBe(before);
+    expect(view.state.selection.main.head).toBe(0);
+  } finally {
+    view.destroy();
   }
 });
