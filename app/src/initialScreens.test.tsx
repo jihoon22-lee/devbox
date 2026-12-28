@@ -4,6 +4,7 @@ import { App } from "./App";
 import { ApiBackendProvider } from "./features/tools/api/backend";
 import { FakeBackend } from "./features/tools/api/test-backend";
 import { useToolsView } from "./features/tools/toolsView";
+import { PAGES } from "./shell/pages";
 import { KINDS } from "./workbench/kinds";
 
 // Measure module evaluation, not just whether a screen happened to draw an element.
@@ -23,6 +24,8 @@ vi.mock("./features/tools/api/importPlan", () => {
   evaluated.push("importPlan");
   return {};
 });
+vi.mock("./features/runs/RunsRoute", () => screenModule("RunsRoute"));
+vi.mock("./features/runs/LogView", () => screenModule("LogView"));
 vi.mock("./features/settings/SettingsPage", () => screenModule("SettingsPage"));
 vi.mock("./features/source/editor/CodeEditor", () => screenModule("CodeEditor"));
 vi.mock("./features/source/GitPane", () => screenModule("GitPane"));
@@ -53,4 +56,8 @@ test("loading the application and its pane registry never evaluates inactive scr
   await waitFor(() => expect(evaluated).toEqual(["SettingsPage", "WsPanel", "ApiWorkspace", "importPlan"]));
   view.rerender(<>{page.render({ kind: "page", name: "settings" })}</>);
   expect(screen.getByText("SettingsPage")).toBeVisible();
+  const Runs = PAGES["/runs"]!.component;
+  view.rerender(<Runs />);
+  await screen.findByText("RunsRoute");
+  expect(evaluated).toEqual(["SettingsPage", "WsPanel", "ApiWorkspace", "importPlan", "RunsRoute"]);
 });

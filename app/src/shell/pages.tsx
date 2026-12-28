@@ -4,7 +4,6 @@ import { PopoutAgent } from "../features/agents/detail/AgentDetail";
 import { CaptureWindow } from "../features/capture/CaptureWindow";
 import { NotesRoute, notesSearch } from "../features/notes/NotesRoute";
 import { PopoutNote } from "../features/notes/PopoutNote";
-import { RunsRoute } from "../features/runs/RunsRoute";
 import { runsSearch } from "../features/runs/search";
 import { sourceSearch } from "../features/source/editor/location";
 import { PopoutCode } from "../features/source/PopoutCode";
@@ -13,13 +12,16 @@ import { PopoutTerminal } from "../features/terminal/PopoutTerminal";
 import { TerminalRoute } from "../features/terminal/TerminalRoute";
 import { toolsSearch } from "../features/tools/search";
 import { ToolsRoute } from "../features/tools/ToolsRoute";
+import { deferredScreen } from "../ui/deferredScreen";
 import type { RouterParts } from "./router";
+
+const RunsRoute = deferredScreen("실행 목록", async () => (await import("../features/runs/RunsRoute")).RunsRoute);
 
 /** The route table of the main window's sections and of the popouts. */
 export const PAGES: RouterParts["pages"] = {
   "/source": { component: SourceRoute, validateSearch: sourceSearch },
   "/terminal": { component: TerminalRoute },
-  "/runs": { component: RunsRoute, validateSearch: runsSearch },
+  "/runs": { component: () => <RunsRoute />, validateSearch: runsSearch },
   "/agents": { component: AgentsRoute, validateSearch: agentsSearch },
   "/tools": { component: ToolsRoute, validateSearch: toolsSearch },
   "/notes": { component: NotesRoute, validateSearch: notesSearch },

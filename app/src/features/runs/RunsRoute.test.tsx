@@ -210,6 +210,7 @@ test("[시스템 상태] opens the pane, whose four views keep their order and a
   await userEvent.click(await list().findByRole("button", { name: "시스템 상태" }));
   expect(shown()).toEqual({ kind: "page", name: "system" });
   const labels = ["포트 목록", "프로세스 목록", "사용자 서비스", "WSL 리소스"];
+  await screen.findByRole("navigation", { name: "시스템 상태" });
   const nav = () => within(screen.getByRole("navigation", { name: "시스템 상태" }));
   expect(
     nav()
