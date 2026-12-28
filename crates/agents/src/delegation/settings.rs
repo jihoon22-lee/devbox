@@ -109,18 +109,6 @@ pub enum PairProblem {
     Settings,
 }
 
-pub(crate) fn new_line(tx: &Transaction<'_>, id: &str, stored: &Stored) -> rusqlite::Result<()> {
-    let line = uuid::Uuid::new_v4().to_string();
-    let body = serde_json::to_string(stored)
-        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-    tx.execute("INSERT INTO agents_lines(line,used) VALUES (?1,0)", [&line])?;
-    tx.execute(
-        "INSERT INTO agents_delegation(parent,line,version,enabled,body) VALUES (?1,?2,1,1,?3)",
-        params![id, line, body],
-    )?;
-    Ok(())
-}
-
 pub(crate) fn disable(tx: &Transaction<'_>, chat: &mut ChatRow) -> rusqlite::Result<()> {
     chat.record.announce |= switch_off(tx, &chat.id)?;
     chat.record.grant = None;
@@ -556,6 +544,10 @@ impl AgentsService {
                     if let Some(before) = now.row {
                         seats::reconfirm_models(tx, &before, &p.pairs, &stored)
                             .internal("confirm child model")?;
+                    }
+                    if p.version == 0 {
+                        super::ends::first_grant(tx, &chat.id, &stored)?;
+                    } else {
                         let body = serde_json::to_string(&stored).internal("encode delegation")?;
                         tx.execute(
                             "UPDATE agents_delegation SET enabled=1,version=version+1,body=?2
@@ -563,8 +555,6 @@ impl AgentsService {
                             params![chat.id, body],
                         )
                         .internal("change delegation")?;
-                    } else {
-                        new_line(tx, &chat.id, &stored).internal("create delegation")?;
                     }
                     super::calls::renew(tx, chat, version).internal("renew delegation")?;
                 } else {

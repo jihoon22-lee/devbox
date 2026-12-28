@@ -165,7 +165,7 @@ async fn a_middle_entry_can_disappear_before_the_first_grant() {
     let mut last = talk("last", Some(3));
     last.continues = Some(middle.id.clone());
     let mut next = talk("next", None);
-    for (item, session) in [(&first, "a"), (&middle, "b"), (&last, "c"), (&next, "b")] {
+    for (item, session) in [(&first, "a"), (&middle, "b"), (&last, "c")] {
         put(&f, item.clone(), had("synthetic", session)).await;
     }
     f.svc
@@ -195,6 +195,7 @@ async fn a_middle_entry_can_disappear_before_the_first_grant() {
             // The new reservation gets its edge only when the user selects the first entry.
             next.continues = Some(first.id);
             store::put(tx, &next)?;
+            crate::past_tests::insert_chat(tx, &next.id, had("synthetic", "b").expect("chat"))?;
             ends::start(tx, &mut next, None)?.expect("earliest terminal");
             let current = delegation(tx, &next.id)?.expect("counter");
             assert_eq!(current.line, line);
