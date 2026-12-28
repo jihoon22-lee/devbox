@@ -33,7 +33,7 @@ function putLink(id: string, child: string, title: string): boolean {
   if (!parent || whyLocked(parent.key.path)) return false;
   const view = activeEditors.get(id);
   const state = view?.state ?? editorStates.get(id);
-  const linkChange = state?.facet(linkPlacement);
+  const linkChange = linkPlacement.get(state);
   if (!state || !linkChange || view?.state.readOnly) return false;
   const link = `[${linkLabel(title)}](${relativeLink(parent.key.path, child)})`;
   const { fullText, isolateHistory } = editsFor(state);

@@ -46,6 +46,14 @@ vi.mock(import("./features/documents/EditorHost"), async (load) => {
   evaluated.push("EditorHost");
   return load();
 });
+vi.mock(import("./features/documents/editorText"), async (load) => {
+  evaluated.push("editorText");
+  return load();
+});
+vi.mock(import("@codemirror/state"), async (load) => {
+  evaluated.push("@codemirror/state");
+  return load();
+});
 vi.mock(import("./features/agents/chat/markdown/CodeBlock"), async (load) => {
   evaluated.push("CodeBlock");
   return load();

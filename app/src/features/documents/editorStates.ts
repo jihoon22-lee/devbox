@@ -1,26 +1,25 @@
 import type { isolateHistory } from "@codemirror/commands";
-import { type EditorState, Facet, type StateEffect, type Transaction } from "@codemirror/state";
+import type { EditorState, StateEffect, Transaction } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { forgetText } from "./editorText";
+import { editorOperation } from "./editorOperation";
+import type { forgetText } from "./editorText";
 import type { DocState } from "./machine";
 import type { fullText, needsQuiet, takeOutside } from "./outsideText";
 import { useDocuments } from "./store";
 
 /** The editor installs these operations once. A hidden document keeps them with its history. */
 type Edits = {
+  forgetText: typeof forgetText;
   takeOutside: typeof takeOutside;
   needsQuiet: typeof needsQuiet;
   fullText: typeof fullText;
   isolateHistory: typeof isolateHistory;
 };
 
-export const documentEdits = Facet.define<Edits, Edits | undefined>({
-  static: true,
-  combine: (values) => values[0],
-});
+export const documentEdits = editorOperation<Edits>();
 
 export function editsFor(state: EditorState): Edits {
-  const edits = state.facet(documentEdits);
+  const edits = documentEdits.get(state);
   if (!edits) throw new Error("Missing document editor extensions");
   return edits;
 }
@@ -64,8 +63,9 @@ useDocuments.subscribe(({ docs }, previous) => {
     // Only the changed buffer needs a CodeMirror transaction. Serializing every
     // inactive document here would make each keystroke scale with all open text.
     if (activeEditors.has(id) || doc === previous.docs[id] || doc.text === previous.docs[id]?.text) continue;
-    forgetText(state);
-    const updates = editsFor(state).takeOutside(state, doc.text);
+    const edits = editsFor(state);
+    edits.forgetText(state);
+    const updates = edits.takeOutside(state, doc.text);
     if (!updates) continue;
     cacheHiddenEdits(id, updates);
   }

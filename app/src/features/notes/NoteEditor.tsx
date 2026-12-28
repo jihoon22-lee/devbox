@@ -1,4 +1,4 @@
-import type { Extension, StateEffect, Text } from "@codemirror/state";
+import { type Extension, Facet, type StateEffect, type Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRpcSession } from "../../rpc/RpcProvider";
@@ -32,6 +32,8 @@ import { sanitizePreview } from "./safeHtml";
 import { linkPlacement } from "./subPage";
 import { headingNow, useOutline } from "./useOutline";
 import { type WikiCandidate, wikiCompletion } from "./wikiComplete";
+
+const links = linkPlacement.install(Facet, linkChange);
 
 /**
  * The note editor: the shared `EditorHost` (one view, one state per note) with Markdown,
@@ -150,7 +152,7 @@ export function NoteEditor({
       // Inactive tabs shed the edit layer. Keep the cell position in the document state.
       held,
       rowNote,
-      linkPlacement.of(linkChange),
+      links,
       noteHost.of({
         database: database ?? createSlot(),
         newDatabase: (spot) => createDatabase.current?.(spot),

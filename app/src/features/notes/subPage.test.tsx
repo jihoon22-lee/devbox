@@ -1,6 +1,6 @@
 import { undo } from "@codemirror/commands";
 import { markdownLanguage } from "@codemirror/lang-markdown";
-import { Compartment, EditorState, StateEffect, Text } from "@codemirror/state";
+import { Compartment, EditorState, Facet, StateEffect, Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -18,9 +18,23 @@ import { placed, start } from "./editor/touch";
 import { linkChange } from "./linkChange";
 import { noteKey, noteTarget } from "./notePaths";
 import { useNoteViews } from "./noteViews";
-import { askSubPage, childFolder, linkLabel, relativeLink } from "./subPage";
+import { askSubPage, childFolder, linkLabel, linkPlacement, relativeLink } from "./subPage";
 import { showNotes } from "./test-pane";
 import { NotesWire } from "./test-wire";
+
+test("link placement belongs to each saved state across later installations and reconfiguration", () => {
+  const slot = new Compartment();
+  const plain = EditorState.create({ doc: "글", extensions: slot.of([]) });
+  expect(linkPlacement.get(plain)).toBeUndefined();
+  const first = plain.update({ effects: slot.reconfigure(linkPlacement.install(Facet, linkChange)) }).state;
+  const other = () => ({ from: 0, insert: "다른 글" });
+  const second = EditorState.create({ extensions: linkPlacement.install(Facet, other) });
+  const edited = first.update({ changes: { from: 1, insert: "!" }, effects: slot.reconfigure([]) }).state;
+  expect(linkPlacement.get(second)).toBe(other);
+  expect(linkPlacement.get(first)).toBe(linkChange);
+  expect(linkPlacement.get(edited)).toBeUndefined();
+  expect(edited.doc.toString()).toBe("글!");
+});
 
 /** `text` with `¦` for the cursor (two for a selection), and what it is after the link went in. */
 function put(marked: string): string {

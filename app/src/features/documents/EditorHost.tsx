@@ -1,6 +1,6 @@
 import { isolateHistory } from "@codemirror/commands";
 import type { LanguageSupport } from "@codemirror/language";
-import { Compartment, EditorState, type Extension, type StateEffect, type Text } from "@codemirror/state";
+import { Compartment, EditorState, type Extension, Facet, type StateEffect, type Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import type { DocKey } from "../../rpc/gen/rpc";
@@ -28,7 +28,7 @@ import {
   editorStates,
   failedLayers,
 } from "./editorStates";
-import { initialText } from "./editorText";
+import { forgetText, initialText } from "./editorText";
 import { keyId } from "./offlineJournal";
 import { bringIn, flushOutside, fullText, heldChanges, needsQuiet, settled, takeOutside } from "./outsideText";
 import { useDocuments } from "./store";
@@ -56,7 +56,7 @@ export interface EditorHostProps {
   onLayerFailed?(error: unknown): void;
 }
 
-const edits = documentEdits.of({ fullText, isolateHistory, needsQuiet, takeOutside });
+const edits = documentEdits.install(Facet, { forgetText, fullText, isolateHistory, needsQuiet, takeOutside });
 const extraSlot = new Compartment();
 const none: Extension = [];
 

@@ -1,4 +1,4 @@
-import { Facet } from "@codemirror/state";
+import { editorOperation } from "../documents/editorOperation";
 import type { linkChange } from "./linkChange";
 import { folderOf } from "./notePaths";
 import { noteRequest, whyNoEditor } from "./noteRequest";
@@ -52,7 +52,4 @@ export const linkLabel = (text: string): string => {
 };
 
 /** The note editor provides this even in source view and in the saved state of a hidden tab. */
-export const linkPlacement = Facet.define<typeof linkChange, typeof linkChange | undefined>({
-  static: true,
-  combine: (values) => values[0],
-});
+export const linkPlacement = editorOperation<typeof linkChange>();

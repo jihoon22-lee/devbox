@@ -26,7 +26,7 @@ export function insertRelated(docId: string, item: Related): string | undefined 
   const reason = whyNoSubPage(doc.key.path);
   if (reason) return reason;
   const view = activeEditors.get(docId);
-  const linkChange = view?.state.facet(linkPlacement);
+  const linkChange = linkPlacement.get(view?.state);
   if (!view || !linkChange || view.state.readOnly) return READ_ONLY;
   if (composing(view)) return "글자를 입력하는 중입니다. 입력을 마친 뒤 다시 고르세요.";
   const { isolateHistory } = editsFor(view.state);
