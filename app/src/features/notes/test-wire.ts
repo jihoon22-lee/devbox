@@ -116,7 +116,9 @@ export class NotesWire implements Transport {
   send(frame: Uint8Array) {
     const msg = JSON.parse(new TextDecoder().decode(decodeFrame(frame).body));
     if (msg.type === "hello") {
-      queueMicrotask(() => this.deliver({ type: "welcome", protocol: 1, version: "1.0.0-dev", daemonId: "notes" }));
+      queueMicrotask(() =>
+        this.deliver({ type: "welcome", protocol: 1, supportsLookup: true, version: "1.0.0-dev", daemonId: "notes" }),
+      );
       return;
     }
     if (msg.type === "subscribe") {

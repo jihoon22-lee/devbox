@@ -9,6 +9,7 @@ use serde_json::json;
 
 fn page(id: &str) -> GetTimeline {
     GetTimeline {
+        resume: vec![],
         id: id.into(),
         before: None,
         after_change: None,

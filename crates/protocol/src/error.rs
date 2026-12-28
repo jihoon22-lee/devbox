@@ -28,6 +28,8 @@ domain_error! {
         HelloRequired = "hello_required",
         Cancelled = "cancelled",
         DaemonRestarting = "daemon_restarting",
+        RequestCapacity = "request_capacity",
+        ResultUnknown = "result_unknown",
         NotFound = "not_found",
         SecretsLocked = "secrets_locked",
     }
@@ -95,6 +97,8 @@ mod tests {
                 "hello_required",
                 "cancelled",
                 "daemon_restarting",
+                "request_capacity",
+                "result_unknown",
                 "not_found",
                 "secrets_locked"
             ]

@@ -55,6 +55,21 @@ impl Results {
         matches!(pending.get(claim).map(Arc::as_ref), Some(ResultWrite::Ended(run, _)) if run.id == value.run.id)
     }
 
+    // A lost submission response may have settled the claim in memory first.
+    // Even if writes have recovered, persist the actual exit with that outcome.
+    pub fn queued_unknown(&self, claim: &ScheduleClaim, run_id: &str) -> bool {
+        let pending = self.pending.lock().expect("schedule results");
+        match pending.get(claim).map(Arc::as_ref) {
+            Some(ResultWrite::Claim {
+                outcome: ScheduleOutcome::Unknown,
+                run: Some(id),
+                ..
+            }) => id == run_id,
+            Some(ResultWrite::Ended(run, ScheduleOutcome::Unknown)) => run.id == run_id,
+            _ => false,
+        }
+    }
+
     pub fn defer(&self, claim: ScheduleClaim, write: ResultWrite) {
         let mut pending = self.pending.lock().expect("schedule results");
         // A terminal claim keeps its outcome, but its run can still need an exit write.

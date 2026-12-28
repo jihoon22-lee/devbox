@@ -2,8 +2,9 @@
 import { create } from "zustand";
 import { type RpcClient, RpcError } from "../../../rpc/client";
 import type { MaskedText } from "../../../rpc/gen/rpc";
-import { sameChildAnswer, savedChildAnswer, useParts, wasDeleted } from "../chat/parts/parts";
-import { appended, draftOf, useDrafts } from "../detail/drafts";
+import { partsOf, sameChildAnswer, savedChildAnswer, useParts, wasDeleted } from "../chat/parts/parts";
+import { appendQuote, checkedDraft } from "../detail/drafts";
+import { writing } from "../detail/writing";
 import { INPUT_BYTES, MASK_BYTES, QUOTES } from "../limits";
 import { type AgentTask, isChat } from "../model";
 import { bytesOf, canChange, hashOf, type Quote, type QuoteSource, sameFile, terminalText } from "./quote";
@@ -140,11 +141,12 @@ export async function addQuote(
   try {
     const quote = await prepareQuote(client, from);
     if (typeof quote === "string") return quote;
-    if (replace && !replace.active()) return "closed";
-    // Serialize the shared draft read and write, even in separate webviews.
-    if (quote.source.kind === "child" && navigator.locks)
-      return await navigator.locks.request("devbox.childQuote", () => putQuote(task, quote));
-    return putQuote(task, quote, replace?.id);
+    return (
+      (await writing(() => {
+        if (replace && !replace.active()) return "closed";
+        return putQuote(task, quote, replace?.id);
+      })) ?? "storage"
+    );
   } finally {
     pending(-1);
   }
@@ -166,19 +168,16 @@ export async function prepareQuote(
   return quote.text.trim() ? quote : "failed";
 }
 
-/** Insert exactly the masked selection that was previewed. */
+/** Under the shared writing lock, insert exactly the masked selection that was previewed. */
 export function putQuote(task: AgentTask, quote: Quote, replaceId?: string): QuoteAnswer {
   if (task.state === "closed") return "closed";
   // The draft and its quotes as they are now, not as they were when the text was picked.
   if (wasDeleted(task.id)) return "closed";
 
-  if (!isChat(task)) {
-    const text = terminalText(quote.source, quote.text);
-    if (bytes(appended(useDrafts.getState().text[task.id] ?? "", text)) > INPUT_BYTES) return "tooLong";
-    useDrafts.getState().append(task.id, text);
-    return "added";
-  }
-  const draft = draftOf(task.id).text;
+  if (!isChat(task))
+    return appendQuote(task.id, terminalText(quote.source, quote.text), (next) => bytes(next) <= INPUT_BYTES);
+  const draft = checkedDraft(task.id);
+  if (draft === undefined) return "storage";
   // Nobody is asked for a task whose record was deleted meanwhile.
   let answer: QuoteAnswer = "closed";
   useParts.getState().change(
@@ -198,9 +197,12 @@ export function putQuote(task: AgentTask, quote: Quote, replaceId?: string): Quo
       else answer = "added";
       return answer === "added" ? { ...now, quotes } : now;
     },
-    quote.source.kind === "child",
+    true,
   );
-  if (quote.source.kind === "child" && (answer as QuoteAnswer) === "added" && !savedChildAnswer(task.id, quote))
-    return "storage";
-  return answer;
+  if ((answer as QuoteAnswer) !== "added") return answer;
+  const saved =
+    quote.source.kind === "child"
+      ? savedChildAnswer(task.id, quote)
+      : partsOf(task.id).quotes.some((q) => q.id === quote.id);
+  return saved ? "added" : "storage";
 }

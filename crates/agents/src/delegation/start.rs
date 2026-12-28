@@ -78,15 +78,8 @@ impl AgentsService {
         let checked = target.clone();
         let held = self
             .chat_write(&from.parent, from.generation, move |tx, chat, _| {
-                let id = &checked.pair.id;
-                let current =
-                    seats::target(tx, &caller.parent, id).internal("read confirmed target")?;
-                if let Ok((_, current)) = current
-                    && current != checked
-                {
-                    return Ok(Err(No::Confirm(Recheck::Settings)));
-                }
-                let held = seats::hold(tx, chat, &caller, id).internal("hold delegated seat")?;
+                let held =
+                    seats::hold(tx, chat, &caller, &checked).internal("hold delegated seat")?;
                 if let Ok(seat) = &held {
                     tx.execute(
                         "UPDATE agents_children SET body=json_set(body,'$.agent',?2,'$.sinceMs',?3)

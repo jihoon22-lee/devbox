@@ -15,6 +15,7 @@ import { changeLayout, useWorkbench } from "../../workbench/store";
 import { targetKey } from "../../workbench/target";
 import { FolderDialog } from "../folders/FolderDialog";
 import { scopeOf, useCurrentProject } from "../projects/store";
+import { useCreateRecovery } from "./CreateRecovery";
 import { pushCreateFailure } from "./createFailure";
 import {
   absoluteFolder,
@@ -27,7 +28,7 @@ import {
   useNewTerminal,
 } from "./newTerminal";
 import { openPopout } from "./popout";
-import { type Session, useCreateSession, useSessions } from "./useSessions";
+import { type Session, useSessions } from "./useSessions";
 
 type SessionList = Methods["terminal.list"]["result"];
 /** What was decided when the user asked; it survives a detour through the folder dialog. */
@@ -71,7 +72,7 @@ function watchUser(): () => boolean {
 export function TerminalCommands() {
   const client = useRpc();
   const cache = useQueryClient();
-  const create = useCreateSession();
+  const { create, dialog } = useCreateRecovery();
   const [asking, setAsking] = useState<Asking>();
   const [launches, setLaunches] = useState<Launch[]>([]);
   const actions = useRef({ client, cache, create });
@@ -243,6 +244,7 @@ export function TerminalCommands() {
           onClose={() => setAsking(undefined)}
         />
       )}
+      {dialog}
       {launches.map((launch) => (
         <LaunchWatch
           key={launch.id}

@@ -147,6 +147,29 @@ impl NotesService {
         }
     }
 
+    /// Read the configured inbox without creating it or sending its contents to the capture window.
+    /// A repeated entry from yesterday cannot identify today's request. Never acknowledge a save here.
+    pub async fn capture_status(&self, p: CaptureCheck) -> R<CaptureStatus> {
+        if devbox_core::input::validate_command_text(&p.text).is_err() || p.text.trim().is_empty() {
+            return invalid();
+        }
+        let path = self.s.settings.inbox.clone();
+        let similar = match self.read_validated_note(path.clone()).await {
+            Ok(note) => {
+                let entry = daily::capture_entry("", &p.text);
+                // Only the content after the time is stable across midnight and clock changes.
+                let body = entry
+                    .strip_prefix("-  ")
+                    .unwrap_or(&entry)
+                    .trim_end_matches('\n');
+                note.text.replace("\r\n", "\n").contains(body)
+            }
+            Err(Fail::Domain(NotesError::NotFound)) => false,
+            Err(error) => return Err(error),
+        };
+        Ok(CaptureStatus { path, similar })
+    }
+
     pub async fn append(&self, p: AppendNote) -> R<Appended> {
         if devbox_core::input::validate_command_text(&p.text).is_err() || p.text.trim().is_empty() {
             return invalid();

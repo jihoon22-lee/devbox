@@ -7,6 +7,35 @@
   /* Without it the frame of a focused link, which is so wide, is cut off at the side. */
   overflow-clip-margin: 3px;
 }
+/* Tab, a drag or Find can reach words below the estimated height of a wrapped preview. */
+.part[data-pending-part]:focus-within,
+.part[data-pending-part][data-selecting] {
+  min-height: max-content;
+}
+/* A code button replaces its keyboard placeholder before nearby chunks have been measured.
+   Lay out this part when the browser scrolls to the focused control. */
+.part[data-full]:focus-within > .chunk,
+.part[data-pending-part][data-selecting],
+.part[data-pending-part][data-selecting] > .chunk {
+  content-visibility: visible;
+  contain: content;
+}
+/* Each list item has one paragraph margin between it and the next item. A place kept
+   in plain text should still be at the same line when that list is drawn. */
+.listText {
+  line-height: calc(1lh + var(--space-1));
+  padding-left: var(--space-6);
+}
+/* Replaced by the corresponding code button as soon as the keyboard reaches this part. */
+.enterCode {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
 /* One list drawn in two chunks reads as one. */
 .chunk[data-goes-on] > :last-child {
   margin-bottom: 0;
@@ -105,6 +134,13 @@
   line-height: var(--leading-code);
   overflow-wrap: normal;
 }
+/* Containment clips wide lines to the group's box. Give it the full width of its longest line. */
+.lines {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  content-visibility: auto;
+}
 .scroll {
   overflow-x: auto;
 }
@@ -141,4 +177,19 @@
 .waiting {
   color: var(--fg-muted);
   font-size: var(--text-xs);
+}
+.source {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.sourcePart {
+  display: inline-block;
+  width: 100%;
+  vertical-align: top;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 4200px;
+}
+/* Native Find can only match across adjacent inline text runs. */
+.source[data-finding] .sourcePart {
+  display: inline;
 }

@@ -7,7 +7,7 @@ import { holdNote, NotesWire } from "./test-wire";
 const fetchAttempt = vi.fn();
 const imageUrls: string[] = [];
 let xhrAttempt: ReturnType<typeof vi.spyOn>;
-beforeEach(() => {
+beforeEach(async ({ task }) => {
   imageUrls.length = 0;
   class TrackedImage {
     naturalWidth = 10;
@@ -23,6 +23,9 @@ beforeEach(() => {
   xhrAttempt = vi.spyOn(XMLHttpRequest.prototype, "open").mockImplementation(() => {
     throw new Error("unexpected XHR");
   });
+  // Include module evaluation in the network checks. Only allowed diagrams
+  // load Mermaid and DOM assertions start after the real renderer is ready.
+  if (task.name.startsWith("ordinary vector")) await import("mermaid");
 });
 
 afterEach(() => {

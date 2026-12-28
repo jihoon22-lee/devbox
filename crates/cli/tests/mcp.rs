@@ -521,6 +521,7 @@ async fn stalled_daemon_rpc_is_bounded_and_connection_is_closed_at_eof() {
                     version: devbox_cli::VERSION.into(),
                     protocol: devbox_protocol::PROTOCOL_VERSION,
                     daemon_id: "owned-stalled-fixture".into(),
+                    supports_lookup: None,
                 },
             ))
             .await

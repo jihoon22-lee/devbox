@@ -136,10 +136,40 @@ impl TestDaemon {
         daemon
     }
     pub fn launch(&mut self) {
+        self.launch_command(self.command());
+    }
+    pub fn launch_command(&mut self, mut command: Command) {
+        use std::os::unix::net::UnixDatagram;
+
+        // The listener is bound before migrations. Give each launch its own
+        // notification socket so only this daemon can signal that it is ready.
+        let dir = tempfile::tempdir_in(self.home.path()).expect("fixture notification directory");
+        let path = dir.path().join("notify");
+        let notify = UnixDatagram::bind(&path).expect("bind fixture notification socket");
         self.child = Some(ChildGuard(
-            self.command().spawn().expect("spawn fixture process"),
+            command
+                .env("NOTIFY_SOCKET", path)
+                .spawn()
+                .expect("spawn fixture process"),
         ));
-        let deadline = Instant::now() + Duration::from_secs(10);
+        assert!(
+            self.wait_ready(notify, Instant::now() + Duration::from_secs(10)),
+            "daemon readiness deadline (socket path exists: {}, DB exists: {})",
+            self.socket.exists(),
+            self.paths.db_path.exists()
+        );
+    }
+    pub fn wait_ready(
+        &mut self,
+        notify: std::os::unix::net::UnixDatagram,
+        deadline: Instant,
+    ) -> bool {
+        use std::io::ErrorKind::{Interrupted, TimedOut, WouldBlock};
+
+        notify
+            .set_read_timeout(Some(Duration::from_millis(10)))
+            .expect("bound wait between child status checks");
+        let mut message = [0; 32];
         loop {
             let status = self
                 .child
@@ -154,11 +184,22 @@ impl TestDaemon {
                 status,
                 std::fs::read_to_string(self.home.path().join("stderr.log")).unwrap_or_default()
             );
-            if std::os::unix::net::UnixStream::connect(&self.socket).is_ok() {
-                break;
+            // A signal already in the queue wins over a late wakeup.
+            let final_check = Instant::now() >= deadline;
+            if final_check {
+                notify
+                    .set_nonblocking(true)
+                    .expect("check the queue without extending the readiness deadline");
             }
-            assert!(Instant::now() < deadline, "daemon readiness deadline");
-            std::thread::sleep(Duration::from_millis(10));
+            match notify.recv(&mut message) {
+                Ok(n) if &message[..n] == b"READY=1" => return true,
+                Ok(_) => {}
+                Err(e) if matches!(e.kind(), WouldBlock | TimedOut | Interrupted) => {}
+                Err(e) => panic!("receive fixture notification: {e}"),
+            }
+            if final_check {
+                return false;
+            }
         }
     }
     pub async fn client(&self) -> Client {

@@ -377,7 +377,7 @@ describe("the place of the reader", () => {
 
 describe("sending", () => {
   async function tab(over: Parameters<typeof conversation>[0] = {}) {
-    useDrafts.setState({ text: { a: "다음 일" }, revisions: {} });
+    useDrafts.getState().set("a", "다음 일");
     useSending.setState({ keys: {} });
     forgetWindow();
     const wire = new ProjectWire();
@@ -399,6 +399,7 @@ describe("sending", () => {
       await waitFor(() => expect(wire.requests("agents.submit")).toHaveLength(1));
       const { requestId } = wire.request("agents.submit").params as { requestId: string };
       const content = { type: "text", text: "다음 일" };
+      expect(wire.request("agents.submit").params).toMatchObject({ content });
       const row = { id: requestId, content, state, reason: null, version: 1, atMs: 1 };
       await act(async () => wire.reply("agents.submit", row));
     };

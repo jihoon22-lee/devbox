@@ -176,8 +176,8 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     action: "도구가 끝난 뒤 [재개]를 다시 누르세요. 도구까지 끝내려면 확인 창에서 [세션 끝내기]를 누르세요.",
   },
   "agents.close_unavailable": {
-    title: "이 작업은 폐기나 병합으로 닫습니다.",
-    action: "작업을 다시 열어 확인해 주세요.",
+    title: "지금은 이 확인으로 세션을 끝낼 수 없습니다.",
+    action: "[취소]를 누르고 작업 폴더 상태를 다시 확인해 주세요.",
   },
   "agents.review_unavailable": {
     title: "고정된 검토 객체를 찾을 수 없습니다.",

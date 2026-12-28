@@ -61,8 +61,57 @@ afterEach(() => resetWorkbench());
 const insert = async () => {
   const add = await screen.findByRole("button", { name: "초안에 넣기" });
   await waitFor(() => expect(add).not.toHaveAttribute("aria-disabled", "true"));
-  fireEvent.click(add);
+  await act(async () => fireEvent.click(add));
 };
+async function readyDialog() {
+  const wire = fixture();
+  const close = vi.fn();
+  const view = render(
+    <RpcProvider client={wire.client}>
+      <QuoteDialog source={terminal} raw="대기" onClose={close} />
+    </RpcProvider>,
+  );
+  const add = await screen.findByRole("button", { name: "초안에 넣기" });
+  await waitFor(() => expect(add).not.toHaveAttribute("aria-disabled", "true"));
+  return { add, close, wire, view };
+}
+test("insertion waits for the draft lock and ignores a second click", async () => {
+  const { add, close } = await readyDialog();
+  await act(async () => {
+    await navigator.locks.request("devbox.agentDrafts", () => {
+      fireEvent.click(add);
+      fireEvent.click(add);
+      expect(partsOf("c").quotes).toHaveLength(0);
+      expect(close).not.toHaveBeenCalled();
+    });
+  });
+  expect(partsOf("c").quotes).toHaveLength(1);
+  expect(close).toHaveBeenCalledOnce();
+});
+test.each(["cancel", "unmount", "disconnect"])("no waiting quote after %s", async (way) => {
+  const { add, view, wire } = await readyDialog();
+  await act(async () => {
+    await navigator.locks.request("devbox.agentDrafts", () => {
+      fireEvent.click(add);
+      if (way === "unmount") view.unmount();
+      else if (way === "disconnect") wire.close();
+      else fireEvent.click(button(/^취소$/));
+    });
+  });
+  expect(partsOf("c").quotes).toHaveLength(0);
+  expect(localStorage.getItem("devbox.agentParts")).toBeNull();
+});
+test("a denied insertion lock leaves the preview available for another try", async () => {
+  const { add, close } = await readyDialog();
+  vi.spyOn(navigator.locks, "request").mockRejectedValueOnce(new Error("denied"));
+  fireEvent.click(add);
+  expect(await screen.findByText(QUOTE_REFUSED.storage)).toBeVisible();
+  expect(close).not.toHaveBeenCalled();
+  expect(partsOf("c").quotes).toHaveLength(0);
+  await insert();
+  expect(partsOf("c").quotes).toHaveLength(1);
+  expect(close).toHaveBeenCalledOnce();
+});
 test("the preview waits for a fresh mask after reconnect", async () => {
   const wire = fixture();
   const close = vi.fn();

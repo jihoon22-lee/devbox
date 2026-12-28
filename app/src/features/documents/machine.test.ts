@@ -57,7 +57,13 @@ test("binary_or_leased_elsewhere_opens_read_only", () => {
   expect(elsewhere).toMatchObject({ state: "ReadOnly", text: "a", readOnly: { reason: "leased_elsewhere" } });
   const taken = run(elsewhere, { type: "take" });
   expect(taken.effects).toContainEqual({ type: "claim", key, policy: note, take: true });
-  expect(run(taken.doc, { type: "claimed", claimed: claimed({ leaseId: "L2" }) }).doc).toMatchObject({
+  const acquired = claimed({ leaseId: "L2" });
+  expect(run(taken.doc, { type: "claimed", claimed: acquired }).doc).toMatchObject({
+    state: "Loading",
+    leaseId: "L2",
+    error: "internal",
+  });
+  expect(run(taken.doc, { type: "claimed", claimed: acquired, offline: null }).doc).toMatchObject({
     state: "Clean",
     leaseId: "L2",
   });

@@ -1,0 +1,75 @@
+import { create } from "zustand";
+import { DRAFT_KEY, type DraftCopies, type MoveCopy, type Stored, sameMove, stored, without } from "./draftStorage";
+import { writing } from "./writing";
+
+export type Base = { text: string; stamp?: string };
+export const useDraftCopies = create<{ copies: DraftCopies; failed: Record<string, boolean> }>(() => ({
+  copies: stored()?.copies ?? {},
+  failed: {},
+}));
+
+/** Reading the latest value under a lock does not mean the editor has seen it.
+ * Save the displaced text in the same write as the keystroke, never concatenate
+ * unseen words with the user's next instruction. */
+export function keepPeer(id: string, state: Stored, prior: Stored, base?: Base) {
+  const text = prior.text[id];
+  if (!base || !text || text === state.text[id]) return;
+  if (base.text === text && base.stamp === prior.stamps?.[id]) return;
+  const copies = prior.copies?.[id] ?? [];
+  if (copies.some((item) => item.text === text)) return;
+  state.copies = { ...prior.copies, [id]: [...copies, { text, owner: crypto.randomUUID() }] };
+}
+
+export function saveStatus(id: string, failed: boolean) {
+  const state = useDraftCopies.getState();
+  if (!!state.failed[id] !== failed)
+    useDraftCopies.setState({ failed: failed ? { ...state.failed, [id]: true } : without(state.failed, id) });
+}
+
+/** Stop treating the edit as queued as soon as we enter the lock. A cancelled
+ * composition can have the same stamp as the saved draft after a failed write.
+ * No later storage event should have to wait for the promise continuation. */
+export function saveEdit(
+  id: string,
+  pending: { order: number },
+  save: (order: number) => boolean | undefined,
+  current: () => boolean,
+) {
+  const order = pending.order;
+  void writing(() => {
+    pending.order = 0;
+    return save(order);
+  }).then((ok) => {
+    pending.order = 0; // A denied lock never called save.
+    if (current()) saveStatus(id, !ok);
+  });
+}
+
+/** If the lock itself is unavailable, the callback never sees a storage error. */
+export function finishWriting(id: string, stillHere: () => boolean, change: () => void) {
+  void writing(() => {
+    change();
+    return true;
+  }).then((entered) => {
+    if (!entered && stillHere()) saveStatus(id, true);
+  });
+}
+
+export function dismissCopy(id: string, copy: MoveCopy) {
+  return writing(() => {
+    const state = stored();
+    const items = state?.copies?.[id];
+    if (!state?.copies || !items?.some((item) => sameMove(item, copy))) return false;
+    const rest = items.filter((item) => !sameMove(item, copy));
+    if (rest.length) state.copies[id] = rest;
+    else delete state.copies[id];
+    if (!Object.keys(state.copies).length) delete state.copies;
+    try {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({ state, version: 0 }));
+      useDraftCopies.setState({ copies: state.copies ?? {} });
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}

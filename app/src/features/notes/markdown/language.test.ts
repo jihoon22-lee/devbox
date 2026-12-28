@@ -118,18 +118,22 @@ test.each<[string, (size: number) => string]>([
   ["many escapes", (size) => `[[a]](<${"\\!".repeat(12_500 * size)}`],
   ["a name that never ends", (size) => `[[${"a|#/ ".repeat(5000 * size)}`],
 ])("a paragraph with %s is read in time that grows with its length", (_, make) => {
-  const took = (size: number) => {
-    const text = make(size);
-    const times = Array.from({ length: 3 }, () => {
-      const start = performance.now();
-      noteParser.parse(text);
-      return performance.now() - start;
-    });
-    return Math.min(...times);
-  };
-  took(1);
-  const [small, large] = [took(1), took(4)];
-  expect(large).toBeLessThan(2000);
+  const input = [make(1), make(4)] as const;
+  const samples: [number[], number[]] = [[], []];
+  noteParser.parse(input[0]);
+  // Count parser CPU, not time descheduled behind another worker. Keep
+  // the absolute wall-clock guard on every run, including the slower pair.
+  for (const side of [0, 1, 1, 0, 0, 1] as const) {
+    const start = performance.now();
+    const before = process.threadCpuUsage();
+    noteParser.parse(input[side]);
+    const { user, system } = process.threadCpuUsage(before);
+    expect(performance.now() - start).toBeLessThan(2000);
+    samples[side].push((user + system) / 1000);
+  }
+  const median = (times: number[]) => times.sort((a, b) => a - b)[1]!;
+  const small = median(samples[0]);
+  const large = median(samples[1]);
   // Four times the text: sixteen times as long would be quadratic.
   expect(large).toBeLessThan(Math.max(60, small * 10));
 });

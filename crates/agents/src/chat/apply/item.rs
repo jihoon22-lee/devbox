@@ -97,6 +97,7 @@ pub(super) fn put(
         _ => false,
     };
     let stored = StoredItem {
+        tail: None,
         own,
         by_parent,
         at_ms: earlier
@@ -171,16 +172,7 @@ pub(super) fn add_text(
     let Some(mut row) = chats::item(tx, &chat.id, key)? else {
         return Ok(());
     };
-    let mut text = String::new();
-    let mut part = row.stored.part;
-    for (number, piece) in pieces {
-        if number > part {
-            text.push_str(&piece);
-            part = number;
-        }
-    }
-    if part > row.stored.part && row.stored.item.append(&text) {
-        row.stored.part = part;
+    if crate::chat::text_resume::append(&mut row, pieces) {
         if matches!(row.stored.item, ChatItemBody::Answer { .. })
             && let Some(turn) = row.stored.turn.as_deref()
             && chat.record.turn.as_ref().is_none_or(|open| open.id != turn)

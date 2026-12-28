@@ -271,23 +271,32 @@ test.each(["Ctrl+S", "autosave", "switch", "close", "journal"] as const)(
   },
 );
 
-test.each(["end", "switch"] as const)("a clean pending disk revision reaches the editor after %s", async (mode) => {
+const reloadAfter = ["end", "lost keyup", "switch"] as const;
+test.each(reloadAfter)("a clean pending disk revision reaches the editor after %s", async (mode) => {
   vi.useFakeTimers();
   try {
     const { mounted, view, old, incoming, waiting } = await pendingDisk();
-    fireEvent.keyDown(view.contentDOM, { key: "s", code: "KeyS", keyCode: 83, ctrlKey: true });
+    const saveKey = { key: "s", code: "KeyS", keyCode: 83, ctrlKey: true };
+    fireEvent.keyDown(view.contentDOM, saveKey);
     await pass(0);
     expect(docs().find(a)?.diskRev).toEqual(old);
-    if (mode === "switch") mounted.rerender(host(b));
-    else
-      act(() => {
-        view.contentDOM.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
-      });
-    await pass(0);
     if (mode === "switch") {
+      mounted.rerender(host(b));
+      await pass(0);
+      expect(view.state.doc.toString()).toBe("beta");
       expect(editorStates.get(waiting.id)?.doc.toString() === external).toBe(true);
       mounted.rerender(host(a));
       await pass(0);
+    } else {
+      act(() => {
+        view.contentDOM.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+      });
+      // A held save key keeps the old base until release or the 50 ms fallback.
+      await pass(mode === "end" ? 0 : 49);
+      expect(view.state.doc.toString() === base).toBe(true);
+      expect(docs().find(a)?.diskRev).toEqual(old);
+      if (mode === "end") fireEvent.keyUp(view.contentDOM, saveKey);
+      await pass(mode === "end" ? 0 : 1);
     }
     expect(view.state.doc.toString() === external).toBe(true);
     expect(docs().find(a)?.diskRev).toEqual(incoming);

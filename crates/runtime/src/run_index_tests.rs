@@ -373,6 +373,7 @@ async fn every_run_query_uses_its_index() {
     let f = Fixture::new().await;
     let mut queries = vec![
         (run_index::PROBLEM_HISTORY, "runtime_runs_owner"),
+        (run_index::PROBLEM_LIVE, "runtime_runs_live"),
         (run_index::LIVE_SERVICES, "runtime_runs_live"),
         (run_index::HAS_LIVE_SERVICES, "runtime_runs_live"),
         (run_index::LIVE_SERVICE_IDS, "runtime_runs_live"),

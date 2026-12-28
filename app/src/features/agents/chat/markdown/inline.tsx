@@ -16,6 +16,8 @@ export interface Draw {
   /** Inside the text of a link: nothing else to press. */
   inLink?: boolean;
   table?: boolean;
+  /** Only when locating a character in a paragraph that was read before formatting. */
+  trace?(part: ReactNode, from: number, to: number): void;
 }
 
 /** Deeper than this everything is shown as characters. */
@@ -173,7 +175,11 @@ function link(node: SyntaxNode, draw: Draw, depth: number): ReactNode {
     return draw.inLink ? label : reference(to, label, undefined, draw);
   }
   // A label that is the address is drawn as its characters: read as Markdown it could name another site.
-  if (inner === to) return itself(to, draw);
+  if (inner === to) {
+    const label = itself(to, draw);
+    draw.trace?.(label, open.to, close.from);
+    return label;
+  }
   return reference(to, inline(node, { ...draw, inLink: true }, depth, open.to, close.from), undefined, draw);
 }
 
@@ -199,6 +205,7 @@ function element(node: SyntaxNode, draw: Draw, depth: number, typed: boolean): R
       let code = draw.text.slice(marks[0]?.to ?? node.from, marks.at(-1)?.from ?? node.to).replace(/\r?\n/g, " ");
       if (draw.table) code = code.replace(/\\\|/g, "|");
       const drawn = <code className={s.code}>{shown(code, draw)}</code>;
+      draw.trace?.(drawn, marks[0]?.to ?? node.from, marks.at(-1)?.from ?? node.to);
       const { onPath } = draw;
       const found = !draw.inLink && onPath ? wholePath(code) : undefined;
       if (!found || !onPath) return drawn;
@@ -228,6 +235,22 @@ function element(node: SyntaxNode, draw: Draw, depth: number, typed: boolean): R
   }
 }
 
+/** The inline content of a block, without the blanks around it. */
+export function content(node: SyntaxNode, place: Draw, depth: number): ReactNode {
+  const marks = node.getChildren("HeaderMark");
+  let from = node.from;
+  let to = node.to;
+  const first = marks[0];
+  if (first?.from === from) from = first.to;
+  const last = marks.at(-1);
+  if (last && last.from > from && last.to === to) to = last.from;
+  const task = node.getChild("TaskMarker");
+  if (task) from = task.to;
+  while (from < to && /\s/.test(place.text.charAt(from))) from++;
+  while (to > from && /\s/.test(place.text.charAt(to - 1))) to--;
+  return inline(node, place, depth, from, to);
+}
+
 /** The text and nodes of `node` between `from` and `to`. `typed`: the brackets of a link are characters. */
 export function inline(
   node: SyntaxNode,
@@ -240,14 +263,68 @@ export function inline(
   const out: ReactNode[] = [];
   let at = from;
   const text = (end: number) => {
-    if (end > at) out.push(<Fragment key={`t${at}`}>{words(draw.text.slice(at, end), draw)}</Fragment>);
+    if (end <= at) return;
+    const part = <Fragment key={`t${at}`}>{words(draw.text.slice(at, end), draw)}</Fragment>;
+    draw.trace?.(part, at, end);
+    out.push(part);
   };
   for (let child = node.firstChild; child; child = child.nextSibling) {
     if (child.from < from || child.to > to) continue;
     text(child.from);
-    out.push(<Fragment key={child.from}>{element(child, draw, depth + 1, typed)}</Fragment>);
+    const part = <Fragment key={child.from}>{element(child, draw, depth + 1, typed)}</Fragment>;
+    draw.trace?.(part, child.from, child.to);
+    out.push(part);
     at = child.to;
   }
   text(to);
   return out;
+}
+
+/** Locate the requested character within one rendered token. */
+function tokenOffset(raw: string, inner: number, visible: string) {
+  if (!visible) return 0;
+  if (raw === visible) return inner;
+  if (raw.replace(/\r?\n/g, " ") === visible) return raw.slice(0, inner).replace(/\r?\n/g, " ").length;
+  if (oneLine(raw) === visible) return oneLine(raw.slice(0, inner)).length;
+  const from = raw.indexOf(visible);
+  if (from >= 0 && from === raw.lastIndexOf(visible)) return Math.min(visible.length - 1, Math.max(0, inner - from));
+  // A delimiter, an entity, or a hidden link destination has only its displayed boundary.
+  return inner === 0 ? 0 : visible.length - 1;
+}
+
+/**
+ * Replay just the inline renderer for the requested block. The innermost fragment containing
+ * the source character tells us which occurrence of repeated words was being read. Hostnames,
+ * decoded entities and neighbouring links contribute their actual rendered lengths.
+ */
+export function inlineOffset(node: SyntaxNode, text: string, refs: Refs, at: number, visible: string): number {
+  if (!visible || at <= node.from) return 0;
+  if (at < node.to && node.to - node.from === visible.length && text.startsWith(visible, node.from))
+    return at - node.from;
+  const spans = new Map<ReactNode, { from: number; to: number }>();
+  let preceding = false;
+  const trace = (part: ReactNode, from: number, to: number) => {
+    if (to <= at) preceding = true;
+    if (from <= at && at < to) spans.set(part, { from, to });
+  };
+  let output = "";
+  let offset: number | undefined;
+  const visit = (part: ReactNode) => {
+    if (typeof part === "string") output += part;
+    else if (Array.isArray(part)) part.forEach(visit);
+    else if (isValidElement<{ children?: ReactNode }>(part)) {
+      const start = output.length;
+      visit(part.props.children);
+      const span = spans.get(part);
+      if (span && offset === undefined)
+        offset = start + tokenOffset(text.slice(span.from, span.to), at - span.from, output.slice(start));
+    }
+  };
+  visit(content(node, { text, refs, trace }, 0));
+  // The DOM can have changed since the parse. Never apply an offset from a different rendering.
+  if (output !== visible) return 0;
+  // The shared renderer trims whitespace and heading marks before making any fragments.
+  const last = visible.length - 1;
+  const found = Math.min(last, offset ?? (preceding ? last : 0));
+  return found && visible.codePointAt(found - 1)! > 0xffff ? found - 1 : found;
 }

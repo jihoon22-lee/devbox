@@ -3,26 +3,19 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useState } from "react";
 import { useStore } from "zustand";
-import { RpcError } from "../../rpc/client";
-import { messageText } from "../../rpc/messages";
-import { useRpcMutation } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Button } from "../../ui";
 import { useCaptureSession } from "./CaptureSession";
-import { captureKey, hideCapture, saveCaptureDraft, submitCapture } from "./capture";
+import { captureKey, hideCapture, saveCaptureDraft } from "./capture";
+import { useCaptureSave } from "./useCaptureSave";
 
 export function CaptureWindow() {
   const { state } = useRpcSession();
-  const append = useRpcMutation("notes.append");
   const session = useCaptureSession();
   const { text, input, busy, frozen } = useStore(session);
   const disabled = busy || frozen !== null || text === null;
-  const [error, setError] = useState<string>();
+  const { submit, change, reviewing, lookup, inspected, arm, error, setError } = useCaptureSave(session);
   const [ready, setReady] = useState(false);
-  const change = (value: string) => {
-    if (!session.getState().change(value))
-      setError("임시 내용을 보관하지 못했습니다. 이 창을 닫지 말고 저장해 주세요.");
-  };
   useEffect(() => {
     let live = true;
     let frame = 0;
@@ -78,27 +71,6 @@ export function CaptureWindow() {
       setError("빠른 캡처 창을 숨기지 못했습니다.");
     }
   };
-  const submit = async () => {
-    const current = session.getState();
-    if (current.busy || current.composing || current.frozen !== null || !current.text?.trim() || state !== "ready")
-      return;
-    session.setState({ busy: true });
-    setError(undefined);
-    try {
-      await submitCapture(
-        current.text,
-        append.mutateAsync,
-        hideCapture,
-        change,
-        () => session.getState().revision === current.revision,
-      );
-    } catch (failure) {
-      const e = failure instanceof RpcError ? failure : new RpcError("internal");
-      setError(messageText(e.code, e.detail, e.diagnosticId));
-    } finally {
-      session.setState({ busy: false });
-    }
-  };
   return (
     <main
       data-capture-ready={ready ? "true" : "false"}
@@ -129,10 +101,26 @@ export function CaptureWindow() {
           else void submit();
         }}
       />
-      <p>Enter로 저장 · Shift+Enter로 줄바꿈 · Esc로 숨기기</p>
+      <p>{reviewing ? "Enter로 이전 저장 확인" : "Enter로 저장"} · Shift+Enter로 줄바꿈 · Esc로 숨기기</p>
       <Button disabled={disabled || state !== "ready" || !text?.trim()} onClick={() => void submit()}>
-        {busy ? "저장 중…" : "저장"}
+        {reviewing ? (lookup ? "이전 저장 확인" : "받은 글 노트 확인") : busy ? "저장 중…" : "저장"}
       </Button>
+      {reviewing && !error && (
+        <p role="alert">
+          이전 저장 결과가 불분명합니다.{" "}
+          {inspected && (
+            <>
+              {inspected.path}에 {inspected.similar ? "비슷한 내용이 있습니다." : "비슷한 내용이 보이지 않습니다."} 다시
+              저장하면 중복될 수 있습니다.
+            </>
+          )}
+        </p>
+      )}
+      {inspected && (
+        <Button disabled={disabled} onClick={arm}>
+          새로 저장 준비
+        </Button>
+      )}
       {frozen !== null && <p role="status">앱 종료를 준비하는 동안에는 입력할 수 없습니다.</p>}
       {text === null && <p role="alert">빠른 캡처 초안을 읽지 못했습니다. 다시 확인하고 있습니다.</p>}
       {state !== "ready" && <p role="status">데몬에 연결되면 저장할 수 있습니다. 입력한 내용은 유지됩니다.</p>}

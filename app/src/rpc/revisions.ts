@@ -25,6 +25,14 @@ export function shareByRevision(old: unknown, incoming: unknown): unknown {
   if (before !== undefined && after !== undefined && compareRev(after, before) <= 0) return old;
   return replaceEqualDeep(old, incoming);
 }
+/** A read can finish after a newer grant or revocation has reached this window.
+ * A matching settings version can still have a new budget or target status. */
+export function shareDelegation(old: unknown, incoming: unknown): unknown {
+  type Settings = Methods["agents.delegation"]["result"];
+  const before = old as Settings | undefined;
+  const after = incoming as Settings;
+  return before && before.version > after.version ? old : replaceEqualDeep(old, incoming);
+}
 /** DefineResult is a partial upsert at its saved rev. The following complete
  * runtime.list snapshot must replace its stale trust/runs at that same rev. */
 export function shareRuntimeList(old: unknown, incoming: unknown): unknown {
