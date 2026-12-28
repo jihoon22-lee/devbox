@@ -13,8 +13,7 @@ use tokio_util::sync::CancellationToken;
 #[path = "watch_exits.rs"]
 mod watch_exits;
 
-// Services may restart in systemd. A command stays bound to one invocation
-// until an explicit restart creates a starting row without an attempt ID.
+// Only services can switch invocations without an explicit restart.
 fn other_invocation(run: &Run, observed: &str) -> bool {
     run.kind != RunKind::Service && run.attempt_id.as_deref().is_some_and(|id| id != observed)
 }
@@ -33,8 +32,7 @@ impl RuntimeService {
         self.reconcile(id, false).await
     }
 
-    /// `starting` is the daemon's first look at a run: what happened to it meanwhile, the PC
-    /// going off included, left no more than its files.
+    /// At daemon startup a run may have lost its unit and left only its files.
     async fn reconcile(&self, id: &str, starting: bool) -> R<Run> {
         let _guard = self.run_lock(id).await;
         self.observe_locked(id, starting, None).await
@@ -130,8 +128,15 @@ impl RuntimeService {
             unit.active_state.as_str(),
             "active" | "activating" | "deactivating"
         );
+        // Only the explicit replacement marker proves the disk still names the old attempt.
         let attempt = if active || no_folder {
             unit.invocation_id.clone().or(current)
+        } else if starting
+            && let Some(old) = current.as_deref()
+            && other(old)
+            && store.was_replaced(old).internal("read replaced attempt")?
+        {
+            value.run.attempt_id.clone()
         } else {
             current
         };
@@ -198,9 +203,7 @@ impl RuntimeService {
                 }
                 value.run.state = RunState::Failed;
                 value.run.ended_ms.get_or_insert_with(exit_record::now_ms);
-                // The attempt is on the disk before the command starts. Without one the
-                // command never ran; with one and neither its unit nor its exit nobody knows
-                // how far it got.
+                // systemd may identify a replacement before its wrapper starts.
                 unknown =
                     starting && unit.load_state == "not-found" && value.run.attempt_id.is_some();
             }
