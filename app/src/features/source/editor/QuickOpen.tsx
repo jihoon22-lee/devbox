@@ -114,7 +114,7 @@ export function QuickOpen({ projectId, onClose }: { projectId: string; onClose()
       )}
       <ul ref={list} id="source-quick-files" className={s.results} role="listbox" aria-label="파일 검색 결과">
         {files.map((file, index) => (
-          <li key={keyId(file)}>
+          <li key={keyId(file)} role="none">
             <button
               id={`source-quick-${index}`}
               type="button"
