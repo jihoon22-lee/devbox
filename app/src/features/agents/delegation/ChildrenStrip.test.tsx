@@ -65,6 +65,23 @@ test.each<[ChildState, string, string[]]>([
   ).toEqual(buttons);
   if (state === "finished") expect(screen.getByText("첫 줄")).toBeInTheDocument();
 });
+test("uncertain usage does not hide the existing child's stop control or claim a total", async () => {
+  const { wire } = await mount({ ...group(child("running")), budgetUncertain: true });
+  const summary = button(/^맡긴 작업/);
+  expect(summary).not.toHaveTextContent(/1\/3|실행 중 1/);
+  expect(screen.getByRole("status")).toHaveTextContent("지금까지 맡긴 작업 수를 확인하지 못해");
+  fireEvent.click(summary);
+  fireEvent.click(button(/검토 중단/));
+  await waitFor(() => expect(wire.request("agents.interrupt").params).toMatchObject({ id: "t1" }));
+});
+
+test("uncertain usage lets a parent with no visible children open settings and revoke", async () => {
+  const settings = vi.fn();
+  await mount({ ...group(), budgetUncertain: true }, settings);
+  fireEvent.click(button("작업 위임 설정"));
+  expect(settings).toHaveBeenCalledOnce();
+});
+
 test("repeated targets use their own titles and stop the selected task", async () => {
   const { wire } = await mount(
     group(child("running", 1, { title: "파일 A" }), child("running", 2, { name: "검토", title: "파일 B" })),

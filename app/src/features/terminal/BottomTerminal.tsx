@@ -70,7 +70,7 @@ export function BottomTerminal() {
   );
 }
 function ProjectBottomTerminal({ projectId }: { projectId: string | null }) {
-  const recovery = useCreateRecovery();
+  const recovery = useCreateRecovery({ bottom: true });
   const client = useRpc();
   const project = bottomKey(projectId);
   const list = useSessions();

@@ -24,7 +24,7 @@ export type AgentChanges = { base: string, ahead: number, behind: number, headOi
  */
 prefix: string, files: Array<FileChange>, };
 export type AgentChild = { number: number, name: string, profile: string, task: string | null, generation: number | null, title: string | null, state: ChildState, request: number | null, sinceMs: number, answer: string | null, location: TaskLocation | null, folder: string | null, branch: string | null, };
-export type AgentChildren = { enabled: boolean, link: DelegateLink, used: number, limit: number, running: number, runningLimit: number, children: Array<AgentChild>, news: Array<ChildNews>, refused: RefusedStart | null, };
+export type AgentChildren = { enabled: boolean, budgetUncertain?: boolean, link: DelegateLink, used: number, limit: number, running: number, runningLimit: number, children: Array<AgentChild>, news: Array<ChildNews>, refused: RefusedStart | null, };
 export type AgentCommits = { items: Array<Commit>, };
 export type AgentConfig = { copy: Array<string>, setup: Array<string>, teardown: Array<string>, test: string | null, };
 export type AgentEventParams = { agentId: string, launchId?: string, source: HookSource, payload: string, code: number | null, };
@@ -744,7 +744,7 @@ paths: Array<string>, };
 export type DefinitionSource = "projectFile" | "thisPc";
 export type DefinitionState = { "state": "known", source: DefinitionSource, needsApproval: boolean, } | { "state": "gone" } | { "state": "unknown" };
 export type DelegateLink = "off" | "waiting" | "on" | "missing";
-export type Delegation = { version: number, enabled: boolean, pairs: Array<SeenPair>, used: number, limit: number, runningLimit: number, step: Rights | null, link: DelegateLink, refused: RefusedStart | null, };
+export type Delegation = { version: number, enabled: boolean, budgetUncertain?: boolean, pairs: Array<SeenPair>, used: number, limit: number, runningLimit: number, step: Rights | null, link: DelegateLink, refused: RefusedStart | null, };
 export type DeleteFile = { root: CollectionRoot, path: string, digest: string, };
 export type DeleteHistory = { 
 /**

@@ -404,9 +404,15 @@ async fn third(f: &Fixture) {
         call: "third".into(),
     };
     conversation(f, "c", None, AgentState::Running).await;
+    let (_, target) = f
+        .svc
+        .db
+        .read(|tx| seats::target(tx, "parent", "t1"))
+        .await
+        .expect("read")
+        .expect("target");
     f.write("parent", move |tx, chat, _| {
-        let seat = seats::hold(tx, chat, &from, "t1")?.expect("third start");
-        let (_, target) = seats::target(tx, "parent", "t1")?.expect("target");
+        let seat = seats::hold(tx, chat, &from, &target)?.expect("third start");
         let mut child = store::get(tx, "c")?.expect("third child");
         seats::bind(tx, &seat, &target.seen, &mut child)?.expect("bound");
         Ok(())

@@ -531,9 +531,16 @@ async fn a_child_cannot_be_a_parent() {
 async fn a_seat_announces_the_parent_without_changing_its_record() {
     let f = fixture().await;
     let before = f.row("p").await;
+    let (_, target) = f
+        .svc
+        .db
+        .read(|tx| seats::target(tx, "p", "t1"))
+        .await
+        .expect("read")
+        .expect("target");
     let mut changes = f.svc.hub.subscribe("agents.changed");
-    f.write("p", |tx, chat, _| {
-        seats::hold(tx, chat, &caller("p", 1), "t1")?.expect("seat");
+    f.write("p", move |tx, chat, _| {
+        seats::hold(tx, chat, &caller("p", 1), &target)?.expect("seat");
         Ok(())
     })
     .await;

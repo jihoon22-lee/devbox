@@ -1,6 +1,6 @@
 //! The settings belong to one task. Only the line's budget can be shared.
 use super::{
-    DelegationPair, PairChoice, PairPlace, RUNNING, Recheck, RefusedStart, STARTS, seats,
+    DelegationPair, PairChoice, PairPlace, RUNNING, Recheck, RefusedStart, STARTS, ends, seats,
     store::{self, DelegationRow, Stored, StoredPair},
     workers::others,
 };
@@ -29,6 +29,9 @@ use ts_rs::TS;
 pub struct Delegation {
     pub version: u32,
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub budget_uncertain: bool,
     pub pairs: Vec<SeenPair>,
     pub used: u32,
     pub limit: u32,
@@ -130,7 +133,7 @@ struct Snapshot {
     link: DelegateLink,
     row: Option<DelegationRow>,
     step: Option<Rights>,
-    used: u32,
+    budget: ends::Budget,
     others: Vec<Vec<TaskRef>>,
 }
 
@@ -143,13 +146,8 @@ impl Snapshot {
             _ => (None, DelegateLink::Off),
         };
         let mut nearby = vec![];
-        let mut used = 0;
+        let budget = ends::budget(tx, task, row.as_ref())?;
         if let Some(row) = &row {
-            used = tx.query_row(
-                "SELECT used FROM agents_lines WHERE line=?1",
-                [&row.line],
-                |r| r.get(0),
-            )?;
             for target in &row.stored.pairs {
                 nearby.push(match target.pair.place {
                     PairPlace::Folder { .. } => others(
@@ -166,7 +164,7 @@ impl Snapshot {
             link,
             row,
             step,
-            used,
+            budget,
             others: nearby,
         })
     }
@@ -176,10 +174,11 @@ impl Snapshot {
             version: 0,
             enabled: false,
             pairs: vec![],
-            used: self.used,
+            budget_uncertain: self.budget.uncertain,
+            used: self.budget.used,
             limit: STARTS,
             running_limit: RUNNING,
-            step: self.step,
+            step: self.step.filter(|_| !self.budget.uncertain),
             link: self.link,
             refused: None,
         };
@@ -295,6 +294,9 @@ fn basis(
             reopen: false,
             busy: false,
         });
+    }
+    if let Some(row) = row.as_ref().filter(|r| r.version > 0) {
+        ends::preview(tx, &task.id, Some(&row.line)).internal("check delegation budget")??;
     }
     let record = &chat.record;
     let supported = named_family(&record.tool).is_some_and(|family| {
@@ -420,14 +422,11 @@ impl AgentsService {
                 if task.mode != AgentMode::Chat {
                     return Ok(Err(AgentsError::NotChat {}));
                 }
-                let mut snapshot = Snapshot::read(&svc, tx, &task)?;
-                if snapshot.row.as_ref().is_none_or(|row| row.version == 0) {
-                    let line = snapshot.row.as_ref().map(|row| row.line.as_str());
-                    match super::ends::preview(tx, &task, line)? {
-                        Ok(Some(used)) => snapshot.used = used,
-                        Ok(None) => {}
-                        Err(error) => return Ok(Err(error)),
-                    }
+                let snapshot = Snapshot::read(&svc, tx, &task)?;
+                if snapshot.budget.uncertain
+                    && snapshot.row.as_ref().is_none_or(|row| row.version == 0)
+                {
+                    return Ok(Err(ends::uncertain()));
                 }
                 Ok(Ok(snapshot))
             })

@@ -213,6 +213,18 @@ pub(super) struct Family {
     lines: BTreeMap<String, u32>,
 }
 
+// Separate grants may prevent merging counters. We can still count the
+// seats of verified siblings without transferring any of their permissions.
+pub(in crate::delegation) fn sibling_lines(
+    tx: &Transaction<'_>,
+    parent: &str,
+    line: &str,
+) -> rusqlite::Result<Vec<String>> {
+    let mut family = Family::for_grant(tx, parent, Some(line))?;
+    family.lines.remove(line);
+    Ok(family.lines.into_keys().collect())
+}
+
 impl Family {
     fn include(&mut self, (line, version): Counter) {
         let seen = self.lines.entry(line).or_default();
