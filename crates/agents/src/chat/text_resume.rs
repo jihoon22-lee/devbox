@@ -109,6 +109,11 @@ pub(super) fn append(row: &mut ItemRow, pieces: Vec<(u32, String)>) -> bool {
         stored.tail = tail;
         return false;
     }
+    // Each row is read for a single batch. A short suffix needn't double
+    // the capacity of a large answer just before it is saved or projected.
+    if let Some(text) = plain(&mut stored.item) {
+        text.reserve_exact(added.len());
+    }
     if !stored.item.append(&added) {
         return false;
     }

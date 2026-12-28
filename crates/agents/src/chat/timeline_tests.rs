@@ -245,6 +245,30 @@ async fn a_broken_body_is_a_hidden_item_between_the_others() {
     assert_eq!(open[0].stored.item.kind(), "hidden");
 }
 
+#[test]
+fn only_utf8_text_counts_toward_the_page_even_when_json_is_broken() {
+    let db = rusqlite::Connection::open_in_memory().expect("database");
+    let item = answer("한글\n\"🧩\"");
+    let body = serde_json::to_string(&item).expect("body");
+    let mut query = db
+        .prepare(
+            "SELECT 1, 'k', 2, 'answer', 1, ?1
+             UNION ALL SELECT 2, 'k', 3, 'answer', 1, CAST(?1 AS BLOB)
+             UNION ALL SELECT 3, 'k', 4, 'answer', 1, CAST(x'FF' AS TEXT)
+             UNION ALL SELECT 4, 'k', 5, 'answer', 1, '손상' ORDER BY 1",
+        )
+        .expect("query");
+    let mut rows = query.query_map([&body], chats::item_row).expect("rows");
+    let (row, _, size) = rows.next().expect("text").expect("row");
+    assert_eq!(row.stored, item);
+    assert_eq!(size, body.len());
+    for expected in [0, 0, "손상".len()] {
+        let (row, _, size) = rows.next().expect("broken body").expect("row");
+        assert_eq!(row.stored.item.kind(), "hidden");
+        assert_eq!(size, expected);
+    }
+}
+
 #[tokio::test]
 async fn only_a_conversation_has_a_timeline() {
     let f = Fixture::new();

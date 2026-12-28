@@ -230,9 +230,11 @@ pub fn put_item(
 /// One row of `position,key,change,kind,open,body`, its change and the size of its body.
 /// A body this version cannot read is a hidden item of its kind.
 pub(crate) fn item_row(row: &Row<'_>) -> rusqlite::Result<(ItemRow, u64, usize)> {
-    let body = row.get::<_, String>(5).ok();
-    let size = body.as_ref().map_or(0, String::len);
-    let stored = match body.and_then(|body| serde_json::from_str::<StoredItem>(&body).ok()) {
+    // Borrow the serialized body until parsing finishes. It can be a megabyte
+    // even when a returning reader only needs a few new bytes.
+    let body = row.get_ref(5).ok().and_then(|value| value.as_str().ok());
+    let size = body.map_or(0, str::len);
+    let stored = match body.and_then(|body| serde_json::from_str::<StoredItem>(body).ok()) {
         Some(stored) => stored,
         None => StoredItem {
             tail: None,
