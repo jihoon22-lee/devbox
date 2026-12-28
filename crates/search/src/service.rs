@@ -7,7 +7,9 @@ use crate::model::*;
 use crate::settings::SearchSettings;
 use crate::{R, SearchChangedTopic, compile};
 use devbox_core::{CoreError, Db, Hub, IndexDb};
+use devbox_protocol::frame::MAX_STREAM_CHUNK;
 use devbox_protocol::router::BoxFuture;
+use devbox_protocol::stream::StreamTx;
 use devbox_protocol::{Ctx, Done, Internal, StreamOpened};
 use grep_regex::RegexMatcher;
 use std::path::PathBuf;
@@ -318,6 +320,7 @@ impl SearchService {
             .open_stream()
             .map_err(|_| SearchError::StreamUnsupported)?;
         let id = ends.id;
+        let files_only = prepared.scopes == [Scope::Files];
         let (tx, mut rx) = mpsc::channel(4);
         let svc = self.clone();
         // A client close cancels the walk; so does a failed write (a child token,
@@ -328,16 +331,7 @@ impl SearchService {
                 let cancel = cancel.clone();
                 async move { svc.execute(prepared, cancel, tx).await }
             });
-            while let Some(chunk) = rx.recv().await {
-                let mut line = match serde_json::to_vec(&chunk) {
-                    Ok(line) => line,
-                    Err(_) => break,
-                };
-                line.push(b'\n');
-                if ends.tx.write(&line).await.is_err() {
-                    break;
-                }
-            }
+            write_chunks(&ends.tx, &mut rx, files_only).await;
             cancel.cancel();
             drop(rx);
             let _ = run.await;
@@ -441,9 +435,43 @@ impl SearchService {
     }
 }
 
+async fn write_chunks(stream: &StreamTx, rx: &mut mpsc::Receiver<SearchChunk>, files_only: bool) {
+    // recv_many waits only for the first chunk. Keep other searches incremental.
+    let limit = if files_only { 4 } else { 1 };
+    let mut ready = Vec::with_capacity(limit);
+    let mut data = Vec::new();
+    while rx.recv_many(&mut ready, limit).await > 0 {
+        data.clear();
+        for chunk in ready.drain(..) {
+            let start = data.len();
+            if serde_json::to_writer(&mut data, &chunk).is_err() {
+                if start > 0 {
+                    let _ = stream.write(&data[..start]).await;
+                }
+                return;
+            }
+            data.push(b'\n');
+            // Keep lines whole unless StreamTx must split one oversized line.
+            if start > 0 && data.len() > MAX_STREAM_CHUNK {
+                if stream.write(&data[..start]).await.is_err() {
+                    return;
+                }
+                data.drain(..start);
+            }
+        }
+        if stream.write(&data).await.is_err() {
+            return;
+        }
+    }
+}
+
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
 }
+
+#[cfg(test)]
+#[path = "query_stream_tests.rs"]
+mod query_stream_tests;
