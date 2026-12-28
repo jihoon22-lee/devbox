@@ -236,8 +236,26 @@ async fn saved_searches_survive_a_restart() {
     );
 }
 
-#[tokio::test]
-async fn closing_the_stream_stops_the_code_walk() {
+#[test]
+fn closing_the_stream_stops_the_code_walk() {
+    // A task queued behind the walk on the only blocking worker proves it exited.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .expect("runtime");
+    // Keep the original assertion even if a worker is still opening the gate.
+    if let Err(failure) = std::panic::catch_unwind(|| runtime.block_on(close_during_code_walk())) {
+        runtime.shutdown_timeout(Duration::from_secs(1));
+        std::panic::resume_unwind(failure);
+    }
+}
+
+async fn close_during_code_walk() {
+    use devbox_protocol::system::{Ping, PingParams};
+    use nix::sys::stat::Mode;
+    use tokio::net::unix::pipe;
+
     let daemon = TestDaemon::fixture();
     let services = devbox_cli::daemon::build_services(daemon.paths.clone()).expect("services");
     let listener = tokio::net::UnixListener::bind(&daemon.socket).expect("socket");
@@ -254,22 +272,31 @@ async fn closing_the_stream_stops_the_code_walk() {
     ))
     .await
     .expect("client");
-    // Sorted walk: `a/` gives one full chunk, then `b/` has nothing to send, so only
-    // the closed stream (not a failed write) can stop the walk early.
+    // The sorted walk emits one full chunk in a/, then has no more chunks
+    // to send while walking b/. Only cancellation can stop it in that stretch.
     let project = daemon.home.path().join("proj");
-    const HAY: u64 = 20_000;
-    for i in 0..60 {
+    const HITS: u64 = 60;
+    const PER_DIR: u64 = 1_000;
+    for i in 0..HITS {
         write(&project.join(format!("a/f{i:02}.txt")), "needle\n");
     }
-    for i in 0..HAY {
+    for i in 0..20_000 {
         write(
-            &project.join(format!("b/{:02}/f{i:05}.txt", i / 1000)),
+            &project.join(format!("b/{:02}/f{i:05}.txt", i / PER_DIR)),
             "hay\n",
         );
     }
-    daemon
-        .add_project(&client, project.to_str().expect("utf-8"))
-        .await;
+    support::bounded(daemon.add_project(&client, project.to_str().expect("utf-8"))).await;
+    // Pause the walker as it reads b/01's ignore rules, even on a fast tmpfs.
+    // Keep a writer open before starting the query. On unwind the path goes
+    // away first and dropping the writer gives any waiting reader EOF.
+    let path = project.join("b/01/.ignore");
+    nix::unistd::mkfifo(&path, Mode::S_IRUSR | Mode::S_IWUSR).expect("walk gate");
+    let pipe = pipe::OpenOptions::new();
+    let reader = pipe.open_receiver(&path).expect("temporary reader");
+    let writer = pipe.open_sender(&path).expect("hold walk");
+    drop(reader);
+    let gate = tempfile::TempPath::try_from_path(path).expect("owned walk gate");
     let stream = support::bounded(client.open_stream(
         "search.query",
         serde_json::json!({"text": "needle", "scopes": ["code"], "projectIds": null,
@@ -277,28 +304,44 @@ async fn closing_the_stream_stops_the_code_walk() {
     ))
     .await
     .expect("search.query opens");
-    stream.credit(1 << 20).await.expect("credit");
-    let line = stream.read_until(b"\n", Duration::from_secs(10)).await;
+    support::bounded(stream.credit(1 << 20))
+        .await
+        .expect("credit");
+    // A nonblocking writer can open only once the walker itself is reading.
+    let wait_for_reader = async {
+        loop {
+            match pipe.open_sender(&gate) {
+                Ok(_) => break,
+                Err(e) if e.raw_os_error() == Some(libc::ENXIO) => tokio::task::yield_now().await,
+                Err(e) => panic!("observe walk gate: {e}"),
+            }
+        }
+    };
+    let (line, ()) = tokio::join!(
+        stream.read_until(b"\n", Duration::from_secs(10)),
+        support::bounded(wait_for_reader)
+    );
     let first: SearchChunk =
         serde_json::from_slice(&line[..line.iter().position(|b| *b == b'\n').expect("a line") + 1])
             .expect("first chunk");
+    assert_eq!(first.scope, Scope::Code);
     assert_eq!(first.items.len(), 50);
-    stream.close().await.expect("close");
-    let closed = Instant::now();
-    let mut last = services.search.code_files_visited();
-    loop {
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        let now = services.search.code_files_visited();
-        if now == last {
-            break;
-        }
-        last = now;
-        assert!(
-            closed.elapsed() < Duration::from_secs(1),
-            "the walk kept going: {now}"
-        );
-    }
-    assert!(last < 60 + HAY, "the walk stopped early: {last}");
+    assert!(!first.done);
+    assert_eq!(services.search.code_files_visited(), HITS + PER_DIR);
+    support::bounded(stream.close()).await.expect("close");
+    tokio::time::timeout(Duration::from_secs(1), async {
+        // close() confirms the local write. A reply on the same connection
+        // confirms that the server has processed StreamClose.
+        client.call::<Ping>(&PingParams {}).await.expect("ping");
+        drop(gate);
+        drop(writer);
+        tokio::task::spawn_blocking(|| {})
+            .await
+            .expect("walk exited");
+    })
+    .await
+    .expect("the walk must stop within one second");
+    assert_eq!(services.search.code_files_visited(), HITS + PER_DIR);
     stop.cancel();
     let _ = support::bounded(task).await;
 }
