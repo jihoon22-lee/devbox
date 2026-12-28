@@ -88,7 +88,7 @@ export function AgentActions({
   const [error, setError] = useKept("actions.error", "");
   const [edit, setEdit] = useState<EditIntent>();
   const guard = useRef(false);
-  const workspace = useWorkspaceItems(task);
+  const workspace = useWorkspaceItems(task, gone);
   const destructive = useReviewAction(task, setConflict, (missingGit) => setEnding({ id: task.id, missingGit }));
   const busy =
     resume.isPending ||
@@ -218,7 +218,7 @@ export function AgentActions({
                         apply(await review.mutateAsync({ id: task.id }));
                       }),
                   },
-                  ...workspace,
+                  ...workspace.items,
                 ]),
             ...(registrable
               ? [
@@ -306,6 +306,7 @@ export function AgentActions({
       <ReviewDialogs task={task} edit={edit} setEdit={setEdit} review={destructive} />
       {destructive.askDialogs}
       {resume.dialog}
+      {workspace.dialog}
       {ask.dialogs}
     </>
   );

@@ -1,14 +1,17 @@
 import { timeoutManager } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { useLayout } from "../../shell/layout";
 import { resetWorkbench } from "../../workbench/store";
+import { ProjectDataProvider } from "../projects/ProjectData";
 import { useCurrentProject } from "../projects/store";
-import { ProjectWire } from "../projects/test-wire";
+import { ProjectWire, projects } from "../projects/test-wire";
+import { SourceRoute } from "../source/SourceRoute";
 import { BottomTerminal } from "./BottomTerminal";
+import { useCreateRecovery } from "./CreateRecovery";
 import { openNewTerminal } from "./newTerminal";
 import { TerminalCommands } from "./TerminalCommands";
 import type { Session } from "./useSessions";
@@ -164,6 +167,112 @@ test("losing the new result requires another list, and declining keeps the new I
   await open();
   expect(wire.creates()[3]).toMatchObject({ type: "lookup", clientRequestId: next.clientRequestId });
   await act(async () => wire.reply("terminal.create", session("kept")));
+});
+
+test.each([false, true])("a second press cannot replace a pending create (remounted: %s)", async (remount) => {
+  const wire = new Wire();
+  let create!: ReturnType<typeof useCreateRecovery>["create"];
+  function Harness() {
+    const recovery = useCreateRecovery();
+    create = recovery.create;
+    return recovery.dialog;
+  }
+  const view = (key: string) => (
+    <RpcProvider client={wire.client}>
+      <Harness key={key} />
+    </RpcProvider>
+  );
+  const { rerender } = render(view("first"));
+  await wire.ready();
+  const original = { projectId: null, cwd: "/first", title: null, command: null, attachZellij: null };
+  const other = { ...original, cwd: "/other" };
+  let pending!: Promise<Session>;
+  await act(async () => {
+    pending = create(original);
+    await expect(create(other)).rejects.toMatchObject({ code: "cancelled" });
+  });
+  expect(wire.creates()).toHaveLength(1);
+  const first = wire.request("terminal.create");
+  if (remount) {
+    rerender(view("again"));
+    await expect(create(original)).rejects.toMatchObject({ code: "cancelled" });
+    const lost = expect(pending).rejects.toMatchObject({ code: "result_unknown" });
+    await wire.miss();
+    await lost;
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => {
+      pending = create(original);
+    });
+    expect(wire.creates()[1]).toMatchObject({ type: "lookup", clientRequestId: first.clientRequestId });
+  }
+  original.cwd = "/changed";
+  await wire.miss();
+  expect(await screen.findByRole("dialog")).toHaveTextContent("/first");
+  await wire.list(1);
+  await expect(create(other)).rejects.toMatchObject({ code: "cancelled" });
+  expect(wire.creates()).toHaveLength(remount ? 2 : 1);
+  await userEvent.click(confirm());
+  expect(wire.creates().at(-1)).toMatchObject({ type: "request", params: first.params });
+  await act(async () => wire.reply("terminal.create", session("created")));
+  await expect(pending).resolves.toMatchObject({ id: "created" });
+});
+
+test.each(["first", "other"])("source keeps each folder's lost request after reconnecting to %s", async (daemon) => {
+  const wire = new Wire();
+  const firstFolder = daemon === "first" ? "A" : "하단";
+  useCurrentProject.getState().set("a");
+  render(
+    <RpcProvider client={wire.client}>
+      <ProjectDataProvider>
+        <SourceRoute />
+      </ProjectDataProvider>
+    </RpcProvider>,
+  );
+  const tree = async (count: number) => {
+    await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(count));
+    await act(async () => wire.reply("projects.list", { items: projects, rev: String(count) }));
+    await waitFor(() => expect(wire.requests("files.tree")).toHaveLength(count));
+    const entries = [firstFolder, "B"].map((name) => ({
+      key: { root: "project:a", path: name },
+      name,
+      kind: "directory",
+    }));
+    await act(async () => wire.reply("files.tree", { entries, nextCursor: null }));
+  };
+  const folder = async (name: string) => {
+    await waitFor(() => expect(screen.getByRole("button", { name: "새 파일" })).toBeEnabled());
+    fireEvent.contextMenu(await screen.findByRole("button", { name }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "터미널에서 열기" }));
+  };
+  await tree(1);
+  await folder(firstFolder);
+  await waitFor(() => expect(wire.creates()).toHaveLength(1));
+  const first = wire.request("terminal.create");
+  expect(first.params).toMatchObject({ projectId: "a", cwd: `/fixture/devbox/${firstFolder}` });
+  await act(async () => wire.close());
+  await wire.reconnect(daemon);
+  await tree(2);
+  await folder("B");
+  await waitFor(() => expect(wire.creates()).toHaveLength(2));
+  expect(wire.creates()[1]).toMatchObject({ type: "request", params: { cwd: "/fixture/devbox/B" } });
+  await act(async () => wire.reply("terminal.create", session("b")));
+  await folder(firstFolder);
+  if (daemon === "first") {
+    await waitFor(() => expect(wire.creates()).toHaveLength(3));
+    expect(wire.creates()[2]).toMatchObject({ type: "lookup", clientRequestId: first.clientRequestId });
+    await wire.miss();
+  }
+  const dialog = await screen.findByRole("dialog", { name: "터미널 열기 결과 확인" });
+  expect(dialog).toHaveTextContent(`/fixture/devbox/${firstFolder}`);
+  expect(confirm()).toBeDisabled();
+  await wire.list(1);
+  expect(wire.creates()).toHaveLength(daemon === "first" ? 3 : 2);
+  await userEvent.click(confirm());
+  await waitFor(() => expect(wire.creates()).toHaveLength(daemon === "first" ? 4 : 3));
+  const fresh = wire.request("terminal.create", -1);
+  expect(fresh).toMatchObject({ type: "request", params: first.params });
+  expect(fresh.clientRequestId).not.toBe(first.clientRequestId);
+  await act(async () => wire.reply("terminal.create", session("a")));
 });
 
 test("a bottom shell keeps the lost request across a project switch and waits for confirmation", async () => {
