@@ -184,7 +184,12 @@ test("main adopts an already ready gate but attaches and sends Hello only after 
         <App startup={startup} />
       </StrictMode>,
     );
-    await screen.findByText("연결된 앱 화면");
+    // The ready commit can mount the shell without another transport-loading render.
+    // The listener still has to finish registering before native attachment.
+    const shell = screen.getByText("연결된 앱 화면");
+    expect(mocks.listen).toHaveBeenCalledWith("devbox://transport", expect.any(Function));
+    expect(calls("rpc_attach")).toHaveLength(0);
+    expect(calls("rpc_send")).toHaveLength(0);
     await waitFor(() => expect(calls("rpc_send")).toHaveLength(1));
     expect(calls("rpc_attach")).toHaveLength(1);
     expect(calls("gate_status")).toHaveLength(1);
@@ -193,8 +198,17 @@ test("main adopts an already ready gate but attaches and sends Hello only after 
       type: "hello",
       instance: "prod",
     });
+    const gate = mocks.listen.mock.calls.find(([name]) => name === "devbox://gate")![1];
+    await act(async () => gate({ payload: { state: "bridgeFailed", instance: "prod", revision: "6" } }));
+    expect(screen.getByText("연결된 앱 화면")).toBe(shell);
+    await act(async () => gate({ payload: { state: "ready", instance: "prod", revision: "7" } }));
+    expect(screen.getByText("연결된 앱 화면")).toBe(shell);
+    expect(calls("rpc_attach")).toHaveLength(1);
+    expect(calls("rpc_send")).toHaveLength(1);
+    const { attachmentId } = calls("rpc_attach")[0]![1];
     view.unmount();
     await waitFor(() => expect(releaseGate).toHaveBeenCalledTimes(1));
+    expect(calls("rpc_detach")).toEqual([["rpc_detach", { attachmentId }]]);
   } finally {
     Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
     vi.resetModules();

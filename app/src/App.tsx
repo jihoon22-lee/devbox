@@ -45,7 +45,13 @@ export function App({
         <NativeMainController ready={ready} />
         <NativeCaptureSession>
           <ConnectionGate startup={startup} onReady={() => setReady(true)}>
-            {(instance) => <ConnectedApp loadTransport={loadTransport} instance={instance} native />}
+            {(instance) =>
+              startup && loadTransport === pickTransport ? (
+                <MainSession key={instance} instance={instance} />
+              ) : (
+                <ConnectedApp loadTransport={loadTransport} instance={instance} native />
+              )
+            }
           </ConnectionGate>
         </NativeCaptureSession>
       </>
@@ -61,6 +67,15 @@ export function App({
     </>
   );
 }
+function MainSession({ instance }: { instance: string }) {
+  // The native transport and client only allocate local state. RpcProvider still
+  // starts the transport after the shell mounts and stops it on cleanup.
+  const [client] = useState(
+    () => new RpcClient(tauriTransport(), { version: __APP_VERSION__, instance, client: "app" }),
+  );
+  return <ConnectedShell client={client} />;
+}
+
 function ConnectedApp({
   loadTransport,
   instance,
@@ -116,6 +131,10 @@ function ConnectedApp({
       />
     );
   if (!client) return <p role="status">연결을 준비하고 있습니다</p>;
+  return <ConnectedShell client={client} />;
+}
+
+function ConnectedShell({ client }: { client: RpcClient }) {
   return (
     <TooltipProvider>
       <RpcProvider client={client}>
