@@ -1,5 +1,5 @@
 import { Text } from "@codemirror/state";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { RpcError } from "../../rpc/client";
 import type { RenderedNote } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
@@ -78,7 +78,9 @@ export function useRendering(
   type Entry = { drawing: Drawing; client: typeof client };
   const recent = useRef<Entry>(undefined);
   const offline = useKeptRef<Entry | undefined>(now ? "offline-reader" : "offline-preview", undefined);
-  useEffect(() => {
+  // Invalidate, cancel and start requests in the same commit. The first read can then run
+  // while useNoteScreen measures the editor. Split previews still wait for a rest.
+  useLayoutEffect(() => {
     const entry = recent.current;
     if (!online || entry?.client !== client || entry.drawing.docId !== docId || entry.drawing.path !== path) {
       recent.current = undefined;
@@ -88,7 +90,7 @@ export function useRendering(
   }, [docId, path, client, online]);
   const ask = useRef<() => void>(undefined);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!on || !docId) return;
     return () => {
       last.current = undefined;
@@ -96,7 +98,7 @@ export function useRendering(
     };
   }, [on, docId]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!on || !docId) return;
     const read = () => documentAt(path, docId)?.text;
     // A tab switch unmounts the reader. While disconnected only the pane
