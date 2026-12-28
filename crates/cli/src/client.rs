@@ -202,6 +202,7 @@ impl Client {
     ) -> Result<Self, ClientError> {
         let client = Self::connect_without_hello(socket).await?;
         let hello = ClientMessage::Hello {
+            supports_lookup: true,
             version: crate::VERSION.into(),
             protocol: devbox_protocol::PROTOCOL_VERSION,
             client: kind,
@@ -218,6 +219,7 @@ impl Client {
                 version,
                 protocol,
                 daemon_id,
+                ..
             } if version == crate::VERSION
                 && protocol == devbox_protocol::PROTOCOL_VERSION
                 && !daemon_id.is_empty() =>

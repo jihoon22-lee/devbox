@@ -1,6 +1,9 @@
 import type { Recheck, Rights, TaskRef } from "../../../rpc/gen/rpc";
 import { shown } from "../chat/unseen";
 
+export const budgetWarning =
+  "지금까지 맡긴 작업 수를 확인하지 못해 이 대화의 도구는 새 작업을 맡기거나 맡긴 작업에 추가 지시를 보낼 수 없습니다.";
+
 const reasons: Record<Recheck, string> = {
   profile: "도구 프로필이 바뀌었습니다",
   folder: "폴더가 바뀌었습니다",

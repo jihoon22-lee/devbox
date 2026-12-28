@@ -1,6 +1,6 @@
 //! The settings belong to one task. Only the line's budget can be shared.
 use super::{
-    DelegationPair, PairChoice, PairPlace, RUNNING, Recheck, RefusedStart, STARTS, seats,
+    DelegationPair, PairChoice, PairPlace, RUNNING, Recheck, RefusedStart, STARTS, ends, seats,
     store::{self, DelegationRow, Stored, StoredPair},
     workers::others,
 };
@@ -29,6 +29,9 @@ use ts_rs::TS;
 pub struct Delegation {
     pub version: u32,
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub budget_uncertain: bool,
     pub pairs: Vec<SeenPair>,
     pub used: u32,
     pub limit: u32,
@@ -109,18 +112,6 @@ pub enum PairProblem {
     Settings,
 }
 
-pub(crate) fn new_line(tx: &Transaction<'_>, id: &str, stored: &Stored) -> rusqlite::Result<()> {
-    let line = uuid::Uuid::new_v4().to_string();
-    let body = serde_json::to_string(stored)
-        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-    tx.execute("INSERT INTO agents_lines(line,used) VALUES (?1,0)", [&line])?;
-    tx.execute(
-        "INSERT INTO agents_delegation(parent,line,version,enabled,body) VALUES (?1,?2,1,1,?3)",
-        params![id, line, body],
-    )?;
-    Ok(())
-}
-
 pub(crate) fn disable(tx: &Transaction<'_>, chat: &mut ChatRow) -> rusqlite::Result<()> {
     chat.record.announce |= switch_off(tx, &chat.id)?;
     chat.record.grant = None;
@@ -131,7 +122,7 @@ pub(crate) fn disable(tx: &Transaction<'_>, chat: &mut ChatRow) -> rusqlite::Res
 pub(super) fn switch_off(tx: &Transaction<'_>, parent: &str) -> rusqlite::Result<bool> {
     super::send::withhold(tx, Some(parent), None)?;
     let changed = tx.execute(
-        "UPDATE agents_delegation SET enabled=0,version=version+1 WHERE parent=?1",
+        "UPDATE agents_delegation SET enabled=0,version=version+1 WHERE parent=?1 AND version>0",
         [parent],
     )?;
     let returned = seats::give_back(tx, parent, None)?;
@@ -142,7 +133,7 @@ struct Snapshot {
     link: DelegateLink,
     row: Option<DelegationRow>,
     step: Option<Rights>,
-    used: u32,
+    budget: ends::Budget,
     others: Vec<Vec<TaskRef>>,
 }
 
@@ -155,13 +146,8 @@ impl Snapshot {
             _ => (None, DelegateLink::Off),
         };
         let mut nearby = vec![];
-        let mut used = 0;
+        let budget = ends::budget(tx, task, row.as_ref())?;
         if let Some(row) = &row {
-            used = tx.query_row(
-                "SELECT used FROM agents_lines WHERE line=?1",
-                [&row.line],
-                |r| r.get(0),
-            )?;
             for target in &row.stored.pairs {
                 nearby.push(match target.pair.place {
                     PairPlace::Folder { .. } => others(
@@ -178,7 +164,7 @@ impl Snapshot {
             link,
             row,
             step,
-            used,
+            budget,
             others: nearby,
         })
     }
@@ -188,10 +174,11 @@ impl Snapshot {
             version: 0,
             enabled: false,
             pairs: vec![],
-            used: self.used,
+            budget_uncertain: self.budget.uncertain,
+            used: self.budget.used,
             limit: STARTS,
             running_limit: RUNNING,
-            step: self.step,
+            step: self.step.filter(|_| !self.budget.uncertain),
             link: self.link,
             refused: None,
         };
@@ -307,6 +294,9 @@ fn basis(
             reopen: false,
             busy: false,
         });
+    }
+    if let Some(row) = row.as_ref().filter(|r| r.version > 0) {
+        ends::preview(tx, &task.id, Some(&row.line)).internal("check delegation budget")??;
     }
     let record = &chat.record;
     let supported = named_family(&record.tool).is_some_and(|family| {
@@ -432,7 +422,13 @@ impl AgentsService {
                 if task.mode != AgentMode::Chat {
                     return Ok(Err(AgentsError::NotChat {}));
                 }
-                Ok(Ok(Snapshot::read(&svc, tx, &task)?))
+                let snapshot = Snapshot::read(&svc, tx, &task)?;
+                if snapshot.budget.uncertain
+                    && snapshot.row.as_ref().is_none_or(|row| row.version == 0)
+                {
+                    return Ok(Err(ends::uncertain()));
+                }
+                Ok(Ok(snapshot))
             })
             .await
             .internal("read delegation")??;
@@ -556,6 +552,10 @@ impl AgentsService {
                     if let Some(before) = now.row {
                         seats::reconfirm_models(tx, &before, &p.pairs, &stored)
                             .internal("confirm child model")?;
+                    }
+                    if p.version == 0 {
+                        super::ends::first_grant(tx, &chat.id, &stored)?;
+                    } else {
                         let body = serde_json::to_string(&stored).internal("encode delegation")?;
                         tx.execute(
                             "UPDATE agents_delegation SET enabled=1,version=version+1,body=?2
@@ -563,8 +563,6 @@ impl AgentsService {
                             params![chat.id, body],
                         )
                         .internal("change delegation")?;
-                    } else {
-                        new_line(tx, &chat.id, &stored).internal("create delegation")?;
                     }
                     super::calls::renew(tx, chat, version).internal("renew delegation")?;
                 } else {

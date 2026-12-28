@@ -10,18 +10,20 @@ import { usePane } from "../../../workbench/pane";
 import type { Feed } from "../chat/feed";
 import { partsOf, useParts, wasDeleted } from "../chat/parts/parts";
 import { useEditLocked } from "../chat/queueEditing";
-import { asRpcError } from "../chat/submission";
+import { asRpcError, unanswered } from "../chat/submission";
 import { shown } from "../chat/unseen";
 import { useAskFirst } from "../chat/useAskFirst";
 import { useConversation } from "../chat/useFeed";
 import { useAgentResult } from "../detail/data";
+import { dismissMove, type MoveCopy, moveOf, reserveMove } from "../detail/drafts";
+import { writing as locked } from "../detail/writing";
 import { FolderConsent } from "../handover/ConfirmReceiver";
 import { HANDOVER_TITLE, HandoverDialog } from "../handover/HandoverDialog";
 import type { AgentTask } from "../model";
 import { useAgentsUi } from "../ui";
 import { pastText, toolName } from "./carryText";
 import { receiveMove } from "./MoveNotices";
-import { attachmentProblem, useAttachmentProblem, visitQueue, writingProblem } from "./moveWriting";
+import { attachmentProblem, reservations, useAttachmentProblem, visitQueue, writingProblem } from "./moveWriting";
 import { TerminalSettings } from "./ResumeTerminal";
 import { terminalRights } from "./terminalRights";
 
@@ -77,6 +79,7 @@ export function ToTerminal({
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
+  const staged = useRef<MoveCopy | undefined>(undefined);
   const { state, client } = useRpcSession();
   const apply = useAgentResult();
   const move = useRpcMutation("agents.to_terminal");
@@ -128,37 +131,66 @@ export function ToTerminal({
     setBusy(true);
     setFailure("");
     try {
-      const result = await ask.run("터미널로 옮기기", (answers) => {
-        const now = feed.conversation();
-        // The other window's updated selection may precede its storage event.
-        useParts.getState().change(task.id, (parts) => parts);
-        if (attachmentProblem(task.id)) return Promise.resolve(undefined);
-        if (now && writingProblem(now)) {
-          refreshWriting((n) => n + 1);
-          return Promise.resolve(undefined);
-        }
-        if (
-          !now ||
-          now.generation !== chat.generation ||
-          blocked(now, plan) ||
-          count !== counts(now).count ||
-          images !== counts(now).images ||
-          JSON.stringify(shownImages?.map((row) => row.id) ?? []) !==
-            JSON.stringify(partsOf(task.id).images.map((row) => row.id))
-        ) {
-          setFailure("대화가 바뀌었습니다. 다시 확인하세요.");
-          return Promise.resolve(undefined);
-        }
-        return move.mutateAsync({
-          id: task.id,
-          generation: plan.generation,
-          plan: plan.plan,
-          stopRunning: false,
-          ...answers,
+      const result = await ask.run("터미널로 옮기기", async (answers) => {
+        const ready = await locked(() => {
+          const now = feed.conversation();
+          // The other window's updated selection may precede its storage event.
+          useParts.getState().change(task.id, (parts) => parts);
+          if (attachmentProblem(task.id)) return false;
+          if (now && writingProblem(now)) {
+            refreshWriting((n) => n + 1);
+            return false;
+          }
+          if (
+            !now ||
+            now.generation !== chat.generation ||
+            blocked(now, plan) ||
+            JSON.stringify(reservations(chat).versions) !== JSON.stringify(reservations(now).versions) ||
+            images !== counts(now).images ||
+            JSON.stringify(shownImages?.map((row) => row.id) ?? []) !==
+              JSON.stringify(partsOf(task.id).images.map((row) => row.id))
+          ) {
+            setFailure("대화가 바뀌었습니다. 다시 확인하세요.");
+            return false;
+          }
+          const { text, versions } = reservations(now);
+          const kept = moveOf(task.id);
+          const owner = kept && staged.current ? staged.current.owner : crypto.randomUUID();
+          const copy = text ? { text, owner } : undefined;
+          if (!reserveMove(task.id, copy)) {
+            setFailure(
+              kept
+                ? "결과 확인 필요. 보관한 전송 예약을 먼저 확인하세요."
+                : "전송 예약을 저장하지 못했습니다. 저장 공간을 확인한 뒤 다시 시도하세요.",
+            );
+            return false;
+          }
+          staged.current = copy;
+          return { versions, owned: !kept };
         });
+        if (ready === undefined) setFailure("전송 예약을 저장하지 못했습니다. 창을 다시 열고 시도하세요.");
+        if (!ready) return;
+        try {
+          return await move.mutateAsync({
+            id: task.id,
+            generation: plan.generation,
+            plan: plan.plan,
+            reservations: ready.versions,
+            stopRunning: false,
+            ...answers,
+          });
+        } catch (cause) {
+          const copy = staged.current;
+          if (copy && ready.owned && !unanswered(asRpcError(cause))) {
+            await locked(() => dismissMove(task.id, copy));
+            staged.current = undefined;
+          }
+          throw cause;
+        }
       });
       if (!result) return;
-      await receiveMove(client, chat, result);
+      await receiveMove(client, chat, result, staged.current);
+      staged.current = undefined;
       setOpen(false);
       if (wasDeleted(task.id)) return;
       apply(result.task);
@@ -168,6 +200,10 @@ export function ToTerminal({
       }
     } catch (cause) {
       const error = asRpcError(cause);
+      if (unanswered(error) && staged.current) {
+        setFailure("결과 확인 필요. 전송 예약을 보관했습니다. 작업이 터미널로 옮겨졌는지 먼저 확인하세요.");
+        return;
+      }
       if (error.code === "agents.state_changed" || error.code === "agents.chat_changed") {
         setChanged(true);
         await load();
@@ -289,7 +325,7 @@ export function ToTerminal({
           {count > 0 && (
             <>
               <p>전송 예약 {count}개는 취소되고 그 글은 터미널 작업의 초안에 들어갑니다.</p>
-              <p>답을 받기 전에 데몬이나 창이 닫히면 취소한 글을 다시 받지 못합니다.</p>
+              <p>옮기기 전에 예약한 글을 이 기기에 보관합니다. 결과가 확인되지 않으면 작업에서 꺼낼 수 있습니다.</p>
             </>
           )}
           {images > 0 && <p>작성칸의 그림 {images}개는 함께 갈 수 없어 빠집니다.</p>}

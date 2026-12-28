@@ -142,7 +142,7 @@ test("start/stop are idempotent and can restart without duplicate listeners", as
   const { t, c } = setup();
   c.start();
   expect(t.connect).toHaveBeenCalledTimes(1);
-  expect(t.sent[0]).toMatchObject({ type: "hello", protocol: 1 });
+  expect(t.sent[0]).toMatchObject({ type: "hello", protocol: 1, supportsLookup: true });
   const p = c.call("system.ping", {});
   c.stop();
   c.stop();

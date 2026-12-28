@@ -5,6 +5,38 @@ use devbox_harness::adapter::FolderSettings;
 use devbox_protocol::Fail;
 
 #[tokio::test]
+async fn a_stale_target_cannot_hold_or_charge_a_seat() {
+    let f = fixture().await;
+    let (_, checked) = f
+        .svc
+        .db
+        .read(|tx| seats::target(tx, "p", "t1"))
+        .await
+        .expect("read")
+        .expect("target");
+    assert_eq!(f.svc.recheck(&checked).await, None);
+    let (refusal, expired) = f
+        .write("p", move |tx, chat, _| {
+            // The target ID survives a change to the confirmed folder identity.
+            tx.execute(
+                "UPDATE agents_delegation SET body=json_set(body,'$.pairs[0].seen.folderId','changed')
+                 WHERE parent='p'",
+                [],
+            )?;
+            Ok((
+                seats::hold(tx, chat, &caller("p", 1), &checked)?.err(),
+                seats::hold(tx, chat, &caller("p", 7), &checked)?.err(),
+            ))
+        })
+        .await;
+    assert_eq!(
+        (refusal, counts(&f.svc, "p").await),
+        (Some(No::Confirm(Recheck::Settings)), (0, 0, 0, 0))
+    );
+    assert_eq!(expired, Some(No::Confirm(Recheck::Settings)));
+}
+
+#[tokio::test]
 async fn round_three_a_rename_during_setup_blocks_an_editing_child() {
     use crate::{GetFolderWorkers, chat::actor::idle_tests::host_with_pid};
     let f = Fixture::new();

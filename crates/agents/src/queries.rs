@@ -258,10 +258,22 @@ impl AgentsService {
             return Err(AgentsError::WorktreeGone.into());
         }
         let base_branch = task.base()?;
-        let dir = self.query_directory(&task).await?;
-        let head_oid = devbox_git::run::resolve(&dir, "HEAD")
-            .await
-            .map_err(git_failure)?;
+        // A missing comparison permits only agents.close. Never offer a discard
+        // snapshot when we cannot identify the worktree or its HEAD.
+        let dir = match self.query_directory(&task).await {
+            Ok(dir) => dir,
+            Err(_) if self.without_git_history(&task).await => {
+                return Err(AgentsError::NoBaseBranch.into());
+            }
+            Err(error) => return Err(error),
+        };
+        let head_oid = match devbox_git::run::resolve(&dir, "HEAD").await {
+            Ok(oid) => oid,
+            Err(_) if self.without_git_history(&task).await => {
+                return Err(AgentsError::NoBaseBranch.into());
+            }
+            Err(error) => return Err(git_failure(error)),
+        };
         let base = match devbox_git::run::resolve(&dir, base_branch).await {
             Ok(base) => base,
             // Without a work folder of its own, the app then ends the task with `agents.close`.

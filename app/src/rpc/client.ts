@@ -87,6 +87,7 @@ export class RpcClient {
   private running = false;
   private live = false;
   private welcomed = false;
+  private supportsLookup = false;
   private registering = false;
   private everReady = false;
   private restoring = false;
@@ -115,6 +116,7 @@ export class RpcClient {
             type: "hello",
             version: this.opts.version,
             protocol: 1,
+            supportsLookup: true,
             client: this.opts.client,
             instance: this.opts.instance,
           });
@@ -176,11 +178,14 @@ export class RpcClient {
   call<M extends keyof Methods>(
     method: M,
     params: Methods[M]["params"],
-    opts: { clientRequestId?: string; signal?: AbortSignal } = {},
+    opts: { clientRequestId?: string; retryOnly?: boolean; signal?: AbortSignal } = {},
   ): Promise<Methods[M]["result"]> {
     if (opts.signal?.aborted) return Promise.reject(new RpcError("cancelled"));
     if (!this.running || !this.live || !this.welcomed || this.state !== "ready")
       return Promise.reject(new RpcError("connection_lost"));
+    // The version alone cannot distinguish an older daemon built from the same release branch.
+    if (opts.retryOnly && (!this.supportsLookup || !opts.clientRequestId))
+      return Promise.reject(new RpcError("result_unknown"));
     const id = this.allocateId();
     const probe = method === "system.performance";
     return new Promise((resolve, reject) => {
@@ -199,7 +204,7 @@ export class RpcClient {
       });
       opts.signal?.addEventListener("abort", abort, { once: true });
       this.send({
-        type: "request",
+        type: opts.retryOnly ? "lookup" : "request",
         id,
         method,
         params,
@@ -429,6 +434,7 @@ export class RpcClient {
         for (const cb of this.welcomeCbs) notify(() => cb(this.welcomeCount));
         const changed = this.daemonId !== undefined && this.daemonId !== msg.daemonId;
         this.daemonId = msg.daemonId;
+        this.supportsLookup = msg.supportsLookup === true;
         this.welcomed = true;
         this.restoring = this.everReady;
         this.registering = true;

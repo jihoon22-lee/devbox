@@ -26,6 +26,15 @@ impl RuntimeService {
     }
     /// `outcome` is what a scheduled run's claim becomes.
     pub(crate) async fn save_run_as(&self, value: &StoredRun, outcome: ScheduleOutcome) -> R<u64> {
+        let outcome = if value
+            .schedule
+            .as_ref()
+            .is_some_and(|claim| self.schedule_results.queued_unknown(claim, &value.run.id))
+        {
+            ScheduleOutcome::Unknown
+        } else {
+            outcome
+        };
         let result = self.persist_run(value, outcome).await;
         if result.is_err()
             && !value.run.state.is_live()

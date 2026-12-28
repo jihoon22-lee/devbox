@@ -346,6 +346,7 @@ test("a page grows from a failure to its answer", async ({ page, stack }) => {
     const otherPage = await page.context().browser()!.newPage();
     monitor(otherPage);
     try {
+      await stack.bindContext(otherPage.context());
       const url = new URL("/notes", page.url());
       url.searchParams.set("gateway", stack.gatewayUrl);
       url.searchParams.set("path", dbPath);

@@ -8,6 +8,12 @@ pub(crate) struct FileStamp {
     len: u64,
     modified: Option<std::time::SystemTime>,
 }
+pub(crate) enum Scanned {
+    Complete(FileStamp),
+    // Resume at offset zero when capacity returns, including lines appended
+    // while full. This is never evidence that a file was completely read.
+    Limited,
+}
 async fn stamp(path: &std::path::Path) -> Option<FileStamp> {
     let meta = tokio::fs::metadata(path).await.ok()?;
     Some(FileStamp {
@@ -36,29 +42,35 @@ impl ObserveService {
     /// problem_refresh_lock; a changed durable attempt discards the batch.
     pub async fn read_problem_batch(&self, run: &ProblemRun) -> R<ProblemBatch> {
         let tracked = self.has_problem_source(&run.run_id);
-        if tracked
-            && let Some(stamp) = stamp(&run.path).await
-            && self
-                .problems
-                .completed
-                .lock()
-                .await
-                .get(&run.run_id)
-                .is_some_and(|(old, s)| old == run && s == &stamp)
-        {
-            return Ok(ProblemBatch::default());
+        if tracked {
+            let current = stamp(&run.path).await;
+            let state = self.problems.state.lock().expect("problem state");
+            if state.sources.get(&run.run_id) == Some(run)
+                && let Some(seen) = state.completed.get(&run.run_id)
+                && match seen {
+                    Scanned::Complete(saved) => current.as_ref() == Some(saved),
+                    Scanned::Limited => state.remaining(&run.project_id) == 0,
+                }
+            {
+                return Ok(ProblemBatch::default());
+            }
         }
-        self.problems.completed.lock().await.remove(&run.run_id);
-        let mut readers = self.problems.readers.lock().await;
-        let previous = readers
+        self.problems
+            .state
+            .lock()
+            .expect("problem state")
+            .completed
+            .remove(&run.run_id);
+        let previous = self
+            .problems
+            .readers
+            .lock()
+            .await
             .remove(&run.run_id)
             .filter(|r| tracked && r.run == *run);
         let mut reader = if let Some(reader) = previous {
             reader
         } else {
-            if readers.len() >= crate::problem_store::MAX_LIVE_READERS {
-                return Err(ObserveError::LimitExceeded.into());
-            }
             if !tokio::fs::try_exists(&run.path)
                 .await
                 .internal("check run problem log")?
@@ -85,7 +97,6 @@ impl ObserveService {
                 active: false,
             }
         };
-        drop(readers);
         let old_identity = reader.file.file_identity().to_owned();
         let old_offset = reader.file.offset;
         reader.file.refresh_diagnostics().await?;
@@ -135,30 +146,45 @@ impl ObserveService {
         live: bool,
         hub: &devbox_core::Hub,
     ) -> R<()> {
-        self.apply_problem_batch(run.clone(), batch.problems, batch.overflow, hub)?;
+        let complete =
+            self.record_problem_batch(run.clone(), batch.problems, batch.overflow, live, hub)?;
         if let Some(reader) = batch.reader {
-            if live {
-                self.problems
-                    .readers
-                    .lock()
-                    .await
-                    .insert(run.run_id.clone(), reader);
+            if live && complete {
+                // Keep a reader only when its offset covers accepted rows.
+                let mut readers = self.problems.readers.lock().await;
+                if readers.len() < crate::problem_store::MAX_LIVE_READERS {
+                    readers.insert(run.run_id.clone(), reader);
+                    return Ok(());
+                }
+            }
+            let seen = if !complete {
+                // A partial last line or a concurrent append must not cause
+                // repeated full-file scans when no rows can be accepted.
+                Scanned::Limited
             } else if let Some(stamp) = stamp(&run.path).await
                 && !reader.file.has_pending_line()
                 && stamp.id == reader.file.file_identity()
                 && stamp.len == reader.file.offset
             {
-                let mut cache = self.problems.completed.lock().await;
-                if cache.len() < crate::problem_store::MAX_RUNS || cache.contains_key(&run.run_id) {
-                    cache.insert(run.run_id.clone(), (run, stamp));
-                }
+                Scanned::Complete(stamp)
+            } else {
+                return Ok(());
+            };
+            let mut state = self.problems.state.lock().expect("problem state");
+            if state.sources.get(&run.run_id) == Some(&run) {
+                state.completed.insert(run.run_id, seen);
             }
         }
         Ok(())
     }
     pub async fn discard_problem_reader(&self, id: &str) {
         self.problems.readers.lock().await.remove(id);
-        self.problems.completed.lock().await.remove(id);
+        self.problems
+            .state
+            .lock()
+            .expect("problem state")
+            .completed
+            .remove(id);
     }
     pub async fn discard_problem_project(&self, project: &str) {
         self.problems
@@ -166,11 +192,17 @@ impl ObserveService {
             .lock()
             .await
             .retain(|_, r| r.run.project_id != project);
+    }
+    pub(crate) async fn retain_problem_readers(
+        &self,
+        project: &str,
+        keep: &std::collections::HashSet<&str>,
+    ) {
         self.problems
-            .completed
+            .readers
             .lock()
             .await
-            .retain(|_, (r, _)| r.project_id != project);
+            .retain(|id, reader| reader.run.project_id != project || keep.contains(id.as_str()));
     }
     pub fn start_problem_watch(&self, task: impl Future<Output = ()> + Send + 'static) -> bool {
         struct WatchingGuard(std::sync::Arc<std::sync::atomic::AtomicBool>);

@@ -8,6 +8,21 @@ import { ignoreHeld } from "../chat/useHeadSaid";
 import { failure } from "./childActions";
 
 export type Seats = Extract<AgentsError, { code: "agents.seats_full" }>["detail"];
+
+// A task number is local to one parent. Legacy branches may even have the same
+// numbered title. Match by the displayed name and keep the actual stop ID intact.
+function seatNames(running: Seats["running"]) {
+  const labels = running.map((t) => (t.id ? shown(t.title) : "준비하는 중"));
+  const names = labels.map((text) => text.trim().replace(/\s+/g, " "));
+  return running.map((seat, index) => {
+    const label = labels[index]!;
+    if (!seat.id || names.indexOf(names[index]!) === names.lastIndexOf(names[index]!)) return label;
+    const short = seat.id.slice(0, 8);
+    const shared = running.some((other) => other !== seat && other.id.startsWith(short));
+    return label + " · " + shown(shared ? seat.id : short);
+  });
+}
+
 /** A refusal is final. Only another press of Send may use the seat that becomes available. */
 export function SeatsDialog({ detail: { limit, running }, onClose }: { detail: Seats; onClose(): void }) {
   const client = useRpc();
@@ -15,6 +30,7 @@ export function SeatsDialog({ detail: { limit, running }, onClose }: { detail: S
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [withdrawn, setWithdrawn] = useState<string[]>([]);
+  const names = seatNames(running);
   const off = (id: string) => busy || withdrawn.includes(id);
   const changed = (id: string) => {
     setWithdrawn((old) => [...old, id]);
@@ -43,12 +59,7 @@ export function SeatsDialog({ detail: { limit, running }, onClose }: { detail: S
     <Dialog
       open
       title="맡긴 작업 중단"
-      description={
-        "맡긴 작업은 함께 " +
-        limit +
-        "개까지 실행합니다. 지금 실행 중: " +
-        running.map((t) => (t.id ? shown(t.title) : "준비하는 중")).join(", ")
-      }
+      description={"맡긴 작업은 함께 " + limit + "개까지 실행합니다. 지금 실행 중: " + names.join(", ")}
       onOpenChange={(open) => !open && !busy && onClose()}
       onOpenAutoFocus={(event) => {
         event.preventDefault();
@@ -65,15 +76,13 @@ export function SeatsDialog({ detail: { limit, running }, onClose }: { detail: S
         </Button>
       }
     >
-      {running
-        .filter(
-          (t) => t.id && t.generation !== undefined && (t.stop?.type === "turn" || t.stop?.type === "instruction"),
-        )
-        .map((t) => (
+      {running.map((t, index) =>
+        t.id && t.generation !== undefined && (t.stop?.type === "turn" || t.stop?.type === "instruction") ? (
           <Button key={t.id} aria-disabled={off(t.id) || undefined} onKeyDown={ignoreHeld} onClick={() => stop(t)}>
-            {shown(t.title)} 중단
+            {names[index]} 중단
           </Button>
-        ))}
+        ) : null,
+      )}
       {error && <p role="alert">{error}</p>}
     </Dialog>
   );

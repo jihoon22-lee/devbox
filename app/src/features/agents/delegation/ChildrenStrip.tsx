@@ -14,6 +14,7 @@ import { ChildButton as Button } from "./ChildButton";
 import s from "./Children.module.css";
 import { addResult, failure, interruptChild, openConversation } from "./childActions";
 import { activeChildren, canStopChild, childState, childTitle, refusedText } from "./childText";
+import { budgetWarning } from "./delegationText";
 
 function Missing({ task }: { task: AgentTask }) {
   const feed = feedOf(useRpc(), task.id);
@@ -151,8 +152,9 @@ export function ChildrenStrip({
     await qc.invalidateQueries({ queryKey: ["agents.children", { id: task.id }] });
     setStopping(false);
   };
-  const missing = data.enabled && link === "missing";
-  if (!children.length && !missing && !refused) return null;
+  const missing = data.enabled && !data.budgetUncertain && link === "missing";
+  const uncertain = data.budgetUncertain && (data.enabled || children.length > 0);
+  if (!children.length && !missing && !refused && !uncertain) return null;
   return (
     <div className={s.strip}>
       {children.length > 0 && (
@@ -165,7 +167,7 @@ export function ChildrenStrip({
               aria-expanded={fold.open}
               onClick={() => setFold({ key, open: !fold.open })}
             >
-              맡긴 작업 {data.used}/{data.limit} · 실행 중 {data.running}
+              맡긴 작업{!data.budgetUncertain && ` ${data.used}/${data.limit} · 실행 중 ${data.running}`}
               {waiting.length > 0 && " · 답을 기다림 " + waiting.length}
             </Button>
             {active.length > 0 && (
@@ -189,9 +191,10 @@ export function ChildrenStrip({
       )}
       {error && <p role="alert">{error}</p>}
       {missing && <Missing task={task} />}
-      {refused && (
+      {(refused || uncertain) && (
         <div className={s.line}>
-          <span role="status">{refusedText(refused, children)}</span>
+          {uncertain && <span role="status">{budgetWarning}</span>}
+          {refused && <span role="status">{refusedText(refused, children)}</span>}
           {onSettings && (
             <Button size="sm" onClick={onSettings}>
               작업 위임 설정

@@ -10,28 +10,20 @@ use devbox_protocol::{Done, Internal};
 use std::{sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
+#[path = "watch_exits.rs"]
+mod watch_exits;
+
+// Services may restart in systemd. A command stays bound to one invocation
+// until an explicit restart creates a starting row without an attempt ID.
+fn other_invocation(run: &Run, observed: &str) -> bool {
+    run.kind != RunKind::Service && run.attempt_id.as_deref().is_some_and(|id| id != observed)
+}
+
 impl RuntimeService {
     pub async fn exited(&self, p: Exited) -> R<Done> {
         exit_record::validate_identity(&p.run_id).internal("validate exit run identity")?;
         exit_record::validate_identity(&p.attempt_id).internal("validate exit attempt identity")?;
-        let paths = &self.execution()?.paths;
-        let store = ExitStore::new(&paths.data_dir.join("runs"), &p.run_id)
-            .internal("resolve exit result")?;
-        // The notification cannot supply or replace the exit code. Late invocations are ignored.
-        if store
-            .current_attempt()
-            .internal("read current invocation")?
-            .as_deref()
-            == Some(&p.attempt_id)
-        {
-            let run = self.reconcile_one(&p.run_id).await?;
-            if run.windows.is_some() {
-                let value = self.stored(&p.run_id).await?;
-                if let Some(reference) = value.windows.as_ref().and_then(|w| w.copy.as_ref()) {
-                    self.reconcile_windows_target(&reference.key).await?;
-                }
-            }
-        }
+        self.recorded_exit(&p.run_id, Some(&p.attempt_id)).await?;
         Ok(Done {
             rev: self.db.rev().to_string(),
         })
@@ -88,22 +80,34 @@ impl RuntimeService {
         starting: bool,
         submission_ambiguous: Option<bool>,
     ) -> R<Run> {
-        let mut value = self.stored(id).await?;
+        let value = self.stored(id).await?;
+        self.observe_value(value, starting, submission_ambiguous)
+            .await
+    }
+
+    async fn observe_value(
+        &self,
+        mut value: run_store::StoredRun,
+        starting: bool,
+        submission_ambiguous: Option<bool>,
+    ) -> R<Run> {
         self.verify_unit(&value.run)?;
         let before = value.clone();
         let paths = &self.execution()?.paths;
-        let store = ExitStore::new(&paths.data_dir.join("runs"), id)
+        let store = ExitStore::new(&paths.data_dir.join("runs"), &value.run.id)
             .internal("resolve execution result")?;
         let unit = Systemd
             .show(&value.run.unit)
             .await
             .internal("inspect execution unit")?;
         let mut current = store.current_attempt().internal("read execution attempt")?;
-        // No wrapper ran where systemd could not enter the folder, so what is on the disk is
-        // of the attempt before.
-        let no_folder = value.run.project_id.is_none()
-            && unit.active_state == "failed"
-            && unit.main_status == Some(launch::NO_FOLDER_EXIT);
+        let other = |id: &str| other_invocation(&value.run, id);
+        let stale_unit = unit.invocation_id.as_deref().is_some_and(other);
+        let failed = !stale_unit && unit.active_state == "failed";
+        let personal = value.run.project_id.is_none();
+        // Without a folder the wrapper never ran. Check the unit's identity before
+        // keep_out can retire the current attempt and archive its exit.
+        let no_folder = personal && failed && unit.main_status == Some(launch::NO_FOLDER_EXIT);
         if no_folder
             && unit.invocation_id != current
             && let Some(attempt) = unit.invocation_id.clone()
@@ -132,23 +136,29 @@ impl RuntimeService {
             current
         };
         let record = record.filter(|r| Some(&r.attempt_id) == attempt.as_ref());
+        // An unrelated inactive unit cannot settle a claim. Only a matching
+        // exit file can, including on startup without a notification.
+        if attempt.as_deref().is_some_and(other) || (stale_unit && record.is_none()) {
+            return Ok(value.run);
+        }
         let new_attempt = value.run.attempt_id != attempt;
         value.run.attempt_id = attempt;
-        value.run.pid = unit.main_pid;
-        if unit.load_state != "not-found" {
+        if !stale_unit && unit.load_state != "not-found" {
+            value.run.pid = unit.main_pid;
             value.run.restarts = unit.n_restarts;
         }
         if new_attempt {
             value.run.ready = false;
         }
         let mut unknown = false;
-        let hit_limit = start_limit_hit(
-            &unit,
-            value.run.project_id.is_none(),
-            value.restart,
-            value.start_limit.as_ref(),
-            record.as_ref(),
-        );
+        let hit_limit = !stale_unit
+            && start_limit_hit(
+                &unit,
+                personal,
+                value.restart,
+                value.start_limit.as_ref(),
+                record.as_ref(),
+            );
         if value.run.state != RunState::Stopped {
             let restart_pending = value.run.kind == RunKind::Service
                 && !hit_limit
@@ -161,7 +171,7 @@ impl RuntimeService {
                                 exit.code != Some(0) || exit.signal.is_some()
                             }
                         }));
-            if hit_limit || unit.active_state == "failed" {
+            if hit_limit || failed {
                 value.run.state = RunState::Failed;
                 value.run.ended_ms = Some(
                     record
@@ -200,7 +210,6 @@ impl RuntimeService {
             value.run.ready = false;
             value.run.pid = None;
         }
-        let personal = value.run.project_id.is_none();
         let alert = if hit_limit && !value.start_limit_notified {
             value.start_limit_notified = true;
             Some(NotificationReason::StartLimit)
@@ -281,41 +290,41 @@ impl RuntimeService {
         let service = self.clone();
         let mut changes = self.hub.subscribe("runtime.changed");
         let join = tokio::spawn(async move {
-            let mut next_poll = None;
-            loop {
-                let has_services = service
-                    .db
-                    .read(run_store::has_live_services)
-                    .await
-                    .unwrap_or(false);
-                let has_windows = service
-                    .db
-                    .read(crate::windows_copy_store::needs_reconcile)
-                    .await
-                    .unwrap_or(true);
-                let needs_poll = has_services || has_windows;
-                let deadline =
-                    polling_deadline(&mut next_poll, needs_poll, tokio::time::Instant::now())
-                        .unwrap_or_else(|| {
-                            tokio::time::Instant::now() + Duration::from_secs(86400)
-                        });
-                tokio::select! {
-                    _ = stopped.cancelled() => break,
-                    event = changes.recv() => { if event.is_none() { break; } },
-                    _ = tokio::time::sleep_until(deadline), if needs_poll => {
-                        let started = std::time::Instant::now();
-                        if service.reconcile_windows_copies().await.is_err() {tracing::warn!("Windows copy reconciliation unavailable");}
-                        next_poll = Some(service.probe_cadence.next_poll(started).into());
-                        if let Ok(ids) = service.db.read(run_store::live_service_ids).await {
-                            for id in ids {
-                                if service.reconcile_one(&id).await.is_err() {
-                                    tracing::warn!("service state reconciliation failed");
+            let probes = async {
+                let mut next_poll = None;
+                loop {
+                    let needs_poll = service
+                        .db
+                        .read(|tx| {
+                            Ok(run_store::has_live_services(tx)?
+                                || crate::windows_copy_store::needs_reconcile(tx)?)
+                        })
+                        .await
+                        .unwrap_or(true);
+                    let deadline =
+                        polling_deadline(&mut next_poll, needs_poll, tokio::time::Instant::now())
+                            .unwrap_or_else(|| {
+                                tokio::time::Instant::now() + Duration::from_secs(86400)
+                            });
+                    tokio::select! {
+                        _ = stopped.cancelled() => break,
+                        event = changes.recv() => { if event.is_none() { break; } },
+                        _ = tokio::time::sleep_until(deadline), if needs_poll => {
+                            let started = std::time::Instant::now();
+                            if service.reconcile_windows_copies().await.is_err() {tracing::warn!("Windows copy reconciliation unavailable");}
+                            next_poll = Some(service.probe_cadence.next_poll(started).into());
+                            if let Ok(ids) = service.db.read(run_store::live_service_ids).await {
+                                for id in ids {
+                                    if service.reconcile_one(&id).await.is_err() {
+                                        tracing::warn!("service state reconciliation failed");
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
+            };
+            tokio::join!(probes, service.watch_exits(&stopped));
         });
         *watcher_slot = Some(crate::watch::WatchHandle { cancel, join });
         Ok(())

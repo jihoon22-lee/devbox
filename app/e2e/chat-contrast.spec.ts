@@ -96,16 +96,20 @@ test("high contrast shows what is chosen in the lists of a conversation", async 
   await page.goto(`/agents?id=${id}&renderer=dom&gateway=${encodeURIComponent(stack.gatewayUrl)}`);
   await expect(page.getByRole("log", { name: "대화" }).getByText("echo: hello")).toBeVisible();
 
-  await page.getByRole("button", { name: /^권한: / }).focus();
+  const permission = page.getByRole("button", { name: /^권한: / });
+  await permission.focus();
   await page.keyboard.press("Enter");
   const choice = page.getByRole("menu", { name: "권한" }).locator("[data-highlighted]");
   await expect(choice).toHaveCount(1);
   const picked = await colours(choice);
   expect(picked.own, "chosen permission").toEqual(picked.chosen);
   await page.keyboard.press("Escape");
+  // The menu returns focus to its trigger after it disappears.
+  await expect(permission).toBeFocused();
 
   const composer = page.getByRole("textbox", { name: "에이전트에게 보낼 지시" });
   await composer.focus();
+  await expect(composer).toBeFocused();
   await page.keyboard.type("/re");
   const candidate = page.getByRole("listbox", { name: "후보" }).getByRole("option", { selected: true });
   await expect(candidate).toContainText("/re");

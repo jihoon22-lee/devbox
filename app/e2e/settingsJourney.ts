@@ -1,7 +1,8 @@
-/** The journey `settings` of `chat.spec.ts`: the model, the reasoning and the permission of a conversation. */
+/** The journeys `settings` of `chat.spec.ts`: the model, the reasoning and the permission of a conversation. */
+import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { queue, reserve, waitingWith } from "./chatQueue";
-import { answered, composer, log, popOut, send } from "./chatScreen";
+import { answered, begin, composer, log, openChat, popOut, send } from "./chatScreen";
 import { type ChatTool, instructions } from "./chatTools";
 import { startAfterSwitch } from "./chatVisits";
 import { expect, type Stack, test } from "./support";
@@ -21,7 +22,7 @@ async function choose(page: Page, key: Setting, name: string) {
 }
 
 export async function settingsJourney(page: Page, stack: Stack, tool: ChatTool) {
-  const { first, second, refused, refusedBy, refusedEffort, narrow, wide, button = "권한 넓히기" } = tool.settings;
+  const { first, second, narrow, wide, button = "권한 넓히기" } = tool.settings;
   const folder = await step("start after changing tools", () => startAfterSwitch(page, stack, tool));
   const received = () => tool.received(stack, folder);
   const ask = async (text: string) => {
@@ -111,6 +112,15 @@ export async function settingsJourney(page: Page, stack: Stack, tool: ChatTool) 
       await says(page, "모델", first);
     });
   }
+}
+
+export async function refusedJourney(page: Page, stack: Stack, tool: ChatTool) {
+  const { first, second, refused, refusedBy, refusedEffort } = tool.settings;
+  const folder = join(stack.home, "one");
+  tool.prepare(stack);
+  const received = () => tool.received(stack, folder);
+  await openChat(page, stack, await begin(stack, tool, folder, "one", "hello"));
+  await answered(page, "hello");
 
   /** The tool refuses a value as it is chosen: what is sent next waits until that is taken back. */
   const isRefused = async (key: Setting, value: string, text: string) => {
@@ -153,7 +163,8 @@ export async function settingsJourney(page: Page, stack: Stack, tool: ChatTool) 
     await expect(log(page).getByText("문맥을 압축했습니다", { exact: true })).toHaveCount(1);
     // Codex goes on telling how much there is. This tool knows it only after the next answer.
     if (tool.name === "synthetic") await expect(meter).toHaveCount(0);
-    await ask("hello 6");
+    await send(page, "hello 6");
+    await answered(page, "hello 6");
     await expect(meter).toHaveText("문맥 12만 / 25.8만");
     await expect(log(page).getByText("문맥을 압축했습니다", { exact: true })).toHaveCount(1);
     await log(page).focus();

@@ -22,6 +22,10 @@ pub struct CloseAgent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub confirmed: Option<String>,
+    // The user confirmed keeping an existing worktree without comparable Git history.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub missing_git: bool,
 }
 
 /// A folder task, or a task in its project's folder that has nothing of Git to compare with. Any
@@ -51,7 +55,85 @@ async fn base_gone(repo: &Path, base: &str) -> bool {
         )
 }
 
+fn canonical_directory(dir: &Path) -> bool {
+    dir.is_dir() && std::fs::canonicalize(dir).is_ok_and(|real| real == dir)
+}
+
+// A failed Git command alone is not proof. Require a missing .git in an
+// existing canonical directory, or a symbolic HEAD naming an absent branch.
+async fn missing_history(dir: &Path) -> bool {
+    if !canonical_directory(dir) {
+        return false;
+    }
+    match std::fs::symlink_metadata(dir.join(".git")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return matches!(
+                devbox_git::run::resolve(dir, "HEAD").await,
+                Err(devbox_git::GitError::NotRepo)
+            );
+        }
+        Ok(meta) if meta.is_file() || meta.is_dir() => {}
+        _ => return false,
+    }
+    let Ok((0, reference, _)) =
+        devbox_git::run::output(dir, &["symbolic-ref", "--quiet", "HEAD"]).await
+    else {
+        return false;
+    };
+    let reference = reference.trim_end_matches('\n');
+    reference.starts_with("refs/heads/")
+        && matches!(devbox_git::run::output(dir,&["show-ref","--verify","--quiet",reference]).await, Ok((1, _, diagnostic)) if diagnostic.is_empty())
+}
+
 impl AgentsService {
+    /// This proof is valid only for ending the task while retaining the entire work folder.
+    pub(crate) async fn without_git_history(&self, task: &AgentTask) -> bool {
+        match task.location {
+            TaskLocation::Project if task.worktree_path.is_none() && task.branch.is_none() => {
+                let Ok(path) = self.query_directory(task).await else {
+                    return false;
+                };
+                path == Path::new(&task.workdir) && missing_history(&path).await
+            }
+            TaskLocation::Worktree => {
+                let Ok((project, path, _)) = self.recorded_worktree(task).await else {
+                    return false;
+                };
+                // Only the checkout's HEAD is compared. A different repository
+                // in the same folder must not stand in for the recorded worktree.
+                match std::fs::symlink_metadata(path.join(".git")) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        // A project may be a repository subfolder. An owned checkout
+                        // must be a root, so a parent's HEAD cannot supply its history.
+                        let missing = match devbox_git::diff::folder_prefix(&path).await {
+                            Ok(prefix) => !prefix.is_empty(),
+                            Err(devbox_git::GitError::NotRepo) => true,
+                            Err(_) => false,
+                        };
+                        missing
+                            && canonical_directory(&path)
+                            && std::fs::symlink_metadata(path.join(".git"))
+                                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                    }
+                    Ok(meta) if meta.is_file() => {
+                        if std::fs::symlink_metadata(Path::new(&project.path).join(".git"))
+                            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                        {
+                            // The gitfile still points at the missing repository.
+                            return matches!(
+                                devbox_git::run::resolve(&path, "HEAD").await,
+                                Err(devbox_git::GitError::NotRepo)
+                            );
+                        }
+                        missing_history(&path).await && self.owned_worktree(task).await.is_ok()
+                    }
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
     /// The actor is held. A launch queued behind the hold will see the closed task.
     /// If the launch won the race, check the actual instruction rows before stopping it.
     pub(crate) async fn can_cancel_start_held(&self, task: &AgentTask) -> Result<bool> {
@@ -80,27 +162,38 @@ impl AgentsService {
         if !cancelling {
             can_end(&task)?;
         }
-        // Checkout or copying may still be in progress. The held actor will see Closed
-        // before it can launch. Only a normal worktree end needs proof of absence.
         let worktree = task.location == TaskLocation::Worktree;
-        let available = if worktree {
-            cancelling || self.worktree_gone(&task).await
+        if p.missing_git && (!worktree || cancelling) {
+            return Err(AgentsError::CloseUnavailable.into());
+        }
+        // A missing folder and an existing folder without history have different
+        // confirmations. Check the same condition before and after stopping the tool.
+        let missing_history = if worktree {
+            p.missing_git
         } else {
-            ends_here(&task).await
+            !ends_here(&task).await
         };
-        if !available {
+        let matches_confirmation = async || {
+            if missing_history {
+                self.without_git_history(&task).await
+            } else {
+                // A cancelled start may still be creating the checkout.
+                !worktree || cancelling || self.worktree_gone(&task).await
+            }
+        };
+        if !matches_confirmation().await {
             return Err(AgentsError::CloseUnavailable.into());
         }
         // A conversation has no terminal, and was asked about.
         if !p.stop_running && self.tool_alive(&task).await? {
             return Err(AgentsError::ToolRunning.into());
         }
-        if worktree {
+        if worktree || missing_history {
             self.look_again(&held, &task).await?;
         }
         self.quiesce(&task).await?;
         let usage = self.closure_usage(&task.id).await;
-        if worktree && !cancelling && !self.worktree_gone(&task).await {
+        if !matches_confirmation().await {
             return Err(AgentsError::CloseUnavailable.into());
         }
         self.close_task(&task.id, CloseHow::Ended, usage, |_, task| {

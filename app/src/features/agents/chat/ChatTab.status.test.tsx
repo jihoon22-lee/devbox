@@ -175,6 +175,7 @@ test("a text that may have arrived in place of the answer is on the list, not in
   act(() => typeText("대신 할 일"));
   fireEvent.click(screen.getByRole("button", { name: "중단하고 보내기" }));
   expect(screen.queryByRole("dialog")).toBeNull();
+  await waitFor(() => expect(wire.requests("agents.interrupt")).toHaveLength(1));
   act(() => useDrafts.getState().set("c", "그 다음 일"));
   await act(async () => wire.reply("agents.interrupt", {}));
   await wire.become({});
@@ -193,7 +194,7 @@ test("a text that may have arrived in place of the answer is on the list, not in
   expect(boxText()).toBe("그 다음 일");
   await act(async () => wire.connect());
   await waitFor(() => expect(back).not.toHaveAttribute("aria-disabled"));
-  fireEvent.click(back);
+  await act(async () => fireEvent.click(back));
   expect(boxText()).toBe("그 다음 일\n\n대신 할 일");
 });
 

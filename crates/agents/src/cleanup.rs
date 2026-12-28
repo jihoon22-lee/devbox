@@ -22,7 +22,9 @@ fn safe_path(path: &Path) -> bool {
 }
 
 impl AgentsService {
-    pub async fn owned_worktree(
+    /// Only records and paths. A non-deleting close may need this when Git metadata
+    /// is absent. Destructive operations require the registration checks below.
+    pub(crate) async fn recorded_worktree(
         &self,
         task: &AgentTask,
     ) -> Result<(devbox_projects::Project, PathBuf, String)> {
@@ -60,6 +62,14 @@ impl AgentsService {
         if !binding.is_some_and(|b| b.resources == Resources::Owned) {
             return Err(AgentsError::UnsafeWorktree.into());
         }
+        Ok((project, path, branch.clone()))
+    }
+
+    pub async fn owned_worktree(
+        &self,
+        task: &AgentTask,
+    ) -> Result<(devbox_projects::Project, PathBuf, String)> {
+        let (project, path, branch) = self.recorded_worktree(task).await?;
         let repo = Path::new(&project.path);
         let records = devbox_git::run::git(repo, &["worktree", "list", "--porcelain", "-z"])
             .await
@@ -91,7 +101,7 @@ impl AgentsService {
         {
             return Err(AgentsError::UnsafeWorktree.into());
         }
-        Ok((project, path, branch.clone()))
+        Ok((project, path, branch))
     }
 
     async fn absent_worktree<'a>(

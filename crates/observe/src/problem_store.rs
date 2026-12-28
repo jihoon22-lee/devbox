@@ -7,6 +7,7 @@ use std::{
 };
 
 pub(crate) const MAX_PROBLEMS: usize = 2048;
+const HISTORY_PER_PROJECT: usize = 128;
 pub(crate) const MAX_RUNS: usize = 2048;
 pub(crate) const MAX_LIVE_READERS: usize = 128;
 pub(crate) const MAX_PROJECTS: usize = 8;
@@ -26,7 +27,9 @@ pub struct ProblemRun {
 pub(crate) struct ProblemState {
     pub rev: u64,
     projects: Vec<String>,
-    sources: HashMap<String, ProblemRun>,
+    pub(crate) sources: HashMap<String, ProblemRun>,
+    live: HashSet<String>,
+    pub(crate) completed: HashMap<String, crate::problem_ingest::Scanned>,
     explicit: HashMap<String, String>,
     explicit_order: Vec<String>,
     pub(crate) rows: Vec<(String, Problem)>,
@@ -40,8 +43,75 @@ pub(crate) struct ProblemCollection {
     pub readers: tokio::sync::Mutex<HashMap<String, crate::problem_ingest::ProblemReader>>,
     pub wake: tokio::sync::Notify,
     pub watching: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    pub completed:
-        tokio::sync::Mutex<HashMap<String, (ProblemRun, crate::problem_ingest::FileStamp)>>,
+}
+impl ProblemState {
+    pub(crate) fn remaining(&self, project: &str) -> usize {
+        let logs = self.rows.iter().filter(|(p, _)| p == project).count();
+        let diagnostics: usize = self
+            .lsp
+            .iter()
+            .filter(|((p, _), _)| p == project)
+            .map(|(_, source)| source.rows.values().map(Vec::len).sum::<usize>())
+            .sum();
+        MAX_PROBLEMS.saturating_sub(logs + diagnostics)
+    }
+
+    fn changed(&mut self, project: &str, hub: &Hub) {
+        self.rev += 1;
+        hub.publish::<ObserveProblemsChanged>(
+            self.rev,
+            &ProblemsChange {
+                rev: self.rev.to_string(),
+                project_id: project.into(),
+            },
+        );
+    }
+    /// Forget observations only. Other providers (including LSP) own their rows.
+    fn forget(&mut self, ids: &HashSet<&str>) -> bool {
+        if ids.is_empty() {
+            return false;
+        }
+        for id in ids {
+            self.sources.remove(*id);
+            self.live.remove(*id);
+            self.completed.remove(*id);
+        }
+        let old = self.rows.len();
+        self.rows.retain(|(_, p)| {
+            !p.source
+                .strip_prefix("run:")
+                .is_some_and(|id| ids.contains(id))
+        });
+        old != self.rows.len()
+    }
+
+    /// The daemon normally supplies the exact page before replaying batches.
+    /// A live command can finish during that replay, and individual batches
+    /// can arrive without a new page. Use the same order as runtime's SQL.
+    fn overflow(&self, incoming: &ProblemRun) -> Option<String> {
+        let id = &incoming.run_id;
+        if self.sources.len() < HISTORY_PER_PROJECT
+            || self.explicit.contains_key(id)
+            || self.sources.contains_key(id) && !self.live.contains(id)
+        {
+            return None;
+        }
+        let mut count = 0;
+        let mut oldest = incoming;
+        for run in self.sources.values().filter(|r| {
+            r.project_id == incoming.project_id
+                && !self.live.contains(&r.run_id)
+                && !self.explicit.contains_key(&r.run_id)
+        }) {
+            count += 1;
+            if run.started_ms < oldest.started_ms
+                || (run.started_ms == oldest.started_ms && run.run_id > oldest.run_id)
+            {
+                oldest = run;
+            }
+        }
+        (count >= HISTORY_PER_PROJECT).then(|| oldest.run_id.clone())
+    }
 }
 impl ObserveService {
     pub(crate) fn has_problem_source(&self, run_id: &str) -> bool {
@@ -80,6 +150,9 @@ impl ObserveService {
                     state.rev += 1;
                 }
                 state.sources.retain(|_, r| r.project_id != removed);
+                let sources = &state.sources;
+                state.live.retain(|id| sources.contains_key(id));
+                state.completed.retain(|id, _| sources.contains_key(id));
                 state.explicit.retain(|_, p| p != &removed);
                 let remaining = &state.explicit;
                 state.explicit_order.retain(|id| remaining.contains_key(id));
@@ -172,6 +245,21 @@ impl ObserveService {
                 }),
         })
     }
+    /// The caller holds the refresh gate. Keep only the current history page,
+    /// live commands and selected runs. Never touch log files or execution rows.
+    pub async fn retain_problem_runs(&self, project: &str, keep: &HashSet<&str>, hub: &Hub) {
+        self.retain_problem_readers(project, keep).await;
+        let mut state = self.problems.state.lock().expect("problem state");
+        let removed: Vec<_> = state
+            .sources
+            .values()
+            .filter(|run| run.project_id == project && !keep.contains(run.run_id.as_str()))
+            .map(|run| run.run_id.clone())
+            .collect();
+        if state.forget(&removed.iter().map(String::as_str).collect()) {
+            state.changed(project, hub);
+        }
+    }
     pub fn apply_problem_batch(
         &self,
         run: ProblemRun,
@@ -179,9 +267,36 @@ impl ObserveService {
         overflow: bool,
         hub: &Hub,
     ) -> R<()> {
+        self.record_problem_batch(run, problems, overflow, false, hub)
+            .map(drop)
+    }
+    pub(crate) fn record_problem_batch(
+        &self,
+        run: ProblemRun,
+        problems: Vec<Problem>,
+        overflow: bool,
+        live: bool,
+        hub: &Hub,
+    ) -> R<bool> {
         let mut state = self.problems.state.lock().expect("problem state");
+        let mut changed = false;
+        if !live && let Some(oldest) = state.overflow(&run) {
+            changed |= state.forget(&HashSet::from([oldest.as_str()]));
+            changed |= state.truncated.insert(run.project_id.clone());
+            if oldest == run.run_id {
+                if changed {
+                    state.changed(&run.project_id, hub);
+                }
+                return Ok(false);
+            }
+        }
         if !state.sources.contains_key(&run.run_id) && state.sources.len() >= MAX_RUNS {
             return Err(ObserveError::LimitExceeded.into());
+        }
+        if live {
+            state.live.insert(run.run_id.clone());
+        } else {
+            state.live.remove(&run.run_id);
         }
         let source = format!("run:{}", run.run_id);
         let previous = state.sources.insert(run.run_id.clone(), run.clone());
@@ -190,8 +305,8 @@ impl ObserveService {
                 || old.started_ms != run.started_ms
                 || old.root != run.root
         });
-        let mut changed = false;
         if restarted {
+            state.completed.remove(&run.run_id);
             state.rows.retain(|(_, p)| p.source != source);
             // A restart is itself a lifecycle change, including an empty previous source.
             changed = true;
@@ -199,53 +314,35 @@ impl ObserveService {
         if overflow && state.truncated.insert(run.project_id.clone()) {
             changed = true;
         }
+        let mut room = if problems.is_empty() {
+            0
+        } else {
+            state.remaining(&run.project_id)
+        };
+        let mut complete = true;
         for mut problem in problems {
             problem.source = source.clone();
             if state.rows.iter().any(|(_, p)| p == &problem) {
                 continue;
             }
-            if state
-                .rows
-                .iter()
-                .filter(|(p, _)| p == &run.project_id)
-                .count()
-                + state
-                    .lsp
-                    .iter()
-                    .filter(|((p, _), _)| p == &run.project_id)
-                    .map(|(_, s)| s.rows.values().map(Vec::len).sum::<usize>())
-                    .sum::<usize>()
-                >= MAX_PROBLEMS
-            {
+            if room == 0 {
+                complete = false;
                 changed |= state.truncated.insert(run.project_id.clone());
                 break;
             }
+            room -= 1;
             state.rows.push((run.project_id.clone(), problem));
             changed = true;
         }
         if changed {
-            state.rev += 1;
-            hub.publish::<ObserveProblemsChanged>(
-                state.rev,
-                &ProblemsChange {
-                    rev: state.rev.to_string(),
-                    project_id: run.project_id,
-                },
-            );
+            state.changed(&run.project_id, hub);
         }
-        Ok(())
+        Ok(complete)
     }
     pub fn mark_problem_history_truncated(&self, project: &str, hub: &Hub) {
         let mut state = self.problems.state.lock().expect("problem state");
         if state.truncated.insert(project.into()) {
-            state.rev += 1;
-            hub.publish::<ObserveProblemsChanged>(
-                state.rev,
-                &ProblemsChange {
-                    rev: state.rev.to_string(),
-                    project_id: project.into(),
-                },
-            );
+            state.changed(project, hub);
         }
     }
 }
@@ -270,6 +367,99 @@ mod tests {
 
     fn record(stream: &str, text: &str) -> String {
         format!("2026-10-20T01:02:03.004Z\t{stream}\t{text}\n")
+    }
+
+    #[tokio::test]
+    async fn rotating_history_keeps_recent_problems_other_projects_and_selected_or_live_runs() {
+        let temp = tempfile::tempdir().expect("fixture");
+        let service = ObserveService::default();
+        let hub = Hub::new();
+        let sample = |line| Problem {
+            file: "x.ts".into(),
+            line,
+            col: Some(1),
+            severity: ProblemSeverity::Error,
+            message: "TS1005: expected".into(),
+            source: String::new(),
+        };
+        for project in ["p", "other"] {
+            service.register_problem_project(project).expect("observe");
+        }
+        service.register_problem_run("pin", "p").expect("select");
+        for (id, project, live) in [
+            ("pin", "p", false),
+            ("live", "p", true),
+            ("first", "p", false),
+            ("foreign", "other", false),
+        ] {
+            let r = run(temp.path(), id, project);
+            std::fs::write(&r.path, record("s", &attempt_marker("one"))).expect("log");
+            let mut batch = service.read_problem_batch(&r).await.expect("read");
+            batch.problems.push(sample(1));
+            service
+                .commit_problem_batch(r, batch, live, &hub)
+                .await
+                .expect("commit");
+        }
+        let before = service.problem_rev();
+        for i in 1..=10_000 {
+            let mut r = run(temp.path(), &format!("done-{i}"), "p");
+            r.started_ms = u64::from(i) + 1;
+            let rows = if i % 100 == 0 {
+                vec![sample(i)]
+            } else {
+                vec![]
+            };
+            service
+                .apply_problem_batch(r, rows, false, &hub)
+                .expect("rotate");
+        }
+        service
+            .apply_problem_batch(
+                run(temp.path(), "second", "other"),
+                vec![sample(2)],
+                false,
+                &hub,
+            )
+            .expect("new project result");
+        assert!(service.problem_rev() > before);
+        let result = |id: &str| {
+            service
+                .problem_result(ProblemsQuery {
+                    project_id: id.into(),
+                    limit: None,
+                    cursor: None,
+                })
+                .expect("snapshot")
+        };
+        assert_eq!(result("other").items.len(), 2);
+        assert!(result("p").truncated);
+        assert_eq!(
+            result("p")
+                .items
+                .iter()
+                .map(|p| p.source.as_str())
+                .collect::<Vec<_>>(),
+            ["run:pin", "run:live", "run:done-9900", "run:done-10000"]
+        );
+        assert_eq!(
+            service.problems.state.lock().expect("state").sources.len(),
+            128 + 4
+        );
+        assert!(!service.has_problem_source("done-9872"));
+        assert!(service.has_problem_source("done-9873"));
+        assert!(service.problems.readers.lock().await.contains_key("live"));
+        assert!(
+            !service
+                .problems
+                .state
+                .lock()
+                .expect("problem state")
+                .completed
+                .contains_key("first")
+        );
+        assert!(temp.path().join("first.log").exists());
+        service.shutdown().await;
     }
 
     #[tokio::test]
@@ -326,9 +516,10 @@ mod tests {
         assert!(
             !service
                 .problems
-                .completed
+                .state
                 .lock()
-                .await
+                .expect("problem state")
+                .completed
                 .contains_key("r-1-done")
         );
         // Re-registering p-1 replays both live and completed diagnostics.

@@ -179,6 +179,10 @@ pub(super) fn register(router: Router<Services>) -> Router<Services> {
             notes_on(&s)?;
             s.notes.append(p).await
         })
+        .register::<notes::NotesCaptureStatus, _, _>(|s, _, p| async move {
+            notes_on(&s)?;
+            s.notes.capture_status(p).await
+        })
         .register::<notes::NotesInsertSummary, _, _>(|s, _, p| async move {
             notes_on(&s)?;
             super::summary::insert(s, p).await

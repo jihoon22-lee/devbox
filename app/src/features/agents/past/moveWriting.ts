@@ -1,19 +1,32 @@
-import { useSyncExternalStore } from "react";
+import { replaceEqualDeep } from "@tanstack/react-query";
+import { useCallback, useRef, useSyncExternalStore } from "react";
 import { create } from "zustand";
 import type { ChatConversation } from "../../../rpc/gen/rpc";
+import { contentText } from "../chat/content";
 import { partsOf, useParts } from "../chat/parts/parts";
 import { subscribeParts } from "../chat/parts/status";
 import { uploadsOf } from "../chat/parts/upload";
 import { isEdited, useQueueEdits } from "../chat/queueEditing";
-import { returns } from "../chat/submission";
+import { returns, subscribeSubmissions } from "../chat/submission";
 import { activeAttempts } from "../chat/submitAttempts";
-import { storedEdits, useSending } from "../detail/drafts";
+import { checkedDrafts, type Stored } from "../detail/draftStorage";
+import { storedEdits, useDrafts, useSending } from "../detail/drafts";
 import { usePendingQuotes } from "../quotes/addQuote";
 
 export const useQueueVisit = create<{ request?: { task: string } }>(() => ({}));
 
-function changed(task: string) {
-  return [useQueueEdits.getState().edits[task], storedEdits()[task]].filter((edit) => !!edit && isEdited(edit));
+export function reservations(chat: ChatConversation) {
+  const rows = chat.queue.items.filter((r) => r.state === "queued");
+  return {
+    versions: rows.map(({ id, version }): [string, number] => [id, version]),
+    text: rows.map(({ content }) => contentText(content)).join("\n\n"),
+  };
+}
+
+function changed(task: string, saved?: Stored) {
+  return [useQueueEdits.getState().edits[task], saved?.edits?.[task], ...(saved?.alternatives?.[task] ?? [])].filter(
+    (edit) => !!edit && isEdited(edit),
+  );
 }
 
 /** Picks not yet inserted have no masked text to carry across. */
@@ -40,7 +53,9 @@ export function writingProblem(chat: ChatConversation) {
   if (chat.queue.items.some((i) => i.state === "unknown")) return "지시가 전달됐는지 확인한 뒤에 옮길 수 있습니다.";
   if (returns(chat.id).some((entry) => !chat.queue.items.some((i) => i.id === entry.instruction)))
     return "예약 목록에서 지시를 초안으로 옮길지 정한 뒤에 옮길 수 있습니다.";
-  if (changed(chat.id).length) return "전송 예약 수정을 마친 뒤에 옮길 수 있습니다.";
+  const saved = checkedDrafts();
+  if (!saved) return "저장한 초안을 확인하지 못했습니다. 저장 공간을 확인한 뒤 다시 시도하세요.";
+  if (changed(chat.id, saved).length) return "전송 예약 수정을 마친 뒤에 옮길 수 있습니다.";
 }
 
 export function visitQueue(task: string) {
@@ -53,12 +68,37 @@ export function visitQueue(task: string) {
 }
 
 /** An edit or a recovery question can arrive between the last check and the reply. */
-export function moreWriting(task: string) {
-  const edits = changed(task);
+export function moreWriting(task: string, saved?: Stored) {
+  const edits = changed(task, saved);
   const texts = edits.flatMap((edit) => (edit ? [edit.text] : []));
   const back = returns(task);
   return {
     texts: [...new Set([...texts, ...back.map((entry) => entry.text)])],
     images: [...edits, ...back].flatMap((entry) => entry?.images ?? []),
   };
+}
+
+/** A peer can begin an edit that has no editor in this window, even after the terminal opened. */
+export function useMoreWriting(task: string) {
+  const held = useRef<ReturnType<typeof moreWriting>>(undefined);
+  const subscribe = useCallback(
+    (run: () => void) => {
+      const edits = useQueueEdits.subscribe(run);
+      const submissions = subscribeSubmissions(run);
+      const drafts = useDrafts.subscribe((next, before) => {
+        // A receipt may become visible again when its text leaves this draft.
+        if (next.text[task] !== before.text[task] || next.alternatives[task] !== before.alternatives[task]) run();
+      });
+      return () => {
+        edits();
+        submissions();
+        drafts();
+      };
+    },
+    [task],
+  );
+  return useSyncExternalStore(subscribe, () => {
+    held.current = replaceEqualDeep(held.current, moreWriting(task, checkedDrafts()));
+    return held.current;
+  });
 }

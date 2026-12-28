@@ -423,6 +423,19 @@ pub struct Appended {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
+pub struct CaptureCheck {
+    pub text: String,
+}
+
+/// A hint from the current file, never proof that a specific request completed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct CaptureStatus {
+    pub path: String,
+    pub similar: bool,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
 pub struct InsertSummary {
     /// `YYYY-MM-DD`; `null` is today (local).
     pub date: Option<String>,

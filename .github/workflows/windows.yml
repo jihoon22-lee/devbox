@@ -19,14 +19,24 @@ env:
 jobs:
   changes:
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
     steps:
       - uses: actions/checkout@v4
         with:
+          # Keep merge bases and annotated tags for scope and release preflight.
           fetch-depth: 0
           ref: ${{ env.SOURCE_SHA }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/ci-scope.sh
+            /scripts/release.py
+            /scripts/dogfood.py
+            /Cargo.toml
+            /app/package.json
+            /app/src-tauri/Cargo.toml
+            /app/src-tauri/tauri.conf.json
       - run: python3 scripts/release.py
       - id: diff
         env:

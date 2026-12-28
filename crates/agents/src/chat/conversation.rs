@@ -179,7 +179,7 @@ impl AgentsService {
         let read = move |tx: &Transaction<'_>| {
             let around = Around {
                 delegates: tx
-                    .prepare("SELECT 1 FROM agents_delegation WHERE parent=?1")?
+                    .prepare("SELECT 1 FROM agents_delegation WHERE parent=?1 AND version>0")?
                     .exists([&p.id])?,
                 delegated_by: task
                     .delegated_by

@@ -21,7 +21,7 @@ import { useStartDraft } from "../start/startDraft";
 import { chatReady, chatTask, conversation, profiles } from "../test-fixtures";
 import { useAgentsUi } from "../ui";
 
-beforeEach(() => {
+beforeEach(async () => {
   sizedList({ width: 800, height: 600, row: 100 });
   resetWorkbench();
   forgetWindow();
@@ -29,8 +29,10 @@ beforeEach(() => {
   forgetCheck("c");
   forgetChanges();
   useStartDraft.getState().clear();
-  useDrafts.setState({ text: {}, marks: {}, revisions: {}, added: {} });
+  useDrafts.setState({ revisions: {}, added: {} });
   localStorage.clear();
+  // Reset the synchronized revision together with its text, as a fresh window does.
+  await useDrafts.persist.rehydrate();
 });
 afterEach(() => {
   cleanup();
@@ -140,6 +142,67 @@ test("a_held_conversation_keeps_the_typed_text", async () => {
   expect(partsOf("c").quotes).toHaveLength(0);
   expect(JSON.stringify(useToasts.getState())).toContain("다른 창에서 먼저 이어서 하고 있어 그 작업을 열었습니다.");
 });
+
+test.each(["queued", "unavailable", "quota"])(
+  "a held conversation checks the locked draft before closing (%s)",
+  async (mode) => {
+    const { wire, created } = await open();
+    expect(draftOf("other").text).toBe("");
+    expect(useDrafts.getState().stamps.other).toBeUndefined();
+    fireEvent.change(screen.getByLabelText("지시문"), { target: { value: "이어 쓴 글" } });
+    fireEvent.click(button("시작"));
+    await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+    const name = "devbox.agentDrafts";
+    const write = Storage.prototype.setItem;
+    let release!: () => void;
+    const held = navigator.locks.request(
+      name,
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const peer = navigator.locks.request(name, () => {
+      write.call(
+        localStorage,
+        name,
+        JSON.stringify({ state: { text: { other: "먼저 쓴 글" }, marks: {} }, version: 0 }),
+      );
+    });
+    if (mode === "unavailable") vi.spyOn(navigator.locks, "request").mockRejectedValueOnce(new Error("unavailable"));
+    if (mode === "quota")
+      vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+        if (key === name) throw new Error("quota");
+        write.call(this, key, value);
+      });
+    try {
+      await act(async () =>
+        wire.deliver({
+          type: "response",
+          id: wire.request("agents.start").id,
+          error: { code: "agents.conversation_held", detail: { task: "other", title: "다른 작업" } },
+        }),
+      );
+    } finally {
+      await act(async () => {
+        release();
+        await Promise.all([held, peer]);
+        await navigator.locks.request(name, () => {});
+      });
+      vi.restoreAllMocks();
+    }
+    const saved = JSON.parse(localStorage.getItem(name)!).state.text.other;
+    if (mode === "queued") {
+      expect(created).toHaveBeenCalledWith("other");
+      expect(saved).toBe("먼저 쓴 글\n\n이어 쓴 글");
+    } else {
+      expect(created).not.toHaveBeenCalled();
+      expect(useStartDraft.getState().draft?.prompt).toBe("이어 쓴 글");
+      expect(saved).toBe("먼저 쓴 글");
+      expect(draftOf("other").text).toBe("");
+    }
+  },
+);
 
 test("another window's newer start draft survives a late refusal", async () => {
   const { wire } = await open();

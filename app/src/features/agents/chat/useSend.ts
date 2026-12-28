@@ -3,18 +3,19 @@ import type { ChatQueue, TaskRef } from "../../../rpc/gen/rpc";
 import { useRpc } from "../../../rpc/RpcProvider";
 import { useKept } from "../../../workbench/kept";
 import { SeatsDialog } from "../delegation/SeatsDialog";
-import { markSending, takeSent, useSending } from "../detail/drafts";
+import { markSending, useDrafts, useSending } from "../detail/drafts";
+import { writing } from "../detail/writing";
 import { type AgentTask, ownWorktree } from "../model";
 import { useQuoteCheck } from "../quotes/useQuoteCheck";
 import { contentKey } from "./content";
 import type { Feed } from "./feed";
 import { useList } from "./listHandle";
-import { useParts } from "./parts/parts";
 import { forgetMessage, lastRun, stopAndSend, useStopAndSend } from "./stopAndSend";
 import {
   known,
   type Notice,
   type Outgoing,
+  pendingText,
   post,
   returned,
   subscribeSubmissions,
@@ -41,15 +42,33 @@ function useArrived(
   useEffect(() => {
     if (onItsWay) return;
     const ids = [...(queue?.items.map((item) => item.id) ?? []), ...delivered];
-    for (const { requestId, first, parts } of known(task, ids)) {
-      if (parts) useParts.getState().sent(task, parts);
-      // Equal words after a rewrite or reload do not identify the draft that went out.
-      if (first) takeSent(task, first.text, first.version);
-      returned(task, requestId);
-      // What was said about the lost answer no longer holds.
-      setNotice((now) => (now?.requestId === requestId ? undefined : now));
-      forgetMessage(task, requestId);
-    }
+    if (!ids.length) return;
+    let waiting = false;
+    const settle = () =>
+      void writing(() => {
+        if (useSending.getState().keys[task]) return;
+        waiting = false;
+        for (const { requestId } of known(task, ids, () => {
+          waiting = true;
+        })) {
+          returned(task, requestId, "submission");
+          // What was said about the lost answer no longer holds.
+          setNotice((now) => (now?.requestId === requestId ? undefined : now));
+          forgetMessage(task, requestId);
+        }
+        // A peer may already have settled the receipt. Arrival alone can
+        // dismiss a pending refusal, never consume a draft or recovery copy.
+        const arrived = (notice: Pick<Notice, "pendingAfterRefusal" | "requestId">) =>
+          notice.pendingAfterRefusal && notice.requestId && ids.includes(notice.requestId);
+        setNotice((now) => (now && arrived(now) ? undefined : now));
+        const run = lastRun(task);
+        if (arrived(run)) forgetMessage(task, run.requestId);
+      });
+    settle();
+    return useDrafts.subscribe((now, before) => {
+      if (waiting && (now.stamps[task] !== before.stamps[task] || now.text[task] !== before.text[task]))
+        queueMicrotask(settle);
+    });
   }, [task, queue, delivered, onItsWay, setNotice]);
 }
 
@@ -100,6 +119,7 @@ export function useSend(
   const { message, seats } = useStopAndSend(id);
   useArrived(id, queue, delivered, busy, setNotice);
   const uncertain = useUncertain(feed);
+  const verifyText = useSyncExternalStore(subscribeSubmissions, () => pendingText(id));
   /** The task on screen, which may be another one by the time of an answer. */
   const shown = useRef(id);
   shown.current = id;
@@ -163,7 +183,10 @@ export function useSend(
     review,
     sending,
     uncertain,
-    refusal: review.error ?? (notice ? unsentText(notice) : message),
+    refusal:
+      review.error ??
+      (notice ? unsentText(notice) : message) ??
+      (!busy && verifyText ? unsentText({ why: "uncertain" }) : undefined),
     dialogs: review.question
       ? null
       : seats

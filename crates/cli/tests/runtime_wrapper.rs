@@ -494,6 +494,7 @@ async fn wrapper_notifies_owned_socket_with_only_current_attempt_identity() {
                     version: devbox_cli::VERSION.into(),
                     protocol: devbox_protocol::PROTOCOL_VERSION,
                     daemon_id: "owned-task3".into(),
+                    supports_lookup: None,
                 },
             ))
             .await
