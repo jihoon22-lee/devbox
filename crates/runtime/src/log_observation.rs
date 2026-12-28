@@ -23,23 +23,12 @@ impl RuntimeService {
         let owner = RunOwner::Project {
             id: project_id.to_owned(),
         };
-        let mut runs = self
+        let paths = self.execution()?.paths.clone();
+        let (runs, truncated) = self
             .db
-            .read(move |tx| crate::run_store::problem_history(tx, &owner))
+            .read(move |tx| crate::run_store::problem_page(tx, &owner, &paths))
             .await
             .internal("read problem run metadata")?;
-        let truncated = runs.len() > 128;
-        runs.truncate(128);
-        // Live invocations never disappear behind the completed-history page.
-        let live = self.live_unit_runs().await?;
-        for row in live
-            .into_iter()
-            .filter(|r| r.project_id.as_deref() == Some(project_id))
-        {
-            if !runs.iter().any(|r| r.run.id == row.run_id) {
-                runs.push(self.stored(&row.run_id).await?);
-            }
-        }
         let mut items = Vec::with_capacity(runs.len());
         for run in runs {
             items.push(self.log_metadata(run)?);

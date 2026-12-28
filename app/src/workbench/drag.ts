@@ -1,6 +1,7 @@
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { create } from "zustand";
-import { type Edge, findPane, type Layout } from "./layout";
+import { edgeAt } from "./geometry";
+import { findPane, type Layout } from "./layout";
 import { type Moved, moved, moveTo, type Place } from "./menus";
 import { followPress } from "./press";
 import { useWorkbench } from "./store";
@@ -39,17 +40,7 @@ function indexAt(area: Element, layout: Layout, what: Dragged, x: number): numbe
   return fixed ? Math.min(index, pinned - 1) : Math.max(index, pinned);
 }
 
-export function edgeAt(rect: DOMRect, x: number, y: number): Edge {
-  const across = (x - rect.left) / rect.width;
-  const down = (y - rect.top) / rect.height;
-  const near: [Edge, number][] = [
-    ["left", across],
-    ["right", 1 - across],
-    ["up", down],
-    ["down", 1 - down],
-  ];
-  return near.reduce((best, next) => (next[1] < best[1] ? next : best))[0];
-}
+export { edgeAt };
 
 /** Where a release at the point would put `what`, or nothing when the layout would stay. */
 function dropAt(area: Element, what: Dragged, x: number, y: number): Drop | undefined {

@@ -38,6 +38,9 @@ pub struct RunningSeat {
 #[serde(rename_all = "camelCase")]
 pub struct AgentChildren {
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub budget_uncertain: bool,
     pub link: DelegateLink,
     pub used: u32,
     pub limit: u32,
@@ -166,10 +169,13 @@ fn read(
     let ReadChat::Found(chat) = chats::read(tx, id)? else {
         return Ok(Err(AgentsError::ChatUnreadable {}));
     };
+    let row = delegation(tx, id)?;
+    let budget = super::ends::budget(tx, &task, row.as_ref())?;
     let mut list = AgentChildren {
         enabled: false,
+        budget_uncertain: budget.uncertain,
         link: chat.record.delegate,
-        used: 0,
+        used: budget.used,
         limit: STARTS,
         running: 0,
         running_limit: RUNNING,
@@ -177,14 +183,9 @@ fn read(
         news: vec![],
         refused: None,
     };
-    if let Some(row) = delegation(tx, id)? {
+    if let Some(row) = row {
         list.enabled = row.enabled;
         list.refused = row.stored.refused;
-        list.used = tx.query_row(
-            "SELECT used FROM agents_lines WHERE line=?1",
-            [&row.line],
-            |r| r.get(0),
-        )?;
         list.running = seats::running(tx, &row.line, None)?.len() as u32;
     }
     let mut children = tx.prepare(

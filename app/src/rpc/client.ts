@@ -33,12 +33,14 @@ type Pending = {
   reject: (e: RpcError) => void;
   cleanup?: () => void;
   subKey?: number;
+  firstRegistration?: boolean;
   started?: number;
 };
 type Sub = {
   topic: string;
   onEvent: (rev: string, payload: unknown) => void;
   onResync: () => void;
+  onFirstAck?: () => void;
   resyncOnSubscribe?: boolean;
   subId?: number;
   retryTimer?: ReturnType<typeof setTimeout>;
@@ -87,6 +89,7 @@ export class RpcClient {
   private running = false;
   private live = false;
   private welcomed = false;
+  private supportsLookup = false;
   private registering = false;
   private everReady = false;
   private restoring = false;
@@ -115,6 +118,7 @@ export class RpcClient {
             type: "hello",
             version: this.opts.version,
             protocol: 1,
+            supportsLookup: true,
             client: this.opts.client,
             instance: this.opts.instance,
           });
@@ -176,11 +180,14 @@ export class RpcClient {
   call<M extends keyof Methods>(
     method: M,
     params: Methods[M]["params"],
-    opts: { clientRequestId?: string; signal?: AbortSignal } = {},
+    opts: { clientRequestId?: string; retryOnly?: boolean; signal?: AbortSignal } = {},
   ): Promise<Methods[M]["result"]> {
     if (opts.signal?.aborted) return Promise.reject(new RpcError("cancelled"));
     if (!this.running || !this.live || !this.welcomed || this.state !== "ready")
       return Promise.reject(new RpcError("connection_lost"));
+    // The version alone cannot distinguish an older daemon built from the same release branch.
+    if (opts.retryOnly && (!this.supportsLookup || !opts.clientRequestId))
+      return Promise.reject(new RpcError("result_unknown"));
     const id = this.allocateId();
     const probe = method === "system.performance";
     return new Promise((resolve, reject) => {
@@ -207,7 +214,7 @@ export class RpcClient {
       });
       opts.signal?.addEventListener("abort", abort, { once: true });
       this.send({
-        type: "request",
+        type: opts.retryOnly ? "lookup" : "request",
         id,
         method,
         params,
@@ -271,11 +278,11 @@ export class RpcClient {
     onEvent: (rev: string, payload: Topics[T]) => void,
     onResync: () => void,
     // Also refresh on the initial ACK. If registration fails, wait for a successful retry.
-    { resyncOnSubscribe }: { resyncOnSubscribe?: boolean } = {},
+    { resyncOnSubscribe, onFirstAck }: { resyncOnSubscribe?: boolean; onFirstAck?: () => void } = {},
   ): () => void {
     const key = this.nextSubKey++;
-    this.subs.set(key, { topic, onEvent: onEvent as Sub["onEvent"], onResync, resyncOnSubscribe });
-    if (this.welcomed) this.sendSubscribe(key);
+    this.subs.set(key, { topic, onEvent: onEvent as Sub["onEvent"], onResync, resyncOnSubscribe, onFirstAck });
+    if (this.welcomed) this.sendSubscribe(key, true);
     return () => {
       const sub = this.subs.get(key);
       if (!sub) return;
@@ -296,7 +303,7 @@ export class RpcClient {
     this.nextId = id === 0xffffffff ? 1 : id + 1;
     return id;
   }
-  private sendSubscribe(key: number): void {
+  private sendSubscribe(key: number, firstRegistration = false): void {
     const sub = this.subs.get(key);
     if (!sub || !this.welcomed || sub.subId !== undefined) return;
     if (sub.retryTimer !== undefined) {
@@ -305,7 +312,7 @@ export class RpcClient {
     }
     for (const p of this.pending.values()) if (p.subKey === key) return;
     const id = this.allocateId();
-    this.pending.set(id, { resolve: () => {}, reject: () => {}, subKey: key });
+    this.pending.set(id, { resolve: () => {}, reject: () => {}, subKey: key, firstRegistration });
     this.send({ type: "subscribe", id, topic: sub.topic });
   }
   private scheduleSubscribeRetry(key: number): void {
@@ -452,6 +459,7 @@ export class RpcClient {
         for (const cb of this.welcomeCbs) notify(() => cb(this.welcomeCount));
         const changed = this.daemonId !== undefined && this.daemonId !== msg.daemonId;
         this.daemonId = msg.daemonId;
+        this.supportsLookup = msg.supportsLookup === true;
         this.welcomed = true;
         this.restoring = this.everReady;
         this.registering = true;
@@ -498,8 +506,10 @@ export class RpcClient {
           sub.failed = false;
           sub.subId = msg.subId;
           this.bySubId.set(msg.subId, p.subKey);
+          // A retry or restored channel cannot validate reads sent behind
+          // the initial registration. Both use the ordinary resync.
           if (!this.restoring && this.welcomed && (sub.resyncOnSubscribe ? this.state === "ready" : recovered))
-            notify(sub.onResync);
+            notify(p.firstRegistration && sub.onFirstAck ? sub.onFirstAck : sub.onResync);
         } else this.send({ type: "unsubscribe", subId: msg.subId });
         this.finishRegistration();
         return;

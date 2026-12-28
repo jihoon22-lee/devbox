@@ -1,11 +1,13 @@
 import type { VirtualItem, Virtualizer } from "@tanstack/react-virtual";
-import { chunkAt, rowAt, topIn } from "./rowPlace";
+import { chunkAt, insideOf, rowAt, topIn } from "./rowPlace";
+import { lineInSource } from "./sourcePlace";
 
 interface Line {
   position: number;
   /** Below the top of the row, or of the piece of its text. */
   offset: number;
   chunk?: HTMLElement;
+  source?: number;
   /** Where it stands on the screen. */
   y: number;
 }
@@ -38,7 +40,21 @@ export class ReadingLine {
     const position = item.key as number;
     const row = rowAt(this.box, position);
     const chunk = row ? chunkAt(row, scrollTop - item.start) : undefined;
+    const source = !chunk && row?.querySelector<HTMLElement>("[data-source]");
+    if (source) {
+      const line = lineInSource(this.box, source);
+      if (line) return { position, ...line, y: 0 };
+    }
     return { position, offset: scrollTop - item.start - (chunk ? topIn(chunk) : 0), chunk, y: 0 };
+  }
+
+  /** The raw line has gained formatting. Let the list settle the actual chunk as on a return. */
+  formatted() {
+    // The old top can still be visible after a short upward scroll. Its distance from the new
+    // top is not preserved when formatting changes the line height or hides a delimiter.
+    const line = this.top?.source === undefined ? this.kept : this.top;
+    if (line?.source === undefined || !rowAt(this.box, line.position)?.querySelector("[data-markdown]")) return;
+    return { position: line.position, source: line.source, offset: line.offset - line.y };
   }
 
   take() {
@@ -66,9 +82,14 @@ export class ReadingLine {
     this.top = this.now();
   }
 
-  private whereIs({ position, offset, chunk }: Line): number | undefined {
+  private whereIs({ position, offset, chunk, source }: Line): number | undefined {
     const item = this.find(position);
     if (!item || (chunk && !chunk.isConnected)) return undefined;
+    if (source !== undefined) {
+      const row = rowAt(this.box, position);
+      const inside = row && insideOf(row, { source, offset });
+      return inside == null ? undefined : item.start + inside - this.box.scrollTop;
+    }
     return item.start + (chunk ? topIn(chunk) : 0) + offset - this.box.scrollTop;
   }
 }

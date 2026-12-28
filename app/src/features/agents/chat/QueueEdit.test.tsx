@@ -7,7 +7,7 @@ import { chatTask, conversation } from "../test-fixtures";
 import { ChatTab } from "./ChatTab";
 import { contentOf } from "./content";
 import { useQueueEdits } from "./queueEditing";
-import { forgetWindow } from "./submission";
+import { forgetWindow, returning, returns } from "./submission";
 import { mountTab } from "./test-tab";
 import { boxText, sentRow, sizedList, timelinePage, typeText } from "./testing";
 
@@ -15,7 +15,7 @@ beforeEach(() => {
   sizedList({ width: 800, height: 600, row: 100 });
   localStorage.clear();
   forgetWindow();
-  useDrafts.setState({ text: {}, marks: {}, revisions: {} });
+  useDrafts.setState({ text: {}, marks: {}, stamps: {}, alternatives: {}, revisions: {} });
   useSending.setState({ keys: {} });
   useQueueEdits.setState({ edits: {} });
   usePreferences.setState({ enterSends: false });
@@ -98,7 +98,7 @@ test("a save before the storage event cannot restore a picture removed in anothe
   saved.state.edits.c.images = ["b"];
   localStorage.setItem(key, JSON.stringify(saved));
   write("새 글");
-  press("저장");
+  await act(async () => void press("저장"));
   expect(wire.changes()).toEqual([]);
   expect(edited().queryAllByText("빼기")).toHaveLength(1);
   press("저장");
@@ -117,7 +117,7 @@ test("an edit keeps the pictures unless the user removes them", async () => {
   expect(wire.changes()[0]).toMatchObject({ content: { type: "text", text: "새 글", images: ["b"] } });
 });
 
-test("a press opens the box with the cursor at its end, and [저장] sends the text once", async () => {
+test("[저장] sends the text once and a late edit reply keeps another window's new recovery copy", async () => {
   const chat = await editing();
   expect(field()).toHaveValue("i의 글");
   expect(field()).toHaveFocus();
@@ -139,7 +139,9 @@ test("a press opens the box with the cursor at its end, and [저장] sends the t
     generation: 1,
     change: { type: "edit", instruction: "i", version: 3, content: text("i의 새 글") },
   });
+  expect(returning("c", "i", "i의 새 글", undefined, undefined, "popout")).toBe(true);
   await chat.took([row("i", { content: text("i의 새 글"), version: 4 }), row("j")]);
+  expect(returns("c")).toMatchObject([{ instruction: "i", text: "i의 새 글" }]);
   noField();
   await waitFor(() => expect(rowOf("i의 새 글")).toHaveFocus());
   expect(chat.changes()).toHaveLength(1);
@@ -293,8 +295,10 @@ test("a save that came too late for one that is reserved again says so", async (
   await chat.asked(1);
   await chat.refuse("agents.instruction_changed");
   await chat.told(states + 1, [row("i", { version: 5 }), row("j")]);
-  expect(edited().getByRole("alert")).toHaveTextContent("이미 바뀌었거나 보낸 지시입니다");
-  press("저장");
+  expect(edited().getByText("다른 창에서 고쳤습니다: i의 글")).toBeVisible();
+  fireEvent.keyDown(field(), { key: "Enter", ctrlKey: true });
+  expect(chat.changes()).toHaveLength(1);
+  press("이 글로 바꾸기");
   await chat.asked(2);
   expect(chat.changes()[1]).toMatchObject({ version: 5, content: text("새 글") });
 });
@@ -559,4 +563,35 @@ test("an_edit_does_not_take_the_focus_back", async () => {
   press("취소");
   await act(async () => {});
   expect(composer()).toHaveFocus();
+});
+
+test("both versions of a simultaneous edit can be read and checked separately", async () => {
+  const chat = await editing();
+  const name = "devbox.agentDrafts";
+  const prior = JSON.parse(localStorage.getItem(name)!);
+  prior.state.edits.c.text = "다른 창의 글";
+  localStorage.setItem(name, JSON.stringify(prior));
+  // No storage event has reached this editor yet.
+  write("여기서 고친 글");
+  expect(field()).toHaveValue("여기서 고친 글");
+  fireEvent.click(screen.getByText(/다른 창에서 고친 글도 보관/));
+  expect(screen.getByText("다른 창의 글")).toBeVisible();
+  await act(async () => void press("다른 편집본 열기"));
+  expect(field()).toHaveValue("다른 창의 글");
+  expect(screen.getByText("여기서 고친 글")).toBeVisible();
+  expect(chat.changes()).toHaveLength(0);
+});
+
+test("a local edit stays open without a save RPC when its storage is full", async () => {
+  const chat = await editing();
+  const writeStorage = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+    if (key === "devbox.agentDrafts") throw new Error("quota");
+    writeStorage.call(this, key, value);
+  });
+  write("여기서 고친 글");
+  press("저장");
+  expect(await screen.findByRole("alert")).toHaveTextContent("저장하지 못했습니다");
+  expect(field()).toHaveValue("여기서 고친 글");
+  expect(chat.changes()).toHaveLength(0);
 });

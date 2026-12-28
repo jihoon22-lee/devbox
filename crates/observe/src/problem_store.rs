@@ -7,6 +7,7 @@ use std::{
 };
 
 pub(crate) const MAX_PROBLEMS: usize = 2048;
+const HISTORY_PER_PROJECT: usize = 128;
 pub(crate) const MAX_RUNS: usize = 2048;
 pub(crate) const MAX_LIVE_READERS: usize = 128;
 pub(crate) const MAX_PROJECTS: usize = 8;
@@ -26,7 +27,9 @@ pub struct ProblemRun {
 pub(crate) struct ProblemState {
     pub rev: u64,
     projects: Vec<String>,
-    sources: HashMap<String, ProblemRun>,
+    pub(crate) sources: HashMap<String, ProblemRun>,
+    live: HashSet<String>,
+    pub(crate) completed: HashMap<String, crate::problem_ingest::Scanned>,
     explicit: HashMap<String, String>,
     explicit_order: Vec<String>,
     pub(crate) rows: Vec<(String, Problem)>,
@@ -40,8 +43,118 @@ pub(crate) struct ProblemCollection {
     pub readers: tokio::sync::Mutex<HashMap<String, crate::problem_ingest::ProblemReader>>,
     pub wake: tokio::sync::Notify,
     pub watching: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    pub completed:
-        tokio::sync::Mutex<HashMap<String, (ProblemRun, crate::problem_ingest::FileStamp)>>,
+}
+impl ProblemState {
+    pub(crate) fn remaining(&self, project: &str) -> usize {
+        let logs = self.rows.iter().filter(|(p, _)| p == project).count();
+        let diagnostics: usize = self
+            .lsp
+            .iter()
+            .filter(|((p, _), _)| p == project)
+            .map(|(_, source)| source.rows.values().map(Vec::len).sum::<usize>())
+            .sum();
+        MAX_PROBLEMS.saturating_sub(logs + diagnostics)
+    }
+
+    fn changed(&mut self, project: &str, hub: &Hub) {
+        self.rev += 1;
+        hub.publish::<ObserveProblemsChanged>(
+            self.rev,
+            &ProblemsChange {
+                rev: self.rev.to_string(),
+                project_id: project.into(),
+            },
+        );
+    }
+    /// Forget observations only. Other providers (including LSP) own their rows.
+    fn forget(&mut self, ids: &HashSet<&str>) -> bool {
+        if ids.is_empty() {
+            return false;
+        }
+        for id in ids {
+            self.sources.remove(*id);
+            self.live.remove(*id);
+            self.completed.remove(*id);
+        }
+        let old = self.rows.len();
+        self.rows.retain(|(_, p)| {
+            !p.source
+                .strip_prefix("run:")
+                .is_some_and(|id| ids.contains(id))
+        });
+        old != self.rows.len()
+    }
+
+    /// The daemon normally supplies the exact page before replaying batches.
+    /// A live command can finish during that replay, and individual batches
+    /// can arrive without a new page. Use the same order as runtime's SQL.
+    fn overflow(&self, incoming: &ProblemRun) -> Option<String> {
+        let id = &incoming.run_id;
+        if self.sources.len() < HISTORY_PER_PROJECT
+            || self.explicit.contains_key(id)
+            || self.sources.contains_key(id) && !self.live.contains(id)
+        {
+            return None;
+        }
+        let mut count = 0;
+        let mut oldest = incoming;
+        for run in self.sources.values().filter(|r| {
+            r.project_id == incoming.project_id
+                && !self.live.contains(&r.run_id)
+                && !self.explicit.contains_key(&r.run_id)
+        }) {
+            count += 1;
+            if run.started_ms < oldest.started_ms
+                || (run.started_ms == oldest.started_ms && run.run_id > oldest.run_id)
+            {
+                oldest = run;
+            }
+        }
+        (count >= HISTORY_PER_PROJECT).then(|| oldest.run_id.clone())
+    }
+    pub(crate) fn needs_eviction(&self, project: &str) -> bool {
+        self.projects.len() >= MAX_PROJECTS && !self.projects.iter().any(|id| id == project)
+    }
+    pub(crate) fn register(&mut self, project: &str, selected: Option<&str>) -> Option<String> {
+        let mut evicted = None;
+        if let Some(pos) = self.projects.iter().position(|p| p == project) {
+            let existing = self.projects.remove(pos);
+            self.projects.push(existing);
+        } else {
+            if self.projects.len() >= MAX_PROJECTS {
+                let removed = self.projects.remove(0);
+                let prev_rows = self.rows.len();
+                self.rows.retain(|(p, _)| p != &removed);
+                let removed_trunc = self.truncated.remove(&removed);
+                if self.rows.len() != prev_rows || removed_trunc {
+                    self.rev += 1;
+                }
+                self.sources.retain(|_, r| r.project_id != removed);
+                let sources = &self.sources;
+                self.live.retain(|id| sources.contains_key(id));
+                self.completed.retain(|id, _| sources.contains_key(id));
+                self.explicit.retain(|_, p| p != &removed);
+                let remaining = &self.explicit;
+                self.explicit_order.retain(|id| remaining.contains_key(id));
+                evicted = Some(removed);
+            }
+            self.projects.push(project.into());
+        }
+        if let Some(run) = selected {
+            self.select_run(run, project);
+        }
+        evicted
+    }
+    fn select_run(&mut self, run: &str, project: &str) {
+        if let Some(pos) = self.explicit_order.iter().position(|id| id == run) {
+            self.explicit_order.remove(pos);
+        } else if self.explicit.len() >= MAX_EXPLICIT_RUNS && !self.explicit_order.is_empty() {
+            let evicted = self.explicit_order.remove(0);
+            self.explicit.remove(&evicted);
+        }
+        self.explicit.insert(run.into(), project.into());
+        self.explicit_order.push(run.into());
+    }
 }
 impl ObserveService {
     pub(crate) fn has_problem_source(&self, run_id: &str) -> bool {
@@ -62,46 +175,6 @@ impl ObserveService {
             .expect("problem state")
             .projects
             .clone()
-    }
-    pub fn register_problem_project(&self, project: &str) -> R<Option<String>> {
-        let mut guard = self.problems.state.lock().expect("problem state");
-        let state = &mut *guard;
-        let mut evicted = None;
-        if let Some(pos) = state.projects.iter().position(|p| p == project) {
-            let existing = state.projects.remove(pos);
-            state.projects.push(existing);
-        } else {
-            if state.projects.len() >= MAX_PROJECTS {
-                let removed = state.projects.remove(0);
-                let prev_rows = state.rows.len();
-                state.rows.retain(|(p, _)| p != &removed);
-                let removed_trunc = state.truncated.remove(&removed);
-                if state.rows.len() != prev_rows || removed_trunc {
-                    state.rev += 1;
-                }
-                state.sources.retain(|_, r| r.project_id != removed);
-                state.explicit.retain(|_, p| p != &removed);
-                let remaining = &state.explicit;
-                state.explicit_order.retain(|id| remaining.contains_key(id));
-                evicted = Some(removed);
-            }
-            state.projects.push(project.into());
-        }
-        self.problems.wake.notify_one();
-        Ok(evicted)
-    }
-    pub fn register_problem_run(&self, run: &str, project: &str) -> R<()> {
-        let mut state = self.problems.state.lock().expect("problem state");
-        if let Some(pos) = state.explicit_order.iter().position(|id| id == run) {
-            state.explicit_order.remove(pos);
-        } else if state.explicit.len() >= MAX_EXPLICIT_RUNS && !state.explicit_order.is_empty() {
-            let evicted = state.explicit_order.remove(0);
-            state.explicit.remove(&evicted);
-        }
-        state.explicit.insert(run.into(), project.into());
-        state.explicit_order.push(run.into());
-        self.problems.wake.notify_one();
-        Ok(())
     }
     pub fn explicit_problem_runs(&self, project: &str) -> Vec<String> {
         self.problems
@@ -172,6 +245,25 @@ impl ObserveService {
                 }),
         })
     }
+    /// The caller holds the refresh gate. Keep only the current history page,
+    /// live commands and selected runs. Never touch log files or execution rows.
+    pub async fn retain_problem_runs(&self, project: &str, keep: &HashSet<&str>, hub: &Hub) {
+        let mut readers = self.problems.readers.lock().await;
+        let mut state = self.problems.state.lock().expect("problem state");
+        // Log search can select a run after the refresh captured its page.
+        let retained =
+            |id: &str| keep.contains(id) || state.explicit.get(id).is_some_and(|p| p == project);
+        readers.retain(|id, reader| reader.run.project_id != project || retained(id));
+        let removed: Vec<_> = state
+            .sources
+            .values()
+            .filter(|run| run.project_id == project && !retained(&run.run_id))
+            .map(|run| run.run_id.clone())
+            .collect();
+        if state.forget(&removed.iter().map(String::as_str).collect()) {
+            state.changed(project, hub);
+        }
+    }
     pub fn apply_problem_batch(
         &self,
         run: ProblemRun,
@@ -179,9 +271,36 @@ impl ObserveService {
         overflow: bool,
         hub: &Hub,
     ) -> R<()> {
+        self.record_problem_batch(run, problems, overflow, false, hub)
+            .map(drop)
+    }
+    pub(crate) fn record_problem_batch(
+        &self,
+        run: ProblemRun,
+        problems: Vec<Problem>,
+        overflow: bool,
+        live: bool,
+        hub: &Hub,
+    ) -> R<bool> {
         let mut state = self.problems.state.lock().expect("problem state");
+        let mut changed = false;
+        if !live && let Some(oldest) = state.overflow(&run) {
+            changed |= state.forget(&HashSet::from([oldest.as_str()]));
+            changed |= state.truncated.insert(run.project_id.clone());
+            if oldest == run.run_id {
+                if changed {
+                    state.changed(&run.project_id, hub);
+                }
+                return Ok(false);
+            }
+        }
         if !state.sources.contains_key(&run.run_id) && state.sources.len() >= MAX_RUNS {
             return Err(ObserveError::LimitExceeded.into());
+        }
+        if live {
+            state.live.insert(run.run_id.clone());
+        } else {
+            state.live.remove(&run.run_id);
         }
         let source = format!("run:{}", run.run_id);
         let previous = state.sources.insert(run.run_id.clone(), run.clone());
@@ -190,8 +309,8 @@ impl ObserveService {
                 || old.started_ms != run.started_ms
                 || old.root != run.root
         });
-        let mut changed = false;
         if restarted {
+            state.completed.remove(&run.run_id);
             state.rows.retain(|(_, p)| p.source != source);
             // A restart is itself a lifecycle change, including an empty previous source.
             changed = true;
@@ -199,53 +318,35 @@ impl ObserveService {
         if overflow && state.truncated.insert(run.project_id.clone()) {
             changed = true;
         }
+        let mut room = if problems.is_empty() {
+            0
+        } else {
+            state.remaining(&run.project_id)
+        };
+        let mut complete = true;
         for mut problem in problems {
             problem.source = source.clone();
             if state.rows.iter().any(|(_, p)| p == &problem) {
                 continue;
             }
-            if state
-                .rows
-                .iter()
-                .filter(|(p, _)| p == &run.project_id)
-                .count()
-                + state
-                    .lsp
-                    .iter()
-                    .filter(|((p, _), _)| p == &run.project_id)
-                    .map(|(_, s)| s.rows.values().map(Vec::len).sum::<usize>())
-                    .sum::<usize>()
-                >= MAX_PROBLEMS
-            {
+            if room == 0 {
+                complete = false;
                 changed |= state.truncated.insert(run.project_id.clone());
                 break;
             }
+            room -= 1;
             state.rows.push((run.project_id.clone(), problem));
             changed = true;
         }
         if changed {
-            state.rev += 1;
-            hub.publish::<ObserveProblemsChanged>(
-                state.rev,
-                &ProblemsChange {
-                    rev: state.rev.to_string(),
-                    project_id: run.project_id,
-                },
-            );
+            state.changed(&run.project_id, hub);
         }
-        Ok(())
+        Ok(complete)
     }
     pub fn mark_problem_history_truncated(&self, project: &str, hub: &Hub) {
         let mut state = self.problems.state.lock().expect("problem state");
         if state.truncated.insert(project.into()) {
-            state.rev += 1;
-            hub.publish::<ObserveProblemsChanged>(
-                state.rev,
-                &ProblemsChange {
-                    rev: state.rev.to_string(),
-                    project_id: project.into(),
-                },
-            );
+            state.changed(project, hub);
         }
     }
 }
@@ -273,6 +374,97 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rotating_history_keeps_recent_problems_other_projects_and_selected_or_live_runs() {
+        let temp = tempfile::tempdir().expect("fixture");
+        let service = ObserveService::default();
+        let hub = Hub::new();
+        let sample = |line| Problem {
+            file: "x.ts".into(),
+            line,
+            col: Some(1),
+            severity: ProblemSeverity::Error,
+            message: "TS1005: expected".into(),
+            source: String::new(),
+        };
+        service.register_problem_project("p", Some("pin")).await;
+        service.register_problem_project("other", None).await;
+        for (id, project, live) in [
+            ("pin", "p", false),
+            ("live", "p", true),
+            ("first", "p", false),
+            ("foreign", "other", false),
+        ] {
+            let r = run(temp.path(), id, project);
+            std::fs::write(&r.path, record("s", &attempt_marker("one"))).expect("log");
+            let mut batch = service.read_problem_batch(&r).await.expect("read");
+            batch.problems.push(sample(1));
+            service
+                .commit_problem_batch(r, batch, live, &hub)
+                .await
+                .expect("commit");
+        }
+        let before = service.problem_rev();
+        for i in 1..=10_000 {
+            let mut r = run(temp.path(), &format!("done-{i}"), "p");
+            r.started_ms = u64::from(i) + 1;
+            let rows = if i % 100 == 0 {
+                vec![sample(i)]
+            } else {
+                vec![]
+            };
+            service
+                .apply_problem_batch(r, rows, false, &hub)
+                .expect("rotate");
+        }
+        service
+            .apply_problem_batch(
+                run(temp.path(), "second", "other"),
+                vec![sample(2)],
+                false,
+                &hub,
+            )
+            .expect("new project result");
+        assert!(service.problem_rev() > before);
+        let result = |id: &str| {
+            service
+                .problem_result(ProblemsQuery {
+                    project_id: id.into(),
+                    limit: None,
+                    cursor: None,
+                })
+                .expect("snapshot")
+        };
+        assert_eq!(result("other").items.len(), 2);
+        assert!(result("p").truncated);
+        assert_eq!(
+            result("p")
+                .items
+                .iter()
+                .map(|p| p.source.as_str())
+                .collect::<Vec<_>>(),
+            ["run:pin", "run:live", "run:done-9900", "run:done-10000"]
+        );
+        assert_eq!(
+            service.problems.state.lock().expect("state").sources.len(),
+            128 + 4
+        );
+        assert!(!service.has_problem_source("done-9872"));
+        assert!(service.has_problem_source("done-9873"));
+        assert!(service.problems.readers.lock().await.contains_key("live"));
+        assert!(
+            !service
+                .problems
+                .state
+                .lock()
+                .expect("problem state")
+                .completed
+                .contains_key("first")
+        );
+        assert!(temp.path().join("first.log").exists());
+        service.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn project_and_explicit_run_registries_evict_lru_cleanup_readers_and_reset_watcher() {
         let temp = tempfile::tempdir().expect("fixture");
         let service = ObserveService::default();
@@ -290,12 +482,9 @@ mod tests {
         )
         .expect("write done");
         for i in 0..8 {
-            assert!(
-                service
-                    .register_problem_project(&format!("p-{i}"))
-                    .expect("register")
-                    .is_none()
-            );
+            let id = format!("p-{i}");
+            let selected = (i == 1).then_some("r-1-live");
+            assert_eq!(service.register_problem_project(&id, selected).await, None);
         }
         for (r, live) in [(&live_p1, true), (&done_p1, false)] {
             let batch = service.read_problem_batch(r).await.expect("ingest");
@@ -305,16 +494,22 @@ mod tests {
                 .expect("commit");
         }
         let rev_before = service.problem_rev();
-        assert!(
-            service
-                .register_problem_project("p-0")
-                .expect("refresh")
-                .is_none()
-        );
-        let evicted = service.register_problem_project("p-8").expect("evict LRU");
+        let gate = service.problem_refresh_lock().await;
+        let mut ninth = std::pin::pin!(service.register_problem_project("p-8", None));
+        let mut select = std::pin::pin!(service.register_problem_project("p-0", Some("r-0")));
+        // The pending eviction must respect a selection made during that scan.
+        std::future::poll_fn(|cx| {
+            assert!(ninth.as_mut().poll(cx).is_pending());
+            assert_eq!(select.as_mut().poll(cx), std::task::Poll::Ready(None));
+            std::task::Poll::Ready(())
+        })
+        .await;
+        drop(gate);
+        let evicted = ninth.await;
+        assert!(service.explicit_problem_runs("p-1").is_empty());
+        assert_eq!(service.explicit_problem_runs("p-0"), ["r-0"]);
         assert_eq!(evicted.as_deref(), Some("p-1"));
         assert!(service.problem_rev() > rev_before);
-        service.discard_problem_project("p-1").await;
         assert!(
             !service
                 .problems
@@ -326,15 +521,14 @@ mod tests {
         assert!(
             !service
                 .problems
-                .completed
+                .state
                 .lock()
-                .await
+                .expect("problem state")
+                .completed
                 .contains_key("r-1-done")
         );
         // Re-registering p-1 replays both live and completed diagnostics.
-        let _ = service
-            .register_problem_project("p-1")
-            .expect("re-register");
+        service.register_problem_project("p-1", None).await;
         for (r, live) in [(&live_p1, true), (&done_p1, false)] {
             let batch = service.read_problem_batch(r).await.expect("re-ingest");
             assert_eq!(batch.problems.len(), 1);
@@ -355,10 +549,26 @@ mod tests {
                 .len(),
             2
         );
+        // A selection newer than the captured page also protects the live reader.
+        service
+            .register_problem_project("p-1", Some("r-1-live"))
+            .await;
+        service
+            .retain_problem_runs("p-1", &HashSet::new(), &hub)
+            .await;
+        assert!(service.has_problem_source("r-1-live"));
+        assert!(
+            service
+                .problems
+                .readers
+                .lock()
+                .await
+                .contains_key("r-1-live")
+        );
         for i in 0..40 {
             service
-                .register_problem_run(&format!("exp-{i}"), "p-0")
-                .expect("explicit LRU");
+                .register_problem_project("p-0", Some(&format!("exp-{i}")))
+                .await;
         }
         let explicit = service.explicit_problem_runs("p-0");
         assert_eq!(explicit.len(), 32);

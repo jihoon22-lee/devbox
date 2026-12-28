@@ -361,7 +361,9 @@ it("a_long_closed_answer_lets_the_window_breathe", async () => {
   const text = Array.from({ length: count }, (_, i) => `- 항목 ${i} ${"나".repeat(90)}`).join("\n");
   expect(text.length).toBeGreaterThan(300 * 1024);
   const view = render(<Markdown text={text} open={false} keep="1:text" height={1234} />);
-  expect(screen.getByText("긴 답변을 그리는 중…")).toHaveStyle({ minHeight: "1234px" });
+  const raw = screen.getByRole("group", { name: "원문" });
+  expect(raw).toHaveStyle({ minHeight: "1234px" });
+  expect(raw.textContent === text).toBe(true);
   let waiting = true;
   await act(
     () =>

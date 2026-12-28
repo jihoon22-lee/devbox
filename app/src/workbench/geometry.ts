@@ -1,6 +1,18 @@
 import type { Dir, Edge, Pane } from "./layout";
 import { type Target, targetKey } from "./target";
 
+export function edgeAt(rect: DOMRect, x: number, y: number): Edge {
+  const across = (x - rect.left) / rect.width;
+  const down = (y - rect.top) / rect.height;
+  const near: [Edge, number][] = [
+    ["left", across],
+    ["right", 1 - across],
+    ["up", down],
+    ["down", 1 - down],
+  ];
+  return near.reduce((best, next) => (next[1] < best[1] ? next : best))[0];
+}
+
 export interface Rect {
   x: number;
   y: number;

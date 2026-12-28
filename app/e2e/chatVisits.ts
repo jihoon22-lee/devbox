@@ -32,7 +32,8 @@ export async function startAfterSwitch(page: Page, stack: Stack, tool: ChatTool)
   const pick = async (profile: string) => {
     await start.getByRole("combobox", { name: "도구", exact: true }).click();
     await page.getByRole("option", { name: profile, exact: true }).click();
-    await expect(start.getByText("Devbox에서 지시하고 답을 봅니다.")).toBeVisible();
+    await expect(start.getByRole("combobox", { name: "도구", exact: true })).toHaveText(profile);
+    await start.getByText("Devbox에서 지시하고 답을 봅니다.").waitFor();
   };
   await pick(before.profile);
   await start.getByText("자세히", { exact: true }).click();

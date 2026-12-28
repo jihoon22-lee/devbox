@@ -7,6 +7,7 @@ use std::time::Duration;
 type Wire = Framed<UnixStream, FrameCodec>;
 fn hello() -> ClientMessage {
     ClientMessage::Hello {
+        supports_lookup: true,
         version: crate::VERSION.into(),
         protocol: PROTOCOL_VERSION,
         client: ClientKind::Test,
@@ -15,6 +16,7 @@ fn hello() -> ClientMessage {
 }
 fn hello_as(client: ClientKind, version: &str) -> ClientMessage {
     ClientMessage::Hello {
+        supports_lookup: true,
         version: version.into(),
         protocol: PROTOCOL_VERSION,
         client,
@@ -582,3 +584,6 @@ async fn an_oversized_item_does_not_end_the_connection() {
         );
     }
 }
+
+#[path = "replay_tests.rs"]
+mod replay;

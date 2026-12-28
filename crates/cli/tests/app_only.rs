@@ -38,6 +38,7 @@ async fn renderer(d: &TestDaemon, method: &str, params: Value) -> ServerMessage 
     wire.send(json_frame(
         1,
         &ClientMessage::Hello {
+            supports_lookup: true,
             version: devbox_cli::VERSION.into(),
             protocol: devbox_protocol::PROTOCOL_VERSION,
             client: ClientKind::App,
@@ -104,6 +105,7 @@ async fn subscribe(d: &TestDaemon, client: ClientKind, channel: u32, topic: &str
     wire.send(json_frame(
         channel,
         &ClientMessage::Hello {
+            supports_lookup: true,
             version: devbox_cli::VERSION.into(),
             protocol: devbox_protocol::PROTOCOL_VERSION,
             client,

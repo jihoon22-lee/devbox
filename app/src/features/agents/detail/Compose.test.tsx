@@ -191,3 +191,17 @@ test("a send still on its way does not clear newer text that came from the other
   await act(async () => wire.reply("agents.send", task("a1")));
   expect(box).toHaveValue("저기서 쓴 새 지시");
 });
+
+test("a late terminal send cannot erase the other window's durable rewrite before the storage event", async () => {
+  const { wire, box } = await setup();
+  fireEvent.change(box, { target: { value: "제출" } });
+  fireEvent.submit(box.closest("form")!);
+  await waitFor(() => expect(wire.requests("agents.send")).toHaveLength(1));
+  const name = "devbox.agentDrafts";
+  const record = JSON.parse(localStorage.getItem(name)!);
+  record.state.text.a1 = "최신 초안";
+  record.state.stamps.a1 = "other";
+  localStorage.setItem(name, JSON.stringify(record));
+  await act(async () => wire.reply("agents.send", task("a1")));
+  expect(JSON.parse(localStorage.getItem(name)!).state.text.a1).toBe("최신 초안");
+});

@@ -1,5 +1,6 @@
 import { RpcError } from "../../../rpc/client";
 import type { AgentMode, ChosenSettings, Methods } from "../../../rpc/gen/rpc";
+import { resultUncertain } from "../../../rpc/mutationAttempt";
 import { rememberedProfile } from "../lastProfile";
 import type { StartDraft } from "./startDraft";
 import { inProject } from "./startPlace";
@@ -34,8 +35,7 @@ export async function sendAs<T>(
   try {
     return await send();
   } catch (error) {
-    if (error instanceof RpcError && error.code !== "connection_lost")
-      record({ sent: undefined, sentSettings: undefined });
+    if (error instanceof RpcError && !resultUncertain(error)) record({ sent: undefined, sentSettings: undefined });
     throw error;
   }
 }

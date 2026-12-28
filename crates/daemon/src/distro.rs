@@ -63,6 +63,7 @@ async fn resolve(env: Option<String>, program: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use devbox_test_support::write_executable;
 
     #[test]
     fn only_a_wsl_root_share_names_a_distribution() {
@@ -84,17 +85,13 @@ mod tests {
 
     #[tokio::test]
     async fn the_distribution_comes_from_the_share_path_when_the_service_has_no_variable() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().expect("fixture");
         let program = dir.path().join("wslpath");
         let script = |body: &str| {
-            std::fs::write(
+            write_executable(
                 &program,
-                format!("#!/bin/sh\n[ \"$*\" = '-w /' ] || exit 1\n{body}\n"),
-            )
-            .expect("write");
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700))
-                .expect("mode");
+                &format!("#!/bin/sh\n[ \"$*\" = '-w /' ] || exit 1\n{body}\n"),
+            );
         };
         script(r#"printf '%s\n' '\\wsl.localhost\Ubuntu\'"#);
         assert!(resolve(None, &program).await.as_deref() == Some("Ubuntu"));
@@ -105,20 +102,17 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn waiting_for_a_shared_lookup_counts_toward_each_deadline() {
-        use std::os::unix::fs::PermissionsExt;
         use std::task::Poll;
         use tokio::time::{advance, resume};
         let dir = tempfile::tempdir().expect("fixture");
         let program = dir.path().join("wslpath");
-        std::fs::write(
+        write_executable(
             &program,
             r#"#!/bin/sh
 [ -f "$0.ready" ] || exec sleep infinity
 printf '%s\n' '\\wsl$\Ubuntu\'
 "#,
-        )
-        .expect("write");
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).expect("mode");
+        );
         let cell = OnceCell::new();
         let call = || cached(&cell, resolve(None, &program));
         let mut first = std::pin::pin!(call());

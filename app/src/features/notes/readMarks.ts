@@ -1,10 +1,15 @@
 /** What `notes.render` says about the blocks of a note, taken out of the page and handed on. */
+
 import type { Text as Doc } from "@codemirror/state";
+import { bySource } from "./blockIndex";
+import { type ReadingText, selectedLines } from "./restingText";
 
 /** A top-level block of the note: where its source begins and what shows it. */
 export interface ReadBlock {
   at: number;
   element: HTMLElement;
+  /** Groups displayed by this reader while the section is off screen. */
+  resting?: readonly ReadingText[];
 }
 
 const NAME_CHARS = 80;
@@ -41,6 +46,21 @@ function wrapTable(table: HTMLTableElement): void {
   around.append(table);
 }
 
+/** Sanitizing a raw HTML block can leave its first letters without an element to measure. */
+function leadingText(mark: HTMLElement) {
+  // A mark before a closing tag is inside the element, but its text can be outside.
+  for (let edge: HTMLElement | null = mark; edge; edge = edge.parentElement) {
+    for (let node = edge.nextSibling; node; node = node.nextSibling) {
+      if (node instanceof Element) return;
+      if (!(node instanceof Text) || !node.data.trim()) continue;
+      const span = node.ownerDocument.createElement("span");
+      node.replaceWith(span);
+      span.append(node);
+      return span;
+    }
+  }
+}
+
 /**
  * Takes the marks out of a sanitized fragment and makes the check boxes. The blocks come in the order of
  * the page: in a raw `<table>` the marks were moved ahead of it, so `at` does not grow with them. HTML
@@ -55,7 +75,12 @@ export function liftMarks(root: DocumentFragment): ReadBlock[] {
       // The renderer writes a line end after each.
       const { nextSibling } = element;
       if (nextSibling instanceof Text && nextSibling.data.startsWith("\n")) nextSibling.deleteData(0, 1);
+      const text = leadingText(element);
       element.remove();
+      if (text) {
+        blocks.push({ at, element: text });
+        at = undefined;
+      }
     } else if (at !== undefined && !element.matches("span[data-task]")) {
       blocks.push({ at, element });
       at = undefined;
@@ -65,6 +90,17 @@ export function liftMarks(root: DocumentFragment): ReadBlock[] {
   if (blocks.length)
     for (const table of root.querySelectorAll("table")) if (!table.parentElement?.closest("table")) wrapTable(table);
   return blocks;
+}
+
+function outer({ element }: ReadBlock) {
+  return element.parentElement?.hasAttribute("data-wide") ? element.parentElement : element;
+}
+
+/** A top-level source mark can introduce several raw HTML siblings. */
+export function visitBlock(rows: readonly ReadBlock[], index: number, visit: (node: Node) => void) {
+  const following = rows[index + 1];
+  const end = following && outer(following);
+  for (let node: Node | null = outer(rows[index]!); node && node !== end; node = node.nextSibling) visit(node);
 }
 
 /** Whether a letter of `node` is inside `range`. An end before its first letter takes none. */
@@ -94,24 +130,54 @@ export function pickedBlocks(root: HTMLElement, blocks: readonly ReadBlock[], do
     const text = root.contains(range.commonAncestorContainer) ? selection.toString() : inside.toString();
     return text.trim() ? text : "";
   }
-  const starts = new Map(blocks.map(({ at, element }) => [element as Node, at]));
-  const nodes = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, (node) =>
-    node instanceof Text || node instanceof HTMLImageElement ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP,
-  );
+  const starts = new Map<Node, ReadBlock>();
+  // Walk the page backwards so each raw block stops at the next marked sibling,
+  // even with other marks nested inside its elements or moved around a table.
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const row = blocks[i]!;
+    const head = outer(row);
+    starts.set(head, row);
+    if (head.hasAttribute("data-reading-section")) continue;
+    for (let node = head.nextSibling; node && !starts.has(node); node = node.nextSibling) starts.set(node, row);
+  }
+  const nodes = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, (node) => {
+    if (node instanceof Text || node instanceof HTMLImageElement || node instanceof HTMLHRElement)
+      return NodeFilter.FILTER_ACCEPT;
+    // A pending diagram has no letters yet. For an endpoint inside an
+    // already drawn diagram, let its selected text decide as usual.
+    if (
+      node instanceof HTMLDivElement &&
+      node.classList.contains("mermaid-block") &&
+      !node.contains(range.startContainer) &&
+      !node.contains(range.endContainer)
+    )
+      return NodeFilter.FILTER_ACCEPT;
+    return NodeFilter.FILTER_SKIP;
+  });
   let from = Number.POSITIVE_INFINITY;
   let last = -1;
+  let restingEnd = -1;
   while (nodes.nextNode()) {
-    if (!picked(nodes.currentNode, range)) continue;
-    let node: Node | null = nodes.currentNode;
+    const target = nodes.currentNode;
+    if (!picked(target, range)) continue;
+    let node: Node | null = target;
     while (node && !starts.has(node)) node = node.parentNode;
     if (!node) continue;
-    const at = starts.get(node)!;
-    from = Math.min(from, at);
-    last = Math.max(last, at);
+    const block = starts.get(node)!;
+    if (block.resting && target instanceof Text) {
+      for (const span of selectedLines(target, range, block)) {
+        from = Math.min(from, span.at);
+        restingEnd = Math.max(restingEnd, span.end);
+      }
+      continue;
+    }
+    from = Math.min(from, block.at);
+    last = Math.max(last, block.at);
   }
-  if (last < 0) return "";
+  if (last < 0 && restingEnd < 0) return "";
   // In a raw table the marks do not come in the order of the text.
-  const end = Math.min(doc.length, ...blocks.map(({ at }) => at).filter((at) => at > last));
+  const shownEnd = last < 0 ? -1 : (bySource(blocks).next(last) ?? doc.length);
+  const end = Math.min(doc.length, Math.max(shownEnd, restingEnd));
   const source = doc.sliceString(from, end);
   // Without the blank lines behind the last block. Spaces at the end of its last line are the note's.
   const below = source.indexOf("\n", source.trimEnd().length);

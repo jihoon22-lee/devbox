@@ -13,6 +13,7 @@ import { usePageVisible } from "../shell/visibility";
 import { readAgentList } from "./agentPages";
 import { type RpcClient, RpcError } from "./client";
 import { METHOD_INFO, type Methods, type Topics } from "./gen/rpc";
+import { type MutationAttempt, mutationOptions, newAttempt, resultUncertain } from "./mutationAttempt";
 import { type Pacer, pacer } from "./paced";
 import { readProblemPages } from "./problemPages";
 import { useRpc, useRpcSession } from "./RpcProvider";
@@ -21,6 +22,7 @@ import {
   invalidateIfNewer,
   revOf,
   shareByRevision,
+  shareDelegation,
   shareRuntimeList,
   shareTerminalLive,
 } from "./revisions";
@@ -93,7 +95,9 @@ export function useRpcQuery<M extends QueryMethod>(
         ? shareTerminalLive
         : method === "runtime.list" || method === "runtime.overview"
           ? shareRuntimeList
-          : shareByRevision,
+          : method === "agents.delegation"
+            ? shareDelegation
+            : shareByRevision,
     queryFn: ({ signal }) =>
       method === "agents.list"
         ? (readAgentList(client, params as Methods["agents.list"]["params"], signal) as Promise<Methods[M]["result"]>)
@@ -116,44 +120,42 @@ export function useRpcQuery<M extends QueryMethod>(
                 : client.call(method, params, { signal }),
   });
 }
-export function useRpcMutation<M extends MutationMethod>(method: M) {
+export type MutationIntent = {
+  key: string;
+  attempt: MutationAttempt;
+  client: RpcClient;
+  ambiguous: boolean;
+};
+
+export function useRpcMutation<M extends MutationMethod>(method: M, retained?: { current: MutationIntent | null }) {
   const client = useRpc();
+  const qc = useQueryClient();
   type Params = Methods[M]["params"];
-  type Operation = {
-    key: string;
-    id: string;
-    method: M;
-    client: RpcClient;
-    daemonId?: string;
-    ambiguous: boolean;
-  };
-  // Only the latest ambiguous invocation can be retried by submitting identical
-  // params. reset() declares a new user intent, even when its params are identical.
-  // Closing/unmounting discards this identity; server dedupe is not durable across
-  // daemon restarts, so a new daemon always starts a fresh request.
-  const unresolved = useRef<Operation | null>(null);
+  type Operation = MutationIntent & { retry: boolean; method: M };
+  // Only the latest unresolved invocation with identical params can be looked up.
+  // A pane retaining its input can retain this identity while hidden. reset() starts a new intent.
+  const local = useRef<MutationIntent | null>(null);
+  const unresolved = retained ?? local;
   const invocations = useRef(new WeakMap<Params, Operation>());
   useEffect(
     () => () => {
-      unresolved.current = null;
+      local.current = null;
     },
     [],
   );
   const prepare = (params: Params): Params => {
     const key = hashKey([method, params]);
     const previous = unresolved.current;
+    // agents.start already checks agents.started against its durable request ID before another start.
     const retry =
-      previous?.ambiguous &&
-      previous.key === key &&
-      previous.client === client &&
-      previous.daemonId === client.daemonId;
+      method !== "agents.start" && previous?.ambiguous && previous.key === key && previous.client === client;
     const operation: Operation = {
       key,
-      id: retry ? previous.id : crypto.randomUUID(),
+      attempt: retry ? previous.attempt : newAttempt(client),
+      retry: !!retry,
       method,
       client,
-      daemonId: client.daemonId,
-      ambiguous: false,
+      ambiguous: !!retry,
     };
     // Snapshot at invocation, before TanStack schedules mutationFn. Both callback
     // variables and wire params use this copy, never the mutable caller reference.
@@ -168,14 +170,23 @@ export function useRpcMutation<M extends MutationMethod>(method: M) {
     networkMode: "always",
     mutationFn: async (params) => {
       const operation = invocations.current.get(params)!;
+      const ready = operation.client.state === "ready";
       try {
-        const result = await operation.client.call(operation.method, params, { clientRequestId: operation.id });
+        const options = mutationOptions(operation.client, operation.attempt, operation.retry);
+        const result = await operation.client.call(operation.method, params, options);
         if (unresolved.current === operation) unresolved.current = null;
         return result;
       } catch (error) {
         if (unresolved.current === operation) {
-          if (error instanceof RpcError && error.code === "connection_lost") operation.ambiguous = true;
+          if (resultUncertain(error, operation.retry) && (ready || operation.retry)) operation.ambiguous = true;
           else unresolved.current = null;
+        }
+        if (error instanceof RpcError && error.code === "result_unknown") {
+          // Refresh the affected views. A failed read must not cause another write.
+          const prefix = operation.method.split(".")[0] + ".";
+          void qc.invalidateQueries({
+            predicate: ({ queryKey }) => typeof queryKey[0] === "string" && queryKey[0].startsWith(prefix),
+          });
         }
         throw error;
       } finally {

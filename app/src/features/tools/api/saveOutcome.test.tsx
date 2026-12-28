@@ -9,6 +9,7 @@ import { canFreezeApi } from "./editLock";
 import { emptyDraft } from "./model/draft";
 import { fileFromDraft } from "./model/fileDraft";
 import { prepareApiQuit, useQuitGuard } from "./quitGuard";
+import { failedWrite } from "./saveOutcome";
 import { isDirty, useApiTabs } from "./store";
 import { FakeBackend } from "./test-backend";
 import { bumpCollections } from "./useCollections";
@@ -516,3 +517,9 @@ test.each(["early", "mask", "move", "review"])(
     }
   },
 );
+
+test("capacity is a pre-execution refusal while a missing result keeps the write uncertain", () => {
+  const target = { name: "owned", path: "owned.json", kind: "absent" } as const;
+  expect(failedWrite(target, new SendFailure("request_capacity")).unconfirmed).toBeUndefined();
+  expect(failedWrite(target, new SendFailure("result_unknown")).unconfirmed).toEqual(target);
+});

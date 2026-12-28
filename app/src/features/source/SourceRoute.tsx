@@ -12,7 +12,7 @@ import { needsCloseChoice, useDocuments } from "../documents/store";
 import { NoProjectState } from "../projects/AddProjectAction";
 import { useProjectData } from "../projects/ProjectData";
 import { useCurrentProject } from "../projects/store";
-import { useCreateSession } from "../terminal/useSessions";
+import { useCreateRecovery } from "../terminal/CreateRecovery";
 import { BranchList } from "./BranchList";
 import { ChangesList } from "./ChangesList";
 import { CommitBox } from "./CommitBox";
@@ -45,7 +45,7 @@ function ProjectSource({ project }: { project: Project }) {
   const [operation, setOperation] = useState<FileOperation>();
   const client = useRpc();
   const cache = useQueryClient();
-  const createTerminal = useCreateSession();
+  const terminal = useCreateRecovery({ scope: project.path });
   const [busy, setBusy] = useState(false);
   const fail = (error: unknown) =>
     useToasts.getState().push({
@@ -68,7 +68,7 @@ function ProjectSource({ project }: { project: Project }) {
       if (kind === "terminal") {
         const here = startedHere();
         const dir = entry.kind === "directory" ? entry.key.path : entry.key.path.split("/").slice(0, -1).join("/");
-        const session = await createTerminal({
+        const session = await terminal.create({
           projectId: project.id,
           cwd: `${project.path}${dir ? `/${dir}` : ""}`,
           title: dir || project.name,
@@ -137,6 +137,7 @@ function ProjectSource({ project }: { project: Project }) {
           <BranchList target={target} />
         )}
       </SourceNavigation>
+      {terminal.dialog}
       {operation && (
         <FileOperationDialog
           key={JSON.stringify(operation)}

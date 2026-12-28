@@ -513,9 +513,12 @@ export async function beginDelegation(page: Page, stack: Stack, enable: "at star
           }))
         : undefined,
   });
+  const idle = () => expect.poll(async () => (await stack.rpc("agents.get", { id })).state).toBe("idle");
+  const opens = () => parent.received(stack, folder).filter((event) => event.what === "open");
   await openChat(page, stack, id);
   await answered(page, "시작 전");
   if (enable === "in chat") {
+    expect(opens()).toHaveLength(1);
     await page.getByRole("button", { name: "작업 위임: 꺼짐", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "작업 위임" });
     for (const { label, name } of targets) {
@@ -534,11 +537,10 @@ export async function beginDelegation(page: Page, stack: Stack, enable: "at star
   }
   await expect(page.getByRole("button", { name: "작업 위임: 켜짐", exact: true })).toBeVisible();
   await expect.poll(async () => (await stack.rpc("agents.delegation", { id })).link).toBe("on");
-  expect(parent.received(stack, folder).filter((event) => event.what === "open")).toHaveLength(
-    enable === "in chat" ? 2 : 1,
-  );
+  // Claude can connect the MCP server before it reads initialize on stdin.
+  await idle();
+  expect(opens()).toHaveLength(enable === "in chat" ? 2 : 1);
   await answered(page, "시작 전");
-  const idle = () => expect.poll(async () => (await stack.rpc("agents.get", { id })).state).toBe("idle");
   return {
     id,
     // The MCP socket can overtake the turn notification on stdout.

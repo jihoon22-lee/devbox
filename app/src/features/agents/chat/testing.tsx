@@ -1,7 +1,14 @@
 import { EditorView } from "@codemirror/view";
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
-import type { ChatConversation, ChatItemBody, ChatTimeline, RequestState, TimelineItem } from "../../../rpc/gen/rpc";
+import type {
+  ChatConversation,
+  ChatItemBody,
+  ChatTimeline,
+  LiveText,
+  RequestState,
+  TimelineItem,
+} from "../../../rpc/gen/rpc";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { ProjectWire } from "../../projects/test-wire";
 import type { PressedKey } from "../detail/composeKey";
@@ -84,12 +91,7 @@ export function wired(wire: ProjectWire) {
   const stated = (count: number) => waitFor(() => expect(states()).toHaveLength(count));
   const reply = (result: ChatTimeline) => act(async () => wire.reply("agents.timeline", result));
   const state = (result: unknown) => act(async () => wire.reply("agents.conversation", result));
-  const notice = (
-    change: number,
-    live: { position: number; part: number; text: string }[] = [],
-    head = 0,
-    id = "a",
-  ) => {
+  const notice = (change: number, live: LiveText[] = [], head = 0, id = "a") => {
     const sub = wire.sent.filter((m) => m.topic === "agents.timeline_changed").at(-1)!;
     wire.deliver({ type: "event", subId: sub.id, rev: "2", payload: { id, change, head, live } });
   };

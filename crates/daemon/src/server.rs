@@ -31,10 +31,22 @@ struct Channel {
     client: Option<devbox_protocol::message::ClientKind>,
     /// A CLI or MCP binary that predates the current task shape.
     older: bool,
+    receipt_errors: bool,
     generation: CancellationToken,
     inflight: Arc<Mutex<HashMap<u32, CancellationToken>>>,
     subscriptions: HashMap<u32, tokio::task::JoinHandle<()>>,
 }
+impl Channel {
+    fn track(&self, id: u32, token: CancellationToken) -> io::Result<()> {
+        let mut inflight = self.inflight.lock().expect("requests");
+        if inflight.contains_key(&id) {
+            return Err(invalid("duplicate inflight request id"));
+        }
+        inflight.insert(id, token);
+        Ok(())
+    }
+}
+
 impl Default for Channel {
     fn default() -> Self {
         Self {
@@ -42,6 +54,7 @@ impl Default for Channel {
             hello: false,
             client: None,
             older: false,
+            receipt_errors: false,
             generation: CancellationToken::new(),
             inflight: Arc::default(),
             subscriptions: HashMap::new(),
@@ -283,12 +296,14 @@ async fn handle(
     streams: &Streams,
     next_sub: &mut u32,
 ) -> io::Result<()> {
+    let retry_only = matches!(&msg, ClientMessage::Lookup { .. });
     match msg {
         ClientMessage::Hello {
             version,
             protocol,
             instance,
             client,
+            supports_lookup,
         } => {
             if state.hello || instance != d.services.paths.instance.as_str() {
                 return Err(invalid("duplicate hello or instance mismatch"));
@@ -306,6 +321,7 @@ async fn handle(
                 },
                 protocol: PROTOCOL_VERSION,
                 daemon_id: d.services.daemon_id.clone(),
+                supports_lookup: Some(true),
             };
             if !accepted {
                 // Wait for the writer: connection teardown cancels this generation and
@@ -327,10 +343,15 @@ async fn handle(
                 return Err(invalid("hello version or protocol mismatch"));
             }
             state.hello = true;
+            state.receipt_errors = supports_lookup;
             state.client = Some(client);
             send(tx, ch, &state.generation, welcome).await?;
         }
-        ClientMessage::Request { id, .. } | ClientMessage::Subscribe { id, .. } if !state.hello => {
+        ClientMessage::Request { id, .. }
+        | ClientMessage::Lookup { id, .. }
+        | ClientMessage::Subscribe { id, .. }
+            if !state.hello =>
+        {
             send(
                 tx,
                 ch,
@@ -343,6 +364,12 @@ async fn handle(
             return Err(invalid("hello required"));
         }
         ClientMessage::Request {
+            id,
+            method,
+            params,
+            client_request_id,
+        }
+        | ClientMessage::Lookup {
             id,
             method,
             params,
@@ -364,29 +391,23 @@ async fn handle(
             } else {
                 crate::app_only::allowed(&method, ch, state.client, &d.services.paths.instance)
             };
-            if !allowed {
-                return send(
-                    tx,
-                    ch,
-                    &state.generation,
-                    response(
-                        id,
-                        Err(DispatchError::common(CommonError::MethodNotFound {
-                            method,
-                        })),
-                    ),
-                )
-                .await;
+            // Channel-bound requests have no receipts and must never run during a lookup.
+            let scoped = super::knowledge_routes::channel_scoped(&method);
+            if !allowed || (retry_only && (windows || internal || scoped)) {
+                if state.inflight.lock().expect("requests").contains_key(&id) {
+                    return Err(invalid("duplicate inflight request id"));
+                }
+                let error = if allowed {
+                    CommonError::ResultUnknown
+                } else {
+                    CommonError::MethodNotFound { method }
+                };
+                let error = DispatchError::common(error);
+                return send(tx, ch, &state.generation, response(id, Err(error))).await;
             }
             if windows {
                 let token = state.generation.child_token();
-                {
-                    let mut inflight = state.inflight.lock().expect("requests");
-                    if inflight.contains_key(&id) {
-                        return Err(invalid("duplicate inflight request id"));
-                    }
-                    inflight.insert(id, token.clone());
-                }
+                state.track(id, token.clone())?;
                 let (d, tx, generation, inflight, native_generation) = (
                     d.clone(),
                     tx.clone(),
@@ -415,13 +436,7 @@ async fn handle(
             }
             if internal {
                 let token = state.generation.child_token();
-                {
-                    let mut inflight = state.inflight.lock().expect("requests");
-                    if inflight.contains_key(&id) {
-                        return Err(invalid("duplicate inflight request id"));
-                    }
-                    inflight.insert(id, token.clone());
-                }
+                state.track(id, token.clone())?;
                 let (d, tx, generation, inflight) = (
                     d.clone(),
                     tx.clone(),
@@ -446,17 +461,11 @@ async fn handle(
                 });
                 return Ok(());
             }
-            if super::knowledge_routes::channel_scoped(&method) {
+            if scoped {
                 // Leases live as long as this channel: skip dedupe, which detaches mutations
                 // from their caller. Cancel{id} only reaches the separate inflight token.
                 let request = CancellationToken::new();
-                {
-                    let mut inflight = state.inflight.lock().expect("requests");
-                    if inflight.contains_key(&id) {
-                        return Err(invalid("duplicate inflight request id"));
-                    }
-                    inflight.insert(id, request);
-                }
+                state.track(id, request)?;
                 let (daemon, tx, inflight, generation) = (
                     d.clone(),
                     tx.clone(),
@@ -480,13 +489,7 @@ async fn handle(
                 return Ok(());
             }
             let token = CancellationToken::new();
-            {
-                let mut inflight = state.inflight.lock().expect("requests");
-                if inflight.contains_key(&id) {
-                    return Err(invalid("duplicate inflight request id"));
-                }
-                inflight.insert(id, token.clone());
-            }
+            state.track(id, token.clone())?;
             let (d, tx, inflight, generation) = (
                 d.clone(),
                 tx.clone(),
@@ -495,6 +498,7 @@ async fn handle(
             );
             let opener = streams.opener(ch, generation.clone(), tx.clone());
             let older = state.older;
+            let receipt_errors = state.receipt_errors;
             let tracker = d.dedupe.tracker.clone();
             tracker.spawn(crate::older_client::OLDER.scope(older, async move {
                 let result = d
@@ -509,13 +513,11 @@ async fn handle(
                         },
                         params,
                         client_request_id,
+                        retry_only,
                     )
                     .await;
-                // Filtered after dedupe, which keeps the whole answer.
-                let result = match result {
-                    Ok(answer) if older => Ok(crate::older_client::readable(&method, answer)),
-                    other => other,
-                };
+                let result =
+                    crate::older_client::compatible(&method, result, older, receipt_errors);
                 // Removal follows enqueue, so a reused id cannot overtake its old reply.
                 let _ = send(&tx, ch, &generation, response(id, result)).await;
                 inflight.lock().expect("requests").remove(&id);
@@ -534,18 +536,8 @@ async fn handle(
             if !d.topics.contains(topic.as_str())
                 || !crate::app_only::subscribes(&topic, ch, state.client, instance)
             {
-                return send(
-                    tx,
-                    ch,
-                    &state.generation,
-                    response(
-                        id,
-                        Err(DispatchError::common(CommonError::MethodNotFound {
-                            method: topic,
-                        })),
-                    ),
-                )
-                .await;
+                let error = DispatchError::common(CommonError::MethodNotFound { method: topic });
+                return send(tx, ch, &state.generation, response(id, Err(error))).await;
             }
             let sub_id = *next_sub;
             *next_sub = next_sub

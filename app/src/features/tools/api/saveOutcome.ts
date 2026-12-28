@@ -22,6 +22,7 @@ const refused = new Set([
   "api.storage_sensitive_body",
   "invalid_params",
   "daemon_restarting",
+  "request_capacity",
   "method_not_found",
   "hello_required",
 ]);

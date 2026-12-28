@@ -129,6 +129,7 @@ async fn secret_rpc_keeps_native_keys_off_renderer_mcp_and_public_lists() {
     wire.send(json_frame(
         1,
         &ClientMessage::Hello {
+            supports_lookup: true,
             version: devbox_cli::VERSION.into(),
             protocol: devbox_protocol::PROTOCOL_VERSION,
             client: ClientKind::App,

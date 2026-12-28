@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState } from "react";
 import type { DefineResult, Definition, DefinitionList, RunOwner, Suggestion } from "../../rpc/gen/rpc";
 import { messageFor, messageText } from "../../rpc/messages";
+import { resultUncertain } from "../../rpc/mutationAttempt";
 import { useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { Banner, Button, Dialog, ErrorState } from "../../ui";
 import s from "./DefineDialog.module.css";
@@ -95,7 +96,7 @@ export function DefineDialog({
           if (personal && def.kind === "schedule") setReviewing(def.id);
         },
         onError: (err) => {
-          if (!editing && err.code !== "connection_lost") setIdentityLocked(false);
+          if (!editing && !resultUncertain(err)) setIdentityLocked(false);
         },
         onSettled: () => {
           locked.current = false;

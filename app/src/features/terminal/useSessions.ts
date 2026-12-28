@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import type { Methods } from "../../rpc/gen/rpc";
-import { useRpcMutation, useRpcQuery, useTopicInvalidation } from "../../rpc/query";
+import { type MutationIntent, useRpcMutation, useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import type { Scope } from "../projects/store";
 
 export type Session = Methods["terminal.create"]["result"];
@@ -46,8 +46,8 @@ export function inScope(items: Session[], scope: Scope): Session[] {
   if (scope.kind === "all") return items;
   return items.filter((session) => (scope.kind === "project" ? session.projectId === scope.id : !session.projectId));
 }
-export function useCreateSession() {
-  const mutation = useRpcMutation("terminal.create");
+export function useCreateSession(retained?: { current: MutationIntent | null }) {
+  const mutation = useRpcMutation("terminal.create", retained);
   const cache = useQueryClient();
   return async (params: NewSession) => {
     const session = await mutation.mutateAsync(params);

@@ -11,6 +11,7 @@ import { toolLabel } from "../model";
 import { choiceOf } from "../start/choices";
 import type { StartDraft } from "../start/startDraft";
 import { refusedTargets } from "../start/useDraftTargets";
+import { budgetWarning } from "./delegationText";
 import { MergeReview } from "./MergeReview";
 import { PairForm } from "./PairForm";
 import { PairList } from "./PairList";
@@ -50,7 +51,7 @@ function Conversation({ of, onClose }: { of: Existing; onClose(): void }) {
         of={refreshed && refreshed.generation > of.chat.generation ? { ...of, chat: refreshed } : of}
         onClose={onClose}
         now={now}
-        step={now.step ?? undefined}
+        step={now.budgetUncertain ? undefined : (now.step ?? undefined)}
         busy={busy}
         refusal={refusal}
         onSave={async (enabled, pairs) => {
@@ -196,7 +197,12 @@ function Editor({
         }
       >
         <fieldset className={s.places} disabled={busy || conflict}>
-          {revokeOnly ? (
+          {now?.budgetUncertain ? (
+            <p role="alert">
+              {budgetWarning}
+              {now.enabled && " 켜 둔 위임은 끌 수 있습니다."}
+            </p>
+          ) : revokeOnly ? (
             <p role="alert">이 도구가 작업 위임을 지원하는지 확인할 수 없습니다. 켜 둔 위임은 끌 수 있습니다.</p>
           ) : !tools.data ? (
             tools.error ? (
@@ -216,9 +222,9 @@ function Editor({
                 이 대화에서 모두 {now?.limit ?? 3}번, 함께 {now?.runningLimit ?? 2}개까지 맡깁니다. 맡은 작업은 다시
                 맡기지 못합니다.
               </p>
-              {task?.continues && now && (
+              {now && (task?.continues || now.used > 0) && (
                 <p>
-                  앞 대화에서 {now.used}번 썼습니다. {Math.max(0, now.limit - now.used)}번 남았습니다.
+                  지금까지 {now.used}번 썼습니다. {Math.max(0, now.limit - now.used)}번 남았습니다.
                 </p>
               )}
               <label className={s.check}>
