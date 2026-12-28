@@ -334,6 +334,119 @@ async fn look_helper_killed_after_acceptance() {
 }
 
 #[tokio::test]
+async fn owned_attempt_ignores_another_invocations_failure() {
+    if in_a_fake_manager(
+        module_path!(),
+        "owned_attempt_ignores_another_invocations_failure",
+    ) {
+        stale_unit(1).await;
+    }
+}
+
+#[tokio::test]
+async fn owned_attempt_keeps_its_files_on_another_invocations_folder_failure() {
+    if in_a_fake_manager(
+        module_path!(),
+        "owned_attempt_keeps_its_files_on_another_invocations_folder_failure",
+    ) {
+        stale_unit(launch::NO_FOLDER_EXIT).await;
+    }
+}
+
+async fn running_attempt() -> (Fixture, Run, exit_record::ExitStore) {
+    let f = fixture().await;
+    save(&f, "task", &folder(&f, "work"), &[]).await;
+    scheduled(&f, "daily", "task").await;
+    due(&f).await.drain().await;
+    let (result, id) = last(&f).await;
+    assert_eq!(result, ScheduleOutcome::Running);
+    let id = id.expect("accepted");
+    let run = f.runs.stored(&id).await.expect("running").run;
+    assert_eq!(run.attempt_id.as_deref(), Some("owned"));
+    let paths = &f.runs.execution().expect("config").paths;
+    let store = exit_record::ExitStore::new(&paths.data_dir.join("runs"), &id).expect("store");
+    (f, run, store)
+}
+
+fn show_failure(id: &str, status: i32) {
+    let manager = PathBuf::from(std::env::var_os(FAKE_MANAGER).expect("owned manager"));
+    devbox_test_support::write_executable(
+        &manager.join("systemctl"),
+        &format!(
+            "#!/bin/sh\n[ \"$2\" = show ] || exit 1\ncat <<EOF\n\
+             LoadState=loaded\nActiveState=failed\nSubState=failed\nResult=exit-code\n\
+             NRestarts=0\nMainPID=0\nInvocationID={id}\nExecMainStatus={status}\nEOF\n"
+        ),
+    );
+}
+
+#[tokio::test]
+async fn owned_attempt_waits_for_its_own_folder_failure() {
+    if !in_a_fake_manager(
+        module_path!(),
+        "owned_attempt_waits_for_its_own_folder_failure",
+    ) {
+        return;
+    }
+    let (f, run, store) = running_attempt().await;
+    let mut alerts = f.hub.subscribe("notify.raised");
+    show_failure("earlier", launch::NO_FOLDER_EXIT);
+    assert_eq!(f.runs.reconcile_one(&run.id).await.expect("stale"), run);
+    assert!(store.current_attempt().expect("attempt").is_none());
+    assert!(store.read().expect("exit").is_none());
+    assert_eq!(last(&f).await.0, ScheduleOutcome::Running);
+    assert_eq!(restart::raised(&mut alerts).await, 0);
+
+    show_failure("owned", launch::NO_FOLDER_EXIT);
+    let failed = f.runs.reconcile_one(&run.id).await.expect("current");
+    assert_eq!(failed.state, RunState::Failed);
+    assert_eq!(store.current_attempt().expect("attempt"), run.attempt_id);
+    assert_eq!(failed.exit, store.read().expect("exit"));
+    assert_eq!(
+        failed.exit.expect("folder failure").code,
+        Some(launch::NO_FOLDER_EXIT)
+    );
+    assert_eq!(last(&f).await.0, ScheduleOutcome::Failed);
+    assert_eq!(restart::raised(&mut alerts).await, 1);
+}
+
+async fn stale_unit(status: i32) {
+    let (f, run, store) = running_attempt().await;
+    let mut alerts = f.hub.subscribe("notify.raised");
+    let id = run.id.clone();
+    store.begin("owned").expect("current attempt");
+    let exit = exit_record::ExitRecord {
+        attempt_id: "owned".into(),
+        code: Some(0),
+        signal: None,
+        ended_ms: exit_record::now_ms(),
+        by: exit_record::ExitSource::Wrapper,
+        service_result: None,
+    };
+    assert!(store.finish(&exit).expect("owned exit"));
+    show_failure("earlier", status);
+    f.runs
+        .exited(exit_record::Exited {
+            run_id: id.clone(),
+            attempt_id: "owned".into(),
+        })
+        .await
+        .expect("exit report");
+    assert_eq!(store.current_attempt().expect("attempt"), run.attempt_id);
+    assert_eq!(store.read().expect("exit").as_ref(), Some(&exit));
+    let observed = f.runs.stored(&id).await.expect("reconciled").run;
+    assert_eq!(observed.state, RunState::Exited);
+    assert_eq!(observed.exit, Some(exit));
+    assert_eq!(last(&f).await, (ScheduleOutcome::Succeeded, Some(id)));
+    assert_eq!(restart::raised(&mut alerts).await, 0);
+    let manager = PathBuf::from(std::env::var_os(FAKE_MANAGER).expect("owned manager"));
+    assert_eq!(
+        std::fs::read_to_string(manager.join("submissions")).expect("count"),
+        "submitted\n"
+    );
+}
+
+#[tokio::test]
 async fn missing_exit_notice_recovers_once_even_if_the_manager_was_temporarily_blind() {
     if in_a_fake_manager(
         module_path!(),

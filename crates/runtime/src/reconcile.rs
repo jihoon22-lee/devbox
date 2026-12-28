@@ -101,11 +101,13 @@ impl RuntimeService {
             .await
             .internal("inspect execution unit")?;
         let mut current = store.current_attempt().internal("read execution attempt")?;
-        // No wrapper ran where systemd could not enter the folder, so what is on the disk is
-        // of the attempt before.
-        let no_folder = value.run.project_id.is_none()
-            && unit.active_state == "failed"
-            && unit.main_status == Some(launch::NO_FOLDER_EXIT);
+        let other = |id: &str| other_invocation(&value.run, id);
+        let stale_unit = unit.invocation_id.as_deref().is_some_and(other);
+        let failed = !stale_unit && unit.active_state == "failed";
+        let personal = value.run.project_id.is_none();
+        // Without a folder the wrapper never ran. Check the unit's identity before
+        // keep_out can retire the current attempt and archive its exit.
+        let no_folder = personal && failed && unit.main_status == Some(launch::NO_FOLDER_EXIT);
         if no_folder
             && unit.invocation_id != current
             && let Some(attempt) = unit.invocation_id.clone()
@@ -133,32 +135,30 @@ impl RuntimeService {
         } else {
             current
         };
-        // Startup and dependency checks also reconcile without a notification.
-        // Do not let a stale file replace a known invocation or settle its claim.
-        if attempt
-            .as_deref()
-            .is_some_and(|id| other_invocation(&value.run, id))
-        {
+        let record = record.filter(|r| Some(&r.attempt_id) == attempt.as_ref());
+        // An unrelated inactive unit cannot settle a claim. Only a matching
+        // exit file can, including on startup without a notification.
+        if attempt.as_deref().is_some_and(other) || (stale_unit && record.is_none()) {
             return Ok(value.run);
         }
-        let record = record.filter(|r| Some(&r.attempt_id) == attempt.as_ref());
         let new_attempt = value.run.attempt_id != attempt;
         value.run.attempt_id = attempt;
-        value.run.pid = unit.main_pid;
-        if unit.load_state != "not-found" {
+        if !stale_unit && unit.load_state != "not-found" {
+            value.run.pid = unit.main_pid;
             value.run.restarts = unit.n_restarts;
         }
         if new_attempt {
             value.run.ready = false;
         }
         let mut unknown = false;
-        let hit_limit = start_limit_hit(
-            &unit,
-            value.run.project_id.is_none(),
-            value.restart,
-            value.start_limit.as_ref(),
-            record.as_ref(),
-        );
+        let hit_limit = !stale_unit
+            && start_limit_hit(
+                &unit,
+                personal,
+                value.restart,
+                value.start_limit.as_ref(),
+                record.as_ref(),
+            );
         if value.run.state != RunState::Stopped {
             let restart_pending = value.run.kind == RunKind::Service
                 && !hit_limit
@@ -171,7 +171,7 @@ impl RuntimeService {
                                 exit.code != Some(0) || exit.signal.is_some()
                             }
                         }));
-            if hit_limit || unit.active_state == "failed" {
+            if hit_limit || failed {
                 value.run.state = RunState::Failed;
                 value.run.ended_ms = Some(
                     record
@@ -210,7 +210,6 @@ impl RuntimeService {
             value.run.ready = false;
             value.run.pid = None;
         }
-        let personal = value.run.project_id.is_none();
         let alert = if hit_limit && !value.start_limit_notified {
             value.start_limit_notified = true;
             Some(NotificationReason::StartLimit)
