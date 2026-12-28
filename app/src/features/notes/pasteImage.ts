@@ -7,7 +7,7 @@ import { whenQuiet } from "../documents/composition";
 import { base64, bytesOf } from "../fileBytes";
 import { held } from "./editor/held";
 import { placed } from "./editor/touch";
-import { linkChange } from "./subPage";
+import { linkChange } from "./linkChange";
 
 /** The daemon's attachment limit (`notes.attach`); larger images are refused before any call. */
 export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;

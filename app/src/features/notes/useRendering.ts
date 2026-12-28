@@ -8,8 +8,8 @@ import { activeEditors } from "../documents/editorStates";
 import { useDocuments } from "../documents/store";
 import { inTurn } from "./inTurn";
 import { noteKey } from "./notePaths";
+import { textArrived } from "./noteViews";
 import { toggleTask } from "./taskBox";
-import { textArrived } from "./useOutline";
 import { useWhyLocked, whyLocked } from "./whyLocked";
 
 /** A drawn note is that of one text: of the document `docId`, which was at `path` then. */

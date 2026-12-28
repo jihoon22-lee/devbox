@@ -19,16 +19,18 @@ import { noteHost } from "./editor/guard";
 import { held } from "./editor/held";
 import { start } from "./editor/touch";
 import { foundRange, showFound } from "./foundPlace";
+import { linkChange } from "./linkChange";
 import type { NoteLink } from "./linkTarget";
 import { noteLanguage } from "./markdown/language";
 import { noteKey } from "./notePaths";
 import { type PendingPlace, usePlace, usePlaces } from "./notePlace";
-import { takeMade, useNoteViews } from "./noteViews";
+import { takeMade, textArrived, useNoteViews } from "./noteViews";
 import { findHeading } from "./outline";
 import { imagePaste } from "./pasteImage";
 import { liftMarks } from "./readMarks";
 import { sanitizePreview } from "./safeHtml";
-import { headingNow, textArrived, useOutline } from "./useOutline";
+import { linkPlacement } from "./subPage";
+import { headingNow, useOutline } from "./useOutline";
 import { type WikiCandidate, wikiCompletion } from "./wikiComplete";
 
 /**
@@ -148,6 +150,7 @@ export function NoteEditor({
       // Inactive tabs shed the edit layer. Keep the cell position in the document state.
       held,
       rowNote,
+      linkPlacement.of(linkChange),
       noteHost.of({
         database: database ?? createSlot(),
         newDatabase: (spot) => createDatabase.current?.(spot),

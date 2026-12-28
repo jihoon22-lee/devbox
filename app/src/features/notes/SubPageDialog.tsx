@@ -14,7 +14,7 @@ import { errorText } from "./actions";
 import { noteKey, noteTarget, titleProblem } from "./notePaths";
 import s from "./notes.module.css";
 import { chosenView, useNoteViews } from "./noteViews";
-import { childFolder, linkChange, linkLabel, NO_CURSOR, relativeLink, useSubPageAsk, whyNoSubPage } from "./subPage";
+import { childFolder, linkLabel, linkPlacement, NO_CURSOR, relativeLink, useSubPageAsk, whyNoSubPage } from "./subPage";
 import { useWhyLocked, whyLocked } from "./whyLocked";
 
 /** A sub-page that was made while its link could not go into the parent. */
@@ -35,7 +35,8 @@ function putLink(id: string, child: string, title: string): boolean {
   if (!parent || whyLocked(parent.key.path)) return false;
   const view = activeEditors.get(id);
   const state = view?.state ?? editorStates.get(id);
-  if (!state || view?.state.readOnly) return false;
+  const linkChange = state?.facet(linkPlacement);
+  if (!state || !linkChange || view?.state.readOnly) return false;
   const link = `[${linkLabel(title)}](${relativeLink(parent.key.path, child)})`;
   const spec = { changes: linkChange(state, link), annotations: isolateHistory.of("full") };
   if (view) view.dispatch(spec);

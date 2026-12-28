@@ -78,6 +78,9 @@ const group = (name: string) => within(dialog().getByRole("region", { name }));
 async function openNote() {
   showNotes(wire);
   await userEvent.click(await screen.findByRole("button", { name: "장애" }, { timeout: 15_000 }));
+  // The header can be ready while the body is still loading.
+  const editor = await screen.findByRole("textbox", { name: "노트 편집기" }, { timeout: 10_000 });
+  await waitFor(() => expect(editor).toHaveAttribute("aria-readonly", "false"));
   await waitFor(async () => expect(await button()).toBeEnabled());
 }
 async function openDialog(cursor = 2) {

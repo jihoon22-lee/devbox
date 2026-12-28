@@ -1,18 +1,14 @@
 import { EditorState } from "@codemirror/state";
 import { useEffect, useState } from "react";
 import { activeEditors } from "../documents/editorStates";
-import type { Doc } from "../documents/machine";
 import { useDocuments } from "../documents/store";
 import { noteKey } from "./notePaths";
+import { textArrived } from "./noteViews";
 import { bodyOf, type Heading, headingAt, headingsWithin } from "./outline";
 
 const QUIET_MS = 300;
 /** How long one piece of parsing may hold the window. */
 const SLICE_MS = 20;
-
-/** Whether the text of the note is there: a document just made has none yet. */
-export const textArrived = (doc: Doc | undefined): boolean =>
-  !!doc && doc.state !== "Loading" && doc.state !== "Closed";
 
 function textOf(path: string): string | undefined {
   const doc = useDocuments.getState().find(noteKey(path));

@@ -1,3 +1,4 @@
+import { undo } from "@codemirror/commands";
 import type { Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -7,6 +8,7 @@ import { ToastHost, TooltipProvider } from "../../ui";
 import { keyId, memoryJournal, type OfflineJournal } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { noteHost } from "./editor/guard";
+import { insertRelated } from "./linkRelated";
 import { NoteView } from "./NoteView";
 import { noteKey } from "./notePaths";
 import { useNoteViews } from "./noteViews";
@@ -167,6 +169,14 @@ test("an edit view that throws gives the source until the note is closed and ope
   expect(chosen()).toEqual(["원문"]);
   expect(view("편집")).toBeDisabled();
   expect(view("편집")).toHaveAttribute("title", banner);
+  expect(shown.state.doc.toString()).toBe(`${BREAKS} 첫 글`);
+  const id = useDocuments.getState().find(noteKey("a.md"))!.id;
+  act(() => {
+    shown.dispatch({ selection: { anchor: shown.state.doc.length } });
+    expect(insertRelated(id, { link: { kind: "project", id: "p1" }, name: "작업", detail: "" })).toBeUndefined();
+    expect(shown.state.doc.toString()).toBe(`${BREAKS} 첫 글[작업](devbox:project/p1)`);
+    undo(shown);
+  });
   expect(shown.state.doc.toString()).toBe(`${BREAKS} 첫 글`);
   await read();
   fireEvent.click(view("원문"));

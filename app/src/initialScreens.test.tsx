@@ -27,6 +27,10 @@ vi.mock("./features/settings/SettingsPage", () => screenModule("SettingsPage"));
 vi.mock("./features/source/editor/CodeEditor", () => screenModule("CodeEditor"));
 vi.mock("./features/source/GitPane", () => screenModule("GitPane"));
 vi.mock("./features/notes/NoteBody", () => screenModule("NoteBody"));
+vi.mock(import("@codemirror/lang-markdown"), async (load) => {
+  evaluated.push("Markdown");
+  return load();
+});
 
 test("loading the application and its pane registry never evaluates inactive screens", async () => {
   expect(App).toBeTypeOf("function");

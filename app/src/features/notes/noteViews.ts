@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { DocKey } from "../../rpc/gen/rpc";
 import { movedKey } from "../documents/effects";
+import type { Doc } from "../documents/machine";
 import { useDocuments } from "../documents/store";
 import { noteKey, VAULT } from "./notePaths";
 
@@ -55,6 +56,10 @@ function write(change: Partial<Saved>, now: Saved): void {
     // The choice holds for this window.
   }
 }
+
+/** Whether the text of the note is there: a document just made has none yet. */
+export const textArrived = (doc: Doc | undefined): boolean =>
+  !!doc && doc.state !== "Loading" && doc.state !== "Closed";
 
 /** The notes just made that no editor has shown yet, by path. */
 const made = new Set<string>();

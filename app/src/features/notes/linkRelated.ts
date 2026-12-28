@@ -4,7 +4,7 @@ import { composing } from "../documents/composition";
 import { activeEditors } from "../documents/editorStates";
 import { useDocuments } from "../documents/store";
 import { type DevboxLink, devboxLinkText } from "./devboxLinks";
-import { linkChange, whyNoSubPage } from "./subPage";
+import { linkPlacement, whyNoSubPage } from "./subPage";
 import { READ_ONLY } from "./whyLocked";
 
 /** Something of Devbox a note can link to: its name, and what tells it from others of that name. */
@@ -28,7 +28,8 @@ export function insertRelated(docId: string, item: Related): string | undefined 
   const reason = whyNoSubPage(doc.key.path);
   if (reason) return reason;
   const view = activeEditors.get(docId);
-  if (!view || view.state.readOnly) return READ_ONLY;
+  const linkChange = view?.state.facet(linkPlacement);
+  if (!view || !linkChange || view.state.readOnly) return READ_ONLY;
   if (composing(view)) return "글자를 입력하는 중입니다. 입력을 마친 뒤 다시 고르세요.";
   view.dispatch({
     changes: linkChange(view.state, devboxLinkText(item.link, item.name)),

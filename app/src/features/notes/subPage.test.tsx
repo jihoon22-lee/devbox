@@ -15,9 +15,10 @@ import { activeEditors } from "../documents/editorStates";
 import { keyId } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { placed, start } from "./editor/touch";
+import { linkChange } from "./linkChange";
 import { noteKey, noteTarget } from "./notePaths";
 import { useNoteViews } from "./noteViews";
-import { askSubPage, childFolder, linkChange, linkLabel, relativeLink } from "./subPage";
+import { askSubPage, childFolder, linkLabel, relativeLink } from "./subPage";
 import { showNotes } from "./test-pane";
 import { NotesWire } from "./test-wire";
 
@@ -188,6 +189,9 @@ const typed = `앞${link}부모 글`;
 async function ask() {
   showNotes(wire);
   await userEvent.click(await screen.findByRole("button", { name: "장애" }, { timeout: 15_000 }));
+  // The header can be ready while the body is still loading.
+  const editor = await screen.findByRole("textbox", { name: "노트 편집기" }, { timeout: 10_000 });
+  await waitFor(() => expect(editor).toHaveAttribute("aria-readonly", "false"));
   const add = await screen.findByRole("button", { name: "하위 페이지 추가" });
   await waitFor(() => expect(add).toBeEnabled());
   await userEvent.click(add);
@@ -266,7 +270,8 @@ test("[링크 다시 넣기] pressed twice during a composition puts one link in
   expect(screen.queryByRole("button", { name: "링크 다시 넣기" })).toBeNull();
 });
 
-test("a parent behind another tab still gets the link, once", async () => {
+test.each(["edit", "source"] as const)("a parent in %s behind another tab still gets the link, once", async (mode) => {
+  useNoteViews.setState({ last: mode });
   wire.docs.write(noteKey("다른.md"), "다른 글");
   await ask();
   typeBeforeCursor();
