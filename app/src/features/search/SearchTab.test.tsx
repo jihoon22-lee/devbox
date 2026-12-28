@@ -432,6 +432,62 @@ test("a failed saved-search recheck and an existing identical search both block 
   expect(wire.requests("search.save")).toHaveLength(1);
 });
 
+test.each(["name", "query", "connection"])(
+  "a different save cannot release an uncertain search by %s",
+  async (change) => {
+    const wire = new NotesWire();
+    const query = { ...savedQuery, scopes: ["notes" as const] };
+    const second = change === "query" ? { ...query, text: "another" } : query;
+    const label = change === "query" ? "mine" : "other";
+    const id = 9013 + ["name", "query", "connection"].indexOf(change);
+    const page = (params: typeof query) => pane(wire.client, id, <SavedSearches query={params} onSelect={vi.fn()} />);
+    const saved: unknown[] = [];
+    const attempts = () => wire.sent.filter(({ method }) => method === "search.save");
+    wire.handlers["search.saved"] = () => ({ rev: String(1 + saved.length), items: [...saved] });
+    wire.handlers["search.save"] = () => {
+      if (attempts().length === 1) {
+        saved.push({ id: "a", name: "mine", query });
+        if (change === "connection") {
+          wire.close();
+          return;
+        }
+        throw new RpcError("result_unknown");
+      }
+      if (attempts().length === 2) throw new RpcError("request_capacity");
+      return { id: "a", rev: "2" };
+    };
+    const view = render(page(query)(true));
+    await waitFor(() => expect(wire.requests("search.saved")).toHaveLength(1));
+    const input = () => screen.getByRole("textbox", { name: "검색 이름" });
+    const save = () => fireEvent.click(screen.getByRole("button", { name: "검색 저장" }));
+    fireEvent.change(input(), { target: { value: " mine " } });
+    save();
+    await screen.findByRole("alert");
+    if (change === "connection") {
+      await act(async () => wire.connect());
+      await waitFor(() => expect(wire.client.state).toBe("ready"));
+    }
+    view.rerender(page(second)(true));
+    fireEvent.change(input(), { target: { value: label } });
+    save();
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("새 요청을 실행하지 않았습니다"));
+    view.rerender(page(second)(false));
+    view.rerender(page(query)(true));
+    fireEvent.change(input(), { target: { value: "mine" } });
+    if (change !== "connection") {
+      expect(await screen.findByRole("button", { name: "저장 목록 다시 확인" })).toBeVisible();
+      expect(screen.queryByRole("button", { name: "새 요청으로 저장" })).toBeNull();
+    }
+    save();
+    await waitFor(() => expect(input()).toHaveValue(""));
+    expect(attempts()).toHaveLength(3);
+    expect(attempts()[2]).toMatchObject({
+      type: "lookup",
+      clientRequestId: Reflect.get(attempts()[0]!, "clientRequestId"),
+    });
+  },
+);
+
 test("a read started before the save cannot authorize a new search after result loss", async () => {
   const wire = new NotesWire();
   const query = { ...savedQuery, scopes: ["notes" as const] };
