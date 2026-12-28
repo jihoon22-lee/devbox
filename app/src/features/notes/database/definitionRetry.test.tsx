@@ -76,15 +76,24 @@ test.each(["view", "delete"] as const)("held Enter across a fast %s refusal is n
   act(() => submit.focus());
   fireEvent.keyDown(submit, { key: "Enter", code: "Enter" });
   fireEvent.click(submit);
-  await screen.findByText(/다른 곳에서 정의가/);
+  // Capture focus when the refusal first appears, before a later effect can move it.
+  const focusAtRefusal = await waitFor(() => {
+    screen.getByText(/다른 곳에서 정의가/);
+    return document.activeElement;
+  });
   const again = button("적용");
-  if (mode === "delete") expect(button("취소")).toHaveFocus();
-  else expect(screen.getByText(/양쪽에서 바꾼 항목/)).toHaveTextContent("보기 이름");
+  if (mode === "delete") {
+    const cancel = button("취소");
+    expect(focusAtRefusal).toBe(cancel);
+    expect(cancel).toHaveFocus();
+    if (fireEvent.keyDown(cancel, { key: "Enter", code: "Enter", repeat: true })) fireEvent.click(cancel);
+    expect(close).not.toHaveBeenCalled();
+  } else expect(screen.getByText(/양쪽에서 바꾼 항목/)).toHaveTextContent("보기 이름");
   expect(screen.getByText(/새 이름/, { selector: "li" })).toBeVisible();
   if (fireEvent.keyDown(again, { key: "Enter", code: "Enter", repeat: true })) fireEvent.click(again);
   await act(async () => {});
   expect(writes()).toHaveLength(1);
-  fireEvent.keyUp(again, { key: "Enter", code: "Enter" });
+  fireEvent.keyUp(mode === "delete" ? button("취소") : again, { key: "Enter", code: "Enter" });
   act(() => again.focus());
   if (fireEvent.keyDown(again, { key: "Enter", code: "Enter" })) fireEvent.click(again);
   await waitFor(() => expect(writes()[1]).toMatchObject({ rev: "2" }));

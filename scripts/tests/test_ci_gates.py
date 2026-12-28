@@ -21,6 +21,30 @@ def shell_after(job, step):
 
 
 class CiGates(unittest.TestCase):
+    def test_changes_checkout_keeps_history_and_only_materializes_gate_inputs(self):
+        for name, inputs in {
+            "ci.yml": ["/.github/workflows/"],
+            "windows.yml": ["/scripts/release.py", "/scripts/dogfood.py", "/Cargo.toml",
+                            "/app/package.json", "/app/src-tauri/Cargo.toml", "/app/src-tauri/tauri.conf.json"],
+        }.items():
+            with self.subTest(workflow=name):
+                job = jobs(name)["changes"]
+                checkout = job.split("uses: actions/checkout@v4\n", 1)[1].split("\n      - ", 1)[0]
+                self.assertIn("sparse-checkout-cone-mode: false\n", checkout)
+                self.assertIn("fetch-depth: 0\n", checkout)
+                self.assertNotIn("filter:", checkout)  # checkout's sparse mode selects blob:none
+                paths = checkout.split("sparse-checkout: |\n", 1)[1].split()
+                self.assertCountEqual(paths, ["/scripts/ci-scope.sh", *inputs])
+                self.assertIn("timeout-minutes: 5\n", job)
+                self.assertIn("run: bash scripts/ci-scope.sh", job)
+                self.assertNotIn("continue-on-error", job)
+                if name == "windows.yml":
+                    self.assertIn("ref: ${{ env.SOURCE_SHA }}\n", checkout)
+                    self.assertIn("run: python3 scripts/release.py\n", job)
+                else:
+                    self.assertNotIn("ref:", checkout)
+                    self.assertIn("uses: docker://rhysd/actionlint:", job)
+
     def check_gate(self, body, variables, *, require_skips=True):
         def passes(**values):
             env = dict(PATH=os.environ["PATH"], SCOPE="success", CODE="true",
@@ -66,7 +90,7 @@ class CiGates(unittest.TestCase):
     def test_workspace_parts_cover_the_packages_once_and_publish_one_search_report(self):
         job = jobs("ci.yml")["workspace-tests"]
         self.assertIn("fail-fast: false", job)
-        self.assertIn("matrix: { part: [agents, cli, rest] }", job)
+        self.assertIn("matrix: { part: [agents, cli-a, cli-b, rest] }", job)
         self.assertIn("timeout-minutes: 20", job)
         steps = job.split("\n      - ")
         def only(part, command):
@@ -76,11 +100,12 @@ class CiGates(unittest.TestCase):
             if command.startswith("cargo test"):
                 self.assertTrue(found[0].rstrip().endswith(command))
         only("agents", "cargo test -p devbox-agents -p devbox-harness --locked --no-fail-fast")
-        self.assertEqual(job.count("cargo test "), 3)
-        fixture = "cargo build -p devbox-lsp --locked --example fake_lsp"
-        only("cli", fixture)
-        self.assertLess(job.index(fixture), job.index("cargo test -p devbox-cli"))
-        only("cli", "cargo test -p devbox-cli --locked --no-fail-fast")
+        self.assertEqual(job.count("cargo test "), 2)
+        cli = [step.strip() for step in steps if "scripts/ci-cli.py" in step]
+        self.assertEqual(cli, [
+            "if: matrix.part == 'cli-a' || matrix.part == 'cli-b'\n"
+            "        run: python3 scripts/verify-resources.py -- python3 -B scripts/ci-cli.py ${{ matrix.part }}"
+        ])
         only("rest", "cargo test --workspace --locked --no-fail-fast --exclude devbox-agents --exclude devbox-harness --exclude devbox-cli")
         only("agents", "scripts/performance.py --suite search")
         only("agents", "name: performance-search")
