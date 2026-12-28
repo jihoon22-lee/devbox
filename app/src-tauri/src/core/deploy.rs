@@ -160,6 +160,7 @@ fn setup_and_doctor_script_for(channel: AppChannel) -> String {
 // Subshells isolate exec, exit, traps, file descriptors (including the install
 // lock), positional parameters and umask exactly like separate WSL calls.
 const STARTUP_SCRIPT: &str = r#"set -eu
+printf '%s\n' DEVBOX-SHELL/1
 (
 @SYSTEMD@
 ) </dev/null >/dev/null

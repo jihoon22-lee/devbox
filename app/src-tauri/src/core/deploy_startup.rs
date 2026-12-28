@@ -150,7 +150,13 @@ impl Progress {
         mark: &impl Fn(StartPhase),
     ) -> Result<Exchange, ShellError> {
         let mut output = BufReader::new(output);
-        let ready = line(&mut output).await?;
+        let mut ready = line(&mut output).await?;
+        // Optional timing marker only. Keep the same probe deadline and require
+        // a complete user-manager confirmation before offering any data.
+        if reply(&ready) == Some(b"DEVBOX-SHELL/1") {
+            mark(StartPhase::ProbeShell);
+            ready = line(&mut output).await?;
+        }
         if reply(&ready) != Some(b"DEVBOX-PROBE/1") {
             drop(input);
             return unexpected(ready, output).await;

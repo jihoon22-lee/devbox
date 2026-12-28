@@ -45,8 +45,9 @@ pub fn start_phase(phase: StartPhase) {
     if let Some(started) = STARTED.get() {
         let elapsed = started.elapsed();
         let mut timings = TIMINGS.lock().unwrap_or_else(|e| e.into_inner());
-        timings.phase(phase, elapsed);
-        OUTPUT.record(start_phase_line(std::process::id(), phase, elapsed));
+        if timings.phase(phase, elapsed) {
+            OUTPUT.record(start_phase_line(std::process::id(), phase, elapsed));
+        }
     }
 }
 #[tauri::command]

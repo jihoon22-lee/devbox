@@ -2,9 +2,9 @@ mod core;
 #[cfg(windows)]
 mod platform;
 #[cfg(windows)]
-use crate::core::presence::Signal;
+use crate::core::{paint_trace::StartPhase, presence::Signal};
 #[cfg(windows)]
-use platform::{connection, window};
+use platform::{connection, paint_trace::start_phase, window};
 #[cfg(windows)]
 use tauri::Manager;
 #[cfg(all(windows, debug_assertions))]
@@ -130,7 +130,9 @@ pub fn run() {
             // WSL can start while the main WebView is created. A late renderer reads
             // gate_status after subscribing. A setup error cancels the supervisor.
             let startup = connection::start(app.handle().clone());
+            start_phase(StartPhase::MainBuildStart);
             main.build()?;
+            start_phase(StartPhase::MainBuildEnd);
             let focus = platform::notify::handle_arguments(
                 app.handle(),
                 &std::env::args().collect::<Vec<_>>(),

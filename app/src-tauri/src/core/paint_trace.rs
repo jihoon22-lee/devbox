@@ -66,12 +66,18 @@ pub fn confirmed_visible(visible: Option<bool>, minimized: Option<bool>) -> bool
     matches!((visible, minimized), (Some(true), Some(false)))
 }
 
-/// The steps of a start, in the order the supervisor finishes them. Each is logged with the time
-/// since process start (the clock of `first-data-painted`), so a step's own cost is the
-/// difference from the line before it. [다시 시도] and [다시 설정] run the steps again, and each
-/// bridge reconnect logs `bridge` again.
+/// Times since process start on the clock of `first-data-painted`. Main window
+/// milestones overlap supervision, so compare named milestones, not adjacent
+/// lines. Supervisor retries and bridge reconnects repeat their own steps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartPhase {
+    /// Immediately around the main WebView build, before window configuration.
+    MainBuildStart,
+    MainBuildEnd,
+    /// First gate query received from the main renderer, regardless of readiness.
+    MainGateStatus,
+    /// First successful main channel attachment, even if the bridge is closed.
+    MainRpcAttach,
     /// Supervision began. The main window can still be initializing.
     Supervise,
     /// The distro list from the registry and the saved choice.
@@ -79,6 +85,8 @@ pub enum StartPhase {
     /// A read-only probe may be retried before installation is authorized.
     ProbeStart,
     ProbeSpawned,
+    /// Received the shell's first line, before its systemd check is confirmed.
+    ProbeShell,
     ProbeTimeout,
     ProbeReaped,
     /// `wsl.exe` 1: PID 1 is systemd.
@@ -103,10 +111,15 @@ pub enum StartPhase {
 impl StartPhase {
     pub fn name(self) -> &'static str {
         match self {
+            Self::MainBuildStart => "main-build-start",
+            Self::MainBuildEnd => "main-build-end",
+            Self::MainGateStatus => "main-gate-status",
+            Self::MainRpcAttach => "main-rpc-attach",
             Self::Supervise => "supervise",
             Self::Distro => "distro",
             Self::ProbeStart => "probe-start",
             Self::ProbeSpawned => "probe-spawned",
+            Self::ProbeShell => "probe-shell",
             Self::ProbeTimeout => "probe-timeout",
             Self::ProbeReaped => "probe-reaped",
             Self::Systemd => "systemd",
@@ -129,6 +142,9 @@ pub struct StartupTimings {
     attempts: u32,
     phases: std::collections::BTreeMap<&'static str, u64>,
     first_data: Option<PaintTiming>,
+    /// Process-wide stderr markers, independent of the supervisor attempt.
+    #[serde(skip)]
+    main_seen: std::collections::BTreeSet<&'static str>,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -139,9 +155,19 @@ struct PaintTiming {
 }
 
 impl StartupTimings {
-    pub fn phase(&mut self, phase: StartPhase, elapsed: Duration) {
+    /// Return whether to emit a line. Keep logging reconnects after the snapshot freezes.
+    pub fn phase(&mut self, phase: StartPhase, elapsed: Duration) -> bool {
+        if matches!(
+            phase,
+            StartPhase::MainBuildStart
+                | StartPhase::MainBuildEnd
+                | StartPhase::MainGateStatus
+                | StartPhase::MainRpcAttach
+        ) {
+            return self.main_seen.insert(phase.name());
+        }
         if self.phases.contains_key(StartPhase::Bridge.name()) {
-            return;
+            return true;
         }
         if phase == StartPhase::Supervise {
             self.attempts = self.attempts.saturating_add(1);
@@ -150,6 +176,7 @@ impl StartupTimings {
         self.phases
             .entry(phase.name())
             .or_insert(elapsed.as_millis() as u64);
+        true
     }
 
     pub fn paint(&mut self, elapsed: Duration, visible: bool) {
@@ -178,10 +205,15 @@ mod tests {
             "start-phase run=4242 phase=install-kept elapsed_ms=1830"
         );
         let phases = [
+            StartPhase::MainBuildStart,
+            StartPhase::MainBuildEnd,
+            StartPhase::MainGateStatus,
+            StartPhase::MainRpcAttach,
             StartPhase::Supervise,
             StartPhase::Distro,
             StartPhase::ProbeStart,
             StartPhase::ProbeSpawned,
+            StartPhase::ProbeShell,
             StartPhase::ProbeTimeout,
             StartPhase::ProbeReaped,
             StartPhase::Systemd,
@@ -243,6 +275,30 @@ mod tests {
         assert_eq!(report.phases["install-kept"], 4600);
         assert!(!report.phases.contains_key("install-sent"));
         assert!(report.first_data.is_none());
+    }
+
+    #[test]
+    fn main_phases_log_once_across_retries_and_stay_out_of_the_supervisor_snapshot() {
+        use StartPhase::*;
+        let ms = Duration::from_millis;
+        let mut report = StartupTimings::default();
+        assert!(report.phase(MainBuildStart, ms(9)));
+        assert!(report.phase(Supervise, ms(10)));
+        assert!(report.phase(Distro, ms(20)));
+        assert!(report.phase(MainBuildEnd, ms(500)));
+        assert!(report.phase(Supervise, ms(750)));
+        assert!(report.phase(Bridge, ms(950)));
+        assert!(report.phase(MainGateStatus, ms(1000)));
+        assert!(report.phase(MainRpcAttach, ms(1100)));
+        assert!(report.phase(Bridge, ms(1200)));
+        assert!(report.phase(Supervise, ms(1300)));
+        for phase in [MainBuildStart, MainBuildEnd, MainGateStatus, MainRpcAttach] {
+            assert!(!report.phase(phase, ms(1400)));
+        }
+        assert_eq!(
+            serde_json::to_string(&report).unwrap(),
+            r#"{"attempts":2,"phases":{"bridge":950,"supervise":750},"firstData":null}"#
+        );
     }
 
     #[test]
@@ -316,7 +372,9 @@ mod tests {
             ".setup(|app|",
             "platform::update::initialize(app.handle())",
             "letstartup=connection::start(app.handle().clone());",
+            "start_phase(StartPhase::MainBuildStart);",
             "main.build()?;",
+            "start_phase(StartPhase::MainBuildEnd);",
             "window::configure_main(app.handle(),focus,minimized)?;",
             "platform::capture::preload(app.handle());",
             "startup.disarm();",
@@ -346,6 +404,22 @@ mod tests {
                 from += at + mark.len();
             }
         };
+        assert!(
+            flat(include_str!("../platform/paint_trace.rs"))
+                .contains("iftimings.phase(phase,elapsed){OUTPUT.record(")
+        );
+        ordered(
+            &flat(include_str!("../platform/connection.rs")),
+            &[
+                "pubfngate_status(window:Window,",
+                r#"ifwindow.label()=="main"{start_phase(StartPhase::MainGateStatus);}"#,
+                "conn.state().gate.clone()",
+                "pubfnrpc_attach(",
+                "letresult=conn.state().attach(window.label().into(),attachment_id,on_frame);",
+                r#"ifwindow.label()=="main"&&result.is_ok(){start_phase(StartPhase::MainRpcAttach);}"#,
+                "conn.broadcast(&app);result",
+            ],
+        );
         ordered(
             &flat(include_str!("../platform/supervisor.rs")),
             &[
@@ -360,6 +434,7 @@ mod tests {
         ordered(
             &flat(include_str!("deploy_startup.rs")),
             &[
+                "mark(StartPhase::ProbeShell);",
                 "mark(StartPhase::Systemd);",
                 "mark(StartPhase::UserManager);",
                 "letbinary=bundle().await?;",

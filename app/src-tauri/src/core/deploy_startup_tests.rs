@@ -166,6 +166,7 @@ async fn startup_installs_then_rechecks_the_same_binary_without_loading_it_again
             [
                 StartPhase::ProbeStart,
                 StartPhase::ProbeSpawned,
+                StartPhase::ProbeShell,
                 StartPhase::Systemd,
                 StartPhase::UserManager,
                 StartPhase::BundleRead,
@@ -223,16 +224,26 @@ async fn failed_probe_or_bundle_never_approves_deployment() {
     let home = temp.path();
     let trigger = SetupTrigger::Launch;
     for probe in ["exit 67", "printf 'vsock failed' >&2; exit 1"] {
+        let phases = Mutex::new(Vec::new());
         let error = startup::run(
             command(home, trigger, probe),
             trigger,
             true,
             CancellationToken::new(),
             async || panic!("read before probe"),
-            |_| {},
+            |phase| phases.lock().unwrap().push(phase.name()),
         )
         .await
         .unwrap_err();
+        assert_eq!(
+            *phases.lock().unwrap(),
+            [
+                "probe-start",
+                "probe-spawned",
+                "probe-shell",
+                "probe-reaped"
+            ]
+        );
         match error {
             PreparationError::Probe(ShellError::SystemdOff) => assert_eq!(probe, "exit 67"),
             PreparationError::Probe(ShellError::Exit { stderr, .. }) => {
