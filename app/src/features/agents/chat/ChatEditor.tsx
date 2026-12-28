@@ -4,7 +4,17 @@ import { type ReactNode, type Ref, useEffect, useImperativeHandle, useLayoutEffe
 import { Button } from "../../../ui";
 import { usePreferences } from "../../settings/preferences";
 import { composeKeys } from "../detail/composeKey";
-import { type Draft, draftOf, type Mark, useDrafts } from "../detail/drafts";
+import { activeEditors, type Input } from "../detail/draftInput";
+import {
+  composingDrafts,
+  type Draft,
+  draftOf,
+  finishEditorInput,
+  type Mark,
+  sharedDraft,
+  stampOf,
+  useDrafts,
+} from "../detail/drafts";
 import s from "./Chat.module.css";
 import { commandMark, markWhole, setMark } from "./editor/commandMark";
 import { editorExtensions, newSettings, taken } from "./editor/extensions";
@@ -55,6 +65,12 @@ function openEditor(
    */
   let tail = "";
   let composing = false;
+  let syllable: Input | undefined;
+  const finish = () => {
+    const initial = syllable;
+    syllable = undefined;
+    if (initial) finishEditorInput(task, initial);
+  };
   /** The last letters reach the editor's state only after the event that ends a composition. */
   let ending: ReturnType<typeof setTimeout> | undefined;
   let writing = false;
@@ -67,7 +83,7 @@ function openEditor(
     const between = own && tail && !own.endsWith("\n") && !tail.startsWith("\n") ? "\n" : "";
     const mark: Mark = own || !tail ? view.state.field(commandMark) : { origin: "outside" };
     writing = true;
-    useDrafts.getState().write(task, own + between + tail, mark);
+    useDrafts.getState().write(task, own + between + tail, mark, syllable);
     writing = false;
     stored = draftOf(task);
   };
@@ -108,6 +124,7 @@ function openEditor(
       // All letters are in by now: an answer that empties the draft is taken like any other change.
       clearTimeout(ending);
       ending = undefined;
+      finish();
       // A list that comes later must not open over a text that is on its way.
       leaveSuggestions(view);
       const spec = markWhole(view.state);
@@ -138,6 +155,10 @@ function openEditor(
   on("keyup", keys.up);
   on("blur", keys.blur);
   on("compositionstart", () => {
+    finish();
+    syllable = { text: draftOf(task).text, stamp: stampOf(task), editor: true, saved: sharedDraft(task) === "same" };
+    activeEditors.set(task, syllable);
+    composingDrafts.add(task);
     composing = true;
     keys.compositionStart();
   });
@@ -149,7 +170,10 @@ function openEditor(
     ending = setTimeout(() => {
       ending = undefined;
       // Otherwise the next syllable is on its way already.
-      if (!composing) take(false);
+      if (!composing) {
+        finish();
+        take(false);
+      }
     }, 0);
   });
   const page = { capture: true, signal: closed.signal };
@@ -179,6 +203,7 @@ function openEditor(
       closed.abort();
       unsubscribe();
       clearTimeout(ending);
+      finish();
       keys.reset();
       view.destroy();
     },

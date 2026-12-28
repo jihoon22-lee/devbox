@@ -216,9 +216,9 @@ function Editor({
                 이 대화에서 모두 {now?.limit ?? 3}번, 함께 {now?.runningLimit ?? 2}개까지 맡깁니다. 맡은 작업은 다시
                 맡기지 못합니다.
               </p>
-              {task?.continues && now && (
+              {now && (task?.continues || now.used > 0) && (
                 <p>
-                  앞 대화에서 {now.used}번 썼습니다. {Math.max(0, now.limit - now.used)}번 남았습니다.
+                  지금까지 {now.used}번 썼습니다. {Math.max(0, now.limit - now.used)}번 남았습니다.
                 </p>
               )}
               <label className={s.check}>

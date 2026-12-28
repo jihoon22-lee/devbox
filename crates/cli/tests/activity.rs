@@ -68,6 +68,7 @@ async fn renderer_send(d: &TestDaemon, params: &Ingest, request_id: &str) -> Ser
     wire.send(json_frame(
         1,
         &ClientMessage::Hello {
+            supports_lookup: true,
             version: devbox_cli::VERSION.into(),
             protocol: devbox_protocol::PROTOCOL_VERSION,
             client: ClientKind::App,

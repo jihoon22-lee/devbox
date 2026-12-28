@@ -5,7 +5,7 @@ import { ProjectWire } from "../../projects/test-wire";
 import { task } from "../test-fixtures";
 import { TitleEditor } from "./TitleEditor";
 
-function open() {
+function opening() {
   const wire = new ProjectWire();
   const item = { ...task("a", "running", 1000), title: "처음 제목" };
   render(
@@ -16,10 +16,30 @@ function open() {
   fireEvent.click(screen.getByRole("button", { name: "제목 고치기" }));
   return { wire, item, input: screen.getByRole("textbox", { name: "작업 제목" }) };
 }
+async function open() {
+  const view = opening();
+  await waitFor(() => expect(view.wire.client.state).toBe("ready"));
+  return view;
+}
 const sent = (wire: ProjectWire) => wire.requests("agents.set_title").map((request) => request.params);
 
+test("a save pressed before the first welcome cannot run against the newly attached daemon", async () => {
+  const { wire, input, item } = opening();
+  expect(wire.client.state).toBe("connecting");
+  fireEvent.change(input, { target: { value: "연결 전 제목" } });
+  fireEvent.click(screen.getByRole("button", { name: "저장" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("요청이 취소되었습니다.");
+  expect(wire.client.state).toBe("ready");
+  expect(sent(wire)).toEqual([]);
+  expect(input).toHaveValue("연결 전 제목");
+  fireEvent.click(screen.getByRole("button", { name: "저장" }));
+  await waitFor(() => expect(sent(wire)).toEqual([{ id: "a", title: "연결 전 제목", expect: { title: item.title } }]));
+  await act(async () => wire.reply("agents.set_title", { ...item, title: "연결 전 제목" }));
+  await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+});
+
 test("Enter saves, but not the Enter that ends a composition", async () => {
-  const { wire, item, input } = open();
+  const { wire, item, input } = await open();
   fireEvent.change(input, { target: { value: "새 제목" } });
   fireEvent.compositionStart(input);
   fireEvent.keyDown(input, { key: "Enter", isComposing: true });
@@ -35,7 +55,7 @@ test("Enter saves, but not the Enter that ends a composition", async () => {
 });
 
 test("after title_changed the input stays and the next save expects the current title", async () => {
-  const { wire, input } = open();
+  const { wire, input } = await open();
   fireEvent.change(input, { target: { value: "내가 쓴 제목" } });
   fireEvent.click(screen.getByRole("button", { name: "저장" }));
   await waitFor(() => expect(sent(wire)).toHaveLength(1));
@@ -55,8 +75,8 @@ test("after title_changed the input stays and the next save expects the current 
   expect(sent(wire)[1]).toEqual({ id: "a", title: "내가 쓴 제목", expect: { title: "그사이 제목" } });
 });
 
-test.each(["Escape", "취소"])("%s puts the title back without saving", (how) => {
-  const { wire, input } = open();
+test.each(["Escape", "취소"])("%s puts the title back without saving", async (how) => {
+  const { wire, input } = await open();
   fireEvent.change(input, { target: { value: "버릴 제목" } });
   if (how === "Escape") fireEvent.keyDown(input, { key: "Escape" });
   else fireEvent.click(screen.getByRole("button", { name: how }));
@@ -67,7 +87,7 @@ test.each(["Escape", "취소"])("%s puts the title back without saving", (how) =
 });
 
 test("while the save is pending neither Escape nor [취소] closes, so the typed text is not lost", async () => {
-  const { wire, input } = open();
+  const { wire, input } = await open();
   fireEvent.change(input, { target: { value: "보내는 중인 제목" } });
   fireEvent.click(screen.getByRole("button", { name: "저장" }));
   await waitFor(() => expect(sent(wire)).toHaveLength(1));
@@ -77,7 +97,7 @@ test("while the save is pending neither Escape nor [취소] closes, so the typed
 });
 
 test.each(["Escape", "취소", "저장"])("after closing by %s the focus is back on [제목 고치기]", async (how) => {
-  const { wire, item, input } = open();
+  const { wire, item, input } = await open();
   expect(input).toHaveFocus();
   if (how === "Escape") fireEvent.keyDown(input, { key: "Escape" });
   else {
@@ -92,7 +112,7 @@ test.each(["Escape", "취소", "저장"])("after closing by %s the focus is back
 });
 
 test("a refused save is one sentence with its diagnostic ID once", async () => {
-  const { wire } = open();
+  const { wire } = await open();
   fireEvent.click(screen.getByRole("button", { name: "저장" }));
   await waitFor(() => expect(sent(wire)).toHaveLength(1));
   await act(async () =>
@@ -122,6 +142,7 @@ test("a half-typed title stays through a hidden tab, takes no focus back, and a 
     </RpcProvider>
   );
   const view = render(page(true));
+  await waitFor(() => expect(wire.client.state).toBe("ready"));
   fireEvent.click(screen.getByRole("button", { name: "제목 고치기" }));
   const input = () => screen.getByRole("textbox", { name: "작업 제목" });
   expect(input()).toHaveFocus();

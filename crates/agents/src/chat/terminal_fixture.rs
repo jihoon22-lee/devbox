@@ -378,12 +378,20 @@ impl Place {
 
 pub(super) async fn asked(svc: &crate::AgentsService, id: &str) -> Result<ToTerminal> {
     let plan = svc.terminal_plan(GetAgent { id: id.into() }).await?.plan;
+    let queue = svc.conversation(GetAgent { id: id.into() }).await?.queue;
     Ok(ToTerminal {
         plan,
         id: id.into(),
         generation: 1,
         stop_running: false,
         confirmed: None,
+        reservations: Some(
+            queue
+                .items
+                .into_iter()
+                .map(|row| (row.id, row.version))
+                .collect(),
+        ),
     })
 }
 

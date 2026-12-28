@@ -185,6 +185,24 @@ pub(super) fn returned(instruction: &str) -> super::apply::Change {
 }
 
 #[tokio::test]
+async fn pausing_promotes_the_direct_instruction_only_past_unsent_reservations() {
+    let f = Fixture::new();
+    steered(&f, "a").await;
+    f.apply(
+        "a",
+        vec![returned("a-s2"), returned("a-s1"), completed("t1")],
+    )
+    .await;
+    asked(&f, "a", "a-b", SubmitHow::Queue).await;
+    asked(&f, "a", "typed", SubmitHow::Send).await;
+    asked(&f, "a", "last", SubmitHow::Queue).await;
+    f.write("a", |tx, chat, _| pause(tx, chat, PauseReason::User))
+        .await;
+    let now = queue(&f, "a").await;
+    assert_eq!(order(&now), ["a-s1", "a-s2", "typed", "a-a", "a-b", "last"]);
+}
+
+#[tokio::test]
 async fn what_comes_back_stands_in_the_order_it_was_sent() {
     let f = Fixture::new();
     steered(&f, "once").await;

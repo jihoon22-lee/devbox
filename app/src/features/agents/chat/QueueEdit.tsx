@@ -7,18 +7,32 @@ import { TextArea } from "../../../ui";
 import { useKept } from "../../../workbench/kept";
 import { usePreferences } from "../../settings/preferences";
 import { isModifier, keysText } from "../detail/composeKey";
-import { composingDrafts, markSending, samePictures, storedEdits, useSending } from "../detail/drafts";
+import {
+  composingDrafts,
+  editStored,
+  markSending,
+  sameEdit,
+  samePictures,
+  sharedDraft,
+  storedEdits,
+  useDrafts,
+  useSending,
+} from "../detail/drafts";
 import { useComposeKeys } from "../detail/useComposeKeys";
+import { writing } from "../detail/writing";
 import type { AgentTask } from "../model";
 import s from "./Chat.module.css";
 import { contentKey, contentOf, contentText } from "./content";
 import type { Feed } from "./feed";
 import { Images } from "./parts/ImageView";
+import { persistedImages } from "./parts/parts";
 import q from "./Queue.module.css";
 import { type EditPlace, editPlace, type QueueEditing, savingKey, useQueueEdits } from "./queueEditing";
 import { QueueRow, useQueueWork } from "./queueParts";
-import { asRpcError, intoDraft, returned } from "./submission";
+import { changeInstead, ReturnStorage } from "./queueReturns";
+import { asRpcError, intoDraft } from "./submission";
 import { PassingButton, ToComposerContext } from "./toComposer";
+import { codeOf, HIDDEN } from "./unseen";
 import { sentTextOf, useConversation, useFates, useSentText } from "./useFeed";
 
 const HERE = "고친 글은 여기에 있습니다.";
@@ -69,7 +83,12 @@ function Box({ feed, id, edit }: { feed: Feed; id: string; edit: QueueEditing })
   const key = savingKey(id, instruction);
   // Outside this screen: after a look at another tab it is still on its way.
   const saving = useSending(({ keys }) => !!keys[key]);
-  const [failure, setFailure] = useKept<RpcError | undefined>(`chat.queueEdit:${key}`, undefined);
+  const [failure, setFailure] = useKept<RpcError | string | undefined>(`chat.queueEdit:${key}`, undefined);
+  const alternatives = useDrafts((state) => state.alternatives[id]);
+  const others = alternatives
+    ? [storedEdits()[id], ...alternatives].filter((row): row is QueueEditing => !!row && !sameEdit(row, edit))
+    : [];
+  const unsaved = useQueueEdits((state) => state.unsaved[id] === edit);
   /** The edit as it is now, unless it was closed. */
   const held = () => {
     const now = useQueueEdits.getState().edits[id];
@@ -101,21 +120,39 @@ function Box({ feed, id, edit }: { feed: Feed; id: string; edit: QueueEditing })
     const generation = feed.conversation()?.generation;
     if (!mine || generation === undefined || state !== "ready" || useSending.getState().keys[key]) return;
     if (!mine.text.trim() || (place.state !== "open" && place.state !== "changed")) return;
-    const shared = storedEdits()[id];
-    if (shared?.instruction === mine.instruction && !samePictures(shared, mine)) {
-      useQueueEdits.setState(({ edits }) => ({ edits: { ...edits, [id]: { ...mine, images: shared.images } } }));
-      return;
-    }
     const { version } = place;
     const content = contentOf(mine);
     markSending(key, true);
     setFailure(undefined);
     let refused: RpcError | undefined;
     try {
-      await change.mutateAsync({ id, generation, change: { type: "edit", instruction, version, content } });
-      // The row stays, so an earlier try to take it back did not arrive.
-      returned(id, instruction);
+      const ready = await writing(() => {
+        if (held() !== mine || composingDrafts.has(key)) return "changed";
+        // A stale save must not put back images either author removed.
+        const shared = storedEdits()[id];
+        if (shared?.instruction === mine.instruction && !samePictures(shared, mine)) {
+          const images = mine.images?.filter((image) => shared.images?.includes(image));
+          if (images?.length !== mine.images?.length) {
+            useQueueEdits.getState().set(id, { ...mine, images });
+            return "changed";
+          }
+        }
+        return editStored(id, mine) ? "ready" : "storage";
+      });
+      if (ready !== "ready") {
+        markSending(key, false);
+        if (ready !== "changed") setFailure("예약 편집본을 저장하지 못했습니다. 두 창의 글과 저장 공간을 확인하세요.");
+        return;
+      }
+      await changeInstead(id, instruction, () =>
+        change.mutateAsync({ id, generation, change: { type: "edit", instruction, version, content } }),
+      );
     } catch (failed) {
+      if (failed instanceof ReturnStorage) {
+        markSending(key, false);
+        if (held() === mine) setFailure(failed.message);
+        return;
+      }
       refused = asRpcError(failed);
     }
     // Closed or explained by the list as it is after it.
@@ -145,10 +182,18 @@ function Box({ feed, id, edit }: { feed: Feed; id: string; edit: QueueEditing })
     const mine = held();
     if (!mine) return;
     const content = contentOf(mine);
-    if (mine.text.trim() || mine.images?.length)
-      intoDraft(id, mine.text, content.type === "command" ? content.name : undefined, mine.images);
-    close();
-    toComposer();
+    void writing(() => {
+      if (held() !== mine || composingDrafts.has(key) || composingDrafts.has(id)) return;
+      if (mine.text.trim() || mine.images?.length) {
+        const inserted = intoDraft(id, mine.text, content.type === "command" ? content.name : undefined, mine.images);
+        if (!inserted || sharedDraft(id) !== "same" || !persistedImages(id, mine.images ?? [])) {
+          setFailure("초안을 저장하지 못했습니다. 고친 글을 여기에 보관했습니다.");
+          return;
+        }
+      }
+      close();
+      toComposer();
+    });
   };
 
   if (saved) return null;
@@ -196,7 +241,42 @@ function Box({ feed, id, edit }: { feed: Feed; id: string; edit: QueueEditing })
           field.onCompositionEnd(event);
         }}
       />
-      {savable && failure && <p role="alert">{messageText(failure.code, failure.detail, failure.diagnosticId)}</p>}
+      {others.length > 0 && (
+        <details>
+          <summary>다른 창에서 고친 글도 보관했습니다</summary>
+          {others.map((other) => (
+            <div key={JSON.stringify(other)}>
+              <pre>{other.text.replace(HIDDEN, (char) => codeOf(char.codePointAt(0)!))}</pre>
+              <Images task={id} images={other.images} />
+              <PassingButton
+                size="sm"
+                off={saving}
+                onClick={async () => {
+                  const moved = await writing(() => {
+                    if (held() !== edit || composingDrafts.has(key) || useSending.getState().keys[key]) return;
+                    if (!editStored(id, edit) || !editStored(id, other)) return false;
+                    setFailure(undefined);
+                    useQueueEdits.setState(({ edits }) => ({ edits: { ...edits, [id]: other } }));
+                    return true;
+                  });
+                  if (!moved && held() === edit)
+                    setFailure("두 편집본의 저장을 확인하지 못했습니다. 다른 창의 글과 저장 공간을 확인하세요.");
+                }}
+              >
+                다른 편집본 열기
+              </PassingButton>
+            </div>
+          ))}
+        </details>
+      )}
+      {unsaved && !failure && (
+        <p role="alert">예약 편집본을 저장하지 못했습니다. 창을 닫기 전에 저장 공간을 확인하세요.</p>
+      )}
+      {typeof failure === "string" ? (
+        <p role="alert">{failure}</p>
+      ) : (
+        savable && failure && <p role="alert">{messageText(failure.code, failure.detail, failure.diagnosticId)}</p>
+      )}
       <div className={s.status}>
         {/* One each: a press meant for [저장] does not replace what another window wrote. */}
         {place.state === "open" && (

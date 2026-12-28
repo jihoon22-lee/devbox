@@ -1,25 +1,60 @@
-import type { SearchQuery } from "../../rpc/gen/rpc";
+import { hashKey } from "@tanstack/react-query";
+import { RpcError } from "../../rpc/client";
+import type { SavedSearches as SavedList, SearchQuery } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
-import { useRpcMutation, useRpcQuery } from "../../rpc/query";
+import { type MutationIntent, useRpcMutation, useRpcQuery } from "../../rpc/query";
+import { useRpcSession } from "../../rpc/RpcProvider";
 import { Button } from "../../ui";
 import { useKept, useKeptRef } from "../../workbench/kept";
+import { afterSaveRead } from "../saveRecheck";
+
+type Recheck = { requestId: string; read: () => SavedList | undefined };
+
 export function SavedSearches({ query, onSelect }: { query?: SearchQuery; onSelect(query: SearchQuery): void }) {
+  const { client, qc } = useRpcSession();
   const saved = useRpcQuery("search.saved", {});
-  const save = useRpcMutation("search.save");
+  const intent = useKeptRef<MutationIntent | null>("search.saveIntent", null);
+  const save = useRpcMutation("search.save", intent);
   const remove = useRpcMutation("search.unsave");
   const [name, setName] = useKept("search.saveName", "");
+  const [check, setCheck] = useKept<Recheck | null>("search.saveCheck", null);
+  const matches = () => {
+    const previous = intent.current;
+    return (
+      check &&
+      previous?.ambiguous &&
+      previous.client === client &&
+      previous.attempt.requestId === check.requestId &&
+      previous.key === hashKey(["search.save", { name: name.trim(), query }])
+    );
+  };
+  const mayStartNew = () => {
+    if (!matches() || client.state !== "ready" || saved.isFetching) return false;
+    const data = check?.read();
+    return (
+      !!data && !data.items.some((item) => item.name === name.trim() && hashKey([item.query]) === hashKey([query]))
+    );
+  };
   const error = save.error ?? remove.error ?? saved.error;
+  const notice = error
+    ? messageText(error.code, error.detail, error.diagnosticId)
+    : matches() && messageText("result_unknown");
   const busy = save.isPending || remove.isPending;
   // After the await, not a callback of `mutate`: that one is not called once the tab is hidden.
   // Kept: a press after leaving and returning must not save the search twice.
   const saving = useKeptRef("search.saving", false);
-  const add = async (found: SearchQuery) => {
-    if (saving.current) return;
+  const add = async (found: SearchQuery, newRequest = false) => {
+    if (saving.current || busy || !name.trim() || (newRequest && !mayStartNew())) return;
     saving.current = true;
     const sent = name;
+    const read = afterSaveRead(qc, "search.saved");
+    if (newRequest) save.reset();
+    setCheck(null);
     try {
       await save.mutateAsync({ name: sent.trim(), query: found });
-    } catch {
+    } catch (failure) {
+      if (failure instanceof RpcError && failure.code === "result_unknown" && intent.current?.ambiguous)
+        setCheck({ requestId: intent.current.attempt.requestId, read });
       return;
     } finally {
       saving.current = false;
@@ -41,6 +76,18 @@ export function SavedSearches({ query, onSelect }: { query?: SearchQuery; onSele
       >
         검색 저장
       </Button>
+      {query && matches() && (
+        <>
+          <Button disabled={busy || saved.isFetching || client.state !== "ready"} onClick={() => void saved.refetch()}>
+            저장 목록 다시 확인
+          </Button>
+          {mayStartNew() && (
+            <Button disabled={busy} onClick={() => void add(query, true)}>
+              새 요청으로 저장
+            </Button>
+          )}
+        </>
+      )}
       <ul>
         {saved.data?.items.map((item) => (
           <li key={item.id}>
@@ -54,7 +101,7 @@ export function SavedSearches({ query, onSelect }: { query?: SearchQuery; onSele
           </li>
         ))}
       </ul>
-      {error && <p role="alert">{messageText(error.code, error.detail, error.diagnosticId)}</p>}
+      {notice && <p role="alert">{notice}</p>}
     </section>
   );
 }

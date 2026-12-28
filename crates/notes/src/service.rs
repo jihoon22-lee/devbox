@@ -184,10 +184,16 @@ impl NotesService {
         if !vault::valid_note_path(&p.path) {
             return Err(NotesError::OutOfVault.into());
         }
+        self.read_validated_note(p.path).await
+    }
+
+    /// The path comes from a validated setting or a checked UI parameter.
+    /// Both paths still pass through the document root and file descriptor checks.
+    pub(crate) async fn read_validated_note(&self, path: String) -> R<NoteContent> {
         let disk = self
             .s
             .docs
-            .read_disk(&self.key(&p.path), devbox_documents::DocKind::Note)
+            .read_disk(&self.key(&path), devbox_documents::DocKind::Note)
             .await
             .map_err(docs_fail)?;
         let rev = disk.rev.ok_or(NotesError::NotFound)?;
@@ -202,11 +208,7 @@ impl NotesService {
             .into());
         }
         let text = disk.text.ok_or(NotesError::InvalidInput)?;
-        Ok(NoteContent {
-            path: p.path,
-            text,
-            rev,
-        })
+        Ok(NoteContent { path, text, rev })
     }
 
     pub fn vault(&self) -> &Path {

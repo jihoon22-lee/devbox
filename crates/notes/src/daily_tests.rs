@@ -176,6 +176,48 @@ async fn daily_creates_once_from_the_template_or_the_default() -> T {
 }
 
 #[tokio::test]
+async fn capture_status_checks_the_configured_inbox_even_when_longer_than_a_ui_path() -> T {
+    let mut n = Nx::empty();
+    let path = format!("{}받은 글.md", format!("{}/", "가".repeat(60)).repeat(6));
+    let settings = NotesSettings::from_table(&format!("inbox='{path}'").parse()?, &n.home)?;
+    Arc::get_mut(&mut n.svc.s).expect("owned service").settings = settings;
+    n.write(&path, "- 12:34 저장\n");
+    assert_eq!(
+        domain(n.svc.read(NotePath { path: path.clone() }).await),
+        NotesError::OutOfVault
+    );
+    let status = n
+        .svc
+        .capture_status(CaptureCheck {
+            text: "저장".into(),
+        })
+        .await
+        .expect("configured inbox");
+    assert_eq!(status.path, path);
+    assert!(status.similar);
+    Ok(())
+}
+
+#[tokio::test]
+async fn capture_status_reads_multiline_entries_without_acknowledging_or_creating_a_note() -> T {
+    let n = fixture(&[("inbox.md", "# notes\r\n- 23:59 첫 줄\r\n  다음 줄\r\n")]).await;
+    let body = n.read("inbox.md");
+    let check = |text: &str| n.svc.capture_status(CaptureCheck { text: text.into() });
+    let hit = check("첫 줄\r\n다음 줄\r\n")
+        .await
+        .expect("check the inbox");
+    assert_eq!(hit.path, "inbox.md");
+    assert!(hit.similar);
+    assert!(!check("새 내용").await.expect("different text").similar);
+    assert_eq!(domain(check("").await), NotesError::InvalidInput);
+    assert_eq!(n.read("inbox.md"), body);
+    std::fs::remove_file(n.vault().join("inbox.md"))?;
+    assert!(!check("첫 줄").await.expect("missing file").similar);
+    assert!(!n.vault().join("inbox.md").exists());
+    Ok(())
+}
+
+#[tokio::test]
 async fn append_capture_formats_time_and_rejects_nul() -> T {
     let n = fixture(&[("inbox.md", "# inbox\n- old")]).await;
     set_today(&n, "2026-10-22", "09:05");

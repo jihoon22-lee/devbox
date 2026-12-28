@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { edgeAt } from "./drag";
-import { dragRatio, paneToward, rectsOf } from "./geometry";
+import { dragRatio, edgeAt, paneToward, rectsOf } from "./geometry";
 import type { Pane } from "./layout";
 
 const leaf = (id: number, name: string): Pane => ({ kind: "leaf", id, target: { kind: "terminal", id: name } });

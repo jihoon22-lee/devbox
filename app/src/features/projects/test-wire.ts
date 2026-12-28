@@ -43,7 +43,15 @@ export class ProjectWire implements Transport {
         }),
       );
     if (msg.type === "hello")
-      queueMicrotask(() => this.deliver({ type: "welcome", protocol: 1, version: "1.0.0-dev", daemonId: "projects" }));
+      queueMicrotask(() =>
+        this.deliver({
+          type: "welcome",
+          protocol: 1,
+          supportsLookup: true,
+          version: "1.0.0-dev",
+          daemonId: "projects",
+        }),
+      );
     if (msg.type === "subscribe")
       queueMicrotask(() => this.deliver({ type: "subscribed", id: msg.id, subId: msg.id, rev: "1" }));
   }

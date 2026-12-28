@@ -287,6 +287,10 @@ async fn deleting_history_refreshes_each_surviving_conversation_once() {
 }
 
 pub(super) async fn still_spent(f: &Fixture, id: &str, enable: bool) {
+    refuses_start(f, id, enable, 3, No::Used).await;
+}
+
+pub(super) async fn refuses_start(f: &Fixture, id: &str, enable: bool, used: u32, expected: No) {
     let generation = f.row(id).await.generation;
     let wrote = f
         .svc
@@ -317,7 +321,7 @@ pub(super) async fn still_spent(f: &Fixture, id: &str, enable: bool) {
             })
             .await
             .expect("enable");
-        assert_eq!(saved.used, 3);
+        assert_eq!(saved.used, used);
     }
     let wrote = f
         .svc
@@ -344,13 +348,14 @@ pub(super) async fn still_spent(f: &Fixture, id: &str, enable: bool) {
         turn: "turn".into(),
         call: "one".into(),
     };
-    assert!(matches!(
+    assert_eq!(
         f.svc
             .start_child(&caller, "t1", "test")
             .await
-            .expect("refused"),
-        Err(No::Used)
-    ));
+            .expect("refused")
+            .err(),
+        Some(expected)
+    );
 }
 
 pub(super) async fn rest_child(f: &Fixture) {

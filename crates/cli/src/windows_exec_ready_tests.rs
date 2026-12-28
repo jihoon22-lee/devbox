@@ -182,6 +182,7 @@ async fn daemon(listener: UnixListener, answers: &[WindowsReadiness]) -> Vec<Str
         version: crate::VERSION.into(),
         protocol: devbox_protocol::PROTOCOL_VERSION,
         daemon_id: "owned-fake".into(),
+        supports_lookup: None,
     };
     framed.send(json_frame(0, &welcome)).await.expect("welcome");
     for answer in answers {

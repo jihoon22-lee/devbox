@@ -4,12 +4,14 @@ import { useRpcSession } from "../../../../rpc/RpcProvider";
 import { Button } from "../../../../ui";
 import { type AgentTask, toolLabel } from "../../model";
 import { QuoteList } from "../../quotes/QuoteList";
+import { sourceText } from "../../quotes/quote";
 import { PassingButton } from "../toComposer";
 import { shown } from "../unseen";
+import { ignoreHeld } from "../useHeadSaid";
 import { fileName } from "./fileKind";
 import { ImageView } from "./ImageView";
 import s from "./Parts.module.css";
-import { useParts } from "./parts";
+import { disputedQuotes, useParts } from "./parts";
 import { imageLimit, insertText, limitText, removeUnknown, retryUpload, stopUpload, usePicks } from "./upload";
 
 export function FileButton({ take }: { take?: (files: File[]) => void }) {
@@ -48,7 +50,8 @@ export function PartsRow({ task, disabled, tool }: { tool?: string; task: AgentT
   const { client, state } = useRpcSession();
   const { id } = task;
   const picks = usePicks(id);
-  const conflict = useParts((state) => state.conflicts[id]);
+  // Two successive rechecks can both say "again" with different saved comments.
+  const conflict = useParts((state) => state.conflicts)[id];
   const parts = useParts((state) => state.parts[id]);
   useEffect(() => {
     if (state === "ready") void removeUnknown(client, id);
@@ -119,16 +122,43 @@ export function PartsRow({ task, disabled, tool }: { tool?: string; task: AgentT
           </div>
         ))}
       {conflict && (
-        <div role="alert">
-          {conflict === "again"
-            ? "그 사이 다른 창에서 첨부 내용이 또 바뀌었습니다. 다시 선택하세요."
-            : "저장하지 못한 첨부 내용이 다른 창에서 바뀌었습니다."}
-          <Button size="sm" onClick={() => useParts.getState().resolve(id, true)}>
+        <div>
+          <div role="alert">
+            {conflict === "again"
+              ? "그 사이 다른 창에서 그림이나 인용을 또 바꿨습니다. 다시 선택하세요."
+              : "다른 창에서 그림이나 인용을 바꿨습니다. 어느 내용을 쓸지 선택하세요."}
+          </div>
+          {disputedQuotes(id).map(({ quote, at, removed, other }) => (
+            <div key={quote.id} className={s.item}>
+              {other ? (
+                <label>
+                  저장한 의견 · 인용 {at} {sourceText(quote.source)}
+                  <textarea rows={2} readOnly value={other.note} placeholder="의견 없음" />
+                </label>
+              ) : (
+                <span>
+                  인용 {at} {sourceText(quote.source)} · 다른 창에서 이 인용을 뺐습니다.
+                </span>
+              )}
+              {removed && <span>이 창에서 이 인용을 뺐습니다.</span>}
+            </div>
+          ))}
+          <PassingButton
+            size="sm"
+            off={disabled}
+            onKeyDown={ignoreHeld}
+            onClick={() => useParts.getState().resolve(id, true)}
+          >
             이 창의 변경 유지
-          </Button>
-          <Button size="sm" onClick={() => useParts.getState().resolve(id, false)}>
+          </PassingButton>
+          <PassingButton
+            size="sm"
+            off={disabled}
+            onKeyDown={ignoreHeld}
+            onClick={() => useParts.getState().resolve(id, false)}
+          >
             저장한 내용 사용
-          </Button>
+          </PassingButton>
         </div>
       )}
       {limit && <p role="alert">{limitText(limit)}</p>}

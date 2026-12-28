@@ -27,7 +27,15 @@ pub async fn answers(client: &Client, id: &str) {
 /// The parameters of `agents.to_terminal` in the first generation.
 pub async fn to_terminal(client: &Client, id: &str) -> Value {
     let plan = super::chat::call(client, "agents.terminal_plan", json!({"id":id})).await;
-    json!({"id":id,"generation":1,"plan":plan["plan"],"stopRunning":false})
+    let state = super::chat::call(client, "agents.conversation", json!({"id":id})).await;
+    let reservations: Vec<_> = state["queue"]["items"]
+        .as_array()
+        .expect("queue")
+        .iter()
+        .filter(|row| row["state"] == "queued")
+        .map(|row| json!([row["id"], row["version"]]))
+        .collect();
+    json!({"id":id,"generation":1,"plan":plan["plan"],"stopRunning":false, "reservations": reservations})
 }
 
 /// The answer once it is known what the task runs. The daemon of most tests has no scopes: any

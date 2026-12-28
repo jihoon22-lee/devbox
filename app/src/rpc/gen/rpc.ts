@@ -213,6 +213,8 @@ export type Backlinks = { rev: string, items: Array<Backlink>, truncated: boolea
 export type BlameLine = { oid: string, originalLine: number, line: number, author: string, timeMs: number, text: string, };
 export type Body = { "kind": "none" } | { "kind": "raw", text: string, encoding?: RawEncoding, contentType: string | null, } | { "kind": "json", text: string, } | { "kind": "form", fields: Array<Pair>, } | { "kind": "multipart", parts: Array<Part>, } | { "kind": "binary", path: string, } | { "kind": "graphql", query: string, variables: string, operationName: string | null, method: GraphqlMethod, };
 export type Candidate = { path: string, name: string, isGit: boolean, registered: boolean, };
+export type CaptureCheck = { text: string, };
+export type CaptureStatus = { path: string, similar: boolean, };
 export type CarryOn = { "state": "ready", alone: boolean, } | { "state": "held", task: TaskRef, } | { "state": "no", reason: PastReason, };
 export type CatalogSource = "reflection" | "protoFiles";
 export type Cell = { value: CellValue | null, issue: CellIssue | null, };
@@ -519,7 +521,7 @@ stopRunning: boolean,
 /**
  * `state` of the `agents.work_running` the user confirmed.
  */
-confirmed?: string, };
+confirmed?: string, missingGit?: boolean, };
 export type CloseHow = "merged" | "pullRequest" | "discarded" | "archived" | "ended" | "imported";
 export type CloseSession = { id: string, };
 export type CollectionExpect = { "kind": "digest", digest: string, } | { "kind": "absent" };
@@ -541,7 +543,7 @@ export type CollectionRoot = { "kind": "personal" } | { "kind": "project", proje
 export type CollectionsChange = { root: CollectionRoot, rev: string, };
 export type CollectionsQuery = { root: CollectionRoot, };
 export type Commit = { sha: string, subject: string, author: string, timeMs: number, };
-export type CommonError = { "code": "internal" } | { "code": "invalid_params", "detail": { reason: string, } } | { "code": "method_not_found", "detail": { method: string, } } | { "code": "hello_required" } | { "code": "cancelled" } | { "code": "daemon_restarting" } | { "code": "not_found" } | { "code": "secrets_locked" };
+export type CommonError = { "code": "internal" } | { "code": "invalid_params", "detail": { reason: string, } } | { "code": "method_not_found", "detail": { method: string, } } | { "code": "hello_required" } | { "code": "cancelled" } | { "code": "daemon_restarting" } | { "code": "request_capacity" } | { "code": "result_unknown" } | { "code": "not_found" } | { "code": "secrets_locked" };
 export type CompactChat = { id: string, generation: number, };
 export type ConfigureChat = { id: string, generation: number, 
 /**
@@ -1257,9 +1259,7 @@ export type MissedPolicy = "skip" | "runOnce";
 export type MovedToTerminal = { task: AgentTask, 
 /**
  * What the reservations said that were taken back, in the order in which they would have
- * gone out. The timeline keeps the withdrawn rows, but only this reply returns the texts
- * for reuse. Keep them in the window until copied or dismissed. Losing the reply loses that
- * opportunity.
+ * gone out. The window keeps its recovery copy until these reach the draft.
  */
 withdrawn: Array<ChatContent>, carriedPermission?: string, uncarriedPermission?: string, };
 export type Name = { name: string, };
@@ -2054,7 +2054,7 @@ stopRunning: boolean,
 /**
  * `state` of the `agents.work_running` the user confirmed.
  */
-confirmed?: string, plan: string, };
+confirmed?: string, reservations?: Array<[string, number]>, plan: string, };
 export type TokenCount = { 
 /**
  * All input, including what was read from and written to a cache.
@@ -2403,6 +2403,7 @@ export interface Methods {
   "notes.append_response": { kind: "mutation"; confirm: "none"; params: AppendResponseNote; result: ResponseNoteAppended; error: NotesError };
   "notes.attach": { kind: "mutation"; confirm: "none"; params: AttachImage; result: Attached; error: NotesError };
   "notes.backlinks": { kind: "query"; confirm: "none"; params: NotePath; result: Backlinks; error: NotesError };
+  "notes.capture_status": { kind: "query"; confirm: "none"; params: CaptureCheck; result: CaptureStatus; error: NotesError };
   "notes.create": { kind: "mutation"; confirm: "none"; params: CreateNote; result: CreatedNote; error: NotesError };
   "notes.daily": { kind: "mutation"; confirm: "none"; params: DailyParams; result: DailyNote; error: NotesError };
   "notes.database_create": { kind: "mutation"; confirm: "none"; params: CreateDatabase; result: DatabaseCreated; error: NotesError };
@@ -2689,6 +2690,7 @@ export const METHOD_INFO = {
   "notes.append_response": { kind: "mutation", confirm: "none" },
   "notes.attach": { kind: "mutation", confirm: "none" },
   "notes.backlinks": { kind: "query", confirm: "none" },
+  "notes.capture_status": { kind: "query", confirm: "none" },
   "notes.create": { kind: "mutation", confirm: "none" },
   "notes.daily": { kind: "mutation", confirm: "none" },
   "notes.database_create": { kind: "mutation", confirm: "none" },
@@ -3079,6 +3081,8 @@ export const RPC_ERROR_CODES = [
   "projects.trust_preview_stale",
   "projects.trust_required",
   "projects.unsafe_prompt_path",
+  "request_capacity",
+  "result_unknown",
   "runtime.container_cancelled",
   "runtime.container_changed",
   "runtime.container_failed",

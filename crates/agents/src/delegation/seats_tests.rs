@@ -461,6 +461,7 @@ async fn a_child_works_on_its_own_branch() {
         id: "p".into(),
         stop_running: false,
         confirmed: None,
+        missing_git: false,
     })
     .await
     .expect("end session");

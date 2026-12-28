@@ -22,7 +22,7 @@ import { CHAT_TOOLS, instructions, type Received } from "./chatTools";
 import { changedLine, pasteImage, pastJourney } from "./chatVisits";
 import { placeOf, watchEnd, watchText } from "./frames";
 import { Ime } from "./ime";
-import { settingsJourney } from "./settingsJourney";
+import { refusedJourney, settingsJourney } from "./settingsJourney";
 import { composerText, copied, expect, showScale, test } from "./support";
 import { losing, pressEnter, pressTooSoon } from "./twoWindows";
 
@@ -265,9 +265,8 @@ for (const tool of CHAT_TOOLS) {
 
     await step("a press meant for the card before", async () => {
       await send(page, second);
-      await expect(queue(page)).toContainText("touch b.txt");
-      await allow(popup).focus();
-      const pressed = await pressTooSoon(popup, tool.card.allow);
+      for (const window of [page, popup]) await expect(queue(window)).toContainText("touch b.txt");
+      const pressed = await pressTooSoon(allow(popup));
       await tool.refuse(page);
       const buttons = await pressed();
       expect(buttons).toContain(tool.card.allow);
@@ -278,11 +277,14 @@ for (const tool of CHAT_TOOLS) {
 
     await step("the same press in time", async () => {
       await allow(popup).focus();
-      await pressAllow(allow(popup), () => pressEnter(popup));
+      await pressAllow(allow(popup), async () => {
+        await expect(allow(popup)).toBeFocused();
+        await pressEnter(popup);
+      });
+      await expect(cards(page).last()).toContainText(tool.card.allowed);
       await expect.poll(() => existsSync(join(folder, "b.txt"))).toBe(true);
       expect(answers(received())).toBe(2);
       expect(existsSync(join(folder, "a.txt"))).toBe(false);
-      await expect(cards(page).last()).toContainText(tool.card.allowed);
     });
 
     const bell = page.getByRole("button", { name: /^알림 \d+개$/ });
@@ -359,7 +361,17 @@ for (const tool of CHAT_TOOLS) {
       expect(instructions(tool.received(stack, other))).toEqual(["hello"]);
       expect(answers(received())).toBe(3);
     });
-    asked.push("한 번만", "한 번만");
+  });
+
+  test(`delivery: an edited queue survives a stop and reload, with ${tool.name}`, async ({ page, stack }) => {
+    const folder = join(stack.home, "one");
+    tool.prepare(stack);
+    const received = () => tool.received(stack, folder);
+    const asked = ["hello"];
+    await openChat(page, stack, await begin(stack, tool, folder, "one", "hello"));
+    await answered(page, "hello");
+    const popup = await popOut(page);
+    await answered(popup, "hello");
 
     await step("an instruction that goes while it is edited", async () => {
       const removed = await watchFor(popup, "지웠습니다");
@@ -578,6 +590,9 @@ for (const tool of CHAT_TOOLS) {
 
   test(`settings: what is chosen and what the tool says, with ${tool.name}`, ({ page, stack }) =>
     settingsJourney(page, stack, tool));
+
+  test(`settings: a refused change and context compaction, with ${tool.name}`, ({ page, stack }) =>
+    refusedJourney(page, stack, tool));
 
   test(`past: two windows carry on one conversation, with ${tool.name}`, ({ page, stack }) =>
     pastJourney(page, stack, tool));

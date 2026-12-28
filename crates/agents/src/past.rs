@@ -169,7 +169,7 @@ fn find(
 
 /// The conversation the task had last. In a terminal the user may have gone on to another one, and
 /// only the tool knows what to store for that.
-fn present(task: &AgentTask, record: &ChatRecord) -> Option<Conversation> {
+pub(crate) fn present(task: &AgentTask, record: &ChatRecord) -> Option<Conversation> {
     let stored = record.conversation.as_ref()?;
     if !task.was_chat {
         return Some(stored.clone());

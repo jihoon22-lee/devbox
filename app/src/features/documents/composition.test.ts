@@ -95,12 +95,14 @@ test("a field inside the editor composes too", () => {
 test("a field that is taken away while it is composed in holds nothing up", async () => {
   const run = vi.fn();
   at("compositionstart", cell());
+  key("keydown", "KeyR", "composing", cell());
   whenQuiet(view, run);
   cell().remove();
   expect(composing(view)).toBe(false);
   view.dispatch({ changes: { from: 0, insert: "새 " } });
   await Promise.resolve();
-  vi.runAllTimers();
+  key("keyup", "KeyR");
+  vi.advanceTimersByTime(0);
   expect(run).toHaveBeenCalledTimes(1);
 });
 
@@ -167,6 +169,48 @@ test("what waits is called once, and not between two syllables", () => {
   vi.runAllTimers();
   expect(later).toHaveBeenCalledTimes(1);
   expect(between).toHaveBeenCalledTimes(1);
+});
+
+test("a queued update cannot run between the commit and preview of one held IME key", () => {
+  const run = vi.fn();
+  at("compositionstart");
+  whenQuiet(view, run);
+  key("keydown", "KeyS", "composing");
+  at("compositionend");
+  // Chromium may service a timer before delivering the next compositionstart.
+  vi.advanceTimersByTime(5);
+  expect(run).not.toHaveBeenCalled();
+  at("compositionstart");
+  key("keyup", "KeyS");
+  vi.runAllTimers();
+  expect(run).not.toHaveBeenCalled();
+  at("compositionend");
+  vi.advanceTimersByTime(0);
+  expect(run).toHaveBeenCalledOnce();
+});
+
+test("an IME key releases pending work on keyup even if the next preview never starts", () => {
+  const run = vi.fn();
+  at("compositionstart");
+  key("keydown", "KeyR", "composing");
+  whenQuiet(view, run);
+  at("compositionend");
+  key("keyup", "KeyR");
+  vi.advanceTimersByTime(0);
+  expect(run).toHaveBeenCalledOnce();
+});
+
+test("losing the release cannot hold pending work indefinitely", () => {
+  const run = vi.fn();
+  at("compositionstart");
+  key("keydown", "KeyR", "composing");
+  whenQuiet(view, run);
+  at("compositionend");
+  vi.advanceTimersByTime(50);
+  expect(run).toHaveBeenCalledOnce();
+  key("keyup", "KeyR");
+  vi.runAllTimers();
+  expect(run).toHaveBeenCalledOnce();
 });
 
 test("the function returned takes the call back", () => {

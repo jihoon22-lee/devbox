@@ -15,6 +15,7 @@ export function written(task: string) {
   return canSend(draftOf(task).text, partsOf(task).quotes);
 }
 export function partsStatus(task: string) {
+  if (useParts.getState().conflicts[task]) return "conflict";
   const { pending, images, quotes } = partsOf(task);
   const picks = uploadsOf(task);
   if (quotes.length && bytesOf(draftOf(task).text, quotes) > INPUT_BYTES) return "tooLong";
