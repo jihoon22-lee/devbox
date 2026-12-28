@@ -168,3 +168,75 @@ async fn git_listing_drops_filtered_storage_but_keeps_the_original_cap() {
     assert!(listing.names.is_empty() && listing.hints.is_empty());
     assert_eq!(listing.names.capacity(), 0);
 }
+
+#[tokio::test]
+async fn capped_git_listing_does_not_cache_spare_slots_past_the_limit() {
+    for parent in ["a", &"a".repeat(64)] {
+        let folder = tempfile::tempdir().expect("fixture");
+        let root = folder.path();
+        let limit = 1025;
+        let mut output = String::new();
+        for i in 0..=limit {
+            output.push_str(&format!("{parent}/{i}.rs\0"));
+        }
+        std::fs::write(root.join("git.names"), output).expect("one more than the limit");
+        let files = FileNames::new(GitConfig {
+            program: script(&root.join("git"), r#"exec /usr/bin/cat "$0.names""#),
+            max_files: limit,
+            ..GitConfig::default()
+        });
+        let listing = files.list(root, &[], &[]).await;
+        assert!(listing.truncated && !listing.failed);
+        assert_eq!(listing.names.len(), limit);
+        assert_eq!(listing.names.capacity(), limit);
+    }
+}
+
+#[tokio::test]
+async fn git_visibility_agrees_with_the_component_rules_across_batches() {
+    let folder = tempfile::tempdir().expect("fixture");
+    let root = folder.path();
+    let parts = [
+        "",
+        ".",
+        "..",
+        ".git",
+        ".trash",
+        ".devbox-tmp-x",
+        ".env",
+        "a.b",
+        "한글",
+        "📦",
+        "a\nb",
+        r"a\b",
+        "git",
+        "trash",
+        "devbox-tmp-x",
+        "a.git",
+    ];
+    let mut expected = Vec::new();
+    let mut output = Vec::new();
+    for parent in parts {
+        for leaf in parts {
+            let name = format!("{parent}/{leaf}");
+            output.extend_from_slice(name.as_bytes());
+            output.push(0);
+            if name
+                .split('/')
+                .all(|c| !c.is_empty() && !c.starts_with('.'))
+                && !devbox_documents::is_internal(&name)
+            {
+                expected.push(name);
+            }
+        }
+    }
+    std::fs::write(root.join("git.names"), output).expect("relative names");
+    let files = FileNames::new(GitConfig {
+        program: script(&root.join("git"), r#"exec /usr/bin/cat "$0.names""#),
+        ..GitConfig::default()
+    });
+    let listing = files.list(root, &[], &[]).await;
+    assert!(!listing.failed && !listing.truncated);
+    assert_eq!(listing.names.as_slice(), expected);
+    assert_eq!(listing.hints.len(), expected.len());
+}

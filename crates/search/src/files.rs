@@ -140,9 +140,9 @@ pub async fn ls_files(git: &GitConfig, root: &Path) -> Listed {
             .map_or(0, |i| i + 1);
         out.truncate(keep);
     }
-    let mut names = Vec::new();
     // Budget one deduplication slot per 64 output bytes. Shorter paths can grow it.
     let mut seen = HashSet::with_capacity(git.max_files.min(out.len() / 64));
+    let mut names = Vec::with_capacity(git.max_files.min(seen.capacity()));
     for (i, name) in out.split(|b| *b == 0).enumerate() {
         // The caller can cancel between batches even after Git has exited.
         if i > 0 && i.is_multiple_of(1024) {
@@ -236,22 +236,22 @@ fn read_listing(
             };
             // A private ancestor covers the whole root. Only descendants can
             // match a valid relative Git name, so strip the root once per rule.
-            let root_hidden = private.iter().any(|p| root.starts_with(p));
+            let mut skip_rest = private.iter().any(|p| root.starts_with(p));
             let private: Vec<_> = private
                 .iter()
                 .filter_map(|p| p.strip_prefix(root).ok())
                 .collect();
-            let visible = |part: &[u8]| !part.is_empty() && part[0] != b'.';
+            let mut i = 0usize;
             names.retain(|name| {
-                !cancel.is_cancelled()
-                    && !root_hidden
-                    && name.as_bytes().split(|&b| b == b'/').all(visible)
-                    && !devbox_documents::is_internal(name)
+                skip_rest |= i.is_multiple_of(64) && cancel.is_cancelled();
+                i += 1;
+                !skip_rest
+                    && devbox_documents::has_only_visible_components(name)
                     && (overrides.is_empty() || !excluded(name, &overrides))
                     && !private.iter().any(|p| Path::new(name).starts_with(p))
             });
-            // Avoid caching the full allocation after most names were filtered out.
-            if names.len() < names.capacity() / 2 {
+            // Do not cache a buffer past the file limit or keep it mostly empty.
+            if names.len() < names.capacity() / 2 || names.capacity() > max {
                 names.shrink_to_fit();
             }
             let outcome = crate::code::Outcome {
