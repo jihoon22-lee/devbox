@@ -157,9 +157,41 @@ function reader(scroller: HTMLElement, blocks: readonly ReadBlock[], doc: Text) 
     }
     return { top: rect.top - top, bottom: Math.max(rect.top, bottom) - top };
   };
+  const shown = (index: number) => (blocks[index]?.element.getBoundingClientRect().height ?? 0) > 0;
   return {
-    shown: (index: number) => (blocks[index]?.element.getBoundingClientRect().height ?? 0) > 0,
-    bottom: (index: number) => span(index).bottom,
+    shown,
+    firstInView() {
+      // A zero-height box says nothing about its neighbours.
+      const endsAbove = (index: number) => {
+        const rect = blocks[index]!.element.getBoundingClientRect();
+        return rect.height > 0 && rect.bottom <= top;
+      };
+      let end = -1;
+      for (let i = 0; i < blocks.length; i++) {
+        if (!shown(i)) continue;
+        if (span(i).bottom > 0) return i;
+        if (!blocks[i]!.resting || i <= end) continue;
+        // Only readWindow sets resting. Adjacent resting boxes are sibling flow roots.
+        // Double the reach only while the whole interval is above the viewport.
+        // Check one extra sibling so span() still handles the last mark of a run.
+        end = i;
+        for (let step = 2; ; step *= 2) {
+          while (end <= i + step && blocks[end + 1]?.resting) {
+            if (blocks[end]!.element.nextElementSibling !== blocks[end + 1]!.element) break;
+            end++;
+          }
+          if (end <= i + 1 || !endsAbove(end - 1)) break;
+          i = end - 1;
+        }
+        let high = end - 1;
+        while (i + 1 < high) {
+          const mid = (i + high) >>> 1;
+          if (endsAbove(mid)) i = mid;
+          else high = mid;
+        }
+      }
+      return -1;
+    },
     draw(index: number): Drawn {
       const { at, element } = blocks[index] as ReadBlock;
       const edges = span(index);
@@ -193,7 +225,7 @@ function readMarkedPlace(scroller: HTMLElement, blocks: readonly ReadBlock[], do
     if (Math.abs(now - put.seen) <= SAME) return put.place;
   }
   const page = reader(scroller, blocks, doc);
-  const index = blocks.findIndex((_, index) => page.shown(index) && page.bottom(index) > 0);
+  const index = page.firstInView();
   if (index < 0) return;
   const drawn = page.draw(index);
   const line = drawn.top < 0 ? Math.floor((-drawn.top * drawn.lines) / (drawn.bottom - drawn.top)) : 0;
