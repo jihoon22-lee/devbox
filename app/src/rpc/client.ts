@@ -1,5 +1,5 @@
 import { type ClientStream, ClientStreams, type InputWrites, type StreamHandlers } from "./client-streams";
-import { decodeFrame, FRAME, jsonFrame } from "./frame";
+import { FRAME, FRAME_HEADER_BYTES, jsonFrame, validateFrame } from "./frame";
 import type { Methods, RpcErrorCode, Topics } from "./gen/rpc";
 import { parseServerMessage, type ServerMessage } from "./server-message";
 import { type Outcome, RpcTimings } from "./timings";
@@ -473,14 +473,15 @@ export class RpcClient {
     if (!this.running || !this.live) return;
     let msg: ServerMessage;
     try {
-      const frame = decodeFrame(raw);
-      if (frame.kind === FRAME.stream) {
+      const { kind } = validateFrame(raw);
+      if (kind === FRAME.stream) {
         if (!this.welcomed) throw new Error("Stream before Welcome");
-        this.streams.receive(frame.body);
+        // Stream handlers can retain bytes after this callback. JSON parsing is synchronous.
+        this.streams.receive(raw.slice(FRAME_HEADER_BYTES));
         return;
       }
-      if (frame.kind !== FRAME.json) return;
-      msg = parseServerMessage(frame.body);
+      if (kind !== FRAME.json) return;
+      msg = parseServerMessage(raw.subarray(FRAME_HEADER_BYTES));
       if ((msg.type === "welcome") === this.welcomed) throw new Error("Unexpected handshake state");
     } catch {
       this.failConnection();

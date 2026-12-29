@@ -104,7 +104,10 @@ test.each([false, true])("early data and FIN retain order, including FIN-only=%s
 
 test("credit is returned only once per consumed chunk; delayed ACK after FIN is inert", async () => {
   const { t, h } = await opened();
-  t.raw(chunk(9, new Uint8Array([1, 2])));
+  const wire = chunk(9, Uint8Array.of(1, 2));
+  t.raw(wire);
+  wire.fill(0);
+  expect(h.onData.mock.calls[0]![0]).toEqual(Uint8Array.of(1, 2));
   expect(t.messages(FRAME.control)).toEqual([]);
   const ack = h.onData.mock.calls[0]![1];
   ack();
