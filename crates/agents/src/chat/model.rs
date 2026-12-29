@@ -38,56 +38,7 @@ pub enum ChatProcess {
     Unknown,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct GetTimeline {
-    pub id: String,
-    /// The page of rows before this position. Without it and `after_change`, the last page.
-    #[serde(default)]
-    #[ts(optional)]
-    pub before: Option<u64>,
-    /// The rows written after this change.
-    #[serde(default)]
-    #[ts(optional)]
-    pub after_change: Option<u64>,
-    #[serde(default)]
-    #[ts(optional)]
-    pub limit: Option<u32>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatTimeline {
-    /// In the order on the screen.
-    pub items: Vec<TimelineItem>,
-    /// After `after_change` or without `before`: everything up to this change is in the answer;
-    /// read on from it. With `before`, the conversation's number at that moment, which says
-    /// nothing about rows read earlier and must not be adopted.
-    pub change: u64,
-    /// After `after_change`, that more rows were written; otherwise, that there are older rows.
-    pub more: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct TimelineItem {
-    /// The order on the screen. It never changes.
-    pub position: u64,
-    pub at_ms: i64,
-    pub turn: Option<String>,
-    pub open: bool,
-    pub body: ChatItemBody,
-    /// The number of the last piece of text in the body.
-    pub part: u32,
-    /// Of an open request only: names what is shown here. An answer gives it back as it is.
-    pub shown: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[ts(optional = nullable, type = "true")]
-    pub own: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[ts(as = "Option<bool>", optional)]
-    pub by_parent: bool,
-}
+pub use super::timeline_model::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -160,6 +111,10 @@ pub struct TimelineChanged {
 pub struct LiveText {
     pub position: u64,
     pub part: u32,
+    // An old notice must not be attached to a replaced or replayed row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub continuation: Option<String>,
     pub text: String,
 }
 
@@ -568,6 +523,12 @@ pub struct StoredItem {
     /// The number of the last piece of text in the body.
     #[serde(default)]
     pub part: u32,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "super::text_resume::read_tail"
+    )]
+    pub(crate) tail: Option<super::text_resume::TextTail>,
     pub item: ChatItemBody,
 }
 

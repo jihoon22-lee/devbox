@@ -64,8 +64,11 @@ export function closeSyllable() {
   field?.focus({ preventScroll: true });
 }
 
-/** An input method that commits a syllable and begins the next one at once is not interrupted. */
-function startBeat(view: EditorView, watch: Watch) {
+// The commit and the next preview can be separate browser tasks within
+// the same key press. A release usually comes first. Bound a lost keyup.
+const LOST_RELEASE_MS = 50;
+
+function startBeat(view: EditorView, watch: Watch, delay = 0) {
   clearTimeout(watch.beat);
   watch.beat = setTimeout(() => {
     watch.beat = undefined;
@@ -74,7 +77,7 @@ function startBeat(view: EditorView, watch: Watch) {
       if (!next) return;
       next.run();
     }
-  });
+  }, delay);
 }
 
 /**
@@ -102,7 +105,7 @@ function locked(view: EditorView, at: Node) {
 }
 
 type Keys = Pick<Watch, "at" | "pressed">;
-function listenKeys(dom: HTMLElement, keys: Keys, start?: () => void, end?: () => void) {
+function listenKeys(dom: HTMLElement, keys: Keys, start?: () => void, end?: () => void, release?: () => void) {
   const listeners = {
     compositionstart(event: Event) {
       keys.at = event.target as Node;
@@ -120,7 +123,10 @@ function listenKeys(dom: HTMLElement, keys: Keys, start?: () => void, end?: () =
     },
     keyup(event: Event) {
       const { code, key } = event as KeyboardEvent;
-      if ((code || key) === keys.pressed) keys.pressed = undefined;
+      if ((code || key) === keys.pressed) {
+        keys.pressed = undefined;
+        release?.();
+      }
     },
   };
   for (const [type, listener] of Object.entries(listeners)) dom.addEventListener(type, listener, true);
@@ -161,7 +167,10 @@ export const watchComposition: Extension = [
         clearTimeout(watch.beat);
         watch.beat = undefined;
       },
-      () => startBeat(view, watch),
+      () => startBeat(view, watch, watch.pressed === undefined ? 0 : LOST_RELEASE_MS),
+      () => {
+        if (watch.beat !== undefined && !watch.at) startBeat(view, watch);
+      },
     );
     return {
       update() {

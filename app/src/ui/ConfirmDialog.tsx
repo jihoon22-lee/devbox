@@ -1,4 +1,4 @@
-import { type KeyboardEventHandler, type ReactNode, useEffect, useRef } from "react";
+import { type KeyboardEventHandler, type ReactNode, useLayoutEffect, useRef } from "react";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 
@@ -20,7 +20,8 @@ export function ConfirmDialog(props: {
   onCancel: () => void;
 }) {
   const cancel = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
+  // The renewed confirmation must never be painted with the action still focused.
+  useLayoutEffect(() => {
     if (props.focusCancel) cancel.current?.focus({ preventScroll: true });
   }, [props.focusCancel]);
   return (

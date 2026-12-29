@@ -1,5 +1,5 @@
 /** What the page does by itself for the specs that need a press or a loss at one moment. */
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { decodeFrame, FRAME } from "../src/rpc/frame";
 
 /** As a hand does it, from inside of the page. */
@@ -36,18 +36,21 @@ const teach = (page: Page) =>
   });
 
 /**
- * As soon as another request than the one on screen is drawn, in that frame, the page presses Enter, clicks where the
- * button `allow` of the former one stood, and clicks the new one's. Gives the texts of what was clicked.
+ * When the next request is drawn, press Enter and click the old button's place in that frame.
+ * Click the new button the first moment its centre can be hit. Give the texts of what was clicked.
  */
-export async function pressTooSoon(page: Page, allow: string): Promise<() => Promise<string[]>> {
-  await teach(page);
-  const late = await page.evaluateHandle((allow) => {
+export async function pressTooSoon(allow: Locator): Promise<() => Promise<string[]>> {
+  await teach(allow.page());
+  await allow.click({ trial: true });
+  await allow.focus();
+  const late = await allow.evaluateHandle((previous) => {
     const { pressing } = window as unknown as Pressed;
+    const label = previous.textContent;
     const cards = () => [...document.querySelectorAll<HTMLElement>("[data-request]")];
     const button = (card: Element | undefined) =>
-      [...(card?.querySelectorAll("button") ?? [])].find((each) => each.textContent === allow);
+      [...(card?.querySelectorAll("button") ?? [])].find((each) => each.textContent === label);
     const known = cards().map((card) => card.dataset.request);
-    const old = button(cards().at(-1))!.getBoundingClientRect();
+    const old = previous.getBoundingClientRect();
     return {
       done: new Promise<string[]>((resolve) => {
         const observer = new MutationObserver(() => {
@@ -59,15 +62,25 @@ export async function pressTooSoon(page: Page, allow: string): Promise<() => Pro
           document.addEventListener("click", note, true);
           pressing.enter();
           pressing.click(old.x + old.width / 2, old.y + old.height / 2);
-          const now = next.getBoundingClientRect();
-          pressing.click(now.x + now.width / 2, now.y + now.height / 2);
-          document.removeEventListener("click", note, true);
-          resolve(pressed);
+          // Until the virtual list measures this row, its buttons can be behind the status line.
+          const pressNext = () => {
+            const now = next.getBoundingClientRect();
+            const x = now.x + now.width / 2;
+            const y = now.y + now.height / 2;
+            if (!next.contains(document.elementFromPoint(x, y))) {
+              requestAnimationFrame(pressNext);
+              return;
+            }
+            pressing.click(x, y);
+            document.removeEventListener("click", note, true);
+            resolve(pressed);
+          };
+          pressNext();
         });
         observer.observe(document.body, { childList: true, subtree: true });
       }),
     };
-  }, allow);
+  });
   return () => late.evaluate(({ done }) => done);
 }
 

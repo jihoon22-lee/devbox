@@ -1,6 +1,7 @@
 //! When the reservations stop, in which order they stand and what a change may touch.
 
 mod rpc;
+mod submissions;
 
 use super::apply_fixture::*;
 use super::model::*;
@@ -10,7 +11,7 @@ use super::submit::{Refusal, submit};
 use super::test_fixture::Fixture;
 use crate::{model::AgentsError, state::AgentState};
 use devbox_harness::adapter::{
-    ChatContent, ChatFeatures, Conversation, Event, FailReason, Open, TurnBy, TurnEnd,
+    ChatContent, ChatFeatures, Conversation, Event, FailReason, Open, TurnEnd,
 };
 
 const FEATURES: ChatFeatures = ChatFeatures {
@@ -182,6 +183,24 @@ pub(super) fn returned(instruction: &str) -> super::apply::Change {
     event(Event::Returned {
         instruction: instruction.into(),
     })
+}
+
+#[tokio::test]
+async fn pausing_promotes_the_direct_instruction_only_past_unsent_reservations() {
+    let f = Fixture::new();
+    steered(&f, "a").await;
+    f.apply(
+        "a",
+        vec![returned("a-s2"), returned("a-s1"), completed("t1")],
+    )
+    .await;
+    asked(&f, "a", "a-b", SubmitHow::Queue).await;
+    asked(&f, "a", "typed", SubmitHow::Send).await;
+    asked(&f, "a", "last", SubmitHow::Queue).await;
+    f.write("a", |tx, chat, _| pause(tx, chat, PauseReason::User))
+        .await;
+    let now = queue(&f, "a").await;
+    assert_eq!(order(&now), ["a-s1", "a-s2", "typed", "a-a", "a-b", "last"]);
 }
 
 #[tokio::test]
@@ -396,91 +415,6 @@ async fn a_delivery_the_user_confirms_becomes_an_item() {
         f.instruction("lost").await.state,
         InstructionState::Accepted
     );
-}
-
-/// What `submit` answers, with the write it was asked in.
-async fn answered(f: &Fixture, id: &str, request: &str, text: &str, how: SubmitHow) -> String {
-    let p = SubmitInstruction {
-        id: id.into(),
-        request_id: request.into(),
-        generation: 1,
-        content: said_text(text),
-        how,
-        trust: None,
-        stop_running: false,
-        confirmed: None,
-    };
-    let paths = f.svc.paths.clone();
-    f.write(id, move |tx, chat, task| {
-        Ok(match submit(tx, chat, task, &p, FEATURES, &paths, true) {
-            Ok(_) => "stored".to_owned(),
-            Err(Refusal::Domain(error)) => format!("{error:?}"),
-            Err(Refusal::Sql(error)) => return Err(error),
-        })
-    })
-    .await
-}
-
-#[tokio::test]
-async fn a_quiet_turn_cannot_be_steered() {
-    let f = Fixture::new();
-    f.running("a").await;
-    let quiet = event(Event::TurnStarted {
-        turn: "t1".into(),
-        by: TurnBy::User,
-        quiet: true,
-    });
-    f.apply("a", vec![quiet]).await;
-    let steer = SubmitHow::Steer { turn: "t1".into() };
-    let answer = answered(&f, "a", "s", "go", steer).await;
-    assert!(answer.starts_with("SteerUnavailable"), "{answer}");
-    assert!(queue(&f, "a").await.items.is_empty());
-}
-
-#[tokio::test]
-async fn the_reservations_hold_one_mebibyte_together() {
-    let f = Fixture::new();
-    answering(&f, "a", false).await;
-    let most = "x".repeat(64 * 1024);
-    for number in 0..16 {
-        let request = format!("r{number}");
-        let answer = answered(&f, "a", &request, &most, SubmitHow::Queue).await;
-        assert_eq!(answer, "stored", "{number}");
-    }
-    let answer = answered(&f, "a", "over", "x", SubmitHow::Queue).await;
-    assert!(answer.starts_with("InputTooLarge"), "{answer}");
-    assert_eq!(queue(&f, "a").await.items.len(), 16);
-}
-
-#[tokio::test]
-async fn a_row_that_cannot_be_read_holds_nothing_up() {
-    let f = Fixture::new();
-    f.starting("a").await;
-    asked(&f, "a", "broken", SubmitHow::Send).await;
-    asked(&f, "a", "behind", SubmitHow::Queue).await;
-    f.write("a", |tx, chat, _| {
-        tx.execute(
-            "UPDATE agents_instructions SET body='{' WHERE id='broken'",
-            [],
-        )?;
-        chat.record.process = ChatProcess::On;
-        Ok(())
-    })
-    .await;
-    assert_eq!(send_next(&f, "a").await.as_deref(), Some("behind"));
-    f.write("a", |tx, _, _| {
-        tx.execute(
-            "UPDATE agents_instructions SET state='accepted' WHERE id='behind'",
-            [],
-        )?;
-        Ok(())
-    })
-    .await;
-    let answer = answered(&f, "a", "typed", "go", SubmitHow::Send).await;
-    assert_eq!(answer, "stored");
-    assert_eq!(send_next(&f, "a").await.as_deref(), Some("typed"));
-    let shown = queue(&f, "a").await;
-    assert!(shown.items.iter().any(|row| row.id == "broken"));
 }
 
 #[tokio::test]

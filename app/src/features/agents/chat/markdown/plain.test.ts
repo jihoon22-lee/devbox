@@ -1,12 +1,31 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { parser } from "./parser";
-import { plainText } from "./plain";
+import { plainText, preview } from "./plain";
+import { read } from "./read";
 
 afterEach(() => vi.restoreAllMocks());
 
 it("reads an answer without its marks, on one line", () => {
   const answer = "## 결과\n\n- **하나**를 고쳤습니다\n- `a.ts`\n\n```ts\nlet a;\n```\n끝";
   expect(plainText(answer, 300)).toBe("결과 하나를 고쳤습니다 a.ts 코드 블록 끝");
+});
+
+it("numbers a short ordered list inside a preview but leaves the spoken summary and bullets alone", () => {
+  const ordered = "7) 하나\n1) 둘";
+  expect(preview(read(ordered, false).chunks[0]!)?.text).toBe("7. 하나\n8. 둘");
+  expect(plainText(ordered, 300)).toBe("하나 둘");
+  const bullets = read("- 항목\n".repeat(41), false);
+  expect(preview(bullets.chunks[0]!)?.text).toBe(Array(40).fill("항목").join("\n"));
+});
+
+it("keeps a long nested ordered list in a searchable preview with its own numbering", () => {
+  const items = Array.from({ length: 120 }, (_, i) => `  ${i ? 1 : 98}) **하위** ${i}`).join("\n");
+  const nested = read("- 상위\n\n" + items, false);
+  const text = preview(nested.chunks[0]!)?.text;
+  expect(text).toContain("상위");
+  expect(text).toContain("98. 하위 0");
+  expect(text).toContain("100. 하위 2");
+  expect(text).toContain("217. 하위 119");
 });
 
 it("reads a table by its cells", () => {

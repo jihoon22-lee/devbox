@@ -169,11 +169,15 @@ pub(crate) async fn list(svc: &AgentsService, parent: String) -> Option<String> 
             };
             let mut pairs = vec![];
             if let Some(row) = row {
-                let used = tx.query_row(
-                    "SELECT used FROM agents_lines WHERE line=?1",
-                    [&row.line],
-                    |r| r.get(0),
-                )?;
+                let used = match super::ends::preview(tx, &parent, Some(&row.line))? {
+                    Ok(Some(used)) => used,
+                    Ok(None) => tx.query_row(
+                        "SELECT used FROM agents_lines WHERE line=?1",
+                        [&row.line],
+                        |r| r.get(0),
+                    )?,
+                    Err(_) => return Err(rusqlite::Error::QueryReturnedNoRows),
+                };
                 list.starts_left = STARTS.saturating_sub(used);
                 list.running = seats::running(tx, &row.line, None)?.len();
                 if row.enabled {

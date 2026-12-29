@@ -76,6 +76,7 @@ impl NativeSecrets {
     pub fn start(&mut self, instance: &str) -> Vec<u8> {
         self.phase = Phase::Welcome;
         wire(&ClientMessage::Hello {
+            supports_lookup: true,
             version: env!("CARGO_PKG_VERSION").into(),
             protocol: PROTOCOL_VERSION,
             client: ClientKind::App,

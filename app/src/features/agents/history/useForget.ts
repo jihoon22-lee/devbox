@@ -16,6 +16,7 @@ import { dropSubmits, submitTasks } from "../chat/submission";
 import { draftTasks, dropDrafts } from "../detail/drafts";
 import { dropSeen, seenTasks } from "../detail/seen";
 import { omit } from "../detail/storage";
+import { writing } from "../detail/writing";
 import { ASKED_AT_ONCE } from "../limits";
 import { forgetStart, readStart, useStartDraft } from "../start/startDraft";
 import { useAgentsUi } from "../ui";
@@ -37,7 +38,7 @@ export function forget(ids: string[]): void {
   useParts.getState().forget(ids);
   forgetNotices();
   useQueueEdits.setState(({ edits }) => ({ edits: omit(edits, tasks) }));
-  dropSubmits(tasks);
+  void writing(() => dropSubmits(tasks));
   dropPlaces(tasks);
   dropSeen(tasks);
   dropOpened(tasks);

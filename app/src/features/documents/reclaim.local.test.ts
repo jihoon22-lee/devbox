@@ -32,6 +32,28 @@ afterEach(() => {
 });
 
 const settle = () => Promise.all([a.settled(), b.settled()]);
+
+test("a failed read after moving an undecided draft stays retryable", async () => {
+  const to = { ...key, path: "moved.ts" };
+  const draft = { kind: "draft", seq: 3, baseRev: null, text: "only on device" } as const;
+  await journal.put(key, draft);
+  const id = a.open(key, policy);
+  await a.settled();
+  expect(a.find(key)?.state).toBe("Recovering");
+  vi.spyOn(journal, "get").mockRejectedValueOnce(new Error("aborted read")).mockRejectedValueOnce(new Error("again"));
+  daemon.move(key, to);
+  await settle();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    expect(a.find(to)).toMatchObject({ state: "Loading", error: "internal" });
+    a.dispatch(id, { type: "reconnected" });
+    await settle();
+  }
+  expect(a.find(to)).toMatchObject({ state: "Recovering", recovery: { text: draft.text } });
+  expect(await journal.get(to)).toEqual(draft);
+  expect(daemon.count("documents.save")).toBe(0);
+  expect(daemon.count("documents.journal_drop")).toBe(0);
+});
+
 const tick = async (store: DocumentsStore) => {
   store.dispatch(store.find(key)!.id, { type: "journalTick" });
   await store.settled();
@@ -63,6 +85,30 @@ async function discardInB() {
   expect(await journal.get(key)).toBeUndefined();
   expect(daemon.journals.size).toBe(0);
 }
+
+test("taking back a moved read-only tab retries an unavailable journal before editing", async () => {
+  const to = { ...key, path: "taken.ts" };
+  const draft = { kind: "draft", seq: 3, baseRev: null, text: "not on disk" } as const;
+  await journal.put(key, draft);
+  await openBoth();
+  await transfer(a, b);
+  daemon.move(key, to);
+  await settle();
+  expect(a.find(to)).toMatchObject({ state: "ReadOnly", awaitingJournal: true });
+  vi.spyOn(journal, "get").mockRejectedValueOnce(new Error("aborted read"));
+  a.take(to);
+  await settle();
+  expect(a.find(to)).toMatchObject({ state: "Loading", error: "internal", awaitingJournal: true });
+  const before = a.find(to)!.text;
+  a.edit(to, "unverified edit");
+  expect(a.find(to)).toMatchObject({ state: "Loading", text: before });
+  a.dispatch(a.find(to)!.id, { type: "reconnected" });
+  await settle();
+  expect(a.find(to)).toMatchObject({ state: "Recovering", recovery: { text: draft.text } });
+  expect(await journal.get(to)).toEqual(draft);
+  expect(daemon.count("documents.save")).toBe(0);
+  expect(daemon.count("documents.journal_drop")).toBe(0);
+});
 
 async function discardOfflineCopy() {
   await openBoth();

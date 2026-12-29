@@ -34,8 +34,9 @@ class Wire implements Transport {
   deliver(msg: unknown) {
     for (const cb of this.frames) cb(jsonFrame(msg));
   }
-  welcome(daemonId = "one") {
-    this.deliver({ type: "welcome", protocol: 1, version: "1.0.0-dev", daemonId });
+  welcome(daemonId = "one", supportsLookup = true) {
+    const capabilities = supportsLookup ? { supportsLookup } : {};
+    this.deliver({ type: "welcome", protocol: 1, version: "1.0.0-dev", daemonId, ...capabilities });
   }
   requests(method = "projects.list") {
     return this.sent.filter((m) => m.method === method);
@@ -288,6 +289,7 @@ test("lost mutation response retains its ID for manual retry only until an autho
   act(() => result.current.mutate({ path: "/fixture" }));
   await waitFor(() => expect(wire.requests("projects.add")).toHaveLength(2));
   expect(wire.request("projects.add", 1).clientRequestId).toBe(first.clientRequestId);
+  expect(wire.request("projects.add", 1).type).toBe("lookup");
   await act(async () => wire.reply(wire.request("projects.add", 1).id, { id: "created" }));
   await waitFor(() => expect(result.current.isSuccess).toBe(true));
   act(() => result.current.mutate({ path: "/fixture" }));
@@ -295,7 +297,7 @@ test("lost mutation response retains its ID for manual retry only until an autho
   expect(wire.request("projects.add", 2).clientRequestId).not.toBe(first.clientRequestId);
 });
 
-test.each(["params", "reset", "daemon"])("%s starts a new intent after an ambiguous result", async (change) => {
+test.each(["params", "reset"])("%s starts a new intent after an ambiguous result", async (change) => {
   const { wire, result } = mutationSetup();
   await act(async () => wire.welcome());
   const params = { path: "/fixture" };
@@ -306,7 +308,7 @@ test.each(["params", "reset", "daemon"])("%s starts a new intent after an ambigu
   await waitFor(() => expect(result.current.isError).toBe(true));
   if (change === "params") params.path = "/other";
   if (change === "reset") act(() => result.current.reset());
-  await reconnectMutation(wire, change === "daemon" ? "two" : "one");
+  await reconnectMutation(wire);
   act(() => result.current.mutate(params));
   await waitFor(() => expect(wire.requests("projects.add")).toHaveLength(2));
   expect(wire.request("projects.add", 1).clientRequestId).not.toBe(first.clientRequestId);
@@ -504,4 +506,93 @@ test.each([true, false])("browser offline mutation executes against current RPC 
     unmount();
     onlineManager.setOnline(true);
   }
+});
+
+test.each(["expired", "restarted", "legacy", "result_unknown"])(
+  "an uncertain result (%s) refreshes state before any new intent",
+  async (mode) => {
+    const wire = new Wire();
+    const client = new RpcClient(wire, { version: "1.0.0-dev", instance: "retry", client: "test" });
+    const wrapper = ({ children }: { children: ReactNode }) => <RpcProvider client={client}>{children}</RpcProvider>;
+    const { result } = renderHook(
+      () => {
+        useRpcQuery("projects.list", {});
+        return useRpcMutation("projects.add");
+      },
+      { wrapper },
+    );
+    const params = { path: "/owned" };
+    const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+    try {
+      await act(async () => wire.welcome());
+      await respond(wire, "1");
+      await act(async () => result.current.mutate(params));
+      const first = wire.request("projects.add");
+      if (mode === "result_unknown") {
+        await act(async () => wire.deliver({ type: "response", id: first.id, error: { code: "result_unknown" } }));
+      } else {
+        await act(async () => wire.emit("closed"));
+        await waitFor(() => expect(result.current.error?.code).toBe("connection_lost"));
+        await act(async () => {
+          wire.emit("open");
+          wire.welcome(mode === "restarted" ? "two" : "one", mode !== "legacy");
+        });
+        await respond(wire, "2");
+        now.mockReturnValue(mode === "expired" ? 601000 : 1001);
+        await act(async () => result.current.mutate(params));
+      }
+      expect(wire.requests("projects.add")).toHaveLength(1);
+      await waitFor(() => expect(result.current.error?.code).toBe("result_unknown"));
+      expect(wire.requests()).toHaveLength(mode === "result_unknown" ? 2 : 3);
+      expect(result.current.variables).toEqual(params);
+      await respond(wire, "3");
+      expect(wire.requests("projects.add")).toHaveLength(1);
+      act(() => result.current.reset());
+      await act(async () => result.current.mutate(params));
+      expect(wire.request("projects.add", 1).clientRequestId).not.toBe(first.clientRequestId);
+    } finally {
+      now.mockRestore();
+    }
+  },
+);
+
+test("concurrent lookups after loss keep one request and its original deadline", async () => {
+  const { wire, result } = mutationSetup();
+  const params = { path: "/fixture" };
+  const now = vi.spyOn(Date, "now").mockReturnValue(1);
+  try {
+    await act(async () => wire.welcome());
+    await act(async () => result.current.mutate(params));
+    const first = wire.request("projects.add");
+    await act(async () => wire.emit("closed"));
+    await reconnectMutation(wire);
+    now.mockReturnValue(600000);
+    await act(async () => {
+      result.current.mutate(params);
+      result.current.mutate(params);
+    });
+    expect(wire.requests("projects.add")).toHaveLength(3);
+    for (const request of wire.requests("projects.add").slice(1)) {
+      expect(request).toMatchObject({ clientRequestId: first.clientRequestId, type: "lookup" });
+    }
+    await act(async () => wire.emit("closed"));
+    await reconnectMutation(wire);
+    now.mockReturnValue(600001);
+    await act(async () => result.current.mutate(params));
+    await waitFor(() => expect(result.current.error?.code).toBe("result_unknown"));
+    expect(wire.requests("projects.add")).toHaveLength(3);
+  } finally {
+    now.mockRestore();
+  }
+});
+
+test("a daemon change before a scheduled mutation prevents the first send", async () => {
+  const { wire, result, client } = mutationSetup();
+  await act(async () => wire.welcome());
+  await act(async () => {
+    result.current.mutate({ path: "/fixture" });
+    client.daemonId = "new";
+  });
+  expect(wire.requests("projects.add")).toHaveLength(0);
+  await waitFor(() => expect(result.current.error?.code).toBe("cancelled"));
 });

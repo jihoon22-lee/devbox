@@ -491,3 +491,103 @@ async fn a_delayed_exit_write_leaves_a_manual_restart_alone() {
         assert_eq!(run.state, RunState::Starting);
     }
 }
+
+// The fake manager publishes InvocationID=owned but never starts the wrapper.
+// Lose its unit before begin() can replace the earlier attempt on disk.
+async fn interrupted_restarts() -> Fixture {
+    let mut f = both_owners(AT_NOON, MissedPolicy::RunOnce).await;
+    killed_at_noon(&f, &Arc::new(AtomicI64::new(BASE)), Killed::WithThePc).await;
+    let manager = std::env::var_os(FAKE_MANAGER).expect("manager");
+    for run in rows(&f).await {
+        let store = record(&f.runs, &run.id);
+        // Cover both an old exit file and an old attempt without a result.
+        if run.project_id.is_some() {
+            assert!(store.finish(&ended(0)).expect("old exit"));
+        }
+        let rerun = f
+            .runs
+            .restart(RunId { run_id: run.id })
+            .await
+            .expect("rerun");
+        assert_eq!(rerun.state, RunState::Running);
+        assert_eq!(rerun.attempt_id.as_deref(), Some("owned"));
+        assert_eq!(
+            store.current_attempt().expect("disk").as_deref(),
+            Some("attempt")
+        );
+        std::fs::remove_file(Path::new(&manager).join(rerun.unit)).expect("unit gone");
+    }
+    f.runs.shutdown().await;
+    f.runs = daemon(&f);
+    f
+}
+
+#[tokio::test]
+async fn restart_handoff_loses_the_unit_before_the_wrapper_begins() {
+    if !in_a_fake_manager(
+        module_path!(),
+        "restart_handoff_loses_the_unit_before_the_wrapper_begins",
+    ) {
+        return;
+    }
+    let f = interrupted_restarts().await;
+    let mut alerts = f.hub.subscribe("notify.raised");
+    f.runs.initialize_runs().await.expect("recover");
+    for run in rows(&f).await {
+        assert_eq!(run.state, RunState::Failed);
+        assert_eq!(run.attempt_id.as_deref(), Some("owned"));
+        assert!(run.exit.is_none());
+        assert!(run.ended_ms.is_some());
+        f.runs
+            .exited(Exited {
+                run_id: run.id.clone(),
+                attempt_id: "attempt".into(),
+            })
+            .await
+            .expect("late previous report");
+        assert_eq!(f.runs.stored(&run.id).await.expect("unchanged").run, run);
+    }
+    let started = Arc::new(Mutex::new(vec![]));
+    let scheduler = make_scheduler(&f, Arc::new(AtomicI64::new(NOON)), started.clone());
+    scheduler.tick(true).await.expect("same deadline");
+    scheduler.drain().await;
+    assert!(started.lock().expect("starts").is_empty());
+    let manager = std::env::var_os(FAKE_MANAGER).expect("manager");
+    assert_eq!(
+        std::fs::read_to_string(Path::new(&manager).join("submissions")).expect("starts"),
+        "submitted\nsubmitted\n"
+    );
+    assert_eq!(
+        claims(&f).await,
+        for_both(&f, NOON, ScheduleOutcome::Unknown)
+    );
+    assert_eq!(raised(&mut alerts).await, 0);
+    f.runs.shutdown().await;
+}
+
+#[tokio::test]
+async fn restart_handoff_ignores_a_third_invocation() {
+    if !in_a_fake_manager(module_path!(), "restart_handoff_ignores_a_third_invocation") {
+        return;
+    }
+    let f = interrupted_restarts().await;
+    for run in rows(&f).await {
+        let store = record(&f.runs, &run.id);
+        store.begin("unrelated").expect("different attempt");
+        assert!(
+            store
+                .finish(&ExitRecord {
+                    attempt_id: "unrelated".into(),
+                    ..ended(1)
+                })
+                .expect("different exit")
+        );
+    }
+    f.runs.initialize_runs().await.expect("recover");
+    for run in rows(&f).await {
+        assert_eq!(run.state, RunState::Running);
+        assert_eq!(run.attempt_id.as_deref(), Some("owned"));
+        assert!(run.exit.is_none());
+    }
+    f.runs.shutdown().await;
+}

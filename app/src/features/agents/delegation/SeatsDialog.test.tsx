@@ -84,6 +84,28 @@ test("a_full_seat_keeps_the_draft", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
   kept();
 });
+test("simultaneous tasks from separate branches with equal titles are distinguishable when stopped", async () => {
+  const children = running.map((task) => ({ ...task, title: "검토 · 1번", id: "legacy-1-" + task.id }));
+  const { wire, kept } = await refused("agents.seats_full", { limit: 2, running: children });
+  const modal = await screen.findByRole("dialog");
+  expect(modal).toHaveTextContent("검토 · 1번 · legacy-1-t0, 검토 · 1번 · legacy-1-t1");
+  fireEvent.click(screen.getByRole("button", { name: "검토 · 1번 · legacy-1-t1 중단" }));
+  await waitFor(() => expect(wire.request("agents.conversation").params).toEqual({ id: "legacy-1-t1" }));
+  await act(async () =>
+    wire.reply(
+      "agents.conversation",
+      conversation("legacy-1-t1", {
+        generation: 8,
+        delegatedBy: { id: "p2", title: "둘째", closed: false },
+        turn: { id: "t", by: "user", startedMs: 1 },
+      }),
+    ),
+  );
+  await waitFor(() => expect(wire.request("agents.interrupt").params).toMatchObject({ id: "legacy-1-t1" }));
+  await act(async () => wire.reply("agents.interrupt", {}));
+  kept();
+});
+
 test("a changed instruction is withdrawn even if the change races the stop", async () => {
   const what = { type: "instruction", instruction: "old" };
   const { wire, kept } = await refused("agents.seats_full", { limit: 2, running: [{ ...running[0], stop: what }] });

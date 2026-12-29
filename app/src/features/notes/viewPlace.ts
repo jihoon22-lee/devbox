@@ -1,7 +1,10 @@
 /** Where a note is looked at, so that another view of it can show the same line at the same height. */
 import { ChangeSet, type StateEffect, Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import { activeEditors } from "../documents/editorStates";
+import { editorText } from "../documents/editorText";
 import { outsideChanges } from "../documents/outsideText";
+import { bySource } from "./blockIndex";
 import { cellPlace, enterTableAt } from "./editor/table/keys";
 import type { ReadBlock } from "./readMarks";
 
@@ -18,7 +21,14 @@ export interface KeptPlace {
   place: SeenPlace;
 }
 
-export const linesOf = (text: string): Text => Text.of(text.split(/\r\n?|\n/));
+/** The editor stays mounted while reading. An old drawing can still be
+ * visible during a change, so only borrow its line index for the exact text. */
+export function linesOf(text: string, docId?: string): Text {
+  const state = docId ? activeEditors.get(docId)?.state : undefined;
+  return state && state.doc.length === text.length && editorText(state) === text
+    ? state.doc
+    : Text.of(text.split(/\r\n?|\n/));
+}
 
 /** Where a position of the text `from` is in the text `to`. */
 export function movedPos(pos: number, from: string, to: string): number {
@@ -115,14 +125,37 @@ function insetOf(element: HTMLElement, top: number): number {
 function reader(scroller: HTMLElement, blocks: readonly ReadBlock[], doc: Text) {
   const top = scroller.getBoundingClientRect().top;
   // In a raw table the marks do not grow in order.
-  const starts = blocks.map(({ at }) => at).sort((a, b) => a - b);
+  const starts = bySource(blocks);
   const span = (index: number) => {
     const { element } = blocks[index] as ReadBlock;
     const rect = element.getBoundingClientRect();
     const next = blocks[index + 1]?.element;
     // What a raw HTML block opens can hold the blocks after it: its own part ends where they begin.
-    const inner = next && element.contains(next) ? next.getBoundingClientRect().top : rect.bottom;
-    return { top: rect.top - top, bottom: Math.max(rect.top, Math.min(rect.bottom, inner)) - top };
+    let bottom = rect.bottom;
+    if (next && element.contains(next)) bottom = Math.min(bottom, next.getBoundingClientRect().top);
+    else if (!next || element.nextElementSibling !== next) {
+      // One raw mark can own several siblings. Stop before the sibling holding the next
+      // mark (including a wrapped table), or at this parent's end when it is in another section.
+      const head = element.parentElement?.hasAttribute("data-wide") ? element.parentElement : element;
+      const parent = head.parentElement;
+      let stop: HTMLElement | null = next ?? null;
+      while (stop && stop.parentElement !== parent) stop = stop.parentElement;
+      const tail = stop ? stop.previousElementSibling : parent?.lastElementChild;
+      if (tail && tail !== head) bottom = Math.max(bottom, tail.getBoundingClientRect().bottom);
+      // A raw block can open a sibling container and fill it before the next mark.
+      // Reader sections and wide-table wrappers instead belong to the next block.
+      if (
+        next &&
+        stop &&
+        stop !== next &&
+        !stop.hasAttribute("data-wide") &&
+        !stop.hasAttribute("data-reading-section")
+      ) {
+        const boundary = next.getBoundingClientRect();
+        if (boundary.height) bottom = Math.max(bottom, boundary.top);
+      }
+    }
+    return { top: rect.top - top, bottom: Math.max(rect.top, bottom) - top };
   };
   return {
     shown: (index: number) => (blocks[index]?.element.getBoundingClientRect().height ?? 0) > 0,
@@ -131,7 +164,7 @@ function reader(scroller: HTMLElement, blocks: readonly ReadBlock[], doc: Text) 
       const { at, element } = blocks[index] as ReadBlock;
       const edges = span(index);
       const first = doc.lineAt(Math.min(at, doc.length)).number;
-      const next = starts.find((start) => start > at);
+      const next = starts.next(at);
       let last = next === undefined ? doc.lines : doc.lineAt(Math.min(next, doc.length)).number - 1;
       while (last > first && !doc.line(last).text.trim()) last -= 1;
       return { ...edges, inset: insetOf(element, edges.top + top), first, lines: Math.max(1, last - first + 1) };
@@ -145,16 +178,15 @@ const lineTop = ({ top, bottom, inset, lines }: Drawn, line: number) => top + ((
 function topOf(scroller: HTMLElement, blocks: readonly ReadBlock[], doc: Text, pos: number): number | undefined {
   const page = reader(scroller, blocks, doc);
   const line = doc.lineAt(Math.min(pos, doc.length));
-  let found = -1;
-  for (const [index, { at }] of blocks.entries())
-    if (at <= line.to && (found < 0 || at >= (blocks[found] as ReadBlock).at) && page.shown(index)) found = index;
+  const found = bySource(blocks).lastShown(line.to, page.shown);
   if (found < 0) return undefined;
   const drawn = page.draw(found);
   return lineTop(drawn, Math.min(line.number - drawn.first, drawn.lines));
 }
 
-/** The first block that ends in view, and of a long one the line at the top of the view. */
-export function readPlace(scroller: HTMLElement, blocks: readonly ReadBlock[], doc: Text): SeenPlace {
+/** The first marked block that ends in view, and of a long one the line at the top of the view.
+ * A raw HTML block can extend past its last marked element. */
+function readMarkedPlace(scroller: HTMLElement, blocks: readonly ReadBlock[], doc: Text): SeenPlace | undefined {
   const put = inPage.get(scroller);
   if (put && put.blocks === blocks) {
     const now = topOf(scroller, blocks, doc, put.place.pos) ?? -scroller.scrollTop;
@@ -162,11 +194,32 @@ export function readPlace(scroller: HTMLElement, blocks: readonly ReadBlock[], d
   }
   const page = reader(scroller, blocks, doc);
   const index = blocks.findIndex((_, index) => page.shown(index) && page.bottom(index) > 0);
-  if (index < 0) return { pos: 0, y: 0 };
+  if (index < 0) return;
   const drawn = page.draw(index);
   const line = drawn.top < 0 ? Math.floor((-drawn.top * drawn.lines) / (drawn.bottom - drawn.top)) : 0;
   const at = Math.min((blocks[index] as ReadBlock).at, doc.length);
   return { pos: line ? doc.line(drawn.first + line).from : at, y: lineTop(drawn, line) };
+}
+
+/** A split preview can be scrolled beyond the first element of a final raw HTML block.
+ * Keep its offset from that mark so the redraw measures the right section before scrolling. */
+export function readPreviewPlace(
+  scroller: HTMLElement,
+  blocks: readonly ReadBlock[],
+  doc: Text,
+): SeenPlace | undefined {
+  const place = readMarkedPlace(scroller, blocks, doc);
+  if (place) return place;
+  const last = blocks.findLast(({ element }) => element.getBoundingClientRect().height > 0);
+  if (!last) return;
+  const pos = Math.min(last.at, doc.length);
+  const y = topOf(scroller, blocks, doc, pos);
+  return y === undefined ? undefined : { pos, y };
+}
+
+/** The reading view needs a source position even when returning to the editor. */
+export function readPlace(scroller: HTMLElement, blocks: readonly ReadBlock[], doc: Text): SeenPlace {
+  return readPreviewPlace(scroller, blocks, doc) ?? { pos: 0, y: 0 };
 }
 
 /** Scrolls so that `place` is where it says. */

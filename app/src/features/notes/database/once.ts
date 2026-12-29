@@ -66,7 +66,7 @@ export async function once<T>(
   } catch (error) {
     if (!(error instanceof RpcError)) return { unsure: true };
     if (error.code === "connection_lost") await ready(client, signal);
-    else if (error.code !== "internal") return { refused: error };
+    else if (error.code !== "internal" && error.code !== "result_unknown") return { refused: error };
     return checkOnce(client, check, signal);
   }
 }

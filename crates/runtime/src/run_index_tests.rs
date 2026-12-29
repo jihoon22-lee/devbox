@@ -373,10 +373,16 @@ async fn every_run_query_uses_its_index() {
     let f = Fixture::new().await;
     let mut queries = vec![
         (run_index::PROBLEM_HISTORY, "runtime_runs_owner"),
+        (run_index::PROBLEM_LIVE, "runtime_runs_live"),
         (run_index::LIVE_SERVICES, "runtime_runs_live"),
         (run_index::HAS_LIVE_SERVICES, "runtime_runs_live"),
         (run_index::LIVE_SERVICE_IDS, "runtime_runs_live"),
         (run_index::LIVE_RUNS, "runtime_runs_live"),
+        (run_index::RECONCILE_LIVE, "runtime_runs_live"),
+        (
+            run_index::RECONCILE_LOADED,
+            "sqlite_autoindex_runtime_runs_1",
+        ),
         (run_index::LIVE_UNIT_RUNS, "runtime_runs_live"),
         (run_index::SUMMARY, "runtime_runs_live"),
         (run_index::REPRESENTATIVE_LIVE, "runtime_runs_live"),
@@ -524,7 +530,7 @@ async fn schema_5_keeps_every_run_and_an_older_daemon_refuses() {
             vec![],
         ));
         let summary = RuntimeService::new(db.clone(), hub, projects)
-            .summary(RunSummaryQuery {})
+            .summary(RunSummaryQuery::default())
             .await
             .expect("summary over a broken body");
         assert_eq!(summary.active, if filled { 3 } else { 0 });
@@ -548,7 +554,7 @@ async fn schema_5_keeps_every_run_and_an_older_daemon_refuses() {
             .expect("unrelated run and schedule");
             db.read(|tx| {
                 assert_eq!(
-                    run_store::reconcile_candidate_ids(tx, &Default::default())?,
+                    run_store::reconcile_candidate_ids(tx, "test", &Default::default())?,
                     ["good"]
                 );
                 assert!(
@@ -582,3 +588,9 @@ async fn schema_5_keeps_every_run_and_an_older_daemon_refuses() {
 
 #[path = "run_history_tests.rs"]
 mod history;
+
+#[path = "reconcile_index_tests.rs"]
+mod candidates;
+
+#[path = "storage_usage_tests.rs"]
+mod storage_usage;

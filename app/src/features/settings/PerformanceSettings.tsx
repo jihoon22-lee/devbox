@@ -1,17 +1,19 @@
 import { Activity, Cpu, Network, RefreshCw, Search, Timer } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ClientState } from "../../rpc/client";
 import type { DaemonPerformance } from "../../rpc/gen/rpc";
 import { useRpcQuery } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
-import { usePageVisible } from "../../shell/visibility";
+import { pageVisible, usePageVisible } from "../../shell/visibility";
 import { Badge, Button } from "../../ui";
 import { useOptionalProjectData } from "../projects/ProjectData";
 import { useCurrentProject } from "../projects/store";
 import { searchTimings } from "../search/timings";
 import s from "./PerformanceSettings.module.css";
+import { RunStoragePanel, useStorageSample } from "./RunStoragePanel";
 import { useStartupTimings } from "./startupTimings";
 
+const performanceKey = ["system.performance", {}] as const;
 const stateNames: Record<ClientState, string> = {
   connecting: "연결 중",
   ready: "연결됨",
@@ -173,21 +175,28 @@ function Startup({ firstReady, native }: { firstReady: number | null; native: Re
 export function PerformanceSettings() {
   const { client, state, qc } = useRpcSession();
   const visible = usePageVisible();
-  const daemon = useRpcQuery("system.performance", {}, { enabled: visible, staleTime: 0, refetchOnWindowFocus: false });
+  const daemon = useRpcQuery(...performanceKey, { enabled: visible, staleTime: 0, refetchOnWindowFocus: false });
   const native = useStartupTimings(visible);
+  const storage = useStorageSample(visible);
+  const manual = useRef<Promise<unknown>>(undefined);
+  useLayoutEffect(() => {
+    if (!visible) void qc.cancelQueries({ queryKey: performanceKey, exact: true });
+    return () => {
+      manual.current = undefined;
+    };
+  }, [qc, visible]);
   const [delayed, setDelayed] = useState(false);
   useEffect(() => {
-    if (!daemon.isFetching || state !== "ready") return;
+    if (!visible || !daemon.isFetching || state !== "ready") return;
     setDelayed(false);
     const timer = window.setTimeout(() => {
-      const queryKey = ["system.performance", {}];
-      if (qc.getQueryState(queryKey)?.fetchStatus === "fetching") {
+      if (qc.getQueryState(performanceKey)?.fetchStatus === "fetching") {
         setDelayed(true);
-        void qc.cancelQueries({ queryKey, exact: true });
+        void qc.cancelQueries({ queryKey: performanceKey, exact: true });
       }
     }, 5000);
     return () => window.clearTimeout(timer);
-  }, [daemon.isFetching, state, qc]);
+  }, [visible, daemon.isFetching, state, qc]);
   const [requested, setRequested] = useState(Date.now);
   const at = Math.max(requested, daemon.dataUpdatedAt, daemon.errorUpdatedAt);
   const snapshot = useMemo(
@@ -203,7 +212,17 @@ export function PerformanceSettings() {
   const online = snapshot.state === "ready";
   const refresh = () => {
     setRequested(Date.now());
-    if (online && visible) void daemon.refetch();
+    if (online && visible && !manual.current) {
+      // Scanning history consumes daemon CPU. Wait for this sample, including a failed or timed-out read.
+      const welcome = client.welcomeCount;
+      const request = daemon.refetch();
+      manual.current = request;
+      void request.then(() => {
+        if (manual.current !== request) return;
+        manual.current = undefined;
+        if (client.state === "ready" && client.welcomeCount === welcome && pageVisible()) storage.measure();
+      });
+    }
     if (native.main && visible) void native.timings.refetch();
   };
   return (
@@ -212,7 +231,7 @@ export function PerformanceSettings() {
         <h3>성능 진단</h3>
         <Badge tone={online ? "ok" : "warn"}>{stateNames[state]}</Badge>
         <span className={s.time}>{new Date(snapshot.at).toLocaleTimeString("ko-KR")} 기준</span>
-        <Button onClick={refresh} disabled={daemon.isFetching}>
+        <Button onClick={refresh} disabled={daemon.isFetching || storage.sample.loading}>
           <RefreshCw size={14} aria-hidden="true" />
           다시 측정
         </Button>
@@ -251,7 +270,7 @@ export function PerformanceSettings() {
             <span>실패 {rpc.failed}건</span>
             <span>취소 {rpc.cancelled}건</span>
           </div>
-          <p>최근 성공 {rpc.samples}건 기준입니다. 데몬 자원 측정은 제외합니다.</p>
+          <p>최근 성공 {rpc.samples}건 기준입니다. 데몬 자원과 실행 기록 용량 측정은 제외합니다.</p>
         </section>
         <section className={s.wide} aria-label="연결과 구독">
           <h4>
@@ -279,6 +298,7 @@ export function PerformanceSettings() {
           </p>
         </section>
         <SearchTimes rows={snapshot.searches} />
+        <RunStoragePanel sample={storage.sample} />
         <Startup firstReady={connection.firstReadyMs} native={native} />
       </div>
       <p>응답과 검색은 최근 성공한 최대 256건씩 집계합니다. p95는 이 시간 안에 95% 이상의 요청이 끝났다는 뜻입니다.</p>

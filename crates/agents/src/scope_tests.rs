@@ -179,6 +179,7 @@ fn a_move_waits_for_the_end_of_every_scope() {
             generation: 1,
             stop_running: false,
             confirmed: None,
+            reservations: None,
         };
         let state = match svc.to_terminal(request.clone()).await {
             Err(devbox_protocol::Fail::Domain(AgentsError::WorkRunning { state, .. })) => state,

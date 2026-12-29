@@ -24,6 +24,16 @@ pub struct ParsedWikilink {
 /// Markdown code spans/fences and escaped openers are deliberately ignored.
 /// A link never crosses a line boundary and `target|label` aliases are supported.
 pub fn parse_wikilinks(content: &str) -> Vec<ParsedWikilink> {
+    wikilinks_excluding(content, || crate::code_spans::excluded(content))
+}
+
+pub(crate) fn wikilinks_excluding(
+    content: &str,
+    excluded: impl FnOnce() -> Vec<std::ops::Range<usize>>,
+) -> Vec<ParsedWikilink> {
+    if !content.contains("[[") || !content.contains("]]") {
+        return Vec::new();
+    }
     let mut links = Vec::new();
     let mut fence: Option<(u8, usize)> = None;
     let mut byte_offset = 0;
@@ -63,12 +73,20 @@ pub fn parse_wikilinks(content: &str) -> Vec<ParsedWikilink> {
         utf16_offset += line.encode_utf16().count() + usize::from(segment.ends_with('\n'));
     }
 
-    // `split_inclusive` produces no segment for an empty string.
-    if content.is_empty() {
-        return Vec::new();
+    if links.is_empty() {
+        return links;
     }
-    let code = crate::code_spans::excluded(content);
-    links.retain(|l| !code.iter().any(|r| r.contains(&l.from_byte)));
+    // Links follow the source. Order the exclusion starts too, so the two
+    // scans stay linear even when an HTML span contains smaller ones.
+    let mut ranges = excluded();
+    ranges.sort_unstable_by_key(|range| range.start);
+    let mut code = ranges.into_iter().peekable();
+    links.retain(|link| {
+        while code.peek().is_some_and(|r| r.end <= link.from_byte) {
+            code.next();
+        }
+        code.peek().is_none_or(|r| !r.contains(&link.from_byte))
+    });
     links
 }
 

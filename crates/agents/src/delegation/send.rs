@@ -167,10 +167,7 @@ impl AgentsService {
             .db
             .read(move |tx| {
                 let queued = tx
-                    .prepare_cached(
-                        "SELECT 1 FROM agents_instructions WHERE chat=?1 AND state='queued'
-                 AND json_valid(body) AND json_extract(body,'$.byParent')=1",
-                    )?
+                    .prepare_cached(crate::chat::store::PARENT_QUEUED)?
                     .exists([&id])?;
                 if !queued {
                     return Ok(Err(No::UnknownChild));
@@ -527,6 +524,7 @@ pub(super) fn withhold(
          SET body=json_set(c.body,'$.withheld',json((
              SELECT json_group_array(i.id) FROM agents_instructions i
              WHERE i.chat=c.task AND i.state IN ('queued','sending')
+             AND (i.state='queued' OR i.state='sending' OR i.state='unknown' OR i.state='refused')
              AND json_valid(i.body) AND json_extract(i.body,'$.byParent')=1
          )),'$.stopped',?3)
          WHERE c.state='bound' AND json_valid(c.body) AND (c.parent=?1 OR c.task=?2)",

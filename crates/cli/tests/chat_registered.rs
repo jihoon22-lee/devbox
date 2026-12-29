@@ -167,7 +167,11 @@ async fn another_command_is_asked_about_again() {
 
 /// Kills the tool and has the conversation opened again.
 async fn killed_and_reopened(acp: &AcpChat, client: &Client) -> String {
-    let id = opened(acp, client, "slow: 60").await;
+    let request = acp.request("slow: 60");
+    let id = start_with(client, &request, "use").await;
+    // Writing the prompt opens the turn. The first reply confirms delivery.
+    let instruction = request["requestId"].as_str().expect("request id");
+    accepted_as(&acp.chat, instruction).await;
     turn_open(&acp.chat).await;
     let tools = acp.tools();
     assert_eq!(tools.len(), 1);
@@ -187,7 +191,11 @@ async fn a_killed_tool_goes_on_only_where_it_said_it_can() {
             "session/resume",
         ),
     ] {
-        let acp = AcpChat::launched(REGISTERED, json!({"abilities":abilities}));
+        // The tool can receive a prompt long before it produces its first content.
+        let acp = AcpChat::launched(
+            REGISTERED,
+            json!({"abilities":abilities, "delays":{"session/prompt":0.2}}),
+        );
         let client = acp.chat.daemon.client().await;
         let id = killed_and_reopened(&acp, &client).await;
         on_again(&client, &id, 2).await;

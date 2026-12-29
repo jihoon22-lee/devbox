@@ -28,6 +28,15 @@ impl Until {
         Self(thread_time().saturating_add(time))
     }
 
+    /// A render may resume on a different blocking worker after image I/O.
+    /// Only the unused CPU time travels across the await.
+    pub(crate) fn remaining(self) -> Result<Duration, OverBudget> {
+        self.0
+            .checked_sub(thread_time())
+            .filter(|time| !time.is_zero())
+            .ok_or(OverBudget)
+    }
+
     pub(crate) fn check(self) -> Result<(), OverBudget> {
         if thread_time() < self.0 {
             Ok(())
@@ -140,6 +149,8 @@ mod tests {
     #[test]
     fn a_time_used_up_stops_each_stage() {
         let (spent, ample) = (Until::within(Duration::ZERO), Until::within(RENDER_TIME));
+        assert!(spent.remaining().is_err());
+        assert!(ample.remaining().expect("time left") <= RENDER_TIME);
         let builder = ammonia::Builder::default();
         assert!(crate::nesting::check("<p>x</p>", spent).is_err());
         assert!(read(&builder, "<p>x</p>", spent).is_err());

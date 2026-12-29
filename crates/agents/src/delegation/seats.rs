@@ -228,6 +228,11 @@ pub(crate) fn target(
     let Some(stored) = row.stored.pairs.into_iter().find(|p| p.pair.id == pair) else {
         return Ok(Err(No::UnknownTarget));
     };
+    // Recheck in the hold, bind and follow-up writes. Stopping a child
+    // requires the caller's grant but never needs to select a target.
+    if super::ends::preview(tx, parent, Some(&row.line))?.is_err() {
+        return Ok(Err(super::run::failed()));
+    }
     Ok(Ok((row.line, stored)))
 }
 
@@ -254,12 +259,21 @@ pub(crate) fn hold(
     tx: &Transaction<'_>,
     parent: &mut ChatRow,
     from: &Caller,
-    pair: &str,
+    checked: &StoredPair,
 ) -> rusqlite::Result<Result<Seat, No>> {
+    // Keep the original refusal order even if the call expired alongside
+    // a settings edit. Both checks use the same transaction and target.
+    let pair = checked.pair.id.as_str();
+    let current = target(tx, &from.parent, pair)?;
+    if let Ok((_, confirmed)) = &current
+        && confirmed != checked
+    {
+        return Ok(Err(No::Confirm(Recheck::Settings)));
+    }
     if let Err(no) = may(tx, from)? {
         return Ok(Err(no));
     }
-    let (line, confirmed) = match target(tx, &from.parent, pair)? {
+    let (line, confirmed) = match current {
         Ok(found) => found,
         Err(no) => return Ok(Err(no)),
     };
@@ -448,10 +462,11 @@ pub(crate) fn stop_choice(
             turn: turn.id.clone(),
         }));
     }
-    let sending = tx.query_row(
-        "SELECT id FROM agents_instructions WHERE chat=?1 AND state='sending' ORDER BY place LIMIT 1",
-        [&chat.id], |row| row.get(0),
-    ).optional()?;
+    let sending = tx
+        .query_row(crate::chat::store::FIRST_SENDING, [&chat.id], |row| {
+            row.get(0)
+        })
+        .optional()?;
     let waiting = record
         .awaiting_turn
         .clone()

@@ -32,7 +32,7 @@ test("take_offers_the_holders_journal_as_a_recovery_candidate", () => {
   const took = run(
     readOnly,
     { type: "take" },
-    { type: "claimed", claimed: claimed({ leaseId: "L2", text: "disk", journal }) },
+    { type: "claimed", claimed: claimed({ leaseId: "L2", text: "disk", journal }), offline: null },
   );
   expect(took.doc).toMatchObject({ state: "Recovering", text: "disk", recovery: { seq: 3, text: "B123" } });
   const restored = run(took.doc, { type: "restore" }, { type: "journalTick" });
@@ -45,10 +45,28 @@ test("take_offers_the_holders_journal_as_a_recovery_candidate", () => {
     {
       type: "claimed",
       claimed: claimed({ leaseId: "L2", journal: { ...journal, text: null, deferred: true } }),
+      offline: null,
     },
   );
   expect(deferred.doc.state).toBe("Recovering");
   expect(deferred.effects).toContainEqual({ type: "journalRead", leaseId: "L2" });
+});
+
+test("a failed device read during take preserves both recovery choices after retry", () => {
+  const readOnly = opened({ leaseId: null, text: "disk", readOnly: { reason: "leased_elsewhere" } }).doc;
+  const journal = { seq: 3, baseRev: d1, text: "B123", deferred: false };
+  const holder = claimed({ leaseId: "L2", text: "disk", journal });
+  const failed = run(readOnly, { type: "take" }, { type: "claimed", claimed: holder });
+  expect(failed.doc).toMatchObject({ state: "Loading", error: "internal", leaseId: "L2" });
+  expect(types(failed.effects)).toEqual(["claim"]);
+  const offline = { kind: "draft", seq: 4, baseRev: d1, text: "A123" } as const;
+  const retried = run(failed.doc, { type: "reconnected" }, { type: "claimed", claimed: holder, offline });
+  expect(retried.doc).toMatchObject({
+    state: "Recovering",
+    recovery: { text: offline.text, local: true, other: { text: journal.text } },
+  });
+  expect(run(retried.doc, { type: "restore", which: "other" }).doc.text).toBe(journal.text);
+  expect(run(retried.doc, { type: "restore" }).doc.text).toBe(offline.text);
 });
 
 test("take_with_unsaved_edits_compares_before_overwriting_either_draft", () => {

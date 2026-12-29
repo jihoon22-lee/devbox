@@ -1,4 +1,6 @@
+import { Text } from "@codemirror/state";
 import { expect, test } from "vitest";
+import { documentText } from "./documentText";
 import { closedDoc, reduce } from "./machine";
 import {
   claimed,
@@ -24,13 +26,44 @@ test("open_claims_then_loads_clean_without_a_journal", () => {
   expect(loaded.effects).toEqual([]);
 });
 
+test("an earlier journal acknowledgement does not read the next edit ahead of its own backup", () => {
+  const first = reduce(clean(), { type: "edit", text: "first" }).doc;
+  const sent = reduce(first, { type: "journalTick" }).doc;
+  let reads = 0;
+  const next = {
+    doc: Text.of(["두 번째 글", "📝"]),
+    get text() {
+      reads++;
+      return this.doc.toString();
+    },
+  };
+  const typed = reduce(sent, { type: "edit", text: next }).doc;
+  const response = { type: "journalOk", seq: first.editSeq, leaseId: first.leaseId } as const;
+  const updated = reduce(typed, response).doc;
+  expect(reads).toBe(0);
+  expect(documentText(updated)).toBe(next);
+  expect(updated.submitted).toBeUndefined();
+  expect(updated.serverJournal?.seq).toBe(first.editSeq);
+  const later = reduce(updated, { type: "journalTick" });
+  expect(later.effects).toContainEqual(
+    expect.objectContaining({ type: "journal", seq: typed.editSeq, text: "두 번째 글\n📝" }),
+  );
+  expect(later.doc.text).toBe("두 번째 글\n📝");
+});
+
 test("binary_or_leased_elsewhere_opens_read_only", () => {
   expect(opened({ leaseId: null, text: null, readOnly: { reason: "binary" } }).doc.state).toBe("ReadOnly");
   const elsewhere = opened({ leaseId: null, readOnly: { reason: "leased_elsewhere" } }).doc;
   expect(elsewhere).toMatchObject({ state: "ReadOnly", text: "a", readOnly: { reason: "leased_elsewhere" } });
   const taken = run(elsewhere, { type: "take" });
   expect(taken.effects).toContainEqual({ type: "claim", key, policy: note, take: true });
-  expect(run(taken.doc, { type: "claimed", claimed: claimed({ leaseId: "L2" }) }).doc).toMatchObject({
+  const acquired = claimed({ leaseId: "L2" });
+  expect(run(taken.doc, { type: "claimed", claimed: acquired }).doc).toMatchObject({
+    state: "Loading",
+    leaseId: "L2",
+    error: "internal",
+  });
+  expect(run(taken.doc, { type: "claimed", claimed: acquired, offline: null }).doc).toMatchObject({
     state: "Clean",
     leaseId: "L2",
   });

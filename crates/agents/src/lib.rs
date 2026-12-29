@@ -91,6 +91,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 7,
         sql: store::MIGRATION_7,
     },
+    Migration {
+        domain: "agents",
+        version: 8,
+        sql: store::MIGRATION_8,
+    },
 ];
 method!(pub AgentsPresets = "agents.presets", query, NoParams => AgentPresets, AgentsError);
 method!(pub AgentsPresetSave = "agents.preset_save", mutation, SavePreset => AgentPreset, AgentsError);
