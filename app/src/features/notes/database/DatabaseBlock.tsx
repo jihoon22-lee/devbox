@@ -51,8 +51,8 @@ function Database(props: Props) {
   const answer = loaded?.answer;
   const view = answer?.definition?.views.find((view) => view.id === answer.view);
   // Only the tabs survive a cold read. Rows and counts belong to their own answers.
-  const [previous, setPrevious] = useState<View[]>([]);
   const views = answer?.definition?.views;
+  const [previous, setPrevious] = useState<View[]>(views ?? []);
   const verified = !!editableDefinition(answer);
   useLayoutEffect(() => {
     if (views) setPrevious(views);

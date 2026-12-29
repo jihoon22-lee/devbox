@@ -6,6 +6,7 @@ import { RenderedPreview } from "../RenderedPreview";
 import { databasePage, NotesWire } from "../test-wire";
 import { DatabaseBlock } from "./DatabaseBlock";
 import { createSlot } from "./slot";
+import * as tabs from "./ViewTabs";
 
 afterEach(cleanup);
 const code = '<pre><code class="language-devbox-db">definition</code></pre>';
@@ -183,6 +184,28 @@ test("the selected view, filtered count and partial answers follow the daemon", 
   expect(await screen.findByText("40개 중 0개")).toBeVisible();
   expect(push).toHaveBeenCalledTimes(1);
   push.mockRestore();
+});
+
+test("returning to a cached database draws the view tabs once before the next reply", async () => {
+  const wire = new NotesWire();
+  wire.handlers["notes.database_view"] = () => databasePage("ops.md", "all");
+  const page = (
+    <RpcProvider client={wire.client}>
+      <DatabaseBlock path="ops.md" text={() => ""} onOpen={vi.fn()} onSource={vi.fn()} />
+    </RpcProvider>
+  );
+  const { rerender } = render(page);
+  await screen.findByRole("grid");
+  rerender(<RpcProvider client={wire.client}>{null}</RpcProvider>);
+  const draw = vi.spyOn(tabs, "ViewTabs");
+  try {
+    // Only count the synchronous return. Subscription acknowledgements and refreshes arrive later.
+    rerender(page);
+    expect(screen.getByRole("tab", { selected: true })).toHaveTextContent("전체");
+    expect(draw).toHaveBeenCalledTimes(1);
+  } finally {
+    draw.mockRestore();
+  }
 });
 
 test("the tab strip stays focused through a cold selection and a failed read", async () => {
