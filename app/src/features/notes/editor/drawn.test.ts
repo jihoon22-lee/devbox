@@ -407,10 +407,14 @@ test.each([
 });
 
 const resizeStops = ["scroll", "wheel", "selection", "edit", "composing", "jump"] as const;
-test.each(["grow", "shrink", "unplaced", "borrowed", "viewport", ...resizeStops] as const)(
+const dualResizes = ["dual", "dualSteps", "dualScroll", "dualReturn", "dualLater", "dualBorrowed"] as const;
+test.each(["grow", "shrink", "unplaced", "borrowed", "viewport", ...resizeStops, ...dualResizes] as const)(
   "a database between the top line and the restored cursor resizes without parsing (%s)",
   (action) => {
-    const above = "위 문단\n\n".repeat(60);
+    const dual = action.startsWith("dual");
+    const steps = action === "dualSteps" || action === "dualLater";
+    const prefix = "위 문단\n\n".repeat(48);
+    const above = prefix + (dual ? "![그림](a.png)\n\n" : "") + "위 문단\n\n".repeat(12);
     const block = '~~~devbox-db\n{"id":"ops"}\n~~~\n\n';
     const pos = above.length + block.length;
     const doc = above + block + "읽던 글\n\n" + "아래 문단\n\n".repeat(60);
@@ -420,7 +424,7 @@ test.each(["grow", "shrink", "unplaced", "borrowed", "viewport", ...resizeStops]
     });
     const state = EditorState.create({
       doc,
-      selection: { anchor: action === "borrowed" ? pos + 1 : pos },
+      selection: { anchor: action === "borrowed" || action === "dualBorrowed" ? pos + 1 : pos },
       extensions: [language, watchComposition, editLayer, measured],
     });
     ensureSyntaxTree(state, doc.length, 5000);
@@ -438,10 +442,12 @@ test.each(["grow", "shrink", "unplaced", "borrowed", "viewport", ...resizeStops]
       // CodeMirror measures the actual replacement widget. Only the DOM rectangles are synthetic.
       const first = action === "shrink" ? 196 : 28;
       let size = first;
+      let extra = 0;
       const textHeight = (state.doc.lines - 3) * 14;
       vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
         if (this === scrollDOM) return new DOMRect(0, 0, 600, height);
-        if (this === contentDOM) return new DOMRect(0, -scrollDOM.scrollTop, 600, textHeight + size);
+        if (this === contentDOM) return new DOMRect(0, -scrollDOM.scrollTop, 600, textHeight + size + extra);
+        if (this.classList.contains("cm-note-picture")) return new DOMRect(0, 0, 600, 14 + extra);
         return new DOMRect(0, 0, 600, this.classList.contains("cm-note-database") ? size : 14);
       });
       const top = () => view.lineBlockAt(pos).top;
@@ -458,7 +464,9 @@ test.each(["grow", "shrink", "unplaced", "borrowed", "viewport", ...resizeStops]
       expect(place.y).toBeGreaterThan(70);
       expect(place.y).toBeLessThan(360);
       if (action !== "unplaced") keepPlace(view, place);
-      if (action === "scroll") scrollDOM.scrollTop += 28;
+      if (action === "scroll" || action === "dualScroll") scrollDOM.scrollTop += 28;
+      // The native correction will exactly cancel this scroll, before a scroll event arrives.
+      if (action === "dualReturn") scrollDOM.scrollTop -= 50;
       if (action === "wheel") scrollDOM.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, bubbles: true }));
       if (action === "selection") view.dispatch({ selection: { anchor: pos } });
       if (action === "edit") view.dispatch({ changes: { from: doc.length, insert: "!" } });
@@ -469,19 +477,33 @@ test.each(["grow", "shrink", "unplaced", "borrowed", "viewport", ...resizeStops]
       const original = view.state;
       heights = 0;
       reads.mockClear();
+      if (dual) {
+        // The picture is drawn above the first visible line. CodeMirror keeps that line in place.
+        expect(contentDOM.querySelector(".cm-note-picture")).not.toBeNull();
+        extra = 50;
+        expect(view.lineBlockAt(prefix.length).bottom + extra).toBeLessThan(before);
+        if (steps) {
+          view.requestMeasure();
+          view.lineBlockAtHeight(0);
+          expect(scrollDOM.scrollTop - before).toBe(extra);
+          expect(letter()).toBe(place.y);
+          scrollDOM.dispatchEvent(new Event("scroll"));
+          if (action === "dualLater") scrollDOM.scrollTop += 28;
+        }
+      }
       if (action === "viewport") height = 420;
       else size = action === "shrink" ? 28 : 308;
       view.requestMeasure();
       view.lineBlockAtHeight(0);
       const after = scrollDOM.scrollTop;
       expect(view.state).toBe(original);
-      expect(heights).toBe(action === "viewport" ? 0 : 1);
+      expect(heights).toBe(action === "viewport" ? 0 : steps ? 2 : 1);
       if (action === "viewport") expect(reads.mock.calls.some(([at]) => at === pos)).toBe(false);
-      expect(top() - blockTop).toBe(size - first);
-      if (action === "grow" || action === "shrink") {
-        expect(after - before).toBe(size - first);
+      expect(top() - blockTop).toBe(size - first + extra);
+      if (action === "grow" || action === "shrink" || action === "dual" || action === "dualSteps") {
+        expect(after - before).toBe(size - first + extra);
         expect(editorPlace(view)).toEqual(place);
-      } else expect(after).toBe(before);
+      } else expect(after - before).toBe(extra + (action === "dualLater" ? 28 : 0));
     } finally {
       view.destroy();
     }

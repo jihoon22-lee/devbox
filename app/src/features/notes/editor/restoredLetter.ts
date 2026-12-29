@@ -4,11 +4,19 @@ import { drawnAt, hiddenAt } from "./blocks";
 import { on, plugin } from "./guard";
 import { held } from "./held";
 
+interface Placement {
+  place: SeenPlace;
+  scroll: number;
+  focusing: boolean;
+  retried?: boolean;
+  check?: "pending" | "stationary";
+}
+
 /** A late parse can change both the blocks above the viewport and the inset of a heading inside its line. */
 export const restoredLetter = plugin((view) => {
   const { scrollDOM } = view;
   let measuring = false;
-  let put: { place: SeenPlace; scroll: number; focusing: boolean; retried?: boolean } | undefined;
+  let put: Placement | undefined;
   const release = () => {
     put = undefined;
   };
@@ -29,6 +37,15 @@ export const restoredLetter = plugin((view) => {
     if (put && put.scroll !== scrollDOM.scrollTop) release();
   };
   on(view, scrollDOM, "scroll", moved);
+  // During a resize CodeMirror can move the scroll offset to keep the first line in place.
+  // Check for a user scroll in its read phase, before that correction can hide or mimic one.
+  const beforeAnchor = {
+    read() {
+      if (put?.check !== "pending") return;
+      moved();
+      if (put) put.check = "stationary";
+    },
+  };
   const distance = ({ pos, y }: SeenPlace) => {
     const fold = hiddenAt(view.state, pos);
     if ((fold && fold.from < pos) || view.state.field(held, false) || drawnAt(view.state, pos)) return;
@@ -54,7 +71,20 @@ export const restoredLetter = plugin((view) => {
       put = { place, scroll: scrollDOM.scrollTop, focusing: focus && !view.hasFocus };
     },
     update(update) {
-      if (update.docChanged || update.selectionSet || update.transactions.some((tr) => tr.scrollIntoView)) release();
+      if (!put) return;
+      if (update.docChanged || update.selectionSet || update.transactions.some((tr) => tr.scrollIntoView))
+        return release();
+      // One check even if CodeMirror needs several passes to stabilize the viewport.
+      if (
+        !measuring &&
+        !put.check &&
+        update.heightChanged &&
+        !update.transactions.length &&
+        put.place.pos === update.state.selection.main.head
+      ) {
+        put.check = "pending";
+        view.requestMeasure(beforeAnchor);
+      }
     },
     afterLayout(parsed: boolean, heightChanged: boolean) {
       if (measuring || (!put && !heightChanged)) return;
@@ -62,10 +92,12 @@ export const restoredLetter = plugin((view) => {
       // without a new parse. A borrowed reading position has no cursor to follow.
       if (!parsed && put?.place.pos !== view.state.selection.main.head) return;
       if (!quiet(view) || !scrollDOM.clientHeight) return release();
-      // Check for a scroll even before its event arrives. CodeMirror itself can then
-      // move the scroll position by thousands of pixels to keep its block in place.
-      moved();
-      if (!parsed && !put) return;
+      // A parse still has its measurement ahead. A resize has already applied the native correction.
+      if (parsed) moved();
+      else {
+        if (put?.check !== "stationary") return release();
+        put.check = undefined;
+      }
       // Reading a pending layout can itself report a height change to this listener.
       let delta: number | null | undefined;
       measuring = true;
@@ -76,7 +108,10 @@ export const restoredLetter = plugin((view) => {
       } finally {
         measuring = false;
       }
-      if (!parsed && delta === null) return;
+      if (!parsed && delta === null) {
+        put.scroll = scrollDOM.scrollTop;
+        return;
+      }
       if (delta !== null || put.retried) return align(delta);
       // A stable viewport can still lack text coordinates until the next parse.
       // Only wait for that update if the line is on screen. Never queue a second read.
