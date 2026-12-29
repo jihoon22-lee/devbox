@@ -1,5 +1,5 @@
 import { defaultKeymap } from "@codemirror/commands";
-import { EditorState, type Extension, RangeSet, StateField } from "@codemirror/state";
+import { Compartment, EditorState, type Extension, RangeSet, StateField } from "@codemirror/state";
 import { Decoration, EditorView, keymap, runScopeHandlers, showTooltip, WidgetType } from "@codemirror/view";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { codeColors } from "../../../ui/code/theme";
@@ -101,6 +101,13 @@ describe("field", () => {
     left(editor);
   });
 
+  test("can fail while the document id still depends on the field being created", () => {
+    const made = field<number>({ create: fail, update: (value) => value, empty: -1, moved: (value) => value });
+    const editor = mount([made, documentId.from(made, () => "doc-1")]);
+    expect(editor.view.state.field(made)).toBe(-1);
+    left(editor);
+  });
+
   const marks = (moved: "moves" | "throws") =>
     field({
       create: () => Decoration.set(Decoration.mark({ class: "m" }).range(4, 7)),
@@ -143,6 +150,36 @@ describe("drawn", () => {
     expect(() => type(editor.view)).not.toThrow();
     expect(editor.view.state.doc.toString()).toBe("xone\ntwo");
     left(editor);
+  });
+});
+
+describe("exception sink", () => {
+  test("leaves the same document after an edit without reading the previous state", () => {
+    const editor = mount(documentId.of("doc-1"));
+    const previous = editor.view.state;
+    const [sink] = previous.facet(EditorView.exceptionSink);
+    type(editor.view);
+    const read = vi.spyOn(previous, "facet");
+    sink?.(new Error("boom"));
+    expect(leave).not.toHaveBeenCalled();
+    left(editor);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  test("ignores a pending error and handles new errors after the same host switches documents", () => {
+    const slot = new Compartment();
+    const editor = mount(slot.of(documentId.of("doc-1")));
+    const { view } = editor;
+    const [sink] = view.state.facet(EditorView.exceptionSink);
+    sink?.(new Error("before"));
+    view.dispatch({ effects: slot.reconfigure(documentId.of("doc-2")) });
+    vi.runAllTimers();
+    expect(leave).not.toHaveBeenCalled();
+    expect(editor.told).toHaveLength(0);
+    const error = new Error("after");
+    view.state.facet(EditorView.exceptionSink)[0]?.(error);
+    left(editor);
+    expect(leave).toHaveBeenCalledWith(error);
   });
 });
 

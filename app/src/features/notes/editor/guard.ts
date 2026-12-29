@@ -55,19 +55,31 @@ export const noteHost = Facet.define<NoteHost, NoteHost | undefined>({ combine: 
 /** The note editors on screen that have the net, each with what ends its listeners. */
 const mounted = new Map<EditorView, Set<() => void>>();
 
-/**
- * Takes the edit view off the editor this state belongs to; without a state, off every note editor.
- * Later, because the failure may come in the middle of an update, when nothing may be dispatched.
- */
+function targetOf(state: EditorState) {
+  return { host: state.facet(noteHost), id: state.facet(documentId) };
+}
+type Target = ReturnType<typeof targetOf>;
+
+/** A field that failed during creation may itself be needed to compute the facets. */
 function leave(state: EditorState | null, error: unknown) {
+  leaveLater(() => state && targetOf(state), error);
+}
+
+/** CodeMirror reuses the sink across edits. Keep only the target, so the old state can be released. */
+function exceptionSink(target: Target) {
+  return (error: unknown) => leaveLater(() => target, error);
+}
+
+/** Dispatch after the update finishes. A failure without a target affects every note editor. */
+function leaveLater(readTarget: () => Target | null, error: unknown) {
   // Never anything of the note: only what was thrown.
   console.error("note editor", error);
   setTimeout(() => {
+    const target = readTarget();
     for (const view of [...mounted.keys()]) {
       const host = view.state.facet(noteHost);
       // One view shows many documents, and may show another one by now.
-      if (state && (host !== state.facet(noteHost) || view.state.facet(documentId) !== state.facet(documentId)))
-        continue;
+      if (target && (host !== target.host || view.state.facet(documentId) !== target.id)) continue;
       try {
         host?.leave(error);
       } catch (again) {
@@ -360,8 +372,7 @@ export abstract class SafeWidget extends WidgetType {
 }
 
 export const guard: Extension = [
-  // Computed, because CodeMirror hands the sink the exception only.
-  EditorView.exceptionSink.compute([noteHost], (state) => (error: unknown) => leave(state, error)),
+  EditorView.exceptionSink.compute([noteHost, documentId], (state) => exceptionSink(targetOf(state))),
   ViewPlugin.define((view) => {
     const ends = new Set<() => void>();
     mounted.set(view, ends);
