@@ -8,9 +8,10 @@ import { DRAFT_KEY } from "../detail/draftStorage";
 import { useDrafts, useSending } from "../detail/drafts";
 import { chatTask, conversation, profiles } from "../test-fixtures";
 import { ChatTab } from "./ChatTab";
+import { contentKey } from "./content";
 import { partsOf, persistedImages, unsavedParts, useParts } from "./parts/parts";
 import { takeBack } from "./queueReturns";
-import { forgetWindow, returned, returns, textHash } from "./submission";
+import { forgetWindow, outgoing, returned, returns, textHash } from "./submission";
 import { composeText, sizedList } from "./testing";
 
 beforeEach(() => {
@@ -59,7 +60,7 @@ const page = (items: TimelineItem[], change: number): ChatTimeline => ({ items, 
 const LOST = "이 지시가 목록에 없습니다. 이미 보냈을 수 있으니 대화에서 확인하세요.";
 
 /** The tab, with an instruction that waits for the user, taken back with the answer lost. */
-async function lost(state: QueuedInstruction["state"] = "unknown") {
+async function lost(state: QueuedInstruction["state"] = "unknown", initial = "초안") {
   let wire = new ProjectWire();
   const tab = () => (
     <RpcProvider client={wire.client}>
@@ -80,7 +81,7 @@ async function lost(state: QueuedInstruction["state"] = "unknown") {
     });
     return view;
   };
-  useDrafts.getState().set("c", "초안");
+  if (initial) useDrafts.getState().set("c", initial);
   const view = await open([row("u", { state })]);
   fireEvent.click(await screen.findByRole("button", { name: "초안으로 되돌리기" }));
   await waitFor(() => expect(wire.requests("agents.queue")).toHaveLength(1));
@@ -140,11 +141,16 @@ test.each(["초안으로 옮기기", "닫기"])("a window drawn anew only offers
   expect(useDrafts.getState().text.c).toBe(name === "닫기" ? "초안" : "초안\n\nu의 글");
 });
 
-test.each(["clear", "replace", "late clear"])("a reopened tab follows another window's recovery %s", async (change) => {
-  const chat = await lost();
+async function anotherWindow(initial?: string) {
+  const chat = await lost("unknown", initial);
   chat.view.unmount();
   chat.anew();
   forgetWindow();
+  return chat;
+}
+
+test.each(["clear", "replace", "late clear"])("a reopened tab follows another window's recovery %s", async (change) => {
+  const chat = await anotherWindow();
   await chat.open([]);
   await screen.findByText(LOST);
   expect(screen.getByText("u의 글")).toBeInTheDocument();
@@ -174,10 +180,7 @@ test.each(["clear", "replace", "late clear"])("a reopened tab follows another wi
 });
 
 test("a reopened tab dismisses the new owner of identical words on the first press", async () => {
-  const chat = await lost();
-  chat.view.unmount();
-  chat.anew();
-  forgetWindow();
+  const chat = await anotherWindow();
   await chat.open([]);
   await screen.findByText(LOST);
   const sent = chat.wire.sent.length;
@@ -200,10 +203,7 @@ test("a reopened tab dismisses the new owner of identical words on the first pre
 });
 
 test.each(["초안", "다른 글"])("a reopened tab follows a draft-only change covering %s", async (text) => {
-  const chat = await lost();
-  chat.view.unmount();
-  chat.anew();
-  forgetWindow();
+  const chat = await anotherWindow();
   const key = "devbox.chatSubmits";
   const sent = { task: "c", requestId: "u", how: "queue", hash: textHash(text), copy: { text }, unresolved: 1 };
   const book = JSON.stringify({ sent: [sent], back: [] });
@@ -241,10 +241,7 @@ test.each(["초안", "다른 글"])("a reopened tab follows a draft-only change 
 });
 
 test.each(["stop", "refused", "local"])("a reopened tab follows changes to a recovery image (%s)", async (kind) => {
-  const chat = await lost();
-  chat.view.unmount();
-  chat.anew();
-  forgetWindow();
+  const chat = await anotherWindow();
   const copy = { text: "초안", images: ["i"] };
   const hash = textHash(copy.text);
   const stop = { task: "c", key: "u", hash, copy: { ...copy, notSent: true } };
@@ -288,10 +285,7 @@ test.each(["stop", "refused", "local"])("a reopened tab follows changes to a rec
 });
 
 test.each(["immediate", "queued", "quota"])("a local edit hides a stop copy after a saved write (%s)", async (when) => {
-  const chat = await lost();
-  chat.view.unmount();
-  chat.anew();
-  forgetWindow();
+  const chat = await anotherWindow();
   const copy = { text: "다른 글", notSent: true };
   const stop = { task: "c", key: "u", hash: textHash(copy.text), copy };
   const book = JSON.stringify({ sent: [], back: [], stops: [stop] });
@@ -341,15 +335,24 @@ test.each(["immediate", "queued", "quota"])("a local edit hides a stop copy afte
   expect(chat.wire.sent).toHaveLength(count);
 });
 
-test.each(["local", "peer"])("a finished syllable covers a stop copy after the %s composition", async (where) => {
-  const chat = await lost();
-  chat.view.unmount();
-  chat.anew();
-  forgetWindow();
-  const copy = { text: where === "local" ? "초안한" : "초안", notSent: true };
-  const stop = { task: "c", key: "u", hash: textHash(copy.text), copy };
-  const book = JSON.stringify({ sent: [], back: [], stops: [stop] });
-  localStorage.setItem("devbox.chatSubmits", book);
+test.each(["local", "peer", "cancelled", "empty"])("a draft covers a stop copy after %s composition", async (where) => {
+  const empty = where === "empty";
+  const cancelled = where === "cancelled" || empty;
+  const chat = await anotherWindow(empty ? "" : "초안");
+  if (empty) {
+    // A note on a quote can be sent before the first text draft exists.
+    useParts.getState().change("c", (now) => ({
+      ...now,
+      quotes: [{ id: "q", text: "인용", source: { kind: "file", path: "a" }, note: "의견", atMs: 1, masked: 0 }],
+    }));
+    expect(localStorage.getItem(DRAFT_KEY)).toBeNull();
+  }
+  const copy = { text: empty ? "" : where === "local" ? "초안한" : "초안", notSent: true };
+  const hash = textHash(empty ? contentKey(outgoing("c").content) : copy.text);
+  const stop = { task: "c", key: "u", hash, copy };
+  const key = "devbox.chatSubmits";
+  let book = JSON.stringify({ sent: [], back: [], stops: [stop] });
+  localStorage.setItem(key, book);
   const draft = () => JSON.parse(localStorage.getItem(DRAFT_KEY)!);
   if (where === "peer") {
     const saved = draft();
@@ -358,9 +361,31 @@ test.each(["local", "peer"])("a finished syllable covers a stop copy after the %
   }
   await chat.open([]);
   const note = "보내지 않은 지시를 따로 보관했습니다.";
-  await screen.findByText(note);
+  if (!cancelled) await screen.findByText(note);
   const count = chat.wire.sent.length;
-  if (where === "local") {
+  if (cancelled) {
+    const box = await screen.findByRole("textbox", { name: "에이전트에게 보낼 지시" });
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+    const saved = localStorage.getItem(DRAFT_KEY);
+    fireEvent.compositionStart(box);
+    const oldValue = book;
+    const back = [{ task: "other", instruction: "v", text: "다른 글" }];
+    book = JSON.stringify({ sent: [], back, stops: [stop] });
+    localStorage.setItem(key, book);
+    await act(async () => {
+      const event = { key, oldValue, newValue: book, storageArea: localStorage };
+      window.dispatchEvent(new StorageEvent("storage", event));
+    });
+    expect(screen.getByText(note)).toBeInTheDocument();
+    await act(async () => {
+      await navigator.locks.request(DRAFT_KEY, async () => {
+        fireEvent.compositionEnd(box);
+        await new Promise((ok) => setTimeout(ok, 0));
+      });
+      await navigator.locks.request(DRAFT_KEY, () => {});
+    });
+    expect(localStorage.getItem(DRAFT_KEY)).toBe(saved);
+  } else if (where === "local") {
     const box = screen.getByRole("textbox", { name: "에이전트에게 보낼 지시" });
     fireEvent.compositionStart(box);
     composeText("한");
@@ -379,18 +404,18 @@ test.each(["local", "peer"])("a finished syllable covers a stop copy after the %
       window.dispatchEvent(new StorageEvent("storage", event));
     });
   }
-  expect(draft().state.text.c).toBe(copy.text);
+  if (empty) {
+    expect(localStorage.getItem(DRAFT_KEY)).toBeNull();
+    expect(partsOf("c").quotes[0]?.note).toBe("의견");
+  } else expect(draft().state.text.c).toBe(copy.text);
   expect(returns("c")).toEqual([]);
   expect(screen.queryByText(note)).not.toBeInTheDocument();
-  expect(localStorage.getItem("devbox.chatSubmits")).toBe(book);
+  expect(localStorage.getItem(key)).toBe(book);
   expect(chat.wire.sent).toHaveLength(count);
 });
 
 test.each(["image", "draft"])("a peer uncovers a copy while a local %s edit cannot be saved", async (kind) => {
-  const chat = await lost();
-  chat.view.unmount();
-  chat.anew();
-  forgetWindow();
+  const chat = await anotherWindow();
   const copy = { text: "초안", images: ["i"], notSent: true };
   const stop = { task: "c", key: "u", hash: textHash(copy.text), copy };
   const book = JSON.stringify({ sent: [], back: [], stops: [stop] });
@@ -449,10 +474,7 @@ test.each(["image", "draft"])("a peer uncovers a copy while a local %s edit cann
 });
 
 test.each(["초안으로 옮기기", "닫기"])("a stale submission's [%s] leaves a later withdrawal alone", async (name) => {
-  const chat = await lost();
-  chat.view.unmount();
-  chat.anew();
-  forgetWindow();
+  const chat = await anotherWindow();
   const key = "devbox.chatSubmits";
   const text = "원래 보낸 글";
   const sent = { task: "c", requestId: "u", how: "queue", hash: textHash(text), copy: { text }, unresolved: 1 };

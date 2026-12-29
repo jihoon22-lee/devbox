@@ -82,11 +82,16 @@ export function recordInput(state: Stored, id: string, input?: Syllable, cleared
 /** Clear only the marker for this composition. The committed text is already durable. */
 export function finishInput(id: string, initial: Input) {
   try {
-    const state = parsed(localStorage.getItem(DRAFT_KEY));
+    const raw = localStorage.getItem(DRAFT_KEY);
+    const state = parsed(raw);
     const stamp = initial.stamp ?? "";
     if (state?.inputs && [stamp, "!" + stamp].includes(state.inputs[id] ?? "?")) {
       recordInput(state, id);
       if (save(state)) draftSaved(id);
+    } else if ((raw === null || state) && state?.inputs?.[id] === undefined && !activeEditors.has(id)) {
+      // Cancelling before the first edit leaves no marker. A quote with a
+      // note can have a recovery copy even before the draft key exists.
+      draftSaved(id);
     }
     return state;
   } catch {
