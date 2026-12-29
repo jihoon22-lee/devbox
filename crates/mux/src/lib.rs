@@ -49,18 +49,27 @@ impl<K: Eq + Hash + Clone> Mux<K> {
     /// 창에 새 채널을 준다. 이미 열린 창이면(새로 고침) 옛 채널을 먼저 닫는다.
     pub fn open(&mut self, key: K) -> (u32, Vec<Vec<u8>>) {
         let mut frames = Vec::new();
-        if let Some(old) = self.close(&key) {
-            frames.push(old);
+        if let Some(&old) = self.by_key.get(&key) {
+            frames.push(control_bytes(old, &Control::ChannelClose));
         }
+        let ch = self.assign_channel(key);
+        frames.push(control_bytes(ch, &Control::ChannelOpen));
+        (ch, frames)
+    }
+
+    /// 새 브리지에는 이전 채널이 없다. 닫기 프레임 없이 번호만 다시 배정한다.
+    pub fn assign_channel(&mut self, key: K) -> u32 {
+        // Keep the old number reserved until a new one is selected, even on wrap.
         while self.by_channel.contains_key(&self.next) {
             self.next = self.next.wrapping_add(1).max(1);
         }
         let ch = self.next;
         self.next = self.next.wrapping_add(1).max(1);
-        self.by_key.insert(key.clone(), ch);
+        if let Some(old) = self.by_key.insert(key.clone(), ch) {
+            self.by_channel.remove(&old);
+        }
         self.by_channel.insert(ch, key);
-        frames.push(control_bytes(ch, &Control::ChannelOpen));
-        (ch, frames)
+        ch
     }
 
     pub fn close(&mut self, key: &K) -> Option<Vec<u8>> {
@@ -282,6 +291,26 @@ mod tests {
         assert_eq!(
             m.inbound(&raw(FrameKind::Json, first, b"{}")),
             Some(&"first")
+        );
+    }
+
+    #[test]
+    fn reassigning_a_wrapped_channel_skips_its_previous_number_and_other_windows() {
+        let mut m = Mux::new();
+        let (first, _) = m.open("main");
+        let (other, _) = m.open("other");
+        m.next = first;
+        let fresh = m.assign_channel("main");
+        assert_ne!(first, fresh);
+        assert_ne!(other, fresh);
+        assert_eq!(m.inbound(&raw(FrameKind::Json, first, b"{}")), None);
+        assert_eq!(
+            m.inbound(&raw(FrameKind::Json, fresh, b"{}")),
+            Some(&"main")
+        );
+        assert_eq!(
+            m.inbound(&raw(FrameKind::Json, other, b"{}")),
+            Some(&"other")
         );
     }
 

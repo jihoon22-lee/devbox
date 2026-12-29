@@ -27,7 +27,8 @@ test("native StrictMode waits for Rust configuration and sends actual prod app H
   });
   mocks.invoke.mockImplementation(async (cmd, args) => {
     if (cmd === "gate_status") return { state: "connecting", instance: "prod", revision: "1" };
-    if (cmd === "rpc_attach") return { attachmentId: args.attachmentId, state: "open", revision: "1" };
+    if (cmd === "rpc_attach")
+      return { attachmentId: args.attachmentId, bridgeId: "1", channelId: 1, state: "open", revision: "1" };
   });
   const view = render(
     <StrictMode>
@@ -54,9 +55,9 @@ test("native StrictMode waits for Rust configuration and sends actual prod app H
       instance: "prod",
     });
     const attach = mocks.invoke.mock.calls.find((c) => c[0] === "rpc_attach")?.[1];
-    act(() =>
-      attach.onFrame.onmessage(jsonFrame({ type: "welcome", version, protocol: 1, daemonId: "test-daemon" }).buffer),
-    );
+    const welcome = jsonFrame({ type: "welcome", version, protocol: 1, daemonId: "test-daemon" });
+    new DataView(welcome.buffer).setUint32(5, 1, true);
+    act(() => attach.onFrame.onmessage(welcome.buffer));
     act(() =>
       listeners
         .get("devbox://gate")

@@ -6,14 +6,17 @@ import { createOrderedSender } from "./orderedSender";
 
 interface TransportNotice {
   attachmentId: string;
+  bridgeId: string;
+  channelId: number;
   state: "open" | "closed";
   revision: string;
 }
 interface Attachment {
   id: string;
   off?: () => void;
+  stopRecheck?: () => void;
   attaching: boolean;
-  open: boolean;
+  route?: Pick<TransportNotice, "bridgeId" | "channelId">;
   revision: bigint;
   sender?: ReturnType<typeof createOrderedSender>;
   epoch: number;
@@ -63,7 +66,8 @@ export function tauriTransport(): Transport {
     attachment = undefined;
     if (!old) return;
     if (old.retire) retirePrevious = old.retire;
-    old.open = false;
+    old.stopRecheck?.();
+    old.route = undefined;
     clearWrites(old);
     old.off?.();
     if (old.attaching) detach(old);
@@ -84,6 +88,29 @@ export function tauriTransport(): Transport {
     retry();
     emit("closed");
   };
+  // A closed window has no traffic to expose a lost open event. Query only
+  // its existing lease. Each closed period owns one timer or pending read.
+  const recheck = (a: Attachment) => {
+    if (a.stopRecheck) return;
+    const stop = () => {
+      clearTimeout(next);
+      a.stopRecheck = undefined;
+    };
+    const check = async () => {
+      if (a.stopRecheck !== stop) return;
+      const revision = a.revision;
+      try {
+        const snapshot = await invoke<TransportNotice>("rpc_status", { attachmentId: a.id });
+        if (a.stopRecheck === stop) notice(a, snapshot);
+      } catch {
+        // A newer event or a new lease takes precedence over a late failure.
+        if (a.stopRecheck === stop && a.revision === revision) return failed(a);
+      }
+      if (a.stopRecheck === stop) next = setTimeout(check, 5000);
+    };
+    let next = setTimeout(check, 2000);
+    a.stopRecheck = stop;
+  };
   const notice = (a: Attachment, value: TransportNotice) => {
     if (!current(a) || value.attachmentId !== a.id) return;
     if (!/^\d+$/.test(value.revision) || !["open", "closed"].includes(value.state)) {
@@ -92,30 +119,49 @@ export function tauriTransport(): Transport {
     }
     const revision = BigInt(value.revision);
     if (revision <= a.revision) return;
+    if (
+      value.state === "open" &&
+      (typeof value.bridgeId !== "string" ||
+        !/^[1-9]\d*$/.test(value.bridgeId) ||
+        !Number.isInteger(value.channelId) ||
+        value.channelId < 1 ||
+        value.channelId > 0xffffffff)
+    ) {
+      return failed(a);
+    }
     a.revision = revision;
     retirePrevious?.();
     retirePrevious = undefined;
-    const isOpen = value.state === "open";
-    if (a.open === isOpen) return;
-    // A bridge restart normally keeps the native ID. An in-flight invoke
-    // from a writer could then reach the new bridge under that same ID.
-    if (!isOpen && a.retired && a.sender?.inFlight) return failed(a);
-    a.open = isOpen;
-    clearWrites(a);
-    if (isOpen) {
+    const bridgeId = value.state === "open" ? value.bridgeId : undefined;
+    if (bridgeId) a.stopRecheck?.();
+    else recheck(a);
+    if (a.route?.bridgeId === bridgeId) {
+      if (a.route && a.route.channelId !== value.channelId) failed(a);
+      return;
+    }
+    // An open for the next bridge can overtake the previous closed notice.
+    // Retire a tracked writer as usual and reset RPC before the next Hello.
+    if (a.retired && a.sender?.inFlight) return failed(a);
+    if (a.route) {
+      a.route = undefined;
+      clearWrites(a);
+      emit("closed");
+      if (!current(a) || a.revision !== revision) return;
+    }
+    if (bridgeId) {
+      a.route = { bridgeId, channelId: value.channelId };
       const epoch = a.epoch;
       a.sender = createOrderedSender(() => {
         if (epoch === a.epoch) failed(a);
       });
+      emit("open");
     }
-    emit(value.state);
   };
   const open = () => {
     if (!active || attachment) return;
     const a: Attachment = {
       id: crypto.randomUUID(),
       attaching: false,
-      open: false,
       revision: -1n,
       epoch: 0,
     };
@@ -123,12 +169,14 @@ export function tauriTransport(): Transport {
     emit("connecting");
     const channel = new Channel<ArrayBuffer>();
     channel.onmessage = (buffer) => {
-      if (!current(a) || !a.open) return;
+      if (!current(a) || !a.route) return;
       let frame: Uint8Array;
       try {
         if (!(buffer instanceof ArrayBuffer)) throw new Error("Binary frame required");
         frame = new Uint8Array(buffer);
-        validateFrame(frame);
+        // The Tauri channel outlives a bridge. Its backlog can contain
+        // a Welcome or stream data from the previous wire channel.
+        if (validateFrame(frame).channel !== a.route.channelId) return;
       } catch {
         failed(a);
         return;
@@ -183,10 +231,10 @@ export function tauriTransport(): Transport {
     },
     send(frame, input) {
       const a = attachment;
-      if (!active || !a?.open) throw new Error("Tauri transport is not open");
+      if (!active || !a?.route) throw new Error("Tauri transport is not open");
       validateFrame(frame);
       const owned = frame.slice();
-      const headers = { "x-devbox-attachment": a.id };
+      const headers = { "x-devbox-attachment": a.id, "x-devbox-bridge": a.route.bridgeId };
       if (!a.sender?.enqueue(owned, (queued) => invoke("rpc_send", queued, { headers }), input)) {
         throw new Error("Tauri transport queue is full");
       }

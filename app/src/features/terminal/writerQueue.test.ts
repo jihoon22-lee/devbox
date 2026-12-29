@@ -73,26 +73,41 @@ async function setup(
   inputDrain = false,
   keys = ["a", "\r"],
 ) {
-  const leases = new Map<string, { window: string; deliver(frame: Uint8Array): void }>();
+  const leases = new Map<string, { window: string; channelId: number; deliver(frame: Uint8Array): void }>();
   const first = deferred();
   const close = deferred();
   const later = deferred();
   const accepted: string[] = [];
   let confirm!: () => void;
   let count = 0;
+  let bridgeId = "1";
+  let nextChannel = 0;
   const notify = (state: "closed" | "open", revision: string) => {
-    const attachmentId = native.invoke.mock.calls.find(([name]) => name === "rpc_attach")![1].attachmentId;
-    native.listen.mock.calls[0]![1]({ payload: { attachmentId, state, revision } });
+    if (state === "open") bridgeId = revision;
+    const windows = native.invoke.mock.calls.filter(([name]) => name === "rpc_attach");
+    for (const [index, [, { attachmentId }]] of windows.entries()) {
+      const lease = leases.get(attachmentId);
+      if (!lease) continue;
+      if (state === "open") lease.channelId = ++nextChannel;
+      const payload = { attachmentId, bridgeId, channelId: lease.channelId, state, revision };
+      native.listen.mock.calls[index]![1]({ payload });
+    }
   };
   native.invoke.mockImplementation(async (command, args, opts) => {
     if (command === "rpc_attach") {
       // Reattaching window A replaces its lease in the native mux.
       if (count >= 2) for (const [id, lease] of leases) if (lease.window === "A") leases.delete(id);
-      leases.set(args.attachmentId, {
+      const lease = {
         window: ++count === 1 ? "A" : count === 2 ? "B" : "replacement",
-        deliver: (frame) => args.onFrame.onmessage(frame.buffer),
-      });
-      return { attachmentId: args.attachmentId, state: "open", revision: "1" };
+        channelId: ++nextChannel,
+        deliver: (frame: Uint8Array) => {
+          new DataView(frame.buffer, frame.byteOffset, frame.byteLength).setUint32(5, lease.channelId, true);
+          args.onFrame.onmessage(frame.buffer);
+        },
+      };
+      const { attachmentId } = args;
+      leases.set(attachmentId, lease);
+      return { attachmentId, bridgeId, channelId: lease.channelId, state: "open", revision: bridgeId };
     }
     if (command === "rpc_detach") {
       const lease = leases.get(args.attachmentId);
@@ -111,6 +126,7 @@ async function setup(
       const { flags, data } = parseStreamFrame(frame.body);
       const text = flags === 1 ? "FIN" : new TextDecoder().decode(data);
       if (window === "A" && text === "a") await first.promise;
+      if (opts.headers["x-devbox-bridge"] !== bridgeId) throw new Error("expired bridge");
       if (!leases.has(id)) throw new Error("expired lease");
       accepted.push(window + ":" + text);
       return;
@@ -301,6 +317,25 @@ test.each(["detached", "replaced"])("an expired sender waits until its native le
   first.resolve();
   await settle();
   expect(accepted.slice(-2)).toEqual(["B:attach", "B:b"]);
+});
+
+test("a late key rejected before native detach cannot disrupt the other window", async () => {
+  const detach = deferred();
+  const { a, b, accepted, first, notify } = await setup(detach.promise);
+  b.writer.take();
+  await settle();
+  notify("open", "3"); // The closed notice has not arrived yet.
+  expect(a.client.state).toBe("reconnecting");
+  first.resolve();
+  await settle(199);
+  expect(accepted).toEqual(["A:attach"]);
+  expect(b.link.inputTarget).toBeUndefined();
+  expect(b.client.state).toBe("ready");
+  detach.resolve();
+  await settle(1);
+  expect(accepted).toEqual(["A:attach", "A:detach", "B:attach", "B:b"]);
+  expect(a.client.state).toBe("ready");
+  expect(b.client.state).toBe("ready");
 });
 
 test.each([254, 255])("overflow with %i more keys cannot bypass lease retirement", async (count) => {
