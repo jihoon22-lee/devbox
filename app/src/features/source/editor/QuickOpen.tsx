@@ -73,8 +73,17 @@ export function QuickOpen({ projectId, onClose }: { projectId: string; onClose()
     onClose();
     openFile(file, { place: "preview" });
   };
+  const isImeKey = (event: KeyboardEvent) => ime.current || event.isComposing || event.keyCode === 229;
   return (
-    <Dialog open title="빠른 열기" onOpenChange={(open) => !open && onClose()}>
+    <Dialog
+      open
+      title="빠른 열기"
+      onOpenChange={(open) => !open && onClose()}
+      onEscapeKeyDown={(event) => {
+        // Radix handles Escape on document capture, before the input's keydown.
+        if (isImeKey(event)) event.preventDefault();
+      }}
+    >
       <input
         ref={input}
         className={s.quickInput}
@@ -86,7 +95,7 @@ export function QuickOpen({ projectId, onClose }: { projectId: string; onClose()
         onCompositionStart={(e) => edit(e.currentTarget.value, true)}
         onCompositionEnd={(e) => edit(e.currentTarget.value, false)}
         onKeyDown={(e) => {
-          if (composing || e.nativeEvent.isComposing || e.keyCode === 229) return;
+          if (isImeKey(e.nativeEvent)) return;
           if (e.key === "ArrowDown" || e.key === "ArrowUp") {
             e.preventDefault();
             const next = selected + (e.key === "ArrowDown" ? 1 : -1);

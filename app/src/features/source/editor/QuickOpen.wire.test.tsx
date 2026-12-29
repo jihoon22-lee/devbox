@@ -372,6 +372,32 @@ test("Enter confirming IME composition cannot open the previous selection", asyn
   await claimed(a);
 });
 
+test.each([null, { isComposing: true }, { keyCode: 229 }])(
+  "IME Escape preserves Quick Open until a normal Escape (%j)",
+  async (native) => {
+    const { streams, input, change, press } = await show([a]);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    change("s");
+    fireEvent.compositionStart(input());
+    change("한");
+    const end = () => fireEvent.compositionEnd(input(), { data: "한" });
+    if (native) end();
+    fireEvent.keyDown(input(), { key: "Escape", ...native });
+    expect(input()).toHaveValue("한");
+    expect(input()).toHaveFocus();
+    expect(opened()).toEqual([]);
+    if (!native) {
+      await advance(20);
+      expect(streams).toHaveLength(0);
+      end();
+    }
+    press("Escape");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await advance(20);
+    expect(streams).toHaveLength(0);
+  },
+);
+
 test("arrow navigation scrolls just enough to reveal a clipped row while keeping input focus", async () => {
   const { press } = await show([a, b, { ...a, path: "src/third.ts" }]);
   const input = screen.getByRole("textbox", { name: "파일 이름" });
