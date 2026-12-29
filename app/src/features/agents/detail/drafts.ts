@@ -310,8 +310,8 @@ function store(
     marks: filled(withMark(others.marks, id, marks[id]), texts),
   };
   if (!Object.keys(state.stamps ?? {}).length) delete state.stamps;
-  keepPeer(id, state, others, base);
-  recordInput(state, id, composing?.initial, cleared, others.stamps?.[id], revert);
+  keepPeer(id, state, others, base, base && synchronized.get(id));
+  recordInput(state, id, composing?.initial, cleared, others, revert);
   if (consumed) state.cleared = { ...state.cleared, [id]: consumed };
   const attempt = state.cliAttempts?.[id];
   if (attempt && attempt !== state.stamps?.[id] && attempt !== composing?.initial.stamp && state.cliAttempts)

@@ -1,4 +1,4 @@
-import { acceptCopy, keepCopy, useDraftCopies } from "./draftCopies";
+import { acceptCopy, type Base, keepCopy, protectSelection, releaseInputCopy, useDraftCopies } from "./draftCopies";
 import { DRAFT_KEY, parsed, type Stored } from "./draftStorage";
 import { draftSaved } from "./writing";
 
@@ -22,6 +22,7 @@ export const activeEditors = new Map<string, Input>();
 function ownInput(state: Stored, id: string, input: Input) {
   input.owner ??= crypto.randomUUID();
   state.inputOwners = { ...state.inputOwners, [id]: input.owner };
+  return input.owner;
 }
 
 /** Reconcile the final syllable, never its intermediate symbols. Another
@@ -39,6 +40,7 @@ export function ending(input: Input, now: Input, peer: Input, seen?: string) {
     return { append: text + peer.text.slice(seen.length) };
   const cancelled = input.saved && now.stamp === input.stamp && peer.stamp !== input.stamp && text === input.text;
   if (cancelled || (text === seen && !peer.text) || (text && peer.text.startsWith(text + "\n"))) return { adopt: true };
+  if (!text && input.text && input.text === peer.text && input.stamp === peer.stamp) return { commit: true };
   return { commit: !!text && text !== peer.text && (text !== input.text || !input.saved) };
 }
 
@@ -137,9 +139,10 @@ export function recordInput(
   id: string,
   input?: Input,
   cleared = false,
-  before?: string,
+  prior?: Stored,
   revert?: string,
 ) {
+  const before = prior?.stamps?.[id];
   if (input?.editor) {
     // An editor can start out empty. A peer may consume the new revision
     // before the original window finishes composing its first syllable.
@@ -148,9 +151,16 @@ export function recordInput(
     const sent = stamp && (cleared || accepted(state, id, input));
     if (sent) input.accepted = true;
     state.inputs = { ...state.inputs, [id]: sent ? "!" + stamp : stamp };
-    ownInput(state, id, input);
+    const owner = ownInput(state, id, input);
+    if (input.text && !sent) {
+      const starts = before === input.stamp && prior?.text[id] === input.text;
+      const continues = prior?.inputOwners?.[id] === owner && prior?.inputs?.[id] === stamp;
+      if (starts || continues) protectSelection(id, state, owner, input);
+    }
     if (sent && state.stamps?.[id] === stamp) removeText(state, id);
   } else if (state.inputs) {
+    const owner = state.inputOwners?.[id];
+    if (revert !== undefined && owner) releaseInputCopy(id, state, owner, revert || undefined);
     const parents = state.inputParents?.[id];
     const parent = parents?.at(-1);
     if (parent && state.inputOwners && parent.stamp === revert && (state.stamps?.[id] ?? "") === revert) {
@@ -173,7 +183,7 @@ export function recordInput(
 
 /** Finish under the draft lock. A failed cancellation can leave our own
  * intermediate letter in storage. Never mistake a peer's edit for it. */
-export function finishInput(id: string, initial: Input, now: Input, seen?: Input) {
+export function finishInput(id: string, initial: Input, now: Input, seen?: Base) {
   try {
     const raw = localStorage.getItem(DRAFT_KEY);
     const state = parsed(raw);
@@ -185,7 +195,7 @@ export function finishInput(id: string, initial: Input, now: Input, seen?: Input
       const index = parents.findIndex((parent) => parent.owner === initial.owner);
       const parent = parents[index];
       if (parent) {
-        const previous = state.copies;
+        const previous = state.copies?.[id];
         // A nested editor now owns the draft. A cancelled selection may
         // exist in neither the intermediate letter nor the next edit.
         if (
@@ -199,23 +209,28 @@ export function finishInput(id: string, initial: Input, now: Input, seen?: Input
           !(seen.text.includes(initial.text) && state.text[id]?.includes(initial.text))
         )
           keepCopy(id, state, initial.text, initial.stamp);
+        else releaseInputCopy(id, state, initial.owner, initial.stamp);
         initial.superseded = cancelled || (parent.stamp === (now.stamp ?? "") && seen?.text === now.text);
         parents.splice(0, index + 1);
         if (!parents.length) clearParents(state, id);
-        if (!save(state, state.copies !== previous)) return;
+        if (!save(state, !!previous || !!state.copies?.[id])) return;
         return state;
       }
     }
-    const owns = initial.owner && initial.owner === state?.inputOwners?.[id];
-    if (owns && state?.inputs && [stamp, "!" + stamp].includes(state.inputs[id] ?? "?")) {
+    const owner = initial.owner === state?.inputOwners?.[id] ? initial.owner : undefined;
+    if (owner && state?.inputs && [stamp, "!" + stamp].includes(state.inputs[id] ?? "?")) {
       const intermediate = seen && seen.text !== now.text && seen.text === (state.text[id] ?? "");
-      if (cancelled && intermediate && seen?.stamp === state.stamps?.[id]) {
-        if (!accepted(state, id, initial)) return "restore" as const;
+      if (intermediate && seen && seen.stamp === state.stamps?.[id]) {
+        if (!cancelled || !accepted(state, id, initial)) {
+          seen.retry = { owner, original: initial.stamp };
+          return "restore" as const;
+        }
         removeText(state, id);
       }
       const revert = cancelled && !accepted(state, id, initial) ? stamp : undefined;
+      const released = releaseInputCopy(id, state, owner, initial.stamp);
       recordInput(state, id, undefined, false, undefined, revert);
-      if (save(state)) draftSaved(id);
+      if (save(state, released)) draftSaved(id);
     } else if ((raw === null || state) && state?.inputs?.[id] === undefined && !activeEditors.has(id)) {
       // Cancelling before the first edit leaves no marker. A quote with a
       // note can have a recovery copy even before the draft key exists.

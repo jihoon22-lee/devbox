@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { dismissCopy, useDraftCopies } from "./draftCopies";
+import { activeEditors } from "./draftInput";
 import { DRAFT_KEY, stored } from "./draftStorage";
-import { useDrafts } from "./drafts";
+import { composingDrafts, finishEditorInput, stampOf, useDrafts } from "./drafts";
 import { OtherDrafts } from "./OtherDrafts";
 
 afterEach(() => {
@@ -51,4 +52,30 @@ test("storage failure warns before closing a window and the next saved change cl
   await change("다시 저장");
   expect(screen.queryByRole("alert")).toBeNull();
   expect(stored()?.text[task]).toBe("다시 저장");
+});
+
+test("a local selection replacement does not flash a recovery notice in the editor", async () => {
+  const task = "replace";
+  localStorage.clear();
+  await useDrafts.persist.rehydrate();
+  useDraftCopies.setState({ copies: {}, failed: {} });
+  const text = "삭제할 원문".repeat(30);
+  const drafts = useDrafts.getState();
+  drafts.set(task, text);
+  const input = { text, stamp: stampOf(task), saved: true, editor: true };
+  activeEditors.set(task, input);
+  composingDrafts.add(task);
+  render(<OtherDrafts id={task} />);
+  for (const letter of ["ㅎ", "하", "한"]) {
+    act(() => drafts.write(task, letter, { origin: "typed" }, input));
+    expect(screen.queryByText(/다른 창에서 수정한 초안/)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  }
+  await act(async () => {
+    finishEditorInput(task, input);
+    await navigator.locks.request(DRAFT_KEY, () => {});
+  });
+  expect(screen.queryByText(/다른 창에서 수정한 초안/)).toBeNull();
+  expect(stored()?.text[task]).toBe("한");
+  expect(stored()?.copies?.[task]).toBeUndefined();
 });

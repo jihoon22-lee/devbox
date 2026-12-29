@@ -433,10 +433,11 @@ test.each(["once", "full", "accepted"])(
     finishEditorInput(id, input);
     await navigator.locks.request(DRAFT_KEY, () => {});
     expect(draftOf(id).text).toBe(accepted ? "" : text);
-    expect(held().copies?.[id]).toBeUndefined();
     if (kind === "full") {
+      expect(held().copies?.[id]?.map((copy) => copy.text)).toEqual([text]);
       expect(useDraftCopies.getState().failed[id]).toBe(true);
     } else {
+      expect(held().copies?.[id]).toBeUndefined();
       expect(held().text[id]).toBe(accepted ? undefined : text);
       expect(held().stamps?.[id]).toBe(accepted ? undefined : input.stamp);
       expect(held().inputs?.[id]).toBeUndefined();

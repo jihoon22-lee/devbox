@@ -3,11 +3,14 @@ import { Button } from "../../../ui";
 import { codeOf, HIDDEN } from "../chat/unseen";
 import s from "../past/Past.module.css";
 import { dismissCopy, useDraftCopies } from "./draftCopies";
+import { activeEditors } from "./draftInput";
 
 /** Conflicting edits are plain text for review. No command, attachment or
  * submission is inferred from a copy a different editor may have sent. */
 export function OtherDrafts({ id }: { id: string }) {
-  const copies = useDraftCopies((state) => state.copies[id]);
+  const stored = useDraftCopies((state) => state.copies[id]);
+  const owner = activeEditors.get(id)?.owner;
+  const copies = owner ? stored?.filter((item) => item.owner !== owner) : stored;
   const failed = useDraftCopies((state) => state.failed[id]);
   const [error, setError] = useState("");
   if (!failed && !copies?.length) return null;
