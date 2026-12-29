@@ -116,6 +116,51 @@ fn all_rows(output: &Output) {
     }
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn attaching_to_a_stale_row_does_not_restart_the_server() {
+    let h = support::Harness::new();
+    let id = seeded(&h).await;
+    let tmux = h.terminal.tmux();
+    let path = tmux
+        .run(&["display-message", "-p", "#{socket_path}"])
+        .await
+        .expect("fixture socket");
+    let socket = std::path::Path::new(path.trim());
+    assert!(socket.try_exists().expect("live socket"));
+    devbox_test_support::kill_tmux_server(tmux.socket());
+    let rows = h.terminal.all_sessions(None).await.expect("stale metadata");
+    assert!(rows.iter().any(|row| row.id == id && !row.alive));
+    assert!(!socket.try_exists().expect("fixture stopped"));
+
+    for read_only in [false, true] {
+        let closed = CancellationToken::new();
+        let output = Arc::new(Output::default());
+        let result = h
+            .terminal
+            .attach(
+                context(10, output.clone(), closed.clone(), Arc::default()),
+                AttachSession {
+                    id: id.clone(),
+                    cols: 100,
+                    rows: 30,
+                    read_only,
+                },
+            )
+            .await;
+        assert!(
+            matches!(&result, Err(devbox_protocol::Fail::Domain(TerminalError::NotFound { id: missing })) if missing == &id),
+            "{result:?}"
+        );
+        assert!(closed.is_cancelled());
+        assert!(output.0.lock().expect("output").is_empty());
+        assert!(
+            !socket.try_exists().expect("check socket after attach"),
+            "attach recreated the server socket (read_only={read_only})"
+        );
+    }
+}
+
 #[tokio::test]
 async fn cancelling_the_control_probe_reaps_only_the_owned_peers_and_snapshot() {
     interrupt_probe(true).await;

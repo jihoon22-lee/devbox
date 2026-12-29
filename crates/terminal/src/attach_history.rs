@@ -247,8 +247,9 @@ pub(crate) async fn prepare_grid(
         return Ok(None);
     }
     let marker = format!("devbox-grid-ready-{}", uuid::Uuid::new_v4().simple());
+    // A stale DB row must not let attach start an empty server outside the managed unit.
     let mut child = tokio::process::Command::new("tmux")
-        .args(["-L", tmux.socket(), "-f"])
+        .args(["-NL", tmux.socket(), "-f"])
         .arg(tmux.conf())
         .args([
             "-C",

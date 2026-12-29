@@ -263,7 +263,8 @@ async fn initialize(
     let raw = file.as_raw_fd();
     let io = AsyncFd::new(Descriptor(Mutex::new(file), raw)).map_err(pty_error)?;
     let mut command = CommandBuilder::new("tmux");
-    command.args(["-L", tmux.socket(), "-f"]);
+    // The server may have exited since the grid check. Keep the PTY client from restarting it.
+    command.args(["-NL", tmux.socket(), "-f"]);
     command.arg(tmux.conf());
     let history = crate::attach_history::History::new(tmux, &p.id);
     history.queue(&mut command, p.read_only);

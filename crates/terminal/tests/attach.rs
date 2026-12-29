@@ -313,7 +313,10 @@ async fn only_writable_attachments_query_the_running_server_for_extended_keys() 
         &wrapper,
         &format!(
             r#"#!/bin/sh
-echo "$5" >> "$DEVBOX_TEST_TERMINAL_SERVER_VERSION/processes"
+case "$5" in
+    -C|if-shell) echo "$1 $5" ;;
+    *) echo "$5" ;;
+esac >> "$DEVBOX_TEST_TERMINAL_SERVER_VERSION/processes"
 # On the fallback path both subprocesses must still start concurrently.
 marker="$DEVBOX_TEST_TERMINAL_SERVER_VERSION/reading"
 if [ "$5" = show-buffer ]; then touch "$marker"; fi
@@ -556,8 +559,8 @@ async fn server_version_child(dir: std::path::PathBuf) {
             commands.sort_unstable();
             assert_eq!(
                 commands,
-                ["-C", "if-shell"],
-                "reuse the control client for empty history"
+                ["-NL -C", "-NL if-shell"],
+                "neither client may start the server, and empty history needs only these two"
             );
             assert!(
                 tmux.run(&["list-buffers"])
