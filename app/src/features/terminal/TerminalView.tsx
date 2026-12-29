@@ -83,6 +83,7 @@ export function TerminalView({
     let disposed = false;
     let opened = false;
     let hasWriter = false;
+    el.toggleAttribute("inert", !preview);
     setState("connecting");
     setSearching(false);
     const warn = (title: string) => {
@@ -116,19 +117,28 @@ export function TerminalView({
     };
     let ime: ReturnType<typeof guardIme>;
     let token: InputToken | undefined;
+    const relinquish = () => {
+      hasWriter = false;
+      term.options.disableStdin = true;
+      focus.suspend();
+      ime?.attached(false);
+      el.toggleAttribute("inert", true);
+      setSearching(false);
+    };
     const link = new TerminalLink(client, {
       id,
       readOnly: preview,
       sink,
       onState: (next, recovering) => {
+        if (disposed) return;
         // Keep a suspended writer silent until old parser replies have drained.
         if (next === "live" && !preview) term.options.disableStdin = false;
-        ime?.attached(next === "live");
         if (next === "ended") {
+          if (!preview) relinquish();
           writer.current?.dispose();
           writer.current = undefined;
-        }
-        if (!disposed) setState(recovering ? "recovering" : next);
+        } else ime?.attached(next === "live");
+        setState(recovering ? "recovering" : next);
       },
       onInputDropped: (reason) => warn(reason === "composition" ? UNSENT : "연결이 끊겨 입력을 보내지 못했습니다"),
     });
@@ -182,6 +192,7 @@ export function TerminalView({
       warn,
       fitView,
       search: () => {
+        if (!preview && !hasWriter) return;
         if (!searchRef.current) {
           const search = new SearchAddon();
           term.loadAddon(search);
@@ -238,6 +249,8 @@ export function TerminalView({
           if (disposed || !hasWriter) return;
           // Only the first direct grant enables IME drop warnings before live, still before focus.
           if (initialRequest) term.options.disableStdin = false;
+          // A queued focus request runs synchronously, before React removes the overlay.
+          el.removeAttribute("inert");
           focus.open(term);
         };
         if (!preview) {
@@ -247,18 +260,15 @@ export function TerminalView({
               start();
             },
             suspend: () => {
-              hasWriter = false;
-              if (!disposed) {
-                term.options.disableStdin = true;
-                focus.suspend();
-                ime?.attached(false);
+              // An ended session already gave up input before releasing its lock.
+              if (!disposed && hasWriter) {
+                relinquish();
+                setState("handoff");
               }
               return link.suspend();
             },
             elsewhere: () => {
               initialRequest = false;
-              focus.suspend();
-              setSearching(false);
               setState("elsewhere");
             },
             failed: () => setState("lost"),
@@ -299,7 +309,6 @@ export function TerminalView({
     focus.request();
     writer.current?.take();
   };
-  const validScale = scale !== undefined && Number.isFinite(scale) && scale > 0 ? scale : undefined;
   return (
     <>
       <SelectionMenu
@@ -314,19 +323,7 @@ export function TerminalView({
             : []),
         ]}
       >
-        <div
-          className={s.viewport}
-          style={
-            validScale
-              ? {
-                  transform: `scale(${validScale})`,
-                  transformOrigin: "0 0",
-                  width: `${100 / validScale}%`,
-                  height: `${100 / validScale}%`,
-                }
-              : undefined
-          }
-        >
+        <div className={s.viewport} style={viewportStyle(scale)}>
           <div ref={host} className={s.term} />
         </div>
         {searching && (
@@ -351,7 +348,17 @@ export function TerminalView({
   );
 }
 
-type ViewState = LinkState | "recovering" | "elsewhere";
+function viewportStyle(scale?: number) {
+  if (scale === undefined || !Number.isFinite(scale) || scale <= 0) return;
+  return {
+    transform: `scale(${scale})`,
+    transformOrigin: "0 0",
+    width: `${100 / scale}%`,
+    height: `${100 / scale}%`,
+  };
+}
+
+type ViewState = LinkState | "recovering" | "handoff" | "elsewhere";
 function Connection({ state, onClose, take }: { state: ViewState; onClose?: () => void; take(): void }) {
   if (state === "live") return null;
   return (
@@ -359,6 +366,7 @@ function Connection({ state, onClose, take }: { state: ViewState; onClose?: () =
       {state === "connecting" && "연결 중"}
       {state === "recovering" && "다시 연결 중 · 입력 전송 안 됨"}
       {state === "lost" && "연결 끊김 · 입력 전송 안 됨"}
+      {state === "handoff" && "다른 창으로 넘기는 중 · 입력 전송 안 됨"}
       {state === "elsewhere" && (
         <>
           다른 창에서 사용 중입니다

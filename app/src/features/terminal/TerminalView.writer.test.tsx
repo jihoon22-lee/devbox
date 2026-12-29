@@ -42,6 +42,7 @@ async function fixture(available: boolean | "pending", props: Omit<TerminalViewP
   });
   Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
   const streams: Array<{ handlers: StreamHandlers; write: ReturnType<typeof vi.fn> }> = [];
+  const endAndWait = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
   let pending: Promise<void> | undefined;
   const { Terminal, TerminalView } = installTerminalClient({
     state: "ready",
@@ -50,7 +51,7 @@ async function fixture(available: boolean | "pending", props: Omit<TerminalViewP
       const write = vi.fn();
       streams.push({ handlers, write });
       if (pending) await pending;
-      return { streamId: 1, end: handlers.onEnd, write };
+      return { streamId: 1, end: handlers.onEnd, endAndWait, write };
     },
   });
   const opened = vi.spyOn(Terminal.prototype, "open");
@@ -92,6 +93,7 @@ async function fixture(available: boolean | "pending", props: Omit<TerminalViewP
     area: term.textarea!,
     other: screen.getByLabelText("지시"),
     streams,
+    endAndWait,
     leave,
     requestHandoff,
     deferAttach() {
@@ -120,12 +122,14 @@ test.each([true, "pending"] as const)("the writer request overlaps xterm setup (
   expect(f.request).toHaveBeenCalledBefore(f.opened);
   expect(f.opened).toHaveBeenCalledBefore(fit);
   if (grant === "pending") {
+    expect(f.area.closest("[inert]")).not.toBeNull();
     expect(open).not.toHaveBeenCalled();
     expect(f.focus).not.toHaveBeenCalled();
     fireEvent.keyDown(f.area, { key: "a", code: "KeyA", keyCode: 65 });
     expect(input).not.toHaveBeenCalled();
     await f.grant();
   }
+  expect(f.area.closest("[inert]")).toBeNull();
   expect(fit).toHaveBeenCalledBefore(open);
   expect(open).toHaveBeenCalledExactlyOnceWith(103, 37);
   expect(f.focus).toHaveBeenCalledOnce();
@@ -202,6 +206,46 @@ test("a first focus request still waiting for a writer respects a move into the 
   f.other.focus();
   await f.grant();
   expect(f.other).toHaveFocus();
+});
+
+test("a handoff closes search and marks input unavailable while streamClose is pending", async () => {
+  const f = await fixture(true, { autoFocus: true });
+  let finish!: () => void;
+  const closed = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  f.endAndWait.mockReturnValueOnce(closed);
+  fireEvent.keyDown(f.area, { code: "KeyF", ctrlKey: true, shiftKey: true });
+  expect(screen.getByLabelText("터미널 검색")).toHaveFocus();
+  await act(async () => f.requestHandoff());
+  expect(f.endAndWait).toHaveBeenCalledOnce();
+  expect(f.released).not.toHaveBeenCalled();
+  expect(f.area.readOnly).toBe(true);
+  expect.soft(screen.queryByRole("status")).toHaveTextContent("다른 창으로 넘기는 중 · 입력 전송 안 됨");
+  expect.soft(screen.queryByLabelText("터미널 검색")).toBeNull();
+  expect.soft(f.area.closest("[inert]")).not.toBeNull();
+  expect(screen.queryByRole("button", { name: "여기서 보기" })).toBeNull();
+  await act(async () => finish());
+  expect(f.released).toHaveBeenCalledOnce();
+  expect(screen.getByRole("status")).toHaveTextContent("다른 창에서 사용 중입니다");
+  expect(f.area.closest("[inert]")).not.toBeNull();
+});
+
+test("a waiting terminal leaves the take button reachable and becomes interactive before focus", async () => {
+  const f = await fixture(false);
+  const host = f.term.element!.parentElement!;
+  expect(host).toHaveAttribute("inert");
+  expect(screen.getByRole("button", { name: "여기서 보기" }).closest("[inert]")).toBeNull();
+  const inertAtFocus = vi.fn(() => f.area.closest("[inert]"));
+  f.area.addEventListener("focus", inertAtFocus, { once: true });
+  f.take();
+  expect(host).toHaveAttribute("inert");
+  const connected = f.deferAttach();
+  await f.resume();
+  expect(inertAtFocus).toHaveReturnedWith(null);
+  expect(f.area).toHaveFocus();
+  await connected();
+  expect(host).not.toHaveAttribute("inert");
 });
 
 test("an explicit take moves focus from the button even though the pane no longer holds it", async () => {
