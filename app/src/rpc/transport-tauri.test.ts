@@ -203,6 +203,51 @@ test("reopening the SAME attachment starts a fresh sender and ignores stale fail
   expect(mocks.invoke.mock.calls.filter((c) => c[0] === "rpc_send")).toHaveLength(3);
   t.close();
 });
+test("stream validation copies only the outbound snapshot", async () => {
+  const t = tauriTransport();
+  const received = vi.fn();
+  t.onFrame(received);
+  t.connect();
+  await flush();
+  const args = mocks.invoke.mock.calls.find((c) => c[0] === "rpc_attach")?.[1];
+  const raw = streamFrame(7, 0, Uint8Array.of(42));
+  const padded = new Uint8Array(raw.length + 2);
+  padded.set(raw, 1);
+  const outgoing = padded.subarray(1, -1);
+  const slice = vi.spyOn(Uint8Array.prototype, "slice");
+  try {
+    args.onFrame.onmessage(raw.buffer);
+    t.send(outgoing);
+    const copies = (frame: Uint8Array) =>
+      slice.mock.contexts.filter((view) => view instanceof Uint8Array && view.buffer === frame.buffer).length;
+    expect([copies(raw), copies(outgoing)]).toEqual([0, 1]);
+  } finally {
+    slice.mockRestore();
+    t.close();
+  }
+  expect(received).toHaveBeenCalledOnce();
+  expect(received.mock.calls[0]?.[0].buffer).toBe(raw.buffer);
+  outgoing.fill(0);
+  expect(mocks.invoke.mock.calls.find((c) => c[0] === "rpc_send")?.[1]).toEqual(raw);
+});
+test("trailing bytes fail before enqueue or delivery and only malformed input closes the connection", async () => {
+  const t = tauriTransport();
+  const received = vi.fn();
+  const state = vi.fn();
+  t.onFrame(received);
+  t.onState(state);
+  t.connect();
+  await flush();
+  const args = mocks.invoke.mock.calls.find((c) => c[0] === "rpc_attach")?.[1];
+  const invalid = Uint8Array.of(...jsonFrame({}), 0);
+  expect(() => t.send(invalid)).toThrow("Expected exactly one complete frame");
+  expect(mocks.invoke.mock.calls.some((c) => c[0] === "rpc_send")).toBe(false);
+  expect(state).toHaveBeenLastCalledWith("open");
+  args.onFrame.onmessage(invalid.buffer);
+  expect(received).not.toHaveBeenCalled();
+  expect(state).toHaveBeenLastCalledWith("closed");
+  t.close();
+});
 test("frame ownership is copied for both active and waiting invocations", async () => {
   const wait = deferred<void>();
   const t = tauriTransport();

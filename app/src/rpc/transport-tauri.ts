@@ -1,7 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Transport, TransportState } from "./client";
-import { decodeFrame } from "./frame";
+import { validateFrame } from "./frame";
 import { createOrderedSender } from "./orderedSender";
 
 interface TransportNotice {
@@ -128,7 +128,7 @@ export function tauriTransport(): Transport {
       try {
         if (!(buffer instanceof ArrayBuffer)) throw new Error("Binary frame required");
         frame = new Uint8Array(buffer);
-        decodeFrame(frame);
+        validateFrame(frame);
       } catch {
         failed(a);
         return;
@@ -184,7 +184,7 @@ export function tauriTransport(): Transport {
     send(frame) {
       const a = attachment;
       if (!active || !a?.open) throw new Error("Tauri transport is not open");
-      decodeFrame(frame);
+      validateFrame(frame);
       const owned = frame.slice();
       if (
         !a.sender?.enqueue(owned, (queued) => invoke("rpc_send", queued, { headers: { "x-devbox-attachment": a.id } }))

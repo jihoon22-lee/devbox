@@ -22,7 +22,8 @@ export function encodeFrame(f: Frame): Uint8Array {
   out.set(f.body, 9);
   return out;
 }
-export function decodeFrame(raw: Uint8Array): Frame {
+/** Validate exactly one complete frame without copying its body. */
+export function validateFrame(raw: Uint8Array): Pick<Frame, "kind" | "channel"> {
   if (raw.byteLength < 9) throw new Error("Frame shorter than header");
   const v = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
   const length = v.getUint32(0, true);
@@ -30,6 +31,10 @@ export function decodeFrame(raw: Uint8Array): Frame {
   const kind = v.getUint8(4),
     channel = v.getUint32(5, true);
   validate(kind, channel, length - 5);
+  return { kind, channel };
+}
+export function decodeFrame(raw: Uint8Array): Frame {
+  const { kind, channel } = validateFrame(raw);
   return { kind, channel, body: raw.slice(9) };
 }
 export function jsonFrame(msg: unknown, kind: FrameKind = FRAME.json): Uint8Array {
