@@ -32,6 +32,7 @@ vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({
     label: native.label,
     destroy: native.destroy,
+    onFocusChanged: async () => () => {},
     onCloseRequested: async (close: typeof native.close) => {
       native.close = close;
       return () => {
@@ -275,7 +276,10 @@ test("a terminal popout asks the main window for a new terminal in its shell's f
 test("the capture window has no new terminal shortcut", async () => {
   mount("capture", "/popout/capture");
   await waitFor(() => expect(useCommands.getState().items.has("go./tools")).toBe(true));
+  const input = await screen.findByRole("textbox", { name: "캡처할 내용" });
+  await waitFor(() => expect(input).toHaveFocus());
   await act(async () => {
+    fireEvent.keyDown(input, { code: "KeyT", ctrlKey: true, shiftKey: true });
     fireEvent.keyDown(window, { code: "KeyT", ctrlKey: true, shiftKey: true });
   });
   expect(native.emitTo).not.toHaveBeenCalled();
