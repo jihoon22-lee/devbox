@@ -98,7 +98,7 @@ test("a list that was read already attaches without waiting for the next reply",
   expect(await screen.findByText("view s2")).toBeVisible();
   expect(attached).toEqual(["s2"]);
   await userEvent.click(screen.getByRole("tab", { name: "s1" }));
-  // The new screen asks the list again, and attaches before the answer.
+  // A fresh live observation suffices to attach the new screen.
   expect(attached).toEqual(["s2", "s1"]);
 });
 

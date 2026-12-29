@@ -36,6 +36,44 @@ function expectHistory(lines: Array<string | undefined>, label = "history") {
 }
 
 describe("actual xterm initial history replay", () => {
+  it("keeps the same history for a selective erase in the first parser write only", async () => {
+    const f = fixture(5);
+    await f.write("\x1b[H\x1b[2Jone\x1b[H\x1b[?2Jtwo");
+    expect(f.lines()[0]).toBe("one");
+    expect(f.lines().at(-5)).toBe("two");
+    expect(f.terminal.buffer.active.baseY).toBe(1);
+    await f.write("\x1b[H\x1b[?2Jthree");
+    expect(f.terminal.buffer.active.baseY).toBe(1);
+    expect(f.lines().at(-5)).toBe("three");
+    expect(f.lines()).not.toContain("two");
+  });
+
+  it.each([false, true])("keeps renderer options on a blank first erase (padded: %s)", async (padded) => {
+    const f = fixture(5);
+    const modes: boolean[] = [];
+    // BEL observes the mode inside the same write, before written() resets it.
+    f.terminal.onBell(() => modes.push(Boolean(f.terminal.options.scrollOnEraseInDisplay)));
+    if (padded) await f.write(prefix() + "\r\n".repeat(4));
+    await f.write("\x1b[H\x1b[");
+    await f.write("2J\x07first\x1b[H\x1b[2Jsecond");
+    expect(modes).toEqual([false]);
+    if (padded) expectHistory(f.lines());
+    expect(f.terminal.buffer.active.baseY).toBe(padded ? 30 : 0);
+    expect(f.lines()).not.toContain("first");
+    expect(f.lines().at(-5)).toBe("second");
+  });
+
+  it.each([" ", "한"])("preserves even a single %j in the last row before the first erase", async (text) => {
+    const f = fixture(5);
+    await f.write(`${prefix()}${"\r\n".repeat(4)}\x1b[5;78H${text}\x1b[H`);
+    f.terminal.scrollToTop();
+    await f.write("\x1b[2Jlive");
+    const buffer = f.terminal.buffer.active;
+    expect(buffer.baseY).toBe(35);
+    expect(buffer.getLine(34)?.getCell(77)?.getChars()).toBe(text);
+    expect(f.lines().at(-5)).toBe("live");
+  });
+
   it("preserves history when the renderer grows beyond the daemon's initial grid", async () => {
     const f = fixture(9);
     // The daemon prepared a five-row grid; four padding rows no longer suffice.

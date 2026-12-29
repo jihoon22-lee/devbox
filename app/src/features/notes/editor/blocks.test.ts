@@ -8,6 +8,7 @@ import { documentId } from "../../documents/editorLayer";
 import { siblings, unitAt } from "../blocks/unit";
 import { noteLanguage, noteParser } from "../markdown/language";
 import { blocks, type Drawer, drawers, drawnAt, hiddenFolds, type Seen } from "./blocks";
+import { code } from "./drawn/code";
 import { foldAt, folds, setFold } from "./folds";
 import { front } from "./front";
 import { SafeWidget } from "./guard";
@@ -121,7 +122,7 @@ function given(state: EditorState, until = Number.POSITIVE_INFINITY) {
   return {
     drawn: state
       .facet(EditorView.decorations)
-      .map((set) => (typeof set === "function" ? [] : list(set)))
+      .map((set) => list(typeof set === "function" ? set(view) : set))
       .filter((found) => found.length),
     atoms: state
       .facet(EditorView.atomicRanges)
@@ -291,6 +292,75 @@ test("typing between folded callouts reads only nearby lines and shifts later fo
   expect(hiddenFolds(next)[511]!.to).toBe(before[511]!.to + 1);
 });
 
+test("restoring a dense edit layer reuses all callout and copy points outside the height map", () => {
+  const section = "> [!NOTE]- 제목\n> 본문\n\n~~~text\n값\n~~~\n\n";
+  const body = section.repeat(160);
+  const back = afresh(read(make(body + "![그림](a.png)", "many-points")));
+  const check = (state: EditorState, start: number, open: boolean) => {
+    const view = { state, viewport: { from: 0, to: state.doc.length } } as EditorView;
+    const middle = { state, viewport: { from: 1000, to: 1100 } } as EditorView;
+    const points: number[] = [];
+    const pictures: boolean[] = [];
+    let staticPoints = 0;
+    for (const source of state.facet(EditorView.decorations)) {
+      const set = typeof source === "function" ? source(view) : source;
+      // CodeMirror draws the offscreen selection lines too. Leave clipping and folds to its own drawing pass.
+      if (typeof source === "function") expect(source(middle)).toBe(set);
+      for (const at = set.iter(); at.value; at.next()) {
+        if (at.value.spec.block) {
+          expect(typeof source).not.toBe("function");
+          pictures.push(at.from === at.to);
+        } else if (at.from === at.to) {
+          if (typeof source !== "function") staticPoints++;
+          points.push(at.from);
+        }
+      }
+    }
+    expect(staticPoints).toBe(0);
+    expect(pictures).toEqual([open]);
+    expect(hiddenFolds(state)).toHaveLength(160);
+    expect(points).toHaveLength(480);
+    const positions = (n: number) => [n, n + section.indexOf("> 본문"), n + section.indexOf("~~~text") + 7];
+    expect(points.slice(0, 3)).toEqual(positions(start));
+    expect(points.slice(-3)).toEqual(positions(start + body.length - section.length));
+  };
+  check(back, 0, false);
+  check(back.update({ selection: { anchor: body.length - 5, head: 1 } }).state, 0, false);
+  const changed = back.update({ changes: { from: 0, insert: "앞\n\n" }, selection: { anchor: body.length + 5 } }).state;
+  check(read(changed), 3, true);
+});
+
+test("restoring a dense edit layer keeps height and line break hints from inline widgets", () => {
+  class Hint extends SafeWidget {
+    constructor(private readonly tall: boolean) {
+      super();
+    }
+    override get estimatedHeight() {
+      return this.tall ? 10 : -1;
+    }
+    override get lineBreaks() {
+      return this.tall ? 0 : 1;
+    }
+    draw() {
+      return document.createElement("span");
+    }
+    same(other: this) {
+      return this === other;
+    }
+  }
+  const hints = [new Hint(true), new Hint(false)];
+  vi.spyOn(code, "draw").mockImplementation((_, seen) =>
+    seen.name === "FencedCode" ? hints.map((widget, i) => Decoration.widget({ widget }).range(seen.from + i)) : null,
+  );
+  const state = read(make("> [!NOTE]+ 제목\n> 본문\n\n".repeat(160) + "~~~text\n값\n~~~"));
+  const fixed = [];
+  for (const set of state.facet(EditorView.decorations)) {
+    if (typeof set === "function") continue;
+    for (const at = set.iter(); at.value; at.next()) if (at.value.spec.widget) fixed.push(at.value.spec.widget);
+  }
+  expect(fixed).toEqual(hints);
+});
+
 test("dense folded callouts take one pass for drag boundaries and a binary search for a cursor", () => {
   const count = 1024;
   const state = read(make("> [!NOTE]- 제목\n> 본문\n\n".repeat(count)));
@@ -323,18 +393,78 @@ test("dense folded callouts take one pass for drag boundaries and a binary searc
   expect(hiddenFolds(inside.update({ selection: { anchor } }).state)).toEqual(hidden);
 });
 
-test("restoring the same note skips the full block walk, but a third note evicts the oldest", () => {
+test.each(["", "일반 문단 $& $1 [태그] (괄호)"])("restoring both decorated notes after %j", (plain) => {
+  const text = "> [!NOTE]- 제목\n> 본문\n\n".repeat(64);
+  const data = '~~~devbox-db\n{"id":"ops","name":"$& $1 [열]"}\n~~~';
+  const note = afresh(read(make(text, "blocks")));
+  const db = afresh(read(make(data, "database")));
+  const other = afresh(read(make(plain, "plain")));
+  expect(other.sliceDoc()).toBe(plain);
+  expect(given(other)).toEqual({ drawn: [], atoms: [], hidden: [] });
+  const draw = vi.spyOn(drawers[0]!, "draw");
+  const restore = (state: EditorState, source: string) => {
+    const back = afresh(state);
+    expect(back.sliceDoc()).toBe(source);
+    expect(given(back)).toEqual(given(state));
+  };
+  restore(note, text);
+  restore(db, data);
+  restore(other, plain);
+  expect(draw).not.toHaveBeenCalled();
+});
+
+test("restoring a long plain note skips the full block walk until a third plain note evicts it", () => {
+  const a = afresh(read(make("문단\n\n".repeat(300), "plain-large")));
+  const draw = vi.spyOn(drawers[0]!, "draw");
+  expect(given(afresh(a))).toEqual(given(a));
+  expect(draw).not.toHaveBeenCalled();
+  const b = afresh(read(make("다른 문단", "plain-next")));
+  draw.mockClear();
+  expect(given(afresh(a))).toEqual(given(a));
+  expect(draw).not.toHaveBeenCalled();
+  expect(given(afresh(b))).toEqual(given(b));
+  expect(draw).not.toHaveBeenCalled();
+  afresh(read(make("셋째 문단", "plain-third")));
+  draw.mockClear();
+  expect(given(afresh(a))).toEqual(given(a));
+  expect(draw).toHaveBeenCalledTimes(300);
+});
+
+test("restoring a note with only a closed heading keeps the plain note too", () => {
+  const note = read(make("# 제목\n\n본문", "heading"));
+  const closed = afresh(note.update({ effects: setFold.of({ at: 0, closed: true }) }).state);
+  expect(hiddenFolds(closed)).toHaveLength(1);
+  const plain = afresh(read(make("일반 문단", "paragraph")));
+  afresh(read(make("다른 문단", "paragraph-next")));
+  const draw = vi.spyOn(drawers[0]!, "draw");
+  expect(given(afresh(closed))).toEqual(given(closed));
+  expect(given(afresh(plain))).toEqual(given(plain));
+  expect(draw).not.toHaveBeenCalled();
+});
+
+test("restoring the same note skips the full block walk, but a third decorated note evicts the oldest", () => {
   const a = afresh(read(make("문단\n\n".repeat(300) + '~~~devbox-db\n{"id":"ops"}\n~~~', "a")));
-  const b = afresh(read(make("둘째 문서", "b")));
+  const b = afresh(read(make("> [!NOTE] 둘째 문서", "b")));
   const draw = vi.spyOn(drawers[0]!, "draw");
   const back = afresh(a);
   expect(given(back)).toEqual(given(a));
   expect(draw.mock.calls.length).toBe(0);
   afresh(b);
-  afresh(read(make("셋째 문서", "c")));
+  afresh(read(make("> [!NOTE] 셋째 문서", "c")));
   draw.mockClear();
   expect(given(afresh(a))).toEqual(given(a));
   expect(draw).toHaveBeenCalledTimes(301);
+});
+
+test("restoring a plain revision drops the previous decorations for that document", () => {
+  const note = afresh(read(make('~~~devbox-db\n{"id":"old"}\n~~~', "revision")));
+  const bare = note.update({ effects: slot.reconfigure([]) }).state;
+  const changed = bare.update({ changes: { from: 0, to: bare.doc.length, insert: "일반 문단" } }).state;
+  const plain = changed.update({ effects: slot.reconfigure(blocks) }).state;
+  expect(given(plain)).toEqual({ drawn: [], atoms: [], hidden: [] });
+  const draw = vi.spyOn(drawers[0]!, "draw");
+  expect(given(afresh(note))).toEqual(given(note));
+  expect(draw).toHaveBeenCalledTimes(1);
 });
 
 test("restoring a note after a change while hidden draws the new text and fold state", () => {

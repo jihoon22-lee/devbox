@@ -186,6 +186,13 @@ async fn read_only_ignores_input_size_and_resize_is_connection_owned() {
             .await
     );
     let other = fixture.0.client().await;
+    reader.finish_input().await.expect("reader FIN");
+    for (caller, stream_id) in [(&client, reader.id), (&other, owner.id)] {
+        let error = bounded(caller.call::<TerminalWaitInput>(&WaitTerminalInput { stream_id }))
+            .await
+            .expect_err("read-only or foreign stream");
+        assert!(error.to_string().contains("terminal.stream_unavailable"));
+    }
     let error = bounded(other.call::<TerminalResize>(&ResizeStream {
         stream_id: owner.id,
         cols: 50,
@@ -293,4 +300,62 @@ async fn invalid_size_and_unowned_tmux_session_are_typed_errors() {
     .await
     .expect_err("metadata ownership");
     assert!(error.to_string().contains("terminal.not_found"));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn wait_input_preserves_a_multi_frame_paste_across_immediate_handoff() {
+    let fixture = Fixture::start();
+    let client = fixture.0.client().await;
+    let other = fixture.0.client().await;
+    let paste = b"abcd".repeat(32 * 1024);
+    let terminal = bounded(client.call::<TerminalCreate>(&CreateSession {
+        project_id: None,
+        cwd: Some(fixture.0.home.path().display().to_string()),
+        title: None,
+        command: Some(format!(
+            "stty raw -echo; printf READY; head -c {} >paste; printf RECEIVED; exec sleep 60",
+            paste.len() + 1
+        )),
+        attach_zellij: None,
+    }))
+    .await
+    .expect("create");
+    let stream = fixture.attach(&client, &terminal.id, false).await;
+    let read = async |stream: &devbox_cli::client::ClientStream, marker: &[u8], phase: &str| {
+        let output = stream.read_until(marker, Duration::from_secs(5)).await;
+        assert!(
+            output.windows(marker.len()).any(|bytes| bytes == marker),
+            "missing test marker during {phase}"
+        );
+    };
+    read(&stream, b"READY", "initial attach").await;
+    bounded(stream.write(&paste)).await.expect("paste");
+    bounded(stream.finish_input()).await.expect("input FIN");
+    let reply = bounded(client.raw_call(
+        "terminal.wait_input",
+        serde_json::json!({"streamId":stream.id}),
+        None,
+    ))
+    .await
+    .expect("all queued input written to the PTY");
+    assert_eq!(reply, r#"{"drained":true}"#);
+    // Close immediately after the receipt. Waiting for the program first masks
+    // a race between the tmux client's final input and its teardown.
+    bounded(stream.close()).await.expect("release stream");
+    let error = bounded(client.call::<TerminalWaitInput>(&WaitTerminalInput {
+        stream_id: stream.id,
+    }))
+    .await
+    .expect_err("a closed stream cannot confirm old input");
+    assert!(error.to_string().contains("terminal.stream_unavailable"));
+
+    let next = fixture.attach(&other, &terminal.id, false).await;
+    read(&next, b"READY", "second attach").await;
+    bounded(next.write(b"z")).await.expect("second writer");
+    read(&next, b"RECEIVED", "delivery to the program").await;
+    let received = std::fs::read(fixture.0.home.path().join("paste")).expect("paste file");
+    assert_eq!(received.len(), paste.len() + 1);
+    assert!(received.starts_with(&paste) && received.last() == Some(&b'z'));
+    bounded(next.close()).await.expect("release second writer");
 }

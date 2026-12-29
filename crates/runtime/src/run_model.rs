@@ -156,13 +156,32 @@ pub struct RunDetail {
     pub cwd: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize, TS)]
+#[derive(Debug, Default, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-pub struct RunSummaryQuery {}
-#[derive(Debug, Serialize, Deserialize, TS)]
+pub struct RunSummaryQuery {
+    // Only the explicit diagnostics action requests the file scan.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub storage: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RunStorage {
+    pub rows: u64,
+    pub record_bytes: u64,
+    pub log_files: u64,
+    pub log_bytes: u64,
+    pub partial: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct RunSummary {
     pub rev: String,
     pub active: u32,
     pub active_services: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub storage: Option<RunStorage>,
 }

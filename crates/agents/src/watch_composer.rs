@@ -13,6 +13,10 @@ pub(crate) enum Region {
         end: usize,
     },
     Nothing,
+    /// A focused choice or shell picker is visible, but its last row
+    /// has not finished painting yet. This can block a send, never grant one.
+    Redrawing(&'static str),
+    Picker,
 }
 
 pub(crate) fn composer(hooks: Hooks) -> Option<fn(&str) -> Region> {
@@ -36,19 +40,115 @@ fn frame(rows: &[&str]) -> Option<(usize, usize)> {
     (top.trim_end() == bottom.trim_end()).then_some((upper, lower))
 }
 
+fn claude_trust_redrawing(rows: &[&str]) -> bool {
+    const YES: &str = "Yes, I trust this folder";
+    const CONTINUE: &str = "No, continue without these permissions";
+    let mut tail = rows
+        .iter()
+        .rev()
+        .map(|row| row.trim())
+        .filter(|row| !row.is_empty());
+    let Some(last) = tail.next() else {
+        return false;
+    };
+    // The cursor can appear before its label. The ordinary rule takes over
+    // on a complete Yes or Continue, but No, exit alone still needs a guard.
+    let partial = if let Some(label) = last.strip_prefix('❯') {
+        let label = label.trim_start();
+        "No, exit".starts_with(label)
+            || (label != CONTINUE && CONTINUE.starts_with(label))
+            || (label != YES && YES.starts_with(label) && tail.next() == Some("No, exit"))
+    } else {
+        last != YES && YES.starts_with(last) && tail.next() == Some("❯ No, exit")
+    };
+    partial
+        && tail
+            .take(20)
+            .take_while(|row| !rule(row))
+            .any(|row| row == "Accessing workspace:")
+}
+
 fn claude(capture: &str) -> Region {
     let rows: Vec<_> = capture.lines().collect();
-    if let Some((top, _)) = frame(&rows)
+    if claude_trust_redrawing(&rows) {
+        return Region::Redrawing(crate::family_patterns::REASON_TRUST);
+    }
+    if let Some((top, bottom)) = frame(&rows)
         && let Some(rest) = rows[top + 1].strip_prefix(['>', '❯'])
-        && rest.trim_matches([' ', '\t', '\u{a0}']).is_empty()
     {
-        return Region::Nothing;
+        if rest.trim_matches([' ', '\t', '\u{a0}']).is_empty() {
+            return Region::Nothing;
+        }
+        // An intact ordinary composer with its shortcut footer separates
+        // quoted choices and examples in the transcript from a live prompt.
+        if rest.starts_with(char::is_whitespace)
+            && rows[bottom + 1..]
+                .iter()
+                .any(|row| row.trim() == "? for shortcuts")
+        {
+            return Region::From(bottom + 1);
+        }
     }
     Region::LastRows
 }
 
+// The regular Pi rule needs both decline choices. Until then a focused
+// picker can consume Enter even if drawing stopped between complete rows.
+fn pi_trust_redrawing(rows: &[&str]) -> bool {
+    let Some(title) = rows
+        .iter()
+        .rposition(|r| r.trim() == "Trust project folder?")
+    else {
+        return false;
+    };
+    let mut lines = rows[title + 1..]
+        .iter()
+        .map(|r| r.trim())
+        .filter(|r| !r.is_empty());
+    let Some(first) = lines
+        .by_ref()
+        .take(20)
+        .take_while(|r| !rule(r))
+        .find(|r| *r == "Trust" || "→ Trust".starts_with(*r))
+    else {
+        return false;
+    };
+    let mut focused = match first {
+        "Trust" => false,
+        "→ Trust" => true,
+        // The cursor can be visible before any of the label is painted.
+        _ => return lines.next().is_none(),
+    };
+    for expected in [
+        "Trust parent folder",
+        "Trust (this session only)",
+        "Do not trust",
+        "Do not trust (this session only)",
+    ] {
+        let Some(row) = lines.next() else {
+            return focused;
+        };
+        let label = if let Some(text) = row.strip_prefix('→') {
+            focused = true;
+            text.trim_start()
+        } else {
+            row
+        };
+        if expected == "Trust parent folder" && label.starts_with("Trust parent folder (") {
+            continue;
+        }
+        if label != expected {
+            return focused && expected.starts_with(label) && lines.next().is_none();
+        }
+    }
+    false
+}
+
 fn pi(capture: &str) -> Region {
     let rows: Vec<_> = capture.lines().collect();
+    if pi_trust_redrawing(&rows) {
+        return Region::Redrawing(crate::family_patterns::REASON_TRUST);
+    }
     if let Some((top, bottom)) = frame(&rows)
         && rows[bottom + 1..].iter().any(|s| !s.trim().is_empty())
     {
@@ -58,6 +158,25 @@ fn pi(capture: &str) -> Region {
 }
 
 fn opencode(capture: &str) -> Region {
+    const SHELL_HINT: &str = "esc exit shell mode";
+    let shell = |row: &str| {
+        row.trim_start()
+            .strip_prefix('┃')
+            .is_some_and(|label| label.trim() == "Shell")
+    };
+    // Before the corner appears, the last row is a mode label only in
+    // the editor frame. A quoted Shell row by itself is not enough.
+    let mut tail = capture.trim_end().lines().rev().map(str::trim);
+    let last = tail.next().unwrap_or_default();
+    let previous = tail.next().unwrap_or_default();
+    let partial_label = previous.starts_with('┃')
+        && last
+            .strip_prefix('┃')
+            .map(str::trim)
+            .is_some_and(|label| !label.is_empty() && "Shell".starts_with(label));
+    if partial_label || (last == "╹" && shell(previous)) {
+        return Region::Redrawing(crate::family_patterns::REASON_SHELL);
+    }
     let rows: Vec<_> = capture.lines().collect();
     if let Some(end) = rows
         .iter()
@@ -65,6 +184,16 @@ fn opencode(capture: &str) -> Region {
         && end > 0
         && rows[end - 1].trim_start().starts_with('┃')
     {
+        // Shell and the bottom border can appear before the first hint
+        // character. A complete hint is handled by the ordinary shell rule.
+        let hint = rows[end + 1..]
+            .iter()
+            .map(|s| s.trim())
+            .rfind(|s| !s.is_empty())
+            .unwrap_or_default();
+        if shell(rows[end - 1]) && hint != SHELL_HINT && SHELL_HINT.starts_with(hint) {
+            return Region::Redrawing(crate::family_patterns::REASON_SHELL);
+        }
         return Region::From(end + 1);
     }
     Region::LastRows
@@ -77,6 +206,104 @@ fn status(row: &str) -> bool {
             || row.contains(" · ~/")
             || row.contains("% context left")
             || row.trim().split(" · ").any(|item| item == "Ready"))
+}
+
+fn picker_number(choice: &str) -> Option<u16> {
+    let (number, label) = choice.split_once(". ")?;
+    if label.is_empty() {
+        return None;
+    }
+    number.parse().ok()
+}
+
+fn picker_alternative(row: &str) -> Option<u16> {
+    row.split("  ")
+        .skip(1)
+        .find_map(|column| picker_number(column.trim_start()))
+}
+
+// A centered picker can have a normal-looking composer below it.
+// Require both the adjacent control footer and a focused numbered choice.
+// An older picker followed by transcript output no longer owns the prompt.
+fn picker_above(rows: &[&str]) -> bool {
+    const FOOTER: &str = "enter select · esc back";
+    const PLAN: &str = "Implement this plan?";
+    let mut lines = rows
+        .iter()
+        .rev()
+        .map(|r| r.trim_end())
+        .filter(|r| !r.is_empty());
+    let Some(footer) = lines.next().and_then(|row| row.strip_suffix(FOOTER)) else {
+        return false;
+    };
+    let lines = lines
+        .take(24)
+        .take_while(|row| !rule(row) && !row.ends_with(FOOTER));
+    // An earlier turn's numbered list or title cannot corroborate a
+    // quotation in this reply. A prompt visible behind an option, or
+    // without a reply below it, need not mark a separate turn.
+    let mut answered = false;
+    let current_rows = lines
+        .clone()
+        .take_while(|row| {
+            answered |= row.starts_with("• ");
+            if answered && let Some(prompt) = row.strip_prefix("› ") {
+                return prompt.contains("› ")
+                    || row.ends_with(PLAN)
+                    || picker_alternative(row).is_some();
+            }
+            true
+        })
+        .count();
+    // A request may show through between two choices. Only consider the
+    // item directly above it. Compare plain margins exactly, but do not
+    // estimate the width of text showing through either margin.
+    let above_request = lines.clone().nth(current_rows + 1).and_then(|row| {
+        let option = row.trim_start();
+        if let Some(number) = picker_number(option) {
+            let margin = row.strip_suffix(option)?;
+            return (margin.starts_with("   ") && (!footer.trim().is_empty() || margin == footer))
+                .then_some(number);
+        }
+        picker_alternative(row)
+    });
+    let current = lines.clone().take(current_rows);
+    // The reply can show through behind either row. Its old numbered
+    // request at the left edge must not count as the focused option.
+    let mut reply = !footer.trim().is_empty();
+    for (index, row) in lines.enumerate() {
+        reply |= row.starts_with("• ");
+        let Some((left, choice)) = row.rsplit_once("› ") else {
+            continue;
+        };
+        if reply && left.is_empty() {
+            continue;
+        }
+        let Some(selected) = picker_number(choice) else {
+            continue;
+        };
+        if index < current_rows && left.trim().is_empty() && footer.trim().is_empty() {
+            return true;
+        }
+        if index < current_rows
+            && left.ends_with("  ")
+            && (footer.starts_with("   ") || !footer.trim().is_empty())
+            && above_request.is_some_and(|number| number < selected)
+        {
+            return true;
+        }
+        // Text behind the picker can include wide or combining characters.
+        // Look for its title or a different option after the two-space
+        // cursor gutter instead of inferring terminal columns from text.
+        if current.clone().any(|other| {
+            other != row
+                && (other.ends_with(PLAN)
+                    || picker_alternative(other).is_some_and(|number| number != selected))
+        }) {
+            return true;
+        }
+    }
+    false
 }
 
 fn codex_region(capture: &str) -> Region {
@@ -118,7 +345,9 @@ fn codex_region(capture: &str) -> Region {
         .next()
         .is_some_and(|word| word.starts_with(['!', '/', '?', '#', '@', '$']))
         || words.any(|word| word.starts_with(['@', '$']));
-    if question || menu {
+    if picker_above(&rows[..top]) {
+        Region::Picker
+    } else if question || menu {
         Region::LastRows
     } else {
         Region::CodexDraft { top, end }

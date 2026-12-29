@@ -7,6 +7,9 @@ use devbox_core::HubMessage;
 use devbox_harness::adapter::ChatContent;
 use serde_json::json;
 
+#[path = "pending_cost_tests.rs"]
+mod pending_cost;
+
 fn page(id: &str) -> GetTimeline {
     GetTimeline {
         resume: vec![],

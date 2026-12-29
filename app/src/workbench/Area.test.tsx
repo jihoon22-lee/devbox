@@ -1,20 +1,26 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { create } from "zustand";
 import { useToasts } from "../ui";
 import { watchInput } from "./input";
 import { KINDS } from "./kinds";
+import type { Label } from "./labels";
 import { closePane, detachPane, findPane, mergeTab, movePane, retarget } from "./layout";
 import { closeTargets, newTab, openTarget } from "./open";
 import { resetWorkbench, useWorkbench } from "./store";
 import { change, fakeKinds, mounts, renderArea, run, section } from "./test-kinds";
 
-const names = vi.hoisted(() => new Map<string, { title: string; project?: string; folder?: string; mark?: string }>());
+// As with the query results, changing a title notifies the row independently of switching tabs.
+const useNames = create<Map<string, Label>>(() => new Map());
+const rename = (key: string, label: Label) =>
+  act(() => useNames.setState((names) => new Map(names).set(key, label), true));
 vi.mock("./labels", async (original) => {
   const real = await original<typeof import("./labels")>();
   return {
     ...real,
     useLabels: (targets: Parameters<typeof real.useLabels>[0]) => {
       const labels = real.useLabels(targets);
+      const names = useNames();
       for (const [key, label] of names) if (labels.has(key)) labels.set(key, label);
       return labels;
     },
@@ -25,7 +31,7 @@ beforeEach(() => {
   resetWorkbench();
   localStorage.clear();
   mounts.clear();
-  names.clear();
+  useNames.setState(new Map(), true);
   useToasts.setState({ items: [] });
 });
 
@@ -93,15 +99,16 @@ test("only the panes of the active tab are in the document", () => {
 });
 
 test("tabs with the same title carry the project, then the folder, until one closes", () => {
-  names.set("run:A", { title: "web", project: "alpha" });
-  names.set("run:B", { title: "web", project: "beta" });
+  rename("run:A", { title: "web", project: "alpha" });
+  rename("run:B", { title: "web", project: "beta" });
   renderArea();
   open(run("A"));
   expect(tabs()[0]).toHaveAccessibleName("web");
   open(run("B"));
   expect(tabs().map((tab) => tab.textContent)).toEqual(["web · alpha", "web · beta"]);
-  names.set("run:B", { title: "web", project: "alpha", folder: "two" });
-  names.set("run:A", { title: "web", project: "alpha", folder: "one" });
+  rename("run:B", { title: "web", project: "alpha", folder: "two" });
+  rename("run:A", { title: "web", project: "alpha", folder: "one" });
+  expect(tabs().map((tab) => tab.textContent)).toEqual(["web · alpha · one", "web · alpha · two"]);
   open(run("A"));
   expect(tabs().map((tab) => tab.textContent)).toEqual(["web · alpha · one", "web · alpha · two"]);
   act(() => screen.getByRole("button", { name: "web · alpha · two 닫기" }).click());
@@ -109,7 +116,7 @@ test("tabs with the same title carry the project, then the folder, until one clo
 });
 
 test("a tab of several panes counts the others, and each pane has its name and header", () => {
-  names.set("run:A", { title: "서버", project: "alpha" });
+  rename("run:A", { title: "서버", project: "alpha" });
   renderArea();
   open(run("A"));
   expect(screen.queryByRole("button", { name: "서버 칸 닫기" })).toBeNull();

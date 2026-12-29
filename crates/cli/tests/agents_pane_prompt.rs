@@ -15,6 +15,8 @@ const NETWORK: &str =
 const RESUME_GOAL: &str =
     include_str!("../../agents/tests/fixtures/codex-0.166.0/dialog-resume-goal-200x50.txt");
 const PI_TRUST: &str = include_str!("../../agents/tests/fixtures/pi-1.3.0/trust.txt");
+const OPENCODE_SHELL: &str =
+    include_str!("../../agents/tests/fixtures/opencode-1.19.3/shell-mode.txt");
 const CLAUDE_TRUST: &str = include_str!("../../agents/tests/fixtures/claude-2.1.308/trust.txt");
 const CLAUDE_WORKING: &str = include_str!("../../agents/tests/fixtures/claude-2.1.308/working.txt");
 const TEXT: &str = "owned-pane-check-instruction";
@@ -31,6 +33,13 @@ while IFS= read -r line; do printf '%s\n' "$line" >> "$HOME/received"; done
 const FAKE_PI: &str = r#"#!/usr/bin/env bash
 touch "$HOME/fake-pi-started"
 "$DEVBOX_BIN" agent event --from pi '{"v":1,"event":"ready"}'
+cat "$HOME/screen.txt"
+while IFS= read -r line; do printf '%s\n' "$line" >> "$HOME/received"; done
+"#;
+
+const FAKE_OPENCODE: &str = r#"#!/usr/bin/env bash
+if [ "$1" = --help ]; then exit 0; fi
+touch "$HOME/fake-opencode-started"
 cat "$HOME/screen.txt"
 while IFS= read -r line; do printf '%s\n' "$line" >> "$HOME/received"; done
 "#;
@@ -181,6 +190,20 @@ async fn a_send_cannot_answer_a_codex_dialog_drawn_in_the_middle_of_the_screen()
 }
 
 #[tokio::test]
+async fn a_reply_beside_a_centered_codex_picker_cannot_let_a_send_through() {
+    let picker = concat!(
+        "# fixture\n---\n                   Implement this plan?\n",
+        "                 › 1. Yes, implement this plan\n                   2. No\n",
+        "                   enter select · esc back\n\n────────────\n› Ask\n────────────\n  model · /test\n"
+    );
+    for marker in ["             › 1.", "               enter select"] {
+        let shown = picker.replace(&format!("    {marker}"), &format!("• OK{marker}"));
+        assert_ne!(shown, picker);
+        prompt_refuses_the_send(&shown, "model · /test", None).await;
+    }
+}
+
+#[tokio::test]
 async fn a_send_cannot_answer_the_pi_trust_question_before_the_watcher_reports_it() {
     // pi said it is ready, so only the pane holds the send back. The selection is still on
     // "Trust", which Enter would save for good.
@@ -201,6 +224,73 @@ async fn a_send_cannot_answer_the_pi_trust_question_before_the_watcher_reports_i
         "{refused:?}"
     );
     assert_nothing_sent(&d, &client, &id).await;
+}
+
+async fn partial_prompt_refuses_send(tool: &str, script: &str, shown: &str, last_row: &str) {
+    let (d, client, id) = showing_as(tool, script, shown, last_row, "load-buffer", None).await;
+    let refused = send(&client, &id).await.expect_err("send during redraw");
+    assert!(
+        matches!(&refused, ClientError::Rpc { code, .. } if code == "agents.awaiting_input"),
+        "{tool}: {refused:?}"
+    );
+    assert_nothing_sent(&d, &client, &id).await;
+}
+
+#[tokio::test]
+async fn a_send_cannot_answer_a_partial_pi_trust_picker() {
+    let (shown, _) = PI_TRUST
+        .split_once("\n   Trust (this session only)")
+        .expect("parent folder choice already drawn");
+    partial_prompt_refuses_send(
+        "pi",
+        FAKE_PI,
+        shown,
+        "Trust parent folder (/tmp/devbox-pi-fixture)",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_send_cannot_enter_opencode_before_the_shell_border() {
+    let (shown, _) = OPENCODE_SHELL.split_once("\n╹").expect("shell mode");
+    partial_prompt_refuses_send("opencode", FAKE_OPENCODE, shown, "┃  Shell").await;
+    let first = shown.strip_suffix("hell").expect("first mode letter");
+    partial_prompt_refuses_send("opencode", FAKE_OPENCODE, first, "┃  S").await;
+}
+
+#[tokio::test]
+async fn a_send_cannot_answer_claude_before_the_trust_choice() {
+    let (shown, _) = CLAUDE_TRUST.split_once("\n   Yes,").expect("first choice");
+    partial_prompt_refuses_send("claude", FAKE_CLAUDE, shown, "❯ No, exit").await;
+    let first = shown.strip_suffix(" No, exit").expect("first focus marker");
+    partial_prompt_refuses_send("claude", FAKE_CLAUDE, first, "❯").await;
+}
+
+#[tokio::test]
+async fn a_send_cannot_enter_a_partial_opencode_shell_prompt() {
+    let shown = OPENCODE_SHELL
+        .trim_end()
+        .strip_suffix(" shell mode")
+        .expect("pause at esc exit");
+    partial_prompt_refuses_send("opencode", FAKE_OPENCODE, shown, "esc exit").await;
+}
+
+#[tokio::test]
+async fn an_early_partial_pi_trust_choice_refuses_send() {
+    let (first, _) = PI_TRUST
+        .split_once("\n   Trust parent folder")
+        .expect("first choice");
+    let shown = first.strip_suffix('t').expect("pause at → Trus");
+    partial_prompt_refuses_send("pi", FAKE_PI, shown, "→ Trus").await;
+}
+
+#[tokio::test]
+async fn an_early_partial_opencode_shell_hint_refuses_send() {
+    let shown = OPENCODE_SHELL
+        .trim_end()
+        .strip_suffix("t shell mode")
+        .expect("pause at esc exi");
+    partial_prompt_refuses_send("opencode", FAKE_OPENCODE, shown, "esc exi").await;
 }
 
 #[tokio::test]

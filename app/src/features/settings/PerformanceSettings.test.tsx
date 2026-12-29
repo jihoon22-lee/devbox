@@ -1,36 +1,15 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { RpcProvider } from "../../rpc/RpcProvider";
-import { ProjectDataProvider } from "../projects/ProjectData";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useCurrentProject } from "../projects/store";
 import { ProjectWire, projects } from "../projects/test-wire";
 import { recordSearch } from "../search/timings";
-import { useSettingsUi } from "./open";
-import { SettingsPage } from "./SettingsPage";
+import { history, method, mount, region, sample } from "./performance-fixture";
 
 const native = vi.hoisted(() => ({ invoke: vi.fn(), label: "main" }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: native.invoke }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: native.label }) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 
-const method = "system.performance";
-const sample = { cpuPercent: 136.25, rssBytes: 40 * 1024 * 1024, sampleMs: 530 };
-const region = (name: string) => within(screen.getByRole("region", { name }));
-function mount(wire = new ProjectWire()) {
-  useSettingsUi.getState().setTab("performance");
-  render(
-    <RpcProvider client={wire.client}>
-      <ProjectDataProvider>
-        <SettingsPage />
-      </ProjectDataProvider>
-    </RpcProvider>,
-  );
-  return wire;
-}
-
 afterEach(() => {
-  cleanup();
-  useCurrentProject.getState().set(undefined);
-  useSettingsUi.getState().setTab("general");
   native.invoke.mockReset();
   native.label = "main";
   Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
@@ -200,14 +179,35 @@ test("ten unacknowledged timeouts settle locally and release every diagnostic re
       const result = calls.mock.results[last];
       if (!result || result.type !== "return") throw Error("Expected a pending sample");
       void result.value.catch((error: { code: string }) => settled.push(error.code));
+      if (i) {
+        // A fixed delay equal to the usual sampling interval cannot establish that the CPU read has finished.
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(1000);
+        });
+        expect(wire.requests(history)).toHaveLength(i - 1);
+      }
       await act(async () => {
         await vi.advanceTimersByTimeAsync(5100);
       });
+      expect(wire.requests(history)).toHaveLength(i);
+      if (i) {
+        const id = wire.request(method, i).id;
+        await act(async () => wire.deliver({ type: "response", id, result: sample }));
+        expect(region("데몬 자원").getByRole("alert")).toHaveTextContent("시간이 초과");
+        expect(wire.requests(history)).toHaveLength(i);
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(5100);
+        });
+      }
     }
     expect(wire.requests(method)).toHaveLength(10);
-    expect(wire.sent.filter((item) => item.type === "cancel")).toHaveLength(10);
+    expect(wire.requests(history)).toHaveLength(9);
+    const requests = [...wire.requests(method), ...wire.requests(history)];
+    const cancelled = wire.sent.filter((item) => item.type === "cancel");
+    expect(cancelled).toHaveLength(requests.length);
+    expect(new Set(cancelled.map(({ id }) => id))).toEqual(new Set(requests.map(({ id }) => id)));
     const pending = Reflect.get(wire.client, "pending") as Map<unknown, unknown>;
-    expect(wire.requests(method).filter(({ id }) => pending.has(id))).toHaveLength(0);
+    expect(requests.filter(({ id }) => pending.has(id))).toHaveLength(0);
     expect(settled).toEqual(Array(10).fill("cancelled"));
     expect(wire.client.diagnostics().rpc).toMatchObject({ failed: 0, cancelled: 0 });
   } finally {

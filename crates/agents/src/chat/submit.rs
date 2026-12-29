@@ -82,12 +82,11 @@ pub(super) fn check_content(
 
 /// Room for `content` among the reservations; `replaces` is the one it takes the place of.
 pub(super) fn check_room(
-    c: &Connection,
-    chat: &str,
+    rows: &[InstructionRow],
     content: &ChatContent,
     replaces: Option<&str>,
 ) -> std::result::Result<(), Refusal> {
-    let waiting: usize = chats::unfinished(c, chat)?
+    let waiting: usize = rows
         .iter()
         .filter(|row| row.state == InstructionState::Queued && Some(row.id.as_str()) != replaces)
         .filter_map(|row| row.stored.as_ref())
@@ -189,7 +188,7 @@ fn store_send(
             }
             again::room(tx, &chat.id)?.map_err(AgentsError::from)?;
         }
-        SubmitHow::Queue => check_room(tx, &chat.id, &p.content, None)?,
+        SubmitHow::Queue => check_room(&rows, &p.content, None)?,
         SubmitHow::Steer { turn } => {
             if task.delegated_by.is_some() && crate::delegation::stop::pending(tx, &chat.id)? {
                 return Err(AgentsError::TurnOver {}.into());

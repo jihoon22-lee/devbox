@@ -66,11 +66,21 @@ fn opened(e: Errno) -> ScopeError {
     }
 }
 
+fn internal_component(part: &[u8]) -> bool {
+    part.starts_with(b".devbox-tmp-") || part == b".trash" || part == b".git"
+}
+
 /// True when any component is a devbox temp file, `.trash` or `.git`. Trees, watch,
-/// note indexes, search and link rewriting all filter with this (CV-F06).
+/// note indexes, search and link rewriting all use this component policy (CV-F06).
 pub fn is_internal(rel: &str) -> bool {
-    rel.split('/')
-        .any(|c| c.starts_with(".devbox-tmp-") || c == ".trash" || c == ".git")
+    rel.as_bytes().split(|&b| b == b'/').any(internal_component)
+}
+
+/// Check a slash-separated name for empty, hidden and internal components in one pass.
+pub fn has_only_visible_components(rel: &str) -> bool {
+    rel.as_bytes()
+        .split(|&b| b == b'/')
+        .all(|c| !c.is_empty() && c[0] != b'.' && !internal_component(c))
 }
 
 /// `.trash/<rest>` where `<rest>` has no other internal component.

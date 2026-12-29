@@ -3,7 +3,7 @@ use crate::{AttachSession, TerminalError, attach::pty_error, tmux::Tmux};
 use devbox_protocol::Fail;
 use portable_pty::CommandBuilder;
 use std::{process::Stdio, time::Duration};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 pub(crate) fn viewport_padding(history: &[u8], rows: u16) -> Vec<u8> {
     if history.is_empty() {
@@ -16,11 +16,65 @@ pub(crate) fn viewport_padding(history: &[u8], rows: u16) -> Vec<u8> {
 pub(crate) struct GridClient {
     child: tokio::process::Child,
     drain: tokio::task::JoinHandle<()>,
+    marker: String,
+    replies: tokio::sync::mpsc::Receiver<String>,
+    pub extended_keys: bool,
 }
 impl GridClient {
     pub async fn stop(&mut self) {
         let _ = self.child.kill().await;
         self.drain.abort();
+    }
+    async fn send(&mut self, command: String) -> std::io::Result<()> {
+        self.child
+            .stdin
+            .as_mut()
+            .expect("piped resize input")
+            .write_all(command.as_bytes())
+            .await
+    }
+    /// Ask only for PIDs in the exact session and a size + match bit for our
+    /// buffer. A truncated sample falls back to the raw reader.
+    async fn empty_history(&mut self, pid: u32, history: &History) -> Option<bool> {
+        let buffer = &history.buffer;
+        let owned = format!("#{{==:#{{buffer_name}},{buffer}}}");
+        let matches = format!("#{{==:#{{buffer_sample}},{buffer}}}");
+        self.send(format!(
+            "list-clients -t {} -F '{marker} #{{client_pid}}' ; \
+             list-buffers -F '#{{?{owned},{marker} size #{{buffer_size}} {matches},}}' ; \
+             display-message -p '{marker} done'\n",
+            history.target,
+            marker = self.marker
+        ))
+        .await
+        .ok()?;
+        let pid = pid.to_string();
+        let sentinel = format!("size {} 1", buffer.len());
+        let mut attached = false;
+        let mut empty = false;
+        while let Some(reply) = self.replies.recv().await {
+            if reply == "done" {
+                return attached.then_some(empty);
+            }
+            attached |= reply == pid;
+            empty |= reply == sentinel;
+        }
+        None
+    }
+    async fn remove_sentinel(&mut self, buffer: &str) -> Result<(), Fail<TerminalError>> {
+        // On tmux 3.2a a missing -b makes delete-buffer remove the newest
+        // unrelated buffer. Check the known sentinel again in the same queue:
+        // show-buffer fails on a missing name and skips the deletion.
+        self.send(format!(
+            "show-buffer -b {buffer} ; delete-buffer -b {buffer} ; display-message -p '{} deleted'\n",
+            self.marker
+        ))
+        .await
+        .map_err(pty_error)?;
+        if self.replies.recv().await.as_deref() != Some("deleted") {
+            return Err(pty_error("history sentinel cleanup failed"));
+        }
+        Ok(())
     }
 }
 impl Drop for GridClient {
@@ -32,47 +86,60 @@ impl Drop for GridClient {
 
 pub(crate) struct History {
     tmux: Tmux,
+    target: String,
     buffer: String,
 }
 impl History {
-    pub fn new(tmux: &Tmux) -> Self {
+    pub fn new(tmux: &Tmux, id: &str) -> Self {
         Self {
             tmux: tmux.clone(),
+            target: format!("={id}"),
             buffer: format!("devbox-history-{}", uuid::Uuid::new_v4().simple()),
         }
     }
-    pub fn queue(&self, command: &mut CommandBuilder, p: &AttachSession) {
-        // tmux ignores empty paste buffers. The one-byte sentinel is replaced
-        // only when scrollback exists; capture -E -1 with zero history includes
-        // visible row zero and would duplicate it in the prefill.
+    pub fn queue(&self, command: &mut CommandBuilder, read_only: bool) {
+        // capture -E -1 with zero history includes visible row zero. Store a
+        // unique sentinel instead, distinct even from a single wrapped space.
         command.args([
             "if-shell",
             "-F",
             "-t",
-            &format!("={}:", p.id),
+            &format!("{}:", self.target),
             "#{history_size}",
         ]);
         command.arg(format!(
-            "capture-pane -e -J -S -2000 -E -1 -b {} -t ={}:",
-            self.buffer, p.id
+            "capture-pane -e -J -S -2000 -E -1 -b {} -t {}:",
+            self.buffer, self.target
         ));
-        command.arg(format!("set-buffer -b {} ' '", self.buffer));
+        command.arg(format!("set-buffer -b {0} {0}", self.buffer));
         command.args([";", "attach"]);
-        if p.read_only {
+        if read_only {
             command.args(["-f", "read-only,ignore-size"]);
         }
-        command.args(["-t", &format!("={}", p.id)]);
+        command.args(["-t", &self.target]);
     }
     pub async fn read(
         &self,
         pid: u32,
         pty: &tokio::io::unix::AsyncFd<impl std::os::fd::AsRawFd>,
+        grid: Option<&mut GridClient>,
     ) -> Result<Vec<u8>, Fail<TerminalError>> {
         tokio::time::timeout(Duration::from_secs(10), async {
             // Avoid racing the attach client's startup with a speculative list-clients.
             // Leave the first redraw queued and still verify the PID: an error can also
             // make the PTY readable.
             pty.readable().await.map_err(pty_error)?.retain_ready();
+            // Only the control client can acknowledge an empty snapshot without
+            // a new process. Always fetch real history through a raw pipe.
+            if let Some(grid) = grid
+                && let Some(empty) = grid.empty_history(pid, self).await
+            {
+                if empty {
+                    grid.remove_sentinel(&self.buffer).await?;
+                    return Ok(Vec::new());
+                }
+                return self.take_buffer().await;
+            }
             // The server drains capture+attach without yielding. The named buffer is
             // immutable, so we can fetch it while checking the client, but release
             // nothing to the stream until both have succeeded.
@@ -87,7 +154,7 @@ impl History {
         loop {
             let clients = self
                 .tmux
-                .run(&["list-clients", "-F", "#{client_pid}"])
+                .run(&["list-clients", "-t", &self.target, "-F", "#{client_pid}"])
                 .await
                 .map_err(pty_error)?;
             if clients.lines().any(|line| line == pid) {
@@ -97,23 +164,13 @@ impl History {
         }
     }
     async fn take_buffer(&self) -> Result<Vec<u8>, Fail<TerminalError>> {
-        let save = [
-            "save-buffer",
-            "-b",
-            &self.buffer,
-            "-",
-            ";",
-            "delete-buffer",
-            "-b",
-            &self.buffer,
-        ];
         let value = loop {
-            if let Ok(value) = self.tmux.output(&save).await {
+            if let Ok(value) = self.tmux.take_buffer(&self.buffer).await {
                 break value;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         };
-        if value == b" " {
+        if value == self.buffer.as_bytes() {
             return Ok(vec![]);
         }
         let mut bytes = Vec::with_capacity(value.len());
@@ -126,23 +183,11 @@ impl History {
         Ok(bytes)
     }
     pub async fn remove(&self) {
-        let _ = self.tmux.run(&["delete-buffer", "-b", &self.buffer]).await;
+        self.tmux.discard_buffer(&self.buffer).await;
     }
     pub fn remove_sync(&self) {
-        let Ok(mut child) = std::process::Command::new("tmux")
-            .args([
-                "-L",
-                self.tmux.socket(),
-                "delete-buffer",
-                "-b",
-                &self.buffer,
-            ])
-            .env_remove("TMUX")
-            .env_remove("TMUX_TMPDIR")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-        else {
+        let mut command = self.tmux.discard_command(&self.buffer).into_std();
+        let Ok(mut child) = command.spawn() else {
             return;
         };
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
@@ -202,12 +247,15 @@ pub(crate) async fn prepare_grid(
         return Ok(None);
     }
     let marker = format!("devbox-grid-ready-{}", uuid::Uuid::new_v4().simple());
+    // A stale DB row must not let attach start an empty server outside the managed unit.
     let mut child = tokio::process::Command::new("tmux")
-        .args(["-L", tmux.socket(), "-f"])
+        .args(["-NL", tmux.socket(), "-f"])
         .arg(tmux.conf())
         .args([
             "-C",
             "attach",
+            "-f",
+            "no-output",
             "-t",
             &format!("={}", p.id),
             ";",
@@ -217,7 +265,7 @@ pub(crate) async fn prepare_grid(
             ";",
             "display-message",
             "-p",
-            &marker,
+            &format!("{marker} #{{session_name}} #{{version}}"),
         ])
         .env_remove("TMUX")
         .env_remove("TMUX_TMPDIR")
@@ -241,8 +289,14 @@ pub(crate) async fn prepare_grid(
             if line.starts_with("%error ") {
                 return Err(pty_error("resize client command failed"));
             }
-            if line.trim_end() == marker {
-                return Ok(());
+            if let Some(report) = line.trim_end().strip_prefix(&marker)
+                && let Some(fields) = report.strip_prefix(' ')
+            {
+                let (session, version) = fields.split_once(' ').unwrap_or((fields, ""));
+                if session != p.id {
+                    return Err(TerminalError::NotFound { id: p.id.clone() }.into());
+                }
+                return Ok(crate::tmux::supports_extended_keys(version));
             }
         }
     });
@@ -252,16 +306,39 @@ pub(crate) async fn prepare_grid(
         _ = closed.cancelled() => Err(TerminalError::StreamUnavailable {}.into()),
         result = ready => result.map_err(pty_error).and_then(|result| result),
     };
-    if let Err(error) = result {
-        let _ = child.kill().await;
-        return Err(error);
-    }
+    let extended_keys = match result {
+        Ok(enabled) => enabled,
+        Err(error) => {
+            let _ = child.kill().await;
+            return Err(error);
+        }
+    };
     // Keep the control client's stdout open and drained until PTY capture+attach
     // has completed; dropping it early could detach and undo the prepared grid.
+    let prefix = format!("{marker} ");
+    let (reports, replies) = tokio::sync::mpsc::channel(4);
     let drain = tokio::spawn(async move {
+        let mut line = String::new();
+        while let Ok(1..) = read_bounded_line(&mut output, &mut line, MAX_CONTROL_LINE).await {
+            if line.starts_with("%error ") {
+                break;
+            }
+            if let Some(reply) = line.trim_end().strip_prefix(&prefix)
+                && reports.send(reply.to_owned()).await.is_err()
+            {
+                break;
+            }
+        }
+        drop(reports);
         let _ = tokio::io::copy(&mut output, &mut tokio::io::sink()).await;
     });
-    Ok(Some(GridClient { child, drain }))
+    Ok(Some(GridClient {
+        child,
+        drain,
+        marker,
+        replies,
+        extended_keys,
+    }))
 }
 
 #[cfg(test)]

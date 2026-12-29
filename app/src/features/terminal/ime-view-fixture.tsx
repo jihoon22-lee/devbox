@@ -15,6 +15,10 @@ vi.mock("@xterm/addon-webgl", () => ({}));
 vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
 const { Terminal } = await import("@xterm/xterm");
 const { TerminalView } = await import("./TerminalView");
+export function installTerminalClient(next: object) {
+  client = next;
+  return { Terminal, TerminalView };
+}
 export const advance = (ms = 1) =>
   act(async () => {
     await vi.advanceTimersByTimeAsync(ms);

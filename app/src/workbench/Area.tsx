@@ -15,7 +15,7 @@ import { departed } from "./PaneFrame";
 import { PaneTree } from "./PaneTree";
 import { PaneContext } from "./pane";
 import { useWorkbench } from "./store";
-import { TabStrip } from "./TabStrip";
+import { type TabSet, TabStrip } from "./TabStrip";
 import { targetKey } from "./target";
 import s from "./workbench.module.css";
 
@@ -29,13 +29,30 @@ function WatchWindow() {
 const NO_TAB = { active: true, holdsFocus: () => true };
 const nowhere = () => !document.activeElement || document.activeElement === document.body;
 
-/** The body of the main window: a row of tabs, and the panes of the active one. */
+/** The body of the main window. A switch alone changes neither the set of labels to read nor the move dialog. */
 export function Area({ kinds = KINDS }: { kinds?: PaneKinds }) {
-  const layout = useWorkbench((state) => state.layout);
-  const labels = useLabels(layout.tabs.flatMap((tab) => targetsIn(tab.root)));
-  const tab = layout.tabs.find((tab) => tab.id === layout.active);
+  const tabs = useWorkbench((state) => state.layout.tabs);
+  const labels = useLabels(tabs.flatMap((tab) => targetsIn(tab.root)));
   const id = useId();
   const ids = { tab: (tabId: string) => `${id}tab-${tabId}`, panel: `${id}panel` };
+
+  return (
+    <div className={s.area} data-workbench="">
+      <WatchWindow />
+      <PaneCommands kinds={kinds} />
+      <TabStrip tabs={tabs} kinds={kinds} labels={labels} ids={ids} />
+      {/* Before the panel: its style asks for the overlay that stands ahead of it. */}
+      <DropOverlay />
+      <Panel tabs={tabs} kinds={kinds} labels={labels} ids={ids} />
+      <MovePaneDialog tabs={tabs} labels={labels} />
+    </div>
+  );
+}
+
+/** One parent for every tab: a pane merged into the shown tab stays the same element. */
+function Panel({ tabs, kinds, labels, ids }: TabSet) {
+  const active = useWorkbench((state) => state.layout.active);
+  const tab = tabs.find((tab) => tab.id === active);
   const panel = useRef<HTMLDivElement>(null);
 
   useEffect(bodyDrawn, []);
@@ -51,37 +68,28 @@ export function Area({ kinds = KINDS }: { kinds?: PaneKinds }) {
   useEffect(() => {
     if (!departed.focused) return;
     departed.focused = false;
-    const next = layout.active ? ":scope > [data-active]" : emptied.byUser ? "button" : undefined;
+    const next = tab ? ":scope > [data-active]" : emptied.byUser ? "button" : undefined;
     emptied.byUser = false;
     if (next && nowhere() && !popupOpen() && !composing())
       panel.current?.querySelector<HTMLElement>(next)?.focus({ preventScroll: true });
-  }, [layout]);
+  }, [tab]);
 
   return (
-    <div className={s.area} data-workbench="">
-      <WatchWindow />
-      <PaneCommands kinds={kinds} />
-      <TabStrip tabs={layout.tabs} active={layout.active} kinds={kinds} labels={labels} ids={ids} />
-      {/* Before the panel: its style asks for the overlay that stands ahead of it. */}
-      <DropOverlay />
-      {/* One parent for every tab: a pane merged into the shown tab stays the same element. */}
-      <div
-        ref={panel}
-        className={s.panel}
-        role={tab ? "tabpanel" : undefined}
-        id={ids.panel}
-        data-region="pane"
-        aria-labelledby={tab && ids.tab(tab.id)}
-      >
-        {tab ? (
-          <PaneTree tab={tab} kinds={kinds} labels={labels} />
-        ) : (
-          <PaneContext.Provider value={NO_TAB}>
-            <FirstScreen />
-          </PaneContext.Provider>
-        )}
-      </div>
-      <MovePaneDialog tabs={layout.tabs} labels={labels} />
+    <div
+      ref={panel}
+      className={s.panel}
+      role={tab ? "tabpanel" : undefined}
+      id={ids.panel}
+      data-region="pane"
+      aria-labelledby={tab && ids.tab(tab.id)}
+    >
+      {tab ? (
+        <PaneTree tab={tab} kinds={kinds} labels={labels} />
+      ) : (
+        <PaneContext.Provider value={NO_TAB}>
+          <FirstScreen />
+        </PaneContext.Provider>
+      )}
     </div>
   );
 }

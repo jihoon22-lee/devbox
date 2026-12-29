@@ -485,7 +485,10 @@ if [ -f "$live.pause-$5" ]; then
   while [ -f "$live.pause-$5" ]; do sleep 0.01; done
 fi
 if [ -f "$live.fail" ] && [ "$(cat "$live.fail")" = "$5" ]; then
-  if [ "$5" = load-buffer ]; then cat > /dev/null; fi
+  if [ "$5" = load-buffer ]; then
+    [ "$6" = -b ] && printf '%s' "$7" > "$live.failed-buffer"
+    cat > /dev/null
+  fi
   exit 1
 fi
 case "$5" in
@@ -501,6 +504,9 @@ case "$5" in
  list-sessions) if [ -f "$live" ]; then printf '%s\t0\t0\t1\tbash\n' "$(cat "$live")"; fi;;
  kill-session) rm -f "$live";;
  load-buffer) cat > "$live.buffer";;
+ show-buffer)
+   shift 5
+   printf '%s\0' "$@" > "$live.show-args";;
  paste-buffer)
    if [ -f "$live.pasted" ]; then cp "$live.pasted" "$live.screen"; fi
    if [ -f "$live.pasted-fail" ]; then mv "$live.pasted-fail" "$live.fail"; fi;;

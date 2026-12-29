@@ -1696,8 +1696,9 @@ export type RunId = { runId: string, };
 export type RunKind = "task" | "service" | "scheduled" | "agentTest";
 export type RunOwner = { "kind": "personal" } | { "kind": "project", id: string, };
 export type RunState = "starting" | "running" | "restarting" | "exited" | "failed" | "stopped";
-export type RunSummary = { rev: string, active: number, activeServices: number, };
-export type RunSummaryQuery = Record<symbol, never>;
+export type RunStorage = { rows: number, recordBytes: number, logFiles: number, logBytes: number, partial: boolean, };
+export type RunSummary = { rev: string, active: number, activeServices: number, storage?: RunStorage, };
+export type RunSummaryQuery = { storage?: boolean, };
 export type RunTarget = "linux" | "windows";
 export type RunningSeat = { id: string, title: string, closed: boolean, generation?: number, stop?: InterruptWhat, };
 export type RunsCursor = { "at": "newest" } | { "at": "after", startedMs: number, id: string, filter: string, };
@@ -1770,7 +1771,7 @@ done: boolean,
 /**
  * This scope stopped at `limit` (or a size cap).
  */
-truncated: boolean, };
+truncated: boolean, warnings?: Array<SearchWarning>, };
 export type SearchCursor = { sources: Array<SourceCursor>, };
 export type SearchError = { "code": "search.invalid_regex", "detail": { position: number, } } | { "code": "search.invalid_input" } | { "code": "search.project_not_found" } | { "code": "search.not_found" } | { "code": "search.stream_unsupported" } | { "code": "search.disabled" } | { "code": "search.notes_disabled" };
 export type SearchHit = { root: string, path: string, 
@@ -1817,6 +1818,7 @@ projectIds: Array<string> | null, regex: boolean, caseSensitive: boolean,
  */
 limit: number, };
 export type SearchResult = { items: Array<LogLine>, nextCursor: SearchCursor | null, };
+export type SearchWarning = "indexUnavailable" | "listingUnavailable" | "notesDisabled" | "projectsUnavailable" | "scanIncomplete";
 export type SecretInfo = { name: string, hasValue: boolean, };
 export type SecretsError = { "code": "secrets_locked" } | { "code": "secrets.key_mismatch" } | { "code": "secrets.invalid_input" } | { "code": "secrets.missing", "detail": { names: Array<string>, } } | { "code": "secrets.unavailable" } | { "code": "secrets.config_invalid", "detail": { file: string, } };
 export type SectionEffect = "disabled" | "ignored";
@@ -2001,10 +2003,11 @@ export type TerminalAttached = { streamId: number, cols: number, rows: number,
  * send Shift+Enter as an extended key: a program that did not ask for extended keys still
  * gets Enter. Older tmux drops it there, so the app then leaves Shift+Enter as plain Enter.
  */
-extendedKeys: boolean, };
+extendedKeys: boolean, inputDrain?: boolean, };
 export type TerminalChanged = { rev: string, };
 export type TerminalError = { "code": "terminal.command_too_long", "detail": { limit_bytes: number, } } | { "code": "terminal.command_invalid" } | { "code": "terminal.invalid_cursor" } | { "code": "terminal.list_changed" } | { "code": "terminal.title_too_long", "detail": { limit: number, } } | { "code": "terminal.invalid_size", "detail": { cols: number, rows: number, } } | { "code": "terminal.stream_unavailable", "detail": Record<symbol, never> } | { "code": "terminal.not_found", "detail": { id: string, } } | { "code": "terminal.project_not_found", "detail": { id: string, } } | { "code": "terminal.cwd_invalid", "detail": { path: string, } } | { "code": "terminal.agent_owned" } | { "code": "terminal.launch_owned" } | { "code": "terminal.origin_unconfirmed" } | { "code": "terminal.state_changed", "detail": { project_id: string | null, } };
 export type TerminalFolderSettings = "allow" | "exclude" | "confirm";
+export type TerminalInputDrained = { drained: boolean, };
 export type TerminalPlan = { 
 /**
  * Confirm requires separate consent before submitting this plan.
@@ -2202,6 +2205,7 @@ export type View = { id: string, name: string, type: ViewType, columns: Array<st
 export type ViewOrigins = { filters: Array<number | null>, sort: Array<number | null>, };
 export type ViewParams = { at: DatabaseAt, view: string | null, cursor: string | null, };
 export type ViewType = "table" | "board";
+export type WaitTerminalInput = { streamId: number, };
 export type WaitingImages = { images: Array<string>, };
 export type WebhookEmpty = Record<symbol, never>;
 export type WebhookFixture = { id: string, name: string, request: WebhookReceivedDetail, };
@@ -2495,6 +2499,7 @@ export interface Methods {
   "terminal.rename": { kind: "mutation"; confirm: "none"; params: RenameSession; result: Done; error: TerminalError };
   "terminal.resize": { kind: "mutation"; confirm: "none"; params: ResizeStream; result: Done; error: TerminalError };
   "terminal.set_project": { kind: "mutation"; confirm: "none"; params: SetSessionProject; result: Done; error: TerminalError };
+  "terminal.wait_input": { kind: "query"; confirm: "none"; params: WaitTerminalInput; result: TerminalInputDrained; error: TerminalError };
   "terminal.zellij_list": { kind: "query"; confirm: "none"; params: PingParams; result: ZellijSessions; error: TerminalError };
   "tools.diagnostics": { kind: "query"; confirm: "none"; params: ToolsEmpty; result: ToolsDiagnosticsInfo; error: ToolsError };
   "tools.install_command": { kind: "query"; confirm: "none"; params: CheckRef; result: InstallPlan; error: ToolsError };
@@ -2782,6 +2787,7 @@ export const METHOD_INFO = {
   "terminal.rename": { kind: "mutation", confirm: "none" },
   "terminal.resize": { kind: "mutation", confirm: "none" },
   "terminal.set_project": { kind: "mutation", confirm: "none" },
+  "terminal.wait_input": { kind: "query", confirm: "none" },
   "terminal.zellij_list": { kind: "query", confirm: "none" },
   "tools.diagnostics": { kind: "query", confirm: "none" },
   "tools.install_command": { kind: "query", confirm: "none" },

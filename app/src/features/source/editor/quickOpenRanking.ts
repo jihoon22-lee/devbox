@@ -2,6 +2,7 @@ import type { DocKey } from "../../../rpc/gen/rpc";
 import { toDocKey, validCodeKey } from "./location";
 
 const TOP_RESULTS = 5;
+const SEARCH_LIMIT = 100;
 const WHITE_SPACE = /\p{White_Space}/u;
 
 // Match Rust trim (NEL is whitespace, BOM is literal) in one pass over each edge.
@@ -24,17 +25,29 @@ function foldForFileSearch(value: string): string {
   return folded;
 }
 
-export function rankFiles(text: string, files: DocKey[], recent: DocKey[], root: string): DocKey[] {
+function filePrefix(files: DocKey[], root: string, limit: number) {
+  const byPath = new Map<string, DocKey>();
+  for (const file of files) {
+    if (file.root !== root || byPath.has(file.path) || !validCodeKey(file)) continue;
+    // Exactly reaching the cap is not truncation. Only another usable file counts.
+    if (byPath.size === limit) return { byPath, truncated: true };
+    byPath.set(file.path, file);
+  }
+  return { byPath, truncated: false };
+}
+
+// Recency only reorders the accepted prefix. Later hits cannot displace a visible file.
+export function fullFilePreview(files: DocKey[], root: string) {
+  return files.length >= SEARCH_LIMIT && filePrefix(files, root, SEARCH_LIMIT).byPath.size === SEARCH_LIMIT;
+}
+
+export function rankFiles(text: string, files: DocKey[], recent: DocKey[], root: string) {
   const trimmed = trimFileQuery(text);
   const searching = !!trimmed;
-  const byPath = new Map<string, DocKey>();
   // The daemon has already ranked fuzzy matches. A recent file must also be a hit to appear.
-  for (const file of searching ? files : recent) {
-    if (file.root === root && validCodeKey(file)) byPath.set(file.path, toDocKey(file));
-    if (byPath.size === (searching ? 100 : 50)) break;
-  }
-  const ranked = [...byPath.values()];
-  if (!searching || !recent.length) return ranked;
+  const { byPath, truncated } = filePrefix(searching ? files : recent, root, searching ? SEARCH_LIMIT : 50);
+  const ranked = Array.from(byPath.values(), toDocKey);
+  if (!searching || !recent.length) return { files: ranked, truncated };
   const known = new Set(recent.filter((file) => file.root === root).map((file) => file.path));
   const spaced = WHITE_SPACE.test(trimmed);
   const query = foldForFileSearch(trimmed);
@@ -56,5 +69,5 @@ export function rankFiles(text: string, files: DocKey[], recent: DocKey[], root:
       i++;
     }
   }
-  return ranked;
+  return { files: ranked, truncated };
 }

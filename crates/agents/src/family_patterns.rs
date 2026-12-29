@@ -69,11 +69,11 @@ pub(crate) fn family_patterns(hooks: Hooks) -> FamilyPatterns {
     }
 }
 
-const REASON_TRUST: &str = "폴더 신뢰를 확인하고 있습니다";
-const REASON_SHELL: &str = "터미널이 셸 모드 입력 상태입니다";
+pub(crate) const REASON_TRUST: &str = "폴더 신뢰를 확인하고 있습니다";
+pub(crate) const REASON_SHELL: &str = "터미널이 셸 모드 입력 상태입니다";
 pub(crate) const REASON_APPROVAL: &str = "명령·권한 승인을 기다립니다";
 pub(crate) const REASON_QUESTION: &str = "질문 응답을 기다립니다";
-const REASON_CHOICE: &str = "선택을 기다립니다";
+pub(crate) const REASON_CHOICE: &str = "선택을 기다립니다";
 const REASON_HOOKS: &str = "훅 실행 검토를 기다립니다";
 const REASON_OVERLAY: &str = "확인 화면이 열려 있습니다";
 const REASON_THREAD: &str = "다른 스레드를 보고 있습니다";

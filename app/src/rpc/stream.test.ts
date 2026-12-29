@@ -1,4 +1,5 @@
 import { RpcClient, type Transport, type TransportState } from "./client";
+import type { InputWrites } from "./client-streams";
 import { decodeFrame, encodeFrame, FRAME, jsonFrame } from "./frame";
 
 class StreamTransport implements Transport {
@@ -195,6 +196,222 @@ test("writes split at 64 KiB and full close follows the final chunk", async () =
   expect(data.map((frame) => frame.body.length)).toEqual([65541, 6]);
   expect(data.every((frame) => frame.body[4] === 0)).toBe(true);
   expect(t.messages(FRAME.control)).toEqual([{ type: "streamClose", stream: 9 }]);
+});
+
+async function terminal(inputDrain: boolean | undefined, readOnly = false, trackClose?: Transport["trackClose"]) {
+  const { t, c } = setup();
+  const h = handlers();
+  const attach = new AbortController();
+  Object.assign(t, { trackClose });
+  const p = c.openStream("terminal.attach", { id: "t", cols: 80, rows: 24, readOnly }, { ...h, signal: attach.signal });
+  t.deliver({ type: "response", id: t.lastRequest().id, result: { streamId: 9, inputDrain } });
+  return { t, c, h, attach, stream: await p };
+}
+
+async function nativeTerminal() {
+  const retire: (() => void)[] = [];
+  const wait = () =>
+    new Promise<void>((resolve) => {
+      retire.push(resolve);
+    });
+  const { t, c, stream } = await terminal(false, false, () => wait);
+  const complete: (() => void)[] = [];
+  const send = t.send.bind(t);
+  t.send = (frame, input?: InputWrites) => {
+    if (input) {
+      input.pending++;
+      complete.push(() => {
+        input.pending--;
+      });
+    }
+    send(frame);
+  };
+  stream.write(Uint8Array.of(1));
+  return { t, c, stream, complete, retire };
+}
+
+test("late retirement after reset cannot erase a new writer waiting on the same stream ID", async () => {
+  const { t, c, stream, complete, retire } = await nativeTerminal();
+  const old = stream.endAndWait!();
+  t.emit("closed");
+  t.emit("open");
+  t.welcome();
+  const opened = c.openStream("terminal.attach", { id: "t", cols: 80, rows: 24, readOnly: false }, handlers());
+  t.response(9);
+  const fresh = await opened;
+  fresh.write(Uint8Array.of(2));
+  const closing = fresh.endAndWait!();
+  complete[0]!();
+  retire[0]!();
+  await expect(old).rejects.toMatchObject({ code: "result_unknown" });
+  t.raw(chunk(9, new Uint8Array(), 1));
+  complete[1]!();
+  retire[1]!();
+  await expect(closing).rejects.toMatchObject({ code: "result_unknown" });
+});
+
+test.each(["end", "wait"])("%s leaves no observer intercepting a new stream's early frames", async (mode) => {
+  const { t, c, stream, complete, retire } = await nativeTerminal();
+  if (mode === "end") stream.end();
+  else {
+    const closing = stream.endAndWait!();
+    complete[0]!();
+    retire[0]!();
+    await closing;
+  }
+  const next = handlers();
+  const opened = c.openStream("debug.echo", { bytes: 1 }, next);
+  t.raw(chunk(9, Uint8Array.of(3)));
+  t.response(9);
+  await opened;
+  expect(next.onData).toHaveBeenCalledOnce();
+});
+
+test("a writable terminal confirms all input before close even with no output credit or native queue", async () => {
+  const { t, h, attach, stream } = await terminal(true);
+  for (let i = 0; i < 4; i++) t.raw(chunk(9, new Uint8Array(65536)));
+  stream.write(new Uint8Array(65537).fill(7));
+  attach.abort();
+  const closing = stream.endAndWait!();
+  expect(stream.endAndWait!()).toBe(closing);
+  expect(() => stream.write(new Uint8Array([1]), { throwOnFailure: true })).toThrow("Stream write failed");
+  stream.write(new Uint8Array([2]));
+  const data = t.sent.map(decodeFrame).filter((frame) => frame.kind === FRAME.stream);
+  expect(data.map(({ body }) => [body.length, body[4]])).toEqual([
+    [65541, 0],
+    [6, 0],
+    [5, 1],
+  ]);
+  expect(t.sent.at(-2)).toEqual(chunk(9, new Uint8Array(), 1));
+  expect(t.lastRequest()).toMatchObject({ method: "terminal.wait_input", params: { streamId: 9 } });
+  expect(t.messages(FRAME.control)).toEqual([]);
+  expect(h.onEnd).not.toHaveBeenCalled();
+  t.deliver({ type: "response", id: t.lastRequest().id, result: { drained: true } });
+  await closing;
+  expect(stream.endAndWait!()).toBe(closing);
+  expect(t.messages(FRAME.control)).toEqual([{ type: "streamClose", stream: 9 }]);
+  expect(h.onEnd).toHaveBeenCalledOnce();
+});
+
+test.each(["legacy", "disabled", "preview", "empty", "recovery", "immediate", "ended"])(
+  "terminal %s close keeps the original close path without an input FIN",
+  async (mode) => {
+    const retired = vi.fn(async () => {});
+    const support = mode === "legacy" ? undefined : mode !== "disabled";
+    const { t, h, stream } = await terminal(support, mode === "preview", () => retired);
+    stream.write(new Uint8Array(mode === "empty" ? 0 : 1));
+    if (mode === "ended") t.raw(chunk(9, new Uint8Array(), 1));
+    if (mode === "immediate" || mode === "preview") stream.end();
+    if (mode === "preview") expect(stream.endAndWait).toBeUndefined();
+    await stream.endAndWait?.({ drain: mode !== "recovery" });
+    expect(t.messages(FRAME.control)).toHaveLength(mode === "ended" ? 0 : 1);
+    expect(t.sent.map(decodeFrame).some((f) => f.kind === FRAME.stream && f.body[4] === 1)).toBe(false);
+    expect(t.lastRequest().method).toBe("terminal.attach");
+    expect(retired).toHaveBeenCalledTimes(mode === "preview" ? 0 : 1);
+    expect(h.onEnd).toHaveBeenCalledOnce();
+  },
+);
+
+test("a terminal input receipt timeout without a native queue cancels just that query", async () => {
+  vi.useFakeTimers();
+  try {
+    const { t, c, stream } = await terminal(true);
+    stream.write(new Uint8Array([7]));
+    const failed = expect(stream.endAndWait!()).rejects.toMatchObject({ code: "cancelled" });
+    const id = t.lastRequest().id;
+    await vi.advanceTimersByTimeAsync(10_000);
+    await failed;
+    expect(t.messages(FRAME.json).at(-1)).toEqual({ type: "cancel", id });
+    expect(t.messages(FRAME.control)).toEqual([{ type: "streamClose", stream: 9 }]);
+    expect(t.reconnect).not.toHaveBeenCalled();
+    expect(c.state).toBe("ready");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test.each(["timeout", "error", "malformed", "remote", "local", "reconnect"])(
+  "an unconfirmed input on %s clears the query and still waits for native retirement",
+  async (mode) => {
+    vi.useFakeTimers();
+    try {
+      let retire!: () => void;
+      const retired = new Promise<void>((resolve) => {
+        retire = resolve;
+      });
+      const wait = vi.fn(() => retired);
+      const { t, c, h, stream } = await terminal(true, false, () => wait);
+      stream.write(new Uint8Array([7]));
+      const failed = vi.fn();
+      const result = stream.endAndWait!().catch(failed);
+      const { id, method } = t.lastRequest();
+      expect(method).toBe("terminal.wait_input");
+      await vi.advanceTimersByTimeAsync(9999);
+      expect(wait).not.toHaveBeenCalled();
+      if (mode === "error") t.deliver({ type: "response", id, error: { code: "not_found" } });
+      if (mode === "malformed") t.deliver({ type: "response", id, result: { drained: "true" } });
+      if (mode === "remote") t.raw(chunk(9, new Uint8Array(), 1));
+      if (mode === "local") stream.end();
+      if (mode === "reconnect") {
+        t.emit("closed");
+        t.emit("open");
+        t.welcome();
+        const next = c.openStream("debug.echo", { bytes: 0 }, handlers());
+        t.response(9);
+        await next;
+      }
+      await vi.advanceTimersByTimeAsync(mode === "timeout" || mode === "reconnect" ? 1 : 0);
+      expect(wait).toHaveBeenCalledOnce();
+      expect(t.reconnect).toHaveBeenCalledTimes(mode === "timeout" ? 1 : 0);
+      expect(failed).not.toHaveBeenCalled();
+      retire();
+      await result;
+      expect(failed).toHaveBeenCalledOnce();
+      expect(h.onEnd).toHaveBeenCalledOnce();
+      expect(t.messages(FRAME.control)).toHaveLength(["remote", "reconnect", "timeout"].includes(mode) ? 0 : 1);
+      if (mode === "timeout") {
+        t.emit("open");
+        t.welcome();
+      }
+      // The old request must no longer reserve its ID, even if no reply arrived.
+      Object.assign(c, { nextId: id });
+      const ping = c.call("system.ping", {});
+      expect(t.lastRequest().id).toBe(id);
+      t.deliver({ type: "response", id, result: {} });
+      await ping;
+      const before = t.sent.length;
+      t.deliver({ type: "response", id, result: { drained: true } });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(t.sent).toHaveLength(before);
+      expect(t.messages(FRAME.json).filter((m) => m.type === "cancel")).toEqual(
+        ["remote", "local"].includes(mode) ? [{ type: "cancel", id }] : [],
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+test("a synchronous disconnect while sending input FIN cannot query the replacement connection", async () => {
+  const { t, h, stream } = await terminal(true);
+  stream.write(new Uint8Array([7]));
+  let nested: Promise<void> | undefined;
+  h.onEnd.mockImplementation(() => {
+    nested = stream.endAndWait!();
+  });
+  const send = t.send.bind(t);
+  t.send = (frame) => {
+    send(frame);
+    if (decodeFrame(frame).kind !== FRAME.stream) return;
+    t.emit("closed");
+    t.emit("open");
+    t.welcome();
+  };
+  const closing = stream.endAndWait!();
+  expect(nested).toBe(closing);
+  await expect(closing).rejects.toThrow();
+  expect(t.lastRequest().method).toBe("terminal.attach");
+  expect(t.messages(FRAME.control)).toEqual([]);
 });
 
 test.each([-1, 1.5, 2 ** 32, "9", null, undefined])("invalid open result %s fails the connection", async (streamId) => {

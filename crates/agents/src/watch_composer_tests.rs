@@ -96,6 +96,235 @@ fn plain(capture: &str) -> String {
     rows.join("\n")
 }
 
+fn centered_codex_plan() -> String {
+    let row = read(&fixtures().join("v110"), "screens.jsonl")
+        .into_iter()
+        .find(|row| row.id == "codex-codex-modal-05")
+        .expect("centered plan picker");
+    capture(&row)
+}
+
+#[test]
+fn a_centered_codex_picker_can_share_its_choice_and_footer_rows_with_the_reply() {
+    let codex = builtin_patterns("codex");
+    let pane = centered_codex_plan();
+    let choice = "                 › 1.";
+    let footer = "                   enter select";
+    let selected = pane.replacen(choice, "• OK             › 1.", 1);
+    let hint = pane.replacen(footer, "• OK               enter select", 1);
+    let both = selected.replacen(footer, "› hi               enter select", 1);
+    for overlay in [selected, hint, both] {
+        assert_ne!(overlay, pane);
+        for shown in [&overlay, &plain(&overlay)] {
+            assert_eq!(
+                match_waiting_reason(&codex, shown),
+                Some(Some(crate::family_patterns::REASON_CHOICE)),
+                "{shown}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_centered_codex_picker_stays_active_with_wide_text_on_either_row() {
+    let codex = builtin_patterns("codex");
+    let pane = centered_codex_plan();
+    let choice = "                 › 1.";
+    let footer = "                   enter select";
+    let overlays = [
+        pane.replacen(choice, "• 한글           › 1.", 1),
+        pane.replacen(footer, "• 한글             enter select", 1),
+        pane.replacen(choice, "› 🐱             › 1.", 1),
+        pane.replacen(footer, "• A\u{301}                enter select", 1),
+    ];
+    assert_eq!(
+        overlays.map(|shown| {
+            assert_ne!(shown, pane);
+            matches_waiting(&codex, &shown)
+        }),
+        [true; 4]
+    );
+}
+
+#[test]
+fn a_codex_picker_can_share_every_row_but_cannot_outlive_its_footer() {
+    let codex = builtin_patterns("codex");
+    let footer = "• 한글             enter select · esc back";
+    let choice = "› 1. 예시        › 1. Yes, implement this plan";
+    for picker in [
+        format!("• 한글             Implement this plan?\n{choice}\n{footer}"),
+        format!("› old              1. Yes\n• 한글           › 2. No\n{footer}"),
+        format!("{choice}\n• 🐱               2. No\n{footer}"),
+    ] {
+        for editor in [BOXES[1].2, "› Ask\n  model · /test"] {
+            assert!(matches_waiting(&codex, &format!("{picker}\n{editor}")));
+            for reply in ["• Done", "• Done\n  enter select · esc back"] {
+                assert!(!matches_waiting(
+                    &codex,
+                    &format!("{picker}\n{reply}\n{editor}")
+                ));
+            }
+        }
+    }
+}
+
+#[test]
+fn quoted_codex_labels_in_the_reply_do_not_select_a_numbered_request() {
+    let codex = builtin_patterns("codex");
+    for quoted in [
+        "› 1. 단축키를 알려줘\n• OK               enter select · esc back",
+        "• The help shows › 1. Yes\n  enter select · esc back",
+        "• OK             › 1. Yes\n  enter select · esc back",
+        "› 1. 단축키를 알려줘\n• Reply\n  enter select · esc back",
+        "• 인용           › 1. Yes\n  1. Yes\n  enter select · esc back",
+        "› 1. 예시\n  2. 설명\n• OK               enter select · esc back",
+        "  2. No\n────────────\n• Example    › 1. Yes\n  enter select · esc back",
+    ] {
+        let pane = format!("{quoted}\n{RULE}\n› Ask\n{RULE}\n  model · /test");
+        assert!(!matches_waiting(&codex, &pane), "{quoted}");
+    }
+}
+
+#[test]
+fn a_new_codex_request_separates_quoted_hints_from_older_choices() {
+    let codex = builtin_patterns("codex");
+    let hint = "  enter select · esc back";
+    for editor in [
+        "────────────\n› Ask\n────────────\n  model · /test",
+        "› Ask\n  model · /test",
+    ] {
+        for background in [
+            "› hi          2. No",
+            "› hi\n              2. No",
+            "› hi\n• OK          2. No",
+        ] {
+            let overlay = format!("• OK        › 1. Yes\n{background}\n            {hint}");
+            assert!(matches_waiting(&codex, &format!("{overlay}\n{editor}")));
+        }
+        for (old, reply) in [
+            ("  2. 이전 답변의 목록", "• The help shows › 1. Yes"),
+            (
+                "                   2. 이전 답변의 목록",
+                "• The help shows › 1. Yes",
+            ),
+            ("  Implement this plan?", "• The help shows › 1. Yes"),
+            (
+                "       › 1. Yes, implement this plan",
+                "• 마지막 줄의 표시입니다",
+            ),
+        ] {
+            for margin in ["", "                 "] {
+                let pane = format!("{old}\n› 단축키 알려줘\n{reply}\n{margin}{hint}\n{editor}");
+                assert!(!matches_waiting(&codex, &pane), "{pane}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_centered_codex_picker_keeps_focus_when_the_selection_moves_past_a_request() {
+    let codex = builtin_patterns("codex");
+    let margins = ["              ", "• OK          ", "• 한글        "];
+    for editor in [BOXES[1].2, "› Ask\n  model · /test"] {
+        for cursor in ["            › ", "• OK        › ", "• 한글      › "] {
+            for other in margins {
+                for hint in margins {
+                    for (first, second) in [(cursor, other), (other, cursor)] {
+                        let pane = format!(
+                            "{first}1. Yes\n› hi\n{second}2. No\n{hint}enter select · esc back\n{editor}"
+                        );
+                        assert!(matches_waiting(&codex, &pane), "{pane}");
+                    }
+                }
+            }
+        }
+        for (old, reply) in [
+            (
+                "                   2. 이전 목록",
+                "• The help shows › 1. Yes",
+            ),
+            (
+                "                   1. 이전 목록",
+                "• The help shows › 2. No",
+            ),
+            ("  1. 이전 목록", "• OK             › 2. No"),
+            ("              1. 이전 목록", "• OK             › 2. No"),
+            (
+                "                   3. 이전 목록",
+                "• OK             › 2. No",
+            ),
+        ] {
+            let pane = format!(
+                "{old}\n› 단축키 알려줘\n{reply}\n                   enter select · esc back\n{editor}"
+            );
+            assert!(!matches_waiting(&codex, &pane), "{pane}");
+        }
+    }
+}
+
+#[test]
+fn a_compact_opencode_frame_blocks_enter_from_the_first_shell_letter() {
+    let opencode = builtin_patterns("opencode");
+    for quoted in ["┃ S", "┃ Show", "┃ git status\n┃ Show"] {
+        assert!(!opencode.redrawing(quoted), "{quoted}");
+        assert!(!matches_waiting(&opencode, quoted), "{quoted}");
+    }
+    super::assert_redrawing_until(
+        "opencode",
+        "┃ git status\n┃ Shell\n╹▀▀▀▀▀\n  esc exit shell mode",
+        "┃ S",
+        "esc exit shell mode",
+        crate::family_patterns::REASON_SHELL,
+        "┃  Build\n╹▀▀▀▀▀\n  tab agents  ctrl+p commands",
+    );
+}
+
+#[test]
+fn a_compact_opencode_frame_can_show_shell_before_the_corner() {
+    let opencode = builtin_patterns("opencode");
+    let shell = "┃ git status\n┃ Shell";
+    assert!(opencode.redrawing(shell));
+    assert!(matches_waiting(&opencode, shell));
+    for shown in [
+        "┃ Shell",
+        "┃ git status\n┃ Show",
+        "┃ git status\n┃ Shell\nDone",
+    ] {
+        assert!(!matches_waiting(&opencode, shown), "{shown}");
+    }
+}
+
+#[test]
+fn claude_blocks_enter_from_the_first_focus_marker_in_its_trust_picker() {
+    let pane = screen(include_str!("../tests/fixtures/claude-2.1.308/trust.txt"));
+    let claude = builtin_patterns("claude");
+    for quoted in [
+        "❯ No, exit",
+        "❯ No, exit\n   Y",
+        "Accessing workspace:\n────────────\n❯",
+        "Accessing workspace:\n ❯ No, exit\n   Yesterday",
+    ] {
+        assert!(!claude.redrawing(quoted), "{quoted}");
+        assert!(!matches_waiting(&claude, quoted), "{quoted}");
+    }
+    let moved = pane.replace("❯ No, exit\n  ", "  No, exit\n ❯");
+    let alternate = pane.replace("No, exit", "No, continue without these permissions");
+    for (shown, complete) in [
+        (pane, "Yes, I trust this folder"),
+        (moved.as_str(), "Yes, I trust this folder"),
+        (alternate.as_str(), "No, continue without these permissions"),
+    ] {
+        super::assert_redrawing_until(
+            "claude",
+            shown,
+            "❯",
+            complete,
+            crate::family_patterns::REASON_TRUST,
+            BOXES[0].2,
+        );
+    }
+}
+
 #[test]
 fn the_codex_box_without_rules_hides_the_rows_above_it() {
     let rules = builtin_patterns("codex");

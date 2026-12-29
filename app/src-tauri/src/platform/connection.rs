@@ -116,7 +116,7 @@ impl Connection {
             let s = self.state();
             s.channels
                 .iter()
-                .map(|(label, lease)| (label.clone(), s.notice(&lease.id)))
+                .map(|(label, lease)| (label.clone(), s.notice(lease)))
                 .collect()
         };
         for (label, notice) in notices {
@@ -218,6 +218,15 @@ pub fn rpc_attach(
     result
 }
 #[tauri::command]
+pub fn rpc_status(
+    window: Window,
+    attachment_id: String,
+    conn: tauri::State<'_, Connection>,
+) -> Result<Notice, IpcError> {
+    conn.state()
+        .attachment_status(window.label(), &attachment_id)
+}
+#[tauri::command]
 pub fn rpc_send(
     app: AppHandle,
     window: Window,
@@ -229,10 +238,17 @@ pub fn rpc_send(
         .get("x-devbox-attachment")
         .and_then(|v| v.to_str().ok())
         .ok_or_else(|| IpcError::new("연결 ID 없음"))?;
+    let bridge_id = request
+        .headers()
+        .get("x-devbox-bridge")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| IpcError::new("브리지 ID 없음"))?;
     let InvokeBody::Raw(bytes) = request.body() else {
         return Err(IpcError::new("바이너리 프레임이 필요합니다"));
     };
-    let result = conn.state().send(window.label(), id, bytes.clone());
+    let result = conn
+        .state()
+        .send_on_bridge(window.label(), id, bridge_id, bytes);
     if result.is_err() {
         conn.broadcast(&app);
     }

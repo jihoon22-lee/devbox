@@ -25,6 +25,9 @@ tracing.workspace = true
 filedescriptor = "0.8"
 libc.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { workspace = true, features = ["pty", "event", "termios"] }
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
 devbox-test-support.workspace = true

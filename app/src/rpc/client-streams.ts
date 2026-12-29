@@ -9,6 +9,12 @@ export interface ClientStream {
   write(bytes: Uint8Array, options?: { throwOnFailure?: boolean }): void;
   /** Dispose both directions; FIN only ends the peer's output. */
   end(): void;
+  /** Confirm pending terminal input on handoff, then wait through the transport close. */
+  endAndWait?(options?: { drain?: boolean }): Promise<void>;
+}
+/** Shared only by a writable stream and its native data writes. */
+export interface InputWrites {
+  pending: number;
 }
 interface Entry {
   handlers: StreamHandlers;
@@ -16,6 +22,10 @@ interface Entry {
   closed: boolean;
   unacked: number;
   id?: number;
+  wrote?: boolean;
+  input?: InputWrites;
+  interruptedInput?: boolean;
+  drain?: AbortController;
 }
 const WINDOW = 256 * 1024;
 const MAX_EARLY_IDS = 64;
@@ -48,15 +58,24 @@ function notify(callback: () => void): void {
     console.error("RPC stream listener failed", error);
   }
 }
+function interruptInput(entry: Entry): void {
+  // Native success after FIN or reset cannot confirm delivery to the retired stream.
+  if (entry.input?.pending) entry.interruptedInput = true;
+}
+function notifyEnd(entry: Entry): void {
+  entry.drain?.abort();
+  notify(() => entry.handlers.onEnd());
+}
 
 /** Connection-local ownership; old handles never send on a replacement transport. */
 export class ClientStreams {
   private generation = 0;
   private opening = new Set<Entry>();
   private active = new Map<number, Entry>();
+  private closing = new Map<number, Entry>();
   private early = new Map<number, Early>();
   private earlyBytes = 0;
-  constructor(private send: (frame: Uint8Array) => boolean) {}
+  constructor(private send: (frame: Uint8Array, input?: InputWrites) => boolean) {}
 
   begin(handlers: StreamHandlers): Entry {
     const entry: Entry = { handlers, generation: this.generation, closed: false, unacked: 0 };
@@ -65,6 +84,25 @@ export class ClientStreams {
   }
   current(entry: Entry): boolean {
     return !entry.closed && entry.generation === this.generation;
+  }
+  /** A local close stops callbacks immediately, but the peer may still
+   * finish before the native sender reaches this writer's last input. */
+  watchClosingInput(entry: Entry): (() => void) | undefined {
+    const id = entry.id;
+    if (id === undefined || !entry.input?.pending || !this.current(entry)) return;
+    this.closing.set(id, entry);
+    return () => {
+      if (this.closing.get(id) === entry) this.closing.delete(id);
+    };
+  }
+  /** Freeze writes before FIN. A synchronous disconnect must not send a query on the next connection. */
+  endInput(entry: Entry): AbortSignal | undefined {
+    if (!this.current(entry) || entry.id === undefined || !entry.wrote) return;
+    if (entry.drain) return entry.drain.signal;
+    entry.drain = new AbortController();
+    if (!this.send(streamFrame(entry.id, 1, new Uint8Array())) || !this.current(entry))
+      throw new Error("Stream write failed");
+    return entry.drain.signal;
   }
   reject(entry: Entry): void {
     this.opening.delete(entry);
@@ -94,17 +132,18 @@ export class ClientStreams {
       this.deliver(entry, data, early.ended);
     }
     this.clearOrphans();
+    const writable = () => this.current(entry) && !entry.drain;
     return {
       streamId: id,
       write: (bytes, options) => {
         const failed = () => {
           if (options?.throwOnFailure) throw new Error("Stream write failed");
         };
-        if (!this.current(entry)) return failed();
+        if (!writable()) return failed();
+        if (bytes.length) entry.wrote = true;
         for (let offset = 0; offset < bytes.length; offset += MAX_STREAM_CHUNK) {
-          if (!this.current(entry) || !this.send(streamFrame(id, 0, bytes.subarray(offset, offset + MAX_STREAM_CHUNK))))
-            return failed();
-          if (!this.current(entry)) return failed();
+          const frame = streamFrame(id, 0, bytes.subarray(offset, offset + MAX_STREAM_CHUNK));
+          if (!this.send(frame, entry.input) || !writable()) return failed();
         }
       },
       end: () => {
@@ -113,7 +152,7 @@ export class ClientStreams {
         entry.closed = true;
         this.active.delete(id);
         this.send(jsonFrame({ type: "streamClose", stream: id }, FRAME.control));
-        notify(() => entry.handlers.onEnd());
+        notifyEnd(entry);
       },
     };
   }
@@ -123,6 +162,11 @@ export class ClientStreams {
     const entry = this.active.get(streamId);
     if (entry) {
       this.deliver(entry, data, fin);
+      return;
+    }
+    const closing = this.closing.get(streamId);
+    if (closing) {
+      if (fin) interruptInput(closing);
       return;
     }
     // Late data after disposal is harmless. Only outstanding opens can own early data.
@@ -142,20 +186,30 @@ export class ClientStreams {
     const entries = [...this.opening, ...this.active.values()];
     this.opening.clear();
     this.active.clear();
+    for (const entry of this.closing.values()) interruptInput(entry);
+    this.closing.clear();
     this.early.clear();
     this.earlyBytes = 0;
-    for (const entry of entries) entry.closed = true;
-    for (const entry of entries) notify(() => entry.handlers.onEnd());
+    for (const entry of entries) {
+      entry.closed = true;
+      interruptInput(entry);
+    }
+    for (const entry of entries) notifyEnd(entry);
   }
-  private finish(entry: Entry): void {
+  private finish(entry: Entry, data?: Uint8Array): void {
     if (entry.closed) return;
     entry.closed = true;
     if (entry.id !== undefined && this.active.get(entry.id) === entry) this.active.delete(entry.id);
-    notify(() => entry.handlers.onEnd());
+    // A final data callback can synchronously dispose its own stream. Retire
+    // before delivery so it cannot send more input, credit or a second close.
+    interruptInput(entry);
+    if (data?.length) notify(() => entry.handlers.onData(data, () => {}));
+    notifyEnd(entry);
   }
   private deliver(entry: Entry, data: Uint8Array, fin: boolean): void {
     if (!this.current(entry)) return;
     if (entry.unacked + data.length > WINDOW) throw new Error("Stream exceeds credit window");
+    if (fin) return this.finish(entry, data);
     if (data.length) {
       const size = data.length;
       entry.unacked += size;
@@ -169,7 +223,6 @@ export class ClientStreams {
         }),
       );
     }
-    if (fin) this.finish(entry);
   }
   private clearOrphans(): void {
     if (this.opening.size) return;

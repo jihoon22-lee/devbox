@@ -198,6 +198,7 @@ export function NoteBody({
                   path={path}
                   candidates={candidates}
                   hidden={reading}
+                  waitingForRead={!reading && wanted === "read"}
                   layer={screen.mode === "edit" ? editLayer : undefined}
                   place={screen.place}
                   onLayerFailed={onLayerFailed}

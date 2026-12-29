@@ -7,7 +7,9 @@ use crate::model::*;
 use crate::settings::SearchSettings;
 use crate::{R, SearchChangedTopic, compile};
 use devbox_core::{CoreError, Db, Hub, IndexDb};
+use devbox_protocol::frame::MAX_STREAM_CHUNK;
 use devbox_protocol::router::BoxFuture;
+use devbox_protocol::stream::StreamTx;
 use devbox_protocol::{Ctx, Done, Internal, StreamOpened};
 use grep_regex::RegexMatcher;
 use std::path::PathBuf;
@@ -22,8 +24,8 @@ pub struct ProjectRoot {
     pub id: String,
     pub path: PathBuf,
 }
-/// Registered projects, read per query.
-pub type ProjectRoots = Arc<dyn Fn() -> BoxFuture<Vec<ProjectRoot>> + Send + Sync>;
+/// Registered projects, read per query. `None` means the registry was unavailable.
+pub type ProjectRoots = Arc<dyn Fn() -> BoxFuture<Option<Vec<ProjectRoot>>> + Send + Sync>;
 
 pub struct SearchConfig {
     pub settings: SearchSettings,
@@ -117,51 +119,15 @@ struct Prepared {
     case_sensitive: bool,
     limit: usize,
     matcher: RegexMatcher,
-    roots: Vec<ProjectRoot>,
+    roots: Option<Vec<ProjectRoot>>,
     include_vault_paths: bool,
 }
 
-/// Sends chunks as soon as they exist (a held-back chunk would reach the screen,
-/// and a closed stream would stop the walk, only after the next one). A scope
-/// known at once (notes, files) marks its last chunk `truncated`; the code scope,
-/// found while walking, ends with an empty chunk carrying `truncated`. The
-/// stream's last chunk has `done`.
-struct Chunks {
-    out: mpsc::Sender<SearchChunk>,
-    rev: String,
-}
-impl Chunks {
-    async fn send(&self, scope: Scope, items: Vec<SearchHit>, truncated: bool, done: bool) -> bool {
-        let chunk = SearchChunk {
-            scope,
-            rev: self.rev.clone(),
-            items,
-            done,
-            truncated,
-        };
-        self.out.send(chunk).await.is_ok()
-    }
-    /// All of a scope's hits; at least one (possibly empty) chunk.
-    async fn whole(
-        &self,
-        scope: Scope,
-        items: Vec<SearchHit>,
-        truncated: bool,
-        last: bool,
-    ) -> bool {
-        let mut items = items.into_iter().peekable();
-        loop {
-            let chunk: Vec<SearchHit> = items.by_ref().take(CHUNK).collect();
-            let end = items.peek().is_none();
-            if !self.send(scope, chunk, truncated && end, last && end).await {
-                return false;
-            }
-            if end {
-                return true;
-            }
-        }
-    }
-}
+#[path = "chunks.rs"]
+mod chunks;
+#[path = "search_scopes.rs"]
+mod scopes;
+use chunks::Chunks;
 
 impl SearchService {
     /// Synchronous: prepares the `search` index domain once.
@@ -309,10 +275,15 @@ impl SearchService {
     async fn prepare(&self, p: SearchQuery) -> R<Prepared> {
         validate(&p)?;
         let matcher = compile(&p.text, p.regex, p.case_sensitive)?;
-        let all = (self.s.projects)().await;
-        let roots = match &p.project_ids {
-            None => all,
-            Some(ids) => {
+        // An empty selection needs no registry. Only a successful lookup
+        // can establish that a requested project no longer exists.
+        let all = if p.project_ids.as_ref().is_some_and(Vec::is_empty) {
+            Some(Vec::new())
+        } else {
+            (self.s.projects)().await
+        };
+        let roots = match (all, &p.project_ids) {
+            (Some(all), Some(ids)) => {
                 let mut roots = Vec::new();
                 for id in ids {
                     let root = all
@@ -321,8 +292,9 @@ impl SearchService {
                         .ok_or(SearchError::ProjectNotFound)?;
                     roots.push(root.clone());
                 }
-                roots
+                Some(roots)
             }
+            (roots, _) => roots,
         };
         let mut scopes = p.scopes;
         scopes.sort();
@@ -336,7 +308,7 @@ impl SearchService {
             matcher,
             roots,
             // Only global file searches rank vault paths. The notes scope stays global.
-            include_vault_paths: p.project_ids.is_none() && self.s.notes_enabled,
+            include_vault_paths: p.project_ids.is_none(),
         })
     }
 
@@ -348,6 +320,7 @@ impl SearchService {
             .open_stream()
             .map_err(|_| SearchError::StreamUnsupported)?;
         let id = ends.id;
+        let files_only = prepared.scopes == [Scope::Files];
         let (tx, mut rx) = mpsc::channel(4);
         let svc = self.clone();
         // A client close cancels the walk; so does a failed write (a child token,
@@ -358,16 +331,7 @@ impl SearchService {
                 let cancel = cancel.clone();
                 async move { svc.execute(prepared, cancel, tx).await }
             });
-            while let Some(chunk) = rx.recv().await {
-                let mut line = match serde_json::to_vec(&chunk) {
-                    Ok(line) => line,
-                    Err(_) => break,
-                };
-                line.push(b'\n');
-                if ends.tx.write(&line).await.is_err() {
-                    break;
-                }
-            }
+            write_chunks(&ends.tx, &mut rx, files_only).await;
             cancel.cancel();
             drop(rx);
             let _ = run.await;
@@ -414,128 +378,7 @@ impl SearchService {
         }
     }
 
-    async fn notes_scope(
-        &self,
-        p: &Prepared,
-        cancel: &CancellationToken,
-        chunks: &Chunks,
-        last: bool,
-    ) -> bool {
-        if !self.s.notes_enabled {
-            return chunks.whole(Scope::Notes, Vec::new(), false, last).await;
-        }
-        let Ok(mode) = Self::mode(&p.text, &p.matcher, p.regex, p.case_sensitive) else {
-            return chunks.whole(Scope::Notes, Vec::new(), false, last).await;
-        };
-        let (hits, truncated) = match self.s.notes.search(mode, p.limit, cancel.clone()).await {
-            Ok(found) => found,
-            Err(_) => {
-                tracing::warn!("search note index read failed");
-                (Vec::new(), false)
-            }
-        };
-        let items = hits
-            .into_iter()
-            .map(|h| SearchHit {
-                root: "vault".into(),
-                path: h.path,
-                title: Some(h.title),
-                line: None,
-                snippet: h.snippet,
-                ranges_utf16: h.ranges_utf16,
-                title_ranges_utf16: h.title_ranges_utf16,
-                found: h.found,
-                column_utf16: None,
-            })
-            .collect();
-        chunks.whole(Scope::Notes, items, truncated, last).await
-    }
-
-    async fn files_scope(
-        &self,
-        p: &Prepared,
-        cancel: &CancellationToken,
-        chunks: &Chunks,
-        last: bool,
-    ) -> bool {
-        let mut listings = Vec::new();
-        if p.include_vault_paths
-            && let Ok(paths) = self.s.notes.paths().await
-        {
-            listings.push((String::from("vault"), Arc::new(paths)));
-        }
-        let mut truncated = false;
-        for root in &p.roots {
-            // Each listing may run `git` for up to its timeout; a closed stream stops here.
-            if cancel.is_cancelled() {
-                return false;
-            }
-            let listing = self
-                .s
-                .files
-                .list(&root.path, &self.s.settings.exclude, &self.s.private)
-                .await;
-            truncated |= listing.truncated;
-            let id = format!("project:{}", root.id);
-            listings.push((id, listing.names));
-        }
-        // Scoring 100,000 names takes a while: off the async threads, and cancellable.
-        let (text, matcher, cancel) = (
-            p.text.clone(),
-            p.regex.then(|| p.matcher.clone()),
-            cancel.clone(),
-        );
-        let (case_sensitive, limit) = (p.case_sensitive, p.limit);
-        let ranked = tokio::task::spawn_blocking(move || {
-            let candidates = listings.iter().flat_map(|(root, names)| {
-                names.iter().map(move |path| (root.as_str(), path.as_str()))
-            });
-            let ranked = crate::files::rank(
-                &text,
-                matcher.as_ref(),
-                candidates,
-                case_sensitive,
-                limit,
-                &cancel,
-            );
-            (!cancel.is_cancelled()).then_some(ranked)
-        })
-        .await;
-        let Ok(Some((items, cut))) = ranked else {
-            return false;
-        };
-        chunks
-            .whole(Scope::Files, items, truncated || cut, last)
-            .await
-    }
-
-    async fn code_scope(
-        &self,
-        p: &Prepared,
-        cancel: &CancellationToken,
-        chunks: &Chunks,
-        last: bool,
-    ) -> bool {
-        let roots = p
-            .roots
-            .iter()
-            .map(|r| CodeRoot {
-                root: format!("project:{}", r.id),
-                path: r.path.clone(),
-            })
-            .collect();
-        let (mut rx, walk) = self.walk(roots, p.matcher.clone(), p.limit, cancel.clone());
-        while let Some(items) = rx.recv().await {
-            if !chunks.send(Scope::Code, items, false, false).await {
-                cancel.cancel();
-                return false;
-            }
-        }
-        let truncated = walk.await.unwrap_or(false);
-        !cancel.is_cancelled() && chunks.send(Scope::Code, Vec::new(), truncated, last).await
-    }
-
-    /// Runs the blocking walk; chunks arrive on the receiver, the handle gives `truncated`.
+    /// The final outcome distinguishes a size limit from an incomplete read.
     fn walk(
         &self,
         roots: Vec<CodeRoot>,
@@ -544,7 +387,7 @@ impl SearchService {
         cancel: CancellationToken,
     ) -> (
         mpsc::Receiver<Vec<SearchHit>>,
-        tokio::task::JoinHandle<bool>,
+        tokio::task::JoinHandle<crate::code::Outcome>,
     ) {
         let (tx, rx) = mpsc::channel(2);
         let (exclude, private) = (self.s.settings.exclude.clone(), self.s.private.clone());
@@ -556,7 +399,7 @@ impl SearchService {
                 private: &private,
                 limit,
             };
-            crate::code::search(&roots, &s, &cancel, &visited, &mut |chunk| {
+            crate::code::scan(&roots, &s, &cancel, &visited, &mut |chunk| {
                 tx.blocking_send(chunk).is_ok()
             })
         });
@@ -592,9 +435,43 @@ impl SearchService {
     }
 }
 
+async fn write_chunks(stream: &StreamTx, rx: &mut mpsc::Receiver<SearchChunk>, files_only: bool) {
+    // recv_many waits only for the first chunk. Keep other searches incremental.
+    let limit = if files_only { 4 } else { 1 };
+    let mut ready = Vec::with_capacity(limit);
+    let mut data = Vec::new();
+    while rx.recv_many(&mut ready, limit).await > 0 {
+        data.clear();
+        for chunk in ready.drain(..) {
+            let start = data.len();
+            if serde_json::to_writer(&mut data, &chunk).is_err() {
+                if start > 0 {
+                    let _ = stream.write(&data[..start]).await;
+                }
+                return;
+            }
+            data.push(b'\n');
+            // Keep lines whole unless StreamTx must split one oversized line.
+            if start > 0 && data.len() > MAX_STREAM_CHUNK {
+                if stream.write(&data[..start]).await.is_err() {
+                    return;
+                }
+                data.drain(..start);
+            }
+        }
+        if stream.write(&data).await.is_err() {
+            return;
+        }
+    }
+}
+
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
 }
+
+#[cfg(test)]
+#[path = "query_stream_tests.rs"]
+mod query_stream_tests;

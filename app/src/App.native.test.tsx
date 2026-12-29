@@ -28,7 +28,8 @@ test("native StrictMode waits for Rust configuration and sends actual prod app H
   });
   mocks.invoke.mockImplementation(async (cmd, args) => {
     if (cmd === "gate_status") return { state: "connecting", instance: "prod", revision: "1" };
-    if (cmd === "rpc_attach") return { attachmentId: args.attachmentId, state: "open", revision: "1" };
+    if (cmd === "rpc_attach")
+      return { attachmentId: args.attachmentId, bridgeId: "1", channelId: 1, state: "open", revision: "1" };
   });
   const view = render(
     <StrictMode>
@@ -55,9 +56,9 @@ test("native StrictMode waits for Rust configuration and sends actual prod app H
       instance: "prod",
     });
     const attach = mocks.invoke.mock.calls.find((c) => c[0] === "rpc_attach")?.[1];
-    act(() =>
-      attach.onFrame.onmessage(jsonFrame({ type: "welcome", version, protocol: 1, daemonId: "test-daemon" }).buffer),
-    );
+    const welcome = jsonFrame({ type: "welcome", version, protocol: 1, daemonId: "test-daemon" });
+    new DataView(welcome.buffer).setUint32(5, 1, true);
+    act(() => attach.onFrame.onmessage(welcome.buffer));
     act(() =>
       listeners
         .get("devbox://gate")
@@ -173,7 +174,8 @@ test("main adopts an already ready gate but attaches and sends Hello only after 
   mocks.listen.mockReset().mockImplementation(async (name) => (name === "devbox://gate" ? releaseGate : vi.fn()));
   mocks.invoke.mockReset().mockImplementation(async (cmd, args) => {
     if (cmd === "gate_status") return { state: "ready", instance: "prod", revision: "5" };
-    if (cmd === "rpc_attach") return { attachmentId: args.attachmentId, state: "open", revision: "1" };
+    if (cmd === "rpc_attach")
+      return { attachmentId: args.attachmentId, bridgeId: "4", channelId: 2, state: "open", revision: "5" };
   });
   const calls = (name: string) => mocks.invoke.mock.calls.filter(([cmd]) => cmd === name);
   try {
@@ -207,6 +209,9 @@ test("main adopts an already ready gate but attaches and sends Hello only after 
     expect(calls("rpc_attach")).toHaveLength(1);
     expect(calls("rpc_send")).toHaveLength(1);
     const { attachmentId } = calls("rpc_attach")[0]![1];
+    expect(calls("rpc_send")[0]?.[2]).toEqual({
+      headers: { "x-devbox-attachment": attachmentId, "x-devbox-bridge": "4" },
+    });
     view.unmount();
     await waitFor(() => expect(releaseGate).toHaveBeenCalledTimes(1));
     expect(calls("rpc_detach")).toEqual([["rpc_detach", { attachmentId }]]);

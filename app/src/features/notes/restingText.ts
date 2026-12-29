@@ -34,31 +34,43 @@ function letters(line: ReadingLine) {
   return text.includes("&") ? text.replace(/&(?:lt|gt|amp|quot|nbsp|#39);/g, (entity) => entities[entity]!) : text;
 }
 
-/** The index holds no DOM references. Only sections with callouts keep
- * the original lines as well, to rebuild spans when a fold changes. */
+function appendLine(group: ReadingText, at: number, end: number, text: string) {
+  if (group.value) group.value += "\n";
+  const start = group.value.length;
+  group.value += text;
+  group.offsets.push({ at, end, start, stop: group.value.length });
+}
+
+/** The index holds no DOM references. A heading is always a group of its own. */
 export function groupLines(lines: ReadingLine[], next: number, visible?: Map<number, string>): ReadingText[] {
   const groups: ReadingText[] = [];
-  let value = "";
-  let offsets: Span[] = [];
-  const flush = (heading?: string) => {
-    if (!offsets.length) return;
-    groups.push({ value, offsets, heading });
-    value = "";
-    offsets = [];
-  };
+  let group: ReadingText | undefined;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
-    if (line.heading) flush();
-    if (value) value += "\n";
-    const start = value.length;
+    if (!group || line.heading) {
+      group = { value: "", offsets: [], heading: line.heading };
+      groups.push(group);
+    }
     // DOM text from a dressed quote has already been decoded.
-    value += visible?.get(line.at) ?? letters(line);
-    const end = lines[i + 1]?.at ?? next;
-    offsets.push({ at: line.at, end, start, stop: value.length });
-    if (line.heading) flush(line.heading);
+    appendLine(group, line.at, lines[i + 1]?.at ?? next, visible?.get(line.at) ?? letters(line));
+    if (line.heading) group = undefined;
   }
-  flush();
   return groups;
+}
+
+/** A reader can change a fold without changing the shared, already decoded default. */
+export function refoldText(groups: ReadingText[], visible: Map<number, string>): ReadingText[] {
+  return groups.map((group) => {
+    const changed = group.offsets.some(({ at, start, stop }) => {
+      const label = visible.get(at);
+      return label !== undefined && label !== group.value.slice(start, stop);
+    });
+    if (!changed) return group;
+    const next: ReadingText = { value: "", offsets: [], heading: group.heading };
+    for (const { at, end, start, stop } of group.offsets)
+      appendLine(next, at, end, visible.get(at) ?? group.value.slice(start, stop));
+    return next;
+  });
 }
 
 /** append and replaceChildren insert strings as text without returning each leaf to JS. */

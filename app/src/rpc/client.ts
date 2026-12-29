@@ -1,4 +1,4 @@
-import { type ClientStream, ClientStreams, type StreamHandlers } from "./client-streams";
+import { type ClientStream, ClientStreams, type InputWrites, type StreamHandlers } from "./client-streams";
 import { decodeFrame, FRAME, jsonFrame } from "./frame";
 import type { Methods, RpcErrorCode, Topics } from "./gen/rpc";
 import { parseServerMessage, type ServerMessage } from "./server-message";
@@ -9,7 +9,9 @@ export interface Transport {
   close(): void;
   /** Drop the current connection and retry with backoff. */
   reconnect?(): void;
-  send(frame: Uint8Array): void;
+  send(frame: Uint8Array, input?: InputWrites): void;
+  /** Capture the writer before input or close can synchronously disconnect it. */
+  trackClose?(): (() => Promise<void>) | undefined;
   onFrame(cb: (frame: Uint8Array) => void): () => void;
   onState(cb: (state: TransportState) => void): () => void;
 }
@@ -68,7 +70,7 @@ export class RpcClient {
   welcomeCount = 0;
   daemonId?: string;
   daemonVersion?: string;
-  private streams = new ClientStreams((frame) => this.sendRaw(frame));
+  private streams = new ClientStreams((frame, input) => this.sendRaw(frame, input));
   private nextId = 1;
   private nextSubKey = 1;
   private pending = new Map<number, Pending>();
@@ -187,12 +189,22 @@ export class RpcClient {
     if (opts.retryOnly && (!this.supportsLookup || !opts.clientRequestId))
       return Promise.reject(new RpcError("result_unknown"));
     const id = this.allocateId();
-    const probe = method === "system.performance";
+    const epoch = this.connectionEpoch;
+    const probe =
+      method === "system.performance" ||
+      (method === "runtime.summary" && "storage" in params && params.storage === true);
     return new Promise((resolve, reject) => {
+      let cancelDeadline: ReturnType<typeof setTimeout> | undefined;
       const abort = () => {
-        // A read-only CPU probe can be forgotten even if the daemon never replies.
+        // onClosed owns these pending calls, even if a listener has already reconnected.
+        if (epoch !== this.connectionEpoch) return;
+        // A read-only CPU probe or input receipt can be forgotten even without a reply.
         // Keep cooperative cancellation elsewhere: a mutation may still commit.
-        if (probe) this.take(id, "cancelled")?.reject(new RpcError("cancelled"));
+        if (probe || method === "terminal.wait_input") this.take(id, "cancelled")?.reject(new RpcError("cancelled"));
+        // A cancelled attach may have just succeeded. Keep its response so
+        // the view can close the numbered stream. If neither acknowledgement
+        // nor result arrives, release the old channel before another writer.
+        if (method === "terminal.attach") cancelDeadline = setTimeout(() => this.failConnection(), 10_000);
         this.send({ type: "cancel", id });
       };
       this.pending.set(id, {
@@ -200,9 +212,13 @@ export class RpcClient {
         started: probe ? undefined : performance.now(),
         resolve: resolve as (v: unknown) => void,
         reject,
-        cleanup: () => opts.signal?.removeEventListener("abort", abort),
+        cleanup: () => {
+          if (cancelDeadline !== undefined) clearTimeout(cancelDeadline);
+          opts.signal?.removeEventListener("abort", abort);
+        },
       });
       opts.signal?.addEventListener("abort", abort, { once: true });
+      if (method === "terminal.wait_input") cancelDeadline = setTimeout(abort, 10_000);
       this.send({
         type: opts.retryOnly ? "lookup" : "request",
         id,
@@ -215,38 +231,90 @@ export class RpcClient {
   async openStream<M extends StreamMethod>(
     method: M,
     params: Methods[M]["params"],
-    handlers: StreamHandlers & { onOpened?(result: Methods[M]["result"]): void },
+    handlers: StreamHandlers & { signal?: AbortSignal; onOpened?(result: Methods[M]["result"]): void },
   ): Promise<ClientStream & { result: Methods[M]["result"] }> {
     if (!this.running || !this.live || !this.welcomed || this.state !== "ready") throw new RpcError("connection_lost");
     const epoch = this.connectionEpoch;
+    const writer = method === "terminal.attach" && "readOnly" in params && !params.readOnly;
+    const waitForClose = writer && this.transport.trackClose?.();
     const entry = this.streams.begin(handlers);
-    let result: Methods[M]["result"];
+    if (waitForClose) entry.input = { pending: 0 };
     try {
-      result = await this.call(method, params);
-    } catch (error) {
-      this.streams.reject(entry);
-      throw error;
+      let result: Methods[M]["result"];
+      try {
+        result = await this.call(method, params, { signal: handlers.signal });
+      } catch (error) {
+        this.streams.reject(entry);
+        throw error;
+      }
+      if (epoch !== this.connectionEpoch || !this.streams.current(entry)) throw new RpcError("connection_lost");
+      // Apply attachment metadata before synchronous early data replay.
+      try {
+        handlers.onOpened?.(result);
+      } catch (error) {
+        this.streams.reject(entry);
+        this.failConnection(); // The remote stream exists even without buffered early data.
+        throw error;
+      }
+      if (epoch !== this.connectionEpoch || !this.streams.current(entry)) throw new RpcError("connection_lost");
+      let stream: ClientStream;
+      try {
+        stream = this.streams.attach(entry, result);
+      } catch {
+        this.failConnection();
+        throw new RpcError("connection_lost");
+      }
+      // Callbacks while replaying early data may close the connection synchronously.
+      if (epoch !== this.connectionEpoch) throw new RpcError("connection_lost");
+      const canDrain = writer && "inputDrain" in result && result.inputDrain === true;
+      if (!waitForClose && !canDrain) return { ...stream, result };
+      const close = async (drain: boolean) => {
+        let deadline: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const signal = canDrain && drain && this.streams.endInput(entry);
+          if (signal) {
+            // The queued input, receipt and native close share one write deadline.
+            // A replacement connection must never pay for the previous sender's timeout.
+            if (waitForClose) {
+              deadline = setTimeout(() => {
+                if (epoch === this.connectionEpoch) this.failConnection();
+              }, 10_000);
+            }
+            const reply = await this.call("terminal.wait_input", { streamId: stream.streamId }, { signal });
+            if (reply?.drained !== true) throw new RpcError("result_unknown");
+          }
+        } finally {
+          const unwatch = this.streams.watchClosingInput(entry);
+          try {
+            stream.end();
+            if (waitForClose) await waitForClose();
+          } finally {
+            unwatch?.();
+            if (deadline !== undefined) clearTimeout(deadline);
+          }
+        }
+        // Report a lost stream or discarded data only after the old native lease is safe to release.
+        if (entry.interruptedInput || entry.input?.pending) throw new RpcError("result_unknown");
+      };
+      let closing: Promise<void> | undefined;
+      return {
+        ...stream,
+        result,
+        endAndWait: ({ drain = true } = {}) => {
+          if (closing) return closing;
+          // Publish the shared promise before send can synchronously reenter through onEnd.
+          let start!: (work: Promise<void>) => void;
+          closing = new Promise<void>((resolve) => {
+            start = resolve;
+          });
+          start(close(drain));
+          return closing;
+        },
+      };
+    } finally {
+      // A cancelled open may lose its connection before receiving a stream ID.
+      if (waitForClose && epoch !== this.connectionEpoch) await waitForClose();
     }
-    if (epoch !== this.connectionEpoch || !this.streams.current(entry)) throw new RpcError("connection_lost");
-    // Apply attachment metadata before synchronous early data replay.
-    try {
-      handlers.onOpened?.(result);
-    } catch (error) {
-      this.streams.reject(entry);
-      this.failConnection(); // The remote stream exists even without buffered early data.
-      throw error;
-    }
-    if (epoch !== this.connectionEpoch || !this.streams.current(entry)) throw new RpcError("connection_lost");
-    let stream: ClientStream;
-    try {
-      stream = this.streams.attach(entry, result);
-    } catch {
-      this.failConnection();
-      throw new RpcError("connection_lost");
-    }
-    // Callbacks while replaying early data may close the connection synchronously.
-    if (epoch !== this.connectionEpoch) throw new RpcError("connection_lost");
-    return { ...stream, result };
   }
   subscribe<T extends keyof Topics>(
     topic: T,
@@ -309,10 +377,11 @@ export class RpcClient {
       this.failConnection();
     }
   }
-  private sendRaw(frame: Uint8Array): boolean {
+  private sendRaw(frame: Uint8Array, input?: InputWrites): boolean {
     if (!this.running || !this.live) return false;
     try {
-      this.transport.send(frame);
+      if (input) this.transport.send(frame, input);
+      else this.transport.send(frame);
       return true;
     } catch {
       this.failConnection();

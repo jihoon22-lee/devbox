@@ -25,6 +25,13 @@ const chunk = (rev: string): SearchChunk => ({
   items: [{ root: "vault", path: "a.md", title: "Alpha", line: null, snippet: "owned result", rangesUtf16: [] }],
 });
 
+const searchButton = () => screen.getByRole("button", { name: "검색" });
+
+async function submitSearch(opened: readonly unknown[], expectedCount: number, button = searchButton()) {
+  await userEvent.click(button);
+  await waitFor(() => expect(opened).toHaveLength(expectedCount));
+}
+
 test("keeps_results_and_selection_while_refreshing", async () => {
   const wire = new NotesWire();
   wire.handlers["search.saved"] = () => ({ rev: "1", items: [] });
@@ -39,8 +46,7 @@ test("keeps_results_and_selection_while_refreshing", async () => {
     </RpcProvider>,
   );
   await userEvent.type(screen.getByRole("textbox", { name: "검색어" }), "owned");
-  await userEvent.click(screen.getByRole("button", { name: "검색" }));
-  await waitFor(() => expect(streams).toHaveLength(1));
+  await submitSearch(streams, 1);
   act(() => streams[0]!.onData(new TextEncoder().encode(`${JSON.stringify(chunk("2"))}\n`), () => {}));
   const row = await screen.findByRole("button", { name: /Alpha.*a.md/ });
   await userEvent.click(row);
@@ -69,7 +75,7 @@ async function searchFailing(code: ConstructorParameters<typeof RpcError>[0]) {
     </RpcProvider>,
   );
   await userEvent.type(screen.getByRole("textbox", { name: "검색어" }), "owned");
-  await userEvent.click(screen.getByRole("button", { name: "검색" }));
+  await userEvent.click(searchButton());
 }
 
 test("search turned off by a config error says how to turn it back on, with no retry that cannot succeed", async () => {
@@ -131,6 +137,90 @@ const savedQuery = {
   limit: 100,
 };
 
+function answer(handlers: StreamHandlers, ...chunks: SearchChunk[]) {
+  const lines = chunks.map((part) => JSON.stringify(part)).join("\n");
+  act(() => handlers.onData(new TextEncoder().encode(`${lines}\n`), () => {}));
+}
+
+test("disabled notes explain the setting and only a separate project failure offers retry", async () => {
+  const { opened } = await scoped(undefined);
+  const submit = searchButton();
+  await submitSearch(opened, 1, submit);
+  const empty = { ...chunk("1"), items: [], done: false };
+  answer(
+    opened[0]!.handlers,
+    { ...empty, warnings: ["notesDisabled"] },
+    { ...empty, scope: "files", warnings: ["notesDisabled"] },
+    codeChunk("p1"),
+  );
+  expect(screen.getByRole("alert")).toHaveTextContent(/노트 · 파일 이름 검색.*노트 설정.*\[notes\].*다시 설정/);
+  expect(screen.getByRole("alert").textContent?.match(/다시 설정/g)).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "다시 시도" })).toBeNull();
+  expect(screen.getByRole("button", { name: /src\/a\.ts/ })).toBeEnabled();
+  await submitSearch(opened, 2, submit);
+  answer(
+    opened[1]!.handlers,
+    { ...empty, warnings: ["notesDisabled"] },
+    { ...empty, scope: "files", warnings: ["notesDisabled", "projectsUnavailable"] },
+    { ...empty, scope: "code", warnings: ["projectsUnavailable"], done: true },
+  );
+  expect(screen.getByRole("alert")).toHaveTextContent(/파일 이름.*프로젝트 목록.*코드.*프로젝트 목록/);
+  expect(screen.queryByText("검색 결과가 없습니다.")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "다시 시도" }));
+  await waitFor(() => expect(opened).toHaveLength(3));
+  answer(opened[2]!.handlers, chunk("2"));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText("owned result")).toBeVisible();
+});
+
+test("scope warnings keep other hits usable and remain distinct from truncation until a successful retry", async () => {
+  const { wire, opened } = await scoped("p1");
+  wire.docs.write(codeChunk("p1").items[0]!, "a\nb\nowned code");
+  await submitSearch(opened, 1);
+  const empty = { ...chunk("1"), items: [], done: false };
+  answer(
+    opened[0]!.handlers,
+    { ...empty, warnings: ["indexUnavailable"] },
+    { ...empty, scope: "files", warnings: ["listingUnavailable"], truncated: true },
+    { ...empty, scope: "files", warnings: ["listingUnavailable", "scanIncomplete"] },
+    codeChunk("p1"),
+  );
+  const alert = screen.getByRole("alert");
+  expect(alert).toHaveTextContent(/노트.*색인/);
+  expect(alert).toHaveTextContent(/파일 이름.*목록.*검사/);
+  expect(alert.textContent?.match(/목록/g)).toHaveLength(1);
+  expect(screen.getByText(/검색어를 더 구체적으로 입력하세요/)).toHaveTextContent("파일 이름");
+  const hit = screen.getByRole("button", { name: /src\/a\.ts/ });
+  await userEvent.click(hit);
+  expect(hit).toHaveAttribute("aria-pressed", "true");
+  await userEvent.click(screen.getByRole("button", { name: "다시 시도" }));
+  await waitFor(() => expect(opened).toHaveLength(2));
+  expect(opened[1]!.params).toEqual(opened[0]!.params);
+  expect(hit).toHaveAttribute("aria-pressed", "true");
+  answer(opened[1]!.handlers, { ...codeChunk("p1"), rev: "2" });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText(/검색어를 더 구체적으로 입력하세요/)).toBeNull();
+  expect(screen.getByRole("button", { name: /src\/a\.ts/ })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("unavailable or truncated empty scopes never claim a successful empty search", async () => {
+  const { opened } = await scoped("p1");
+  const submit = searchButton();
+  await submitSearch(opened, 1, submit);
+  const empty = { ...chunk("1"), items: [] };
+  answer(opened[0]!.handlers, { ...empty, warnings: ["indexUnavailable"] });
+  expect(screen.queryByText("검색 결과가 없습니다.")).toBeNull();
+  expect(screen.getByRole("alert")).toHaveTextContent(/노트.*색인/);
+  await submitSearch(opened, 2, submit);
+  answer(opened[1]!.handlers, { ...empty, truncated: true });
+  expect(screen.queryByText("검색 결과가 없습니다.")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText(/검색어를 더 구체적으로 입력하세요/)).toHaveTextContent("노트");
+  await submitSearch(opened, 3, submit);
+  answer(opened[2]!.handlers, empty);
+  expect(screen.getByText("검색 결과가 없습니다.")).toBeVisible();
+});
+
 test("a code result opens at its one-based UTF-16 column", async () => {
   const { wire, opened } = await scoped("p1");
   const open = vi.spyOn(source, "openFile").mockReturnValue(true);
@@ -138,8 +228,7 @@ test("a code result opens at its one-based UTF-16 column", async () => {
   const hit = answer.items[0]!;
   hit.columnUtf16 = 4;
   wire.docs.write(hit, "a\nb\n    owned code");
-  await userEvent.click(screen.getByRole("button", { name: "검색" }));
-  await waitFor(() => expect(opened).toHaveLength(1));
+  await submitSearch(opened, 1);
   act(() => opened[0]!.handlers.onData(new TextEncoder().encode(`${JSON.stringify(answer)}\n`), () => {}));
   await userEvent.click(await screen.findByRole("button", { name: /src\/a\.ts/ }));
   await userEvent.click(await screen.findByRole("button", { name: "편집기로 열기" }));
@@ -152,8 +241,7 @@ test("current project scope sends projectIds [current], keeps notes, and labels 
   const box = await screen.findByRole("checkbox", { name: "현재 프로젝트만: Alpha" });
   expect(box).toBeChecked();
   expect(screen.getByText("노트는 프로젝트에 속하지 않아 늘 전체 노트에서 찾습니다.")).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "검색" }));
-  await waitFor(() => expect(opened).toHaveLength(1));
+  await submitSearch(opened, 1);
   expect(opened[0]!.params).toMatchObject({ projectIds: ["p1"], scopes: expect.arrayContaining(["notes"]) });
   act(() => opened[0]!.handlers.onData(new TextEncoder().encode(`${JSON.stringify(codeChunk("p1"))}\n`), () => {}));
   const row = await screen.findByRole("button", { name: /src\/a\.ts/ });
@@ -164,8 +252,7 @@ test("turning the current project box off sends projectIds null", async () => {
   const { opened } = await scoped("p1");
   await userEvent.click(await screen.findByRole("checkbox", { name: "현재 프로젝트만: Alpha" }));
   expect(screen.queryByText("노트는 프로젝트에 속하지 않아 늘 전체 노트에서 찾습니다.")).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: "검색" }));
-  await waitFor(() => expect(opened).toHaveLength(1));
+  await submitSearch(opened, 1);
   expect(opened[0]!.params).toMatchObject({ projectIds: null });
 });
 
@@ -181,8 +268,7 @@ test("a scope that follows the current project moves with it", async () => {
   expect(await screen.findByRole("checkbox", { name: "현재 프로젝트만: Alpha" })).toBeChecked();
   act(() => useCurrentProject.setState({ id: "p2" }));
   expect(screen.getByRole("checkbox", { name: "현재 프로젝트만: Beta" })).toBeChecked();
-  await userEvent.click(screen.getByRole("button", { name: "검색" }));
-  await waitFor(() => expect(opened).toHaveLength(1));
+  await submitSearch(opened, 1);
   expect(opened[0]!.params).toMatchObject({ projectIds: ["p2"] });
 });
 
@@ -197,8 +283,7 @@ test("an unchecked box stays unchecked when the current project changes", async 
   await userEvent.click(await screen.findByRole("checkbox", { name: "현재 프로젝트만: Alpha" }));
   act(() => useCurrentProject.setState({ id: "p2" }));
   expect(screen.getByRole("checkbox", { name: "현재 프로젝트만: Beta" })).not.toBeChecked();
-  await userEvent.click(screen.getByRole("button", { name: "검색" }));
-  await waitFor(() => expect(opened).toHaveLength(1));
+  await submitSearch(opened, 1);
   expect(opened[0]!.params).toMatchObject({ projectIds: null });
 });
 
@@ -213,8 +298,7 @@ test("a saved search's project stays when the current project changes", async ()
 test("without a current project there is no box and every project is searched", async () => {
   const { opened } = await scoped(undefined);
   expect(screen.queryByRole("checkbox", { name: /프로젝트만/ })).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: "검색" }));
-  await waitFor(() => expect(opened).toHaveLength(1));
+  await submitSearch(opened, 1);
   expect(opened[0]!.params).toMatchObject({ projectIds: null });
 });
 
@@ -229,8 +313,7 @@ test("a saved search keeps its own project, names it, and the box can widen then
   const widened = screen.getByRole("checkbox", { name: "현재 프로젝트만: Alpha" });
   expect(widened).not.toBeChecked();
   await userEvent.click(widened);
-  await userEvent.click(screen.getByRole("button", { name: "검색" }));
-  await waitFor(() => expect(opened).toHaveLength(2));
+  await submitSearch(opened, 2);
   expect(opened[1]!.params).toMatchObject({ projectIds: ["p1"] });
 });
 
@@ -271,7 +354,7 @@ test("a search saved while its tab was hidden is listed and its name is emptied"
   const page = pane(wire.client, 9003, <SearchPage />);
   const view = render(page(true));
   fireEvent.change(screen.getByRole("textbox", { name: "검색어" }), { target: { value: "owned" } });
-  fireEvent.click(screen.getByRole("button", { name: "검색" }));
+  fireEvent.click(searchButton());
   const name = () => screen.getByRole("textbox", { name: "검색 이름" });
   fireEvent.change(name(), { target: { value: "mine" } });
   await waitFor(() => expect(screen.getByRole("button", { name: "검색 저장" })).toBeEnabled());

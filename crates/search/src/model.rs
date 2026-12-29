@@ -76,6 +76,18 @@ pub struct SearchHit {
     pub found: Option<NoteFound>,
 }
 
+/// Only scope-level reasons are sent. Paths and file content are never
+/// included in a warning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SearchWarning {
+    IndexUnavailable,
+    ListingUnavailable,
+    NotesDisabled,
+    ProjectsUnavailable,
+    ScanIncomplete,
+}
+
 /// One JSON line of the `search.query` stream.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -88,6 +100,9 @@ pub struct SearchChunk {
     pub done: bool,
     /// This scope stopped at `limit` (or a size cap).
     pub truncated: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<SearchWarning>>", optional)]
+    pub warnings: Vec<SearchWarning>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

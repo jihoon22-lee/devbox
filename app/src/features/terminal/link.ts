@@ -3,7 +3,7 @@ import type { ClientStream } from "../../rpc/client-streams";
 
 export interface TerminalSink {
   write(data: Uint8Array, done: () => void): void;
-  reset(): void;
+  reset(): void | Promise<void>;
   resize?(cols: number, rows: number): void;
 }
 export type LinkState = "connecting" | "live" | "lost" | "ended";
@@ -13,9 +13,11 @@ interface Options {
   sink: TerminalSink;
   onState(state: LinkState, recovering: boolean): void;
   onInputDropped(reason: "connection" | "composition"): void;
+  onInputUnconfirmed?(): void;
 }
 interface Attachment {
   closed: boolean;
+  controller: AbortController;
   stream?: ClientStream;
   cols: number;
   rows: number;
@@ -33,6 +35,7 @@ export class TerminalLink {
   private started = false;
   private disposed = false;
   private attached = false;
+  private pending = new Set<Promise<void>>();
   private warned = false;
   private recoveries = 1;
   private resizeTimer?: ReturnType<typeof setTimeout>;
@@ -98,7 +101,7 @@ export class TerminalLink {
   }
   /** Delayed IME input can report a drop even after the attachment recovers. */
   inputDropped(reason: "connection" | "composition" = "connection"): void {
-    if (this.warned || this.disposed) return;
+    if (!this.started || this.state === "ended" || this.warned || this.disposed) return;
     this.warned = true;
     this.options.onInputDropped(this.inputTarget ? reason : "connection");
   }
@@ -112,7 +115,25 @@ export class TerminalLink {
     if (this.disposed) return;
     this.disposed = true;
     this.off();
-    this.invalidate();
+    this.invalidate(true);
+  }
+  /** Stop recovery and input now, then wait for pending input and late
+   * attachments to finish closing. A subsequent open starts with a fresh screen. */
+  async suspend(): Promise<void> {
+    this.started = false;
+    // The next writer must publish its own connecting state and input warning
+    // even if the previous writer never reached live.
+    if (this.state !== "ended") this.state = undefined;
+    this.warned = false;
+    this.invalidate(true);
+    // A late open can queue another close while we wait for its stream ID.
+    while (this.pending.size) await Promise.allSettled(this.pending);
+  }
+  private track(work: Promise<void>) {
+    this.pending.add(work);
+    const remove = () => this.pending.delete(work);
+    void work.then(remove, remove);
+    return work;
   }
   private current(a: Attachment): boolean {
     return !this.disposed && this.attachment === a && !a.closed;
@@ -132,20 +153,23 @@ export class TerminalLink {
     this.resizeTimer = undefined;
     this.recoveryTimer = undefined;
   }
-  private close(stream: ClientStream | undefined): void {
+  private close(stream: ClientStream | undefined, drain = false): void {
     try {
-      stream?.end();
+      if (!this.options.readOnly && stream?.endAndWait) {
+        this.track(stream.endAndWait({ drain }).catch(() => this.options.onInputUnconfirmed?.()));
+      } else stream?.end();
     } catch {
       /* Already disconnected. */
     }
   }
-  private invalidate(): void {
+  private invalidate(drain = false): void {
     this.clearTimers();
     const old = this.attachment;
     this.attachment = undefined;
     if (!old) return;
     old.closed = true;
-    this.close(old.stream);
+    old.controller.abort();
+    this.close(old.stream, drain);
   }
   private attachmentLost(a: Attachment): void {
     if (!this.current(a)) return;
@@ -170,20 +194,26 @@ export class TerminalLink {
   }
   private async attach(reset: boolean): Promise<void> {
     this.invalidate();
-    const a: Attachment = { closed: false, cols: this.cols, rows: this.rows };
+    const a: Attachment = { controller: new AbortController(), closed: false, cols: this.cols, rows: this.rows };
     this.attachment = a;
+    this.setState("connecting", reset);
+    if (!this.current(a)) return;
     if (reset) {
       try {
-        this.options.sink.reset();
+        const drained = this.options.sink.reset();
+        if (drained) await drained;
       } catch {
+        if (!this.current(a)) return;
         a.closed = true;
         this.setState("lost");
         return;
       }
+      if (!this.current(a)) return;
     }
-    if (!this.current(a)) return;
-    this.setState("connecting", reset);
-    if (!this.current(a)) return;
+    // Only an actual RPC can still return a stream after suspension.
+    await this.track(this.attachNow(a));
+  }
+  private async attachNow(a: Attachment): Promise<void> {
     this.attached = true;
     try {
       const stream = await this.client.openStream(
@@ -195,6 +225,7 @@ export class TerminalLink {
           readOnly: this.options.readOnly,
         },
         {
+          signal: a.controller.signal,
           onOpened: ({ cols, rows, extendedKeys }) => {
             if (!this.current(a)) return;
             a.extendedKeys = extendedKeys;
@@ -221,9 +252,8 @@ export class TerminalLink {
               });
             } catch {
               if (!this.current(a)) return;
-              a.closed = true;
-              this.clearTimers();
-              this.close(a.stream);
+              // Detach before close so a later suspend only waits for the tracked close.
+              this.invalidate();
               this.setState("lost");
             }
           },
