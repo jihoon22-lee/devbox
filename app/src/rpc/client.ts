@@ -380,7 +380,8 @@ export class RpcClient {
   private sendRaw(frame: Uint8Array, input?: InputWrites): boolean {
     if (!this.running || !this.live) return false;
     try {
-      this.transport.send(frame, input);
+      if (input) this.transport.send(frame, input);
+      else this.transport.send(frame);
       return true;
     } catch {
       this.failConnection();
