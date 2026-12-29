@@ -7,6 +7,7 @@ import { held } from "./held";
 /** A late parse can change both the blocks above the viewport and the inset of a heading inside its line. */
 export const restoredLetter = plugin((view) => {
   const { scrollDOM } = view;
+  let measuring = false;
   let put: { place: SeenPlace; scroll: number; focusing: boolean; retried?: boolean } | undefined;
   const release = () => {
     put = undefined;
@@ -55,15 +56,27 @@ export const restoredLetter = plugin((view) => {
     update(update) {
       if (update.docChanged || update.selectionSet || update.transactions.some((tr) => tr.scrollIntoView)) release();
     },
-    afterParse(heightChanged: boolean) {
-      if (!put && !heightChanged) return;
+    afterLayout(parsed: boolean, heightChanged: boolean) {
+      if (measuring || (!put && !heightChanged)) return;
+      // A database or picture can grow between the top line and the restored cursor
+      // without a new parse. A borrowed reading position has no cursor to follow.
+      if (!parsed && put?.place.pos !== view.state.selection.main.head) return;
       if (!quiet(view) || !scrollDOM.clientHeight) return release();
       // Check for a scroll even before its event arrives. CodeMirror itself can then
       // move the scroll position by thousands of pixels to keep its block in place.
       moved();
-      view.lineBlockAtHeight(0);
-      if (!put) return;
-      const delta = distance(put.place);
+      if (!parsed && !put) return;
+      // Reading a pending layout can itself report a height change to this listener.
+      let delta: number | null | undefined;
+      measuring = true;
+      try {
+        if (parsed) view.lineBlockAtHeight(0);
+        if (!put) return;
+        delta = distance(put.place);
+      } finally {
+        measuring = false;
+      }
+      if (!parsed && delta === null) return;
       if (delta !== null || put.retried) return align(delta);
       // A stable viewport can still lack text coordinates until the next parse.
       // Only wait for that update if the line is on screen. Never queue a second read.

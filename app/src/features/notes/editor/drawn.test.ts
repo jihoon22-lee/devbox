@@ -405,3 +405,85 @@ test.each([
     view.destroy();
   }
 });
+
+const resizeStops = ["scroll", "wheel", "selection", "edit", "composing", "jump"] as const;
+test.each(["grow", "shrink", "unplaced", "borrowed", "viewport", ...resizeStops] as const)(
+  "a database between the top line and the restored cursor resizes without parsing (%s)",
+  (action) => {
+    const above = "위 문단\n\n".repeat(60);
+    const block = '~~~devbox-db\n{"id":"ops"}\n~~~\n\n';
+    const pos = above.length + block.length;
+    const doc = above + block + "읽던 글\n\n" + "아래 문단\n\n".repeat(60);
+    let heights = 0;
+    const measured = EditorView.updateListener.of((update) => {
+      if (!update.transactions.length && update.heightChanged) heights++;
+    });
+    const state = EditorState.create({
+      doc,
+      selection: { anchor: action === "borrowed" ? pos + 1 : pos },
+      extensions: [language, watchComposition, editLayer, measured],
+    });
+    ensureSyntaxTree(state, doc.length, 5000);
+    const view = new EditorView({ parent: document.body, state: state.update({}).state });
+    try {
+      const { scrollDOM, contentDOM } = view;
+      scrollDOM.style.overflowY = "auto";
+      contentDOM.style.padding = "0";
+      let height = 360;
+      Object.defineProperties(scrollDOM, {
+        clientHeight: { get: () => height },
+        clientWidth: { value: 600 },
+        scrollHeight: { get: () => view.contentHeight },
+      });
+      // CodeMirror measures the actual replacement widget. Only the DOM rectangles are synthetic.
+      const first = action === "shrink" ? 196 : 28;
+      let size = first;
+      const textHeight = (state.doc.lines - 3) * 14;
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        if (this === scrollDOM) return new DOMRect(0, 0, 600, height);
+        if (this === contentDOM) return new DOMRect(0, -scrollDOM.scrollTop, 600, textHeight + size);
+        return new DOMRect(0, 0, 600, this.classList.contains("cm-note-database") ? size : 14);
+      });
+      const top = () => view.lineBlockAt(pos).top;
+      const letter = () => top() - scrollDOM.scrollTop + 2;
+      const coords = view.coordsAtPos.bind(view);
+      const reads = vi.spyOn(view, "coordsAtPos").mockImplementation((at, side) => {
+        const rect = coords(at, side);
+        return at === pos ? new DOMRect(0, letter(), 1, 14) : rect;
+      });
+      scrollDOM.scrollTop = view.lineBlockAt(above.length).top - 70;
+      view.lineBlockAtHeight(0);
+      expect(contentDOM.querySelector(".cm-note-database")).not.toBeNull();
+      const place = { pos, y: letter() };
+      expect(place.y).toBeGreaterThan(70);
+      expect(place.y).toBeLessThan(360);
+      if (action !== "unplaced") keepPlace(view, place);
+      if (action === "scroll") scrollDOM.scrollTop += 28;
+      if (action === "wheel") scrollDOM.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, bubbles: true }));
+      if (action === "selection") view.dispatch({ selection: { anchor: pos } });
+      if (action === "edit") view.dispatch({ changes: { from: doc.length, insert: "!" } });
+      if (action === "composing") contentDOM.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      if (action === "jump") view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: "start" }) });
+      const before = scrollDOM.scrollTop;
+      const blockTop = top();
+      const original = view.state;
+      heights = 0;
+      reads.mockClear();
+      if (action === "viewport") height = 420;
+      else size = action === "shrink" ? 28 : 308;
+      view.requestMeasure();
+      view.lineBlockAtHeight(0);
+      const after = scrollDOM.scrollTop;
+      expect(view.state).toBe(original);
+      expect(heights).toBe(action === "viewport" ? 0 : 1);
+      if (action === "viewport") expect(reads.mock.calls.some(([at]) => at === pos)).toBe(false);
+      expect(top() - blockTop).toBe(size - first);
+      if (action === "grow" || action === "shrink") {
+        expect(after - before).toBe(size - first);
+        expect(editorPlace(view)).toEqual(place);
+      } else expect(after).toBe(before);
+    } finally {
+      view.destroy();
+    }
+  },
+);

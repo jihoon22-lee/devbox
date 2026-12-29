@@ -40,7 +40,9 @@ export const editLayer: Extension = [
     return false;
   }),
   listener((update) => {
-    if (update.docChanged || update.selectionSet || syntaxTree(update.startState) === syntaxTree(update.state)) return;
-    update.view.plugin(restoredLetter)?.afterParse(update.heightChanged);
+    if (update.docChanged || update.selectionSet) return;
+    const parsed = syntaxTree(update.startState) !== syntaxTree(update.state);
+    if (parsed || (update.heightChanged && !update.transactions.length))
+      update.view.plugin(restoredLetter)?.afterLayout(parsed, update.heightChanged);
   }),
 ];
