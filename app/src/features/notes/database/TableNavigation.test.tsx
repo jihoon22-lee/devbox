@@ -79,6 +79,55 @@ test("the keys move one tab stop in a window of at most forty rows", () => {
   key("Enter");
   expect(open).toHaveBeenCalledWith("0.md");
 });
+test.each(["edit", "read"])("a focused row stays in the %s viewport after the grid scrolls", (mode) => {
+  const page = (items: Row[]) => (
+    <div data-preview="off">
+      <section className="cm-scroller" />
+      <section className={mode === "edit" ? "cm-scroller" : undefined} tabIndex={-1}>
+        <div data-preview={mode === "read" ? "" : undefined}>{grid(items)}</div>
+      </section>
+    </div>
+  );
+  const { rerender } = render(page(rows));
+  const box = screen.getByRole("grid");
+  const note = box.closest("section")!;
+  const zoom = mode === "edit" ? 1.5 : 1;
+  Object.defineProperties(note, {
+    clientHeight: { value: 160 },
+    clientTop: { value: 2 },
+    currentCSSZoom: { value: zoom },
+  });
+  note.scrollTop = 20;
+  note.scrollLeft = 17;
+  // 48px of note content before the grid, then its sticky 32px header.
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (this === note) return new DOMRect(0, 100, 600, 164 * zoom);
+    if (this.getAttribute("role") !== "gridcell") return new DOMRect();
+    const row = Number(this.parentElement!.getAttribute("aria-rowindex")) - 1;
+    const y = 2 + 48 + row * 32 - note.scrollTop - box.scrollTop;
+    return new DOMRect(0, 100 + y * zoom, 200, 32 * zoom);
+  });
+  enter();
+  key("ArrowDown");
+  selected(1, 0);
+  expect(note.scrollTop).toBe(20);
+  key("PageDown");
+  selected(10, 0);
+  expect([box.scrollTop, note.scrollTop]).toEqual([64, 208]);
+  key("Home", true);
+  selected(0, 0);
+  expect([box.scrollTop, note.scrollTop]).toEqual([0, 80]);
+  key("End", true);
+  selected(999, 2);
+  expect([box.scrollTop, note.scrollTop]).toEqual([31712, 208]);
+  expect(note.scrollLeft).toBe(17);
+  expect(note.previousElementSibling!.scrollTop).toBe(0);
+
+  act(() => note.focus());
+  rerender(page(rows.toReversed()));
+  expect(note).toHaveFocus();
+  expect(note.scrollTop).toBe(208);
+});
 test("focus follows a row and field through sorting, then takes the missing row's place", () => {
   const list = rows.slice(0, 8);
   const { rerender } = render(grid(list));

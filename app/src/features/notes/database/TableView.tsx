@@ -61,6 +61,21 @@ interface Props {
   onOpen(path: string): void;
 }
 
+// The sticky header and title have already been accounted for inside the grid.
+// Its focused row can still be clipped by the editor or the reading pane.
+function revealInNote(cell: HTMLElement) {
+  if (cell.ownerDocument.activeElement !== cell) return;
+  const note = cell.closest<HTMLElement>(".cm-scroller") ?? cell.closest('[data-preview=""]')?.parentElement;
+  if (!note?.clientHeight) return;
+  const zoom = note.currentCSSZoom || 1;
+  const top = note.getBoundingClientRect().top + note.clientTop * zoom;
+  const bottom = top + note.clientHeight * zoom;
+  const rect = cell.getBoundingClientRect();
+  if (!rect.height) return;
+  if (rect.top < top) note.scrollTop += Math.floor((rect.top - top) / zoom);
+  else if (rect.bottom > bottom) note.scrollTop += Math.ceil((rect.bottom - bottom) / zoom);
+}
+
 export function TableView({ view, fields, groups, more, onOpen, edit }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const saved = useKeptRef("db-scroll:" + view, { top: 0, left: 0 });
@@ -202,6 +217,7 @@ export function TableView({ view, fields, groups, more, onOpen, edit }: Props) {
     else if (cell.offsetLeft < box.scrollLeft + 260) box.scrollLeft = cell.offsetLeft - 260;
     else if (cell.offsetLeft + cell.offsetWidth > box.scrollLeft + box.clientWidth)
       box.scrollLeft = cell.offsetLeft + cell.offsetWidth - box.clientWidth;
+    revealInNote(cell);
   }, [index, col, id]);
 
   const move = (event: KeyboardEvent<HTMLDivElement>) => {
