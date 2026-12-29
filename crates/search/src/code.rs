@@ -74,21 +74,20 @@ fn regular(entry: &ignore::DirEntry, root: &Path) -> Option<String> {
 
 /// The file's bytes when it is still a regular file of at most [`MAX_FILE_BYTES`],
 /// opened without following a symlink (or blocking on a FIFO) put there meanwhile.
-fn read_regular(path: &Path) -> Option<Vec<u8>> {
+fn read_regular(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
     use rustix::fs::OFlags;
     use std::os::unix::fs::OpenOptionsExt;
     let file = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
-        .open(path)
-        .ok()?;
-    let meta = file.metadata().ok()?;
+        .open(path)?;
+    let meta = file.metadata()?;
     if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
-        return None;
+        return Ok(None);
     }
     let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes).ok()?;
-    (bytes.len() as u64 <= MAX_FILE_BYTES).then_some(bytes)
+    file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= MAX_FILE_BYTES).then_some(bytes))
 }
 
 /// Walks `roots` in order and hands hits to `emit` in chunks of [`CHUNK`].
@@ -101,22 +100,57 @@ pub fn search(
     visited: &AtomicU64,
     emit: &mut dyn FnMut(Vec<SearchHit>) -> bool,
 ) -> bool {
+    scan(roots, s, cancel, visited, emit).truncated
+}
+
+#[derive(Default)]
+pub(crate) struct Outcome {
+    pub truncated: bool,
+    pub incomplete: bool,
+}
+
+pub(crate) fn scan(
+    roots: &[CodeRoot],
+    s: &CodeSearch<'_>,
+    cancel: &CancellationToken,
+    visited: &AtomicU64,
+    emit: &mut dyn FnMut(Vec<SearchHit>) -> bool,
+) -> Outcome {
     let mut searcher = SearcherBuilder::new().line_number(true).build();
+    let mut incomplete = false;
     let (mut pending, mut total, mut truncated, mut stop) = (Vec::new(), 0usize, false, false);
     'roots: for root in roots {
+        if cancel.is_cancelled() {
+            return Outcome::default();
+        }
+        if !root.path.is_dir() {
+            incomplete = true;
+            continue;
+        }
         let Ok(walk) = walker(&root.path, s.exclude, s.private) else {
+            incomplete = true;
             continue;
         };
         for entry in walk {
             if cancel.is_cancelled() {
-                return false;
+                return Outcome::default();
             }
-            let Some(rel) = entry.ok().and_then(|e| regular(&e, &root.path)) else {
+            let Ok(entry) = entry else {
+                incomplete = true;
+                continue;
+            };
+            incomplete |= entry.error().is_some();
+            let Some(rel) = regular(&entry, &root.path) else {
                 continue;
             };
             visited.fetch_add(1, Ordering::SeqCst);
-            let Some(bytes) = read_regular(&root.path.join(&rel)) else {
-                continue;
+            let bytes = match read_regular(&root.path.join(&rel)) {
+                Ok(Some(bytes)) => bytes,
+                Ok(None) => continue,
+                Err(_) => {
+                    incomplete = true;
+                    continue;
+                }
             };
             if bytes.contains(&0) {
                 continue;
@@ -150,7 +184,7 @@ pub fn search(
                 }
                 Ok(!cancel.is_cancelled())
             });
-            let _ = searcher.search_slice(s.matcher, &bytes, sink);
+            incomplete |= searcher.search_slice(s.matcher, &bytes, sink).is_err();
             if stop {
                 break 'roots;
             }
@@ -159,7 +193,10 @@ pub fn search(
     if !pending.is_empty() && !cancel.is_cancelled() {
         emit(pending);
     }
-    truncated
+    Outcome {
+        truncated,
+        incomplete,
+    }
 }
 
 /// Relative `/` paths of the regular files a code search would read below `root`.
@@ -168,16 +205,42 @@ pub(crate) fn list(
     exclude: &[String],
     private: &[PathBuf],
     max: usize,
-) -> (Vec<String>, bool) {
+    cancel: &CancellationToken,
+) -> (Vec<String>, Outcome) {
+    let failed = || {
+        (
+            Vec::new(),
+            Outcome {
+                truncated: false,
+                incomplete: true,
+            },
+        )
+    };
+    if !root.is_dir() {
+        return failed();
+    }
     let Ok(walk) = walker(root, exclude, private) else {
-        return (Vec::new(), false);
+        return failed();
     };
     let mut out = Vec::new();
-    for rel in walk.filter_map(|e| e.ok().and_then(|e| regular(&e, root))) {
+    let mut outcome = Outcome::default();
+    for entry in walk {
+        if cancel.is_cancelled() {
+            break;
+        }
+        let Ok(entry) = entry else {
+            outcome.incomplete = true;
+            continue;
+        };
+        outcome.incomplete |= entry.error().is_some();
+        let Some(rel) = regular(&entry, root) else {
+            continue;
+        };
         if out.len() == max {
-            return (out, true);
+            outcome.truncated = true;
+            break;
         }
         out.push(rel);
     }
-    (out, false)
+    (out, outcome)
 }

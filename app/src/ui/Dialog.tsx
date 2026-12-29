@@ -35,6 +35,7 @@ export function Dialog(props: {
   contentId?: string;
   onOpenAutoFocus?: ComponentPropsWithoutRef<typeof D.Content>["onOpenAutoFocus"];
   onCloseAutoFocus?: ComponentPropsWithoutRef<typeof D.Content>["onCloseAutoFocus"];
+  onEscapeKeyDown?: ComponentPropsWithoutRef<typeof D.Content>["onEscapeKeyDown"];
 }) {
   const previousFocus = useRef<HTMLElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -63,6 +64,7 @@ export function Dialog(props: {
           {...(props.contentId ? { id: props.contentId } : {})}
           className={s.content}
           style={{ width: props.width ?? 480 }}
+          onEscapeKeyDown={props.onEscapeKeyDown}
           onOpenAutoFocus={(event) => {
             const active = document.activeElement;
             if (active instanceof HTMLElement && !contentRef.current?.contains(active)) {

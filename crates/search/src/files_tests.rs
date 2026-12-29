@@ -350,8 +350,10 @@ async fn file_name_listing_is_cached_for_the_ttl() {
             .unwrap_or(0)
     };
     let names = FileNames::new(git.clone());
-    names.list(t.path(), &[], &[]).await;
+    let first = names.list(t.path(), &[], &[]).await;
     let listing = names.list(t.path(), &[], &[]).await;
+    assert!(std::sync::Arc::ptr_eq(&first.hints, &listing.hints));
+    assert_eq!(first.hints.len(), first.names.len());
     assert_eq!(
         (calls(), listing.names.as_slice()),
         (1, ["a.txt".to_string()].as_slice())
@@ -363,6 +365,11 @@ async fn file_name_listing_is_cached_for_the_ttl() {
     fresh.list(t.path(), &[], &[]).await;
     fresh.list(t.path(), &[], &[]).await;
     assert_eq!(calls(), 3);
+    // A listing cannot carry old matches over to a new set of exclusions.
+    let excluded = names.list(t.path(), &["a.txt".to_owned()], &[]).await;
+    assert!(excluded.names.is_empty());
+    let hidden = names.list(t.path(), &[], &[t.path().join("a.txt")]).await;
+    assert!(hidden.names.is_empty());
 }
 
 #[tokio::test]
@@ -379,7 +386,14 @@ async fn folder_excludes_apply_to_git_file_names_like_code_search() {
     let names = FileNames::new(GitConfig::default());
     let listing = names.list(&repo, &exclude, &[]).await;
     assert_eq!(*listing.names, ["src/ok.js"]);
-    let walked = crate::code::list(&repo, &exclude, &[], 100).0;
+    let walked = crate::code::list(
+        &repo,
+        &exclude,
+        &[],
+        100,
+        &tokio_util::sync::CancellationToken::new(),
+    )
+    .0;
     assert_eq!(walked, ["src/ok.js"], "code search excludes the same files");
 }
 
@@ -511,8 +525,75 @@ async fn timed_out_file_listing_is_not_cached() {
         ..GitConfig::default()
     });
     let first = names.list(t.path(), &[], &[]).await;
-    assert!(first.truncated && first.names.is_empty());
+    assert!(first.failed && !first.truncated && first.names.is_empty());
     let second = names.list(t.path(), &[], &[]).await;
-    assert!(!second.truncated);
+    assert!(!second.failed && !second.truncated);
     assert_eq!(second.names.as_slice(), ["ok.rs".to_string()]);
+}
+
+#[tokio::test]
+async fn a_failed_walk_is_not_an_empty_or_capped_listing_and_is_not_cached() {
+    let t = tempfile::tempdir().expect("fixture");
+    let root = t.path().join("missing");
+    let names = FileNames::new(GitConfig {
+        program: script(&t.path().join("git"), "exit 1"),
+        max_files: 1,
+        ..GitConfig::default()
+    });
+    let missing = names.list(&root, &[], &[]).await;
+    assert!(missing.failed && !missing.truncated && missing.names.is_empty());
+    write(&root.join("a.rs"), "ok");
+    write(&root.join("b.rs"), "ok");
+    let capped = names.list(&root, &[], &[]).await;
+    assert!(!capped.failed && capped.truncated);
+    assert_eq!(capped.names.as_slice(), ["a.rs"]);
+    let empty = t.path().join("empty");
+    std::fs::create_dir(&empty).expect("folder");
+    let listed = names.list(&empty, &[], &[]).await;
+    assert!(!listed.failed && !listed.truncated && listed.names.is_empty());
+    let partial = t.path().join("partial");
+    write(&partial.join(".ignore"), "[z-a]\n");
+    write(&partial.join("visible.rs"), "ok");
+    let broken = names.list(&partial, &[], &[]).await;
+    assert!(broken.failed && !broken.truncated);
+    assert_eq!(broken.names.as_slice(), ["visible.rs"]);
+    write(&partial.join(".ignore"), "");
+    assert!(!names.list(&partial, &[], &[]).await.failed);
+}
+
+#[tokio::test]
+async fn cancelling_a_listing_does_not_wait_for_git_or_cache_its_output() {
+    let t = tempfile::tempdir().expect("fixture");
+    let marker = t.path().join("running");
+    let program = script(
+        &t.path().join("git"),
+        &format!(
+            "if [ ! -e '{0}' ]; then touch '{0}'; sleep 30; fi\nprintf 'ok.rs\\0'",
+            marker.display()
+        ),
+    );
+    let names = FileNames::new(GitConfig {
+        program,
+        timeout: Duration::from_secs(30),
+        ..GitConfig::default()
+    });
+    let cancel = tokio_util::sync::CancellationToken::new();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let cancel_when_launched = async {
+            while !marker.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            cancel.cancel();
+        };
+        let (listing, ()) = tokio::join!(
+            names.list_cancellable(t.path(), &[], &[], &cancel),
+            cancel_when_launched
+        );
+        assert!(listing.is_none());
+    })
+    .await
+    .expect("cancelled before timeout");
+    let result = names.list(t.path(), &[], &[]).await;
+    assert_eq!(result.names.as_slice(), ["ok.rs"]);
+    assert!(!result.failed);
 }

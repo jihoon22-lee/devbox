@@ -62,7 +62,7 @@ impl Fixture {
             self.index.clone(),
             self.db.clone(),
             hub.clone(),
-            Arc::new(|| Box::pin(async { Vec::new() })),
+            Arc::new(|| Box::pin(async { Some(Vec::new()) })),
         );
         config.replay_marker = Some(self.marker());
         let settings = NotesSettings::from_table(&Default::default(), base)?;
@@ -151,6 +151,71 @@ async fn visibility(s: &SearchService) -> (usize, usize, usize, usize) {
         hits(s, Scope::Notes, "복원API").await,
         hits(s, Scope::Notes, "유지API").await,
     )
+}
+
+#[tokio::test]
+async fn scope_warning_for_unavailable_projects_preserves_the_vault() -> anyhow::Result<()> {
+    // This fixture migrates search only. The projects table is deliberately absent.
+    let f = Fixture::new()?;
+    let hub = Arc::new(Hub::new());
+    let projects = Arc::new(ProjectsService::new(
+        f.db.clone(),
+        hub.clone(),
+        f.home.path().to_owned(),
+        Vec::new(),
+    ));
+    let search = SearchService::new(SearchConfig::new(
+        SearchSettings::default(),
+        f.index.clone(),
+        f.db.clone(),
+        hub,
+        project_roots(projects),
+    ))?;
+    search
+        .index_notes(
+            Vec::new(),
+            vec![IndexedNote {
+                path: "needle.md".into(),
+                title: "needle".into(),
+                body: "needle".into(),
+            }],
+        )
+        .await;
+    for ids in [None, Some(vec!["p1".to_owned()]), Some(Vec::new())] {
+        let query = SearchQuery {
+            text: "needle".into(),
+            scopes: vec![Scope::Notes, Scope::Files, Scope::Code],
+            regex: false,
+            case_sensitive: false,
+            project_ids: ids.clone(),
+            limit: 10,
+        };
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        search
+            .run(query, tokio_util::sync::CancellationToken::new(), tx)
+            .await
+            .expect("scope failure stays in stream");
+        let mut seen = Vec::new();
+        while let Some(chunk) = rx.recv().await {
+            seen.push(chunk.scope);
+            let needs_projects =
+                chunk.scope != Scope::Notes && ids.as_ref().is_none_or(|ids| !ids.is_empty());
+            let expected = if needs_projects {
+                r#"["projectsUnavailable"]"#
+            } else {
+                "[]"
+            };
+            assert_eq!(serde_json::to_string(&chunk.warnings)?, expected);
+            let vault =
+                chunk.scope == Scope::Notes || (chunk.scope == Scope::Files && ids.is_none());
+            assert_eq!(chunk.items.len(), usize::from(vault));
+            assert!(chunk.items.iter().all(|hit| hit.root == "vault"));
+            assert!(!chunk.truncated);
+            assert_eq!(chunk.done, chunk.scope == Scope::Code);
+        }
+        assert_eq!(seen, [Scope::Notes, Scope::Files, Scope::Code]);
+    }
+    Ok(())
 }
 
 #[tokio::test]

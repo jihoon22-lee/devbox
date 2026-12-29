@@ -442,6 +442,48 @@ fn idle_dialog_meets_attention_bound_despite_capture_jitter() {
 }
 
 #[test]
+fn a_partial_trust_picker_is_resampled_without_input_before_confirming() {
+    with_fake_tmux(
+        "idle_pane::a_partial_trust_picker_is_resampled_without_input_before_confirming",
+        || async {
+            use std::time::{Duration, Instant};
+            let f = idle_showing(READY).await;
+            f.svc
+                .update("a", |task| {
+                    task.profile = "claude".into();
+                    true
+                })
+                .await
+                .expect("fixture profile");
+            fs::write(
+                fake("screen"),
+                " Accessing workspace:\n /owned\n ❯ No, exit\n   Yes, I tr",
+            )
+            .expect("partial");
+            fs::write(
+                fake("redraw"),
+                " Accessing workspace:\n /owned\n ❯ No, exit\n   Yes, I trust this folder",
+            )
+            .expect("complete");
+            let mut watcher = crate::watch::Watcher::new(&f.svc).expect("watcher");
+            let start = Instant::now();
+            assert!(watcher.pass(&f.svc, || start).await);
+            assert!(start.elapsed() >= Duration::from_millis(100));
+            assert_eq!(calls(), ["capture-pane"; 2]);
+            assert_eq!(f.task().await.state, AgentState::Idle);
+            assert!(
+                watcher
+                    .pass(&f.svc, || start + Duration::from_secs(2))
+                    .await
+            );
+            assert_eq!(f.task().await.state, AgentState::Waiting);
+            assert_eq!(calls(), ["capture-pane"; 3]);
+            f.close().await;
+        },
+    );
+}
+
+#[test]
 fn regular_idle_capture_budget_is_bounded_without_writes() {
     with_fake_tmux(
         "idle_pane::regular_idle_capture_budget_is_bounded_without_writes",

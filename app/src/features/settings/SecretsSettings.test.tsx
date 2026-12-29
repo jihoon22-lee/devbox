@@ -45,7 +45,13 @@ test("settings exposes the secrets settings tab", () => {
   expect(screen.getByRole("tab", { name: "비밀" })).toBeInTheDocument();
 });
 
-async function setup(key = { locked: false, keyMismatch: false }) {
+const opened = { locked: false, keyMismatch: false };
+const names = [
+  { name: "TOKEN", hasValue: true },
+  { name: "MISSING", hasValue: false },
+];
+
+async function setup(key = opened) {
   const wire = new ProjectWire();
   let cache!: QueryClient;
   function Probe() {
@@ -61,10 +67,7 @@ async function setup(key = { locked: false, keyMismatch: false }) {
   await waitFor(() => expect(wire.requests("secrets.status")).toHaveLength(1));
   await act(async () => {
     wire.reply("secrets.status", key);
-    wire.reply("secrets.list", [
-      { name: "TOKEN", hasValue: true },
-      { name: "MISSING", hasValue: false },
-    ]);
+    wire.reply("secrets.list", names);
   });
   await screen.findByText("TOKEN · 이 PC에 값 있음");
   return { wire, view, cache };
@@ -259,28 +262,52 @@ test.each(["secrets.set", "secrets.import_key", "secrets.delete", "secrets.reset
   },
 );
 
+function setupWithoutStatusPolling() {
+  // Count only initial, reconnect and result checks, even if the five-second poll would fire.
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  return setup();
+}
+
+async function reconnectAfterLostSave(wire: ProjectWire) {
+  // A closed transport raises connection_lost locally. Finish both reconnect reads
+  // before the next save can trigger its own result_unknown recheck.
+  await act(async () => wire.close());
+  expect(screen.getByRole("button", { name: "값 저장" })).toBeDisabled();
+  await act(async () => wire.connect());
+  await waitFor(() => expect(screen.getByRole("button", { name: "값 저장" })).toBeEnabled());
+  await waitFor(() => {
+    expect(wire.requests("secrets.list")).toHaveLength(2);
+    expect(wire.requests("secrets.status")).toHaveLength(2);
+  });
+  await act(async () => {
+    wire.reply("secrets.list", names);
+    wire.reply("secrets.status", opened);
+  });
+}
+
+async function expectResultRecheck(wire: ProjectWire) {
+  expect(await screen.findByText(/이전 요청의 결과를 확인하지 못했습니다/)).toBeInTheDocument();
+  expect(wire.requests("secrets.set")).toHaveLength(1);
+  expect(screen.getByLabelText("비밀 값")).toHaveValue("");
+  expect(wire.requests("secrets.list")).toHaveLength(3);
+  expect(wire.requests("secrets.status")).toHaveLength(3);
+}
+
 test.each(["input", "daemon"] as const)("only changed input starts a new intent after %s changes", async (change) => {
-  const { wire } = await setup();
+  const { wire } = await setupWithoutStatusPolling();
   await userEvent.click(screen.getByRole("button", { name: "TOKEN 값 입력" }));
   fireEvent.change(screen.getByLabelText("비밀 값"), { target: { value: "owned-first-value" } });
   await userEvent.click(screen.getByRole("button", { name: "값 저장" }));
   await waitFor(() => expect(wire.requests("secrets.set")).toHaveLength(1));
   const first = wire.request("secrets.set").clientRequestId;
-  await act(async () =>
-    wire.deliver({ type: "response", id: wire.request("secrets.set").id, error: { code: "connection_lost" } }),
-  );
-  await waitFor(() => expect(screen.getByRole("button", { name: "값 저장" })).toBeEnabled());
-  const previousReads = wire.requests("secrets.list").length;
+  await reconnectAfterLostSave(wire);
   if (change === "daemon") wire.client.daemonId = "new-owned-daemon";
   fireEvent.change(screen.getByLabelText("비밀 값"), {
     target: { value: change === "input" ? "owned-second-value" : "owned-first-value" },
   });
   await userEvent.click(screen.getByRole("button", { name: "값 저장" }));
   if (change === "daemon") {
-    expect(await screen.findByText(/결과를 확인/)).toBeInTheDocument();
-    expect(wire.requests("secrets.set")).toHaveLength(1);
-    expect(screen.getByLabelText("비밀 값")).toHaveValue("");
-    expect(wire.requests("secrets.list")).toHaveLength(previousReads + 1);
+    await expectResultRecheck(wire);
     return;
   }
   await waitFor(() => expect(wire.requests("secrets.set")).toHaveLength(2));
@@ -329,7 +356,7 @@ test("a reset during a pending fingerprint cannot send a secret to the next daem
 });
 
 test("an explicit new secret save needs a complete recheck and never reuses cached input", async () => {
-  const { wire, cache } = await setup();
+  const { wire, cache } = await setupWithoutStatusPolling();
   const fresh = () => screen.queryByRole("button", { name: "새 요청으로 저장" });
   const fill = () => fireEvent.change(screen.getByLabelText("비밀 값"), { target: { value: "owned-confirm-only" } });
   const save = () => fireEvent.click(screen.getByRole("button", { name: "값 저장" }));
@@ -338,13 +365,11 @@ test("an explicit new secret save needs a complete recheck and never reuses cach
   save();
   await waitFor(() => expect(wire.requests("secrets.set")).toHaveLength(1));
   const first = wire.request("secrets.set");
-  await act(async () => wire.deliver({ type: "response", id: first.id, error: { code: "connection_lost" } }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "값 저장" })).toBeEnabled());
+  await reconnectAfterLostSave(wire);
   wire.client.daemonId = "next";
   fill();
   save();
-  await waitFor(() => expect(wire.requests("secrets.list")).toHaveLength(2));
-  expect(screen.getByLabelText("비밀 값")).toHaveValue("");
+  await expectResultRecheck(wire);
   expect(fresh()).toBeNull();
   await act(async () => wire.reply("secrets.list", [{ name: "MISSING", hasValue: false }]));
   expect(fresh()).toBeNull();

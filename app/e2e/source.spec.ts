@@ -27,6 +27,53 @@ test.beforeEach(async ({ stack }) => {
   writeFileSync(join(stack.home, "bin/typescript-language-server"), FAKE_LSP, { mode: 0o700 });
 });
 
+test("quick open exposes the selected file to assistive technology while focus stays in the input", async ({
+  page,
+  stack,
+}) => {
+  const id = await stack.gammaProjectId();
+  const folder = join(stack.home, "projects/gamma");
+  const names = ["focuslist-01-한글.txt", "focuslist-02-📦.txt"];
+  for (const name of names) writeFileSync(join(folder, name), name, { flag: "wx" });
+  await page.addInitScript(
+    (projectId) =>
+      localStorage.setItem("devbox.currentProject", JSON.stringify({ state: { id: projectId }, version: 0 })),
+    id,
+  );
+  await page.emulateMedia({ forcedColors: "active" });
+  await page.goto(`/source?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom`);
+  await expect(page.getByRole("button", { name: "initial.txt", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "명령 팔레트 열기" }).press("Control+p");
+  const field = page.getByRole("textbox", { name: "파일 이름" });
+  await expect(field).toBeFocused();
+  await field.fill("focuslist");
+  const options = page.getByRole("listbox", { name: "파일 검색 결과" }).getByRole("option");
+  await expect(options).toHaveCount(2);
+  await expect(options.first()).toBeEnabled();
+  await field.press("ArrowDown");
+  await expect(options.last()).toHaveAttribute("aria-selected", "true");
+  await expect(field).toBeFocused();
+  // A DOM role alone can pass getByRole even when Chromium announces a plain button.
+  const name = await options.last().innerText();
+  const session = await page.context().newCDPSession(page);
+  try {
+    const { nodes } = await session.send("Accessibility.getFullAXTree");
+    const selected = nodes.filter(
+      (n) =>
+        !n.ignored &&
+        n.role?.value === "option" &&
+        n.properties?.some((prop) => prop.name === "selected" && prop.value.value === true),
+    );
+    expect(selected.map((n) => n.name?.value)).toEqual([name]);
+  } finally {
+    await session.detach();
+  }
+  await field.press("Enter");
+  const opened = page.getByRole("region", { name: `${name} · gamma`, exact: true });
+  await expect(opened.getByRole("textbox", { name: "코드 편집기" })).toBeFocused();
+  await expect(opened.getByRole("textbox", { name: "코드 편집기" })).toContainText(name);
+});
+
 test("project split, cursor and viewport return after reload without starting a terminal", async ({ page, stack }) => {
   const id = await stack.gammaProjectId();
   const folder = join(stack.home, "projects/gamma");

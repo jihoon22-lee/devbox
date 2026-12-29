@@ -263,7 +263,8 @@ impl RuntimeService {
             .await
             .internal("check tracked executions")?;
         if has_runs {
-            let pattern = format!("devbox-{}-run-*", self.execution()?.paths.instance.as_str());
+            let instance = self.execution()?.paths.instance.as_str().to_owned();
+            let pattern = format!("devbox-{instance}-run-*");
             let units: std::collections::HashSet<String> = Systemd
                 .list_units(&pattern)
                 .await
@@ -272,7 +273,7 @@ impl RuntimeService {
                 .collect();
             let ids = self
                 .db
-                .read(move |tx| run_store::reconcile_candidate_ids(tx, &units))
+                .read(move |tx| run_store::reconcile_candidate_ids(tx, &instance, &units))
                 .await
                 .internal("read reconcile candidate executions")?;
             for id in ids {

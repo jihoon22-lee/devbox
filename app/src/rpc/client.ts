@@ -189,7 +189,9 @@ export class RpcClient {
     if (opts.retryOnly && (!this.supportsLookup || !opts.clientRequestId))
       return Promise.reject(new RpcError("result_unknown"));
     const id = this.allocateId();
-    const probe = method === "system.performance";
+    const probe =
+      method === "system.performance" ||
+      (method === "runtime.summary" && "storage" in params && params.storage === true);
     return new Promise((resolve, reject) => {
       let cancelDeadline: ReturnType<typeof setTimeout> | undefined;
       const abort = () => {

@@ -199,7 +199,8 @@ fn regression_screens_are_judged_as_labelled() {
 
 #[test]
 fn regression_v110_screens_keep_their_verdicts() {
-    const KNOWN_MISSES: &[&str] = &[
+    // The former misses may improve independently. No other answer may regress.
+    const PREVIOUS_MISSES: &[&str] = &[
         "claude-claude-history-03",
         "claude-claude-history-06",
         "claude-half-drawn-01",
@@ -216,7 +217,243 @@ fn regression_v110_screens_keep_their_verdicts() {
     ];
     let rows = read(&fixtures().join("v110"), "screens.jsonl");
     assert_eq!(rows.len(), 360);
-    assert_eq!(count(&rows).misses, KNOWN_MISSES);
+    let result = count(&rows);
+    for id in &result.misses {
+        assert!(PREVIOUS_MISSES.contains(&id.as_str()), "new error: {id}");
+    }
+    let [tp, fp, missed, _] = result.total;
+    assert!(100 * tp >= 98 * (tp + fp), "precision");
+    assert!(100 * tp >= 98 * (tp + missed), "recall");
+    for (form, required) in [("plain", 100), ("ruled", 98)] {
+        let mut right = 0;
+        let mut total = 0;
+        for row in rows
+            .iter()
+            .filter(|row| row.waiting && row.box_type == form)
+        {
+            total += 1;
+            right += usize::from(!result.misses.contains(&row.id));
+        }
+        assert!(total > 0 && 100 * right >= required * total, "{form}");
+    }
+}
+
+#[test]
+fn a_wrapped_picker_owns_the_composer_only_until_the_tool_moves_on() {
+    let modal = "  Implement this plan?\n    › 1. Yes, implement this plan\n         Switch to Default\n         and start coding\n    2. Yes, clear context and implement\n         Fresh thread with this plan\n    3. No, stay in Plan mode\n         Continue planning\n    enter select · esc back";
+    let codex = builtin_patterns("codex");
+    for draft in ["Ask", "Ask\n  one\n  two\n  three\n  four\n  five"] {
+        let editor = format!("────────────\n› {draft}\n────────────\n  engine · /test");
+        assert!(matches_waiting(&codex, &format!("{modal}\n\n{editor}")));
+        assert!(!matches_waiting(
+            &codex,
+            &format!("{modal}\nworking\n{editor}")
+        ));
+    }
+}
+
+#[test]
+fn a_numbered_codex_request_and_a_hint_in_the_reply_are_not_a_picker() {
+    let codex = builtin_patterns("codex");
+    let reply = "› 1. 단축키를 알려줘\n• 마지막 줄의 표시입니다";
+    let picker = super::screen(include_str!(
+        "../tests/fixtures/codex-0.166.0/decision-plan.txt"
+    ));
+    for editor in [
+        "────────────\n› Ask\n────────────\n  model · /test",
+        "› Ask\n  model · /test",
+        "› Ask\n  ? for shortcuts",
+    ] {
+        // The same reply followed by the entire selection still has to block Enter.
+        assert!(matches_waiting(
+            &codex,
+            &format!("{reply}\n{picker}\n{editor}")
+        ));
+        let quoted = format!("{reply}\n  enter select · esc back\n{editor}");
+        assert!(!matches_waiting(&codex, &quoted), "{editor}");
+    }
+}
+
+#[test]
+fn a_reply_to_the_left_of_a_centered_codex_picker_does_not_end_it() {
+    let row = read(&fixtures().join("v110"), "screens.jsonl")
+        .into_iter()
+        .find(|row| row.id == "codex-codex-modal-05")
+        .expect("centered plan picker");
+    let pane = capture(&row);
+    let codex = builtin_patterns("codex");
+    assert!(matches_waiting(&codex, &pane));
+    // Only the blank row between choice 3 and the indented footer changes.
+    let background = pane.replacen("with the model\n\n", "with the model\n• OK\n", 1);
+    assert_ne!(background, pane);
+    assert!(matches_waiting(&codex, &background));
+    let choice = "                   2. Yes, clear";
+    let overlay = background.replacen(choice, "› hi               2. Yes, clear", 1);
+    assert_ne!(overlay, background);
+    assert!(matches_waiting(&codex, &overlay));
+}
+
+// Check every prefix between two visible landmarks, including a pause at a row
+// boundary where the terminal may omit padding and trailing spaces.
+fn assert_redrawing_until(
+    tool: &str,
+    pane: &str,
+    first: &str,
+    complete: &str,
+    reason: &'static str,
+    editor: &str,
+) {
+    let patterns = builtin_patterns(tool);
+    let start = pane.find(first).expect("first visible marker") + first.len();
+    let end = pane.find(complete).expect("complete prompt") + complete.len();
+    assert!(start < end);
+    for (offset, _) in pane[start..end].char_indices() {
+        let shown = pane[..start + offset].trim_end();
+        assert!(patterns.redrawing(shown), "{tool} at +{offset}");
+        assert_eq!(
+            super::match_waiting_reason(&patterns, shown),
+            Some(Some(reason)),
+            "{tool} at +{offset}"
+        );
+    }
+    for shown in [&pane[..end], pane] {
+        assert!(!patterns.redrawing(shown), "{tool}");
+        assert_eq!(
+            super::match_waiting_reason(&patterns, shown),
+            Some(Some(reason))
+        );
+    }
+    for old in [&pane[..start], &pane[..end], pane] {
+        let resumed = format!("{old}\n{editor}");
+        assert!(!patterns.redrawing(&resumed), "{tool}");
+        assert!(!matches_waiting(&patterns, &resumed), "{tool}");
+    }
+}
+
+#[test]
+fn pi_blocks_enter_from_the_first_arrow_in_its_trust_picker() {
+    let pane = super::screen(include_str!("../tests/fixtures/pi-1.3.0/trust.txt"));
+    let pi = builtin_patterns("pi");
+    for quoted in [
+        "→ Trus",
+        "Trust project folder?\n────────────\n→ Trus",
+        "Trust project folder?\n→ Trus\nReply finished",
+    ] {
+        assert!(!matches_waiting(&pi, quoted), "{quoted}");
+    }
+    assert_redrawing_until(
+        "pi",
+        pane,
+        "→",
+        "Do not trust (this session only)",
+        crate::family_patterns::REASON_TRUST,
+        "────────────\n\n────────────\n  model",
+    );
+}
+
+#[test]
+fn opencode_blocks_enter_from_the_shell_frame_before_the_hint() {
+    let pane = super::screen(include_str!(
+        "../tests/fixtures/opencode-1.19.3/shell-mode.txt"
+    ));
+    let opencode = builtin_patterns("opencode");
+    for quoted in [
+        "┃  Shell",
+        "┃  S",
+        "┃  Build\n╹▀",
+        "┃  Shell\n╹▀\n  tab agents  ctrl+p commands",
+    ] {
+        assert!(!matches_waiting(&opencode, quoted), "{quoted}");
+    }
+    let repaint = "┃  Shell\n╹▀▀▀▀▀\n  tab agents\n  esc exit she";
+    assert!(opencode.redrawing(repaint));
+    assert!(matches_waiting(&opencode, repaint));
+    assert_redrawing_until(
+        "opencode",
+        pane,
+        "┃  S",
+        "esc exit shell mode",
+        crate::family_patterns::REASON_SHELL,
+        "┃  Build\n╹▀▀▀▀▀\n  tab agents  ctrl+p commands",
+    );
+}
+
+#[test]
+fn pi_blocks_enter_through_the_last_trust_choice() {
+    let pane = super::screen(include_str!("../tests/fixtures/pi-1.3.0/trust.txt"));
+    let before_decline = pane.split_once("\n   Do not trust").expect("choices").0;
+    let pi = builtin_patterns("pi");
+    for omitted in ["Trust project folder?", "→ Trust", "→ "] {
+        let quoted = before_decline.replace(omitted, "");
+        assert!(!pi.redrawing(&quoted), "{omitted}");
+        assert!(!matches_waiting(&pi, &quoted), "{omitted}");
+    }
+    for label in ["Trust parent folder", "Trust (this session only)"] {
+        let moved = before_decline
+            .replace("→ Trust", "  Trust")
+            .replace(&format!("   {label}"), &format!(" → {label}"));
+        assert!(pi.redrawing(&moved), "{label}");
+        assert!(matches_waiting(&pi, &moved), "{label}");
+    }
+    assert_redrawing_until(
+        "pi",
+        pane,
+        "→ Trust",
+        "Do not trust (this session only)",
+        crate::family_patterns::REASON_TRUST,
+        "────────────\n\n────────────\n  model",
+    );
+}
+
+#[test]
+fn opencode_blocks_enter_from_esc_exit_until_the_shell_hint_is_complete() {
+    let pane = super::screen(include_str!(
+        "../tests/fixtures/opencode-1.19.3/shell-mode.txt"
+    ));
+    let opencode = builtin_patterns("opencode");
+    for quoted in [
+        "esc exit",
+        "┃  Shell\n  esc exit",
+        "┃  Build\n╹▀▀▀▀▀\n  esc exit",
+    ] {
+        assert!(!opencode.redrawing(quoted), "{quoted}");
+        assert!(!matches_waiting(&opencode, quoted), "{quoted}");
+    }
+    assert_redrawing_until(
+        "opencode",
+        pane,
+        "esc exit",
+        "esc exit shell mode",
+        crate::family_patterns::REASON_SHELL,
+        "┃  Build\n╹▀▀▀▀▀\n  tab agents  ctrl+p commands",
+    );
+}
+
+#[test]
+fn a_partial_picker_needs_its_own_context_and_a_followup_sample() {
+    for (tool, screen, quoted) in [
+        (
+            "claude",
+            " Accessing workspace:\n /tmp/example\n ❯ No, exit\n   Yes, I trust",
+            " ❯ No, exit\n   Yes, I trust",
+        ),
+        (
+            "pi",
+            "Trust project folder?\n /tmp/example\n → Trust\n Trust parent f",
+            "→ Trust\nTrust parent f",
+        ),
+        (
+            "opencode",
+            "┃ git status\n┃ Shell\n╹▀▀▀▀▀\n esc exit she",
+            "┃ Build\n╹▀▀▀▀▀\n esc exit she",
+        ),
+    ] {
+        let patterns = builtin_patterns(tool);
+        assert!(patterns.redrawing(screen), "{tool}");
+        assert!(matches_waiting(&patterns, screen), "{tool}");
+        assert!(!patterns.redrawing(quoted), "{tool}");
+        assert!(!matches_waiting(&patterns, quoted), "{tool}");
+    }
 }
 
 #[test]

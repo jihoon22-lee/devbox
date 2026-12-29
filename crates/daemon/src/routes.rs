@@ -28,8 +28,9 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
                 notes_vault_real: s.notes_vault_real().await,
             })
         })
-        .register::<devbox_protocol::system::Performance, _, _>(|_, _, _| async move {
-            devbox_observe::daemon_performance()
+        .register::<devbox_protocol::system::Performance, _, _>(|s, _, _| async move {
+            s.runs
+                .sample_process(devbox_observe::daemon_performance())
                 .await
                 .map_err(devbox_protocol::Fail::Domain)
         })

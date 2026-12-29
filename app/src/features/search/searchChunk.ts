@@ -1,4 +1,5 @@
-import type { Scope, SearchChunk, SearchHit } from "../../rpc/gen/rpc";
+import type { Scope, SearchChunk, SearchHit, SearchWarning } from "../../rpc/gen/rpc";
+import { messageText } from "../../rpc/messages";
 
 function validRange(range: unknown, length: number): boolean {
   return (
@@ -11,17 +12,29 @@ function validRange(range: unknown, length: number): boolean {
   );
 }
 
-const scopes = new Set<Scope>(["notes", "files", "code"]);
+export const scopeNames: Record<Scope, string> = { notes: "노트", files: "파일 이름", code: "코드" };
+export const scopes = Object.keys(scopeNames) as Scope[];
+export const warningMessages: Record<SearchWarning, string> = {
+  indexUnavailable: "검색 색인을 읽지 못했습니다.",
+  listingUnavailable: "파일 목록을 끝까지 읽지 못했습니다.",
+  notesDisabled: messageText("search.notes_disabled"),
+  projectsUnavailable: "프로젝트 목록을 읽지 못했습니다.",
+  scanIncomplete: "검색 대상 검사를 마치지 못했습니다.",
+};
+
 export function readSearchChunk(line: string): SearchChunk {
   const p: unknown = JSON.parse(line);
   if (!p || typeof p !== "object") throw Error("invalid search chunk");
   const chunk = p as SearchChunk;
   if (
-    !scopes.has(chunk.scope) ||
+    !scopes.includes(chunk.scope) ||
     typeof chunk.rev !== "string" ||
     !/^\d+$/.test(chunk.rev) ||
     typeof chunk.done !== "boolean" ||
     typeof chunk.truncated !== "boolean" ||
+    (chunk.warnings !== undefined &&
+      (!Array.isArray(chunk.warnings) ||
+        chunk.warnings.some((warning) => typeof warning !== "string" || !Object.hasOwn(warningMessages, warning)))) ||
     !Array.isArray(chunk.items) ||
     chunk.items.length > 50
   )

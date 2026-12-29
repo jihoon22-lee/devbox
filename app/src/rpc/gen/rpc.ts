@@ -1696,8 +1696,9 @@ export type RunId = { runId: string, };
 export type RunKind = "task" | "service" | "scheduled" | "agentTest";
 export type RunOwner = { "kind": "personal" } | { "kind": "project", id: string, };
 export type RunState = "starting" | "running" | "restarting" | "exited" | "failed" | "stopped";
-export type RunSummary = { rev: string, active: number, activeServices: number, };
-export type RunSummaryQuery = Record<symbol, never>;
+export type RunStorage = { rows: number, recordBytes: number, logFiles: number, logBytes: number, partial: boolean, };
+export type RunSummary = { rev: string, active: number, activeServices: number, storage?: RunStorage, };
+export type RunSummaryQuery = { storage?: boolean, };
 export type RunTarget = "linux" | "windows";
 export type RunningSeat = { id: string, title: string, closed: boolean, generation?: number, stop?: InterruptWhat, };
 export type RunsCursor = { "at": "newest" } | { "at": "after", startedMs: number, id: string, filter: string, };
@@ -1770,7 +1771,7 @@ done: boolean,
 /**
  * This scope stopped at `limit` (or a size cap).
  */
-truncated: boolean, };
+truncated: boolean, warnings?: Array<SearchWarning>, };
 export type SearchCursor = { sources: Array<SourceCursor>, };
 export type SearchError = { "code": "search.invalid_regex", "detail": { position: number, } } | { "code": "search.invalid_input" } | { "code": "search.project_not_found" } | { "code": "search.not_found" } | { "code": "search.stream_unsupported" } | { "code": "search.disabled" } | { "code": "search.notes_disabled" };
 export type SearchHit = { root: string, path: string, 
@@ -1817,6 +1818,7 @@ projectIds: Array<string> | null, regex: boolean, caseSensitive: boolean,
  */
 limit: number, };
 export type SearchResult = { items: Array<LogLine>, nextCursor: SearchCursor | null, };
+export type SearchWarning = "indexUnavailable" | "listingUnavailable" | "notesDisabled" | "projectsUnavailable" | "scanIncomplete";
 export type SecretInfo = { name: string, hasValue: boolean, };
 export type SecretsError = { "code": "secrets_locked" } | { "code": "secrets.key_mismatch" } | { "code": "secrets.invalid_input" } | { "code": "secrets.missing", "detail": { names: Array<string>, } } | { "code": "secrets.unavailable" } | { "code": "secrets.config_invalid", "detail": { file: string, } };
 export type SectionEffect = "disabled" | "ignored";

@@ -40,6 +40,7 @@ pub struct RuntimeService {
     /// Counts this domain's changes; the database revision is shared by all.
     pub(crate) area_rev: Arc<AtomicU64>,
     pub(crate) reads: crate::overview_read::Reads,
+    pub(crate) storage: crate::storage_usage::Meter,
     pub(crate) pages: crate::overview::Pages,
 }
 
@@ -67,6 +68,7 @@ impl RuntimeService {
             probe_cadence: Default::default(),
             area_rev: Arc::default(),
             reads: Default::default(),
+            storage: Default::default(),
             pages: Default::default(),
         }
     }

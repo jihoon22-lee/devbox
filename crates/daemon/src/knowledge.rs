@@ -52,17 +52,18 @@ fn project_roots(projects: Arc<ProjectsService>) -> ProjectRoots {
         let projects = projects.clone();
         Box::pin(async move {
             match projects.list(devbox_projects::ListProjects {}).await {
-                Ok(list) => list
-                    .items
-                    .into_iter()
-                    .map(|p| ProjectRoot {
-                        id: p.id,
-                        path: PathBuf::from(p.path),
-                    })
-                    .collect(),
+                Ok(list) => Some(
+                    list.items
+                        .into_iter()
+                        .map(|p| ProjectRoot {
+                            id: p.id,
+                            path: PathBuf::from(p.path),
+                        })
+                        .collect(),
+                ),
                 Err(_) => {
                     tracing::warn!("search ran without projects");
-                    Vec::new()
+                    None
                 }
             }
         })
