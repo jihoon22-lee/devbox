@@ -27,6 +27,7 @@ import { attachTerminalActions } from "./terminalActions";
 import { terminalTheme } from "./theme";
 import { ownWriter } from "./writer";
 
+/** A renderer hint only. Fit the current pane before every real attachment. */
 interface Grid {
   id: string;
   size: { cols: number; rows: number };
@@ -61,7 +62,6 @@ export function TerminalView({
   mayFocus,
 }: TerminalViewProps) {
   const client = useRpc();
-  // A hint for the renderer only. Fit the current pane before every real attachment.
   const grid = useKeptRef<Grid | undefined>("terminal.grid", undefined);
   const title = useRef(id);
   const [quote, pick] = useState<{ id: string; title: string; raw: string }>();
@@ -226,7 +226,6 @@ export function TerminalView({
       searchRef.current = undefined;
       term.dispose();
     };
-    // Give bundled fonts a short head start, then remain usable on a stalled fetch.
     void font.ready
       .then(() => {
         if (disposed) return;
@@ -234,10 +233,12 @@ export function TerminalView({
         let initialRequest = true;
         const start = () => {
           if (disposed || !opened || (!preview && !hasWriter)) return;
-          // Only a direct grant of the initial request enables onData early to report dropped IME edits.
-          if (initialRequest && hasWriter) term.options.disableStdin = false;
+          // xterm remeasures accessible rows when stdin changes. Start the fitted request first.
           void link.open(term.cols, term.rows);
-          if (hasWriter) focus.open(term);
+          if (disposed || !hasWriter) return;
+          // Only the first direct grant enables IME drop warnings before live, still before focus.
+          if (initialRequest) term.options.disableStdin = false;
+          focus.open(term);
         };
         if (!preview) {
           writer.current = ownWriter(id, !mainWindow(), {

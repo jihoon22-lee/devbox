@@ -134,6 +134,37 @@ test.each([true, "pending"] as const)("the writer request overlaps xterm setup (
   expect(f.streams[0]!.write).not.toHaveBeenCalled();
 });
 
+test("a direct grant starts the attachment before xterm remeasures its accessible rows for input", async () => {
+  // jsdom has no cell dimensions. Let xterm measure its 32-character sample as 8 × 16 px per cell.
+  vi.stubGlobal("OffscreenCanvas", undefined);
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(256);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(16);
+  vi.spyOn(FitAddon.prototype, "proposeDimensions").mockReturnValue({ cols: 103, rows: 37 });
+  const f = await fixture("pending", { autoFocus: true });
+  const rows = f.term.element!.querySelectorAll<HTMLElement>(".xterm-accessibility-tree > [role=listitem]");
+  expect(rows).toHaveLength(37);
+  expect(rows[0]!.style.height).toBe("16px");
+  expect(f.area.readOnly).toBe(true);
+  expect(f.streams).toHaveLength(0);
+  const connected = f.deferAttach();
+  const editableAtFocus = vi.fn(() => !f.area.readOnly);
+  f.area.addEventListener("focus", editableAtFocus, { once: true });
+  let measuredBeforeAttach = 0;
+  for (const row of rows) {
+    const rect = row.getBoundingClientRect.bind(row);
+    vi.spyOn(row, "getBoundingClientRect").mockImplementation(() => {
+      if (!f.streams.length) measuredBeforeAttach++;
+      return rect();
+    });
+  }
+  await f.resume();
+  expect(f.streams).toHaveLength(1);
+  expect(f.area).toHaveFocus();
+  expect(editableAtFocus).toHaveReturnedWith(true);
+  await connected();
+  expect(measuredBeforeAttach).toBe(0);
+});
+
 test("failed xterm setup releases an early writer without attaching or taking focus", async () => {
   vi.spyOn(FitAddon.prototype, "fit").mockImplementationOnce(() => {
     throw new Error("fit failed");
