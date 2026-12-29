@@ -87,8 +87,8 @@ export function finishEditorInput(id: string, input: Input) {
     const seen = synchronized.get(id);
     const saved = finishInput(id, input, now, seen);
     if (revision !== draftOf(id).version) return;
-    if (saved === "restore")
-      return saveStatus(id, !store(id, useDrafts.getState(), { verify: true, revert: input.stamp ?? "" }));
+    if (saved && "retry" in saved)
+      return saveStatus(id, !store(id, useDrafts.getState(), { verify: true, ...saved.retry }));
     if (composingDrafts.has(id)) return;
     if (!saved) return saveStatus(id, !!text && (!input.saved || text !== input.text || text !== seen?.text));
     const stamp = saved.stamps?.[id];
@@ -570,7 +570,7 @@ export function putLast(task: string, text: string, checked?: Stored): void {
  * draft that was changed in any other way stays as it is.
  */
 export function takeSent(task: string, text: string, version: number, stamp?: string): boolean {
-  const handled = acknowledgeInput(task, stamp);
+  const handled = acknowledgeInput(task, stamp, synchronized.get(task));
   if (handled !== undefined) return handled;
   const shared = sharedDraft(task, { stamp });
   if (shared === "storage") return false;

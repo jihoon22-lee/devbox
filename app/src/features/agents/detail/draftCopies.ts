@@ -6,29 +6,49 @@ export type Base = {
   text: string;
   stamp?: string;
   /** Local edits can advance several times before a successful write replaces this snapshot. */
-  retry?: { owner: string; original?: string };
+  retry?: {
+    owner: string;
+    original?: string;
+    /** Never reconstruct a saved copy after a user dismissed it. */
+    displaced?: "stored" | { text: string };
+    accepted?: boolean;
+  };
 };
 export const useDraftCopies = create<{ copies: DraftCopies; failed: Record<string, boolean> }>(() => ({
   copies: stored()?.copies ?? {},
   failed: {},
 }));
 
+// Only a retry of our own last durable letter, or of a first write that
+// left the original untouched. Another window can replace either one.
+function retrySelection(id: string, state: Stored, prior: Stored, seen: Base) {
+  const retry = seen.retry;
+  if (!retry || seen.text !== (prior.text[id] ?? "") || seen.stamp !== prior.stamps?.[id]) return false;
+  const { owner, original, displaced } = retry;
+  const marker = prior.inputs?.[id];
+  const ours = prior.inputOwners?.[id] === owner;
+  if (ours && original && marker === "!" + original) return true;
+  const current = ours && marker === (original ?? "");
+  // The untouched revision can itself be another editor's unfinished letter.
+  const untouched = typeof displaced === "object" && seen.stamp === original && seen.text === displaced.text;
+  if (!current && !untouched) return false;
+  if (!displaced || retry.accepted || (original && prior.cleared?.[id] === original)) {
+    releaseInputCopy(id, state, owner, original);
+    return true;
+  }
+  const source =
+    displaced === "stored"
+      ? prior.copies?.[id]?.find((copy) => copy.owner === owner && copy.stamp === original)
+      : displaced;
+  if (source) protectSelection(id, state, owner, { text: source.text, stamp: original });
+  return true;
+}
+
 /** Reading the latest value under a lock does not mean the editor has seen it.
  * Save the displaced text in the same write as the keystroke, never concatenate
  * unseen words with the user's next instruction. */
 export function keepPeer(id: string, state: Stored, prior: Stored, base?: Base, seen?: Base) {
-  const retry = seen?.retry;
-  if (
-    base &&
-    retry &&
-    seen &&
-    seen.text === (prior.text[id] ?? "") &&
-    seen.stamp === prior.stamps?.[id] &&
-    prior.inputOwners?.[id] === retry.owner &&
-    prior.inputs?.[id] === (retry.original ?? "") &&
-    releaseInputCopy(id, state, retry.owner, retry.original)
-  )
-    return;
+  if (base && seen && retrySelection(id, state, prior, seen)) return;
   const text = prior.text[id];
   if (!base || !text || text === state.text[id]) return;
   if (base.text === text && base.stamp === prior.stamps?.[id]) return;
@@ -68,14 +88,20 @@ function inserted(before: string, after: string) {
   return after.endsWith(before.slice(at));
 }
 
+/** A durable replacement was already saved with its original. If that
+ * copy disappeared, retain the dismissal, even before the editor closes. */
+export function interruptedSelection(before: string, saved: string) {
+  return inserted(before, saved) ? { text: before } : ("stored" as const);
+}
+
 /** Store a displaced selection and the intermediate letter in one write.
  * The composition's owner also identifies the copy after a forced close. */
-export function protectSelection(id: string, state: Stored, owner: string, { text, stamp }: Base) {
+export function protectSelection(id: string, state: Stored, owner: string, { text, stamp }: Base, previous = text) {
   const copies = state.copies?.[id];
   const held = copies?.some((copy) => copy.owner === owner && copy.stamp === stamp);
   if (inserted(text, state.text[id] ?? "")) {
     if (held) releaseInputCopy(id, state, owner, stamp);
-  } else if (!held) {
+  } else if (!held && inserted(text, previous)) {
     state.copies = { ...state.copies, [id]: [...(copies ?? []), { text, owner, stamp }] };
   }
 }

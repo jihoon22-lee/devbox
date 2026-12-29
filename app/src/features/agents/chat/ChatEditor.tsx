@@ -69,7 +69,11 @@ function openEditor(
   const finish = () => {
     const initial = syllable;
     syllable = undefined;
-    if (initial) finishEditorInput(task, initial);
+    if (!initial) return;
+    // Unmounting or starting another syllable can interrupt the IME
+    // without a compositionend event for the previous selection.
+    initial.interrupted = composing;
+    finishEditorInput(task, initial);
   };
   /** The last letters reach the editor's state only after the event that ends a composition. */
   let ending: ReturnType<typeof setTimeout> | undefined;
@@ -155,6 +159,8 @@ function openEditor(
   on("keyup", keys.up);
   on("blur", keys.blur);
   on("compositionstart", () => {
+    // A press waiting for the previous syllable cannot send this one.
+    if (syllable) keys.reset();
     finish();
     syllable = { text: draftOf(task).text, stamp: stampOf(task), editor: true, saved: sharedDraft(task) === "same" };
     activeEditors.set(task, syllable);

@@ -8,6 +8,7 @@ import { OtherDrafts } from "./OtherDrafts";
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 test("reviewing a displaced draft never sends or merges it and dismisses only the exact copy", async () => {
@@ -18,15 +19,17 @@ test("reviewing a displaced draft never sends or merges it and dismisses only th
   localStorage.setItem(DRAFT_KEY, JSON.stringify({ state, version: 0 }));
   useDraftCopies.setState({ copies: state.copies, failed: {} });
   render(<OtherDrafts id={task} />);
-  expect(screen.getByText(/다른 창에서 수정한 초안/)).toBeVisible();
+  const notice = screen.getByText("초안을 따로 보관했습니다");
+  expect(notice).toBeVisible();
   expect(await dismissCopy(task, stale)).toBe(false);
-  fireEvent.click(screen.getByText(/다른 창에서 수정한 초안/));
+  fireEvent.click(notice);
+  expect(screen.getByRole("button", { name: "보관한 글 복사" })).toBeVisible();
   expect(screen.getByText(/다른 창에서 회수/)).not.toHaveTextContent(item.text);
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "이 보관본만 지우기" }));
     await navigator.locks.request(DRAFT_KEY, () => {});
   });
-  expect(screen.queryByText(/다른 창에서 수정한 초안/)).toBeNull();
+  expect(notice).not.toBeInTheDocument();
   expect(stored()).toMatchObject({ copies: { two: [stale] }, text: state.text });
   expect(stored()?.copies?.one).toBeUndefined();
 });
@@ -54,28 +57,48 @@ test("storage failure warns before closing a window and the next saved change cl
   expect(stored()?.text[task]).toBe("다시 저장");
 });
 
-test("a local selection replacement does not flash a recovery notice in the editor", async () => {
-  const task = "replace";
-  localStorage.clear();
-  await useDrafts.persist.rehydrate();
-  useDraftCopies.setState({ copies: {}, failed: {} });
-  const text = "삭제할 원문".repeat(30);
-  const drafts = useDrafts.getState();
-  drafts.set(task, text);
-  const input = { text, stamp: stampOf(task), saved: true, editor: true };
-  activeEditors.set(task, input);
-  composingDrafts.add(task);
-  render(<OtherDrafts id={task} />);
-  for (const letter of ["ㅎ", "하", "한"]) {
-    act(() => drafts.write(task, letter, { origin: "typed" }, input));
-    expect(screen.queryByText(/다른 창에서 수정한 초안/)).toBeNull();
-    expect(screen.queryByRole("alert")).toBeNull();
-  }
-  await act(async () => {
-    finishEditorInput(task, input);
-    await navigator.locks.request(DRAFT_KEY, () => {});
-  });
-  expect(screen.queryByText(/다른 창에서 수정한 초안/)).toBeNull();
-  expect(stored()?.text[task]).toBe("한");
-  expect(stored()?.copies?.[task]).toBeUndefined();
-});
+test.each(["confirmed", "closed", "retried"])(
+  "a local replacement offers its original only after interruption (%s)",
+  async (kind) => {
+    const interrupted = kind !== "confirmed";
+    const task = "replace";
+    localStorage.clear();
+    await useDrafts.persist.rehydrate();
+    useDraftCopies.setState({ copies: {}, failed: {} });
+    const text = "삭제할 원문".repeat(30);
+    const drafts = useDrafts.getState();
+    drafts.set(task, text);
+    const input = { text, stamp: stampOf(task), saved: true, editor: true, interrupted: false };
+    activeEditors.set(task, input);
+    composingDrafts.add(task);
+    render(<OtherDrafts id={task} />);
+    for (const letter of ["ㅎ", "하", "한"]) {
+      if (kind === "retried" && letter === "한")
+        vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+          throw new DOMException("quota", "QuotaExceededError");
+        });
+      act(() => drafts.write(task, letter, { origin: "typed" }, input));
+      expect(screen.queryByText(/초안을 따로 보관했습니다/)).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+    }
+    await act(async () => {
+      input.interrupted = interrupted;
+      finishEditorInput(task, input);
+      await navigator.locks.request(DRAFT_KEY, () => {});
+    });
+    if (interrupted) {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+      fireEvent.click(screen.getByText("초안을 따로 보관했습니다"));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "보관한 글 복사" }));
+      });
+      expect(writeText).toHaveBeenCalledWith(text);
+      fireEvent.click(screen.getByRole("button", { name: "이 보관본만 지우기" }));
+      await act(async () => navigator.locks.request(DRAFT_KEY, () => {}));
+    }
+    expect(screen.queryByText(/초안을 따로 보관했습니다/)).toBeNull();
+    expect(stored()?.text[task]).toBe("한");
+    expect(stored()?.copies?.[task]).toBeUndefined();
+  },
+);
