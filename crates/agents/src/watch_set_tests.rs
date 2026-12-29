@@ -358,6 +358,8 @@ fn opencode_blocks_enter_from_the_shell_frame_before_the_hint() {
     ));
     let opencode = builtin_patterns("opencode");
     for quoted in [
+        "┃  Shell",
+        "┃  S",
         "┃  Build\n╹▀",
         "┃  Shell\n╹▀\n  tab agents  ctrl+p commands",
     ] {
@@ -369,7 +371,7 @@ fn opencode_blocks_enter_from_the_shell_frame_before_the_hint() {
     assert_redrawing_until(
         "opencode",
         pane,
-        "╹",
+        "┃  S",
         "esc exit shell mode",
         crate::family_patterns::REASON_SHELL,
         "┃  Build\n╹▀▀▀▀▀\n  tab agents  ctrl+p commands",

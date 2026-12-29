@@ -190,6 +190,20 @@ async fn a_send_cannot_answer_a_codex_dialog_drawn_in_the_middle_of_the_screen()
 }
 
 #[tokio::test]
+async fn a_reply_beside_a_centered_codex_picker_cannot_let_a_send_through() {
+    let picker = concat!(
+        "# fixture\n---\n                   Implement this plan?\n",
+        "                 › 1. Yes, implement this plan\n                   2. No\n",
+        "                   enter select · esc back\n\n────────────\n› Ask\n────────────\n  model · /test\n"
+    );
+    for marker in ["             › 1.", "               enter select"] {
+        let shown = picker.replace(&format!("    {marker}"), &format!("• OK{marker}"));
+        assert_ne!(shown, picker);
+        prompt_refuses_the_send(&shown, "model · /test", None).await;
+    }
+}
+
+#[tokio::test]
 async fn a_send_cannot_answer_the_pi_trust_question_before_the_watcher_reports_it() {
     // pi said it is ready, so only the pane holds the send back. The selection is still on
     // "Trust", which Enter would save for good.
@@ -234,6 +248,22 @@ async fn a_send_cannot_answer_a_partial_pi_trust_picker() {
         "Trust parent folder (/tmp/devbox-pi-fixture)",
     )
     .await;
+}
+
+#[tokio::test]
+async fn a_send_cannot_enter_opencode_before_the_shell_border() {
+    let (shown, _) = OPENCODE_SHELL.split_once("\n╹").expect("shell mode");
+    partial_prompt_refuses_send("opencode", FAKE_OPENCODE, shown, "┃  Shell").await;
+    let first = shown.strip_suffix("hell").expect("first mode letter");
+    partial_prompt_refuses_send("opencode", FAKE_OPENCODE, first, "┃  S").await;
+}
+
+#[tokio::test]
+async fn a_send_cannot_answer_claude_before_the_trust_choice() {
+    let (shown, _) = CLAUDE_TRUST.split_once("\n   Yes,").expect("first choice");
+    partial_prompt_refuses_send("claude", FAKE_CLAUDE, shown, "❯ No, exit").await;
+    let first = shown.strip_suffix(" No, exit").expect("first focus marker");
+    partial_prompt_refuses_send("claude", FAKE_CLAUDE, first, "❯").await;
 }
 
 #[tokio::test]
