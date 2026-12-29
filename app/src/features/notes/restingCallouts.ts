@@ -1,7 +1,7 @@
 import type { dressCallouts } from "./dressCallouts";
 import { liftMarks, type ReadBlock, visitBlock } from "./readMarks";
 import type { Section } from "./readSections";
-import { groupLines } from "./restingText";
+import { groupLines, refoldText } from "./restingText";
 import { sanitizePreview } from "./safeHtml";
 
 const block = /^(?:blockquote|div|li|p|tr|td|th|hr|pre|h[1-6])$/;
@@ -59,6 +59,14 @@ function previewKey(slices: string[], offsets: number[]) {
   return JSON.stringify(bodies);
 }
 
+function saveDefault(part: Section, visible: Map<number, string>) {
+  const source = part.callouts!;
+  part.groups = groupLines(source.lines, source.next, visible);
+  // Ordinary text and its source spans now live in the groups. Only quotes can change on retirement.
+  source.lines = source.lines.filter((line) => line.callout);
+  return part.groups;
+}
+
 /** Before first display, dress just the candidate blocks in an inert fragment.
  * On retirement, read the live buttons' effects without changing the shared default. */
 export function restingCallouts(
@@ -88,8 +96,7 @@ export function restingCallouts(
       if (saved.fold) part.controls = true;
       // Rebuild the source spans even when every visible label is identical.
       const visible = new Map(offsets.map((at, i) => [at, saved.labels[i]!]));
-      part.groups = groupLines(lines, next, visible);
-      return part.groups;
+      return saveDefault(part, visible);
     }
     const content = sanitizePreview(quotes);
     rows = liftMarks(content);
@@ -112,7 +119,7 @@ export function restingCallouts(
   ) {
     previews.set(key, { labels: offsets.map((at) => visible.get(at)!), fold });
   }
-  const groups = groupLines(lines, next, visible);
-  if (!shown) part.groups = groups;
-  return groups;
+  if (!shown) return saveDefault(part, visible);
+  // A section shown on the first screen may never have needed its default yet.
+  return part.groups.length ? refoldText(part.groups, visible) : groupLines(lines, next, visible);
 }

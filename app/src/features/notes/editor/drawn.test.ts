@@ -32,10 +32,14 @@ function stateOf(doc: string, locked = false) {
   return state.update({}).state;
 }
 
+function decorations(state: EditorState) {
+  const view = { state } as EditorView;
+  return state.facet(EditorView.decorations).map((set) => (typeof set === "function" ? set(view) : set));
+}
+
 function widgets(state: EditorState) {
   const result = [];
-  const sets = state.facet(EditorView.decorations).filter((set) => typeof set !== "function");
-  for (const at = RangeSet.iter(sets); at.value; at.next()) {
+  for (const at = RangeSet.iter(decorations(state)); at.value; at.next()) {
     const widget = at.value.spec.widget;
     if (widget) result.push({ widget, line: state.doc.lineAt(at.from).number, replaces: at.from < at.to });
   }
@@ -218,8 +222,8 @@ test("typing leaves distant line and copy decorations separate from block replac
     const names = widgets(state).map(({ widget }) => widget.constructor.name);
     const group = ["Copy", "Picture", "DatabaseBox", "Cells", "Diagram"];
     expect(names).toEqual([...group, ...group]);
-    for (const set of state.facet(EditorView.decorations)) {
-      if (typeof set === "function" || !set.size) continue;
+    for (const set of decorations(state)) {
+      if (!set.size) continue;
       const first = set.iter();
       const point = first.from === first.to;
       // RangeSet.compare can skip shared chunks only if no point in them covers text.

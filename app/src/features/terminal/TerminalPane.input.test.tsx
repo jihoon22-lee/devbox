@@ -25,6 +25,7 @@ vi.mock("./useSessions", async (importOriginal) => {
   wire.listed = (ids) => list.setState(rows(ids, "2"), true);
   return {
     ...(await importOriginal<typeof import("./useSessions")>()),
+    useSessionItems: () => list().items,
     useSessions: () => {
       const data = list();
       return { data, items: data.items, isError: false, isFetching: false, refetch: async () => {} };

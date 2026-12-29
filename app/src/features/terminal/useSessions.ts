@@ -6,18 +6,38 @@ import type { Scope } from "../projects/store";
 
 export type Session = Methods["terminal.create"]["result"];
 export type NewSession = Methods["terminal.create"]["params"];
+const POLL_MS = 2000;
+interface Options {
+  enabled?: boolean;
+  poll?: boolean;
+  /** A pane may reuse one recent observation of its own live session. */
+  shownId?: string;
+}
 /** Always every shell: whether one is alive must not depend on what a list shows. */
-export function useSessions({ enabled, poll = true }: { enabled?: boolean; poll?: boolean } = {}) {
+function useSessionQuery({ enabled, poll = true, shownId }: Options) {
   const params = { projectId: null };
   const query = useRpcQuery("terminal.list", params, {
     enabled,
-    staleTime: 0,
+    staleTime: shownId
+      ? ({ state }) =>
+          state.status === "success" && state.data?.items.some((item) => item.id === shownId && item.alive)
+            ? POLL_MS
+            : 0
+      : 0,
     // Without the poll the list is read again on `terminal.changed` and when the window gets the focus.
-    refetchInterval: poll ? 2000 : false,
+    refetchInterval: poll ? POLL_MS : false,
     refetchIntervalInBackground: false,
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: shownId ? "always" : true,
   });
   useTopicInvalidation("terminal.changed", [["terminal.list", params]]);
+  return query;
+}
+/** A background read changing fetch status alone leaves the tab labels untouched. */
+export function useSessionItems(enabled: boolean) {
+  return useSessionQuery({ enabled, poll: false }).data?.items ?? [];
+}
+export function useSessions(options: Options = {}) {
+  const query = useSessionQuery(options);
   const items = useMemo(() => query.data?.items ?? [], [query.data]);
   return { ...query, items };
 }

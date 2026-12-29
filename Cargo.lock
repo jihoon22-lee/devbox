@@ -1203,6 +1203,7 @@ dependencies = [
  "libc",
  "portable-pty",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

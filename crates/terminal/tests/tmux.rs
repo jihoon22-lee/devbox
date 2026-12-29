@@ -67,6 +67,47 @@ async fn fixture_cleans_up_a_socket_left_by_a_stopped_server() {
     );
 }
 #[tokio::test]
+async fn a_failed_enter_after_pasting_preserves_the_other_named_buffer() {
+    let fixture = Fixture::new();
+    let t = &fixture.tmux;
+    t.start_direct().await.expect("owned server");
+    for name in ["keep", "target"] {
+        t.new_session(name, fixture.home.path(), Some("exec cat"), &[])
+            .await
+            .expect("owned session");
+    }
+    t.run(&["set-buffer", "-b", "fixture-keep", "preserved"])
+        .await
+        .expect("other buffer");
+    // The paste consumed its own temporary buffer. The subsequent Enter
+    // now fails, so best-effort cleanup no longer has anything to remove.
+    t.run(&[
+        "set-hook",
+        "-g",
+        "after-paste-buffer",
+        "kill-session -t =target",
+    ])
+    .await
+    .expect("close after paste");
+    let failure = t
+        .paste_with_delivery("target", "fixture text", true)
+        .await
+        .expect_err("closed before Enter");
+    assert_eq!(
+        failure.delivery,
+        devbox_terminal::tmux::PasteDelivery::Unknown
+    );
+    assert!(
+        matches!(failure.error, TmuxError::Failed { operation, .. } if operation == "send-keys")
+    );
+    assert_eq!(
+        t.run(&["show-buffer", "-b", "fixture-keep"])
+            .await
+            .expect("other buffer survived"),
+        "preserved"
+    );
+}
+#[tokio::test]
 async fn creates_lists_captures_pastes_and_kills_only_owned_sessions() {
     let fixture = Fixture::new();
     let t = &fixture.tmux;

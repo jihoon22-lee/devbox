@@ -300,7 +300,7 @@ async fn only_writable_attachments_query_the_running_server_for_extended_keys() 
     }
     // PATH changes only in an owned child, never the test runner. Its wrapper prints
     // `client-version` for `tmux -V` and `server-version` for the `#{version}` format, where
-    // `fail` fails the query. Everything else runs the installed tmux.
+    // `fail` omits that field. Everything else runs the installed tmux.
     let real = std::process::Command::new("sh")
         .args(["-c", "command -v tmux"])
         .output()
@@ -313,11 +313,15 @@ async fn only_writable_attachments_query_the_running_server_for_extended_keys() 
         &wrapper,
         &format!(
             r#"#!/bin/sh
-echo "$5" >> "$DEVBOX_TEST_TERMINAL_SERVER_VERSION/processes"
-# On the first attachment, withhold the client check until the buffer reader has started.
+case "$5" in
+    -C|if-shell) echo "$1 $5" ;;
+    *) echo "$5" ;;
+esac >> "$DEVBOX_TEST_TERMINAL_SERVER_VERSION/processes"
+# On the fallback path both subprocesses must still start concurrently.
 marker="$DEVBOX_TEST_TERMINAL_SERVER_VERSION/reading"
-if [ "$5" = save-buffer ]; then touch "$marker"; fi
-if [ "$5" = list-clients ]; then
+if [ "$5" = show-buffer ]; then touch "$marker"; fi
+if [ "$5" = list-clients ] && [ "$6" = -t ]; then
+    echo pid-check >> "$DEVBOX_TEST_TERMINAL_SERVER_VERSION/processes"
     tries=0
     while [ ! -e "$marker" ]; do
         tries=$((tries+1))
@@ -326,14 +330,16 @@ if [ "$5" = list-clients ]; then
     done
 fi
 for arg in "$@"; do
+    shift
     case "$arg" in
         -V) exec cat "$DEVBOX_TEST_TERMINAL_SERVER_VERSION/client-version" ;;
-        '#{{session_name}} #{{version}}')
+        devbox-grid-ready-*' #{{session_name}} #{{version}}')
             touch "$DEVBOX_TEST_TERMINAL_SERVER_VERSION/queried"
             read -r version < "$DEVBOX_TEST_TERMINAL_SERVER_VERSION/server-version"
-            if [ "$version" = fail ]; then echo 'fixture: no version' >&2; exit 1; fi
-            exec {real} "$1" "$2" "$3" "$4" display-message -p -t "$8" '#{{session_name}} '"$version" ;;
+            if [ "$version" = fail ]; then version=; fi
+            arg="${{arg%% *}} #{{session_name}} $version" ;;
     esac
+    set -- "$@" "$arg"
 done
 exec {real} "$@"
 "#,
@@ -365,8 +371,10 @@ exec {real} "$@"
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
 #[cfg(unix)]
-async fn server_version_child(dir: std::path::PathBuf) {
+#[tokio::test]
+async fn a_gone_session_with_a_live_prefix_neighbour_never_attaches_to_that_neighbour() {
     let h = support::Harness::new();
     let terminal = h
         .terminal
@@ -379,6 +387,74 @@ async fn server_version_child(dir: std::path::PathBuf) {
         })
         .await
         .expect("create");
+    let tmux = h.terminal.tmux();
+    let neighbor = format!("{}-other", terminal.id);
+    tmux.run(&["new-session", "-d", "-s", &neighbor, "exec sleep 60"])
+        .await
+        .expect("neighbour");
+    tmux.kill_session(&terminal.id)
+        .await
+        .expect("close the original");
+    for read_only in [false, true] {
+        let closed = CancellationToken::new();
+        let (_sender, input) = tokio::sync::mpsc::channel(4);
+        let ctx = devbox_protocol::Ctx {
+            channel: 0,
+            cancel: CancellationToken::new(),
+            streams: Some(Arc::new(Opener(Mutex::new(Some(StreamEnds {
+                id: 1,
+                tx: StreamTx::new(
+                    1,
+                    0,
+                    Arc::new(Credit::new(0)),
+                    Arc::new(Sink),
+                    closed.clone(),
+                ),
+                input,
+            }))))),
+        };
+        let result = h
+            .terminal
+            .attach(
+                ctx,
+                AttachSession {
+                    id: terminal.id.clone(),
+                    cols: 92,
+                    rows: 37,
+                    read_only,
+                },
+            )
+            .await;
+        assert!(
+            matches!(result,Err(devbox_protocol::Fail::Domain(TerminalError::NotFound {ref id})) if id==&terminal.id),
+            "{result:?}"
+        );
+        assert!(closed.is_cancelled());
+        assert!(
+            tmux.run(&["list-clients", "-t", &neighbor])
+                .await
+                .expect("survivor")
+                .is_empty()
+        );
+    }
+}
+#[cfg(unix)]
+async fn server_version_child(dir: std::path::PathBuf) {
+    let h = support::Harness::new();
+    let terminal = h
+        .terminal
+        .create(CreateSession {
+            project_id: None,
+            cwd: Some(h.home.path().display().to_string()),
+            title: None,
+            command: Some(
+                "read answer; for i in $(seq 60); do echo line-$i; done; exec sleep 60".into(),
+            ),
+            attach_zellij: None,
+        })
+        .await
+        .expect("create");
+    let tmux = h.terminal.tmux();
     for (client, server, read_only, expected) in [
         // A 3.4 server that outlived an upgrade of the binary to 3.6.
         ("tmux 3.6", "3.4", false, false),
@@ -387,6 +463,30 @@ async fn server_version_child(dir: std::path::PathBuf) {
         ("tmux 3.4", "3.6", false, true),
         ("tmux 3.4", "3.6", true, false),
     ] {
+        if server == "fail" {
+            // A control-command error before removal must leave the snapshot
+            // available to the existing PID check + raw buffer reader.
+            tmux.run(&[
+                "set-hook",
+                "-g",
+                "after-list-buffers",
+                "show-buffer -b fixture-missing",
+            ])
+            .await
+            .expect("interrupt the control probe");
+        }
+        if server == "3.6" && !read_only {
+            tmux.run(&["send-keys", "-t", &terminal.id, "Enter"])
+                .await
+                .expect("seed real scrollback");
+            until(async || {
+                tmux.capture_tail(&terminal.id, 1)
+                    .await
+                    .expect("seed")
+                    .contains("line-60")
+            })
+            .await;
+        }
         std::fs::write(dir.join("client-version"), format!("{client}\n")).expect("version");
         std::fs::write(dir.join("server-version"), format!("{server}\n")).expect("version");
         let processes = dir.join("processes");
@@ -431,35 +531,48 @@ async fn server_version_child(dir: std::path::PathBuf) {
             "tmux -V {client:?}, server {server:?}"
         );
         let calls = std::fs::read_to_string(processes).expect("attach processes");
-        let probes = calls
+        let separate_probe = calls
             .lines()
-            .filter(|op| matches!(*op, "display-message" | "has-session" | "list-sessions"));
-        if server != "fail" {
-            assert_eq!(probes.count(), 1, "attach preflight: {calls}");
+            .any(|op| matches!(op, "display-message" | "has-session" | "list-sessions"));
+        assert!(
+            !separate_probe,
+            "attach should use the grid client: {calls}"
+        );
+        if server == "fail" {
+            tmux.run(&["set-hook", "-gu", "after-list-buffers"])
+                .await
+                .expect("restore probe");
         }
-        assert!(!calls.contains("list-sessions"), "{calls}");
+        assert_eq!(
+            calls.contains("pid-check"),
+            read_only || server == "fail",
+            "{calls}"
+        );
+        assert_eq!(
+            calls.lines().filter(|op| *op == "show-buffer").count(),
+            usize::from(server != "3.4"),
+            "read raw bytes on control failure, with history or without a helper: {calls}"
+        );
         // Only the first attach has no concurrent cleanup of an earlier stream.
         if server == "3.4" {
             let mut commands = calls.lines().collect::<Vec<_>>();
             commands.sort_unstable();
             assert_eq!(
                 commands,
-                [
-                    "-C",
-                    "display-message",
-                    "if-shell",
-                    "list-clients",
-                    "save-buffer"
-                ]
+                ["-NL -C", "-NL if-shell"],
+                "neither client may start the server, and empty history needs only these two"
+            );
+            assert!(
+                tmux.run(&["list-buffers"])
+                    .await
+                    .expect("buffers")
+                    .is_empty(),
+                "the control client must release its sentinel before attach returns"
             );
         }
         closed.cancel();
     }
-    h.terminal
-        .tmux()
-        .kill_session(&terminal.id)
-        .await
-        .expect("end session");
+    tmux.kill_session(&terminal.id).await.expect("end session");
     for read_only in [false, true] {
         let error = h
             .terminal

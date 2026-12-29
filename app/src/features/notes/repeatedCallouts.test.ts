@@ -102,6 +102,29 @@ test("offscreen quotes keep different titles, order, controls and raw siblings s
   }
 });
 
+test("cached callouts release ordinary scan lines and preserve their source after a fold changes", () => {
+  const paragraph = "<p>&amp;amp; 뒤</p>";
+  const code = "<pre><code>  들여쓰기\n</code></pre>";
+  const group = ["<h2>경계</h2>", closed, paragraph, code];
+  const { parts, section, show, picked } = reading(Array.from({ length: 9 }, () => group));
+  // Check the first preview and one that reused its labels.
+  for (const i of [2, 8]) {
+    expect(parts[i]!.callouts!.lines).toHaveLength(1);
+    expect(parts[i]!.callouts!.lines[0]!.callout).toBeDefined();
+  }
+  show(8);
+  const box = section(8);
+  foldCallout(box.querySelector("[data-callout-fold]")!, box.querySelector("[data-callout-body]")!, false);
+  show(0);
+  expect(box.querySelector("h2")).toHaveTextContent("경계");
+  const text = box.lastChild as Text;
+  expect(text.data).toContain("숨은 글\n&amp; 뒤\n  들여쓰기\n");
+  expect(section(2)).not.toHaveTextContent("숨은 글");
+  const at = text.data.indexOf("뒤");
+  document.getSelection()!.setBaseAndExtent(text, at, text, at + 1);
+  expect(picked()).toBe(paragraph);
+});
+
 test("a link selected in a repeated title keeps its own source span on focus", () => {
   const link = '<blockquote><p>[!tip] <a href="local.md">표시</a></p></blockquote>';
   const { section, previews, picked } = reading(Array.from({ length: 9 }, () => [link]));

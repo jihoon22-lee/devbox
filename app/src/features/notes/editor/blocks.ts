@@ -1,7 +1,4 @@
-/**
- * The one field that draws whole blocks: in place of their text, or line by line. Every kind of block that is
- * drawn has its `Drawer`; the front matter is one of them. What is folded is hidden here as well.
- */
+/** Draws blocks and front matter, replacing text or styling lines, and hides folded ranges. */
 import { syntaxTree } from "@codemirror/language";
 import {
   type ChangeDesc,
@@ -28,7 +25,7 @@ import { picture } from "./drawn/picture";
 import { front as properties, rowNote } from "./drawn/properties";
 import { type Fold, foldOf, folds, holds, setFold } from "./folds";
 import { front } from "./front";
-import { atoms, drawn, field, keys } from "./guard";
+import { atoms, drawn, drawnInline, field, inlinePoint, keys } from "./guard";
 import { held } from "./held";
 import { asks } from "./marks";
 import { table } from "./table/grid";
@@ -91,16 +88,14 @@ interface Span {
 }
 
 interface Screen {
-  /** Keep line and widget points apart so RangeSet.compare can skip their unchanged chunks. */
+  /** Callout lines and copy buttons have no height. Other widgets still participate in layout. */
+  inline: DecorationSet;
   points: DecorationSet;
   /** Decorations that replace whole blocks, also used as atomic ranges. */
   whole: DecorationSet;
   /** Where the drawn blocks are. */
   parts: RangeSet<Part>;
-  /**
-   * All that is folded, also with nothing to hide, and of it what is hidden now: not what the cursor is in, nor
-   * what is in another one.
-   */
+  /** All closed folds, then those hiding text outside the selection and other closed folds. */
   closed: readonly Fold[];
   hidden: readonly Fold[];
   /** Closed folds kept visible by the current selection, including nested ones. */
@@ -114,6 +109,7 @@ interface Screen {
   selection: EditorSelection;
 }
 const EMPTY: Screen = {
+  inline: Decoration.none,
   points: Decoration.none,
   whole: Decoration.none,
   parts: RangeSet.empty,
@@ -136,6 +132,7 @@ const replaces = ({ value, from, to }: Range<Decoration>) => !!value.spec.block 
 
 /** What is drawn anew: the decorations of the blocks that begin in `cuts`. */
 class Fresh {
+  readonly inline: Range<Decoration>[] = [];
   readonly points: Range<Decoration>[] = [];
   readonly whole: Range<Decoration>[] = [];
   readonly parts: Range<Part>[] = [];
@@ -156,7 +153,8 @@ class Fresh {
         if (replaces(range)) {
           if (closed) fixed.set(range.value, drawer);
           this.whole.push(range);
-        } else this.points.push(range);
+        } else if ((drawer === callout || drawer === code) && inlinePoint(range)) this.inline.push(range);
+        else this.points.push(range);
       }
       this.parts.push(part.range(from, to));
       return;
@@ -308,29 +306,26 @@ function basis(state: EditorState): Screen {
   return { ...EMPTY, tree, body, known: knownTo(state.doc, tree, body), selection: state.selection };
 }
 
-// Only the initial decorations, never a view or the active edit layer. The two most recently
-// opened documents can reuse them while their exact Text still lives in the document store.
+// Weakly key initial screens by Text: two with drawn parts or closed folds, two plain.
+// Drop the id from both caches on replacement. Neither cache holds a view or an edit layer.
 const recent = new Map<string, WeakMap<Text, { inputs: unknown[]; screen: Screen }>>();
+const plain: typeof recent = new Map();
 
 function create(state: EditorState): Screen {
   const made = basis(state);
   const id = state.facet(documentId);
   if (!id) return build(state, made);
-  const inputs = [
-    made.tree,
-    made.body,
-    state.readOnly,
-    state.field(folds),
-    state.field(placed),
-    state.field(held, false),
-    state.field(rowNote, false),
-  ];
-  const previous = recent.get(id)?.get(state.doc);
+  const cell = state.field(held, false);
+  const row = state.field(rowNote, false);
+  const inputs = [made.tree, made.body, state.readOnly, state.field(folds), state.field(placed), cell, row];
+  const previous = (recent.get(id) ?? plain.get(id))?.get(state.doc);
   const same = previous && inputs.every((input, index) => previous.inputs[index] === input);
   const screen = same && made.selection.eq(previous.screen.selection, true) ? previous.screen : build(state, made);
   recent.delete(id);
-  recent.set(id, new WeakMap([[state.doc, { inputs, screen }]]));
-  if (recent.size > 2) recent.delete(recent.keys().next().value!);
+  plain.delete(id);
+  const cache = screen.parts === RangeSet.empty && !screen.closed.length ? plain : recent;
+  cache.set(id, new WeakMap([[state.doc, { inputs, screen }]]));
+  if (cache.size > 2) cache.delete(cache.keys().next().value!);
   return screen;
 }
 
@@ -340,6 +335,7 @@ function build(state: EditorState, made: Screen): Screen {
   const closed = [...fresh.closed.values()];
   return {
     ...made,
+    inline: Decoration.set(fresh.inline, true),
     points: Decoration.set(fresh.points, true),
     whole: Decoration.set(fresh.whole, true),
     parts: RangeSet.of(fresh.parts, true),
@@ -493,6 +489,7 @@ function update(value: Screen, tr: Transaction): Screen {
     checkFolds && (value.closed.length || fresh.closed.size) ? closedAfter(value, made, tr, fresh) : value.closed;
   return {
     ...made,
+    inline: value.inline.map(changes).update({ ...bounds, filter: stays, add: fresh.inline, sort: true }),
     points: value.points.map(changes).update({ ...bounds, filter: stays, add: fresh.points, sort: true }),
     whole: whole.update({ ...bounds, filter: kept, add: fresh.whole, sort: true }),
     parts: carried.update({ ...bounds, filter: stays, add: fresh.parts, sort: true }),
@@ -507,7 +504,12 @@ const screen = field<Screen>({
   update,
   empty: EMPTY,
   moved: () => EMPTY,
-  provide: (own) => [drawn(own, (v) => v.points), drawn(own, (v) => v.whole), drawn(own, (v) => v.folded)],
+  provide: (own) => [
+    drawnInline(own, (v) => v.inline),
+    drawn(own, (v) => v.points),
+    drawn(own, (v) => v.whole),
+    drawn(own, (v) => v.folded),
+  ],
 });
 
 /** The folds that hide something now, none of them in another one. */

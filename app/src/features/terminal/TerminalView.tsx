@@ -15,15 +15,19 @@ import { QuoteDialog } from "../agents/quotes/QuoteDialog";
 import { storedFontSize, usePreferences } from "../settings/preferences";
 import { sendToTransforms } from "../tools/transforms/handoff";
 import { SelectionMenu } from "../tools/transforms/SelectionMenu";
+import { writerFocus } from "./focus";
+import { terminalFont } from "./font";
 import { guardIme } from "./ime";
-import { preserveInitialHistory } from "./initial-history";
+import { terminalSink } from "./initial-history";
 import { type InputToken, trackInputToken } from "./inputToken";
 import { type LinkState, TerminalLink } from "./link";
 import { TerminalSearch } from "./TerminalSearch";
 import s from "./TerminalView.module.css";
 import { attachTerminalActions } from "./terminalActions";
 import { terminalTheme } from "./theme";
+import { ownWriter } from "./writer";
 
+/** A renderer hint only. Fit the current pane before every real attachment. */
 interface Grid {
   id: string;
   size: { cols: number; rows: number };
@@ -34,6 +38,10 @@ const UNSENT = "조합 중인 글자를 보내지 못했습니다. 입력 내용
 const TRANSFORM_ITEMS = [
   { label: "변환 도구로 보내기", onSelect: (text: string) => void sendToTransforms(text, "terminal") },
 ];
+// The writer may outlive its pane while a handoff waits for the daemon.
+function onInputUnconfirmed() {
+  useToasts.getState().push({ tone: "warn", title: "마지막 입력의 전달 여부를 확인하지 못했습니다" });
+}
 export interface TerminalViewProps {
   id: string;
   readOnly?: boolean;
@@ -58,18 +66,18 @@ export function TerminalView({
   mayFocus,
 }: TerminalViewProps) {
   const client = useRpc();
-  // A hint for the renderer only. Fit the current pane before every real attachment.
   const grid = useKeptRef<Grid | undefined>("terminal.grid", undefined);
   const title = useRef(id);
   const [quote, pick] = useState<{ id: string; title: string; raw: string }>();
   const host = useRef<HTMLDivElement>(null);
-  const [state, setState] = useState<LinkState | "recovering">("connecting");
+  const [state, setState] = useState<ViewState>("connecting");
+  const writer = useRef<ReturnType<typeof ownWriter>>(undefined);
   const [searching, setSearching] = useState(false);
   const searchRef = useRef<SearchAddon | undefined>(undefined);
   const termRef = useRef<Terminal | undefined>(undefined);
-  const openedRef = useRef(false);
-  const callbacks = useRef({ onBell, onTitle, autoFocus, focusRequest, mayFocus });
-  callbacks.current = { onBell, onTitle, autoFocus, focusRequest, mayFocus };
+  const [focus] = useState(writerFocus);
+  const callbacks = useRef({ onBell, onTitle, mayFocus });
+  callbacks.current = { onBell, onTitle, mayFocus };
   // Scaled previews always use the upstream grid, even if readOnly was omitted.
   const preview = readOnly || scale !== undefined;
   useEffect(() => {
@@ -78,6 +86,8 @@ export function TerminalView({
     title.current = id;
     let disposed = false;
     let opened = false;
+    let hasWriter = false;
+    el.toggleAttribute("inert", !preview);
     setState("connecting");
     setSearching(false);
     const warn = (title: string) => {
@@ -94,56 +104,58 @@ export function TerminalView({
       scrollback: 10_000,
       theme: terminalTheme(),
       minimumContrastRatio: 4.5,
-      disableStdin: preview,
+      disableStdin: true,
       cursorBlink: !preview,
       screenReaderMode: !preview,
       linkHandler: { activate: (_event, uri) => external(uri) },
     });
     const fit = new FitAddon();
-    const initialHistory = preserveInitialHistory(term);
-    const search = new SearchAddon();
+    const sink = terminalSink(term);
     term.loadAddon(fit);
-    term.loadAddon(search);
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = "11";
     term.loadAddon(new WebLinksAddon((_event, uri) => external(uri)));
     termRef.current = term;
-    searchRef.current = search;
     const fitView = () => {
       if (!disposed && opened && !preview) fit.fit();
     };
     let ime: ReturnType<typeof guardIme>;
     let token: InputToken | undefined;
+    const relinquish = () => {
+      hasWriter = false;
+      term.options.disableStdin = true;
+      focus.suspend();
+      ime?.attached(false);
+      el.toggleAttribute("inert", true);
+      setSearching(false);
+    };
     const link = new TerminalLink(client, {
       id,
       readOnly: preview,
-      sink: {
-        write: (bytes, done) =>
-          term.write(bytes, () => {
-            initialHistory.written();
-            done();
-          }),
-        reset: () => {
-          term.reset();
-          initialHistory.reset();
-        },
-        resize: (cols, rows) => term.resize(cols, rows),
-      },
+      sink,
       onState: (next, recovering) => {
-        ime?.attached(next === "live");
-        if (!disposed) setState(recovering ? "recovering" : next);
+        if (disposed) return;
+        // Keep a suspended writer silent until old parser replies have drained.
+        if (next === "live" && !preview) term.options.disableStdin = false;
+        if (next === "ended") {
+          if (!preview) relinquish();
+          writer.current?.dispose();
+          writer.current = undefined;
+        } else ime?.attached(next === "live");
+        setState(recovering ? "recovering" : next);
       },
       onInputDropped: (reason) => warn(reason === "composition" ? UNSENT : "연결이 끊겨 입력을 보내지 못했습니다"),
+      onInputUnconfirmed,
     });
     const subscriptions = [
-      initialHistory,
+      sink,
       term.onData((data) => {
-        if (disposed || preview) return;
-        if (ime) ime.input(data);
+        if (disposed || !hasWriter) return;
+        if (ime) ime.input(data, sink.writing);
         else link.input(data);
       }),
       term.onBinary((data) => {
-        if (!disposed && !preview) link.input(Uint8Array.from(data, (char) => char.charCodeAt(0)));
+        if (!disposed && hasWriter) link.input(Uint8Array.from(data, (char) => char.charCodeAt(0)));
       }),
       term.onResize(({ cols, rows }) => {
         if (disposed || preview) return;
@@ -184,7 +196,15 @@ export function TerminalView({
       extendedKeys: () => link.extendedKeys,
       warn,
       fitView,
-      search: () => setSearching(true),
+      search: () => {
+        if (!preview && !hasWriter) return;
+        if (!searchRef.current) {
+          const search = new SearchAddon();
+          term.loadAddon(search);
+          searchRef.current = search;
+        }
+        setSearching(true);
+      },
     });
     const updateFont = () => {
       if (disposed) return;
@@ -200,62 +220,72 @@ export function TerminalView({
       fitView();
     });
     theme.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class", "style"] });
-    let fontTimer: ReturnType<typeof setTimeout> | undefined;
+    const font = terminalFont(el.ownerDocument.fonts, term.options.fontSize ?? storedFontSize());
     const cleanup = () => {
       if (disposed) return;
       warnPendingPaste();
       if (ime?.dispose()) warn(UNSENT);
       disposed = true;
-      if (fontTimer !== undefined) clearTimeout(fontTimer);
+      font.dispose();
       window.removeEventListener("devbox-terminal-font", updateFont);
       el.removeEventListener("paste", guardPaste, true);
       resize.disconnect();
       theme.disconnect();
       token?.dispose();
       link.dispose();
+      writer.current?.dispose();
+      writer.current = undefined;
       for (const subscription of subscriptions) subscription.dispose();
       termRef.current = undefined;
-      openedRef.current = false;
+      focus.suspend();
+      focus.cancel();
       searchRef.current = undefined;
       term.dispose();
     };
-    // Give bundled fonts a short head start, then remain usable on a stalled fetch.
-    const font = Promise.resolve()
-      .then(() => {
-        if (!disposed) return document.fonts?.load(`${term.options.fontSize}px D2Coding`);
-      })
-      .catch(() => undefined);
-    const deadline = new Promise<void>((resolve) => {
-      fontTimer = setTimeout(resolve, 1500);
-    });
-    void Promise.race([font, deadline])
+    void font.ready
       .then(() => {
         if (disposed) return;
-        if (fontTimer !== undefined) clearTimeout(fontTimer);
+        // Request the lock while xterm opens. The fallback grants it synchronously.
+        let initialRequest = true;
+        const start = () => {
+          if (disposed || !opened || (!preview && !hasWriter)) return;
+          // xterm remeasures accessible rows when stdin changes. Start the fitted request first.
+          void link.open(term.cols, term.rows);
+          if (disposed || !hasWriter) return;
+          // Only the first direct grant enables IME drop warnings before live, still before focus.
+          if (initialRequest) term.options.disableStdin = false;
+          // A queued focus request runs synchronously, before React removes the overlay.
+          el.removeAttribute("inert");
+          focus.open(term);
+        };
+        if (!preview) {
+          writer.current = ownWriter(id, !mainWindow(), {
+            open: () => {
+              hasWriter = true;
+              start();
+            },
+            suspend: () => {
+              // An ended session already gave up input before releasing its lock.
+              if (!disposed && hasWriter) {
+                relinquish();
+                setState("handoff");
+              }
+              return link.suspend();
+            },
+            elsewhere: () => {
+              initialRequest = false;
+              setState("elsewhere");
+            },
+            failed: () => setState("lost"),
+          });
+        }
         term.open(el);
         if (term.textarea) token = trackInputToken(term.textarea, () => link.inputTarget);
-        if (!preview) ime = guardIme(term, el, link);
+        if (!preview) ime = guardIme(term, el, link, () => warn(UNSENT));
+        loadRenderer(term, subscriptions, () => disposed);
+        if (!preview) fit.fit();
         opened = true;
-        openedRef.current = true;
-        if (new URLSearchParams(location.search).get("renderer") !== "dom") {
-          let webgl: WebglAddon | undefined;
-          try {
-            webgl = new WebglAddon();
-            const addon = webgl;
-            subscriptions.push(
-              addon.onContextLoss(() => {
-                if (!disposed) addon.dispose();
-              }),
-            );
-            term.loadAddon(addon);
-          } catch {
-            webgl?.dispose(); /* xterm 6 retains its default DOM renderer. */
-          }
-        }
-        fitView();
-        void link.open(term.cols, term.rows);
-        const { autoFocus, focusRequest, mayFocus } = callbacks.current;
-        if ((autoFocus || focusRequest !== undefined) && !preview && (mayFocus?.() ?? true)) term.focus();
+        start();
       })
       .catch(() => {
         if (disposed) return;
@@ -263,7 +293,7 @@ export function TerminalView({
         warn("터미널 화면을 준비하지 못했습니다");
         cleanup();
       });
-    void font
+    void font.loaded
       .then(() => {
         if (disposed || !opened) return;
         // Reset the font option to remeasure cells after a delayed font load.
@@ -273,13 +303,17 @@ export function TerminalView({
       })
       .catch(() => warn("터미널 글꼴을 적용하지 못했습니다"));
     return cleanup;
-  }, [client, id, preview, grid]);
+  }, [client, id, preview, grid, focus]);
   useEffect(() => {
-    // Only an explicit selection should take focus from search or other controls.
-    if (focusRequest !== undefined && openedRef.current && !preview && (callbacks.current.mayFocus?.() ?? true))
-      termRef.current?.focus();
-  }, [focusRequest, preview]);
-  const validScale = scale !== undefined && Number.isFinite(scale) && scale > 0 ? scale : undefined;
+    if (!preview && (autoFocus || focusRequest !== undefined))
+      focus.request(() => callbacks.current.mayFocus?.() ?? true);
+    return focus.cancel;
+  }, [autoFocus, focusRequest, preview, focus]);
+  const take = () => {
+    // The button itself holds focus, so the frame's earlier request does not apply.
+    focus.request();
+    writer.current?.take();
+  };
   return (
     <>
       <SelectionMenu
@@ -294,19 +328,7 @@ export function TerminalView({
             : []),
         ]}
       >
-        <div
-          className={s.viewport}
-          style={
-            validScale
-              ? {
-                  transform: `scale(${validScale})`,
-                  transformOrigin: "0 0",
-                  width: `${100 / validScale}%`,
-                  height: `${100 / validScale}%`,
-                }
-              : undefined
-          }
-        >
+        <div className={s.viewport} style={viewportStyle(scale)}>
           <div ref={host} className={s.term} />
         </div>
         {searching && (
@@ -318,23 +340,7 @@ export function TerminalView({
             }}
           />
         )}
-        {state !== "live" && (
-          <div className={s.overlay} role="status">
-            {state === "connecting" && "연결 중"}
-            {state === "recovering" && "다시 연결 중 · 입력 전송 안 됨"}
-            {state === "lost" && "연결 끊김 · 입력 전송 안 됨"}
-            {state === "ended" && (
-              <>
-                터미널이 끝났습니다
-                {onClose && (
-                  <Button size="sm" onClick={onClose}>
-                    닫기
-                  </Button>
-                )}
-              </>
-            )}
-          </div>
-        )}
+        <Connection state={state} onClose={onClose} take={take} />
       </SelectionMenu>
       {quote?.id === id && (
         <QuoteDialog
@@ -345,4 +351,63 @@ export function TerminalView({
       )}
     </>
   );
+}
+
+function viewportStyle(scale?: number) {
+  if (scale === undefined || !Number.isFinite(scale) || scale <= 0) return;
+  return {
+    transform: `scale(${scale})`,
+    transformOrigin: "0 0",
+    width: `${100 / scale}%`,
+    height: `${100 / scale}%`,
+  };
+}
+
+type ViewState = LinkState | "recovering" | "handoff" | "elsewhere";
+function Connection({ state, onClose, take }: { state: ViewState; onClose?: () => void; take(): void }) {
+  if (state === "live") return null;
+  return (
+    <div className={s.overlay} role="status">
+      {state === "connecting" && "연결 중"}
+      {state === "recovering" && "다시 연결 중 · 입력 전송 안 됨"}
+      {state === "lost" && "연결 끊김 · 입력 전송 안 됨"}
+      {state === "handoff" && "다른 창으로 넘기는 중 · 입력 전송 안 됨"}
+      {state === "elsewhere" && (
+        <>
+          다른 창에서 사용 중입니다
+          <Button size="sm" onClick={take}>
+            여기서 보기
+          </Button>
+        </>
+      )}
+      {state === "ended" && (
+        <>
+          터미널이 끝났습니다
+          {onClose && (
+            <Button size="sm" onClick={onClose}>
+              닫기
+            </Button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function loadRenderer(term: Terminal, subscriptions: Array<{ dispose(): void }>, disposed: () => boolean) {
+  if (new URLSearchParams(location.search).get("renderer") !== "dom") {
+    let webgl: WebglAddon | undefined;
+    try {
+      webgl = new WebglAddon();
+      const addon = webgl;
+      subscriptions.push(
+        addon.onContextLoss(() => {
+          if (!disposed()) addon.dispose();
+        }),
+      );
+      term.loadAddon(addon);
+    } catch {
+      webgl?.dispose(); /* xterm 6 retains its default DOM renderer. */
+    }
+  }
 }

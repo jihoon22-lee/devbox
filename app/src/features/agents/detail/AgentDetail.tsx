@@ -77,7 +77,7 @@ export function AgentDetail({
   const home = useRpcQuery("system.info", {}).data?.homeDir;
   const chat = !!task && isChat(task);
   // A conversation has no shell to look for.
-  const sessions = useSessions({ enabled: !!task && !chat });
+  const sessions = useSessions({ enabled: !!task && !chat, shownId: task?.terminalId ?? undefined });
   const storedTab = useAgentsUi((state) => state.detailTabs[id]);
   const tabs = task ? tabsOf(task) : [];
   const tab = storedTab && tabs.some((item) => item.id === storedTab) ? storedTab : (tabs[0]?.id ?? "terminal");

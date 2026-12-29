@@ -173,6 +173,9 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         .register::<devbox_terminal::TerminalAttach, _, _>(|s, ctx, p| async move {
             s.terminal.attach(ctx, p).await
         })
+        .register::<devbox_terminal::TerminalWaitInput, _, _>(|s, ctx, p| async move {
+            s.terminal.wait_input(ctx, p).await
+        })
         .register::<devbox_terminal::TerminalResize, _, _>(|s, ctx, p| async move {
             s.terminal.resize(ctx, p).await
         })

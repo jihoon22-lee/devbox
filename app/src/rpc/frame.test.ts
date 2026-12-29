@@ -15,6 +15,14 @@ test("shared envelopes round trip and sliced buffers preserve offsets", () => {
     body: new Uint8Array([255]),
   });
 });
+test("decoding an offset view owns the body independently of the wire bytes", () => {
+  const raw = streamFrame(7, 1, Uint8Array.of(42));
+  const padded = new Uint8Array(raw.length + 2);
+  padded.set(raw, 1);
+  const { body } = decodeFrame(padded.subarray(1, -1));
+  padded.fill(0);
+  expect(body).toEqual(Uint8Array.of(7, 0, 0, 0, 1, 42));
+});
 test.each([
   [0, 16777216],
   [1, 65541],

@@ -161,6 +161,54 @@ test("read-only scaled view adopts attach grid without fit/input/paste/upstream 
   expect(link.resize).not.toHaveBeenCalled();
   expect(navigator.clipboard.readText).not.toHaveBeenCalled();
 });
+test.each(["transfer", "ended"])("a writer waits for the other window and gives up its input on %s", async (state) => {
+  const saved = Object.getOwnPropertyDescriptor(navigator, "locks");
+  let allow!: () => void;
+  const post = vi.fn();
+  const close = vi.fn();
+  let channel!: BroadcastChannel;
+  vi.stubGlobal(
+    "BroadcastChannel",
+    class {
+      constructor() {
+        channel = this as unknown as BroadcastChannel;
+      }
+      postMessage = post;
+      close = close;
+    },
+  );
+  const request = vi.fn(async (_name: string, options: LockOptions, run: LockGrantedCallback) => {
+    if (options.ifAvailable) return run(null);
+    await new Promise<void>((accept) => {
+      allow = accept;
+    });
+    return run({} as Lock);
+  });
+  Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
+  try {
+    const view = render(<TerminalView id="other" />);
+    await flush();
+    expect(mock.links[0].open).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "여기서 보기" }));
+    expect(post).toHaveBeenCalledWith("take");
+    allow();
+    await flush();
+    expect(mock.links[0].open).toHaveBeenCalledOnce();
+    if (state === "ended") {
+      await act(async () => mock.links[0].options.onState("ended"));
+      expect(close).toHaveBeenCalledOnce();
+    }
+    await act(async () => channel.onmessage?.(new MessageEvent("message", { data: "take" })));
+    expect(mock.links[0].suspend).toHaveBeenCalledOnce();
+    expect(mock.terms[0].options.disableStdin).toBe(true);
+    if (state === "ended") expect(screen.getByRole("status")).toHaveTextContent("터미널이 끝났습니다");
+    view.unmount();
+    expect(close).toHaveBeenCalledOnce();
+  } finally {
+    if (saved) Object.defineProperty(navigator, "locks", saved);
+    else Reflect.deleteProperty(navigator, "locks");
+  }
+});
 test("font load completing after teardown never opens or attaches a disposed terminal", async () => {
   let resolve!: () => void;
   document.fonts.load = vi.fn(
@@ -176,6 +224,34 @@ test("font load completing after teardown never opens or attaches a disposed ter
   await flush();
   expect(mock.terms[0].open).not.toHaveBeenCalled();
   expect(mock.links[0].open).not.toHaveBeenCalled();
+});
+test("only a search request loads the addon, once per terminal even when reopened", async () => {
+  const view = render(<TerminalView id="one" />);
+  await flush();
+  const search = (index: number) => {
+    const key = new KeyboardEvent("keydown", { code: "KeyF", ctrlKey: true, shiftKey: true });
+    act(() => mock.terms[index].events.key(key));
+  };
+  const input = () => screen.getByRole("textbox", { name: "터미널 검색" });
+  expect(mock.searches).toHaveLength(0);
+  search(0);
+  expect(input()).toHaveFocus();
+  expect(mock.terms[0].loadAddon).toHaveBeenCalledWith(mock.searches[0]);
+  fireEvent.keyDown(input(), { key: "Escape" });
+  search(0);
+  expect(input()).toHaveFocus();
+  expect(mock.searches).toHaveLength(1);
+  view.rerender(<TerminalView id="two" />);
+  await flush();
+  search(0);
+  expect(screen.queryByRole("textbox", { name: "터미널 검색" })).toBeNull();
+  expect(mock.searches).toHaveLength(1);
+  search(1);
+  expect(mock.searches).toHaveLength(2);
+  expect(mock.terms[1].loadAddon).toHaveBeenCalledWith(mock.searches[1]);
+  fireEvent.change(input(), { target: { value: "row" } });
+  expect(mock.searches[1].findNext).toHaveBeenCalledWith("row", { incremental: true });
+  expect(mock.searches[0].findNext).not.toHaveBeenCalled();
 });
 test("DOM option skips WebGL and terminal search owns focus/Enter/Shift+Enter/Escape", async () => {
   window.history.replaceState({}, "", "/?renderer=dom");
@@ -199,6 +275,34 @@ test("DOM option skips WebGL and terminal search owns focus/Enter/Shift+Enter/Es
   expect(mock.terms[0].focus).toHaveBeenCalled();
 });
 
+test("a stalled font does not block the next view or erase its successful load", async () => {
+  vi.useFakeTimers();
+  let fail!: () => void;
+  vi.mocked(document.fonts.load).mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        fail = () => reject(new Error("stalled"));
+      }),
+  );
+  const view = render(<TerminalView id="first" />);
+  try {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    view.rerender(<TerminalView id="second" />);
+    await flush();
+    expect(mock.terms[1].open).toHaveBeenCalledOnce();
+    fail();
+    await flush();
+    view.rerender(<TerminalView id="third" />);
+    await flush();
+    expect(document.fonts.load).toHaveBeenCalledTimes(2);
+    expect(mock.terms[2].open).toHaveBeenCalledOnce();
+  } finally {
+    view.unmount();
+    vi.useRealTimers();
+  }
+});
 test("font timeout opens fallback and late font readiness refits only a live view", async () => {
   vi.useFakeTimers();
   let resolve!: () => void;
@@ -317,6 +421,27 @@ test("invalid/blocked font preferences remain usable", async () => {
   expect(mock.terms[1].options.fontSize).toBe(13);
 });
 
+test("returning to a terminal reuses a loaded font but creates an independent attachment", async () => {
+  const view = render(<TerminalView id="one" />);
+  await flush();
+  view.rerender(<TerminalView id="two" />);
+  await flush();
+  view.rerender(<TerminalView id="one" />);
+  await flush();
+  expect(document.fonts.load).toHaveBeenCalledOnce();
+  expect(mock.terms).toHaveLength(3);
+  for (const i of [0, 1]) expect(mock.links[i].dispose).toHaveBeenCalledOnce();
+  expect(mock.links[2].open).toHaveBeenCalledOnce();
+});
+test("font failure does not poison a later attempt", async () => {
+  vi.mocked(document.fonts.load).mockRejectedValueOnce(new Error("font not available"));
+  const view = render(<TerminalView id="one" />);
+  await flush();
+  view.rerender(<TerminalView id="two" />);
+  await flush();
+  expect(document.fonts.load).toHaveBeenCalledTimes(2);
+  expect(mock.links[1].open).toHaveBeenCalledOnce();
+});
 test("changing session while its font loads disposes the old link and only opens the new session", async () => {
   const resolves: (() => void)[] = [];
   document.fonts.load = vi.fn(() => new Promise<FontFace[]>((r) => resolves.push(() => r([]))));
@@ -325,7 +450,7 @@ test("changing session while its font loads disposes the old link and only opens
   view.rerender(<TerminalView id="t2" />);
   await flush();
   resolves[0]!();
-  resolves[1]!();
+  expect(resolves).toHaveLength(1);
   await flush();
   expect(mock.links[0].dispose).toHaveBeenCalledOnce();
   expect(mock.links[0].open).not.toHaveBeenCalled();

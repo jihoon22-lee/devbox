@@ -229,7 +229,7 @@ async fn bridge_once(
             }
             event=incoming.recv()=>match event{
                 Some(Event::Ready)=>{
-                    let opened={let mut state=conn.state();state.active_distro=Some(distro.into());state.writer=Some(writer.clone());state.open=true;state.bump();state.enqueue_reopens()};
+                    let opened = conn.state().bridge_ready(distro, writer.clone());
                     if let Err(e)=opened{bridge_cancel.cancel();let _=drive.await;return (Err(ShellError::Invalid(e.to_string())),ready_at);}
                     if let Err(error) = writer.try_send(native.start(INSTANCE)) {
                         use zeroize::Zeroize;

@@ -58,6 +58,7 @@ pub fn run() {
             connection::gate_status,
             connection::gate_retry,
             connection::rpc_attach,
+            connection::rpc_status,
             connection::rpc_send,
             connection::rpc_detach,
             platform::supervisor::daemon_log_tail,

@@ -131,6 +131,20 @@ pub struct TerminalAttached {
     /// send Shift+Enter as an extended key: a program that did not ask for extended keys still
     /// gets Enter. Older tmux drops it there, so the app then leaves Shift+Enter as plain Enter.
     pub extended_keys: bool,
+    // Only writable attachments supporting terminal.wait_input advertise this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub input_drain: Option<bool>,
+}
+#[derive(Debug, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WaitTerminalInput {
+    pub stream_id: u32,
+}
+#[derive(Debug, Deserialize, Serialize, TS)]
+pub struct TerminalInputDrained {
+    // The PTY peer queue was empty after FIN. This does not confirm command execution.
+    pub drained: bool,
 }
 #[derive(Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -168,6 +182,7 @@ mod tests {
             cols: 80,
             rows: 24,
             extended_keys: true,
+            input_drain: None,
         };
         assert_eq!(
             serde_json::to_value(&attached).expect("attach JSON"),
@@ -175,5 +190,12 @@ mod tests {
         );
         let decl = TerminalAttached::decl(&ts_rs::Config::new());
         assert!(decl.contains("extendedKeys: boolean"), "{decl}");
+        assert!(decl.contains("inputDrain?: boolean"), "{decl}");
+        let old = serde_json::to_string(&attached).expect("older reply");
+        let mut writer: TerminalAttached = serde_json::from_str(&old).expect("older daemon");
+        assert_eq!(writer.input_drain, None);
+        writer.input_drain = Some(true);
+        let json = serde_json::to_value(&writer).expect("writable attach");
+        assert_eq!(json["inputDrain"], true);
     }
 }

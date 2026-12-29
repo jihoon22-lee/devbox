@@ -40,6 +40,7 @@ export function NoteEditor({
   path,
   candidates,
   hidden = false,
+  waitingForRead = false,
   layer,
   place: placed,
   onLayerFailed,
@@ -57,6 +58,8 @@ export function NoteEditor({
   candidates: WikiCandidate[];
   /** The note is read: the editor only holds its text. */
   hidden?: boolean;
+  /** The editor stays visible until the reader has something to show. */
+  waitingForRead?: boolean;
   layer?: Extension;
   /** Where the editor goes together with `layer`. */
   place?: StateEffect<unknown>;
@@ -95,8 +98,18 @@ export function NoteEditor({
   const { key: pane, focusRequest, holdsFocus } = usePane();
   const [view, setView] = useState<EditorView | null>(null);
   useEffect(() => {
-    if (view && !hidden && focusRequest !== undefined && holdsFocus()) view.focus();
-  }, [view, hidden, focusRequest, holdsFocus]);
+    if (!view || hidden || focusRequest === undefined || !holdsFocus()) return;
+    if (!waitingForRead) return view.focus();
+    // A cached drawing replaces the editor in the next layout pass. If the reader
+    // still needs a response, keep typing in the visible editor before the next key.
+    let pending = true;
+    queueMicrotask(() => {
+      if (pending && holdsFocus()) view.focus();
+    });
+    return () => {
+      pending = false;
+    };
+  }, [view, hidden, waitingForRead, focusRequest, holdsFocus]);
   useLayoutEffect(() => {
     if (!view) return;
     return whenQuiet(view, () => {

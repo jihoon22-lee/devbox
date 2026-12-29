@@ -3,6 +3,7 @@ import {
   partialMatchKey,
   type QueryClient,
   type QueryKey,
+  type UseQueryOptions,
   useMutation,
   useQuery,
   useQueryClient,
@@ -37,8 +38,9 @@ export function useRpcQuery<M extends QueryMethod>(
   params: Methods[M]["params"],
   opts: {
     enabled?: boolean;
-    staleTime?: number;
-    refetchInterval?: number | false;
+    staleTime?: UseQueryOptions<Methods[M]["result"], RpcError>["staleTime"];
+    refetchOnMount?: UseQueryOptions<Methods[M]["result"], RpcError>["refetchOnMount"];
+    refetchInterval?: UseQueryOptions<Methods[M]["result"], RpcError>["refetchInterval"];
     refetchIntervalInBackground?: boolean;
     refetchOnWindowFocus?: boolean | "always";
   } = {},
@@ -47,7 +49,8 @@ export function useRpcQuery<M extends QueryMethod>(
   const enabled = (opts.enabled ?? true) && state === "ready";
   // An interval query is a display poll: it stops while the user cannot see this window.
   // `refetchIntervalInBackground: true` leaves the hidden behaviour to the caller.
-  const polls = typeof opts.refetchInterval === "number" && !opts.refetchIntervalInBackground;
+  const polls =
+    opts.refetchInterval !== undefined && opts.refetchInterval !== false && !opts.refetchIntervalInBackground;
   const paused = !usePageVisible(polls);
   const qc = useQueryClient();
   const keyHash = hashKey([method, params]);
@@ -81,6 +84,7 @@ export function useRpcQuery<M extends QueryMethod>(
     networkMode: "always",
     retry: false,
     ...(opts.staleTime === undefined ? {} : { staleTime: opts.staleTime }),
+    ...(opts.refetchOnMount === undefined ? {} : { refetchOnMount: opts.refetchOnMount }),
     refetchInterval: paused ? false : opts.refetchInterval,
     refetchIntervalInBackground: opts.refetchIntervalInBackground,
     ...(opts.refetchOnWindowFocus === undefined ? {} : { refetchOnWindowFocus: opts.refetchOnWindowFocus }),
@@ -319,7 +323,10 @@ export function useTopicInvalidation<T extends keyof Topics>(
     const release = () => {
       for (const entry of member.paced) releasePacedKey(qc, entry);
     };
-    if (topic !== "runtime.changed" && topic !== "observe.problems.changed" && topic !== "notes.changed") {
+    // Every terminal observer watches the same whole list. A joining pane or a first ACK
+    // must not restart that read. Explicit resync, retry and reconnect still refresh it.
+    const terminal = topic === "terminal.changed";
+    if (!terminal && topic !== "runtime.changed" && topic !== "observe.problems.changed" && topic !== "notes.changed") {
       const off = client.subscribe(
         topic,
         (rev, payload) => {
@@ -346,7 +353,7 @@ export function useTopicInvalidation<T extends keyof Topics>(
     const shared: SharedTopic = current ?? { client, topic, members: new Set() };
     const allKeys = () => [...shared.members].flatMap((member) => member.keys);
     const allPaced = () => [...shared.members].flatMap((member) => member.paced);
-    const registered = current && current.acknowledged === client.welcomeCount && client.state === "ready";
+    const registered = !terminal && current && current.acknowledged === client.welcomeCount && client.state === "ready";
     const covered = registered ? allKeys() : undefined;
     const coveredPaced = registered ? new Set(allPaced()) : undefined;
     shared.members.add(member);
@@ -373,7 +380,7 @@ export function useTopicInvalidation<T extends keyof Topics>(
           void invalidateIfNewer(qc, allKeys(), null);
           readPaced(qc, allPaced(), null);
         },
-        { resyncOnSubscribe: true },
+        { resyncOnSubscribe: !terminal },
       );
     } else if (covered && !session.restoring) {
       void invalidateIfNewer(qc, member.keys, null, covered);

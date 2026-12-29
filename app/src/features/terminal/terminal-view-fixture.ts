@@ -41,6 +41,7 @@ vi.mock("./useSessions", async (importOriginal) => {
   }));
   return {
     ...(await importOriginal<typeof import("./useSessions")>()),
+    useSessionItems: () => items,
     useSessions: () => ({ data: { rev: "1", items }, dataUpdatedAt: 1, items, isError: false, isFetching: false }),
     useCreateSession: () => mock.create,
   };
@@ -48,6 +49,7 @@ vi.mock("./useSessions", async (importOriginal) => {
 vi.mock("./link", () => ({
   TerminalLink: class {
     open = vi.fn(async () => this.options.onState("live"));
+    suspend = vi.fn(async () => {});
     extendedKeys = true;
     input = vi.fn();
     resize = vi.fn();
