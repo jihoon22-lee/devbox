@@ -116,3 +116,84 @@ test.each([
     view.destroy();
   }
 });
+
+test.each([
+  ["apply", 1.25],
+  ["apply", 1.5],
+  ["ordinary", 1.25],
+  ["late", 1.25],
+  ["wrong", 1.25],
+  ["replaced", 1.25],
+  ["stale", 1.25],
+  ["scroll", 1.25],
+  ["wheel", 1.25],
+  ["selection", 1.25],
+  ["composing", 1.25],
+] as const)("the first source cursor after a long jump (%s, zoom %s)", async (action, zoom) => {
+  const before = "위\n".repeat(1000);
+  const pos = before.length;
+  const doc = before + "여기\n" + "아래\n".repeat(150);
+  const slot = new Compartment();
+  const state = EditorState.create({
+    doc,
+    selection: { anchor: pos },
+    extensions: [language, watchComposition, slot.of([])],
+  });
+  ensureSyntaxTree(state, doc.length, 5000);
+  const view = new EditorView({ parent: document.body, state: state.update({}).state });
+  try {
+    const { scrollDOM, contentDOM } = view;
+    scrollDOM.style.overflowY = "auto";
+    contentDOM.style.padding = "0";
+    scrollDOM.style.position = "fixed";
+    // The font changes in edit mode. The scroller's rounded offsetHeight changes the scale of a long jump.
+    const line = () => (slot.get(view.state) === editLayer ? 24 : 14);
+    const height = () => line() * state.doc.lines;
+    const letter = () => (line() * 1000 + 2 - scrollDOM.scrollTop) * zoom;
+    Object.defineProperties(scrollDOM, {
+      clientHeight: { value: 647 },
+      offsetHeight: { value: 647 },
+      clientWidth: { value: 600 },
+      scrollHeight: { get: height },
+    });
+    Object.defineProperty(contentDOM, "offsetHeight", { get: height });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this === scrollDOM) return new DOMRect(0, 0, 600, zoom === 1.25 ? 809 : 970);
+      if (this === contentDOM) return new DOMRect(0, -scrollDOM.scrollTop * zoom, 600, height() * zoom);
+      return new DOMRect(0, 0, 600, line() * zoom);
+    });
+    vi.spyOn(Range.prototype, "getClientRects").mockImplementation(function (this: Range) {
+      const y = this.startContainer.textContent === "여기" ? letter() : 0;
+      return [new DOMRect(50, y, 8, 14)] as unknown as DOMRectList;
+    });
+    scrollDOM.scrollTop = 14002 - 365;
+    const place = editorPlace(view);
+    expect(place).toEqual({ pos, y: 365 * zoom });
+    if (action === "wrong") place.y -= 25;
+    const effect = placeEffect(place, action === "ordinary" ? undefined : view);
+    if (action === "stale") view.dispatch({ changes: { from: doc.length, insert: "!" } });
+    const effects = [slot.reconfigure(editLayer), effect];
+    // A later jump with the same numbers wins. It did not apply the source transition's effect.
+    if (action === "replaced") effects.push(placeEffect(place));
+    view.dispatch({ effects });
+    view.lineBlockAtHeight(0);
+    expect(Math.abs(letter() - place.y)).toBeGreaterThan(1.5);
+    if (action === "scroll") scrollDOM.scrollTop += 1;
+    if (action === "wheel") scrollDOM.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    if (action === "selection") view.dispatch({ selection: { anchor: pos } });
+    if (action === "composing") contentDOM.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    const arrived = scrollDOM.scrollTop;
+    if (action === "late") await Promise.resolve();
+    keepPlace(view, place);
+    if (action === "apply") {
+      expect(Math.abs(letter() - place.y)).toBeLessThanOrEqual(1);
+      expect(editorPlace(view)).toEqual(place);
+      scrollDOM.scrollTop += 8;
+      const moved = scrollDOM.scrollTop;
+      keepPlace(view, place);
+      expect(scrollDOM.scrollTop).toBe(moved);
+    } else expect(scrollDOM.scrollTop).toBe(arrived);
+  } finally {
+    view.destroy();
+  }
+});

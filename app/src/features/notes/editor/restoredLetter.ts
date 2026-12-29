@@ -1,8 +1,24 @@
+import { EditorSelection, type SelectionRange } from "@codemirror/state";
+import type { EditorView } from "@codemirror/view";
 import { quiet } from "../../documents/composition";
 import type { PlacedLetter, SeenPlace } from "../viewPlace";
 import { drawnAt, hiddenAt } from "./blocks";
 import { on, plugin } from "./guard";
 import { held } from "./held";
+
+// Only the exact range that CodeMirror takes for this transition may correct a missed first scroll.
+const sources = new WeakMap<SelectionRange, (current: EditorView) => SeenPlace | undefined>();
+export function sourceCursor(view: EditorView, place: SeenPlace): number | SelectionRange {
+  const { doc, selection } = view.state;
+  if (selection.ranges.length !== 1 || !selection.main.empty || selection.main.head !== place.pos) return place.pos;
+  const target = EditorSelection.cursor(place.pos);
+  sources.set(target, (current) =>
+    current === view && current.state.doc === doc && current.state.selection === selection ? place : undefined,
+  );
+  // An effect that was deferred or dropped cannot authorize a later correction.
+  queueMicrotask(() => sources.delete(target));
+  return target;
+}
 
 interface Placement {
   letter: PlacedLetter;
@@ -17,7 +33,10 @@ export const restoredLetter = plugin((view) => {
   const { scrollDOM } = view;
   let measuring = false;
   let put: Placement | undefined;
+  let initial: { range: SelectionRange; scroll?: number } | undefined;
   const release = () => {
+    if (initial) sources.delete(initial.range);
+    initial = undefined;
     put = undefined;
   };
   for (const type of ["wheel", "touchstart", "pointerdown", "keydown", "compositionstart", "focusout"])
@@ -34,6 +53,7 @@ export const restoredLetter = plugin((view) => {
     true,
   );
   const moved = () => {
+    if (initial && initial.scroll !== scrollDOM.scrollTop) return release();
     if (!put) return;
     const top = scrollDOM.scrollTop;
     if (top === put.scroll) return;
@@ -41,7 +61,14 @@ export const restoredLetter = plugin((view) => {
     // A scroll to an already reachable bottom still ends restoration.
     if (top > put.scroll || put.letter.place.pos !== view.state.selection.main.head) return release();
     const { scrollHeight, clientHeight } = scrollDOM;
-    if (!clientHeight || top !== scrollHeight - clientHeight) return release();
+    const bottom = scrollHeight - clientHeight;
+    if (!clientHeight || Math.abs(top - bottom) >= 1) return release();
+    if (top !== bottom) {
+      // DOM heights round at fractional zoom. A one-pixel scroll can fall inside that error.
+      const inset = Math.max(0, scrollDOM.offsetHeight - clientHeight) * view.scaleY;
+      const edge = scrollDOM.getBoundingClientRect().bottom - inset;
+      if (Math.abs(view.contentDOM.getBoundingClientRect().bottom - edge) >= 0.5) return release();
+    }
     put.scroll = top;
   };
   on(view, scrollDOM, "scroll", moved);
@@ -54,9 +81,12 @@ export const restoredLetter = plugin((view) => {
       if (put) put.check = "stationary";
     },
   };
-  const distance = ({ pos, y }: SeenPlace) => {
+  const covered = (pos: number) => {
     const fold = hiddenAt(view.state, pos);
-    if ((fold && fold.from < pos) || view.state.field(held, false) || drawnAt(view.state, pos)) return;
+    return (fold && fold.from < pos) || view.state.field(held, false) || drawnAt(view.state, pos);
+  };
+  const distance = ({ pos, y }: SeenPlace) => {
+    if (covered(pos)) return;
     const letter = view.coordsAtPos(pos);
     return letter ? letter.top - scrollDOM.getBoundingClientRect().top - y : null;
   };
@@ -79,13 +109,31 @@ export const restoredLetter = plugin((view) => {
   return {
     release,
     destroy: release,
-    keep(letter: PlacedLetter, focus: boolean) {
-      put = { letter, scroll: scrollDOM.scrollTop, focusing: focus && !view.hasFocus };
+    scrollTo(range: SelectionRange) {
+      release();
+      if (!sources.has(range)) return;
+      initial = { range };
+      // EditorHost flushes the effect synchronously. Record the result before control returns to the user.
+      view.requestMeasure({
+        read() {
+          if (initial?.range === range) initial.scroll = scrollDOM.scrollTop;
+        },
+      });
+    },
+    keep(letter: PlacedLetter, focus: boolean, miss?: number) {
+      const scroll = scrollDOM.scrollTop;
+      const applied = initial && initial.scroll === scroll && sources.get(initial.range)?.(view) === letter.place;
+      release();
+      if (miss !== undefined && (!applied || !quiet(view) || covered(letter.place.pos))) return;
+      put = { letter, scroll, focusing: focus && !view.hasFocus };
+      // A rounded scroller height can leave a long zoomed jump several pixels short.
+      if (miss !== undefined) align(miss);
     },
     update(update) {
-      if (!put) return;
+      if (!put && !initial) return;
       if (update.docChanged || update.selectionSet || update.transactions.some((tr) => tr.scrollIntoView))
         return release();
+      if (!put) return;
       // One check even if CodeMirror needs several passes to stabilize the viewport.
       if (
         !measuring &&

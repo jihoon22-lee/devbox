@@ -34,9 +34,9 @@ export const editLayer: Extension = [
   look,
   handles,
   restoredLetter,
-  EditorView.scrollHandler.of((view) => {
+  EditorView.scrollHandler.of((view, range) => {
     // A heading jump can carry only a scroll effect, consumed during the pending measure.
-    view.plugin(restoredLetter)?.release();
+    view.plugin(restoredLetter)?.scrollTo(range);
     return false;
   }),
   listener((update) => {

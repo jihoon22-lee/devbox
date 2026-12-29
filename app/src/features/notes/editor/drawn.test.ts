@@ -409,8 +409,9 @@ test.each([
 const simpleResizes = ["grow", "shrink", "unplaced", "borrowed", "viewport"] as const;
 const resizeStops = ["scroll", "wheel", "selection", "edit", "composing", "jump"] as const;
 const dualResizes = ["dual", "dualSteps", "dualScroll", "dualReturn", "dualLater", "dualBorrowed"] as const;
-const endResizes = ["clamp", "clampEvent", "clampScroll", "clampWheel", "clampManual"] as const;
-test.each([...simpleResizes, ...resizeStops, ...dualResizes, ...endResizes] as const)(
+const limits = ["clamp", "clampEvent", "clampTiny"] as const;
+const limitStops = ["clampScroll", "clampWheel", "clampManual", "clampPixel", "clampFine"] as const;
+test.each([...simpleResizes, ...resizeStops, ...dualResizes, ...limits, ...limitStops] as const)(
   "a database between the top line and the restored cursor resizes without parsing (%s)",
   (action) => {
     const clamp = action.startsWith("clamp");
@@ -437,14 +438,16 @@ test.each([...simpleResizes, ...resizeStops, ...dualResizes, ...endResizes] as c
       const { scrollDOM, contentDOM } = view;
       scrollDOM.style.overflowY = "auto";
       contentDOM.style.padding = "0";
-      let height = 360;
+      // At fractional zoom clientHeight rounds, while scrollTop can keep the fraction.
+      const nudge = action === "clampFine" || action === "clampPixel";
+      let height = action === "clampEvent" ? 360.4 : nudge ? 359.6 : 360;
       // CodeMirror measures the actual replacement widget. Only the DOM rectangles are synthetic.
       const first = shrink ? 196 : 28;
       let size = first;
       let extra = 0;
       const textHeight = (state.doc.lines - 3) * 14;
       Object.defineProperties(scrollDOM, {
-        clientHeight: { get: () => height },
+        clientHeight: { get: () => Math.round(height) },
         clientWidth: { value: 600 },
         scrollHeight: { get: () => (clamp ? textHeight + size : view.contentHeight) },
       });
@@ -471,7 +474,7 @@ test.each([...simpleResizes, ...resizeStops, ...dualResizes, ...endResizes] as c
         const rect = coords(at, side);
         return at === pos ? new DOMRect(0, letter(), 1, 14) : rect;
       });
-      scrollDOM.scrollTop = view.lineBlockAt(above.length).top - 70;
+      scrollDOM.scrollTop = view.lineBlockAt(above.length).top - (action === "clampTiny" ? 69.6 : 70);
       view.lineBlockAtHeight(0);
       expect(contentDOM.querySelector(".cm-note-database")).not.toBeNull();
       const place = { pos, y: letter() };
@@ -511,12 +514,15 @@ test.each([...simpleResizes, ...resizeStops, ...dualResizes, ...endResizes] as c
         }
       }
       if (action === "viewport") height = 420;
-      else size = shrink ? 28 : 308;
+      else size = action === "clampTiny" ? 150 : shrink ? 28 : 308;
       if (clamp) {
         expect(scrollDOM.scrollTop).toBeLessThan(before);
         expect(scrollDOM.scrollTop).toBe(scrollDOM.scrollHeight - height);
-        if (action === "clampEvent" || action === "clampScroll") scrollDOM.dispatchEvent(new Event("scroll"));
+        if (action === "clampEvent" || action === "clampScroll" || action === "clampFine")
+          scrollDOM.dispatchEvent(new Event("scroll"));
         if (action === "clampScroll") scrollDOM.scrollTop -= 12;
+        if (action === "clampPixel") scrollDOM.scrollTop -= 1;
+        if (action === "clampFine") scrollDOM.scrollTop -= 0.8;
       }
       const clipped = scrollDOM.scrollTop;
       view.requestMeasure();
@@ -526,7 +532,9 @@ test.each([...simpleResizes, ...resizeStops, ...dualResizes, ...endResizes] as c
       expect(heights).toBe(action === "viewport" ? 0 : steps ? 2 : 1);
       if (action === "viewport") expect(reads.mock.calls.some(([at]) => at === pos)).toBe(false);
       expect(top() - blockTop).toBe(size - first + extra);
-      if (clamp && action !== "clamp" && action !== "clampEvent") expect(after).toBe(clipped);
+      // CodeMirror can anchor near the bottom itself. The restoration must not follow the cursor.
+      if (nudge) expect(reads.mock.calls.some(([at]) => at === pos)).toBe(false);
+      else if (limitStops.some((stop) => action === stop)) expect(after).toBe(clipped);
       else if (action === "grow" || shrink || action === "dual" || action === "dualSteps") {
         expect(after - before).toBe(size - first + extra);
         expect(editorPlace(view)).toEqual(place);

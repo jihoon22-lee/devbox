@@ -1,11 +1,11 @@
 /** Where a note is looked at, so that another view of it can show the same line at the same height. */
-import { ChangeSet, type StateEffect, Text } from "@codemirror/state";
+import { ChangeSet, type SelectionRange, type StateEffect, Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { activeEditors } from "../documents/editorStates";
 import { editorText } from "../documents/editorText";
 import { outsideChanges } from "../documents/outsideText";
 import { bySource } from "./blockIndex";
-import { restoredLetter } from "./editor/restoredLetter";
+import { restoredLetter, sourceCursor } from "./editor/restoredLetter";
 import { cellPlace, enterTableAt } from "./editor/table/keys";
 import type { ReadBlock } from "./readMarks";
 
@@ -84,9 +84,14 @@ export function editorPlace(view: EditorView): SeenPlace {
   return { pos: inside, y: topIn(view, inside) };
 }
 
-export function placeEffect({ pos, y }: SeenPlace): StateEffect<unknown> {
+export function placeEffect(place: SeenPlace, source?: EditorView): StateEffect<unknown> {
   // Screen pixels are right also when the interface is zoomed.
-  return EditorView.scrollIntoView(pos, { y: "start", yMargin: y });
+  let target: number | SelectionRange = place.pos;
+  if (source && source.scaleY !== 1) {
+    const letter = source.coordsAtPos(place.pos);
+    if (letter && Math.abs(topIn(source, place.pos, letter) - place.y) <= SAME) target = sourceCursor(source, place);
+  }
+  return EditorView.scrollIntoView(target, { y: "start", yMargin: place.y });
 }
 
 /** The editor was just put at `place`. */
@@ -108,7 +113,7 @@ export function keepPlace(view: EditorView, place: SeenPlace, focus = false): vo
     // Only the bottom depends on rounded DOM heights. The top is exactly zero.
     const clipped =
       seen < place.y ? scrollTop === 0 : Math.abs(view.scrollDOM.scrollHeight - clientHeight - scrollTop) < 1;
-    if (!clipped) return restore.release();
+    if (!clipped) return restore.keep(put, focus, seen - place.y);
   }
   restore.keep(put, focus);
 }
