@@ -52,6 +52,8 @@ interface Aim extends Pick<Place, "position" | "chunk" | "source" | "offset"> {
   same: number;
   /** Of a jump to a box: what had the focus when it was asked for. */
   from?: Element | null;
+  /** The request that actually took the focus of this jump. */
+  request?: Element;
   /** Of a jump to the answers of a request. */
   answers?: boolean;
   /** Of a jump. */
@@ -288,10 +290,14 @@ export class ListScroll implements ListHandle {
 
   key = (event: KeyboardEvent) => {
     const { key, target } = event;
-    const goes =
-      (key === "Home" || key === "End") && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
+    const plain = !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
     if ((target as Element).closest(FIELDS)) return;
-    if (!goes) return this.takeOver();
+    // Tab can enter the request before the frames that finish the jump.
+    if (plain && key === "Tab" && this.aim?.request === target) {
+      this.acts++;
+      return this.finish();
+    }
+    if (!plain || (key !== "Home" && key !== "End")) return this.takeOver();
     event.preventDefault();
     if (key === "End") this.toEnd();
     else void this.jump(1, "row");
@@ -495,6 +501,7 @@ export class ListScroll implements ListHandle {
       // The button that asked may be gone.
       if (activeElement === aim.from || activeElement === document.body) {
         ((aim.answers && answersIn(row)) || row).focus({ preventScroll: true });
+        if (document.activeElement === row && waits(this.feed.row(aim.position))) aim.request = row;
         // A low pane may have scrolled the list itself away.
         this.box!.scrollIntoView?.({ block: "nearest" });
       }
@@ -548,11 +555,16 @@ export class ListScroll implements ListHandle {
         }
         return this.watch();
       }
-      this.land();
-      // A row that was gone to and stands at the end is followed from there.
-      if (aim.landed && this.stands()) this.follow(true);
-      this.draw();
+      this.finish();
     });
+  }
+
+  private finish() {
+    const jumped = this.aim?.landed;
+    this.land();
+    // A row that was gone to and stands at the end is followed from there.
+    if (jumped && this.stands()) this.follow(true);
+    this.draw();
   }
 
   private land() {
