@@ -47,17 +47,17 @@ export function placeNow(kept: KeptPlace | undefined, docId: string | undefined,
 const SAME = 1.5;
 
 /** The place a view was last put at: it is given again until the user moves, so that going there and back does not creep. */
-interface Put {
+export interface PlacedLetter {
   place: SeenPlace;
   /** Where the letter ended up: at the ends of a note the asked height is not reached. */
   seen: number;
 }
-const inEditor = new WeakMap<EditorView, Put & { doc: Text; head: number }>();
-const inPage = new WeakMap<HTMLElement, Put & { blocks: readonly ReadBlock[] }>();
+const inEditor = new WeakMap<EditorView, PlacedLetter & { doc: Text; head: number }>();
+const inPage = new WeakMap<HTMLElement, PlacedLetter & { blocks: readonly ReadBlock[] }>();
 
 /** The letter, not its line: a heading has room above it. */
-function topIn(view: EditorView, pos: number): number {
-  const top = view.coordsAtPos(pos)?.top ?? view.lineBlockAt(pos).top + view.documentTop;
+function topIn(view: EditorView, pos: number, letter = view.coordsAtPos(pos)): number {
+  const top = letter?.top ?? view.lineBlockAt(pos).top + view.documentTop;
   return top - view.scrollDOM.getBoundingClientRect().top;
 }
 
@@ -93,10 +93,24 @@ export function placeEffect({ pos, y }: SeenPlace): StateEffect<unknown> {
 export function keepPlace(view: EditorView, place: SeenPlace, focus = false): void {
   if (enterTableAt(view, place.pos) || !view.scrollDOM.clientHeight) return;
   const { doc, selection } = view.state;
-  const seen = topIn(view, place.pos);
-  inEditor.set(view, { place, seen, doc, head: selection.main.head });
-  // A short note may have stopped at the beginning or end before reaching the requested offset.
-  if (Math.abs(seen - place.y) <= SAME) view.plugin(restoredLetter)?.keep(place, focus);
+  const letter = view.coordsAtPos(place.pos);
+  const seen = topIn(view, place.pos, letter);
+  const put = { place, seen, doc, head: selection.main.head };
+  inEditor.set(view, put);
+  const restore = view.plugin(restoredLetter);
+  if (!restore) return;
+  if (Math.abs(seen - place.y) > SAME) {
+    // A widget can be shorter than its source until its rows load. Follow only a real cursor
+    // stopped at the limit in the direction it still needs to scroll.
+    const { scrollTop, clientHeight } = view.scrollDOM;
+    if (!letter || put.head !== place.pos || place.y < 0 || place.y >= clientHeight * view.scaleY)
+      return restore.release();
+    // Only the bottom depends on rounded DOM heights. The top is exactly zero.
+    const clipped =
+      seen < place.y ? scrollTop === 0 : Math.abs(view.scrollDOM.scrollHeight - clientHeight - scrollTop) < 1;
+    if (!clipped) return restore.release();
+  }
+  restore.keep(put, focus);
 }
 
 /** One block as it is drawn: screen pixels below the top of the view, and the lines of source in it. */

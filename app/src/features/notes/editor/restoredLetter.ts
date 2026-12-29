@@ -1,11 +1,11 @@
 import { quiet } from "../../documents/composition";
-import type { SeenPlace } from "../viewPlace";
+import type { PlacedLetter, SeenPlace } from "../viewPlace";
 import { drawnAt, hiddenAt } from "./blocks";
 import { on, plugin } from "./guard";
 import { held } from "./held";
 
 interface Placement {
-  place: SeenPlace;
+  letter: PlacedLetter;
   scroll: number;
   focusing: boolean;
   retried?: boolean;
@@ -61,14 +61,18 @@ export const restoredLetter = plugin((view) => {
   };
   const align = (delta: number | null | undefined) => {
     if (!put || delta === undefined || delta === null) return release();
-    if (Math.abs(delta) > 1) scrollDOM.scrollTop += delta / view.scaleY;
+    const before = scrollDOM.scrollTop;
+    const scale = view.scaleY;
+    if (Math.abs(delta) > 1) scrollDOM.scrollTop = before + delta / scale;
     put.scroll = scrollDOM.scrollTop;
+    // Another view may ask for this place between resizes, while still at a scroll limit.
+    put.letter.seen = put.letter.place.y + delta - (put.scroll - before) * scale;
   };
   return {
     release,
     destroy: release,
-    keep(place: SeenPlace, focus: boolean) {
-      put = { place, scroll: scrollDOM.scrollTop, focusing: focus && !view.hasFocus };
+    keep(letter: PlacedLetter, focus: boolean) {
+      put = { letter, scroll: scrollDOM.scrollTop, focusing: focus && !view.hasFocus };
     },
     update(update) {
       if (!put) return;
@@ -80,7 +84,7 @@ export const restoredLetter = plugin((view) => {
         !put.check &&
         update.heightChanged &&
         !update.transactions.length &&
-        put.place.pos === update.state.selection.main.head
+        put.letter.place.pos === update.state.selection.main.head
       ) {
         put.check = "pending";
         view.requestMeasure(beforeAnchor);
@@ -90,7 +94,7 @@ export const restoredLetter = plugin((view) => {
       if (measuring || (!put && !heightChanged)) return;
       // A database or picture can grow between the top line and the restored cursor
       // without a new parse. A borrowed reading position has no cursor to follow.
-      if (!parsed && put?.place.pos !== view.state.selection.main.head) return;
+      if (!parsed && put?.letter.place.pos !== view.state.selection.main.head) return;
       if (!quiet(view) || !scrollDOM.clientHeight) return release();
       // A parse still has its measurement ahead. A resize has already applied the native correction.
       if (parsed) moved();
@@ -104,7 +108,7 @@ export const restoredLetter = plugin((view) => {
       try {
         if (parsed) view.lineBlockAtHeight(0);
         if (!put) return;
-        delta = distance(put.place);
+        delta = distance(put.letter.place);
       } finally {
         measuring = false;
       }
@@ -123,8 +127,8 @@ export const restoredLetter = plugin((view) => {
           if (put !== pending || !quiet(view) || !scrollDOM.clientHeight) return;
           moved();
           if (put !== pending) return;
-          const delta = distance(pending.place);
-          if (delta !== null || onScreen(pending.place.pos)) return delta;
+          const delta = distance(pending.letter.place);
+          if (delta !== null || onScreen(pending.letter.place.pos)) return delta;
         },
         write(delta) {
           if (put !== pending) return;
