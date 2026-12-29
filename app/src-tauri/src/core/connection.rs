@@ -200,6 +200,42 @@ mod tests {
         );
     }
     #[test]
+    fn send_validates_borrowed_requests_and_reuses_owned_frames() {
+        let mut c = State::<()>::default();
+        c.attach("main".into(), "lease".into(), ()).unwrap();
+        let (tx, mut rx) = mpsc::channel(1);
+        c.writer = Some(tx);
+        c.open = true;
+        let frame = vec![7, 0, 0, 0, 0, 99, 0, 0, 0, 255, 42];
+        assert_eq!(
+            c.send("main", "old", vec![0; 4]).unwrap_err().message,
+            "만료된 화면 연결"
+        );
+        for tail in [&frame[..], &frame[..1], &frame[..9]] {
+            let bytes = [frame.as_slice(), tail].concat();
+            assert_eq!(
+                c.send("main", "lease", &bytes[..]).unwrap_err().message,
+                "완전한 프레임 하나가 필요합니다"
+            );
+        }
+        let malformed = [frame.as_slice(), &frame, &[5, 0, 0, 0, 255]].concat();
+        assert_eq!(
+            c.send("main", "lease", malformed).unwrap_err().message,
+            "malformed frame stream: kind 255"
+        );
+        assert!(rx.try_recv().is_err());
+        assert!(c.open);
+        c.send("main", "lease", &frame[..]).unwrap();
+        let copied = rx.try_recv().unwrap();
+        assert_eq!(devbox_mux::frame_channel(&frame), Some(99));
+        let original = frame.as_ptr();
+        c.send("main", "lease", frame).unwrap();
+        let queued = rx.try_recv().unwrap();
+        assert_eq!(queued.as_ptr(), original);
+        assert_eq!(queued, copied);
+        assert_eq!(queued, [7, 0, 0, 0, 0, 1, 0, 0, 0, 255, 42]);
+    }
+    #[test]
     fn send_rejects_multiple_or_incomplete_frames() {
         let mut c = State::<()>::default();
         c.attach("main".into(), "lease".into(), ()).unwrap();
@@ -219,6 +255,7 @@ mod tests {
 
 use devbox_mux::{FrameSplitter, Mux};
 use serde::Serialize;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -404,21 +441,26 @@ impl<C> State<C> {
         if !self.open || self.bridge_id != bridge_id {
             return Err(IpcError::new("만료된 브리지 연결"));
         }
-        self.send(label, id, frame.to_vec())
+        self.send(label, id, frame)
     }
-    fn send(&mut self, label: &str, id: &str, mut frame: Vec<u8>) -> Result<(), IpcError> {
-        if !self.channels.get(label).is_some_and(|l| l.id == id) {
-            return Err(IpcError::new("만료된 화면 연결"));
-        }
-        let mut splitter = FrameSplitter::default();
-        let frames = splitter
-            .push(&frame)
-            .map_err(|e| IpcError::new(e.to_string()))?;
-        if frames.len() != 1 || frames[0].len() != frame.len() {
+    fn send<'a>(
+        &mut self,
+        label: &str,
+        id: &str,
+        frame: impl Into<Cow<'a, [u8]>>,
+    ) -> Result<(), IpcError> {
+        let (label, _) = self
+            .channels
+            .get_key_value(label)
+            .filter(|(_, lease)| lease.id == id)
+            .ok_or_else(|| IpcError::new("만료된 화면 연결"))?;
+        let frame = frame.into();
+        if !FrameSplitter::is_single_frame(&frame).map_err(|e| IpcError::new(e.to_string()))? {
             return Err(IpcError::new("완전한 프레임 하나가 필요합니다"));
         }
+        let mut frame = frame.into_owned();
         self.mux
-            .outbound(&label.to_owned(), &mut frame)
+            .outbound(label, &mut frame)
             .map_err(|e| IpcError::new(e.to_string()))?;
         self.enqueue(frame)
     }

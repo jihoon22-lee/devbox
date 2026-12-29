@@ -105,15 +105,46 @@ impl<K: Eq + Hash + Clone> Mux<K> {
 /// 바이트 흐름을 완성된 프레임 단위로 자른다(본문은 해석하지 않음).
 #[derive(Default)]
 pub struct FrameSplitter {
-    buf: bytes::BytesMut,
+    buf: Vec<u8>,
     poisoned: bool,
 }
 
+// 길이와 종류가 도착한 즉시 검증한다. 채널과 본문은 아직 없을 수 있다.
+fn frame_size(data: &[u8]) -> Result<Option<usize>, MuxError> {
+    let Some(prefix) = data.first_chunk::<4>() else {
+        return Ok(None);
+    };
+    let len = u32::from_le_bytes(*prefix) as usize;
+    if len < HEADER_LEN - 4 {
+        return Err(MuxError::Malformed(format!("length {len}")));
+    }
+    let Some(&kind) = data.get(4) else {
+        return Ok(None);
+    };
+    let Some(kind) = FrameKind::from_u8(kind) else {
+        return Err(MuxError::Malformed(format!("kind {kind}")));
+    };
+    if len - (HEADER_LEN - 4) > kind.max_body() {
+        return Err(MuxError::Malformed(format!("length {len}")));
+    }
+    Ok(Some(4 + len))
+}
+
+fn next_frame<'a>(data: &mut &'a [u8]) -> Result<Option<&'a [u8]>, MuxError> {
+    let Some(size) = frame_size(data)? else {
+        return Ok(None);
+    };
+    Ok(data.split_off(..size))
+}
+
 impl FrameSplitter {
-    fn fail(&mut self, reason: String) -> MuxError {
-        self.poisoned = true;
-        self.buf.clear();
-        MuxError::Malformed(reason)
+    /// 본문 복사 없이 한 프레임인지 확인한다. 뒤따르는 잘못된 헤더도 오류로 보고한다.
+    pub fn is_single_frame(mut data: &[u8]) -> Result<bool, MuxError> {
+        let mut count = 0usize;
+        while next_frame(&mut data)?.is_some() {
+            count += 1;
+        }
+        Ok(count == 1 && data.is_empty())
     }
 
     pub fn push(&mut self, data: &[u8]) -> Result<Vec<Vec<u8>>, MuxError> {
@@ -122,31 +153,53 @@ impl FrameSplitter {
                 "splitter stopped after an earlier malformed frame".into(),
             ));
         }
-        self.buf.extend_from_slice(data);
+        self.split(data).inspect_err(|_| {
+            self.poisoned = true;
+            self.buf.clear();
+        })
+    }
+
+    fn split(&mut self, mut data: &[u8]) -> Result<Vec<Vec<u8>>, MuxError> {
+        const BRIDGE_READ: usize = 64 * 1024;
         let mut out = Vec::new();
-        loop {
-            if self.buf.len() < 4 {
+        if !self.buf.is_empty() {
+            // 이전 조각의 길이와 종류까지만 채워 이번 입력의 경계를 찾는다.
+            let n = 5usize.saturating_sub(self.buf.len()).min(data.len());
+            self.buf.extend_from_slice(&data[..n]);
+            data = &data[n..];
+            let Some(size) = frame_size(&self.buf)? else {
                 return Ok(out);
-            }
-            let len =
-                u32::from_le_bytes([self.buf[0], self.buf[1], self.buf[2], self.buf[3]]) as usize;
-            if len < HEADER_LEN - 4 {
-                return Err(self.fail(format!("length {len}")));
-            }
-            if self.buf.len() < 5 {
-                return Ok(out);
-            }
-            let Some(kind) = FrameKind::from_u8(self.buf[4]) else {
-                return Err(self.fail(format!("kind {}", self.buf[4])));
             };
-            if len - 5 > kind.max_body() {
-                return Err(self.fail(format!("length {len}")));
-            }
-            if self.buf.len() < 4 + len {
+            let Some((tail, rest)) = data.split_at_checked(size - self.buf.len()) else {
+                let capacity = self.buf.capacity();
+                if self.buf.len() + data.len() > capacity && capacity > size / 2 {
+                    // 두 배로 늘리면 검증한 프레임 크기를 넘는 마지막 확장만 제한한다.
+                    self.buf.reserve_exact(size - self.buf.len());
+                }
+                self.buf.extend_from_slice(data);
                 return Ok(out);
+            };
+            // 버퍼가 브리지 한 번의 읽기 크기(64KiB) 이상이면 완성된 프레임과 함께 넘긴다.
+            if self.buf.capacity() >= BRIDGE_READ {
+                let mut frame = std::mem::take(&mut self.buf);
+                frame.reserve_exact(tail.len());
+                frame.extend_from_slice(tail);
+                // 큐에 16개가 쌓여도 여유 공간의 합이 1MiB 이내가 되도록 한다.
+                if frame.capacity() - frame.len() > BRIDGE_READ {
+                    frame.shrink_to_fit();
+                }
+                out.push(frame);
+            } else {
+                out.push([&self.buf[..], tail].concat());
+                self.buf.clear();
             }
-            out.push(self.buf.split_to(4 + len).to_vec());
+            data = rest;
         }
+        while let Some(frame) = next_frame(&mut data)? {
+            out.push(frame.to_vec());
+        }
+        self.buf.extend_from_slice(data);
+        Ok(out)
     }
 }
 
@@ -259,6 +312,21 @@ mod tests {
     }
 
     #[test]
+    fn splitter_skips_scratch_space_for_complete_frames() {
+        let mut s = FrameSplitter {
+            buf: Vec::with_capacity(64),
+            ..Default::default()
+        };
+        let capacity = s.buf.capacity();
+        let first = raw(FrameKind::Json, 1, b"{}");
+        let second = raw(FrameKind::Stream, 2, &[0, 1, 2]);
+        let bytes = [first.as_slice(), second.as_slice()].concat();
+        assert_eq!(s.push(&bytes).expect("complete frames"), [first, second]);
+        assert!(s.buf.is_empty());
+        assert_eq!(s.buf.capacity(), capacity);
+    }
+
+    #[test]
     fn splitter_reassembles_frames_across_reads() {
         let mut s = FrameSplitter::default();
         let mut stream = raw(FrameKind::Json, 1, b"{}");
@@ -335,6 +403,96 @@ mod tests {
     }
 
     #[test]
+    fn splitter_finishes_a_fragment_before_complete_frames_and_a_partial_tail() {
+        let mut s = FrameSplitter::default();
+        let first = raw(FrameKind::Json, 1, b"{}");
+        let second = raw(FrameKind::Control, 2, b"");
+        let third = raw(FrameKind::Stream, 3, &[0, 1, 2, 3, 4]);
+        for byte in &first[..6] {
+            assert!(s.push(&[*byte]).expect("partial prefix").is_empty());
+        }
+        let middle = [&first[6..], &second[..], &third[..4]].concat();
+        assert_eq!(s.push(&middle).expect("mixed frames"), [first, second]);
+        assert_eq!(&s.buf[..], &third[..4]);
+        assert_eq!(s.push(&third[4..]).expect("last frame"), [third]);
+    }
+
+    #[test]
+    fn splitter_releases_large_scratch_space_and_keeps_the_next_frames_in_order() {
+        const READ: usize = 64 * 1024;
+        let mut s = FrameSplitter::default();
+        let large = raw(FrameKind::Json, 1, &vec![42; 2 * READ]);
+        let small = raw(FrameKind::Json, 2, b"{}");
+        for chunk in large[..2 * READ].chunks(READ) {
+            assert!(s.push(chunk).expect("partial frame").is_empty());
+        }
+        assert!(s.buf.capacity() > READ);
+        let tail = [&large[2 * READ..], &small[..]].concat();
+        let frames = s.push(&tail).expect("large frame and a small frame");
+        assert_eq!(frames, [large, small.clone()]);
+        assert!(s.buf.capacity() <= READ);
+        assert_eq!(s.push(&small).expect("next read"), [small]);
+    }
+
+    #[test]
+    fn splitter_releases_one_full_read_after_finishing_a_stream_frame() {
+        const READ: usize = 64 * 1024;
+        let mut s = FrameSplitter::default();
+        let kind = FrameKind::Stream;
+        let stream = raw(kind, 1, &vec![42; kind.max_body()]);
+        assert_eq!(stream.len(), READ + 14);
+        let next = raw(FrameKind::Json, 2, b"{}");
+        assert!(s.push(&stream[..READ]).expect("first read").is_empty());
+        assert_eq!(s.buf.len(), READ);
+        let rest = [&stream[READ..], &next[..]].concat();
+        assert_eq!(
+            s.push(&rest).expect("stream and next frame"),
+            [stream, next]
+        );
+        assert_eq!(s.buf.capacity(), 0);
+    }
+
+    #[test]
+    fn splitter_grows_on_demand_without_overshooting_a_large_frame() {
+        const READ: usize = 64 * 1024;
+        let size = 9 * 1024 * 1024 + HEADER_LEN;
+        let mut header = [0; HEADER_LEN];
+        header[..4].copy_from_slice(&((size - 4) as u32).to_le_bytes());
+        header[4] = FrameKind::Json as u8;
+        let mut s = FrameSplitter::default();
+        assert!(s.push(&header).expect("header").is_empty());
+        assert!(s.buf.capacity() <= READ);
+        let body = vec![42; READ];
+        let first = &body[..READ - HEADER_LEN];
+        assert!(s.push(first).expect("first read").is_empty());
+        assert!(s.buf.capacity() <= READ);
+        for _ in 1..size / READ {
+            assert!(s.push(&body).expect("partial frame").is_empty());
+            let capacity = s.buf.capacity();
+            let limit = size.min(2 * s.buf.len());
+            assert!(capacity <= limit, "scratch buffer grew to {capacity} bytes");
+        }
+        let frames = s.push(&body[..HEADER_LEN]).expect("last bytes");
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].len(), size);
+        assert!(s.buf.capacity() <= READ);
+    }
+
+    #[test]
+    fn splitter_bounds_spare_capacity_of_a_queued_large_frame() {
+        const READ: usize = 64 * 1024;
+        let mut s = FrameSplitter::default();
+        let frame = raw(FrameKind::Json, 1, &vec![42; 9 * 1024 * 1024]);
+        let mut frames = Vec::new();
+        for chunk in frame.chunks(READ) {
+            frames.extend(s.push(chunk).expect("large frame"));
+        }
+        assert_eq!(frames, [frame]);
+        let spare = frames[0].capacity() - frames[0].len();
+        assert!(spare <= READ, "queued frame retains {spare} extra bytes");
+    }
+
+    #[test]
     fn splitter_rejects_bad_headers_and_stays_poisoned() {
         let mut bad: Vec<Vec<u8>> = (0u32..5).map(|n| n.to_le_bytes().to_vec()).collect();
         bad.push(vec![5, 0, 0, 0, 255]);
@@ -344,13 +502,17 @@ mod tests {
             bad.push(oversized);
         }
         for header in bad {
-            let mut s = FrameSplitter::default();
-            assert!(matches!(s.push(&header), Err(MuxError::Malformed(_))));
-            assert!(matches!(
-                s.push(&raw(FrameKind::Json, 1, b"{}")),
-                Err(MuxError::Malformed(_))
-            ));
-            assert!(s.push(&[]).is_err());
+            let error = FrameSplitter::is_single_frame(&header).expect_err("bad header");
+            assert!(matches!(error, MuxError::Malformed(_)));
+            for boundary in 0..header.len() {
+                let mut s = FrameSplitter::default();
+                let (left, right) = header.split_at(boundary);
+                assert!(s.push(left).expect("partial header").is_empty());
+                assert_eq!(s.push(right).expect_err("bad header"), error);
+                assert!(s.buf.is_empty());
+                assert!(s.push(&raw(FrameKind::Json, 1, b"{}")).is_err());
+                assert!(s.push(&[]).is_err());
+            }
         }
     }
 
@@ -359,6 +521,10 @@ mod tests {
         for kind in [FrameKind::Json, FrameKind::Stream, FrameKind::Control] {
             let frame = raw(kind, 7, &[255, 0, 1]);
             for boundary in 0..=frame.len() {
+                assert_eq!(
+                    FrameSplitter::is_single_frame(&frame[..boundary]),
+                    Ok(boundary == frame.len())
+                );
                 let mut s = FrameSplitter::default();
                 let mut frames = s
                     .push(&frame[..boundary])
@@ -370,6 +536,7 @@ mod tests {
                 assert_eq!(frames, vec![frame.clone()]);
             }
             let frame = raw(kind, 8, &vec![0; kind.max_body()]);
+            assert_eq!(FrameSplitter::is_single_frame(&frame), Ok(true));
             assert_eq!(
                 FrameSplitter::default()
                     .push(&frame)
