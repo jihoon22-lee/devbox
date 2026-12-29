@@ -13,6 +13,7 @@ import { RpcProvider } from "../rpc/RpcProvider";
 import { activeSource, useStartSource } from "../shell/startSource";
 import { TooltipProvider, useToasts } from "../ui";
 import { Area } from "./Area";
+import { FirstScreen } from "./FirstScreen";
 import { goSection } from "./history";
 import { watchInput } from "./input";
 import { KINDS, type PaneKinds } from "./kinds";
@@ -118,6 +119,42 @@ const open = (...args: Parameters<typeof openTarget>) => act(() => void openTarg
 const tabKeys = (index = 0) => targetsIn((layout() as Layout).tabs[index]!.root).map(targetKey);
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const starts = ["새 에이전트 작업 Ctrl+Shift+N", "새 터미널 Ctrl+Shift+T", "새 노트"];
+
+test("the first screen names recent shells from one list and follows later changes", async () => {
+  sessions = [shell("s1", { title: "build" })];
+  const watch = vi.spyOn(wire.client, "subscribe");
+  render(
+    <RpcProvider client={wire.client}>
+      <AgentDataProvider>
+        <TooltipProvider>
+          <FirstScreen />
+        </TooltipProvider>
+      </AgentDataProvider>
+    </RpcProvider>,
+  );
+  expect(await screen.findByRole("button", { name: /build.*alpha/ })).toBeVisible();
+  expect(wire.requests("terminal.list")).toEqual([{ projectId: null }]);
+  expect(watch.mock.calls.filter(([topic]) => topic === "terminal.changed")).toHaveLength(1);
+
+  wire.handlers["terminal.list"] = () => ({ rev: "2", items: [shell("s1", { title: "lint", projectId: null })] });
+  await act(async () => wire.emit("terminal.changed", { rev: "2" }));
+  expect(await screen.findByRole("button", { name: /lint/ })).toBeVisible();
+  expect(screen.queryByText("build")).toBeNull();
+  expect(screen.queryByText("alpha")).toBeNull();
+  expect(wire.requests("terminal.list")).toHaveLength(2);
+
+  wire.handlers["terminal.list"] = () => ({ rev: "3", items: [shell("s1", { title: "lint" })] });
+  await act(async () => wire.emit("terminal.changed", { rev: "3" }, "3"));
+  expect(await screen.findByRole("button", { name: /lint.*alpha/ })).toBeVisible();
+  expect(wire.requests("terminal.list")).toHaveLength(3);
+});
+
+test("the workbench names recent shells from one list with the command provider mounted", async () => {
+  sessions = [shell("s1", { title: "build" })];
+  show();
+  expect(await screen.findByRole("button", { name: /build.*alpha/ })).toBeVisible();
+  expect(wire.requests("terminal.list")).toEqual([{ projectId: null }]);
+});
 
 test("a shell picked with no tab open becomes the one tab and takes the focus", async () => {
   sessions = [shell("s1", { title: "build" })];
