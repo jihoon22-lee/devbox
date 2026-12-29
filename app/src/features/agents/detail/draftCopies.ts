@@ -15,9 +15,24 @@ export function keepPeer(id: string, state: Stored, prior: Stored, base?: Base) 
   const text = prior.text[id];
   if (!base || !text || text === state.text[id]) return;
   if (base.text === text && base.stamp === prior.stamps?.[id]) return;
-  const copies = prior.copies?.[id] ?? [];
-  if (copies.some((item) => item.text === text)) return;
-  state.copies = { ...prior.copies, [id]: [...copies, { text, owner: crypto.randomUUID() }] };
+  keepCopy(id, state, text);
+}
+
+export function keepCopy(id: string, state: Stored, text: string, stamp?: string) {
+  const copies = state.copies?.[id] ?? [];
+  if (copies.some((item) => item.text === text && (!item.stamp || item.stamp === stamp))) return;
+  const copy = { text, owner: crypto.randomUUID(), ...(stamp && { stamp }) };
+  state.copies = { ...state.copies, [id]: [...copies, copy] };
+}
+
+export function acceptCopy(id: string, state: Stored, stamp: string) {
+  const copies = state.copies?.[id];
+  if (!state.copies || !copies?.some((item) => item.stamp === stamp)) return false;
+  const rest = copies.filter((item) => item.stamp !== stamp);
+  if (rest.length) state.copies[id] = rest;
+  else delete state.copies[id];
+  if (!Object.keys(state.copies).length) delete state.copies;
+  return true;
 }
 
 export function saveStatus(id: string, failed: boolean) {
