@@ -85,14 +85,61 @@ fn claude(capture: &str) -> Region {
     Region::LastRows
 }
 
+// The regular Pi rule needs both decline choices. Until then a focused
+// picker can consume Enter even if drawing stopped between complete rows.
+fn pi_trust_redrawing(rows: &[&str]) -> bool {
+    let Some(title) = rows
+        .iter()
+        .rposition(|r| r.trim() == "Trust project folder?")
+    else {
+        return false;
+    };
+    let mut lines = rows[title + 1..]
+        .iter()
+        .map(|r| r.trim())
+        .filter(|r| !r.is_empty());
+    let Some(first) = lines
+        .by_ref()
+        .take(20)
+        .take_while(|r| !rule(r))
+        .find(|r| *r == "Trust" || "→ Trust".starts_with(*r))
+    else {
+        return false;
+    };
+    let mut focused = match first {
+        "Trust" => false,
+        "→ Trust" => true,
+        // The cursor can be visible before any of the label is painted.
+        _ => return lines.next().is_none(),
+    };
+    for expected in [
+        "Trust parent folder",
+        "Trust (this session only)",
+        "Do not trust",
+        "Do not trust (this session only)",
+    ] {
+        let Some(row) = lines.next() else {
+            return focused;
+        };
+        let label = if let Some(text) = row.strip_prefix('→') {
+            focused = true;
+            text.trim_start()
+        } else {
+            row
+        };
+        if expected == "Trust parent folder" && label.starts_with("Trust parent folder (") {
+            continue;
+        }
+        if label != expected {
+            return focused && expected.starts_with(label) && lines.next().is_none();
+        }
+    }
+    false
+}
+
 fn pi(capture: &str) -> Region {
     let rows: Vec<_> = capture.lines().collect();
-    if selected_trust(
-        &rows,
-        "Trust project folder?",
-        "→ Trust",
-        "Trust parent folder",
-    ) {
+    if pi_trust_redrawing(&rows) {
         return Region::Redrawing(crate::family_patterns::REASON_TRUST);
     }
     if let Some((top, bottom)) = frame(&rows)
@@ -104,6 +151,17 @@ fn pi(capture: &str) -> Region {
 }
 
 fn opencode(capture: &str) -> Region {
+    const SHELL_HINT: &str = "esc exit shell mode";
+    let shell = |row: &str| {
+        row.trim_start()
+            .strip_prefix('┃')
+            .is_some_and(|label| label.trim() == "Shell")
+    };
+    // A lone corner can block a send, but cannot hide earlier warnings.
+    let mut tail = capture.trim_end().lines().rev();
+    if tail.next().is_some_and(|row| row.trim_start() == "╹") && tail.next().is_some_and(shell) {
+        return Region::Redrawing(crate::family_patterns::REASON_SHELL);
+    }
     let rows: Vec<_> = capture.lines().collect();
     if let Some(end) = rows
         .iter()
@@ -111,19 +169,14 @@ fn opencode(capture: &str) -> Region {
         && end > 0
         && rows[end - 1].trim_start().starts_with('┃')
     {
-        if rows[end - 1]
-            .trim()
-            .strip_prefix('┃')
-            .is_some_and(|row| row.trim() == "Shell")
-            && rows[end + 1..]
-                .iter()
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-                .next_back()
-                .is_some_and(|last| {
-                    last.starts_with("esc exit ") && unfinished(last, "esc exit shell mode")
-                })
-        {
+        // Shell and the bottom border can appear before the first hint
+        // character. A complete hint is handled by the ordinary shell rule.
+        let hint = rows[end + 1..]
+            .iter()
+            .map(|s| s.trim())
+            .rfind(|s| !s.is_empty())
+            .unwrap_or_default();
+        if shell(rows[end - 1]) && hint != SHELL_HINT && SHELL_HINT.starts_with(hint) {
             return Region::Redrawing(crate::family_patterns::REASON_SHELL);
         }
         return Region::From(end + 1);
@@ -147,17 +200,29 @@ fn picker_above(rows: &[&str]) -> bool {
     let mut lines = rows
         .iter()
         .rev()
-        .map(|r| r.trim())
+        .map(|r| r.trim_end())
         .filter(|r| !r.is_empty());
-    if lines.next() != Some("enter select · esc back") {
+    if lines.next().map(str::trim_start) != Some("enter select · esc back") {
         return false;
     }
-    // The selected row may be followed by several wrapped explanations.
-    lines.take(24).any(|r| {
-        r.strip_prefix("› ")
+    // Both the reply and its prompt can show through on the left. Skip
+    // the old prompt but keep looking for the centered selection above it.
+    let mut reply = false;
+    for row in lines.take(24) {
+        reply |= row.starts_with("• ");
+        if reply && row.starts_with("› ") {
+            continue;
+        }
+        if row
+            .trim_start()
+            .strip_prefix("› ")
             .and_then(|word| word.split_once(". "))
             .is_some_and(|(number, label)| number.parse::<u16>().is_ok() && !label.is_empty())
-    })
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn codex_region(capture: &str) -> Region {

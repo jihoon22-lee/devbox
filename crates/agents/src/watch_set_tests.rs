@@ -253,6 +253,181 @@ fn a_wrapped_picker_owns_the_composer_only_until_the_tool_moves_on() {
 }
 
 #[test]
+fn a_numbered_codex_request_and_a_hint_in_the_reply_are_not_a_picker() {
+    let codex = builtin_patterns("codex");
+    let reply = "› 1. 단축키를 알려줘\n• 마지막 줄의 표시입니다";
+    let picker = super::screen(include_str!(
+        "../tests/fixtures/codex-0.166.0/decision-plan.txt"
+    ));
+    for editor in [
+        "────────────\n› Ask\n────────────\n  model · /test",
+        "› Ask\n  model · /test",
+        "› Ask\n  ? for shortcuts",
+    ] {
+        // The same reply followed by the entire selection still has to block Enter.
+        assert!(matches_waiting(
+            &codex,
+            &format!("{reply}\n{picker}\n{editor}")
+        ));
+        let quoted = format!("{reply}\n  enter select · esc back\n{editor}");
+        assert!(!matches_waiting(&codex, &quoted), "{editor}");
+    }
+}
+
+#[test]
+fn a_reply_to_the_left_of_a_centered_codex_picker_does_not_end_it() {
+    let row = read(&fixtures().join("v110"), "screens.jsonl")
+        .into_iter()
+        .find(|row| row.id == "codex-codex-modal-05")
+        .expect("centered plan picker");
+    let pane = capture(&row);
+    let codex = builtin_patterns("codex");
+    assert!(matches_waiting(&codex, &pane));
+    // Only the blank row between choice 3 and the indented footer changes.
+    let background = pane.replacen("with the model\n\n", "with the model\n• OK\n", 1);
+    assert_ne!(background, pane);
+    assert!(matches_waiting(&codex, &background));
+    let choice = "                   2. Yes, clear";
+    let overlay = background.replacen(choice, "› hi               2. Yes, clear", 1);
+    assert_ne!(overlay, background);
+    assert!(matches_waiting(&codex, &overlay));
+}
+
+// Check every prefix between two visible landmarks, including a pause at a row
+// boundary where the terminal may omit padding and trailing spaces.
+fn assert_redrawing_until(
+    tool: &str,
+    pane: &str,
+    first: &str,
+    complete: &str,
+    reason: &'static str,
+    editor: &str,
+) {
+    let patterns = builtin_patterns(tool);
+    let start = pane.find(first).expect("first visible marker") + first.len();
+    let end = pane.find(complete).expect("complete prompt") + complete.len();
+    assert!(start < end);
+    for (offset, _) in pane[start..end].char_indices() {
+        let shown = pane[..start + offset].trim_end();
+        assert!(patterns.redrawing(shown), "{tool} at +{offset}");
+        assert_eq!(
+            super::match_waiting_reason(&patterns, shown),
+            Some(Some(reason)),
+            "{tool} at +{offset}"
+        );
+    }
+    for shown in [&pane[..end], pane] {
+        assert!(!patterns.redrawing(shown), "{tool}");
+        assert_eq!(
+            super::match_waiting_reason(&patterns, shown),
+            Some(Some(reason))
+        );
+    }
+    for old in [&pane[..start], &pane[..end], pane] {
+        let resumed = format!("{old}\n{editor}");
+        assert!(!patterns.redrawing(&resumed), "{tool}");
+        assert!(!matches_waiting(&patterns, &resumed), "{tool}");
+    }
+}
+
+#[test]
+fn pi_blocks_enter_from_the_first_arrow_in_its_trust_picker() {
+    let pane = super::screen(include_str!("../tests/fixtures/pi-1.3.0/trust.txt"));
+    let pi = builtin_patterns("pi");
+    for quoted in [
+        "→ Trus",
+        "Trust project folder?\n────────────\n→ Trus",
+        "Trust project folder?\n→ Trus\nReply finished",
+    ] {
+        assert!(!matches_waiting(&pi, quoted), "{quoted}");
+    }
+    assert_redrawing_until(
+        "pi",
+        pane,
+        "→",
+        "Do not trust (this session only)",
+        crate::family_patterns::REASON_TRUST,
+        "────────────\n\n────────────\n  model",
+    );
+}
+
+#[test]
+fn opencode_blocks_enter_from_the_shell_frame_before_the_hint() {
+    let pane = super::screen(include_str!(
+        "../tests/fixtures/opencode-1.19.3/shell-mode.txt"
+    ));
+    let opencode = builtin_patterns("opencode");
+    for quoted in [
+        "┃  Build\n╹▀",
+        "┃  Shell\n╹▀\n  tab agents  ctrl+p commands",
+    ] {
+        assert!(!matches_waiting(&opencode, quoted), "{quoted}");
+    }
+    let repaint = "┃  Shell\n╹▀▀▀▀▀\n  tab agents\n  esc exit she";
+    assert!(opencode.redrawing(repaint));
+    assert!(matches_waiting(&opencode, repaint));
+    assert_redrawing_until(
+        "opencode",
+        pane,
+        "╹",
+        "esc exit shell mode",
+        crate::family_patterns::REASON_SHELL,
+        "┃  Build\n╹▀▀▀▀▀\n  tab agents  ctrl+p commands",
+    );
+}
+
+#[test]
+fn pi_blocks_enter_through_the_last_trust_choice() {
+    let pane = super::screen(include_str!("../tests/fixtures/pi-1.3.0/trust.txt"));
+    let before_decline = pane.split_once("\n   Do not trust").expect("choices").0;
+    let pi = builtin_patterns("pi");
+    for omitted in ["Trust project folder?", "→ Trust", "→ "] {
+        let quoted = before_decline.replace(omitted, "");
+        assert!(!pi.redrawing(&quoted), "{omitted}");
+        assert!(!matches_waiting(&pi, &quoted), "{omitted}");
+    }
+    for label in ["Trust parent folder", "Trust (this session only)"] {
+        let moved = before_decline
+            .replace("→ Trust", "  Trust")
+            .replace(&format!("   {label}"), &format!(" → {label}"));
+        assert!(pi.redrawing(&moved), "{label}");
+        assert!(matches_waiting(&pi, &moved), "{label}");
+    }
+    assert_redrawing_until(
+        "pi",
+        pane,
+        "→ Trust",
+        "Do not trust (this session only)",
+        crate::family_patterns::REASON_TRUST,
+        "────────────\n\n────────────\n  model",
+    );
+}
+
+#[test]
+fn opencode_blocks_enter_from_esc_exit_until_the_shell_hint_is_complete() {
+    let pane = super::screen(include_str!(
+        "../tests/fixtures/opencode-1.19.3/shell-mode.txt"
+    ));
+    let opencode = builtin_patterns("opencode");
+    for quoted in [
+        "esc exit",
+        "┃  Shell\n  esc exit",
+        "┃  Build\n╹▀▀▀▀▀\n  esc exit",
+    ] {
+        assert!(!opencode.redrawing(quoted), "{quoted}");
+        assert!(!matches_waiting(&opencode, quoted), "{quoted}");
+    }
+    assert_redrawing_until(
+        "opencode",
+        pane,
+        "esc exit",
+        "esc exit shell mode",
+        crate::family_patterns::REASON_SHELL,
+        "┃  Build\n╹▀▀▀▀▀\n  tab agents  ctrl+p commands",
+    );
+}
+
+#[test]
 fn a_partial_picker_needs_its_own_context_and_a_followup_sample() {
     for (tool, screen, quoted) in [
         (
