@@ -17,6 +17,7 @@ import {
   mountList,
   openRow,
   timelinePage as page,
+  requestRow,
   row,
   sizedList,
 } from "./testing";
@@ -56,6 +57,35 @@ const toggle = async (button: HTMLElement) => {
   await frames(3);
   expect(isOpen(button)).toBe(to);
 };
+
+test.each([
+  { position: 10, action: "Tab", follows: true },
+  { position: 3, action: "Tab", follows: false },
+  { position: 10, action: "wheel up", follows: false },
+])("$action on request $position before the jump settles", async ({ position, action, follows }) => {
+  const rows = [...answerRows(1, position - 1), requestRow(position), ...answerRows(position + 1, 10)];
+  const chat = await mountList(page(rows, 1));
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+  try {
+    await act(async () => void chat.list().jump(position, "box"));
+    const card = article(chat, position);
+    expect(card).toHaveFocus();
+    expect(chat.fromEnd() === 0).toBe(position === 10);
+    if (action === "Tab") fireEvent.keyDown(card, { key: "Tab" });
+    else fireEvent.wheel(card, { deltaY: -10 });
+    act(() => {
+      for (let frame = 0; frame < 4; frame++) vi.advanceTimersToNextFrame();
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(chat.following()).toBe(follows);
+  // More than the four extra rows drawn under the screen.
+  const answered = requestRow(position, { type: "answered", answer: { type: "choice", choice: "refuse" } });
+  await chat.push(answered, ...answerRows(11, 16));
+  expect(chat.drawn().includes(16)).toBe(follows);
+  expect(chat.fromEnd() === 0).toBe(follows);
+});
 
 describe("the place of the reader", () => {
   const pages = (count: number) => page(answerRows(1, count), 1);

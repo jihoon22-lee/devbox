@@ -83,6 +83,28 @@ test("a failed stream has no completion time, a successful retry does", async ()
   expect(searchTimings(wire.client)).toMatchObject([{ id: ":notes", samples: 1 }]);
 });
 
+test("a partial search reports its warning without crediting a successful timing sample", async () => {
+  const { result, streams, wire } = setup();
+  await waitFor(() => expect(streams).toHaveLength(1));
+  const warning = {
+    scope: "notes",
+    rev: "1",
+    done: false,
+    truncated: false,
+    items: [],
+    warnings: ["indexUnavailable"],
+  };
+  act(() => streams[0]!.handlers.onData(new TextEncoder().encode(`${JSON.stringify(warning)}\n`), vi.fn()));
+  act(() => streams[0]!.handlers.onData(data("partial"), vi.fn()));
+  expect(searchTimings(wire.client)).toEqual([]);
+  expect(result.current.groups.notes[0]?.snippet).toBe("partial");
+  expect(result.current.error).toBeUndefined();
+  act(() => result.current.retry());
+  await waitFor(() => expect(streams).toHaveLength(2));
+  act(() => streams[1]!.handlers.onData(data("complete"), vi.fn()));
+  expect(searchTimings(wire.client)).toMatchObject([{ id: ":notes", samples: 1 }]);
+});
+
 test("multi-project and vault scopes never give a project credit for the whole run", () => {
   const client = new NotesWire().client;
   recordSearch(client, ["notes"], ["p"], 9);

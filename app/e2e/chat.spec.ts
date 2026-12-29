@@ -220,8 +220,7 @@ test("long: a reader keeps the place in a long conversation", async ({ page, con
   });
   await step("unfold it while an answer comes", async () => {
     await command.click();
-    await list.focus();
-    await page.keyboard.press("End");
+    await list.press("End");
     await send(page, "slow: 2");
     await list.getByText(/^느림/).waitFor();
     // The end of it is out of view here.
@@ -349,6 +348,8 @@ for (const tool of CHAT_TOOLS) {
     });
 
     await step("an answer that is lost", async () => {
+      await log(page).press("End");
+      await expect(log(page)).toHaveAttribute("data-following", "true");
       connection.lose("agents.submit");
       await send(page, "한 번만");
       await answered(page, "한 번만");

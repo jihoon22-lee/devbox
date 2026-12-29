@@ -446,7 +446,7 @@ async fn notes_disabled_blocks_search_notes_and_omits_stale_vault_hits_from_quer
     let list = s.projects.clone();
     let roots: ProjectRoots = std::sync::Arc::new(move || {
         let list = list.lock().expect("fixture projects").clone();
-        Box::pin(async move { list })
+        Box::pin(async move { Some(list) })
     });
     let mut cfg = SearchConfig::new(
         SearchSettings::default(),

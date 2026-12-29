@@ -4,11 +4,13 @@ use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use axum::serve::{Listener, ListenerExt};
 use bytes::BytesMut;
 use devbox_protocol::frame::{FrameCodec, HEADER_LEN, MAX_JSON_BYTES};
 use futures::{SinkExt, StreamExt};
 use std::path::PathBuf;
 use std::sync::Arc;
+use tokio::net::{TcpListener, TcpStream};
 use tokio_util::codec::{Decoder, Encoder, Framed};
 
 struct Gateway {
@@ -31,7 +33,7 @@ pub async fn run(port: u16, origin: String, token: Option<String>) -> anyhow::Re
         origin,
         socket: crate::paths()?.socket,
     });
-    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
     let escaped_token: String = state
         .token
         .bytes()
@@ -51,9 +53,22 @@ pub async fn run(port: u16, origin: String, token: Option<String>) -> anyhow::Re
     let app = axum::Router::new()
         .route("/ws", get(upgrade))
         .with_state(state);
-    axum::serve(listener, app).await?;
+    axum::serve(connections(listener), app).await?;
     Ok(())
 }
+
+fn connections(
+    listener: TcpListener,
+) -> impl Listener<Io = TcpStream, Addr = std::net::SocketAddr> {
+    // A stream ACK and its first rows often fit in separate small writes.
+    // Don't hold those rows until the browser's delayed TCP ACK arrives.
+    listener.tap_io(|socket| {
+        if let Err(error) = socket.set_nodelay(true) {
+            tracing::debug!(%error, "gateway could not enable TCP_NODELAY");
+        }
+    })
+}
+
 async fn upgrade(
     ws: WebSocketUpgrade,
     Query(query): Query<QueryToken>,
@@ -129,4 +144,23 @@ async fn relay(ws: WebSocket, socket: &std::path::Path) -> anyhow::Result<()> {
         ws_tx.close().await?;
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn enables_nodelay_on_each_accepted_connection() -> anyhow::Result<()> {
+        let socket = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+        let addr = socket.local_addr()?;
+        let mut listener = connections(socket);
+        for _ in 0..2 {
+            let _client = TcpStream::connect(addr).await?;
+            let (server, _) =
+                tokio::time::timeout(std::time::Duration::from_secs(3), listener.accept()).await?;
+            assert!(server.nodelay()?);
+        }
+        Ok(())
+    }
 }

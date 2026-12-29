@@ -7,9 +7,9 @@ test("quick open deduplicates by complete key and promotes a recent match by one
   const b = key("project:b", "src/read me.ts");
   const deep = key("project:a", "read me.ts/other.ts");
   const ranked = rankFiles("read me", [deep, b, a, a], [a], "project:a");
-  expect(ranked).toEqual([a, deep]);
-  expect(rankFiles("", [], [b, a, a], "project:a")).toEqual([a]);
-  expect(rankFiles("가😀", [key("project:a", "가😀.ts")], [], "project:a")).toHaveLength(1);
+  expect(ranked).toEqual({ files: [a, deep], truncated: false });
+  expect(rankFiles("", [], [b, a, a], "project:a").files).toEqual([a]);
+  expect(rankFiles("가😀", [key("project:a", "가😀.ts")], [], "project:a").files).toHaveLength(1);
 });
 
 test("server order and fuzzy matches survive, without adding stale or unrelated recent files", () => {
@@ -18,16 +18,16 @@ test("server order and fuzzy matches survive, without adding stale or unrelated 
   const hits = files.map((file) => ({ ...file, title: null, line: null, snippet: file.path, rangesUtf16: [] }));
   const old = key(root, "zb-old.txt");
   const other = key("project:b", files[0]!.path);
-  expect(rankFiles("zb", [other, ...hits, hits[0]!], [old, other], root)).toStrictEqual(files);
-  expect(rankFiles("zb", [], [old], root)).toEqual([]);
-  expect(rankFiles("  ", files, [other, old, old, hits[0]!], root)).toStrictEqual([old, files[0]]);
+  expect(rankFiles("zb", [other, ...hits, hits[0]!], [old, other], root).files).toStrictEqual(files);
+  expect(rankFiles("zb", [], [old], root).files).toEqual([]);
+  expect(rankFiles("  ", files, [other, old, old, hits[0]!], root).files).toStrictEqual([old, files[0]]);
 });
 
 test("consecutive recent hits cannot move any result by more than one position", () => {
   const root = "project:a";
   const files = ["a", "b", "c", "d", "e"].map((name) => key(root, `${name}.ts`));
   const [a, b, c, d, e] = files;
-  expect(rankFiles("ts", files, files.slice(2).reverse(), root)).toEqual([a, c, b, d, e]);
+  expect(rankFiles("ts", files, files.slice(2).reverse(), root).files).toEqual([a, c, b, d, e]);
 });
 
 test("recency can reorder neighbors on either side but never replace the fifth server hit with the sixth", () => {
@@ -35,7 +35,7 @@ test("recency can reorder neighbors on either side but never replace the fifth s
   const file = (rank: number) => key(root, `src/file${rank}.ts`);
   const files = [1, 2, 3, 4, 5, 6, 7, 8].map(file);
   const recent = [2, 6, 8].map(file);
-  expect(rankFiles("file", files, recent, root)).toEqual([2, 1, 3, 4, 5, 6, 8, 7].map(file));
+  expect(rankFiles("file", files, recent, root).files).toEqual([2, 1, 3, 4, 5, 6, 8, 7].map(file));
 });
 
 test.each(["  READ ME  ", "설정　파일", "파일  📦"])(
@@ -46,8 +46,8 @@ test.each(["  READ ME  ", "설정　파일", "파일  📦"])(
     const literal = key(root, `src/${name}.ts`);
     const compact = key(root, `src/${name.replace(/\s/g, "")}.ts`);
     const other = key(root, `lib/${name}.ts`);
-    expect(rankFiles(query, [literal, compact], [compact], root)).toEqual([literal, compact]);
-    expect(rankFiles(query, [literal, other], [other], root)).toEqual([other, literal]);
+    expect(rankFiles(query, [literal, compact], [compact], root).files).toEqual([literal, compact]);
+    expect(rankFiles(query, [literal, other], [other], root).files).toEqual([other, literal]);
   },
 );
 
@@ -57,7 +57,7 @@ test.each(["src/case-10.ts", "case-10.ts", "  SRC/Case-10.ts  ", "  Case-10.TS  
     const root = "project:a";
     const exact = key(root, "src/case-10.ts");
     const recent = key(root, "src/case-100.ts");
-    expect(rankFiles(query, [exact, recent], [recent], root)).toEqual([exact, recent]);
+    expect(rankFiles(query, [exact, recent], [recent], root).files).toEqual([exact, recent]);
   },
 );
 
@@ -72,7 +72,7 @@ test.each([
   const root = "project:a";
   const literal = key(root, name);
   const recent = key(root, other);
-  expect(rankFiles(query, [literal, recent], [recent], root)).toEqual([literal, recent]);
+  expect(rankFiles(query, [literal, recent], [recent], root).files).toEqual([literal, recent]);
 });
 
 test.each([
@@ -84,5 +84,5 @@ test.each([
   const root = "project:a";
   const literal = key(root, `src/${name}`);
   const recent = key(root, `src/${other}`);
-  expect(rankFiles(query, [literal, recent], [recent], root)).toEqual([literal, recent]);
+  expect(rankFiles(query, [literal, recent], [recent], root).files).toEqual([literal, recent]);
 });
