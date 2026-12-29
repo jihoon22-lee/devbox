@@ -3,12 +3,15 @@ import { RpcError } from "../../../rpc/client";
 import type { ChatQueue, ChatTimeline, QueuedInstruction, TimelineItem } from "../../../rpc/gen/rpc";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { ProjectWire } from "../../projects/test-wire";
+import { saveStatus, useDraftCopies } from "../detail/draftCopies";
+import { DRAFT_KEY } from "../detail/draftStorage";
 import { useDrafts, useSending } from "../detail/drafts";
 import { chatTask, conversation, profiles } from "../test-fixtures";
 import { ChatTab } from "./ChatTab";
+import { partsOf, persistedImages, unsavedParts, useParts } from "./parts/parts";
 import { takeBack } from "./queueReturns";
 import { forgetWindow, returned, returns, textHash } from "./submission";
-import { sizedList } from "./testing";
+import { composeText, sizedList } from "./testing";
 
 beforeEach(() => {
   sizedList({ width: 800, height: 600, row: 100 });
@@ -16,6 +19,7 @@ beforeEach(() => {
   forgetWindow();
   useDrafts.setState({ text: {}, marks: {}, revisions: {} });
   useSending.setState({ keys: {} });
+  useParts.setState({ parts: {} });
 });
 afterEach(cleanup);
 
@@ -83,7 +87,9 @@ async function lost(state: QueuedInstruction["state"] = "unknown") {
   await act(async () => wire.close());
   await act(async () => wire.connect());
   return {
-    wire,
+    get wire() {
+      return wire;
+    },
     view,
     open,
     /** Another window: it shares the storage and holds nothing of the conversation. */
@@ -132,6 +138,314 @@ test.each(["초안으로 옮기기", "닫기"])("a window drawn anew only offers
   await act(async () => void fireEvent.click(screen.getByRole("button", { name })));
   expect(screen.queryByText(LOST)).not.toBeInTheDocument();
   expect(useDrafts.getState().text.c).toBe(name === "닫기" ? "초안" : "초안\n\nu의 글");
+});
+
+test.each(["clear", "replace", "late clear"])("a reopened tab follows another window's recovery %s", async (change) => {
+  const chat = await lost();
+  chat.view.unmount();
+  chat.anew();
+  forgetWindow();
+  await chat.open([]);
+  await screen.findByText(LOST);
+  expect(screen.getByText("u의 글")).toBeInTheDocument();
+  const sent = chat.wire.sent.length;
+  const key = "devbox.chatSubmits";
+  const oldValue = localStorage.getItem(key);
+  const empty = JSON.stringify({ sent: [], back: [] });
+  const next = { task: "c", instruction: "u", text: "u의 말", owner: crypto.randomUUID() };
+  const latest = change === "clear" ? empty : JSON.stringify({ sent: [], back: [next] });
+  // A clear event can arrive when a newer withdrawal is already in storage.
+  if (change === "late clear") localStorage.setItem(key, empty);
+  localStorage.setItem(key, latest);
+  const newValue = change === "late clear" ? empty : latest;
+  await act(async () => {
+    window.dispatchEvent(new StorageEvent("storage", { key, oldValue, newValue, storageArea: localStorage }));
+  });
+  expect(localStorage.getItem(key)).toBe(latest);
+  expect(useDrafts.getState().text.c).toBe("초안");
+  expect(chat.wire.sent).toHaveLength(sent);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  if (change === "clear") expect(screen.queryByText(LOST)).not.toBeInTheDocument();
+  else {
+    expect(screen.getByText(next.text)).toBeInTheDocument();
+    expect(screen.getByText(LOST)).toBeInTheDocument();
+  }
+  expect(screen.queryByText("u의 글")).not.toBeInTheDocument();
+});
+
+test("a reopened tab dismisses the new owner of identical words on the first press", async () => {
+  const chat = await lost();
+  chat.view.unmount();
+  chat.anew();
+  forgetWindow();
+  await chat.open([]);
+  await screen.findByText(LOST);
+  const sent = chat.wire.sent.length;
+  const key = "devbox.chatSubmits";
+  const oldValue = localStorage.getItem(key);
+  const next = { task: "c", instruction: "u", text: "u의 글", owner: crypto.randomUUID() };
+  const newValue = JSON.stringify({ sent: [], back: [next] });
+  localStorage.setItem(key, newValue);
+  await act(async () => {
+    window.dispatchEvent(new StorageEvent("storage", { key, oldValue, newValue, storageArea: localStorage }));
+  });
+  expect(localStorage.getItem(key)).toBe(newValue);
+  expect(screen.getByText(next.text)).toBeInTheDocument();
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: "닫기" })));
+  expect(JSON.parse(localStorage.getItem(key)!).back).toEqual([]);
+  expect(screen.queryByText(LOST)).not.toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(useDrafts.getState().text.c).toBe("초안");
+  expect(chat.wire.sent).toHaveLength(sent);
+});
+
+test.each(["초안", "다른 글"])("a reopened tab follows a draft-only change covering %s", async (text) => {
+  const chat = await lost();
+  chat.view.unmount();
+  chat.anew();
+  forgetWindow();
+  const key = "devbox.chatSubmits";
+  const sent = { task: "c", requestId: "u", how: "queue", hash: textHash(text), copy: { text }, unresolved: 1 };
+  const book = JSON.stringify({ sent: [sent], back: [] });
+  localStorage.setItem(key, book);
+  await chat.open([]);
+  await screen.findByRole("group", { name: "대화 설정" });
+  expect(useDrafts.getState().text.c).toBe("초안");
+  if (text === "초안") expect(screen.queryByText(LOST)).not.toBeInTheDocument();
+  else await screen.findByText(LOST);
+  const count = chat.wire.sent.length;
+  const oldValue = localStorage.getItem(DRAFT_KEY)!;
+  const saved = JSON.parse(oldValue);
+  saved.state.text.c = "다른 글";
+  saved.state.stamps.c = crypto.randomUUID();
+  const newValue = JSON.stringify(saved);
+  localStorage.setItem(DRAFT_KEY, newValue);
+  await act(async () => {
+    const event = { key: DRAFT_KEY, oldValue, newValue, storageArea: localStorage };
+    window.dispatchEvent(new StorageEvent("storage", event));
+  });
+  expect(useDrafts.getState().text.c).toBe("다른 글");
+  expect(localStorage.getItem(DRAFT_KEY)).toBe(newValue);
+  expect(localStorage.getItem(key)).toBe(book);
+  expect(chat.wire.sent).toHaveLength(count);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  if (text === "초안") {
+    expect(returns("c")).toEqual([{ instruction: "u", text }]);
+    expect(screen.getByRole("list", { name: "전송 예약" })).toHaveTextContent(text);
+    expect(screen.getByText(LOST)).toBeInTheDocument();
+  } else {
+    expect(returns("c")).toEqual([]);
+    expect(screen.queryByRole("list", { name: "전송 예약" })).not.toBeInTheDocument();
+    expect(screen.queryByText(LOST)).not.toBeInTheDocument();
+  }
+});
+
+test.each(["stop", "refused", "local"])("a reopened tab follows changes to a recovery image (%s)", async (kind) => {
+  const chat = await lost();
+  chat.view.unmount();
+  chat.anew();
+  forgetWindow();
+  const copy = { text: "초안", images: ["i"] };
+  const hash = textHash(copy.text);
+  const stop = { task: "c", key: "u", hash, copy: { ...copy, notSent: true } };
+  const refused = { task: "c", requestId: "u", how: "queue", hash, copy, unresolved: 0, outcome: "refused" };
+  const saved = kind === "refused" ? { sent: [refused], back: [] } : { sent: [], back: [], stops: [stop] };
+  const book = JSON.stringify(saved);
+  localStorage.setItem("devbox.chatSubmits", book);
+  const key = "devbox.agentParts";
+  const image = { id: "i", name: "i.png", mime: "image/png", size: 8 };
+  const parts = { c: { images: [image], pending: [], quotes: [] } };
+  useParts.setState({ parts });
+  localStorage.setItem(key, JSON.stringify(parts));
+  await chat.open([]);
+  await screen.findByRole("group", { name: "대화 설정" });
+  expect(returns("c")).toEqual([]);
+  const count = chat.wire.sent.length;
+  const note = "보내지 않은 지시를 따로 보관했습니다.";
+  expect(screen.queryByText(note)).not.toBeInTheDocument();
+  const update = (newValue: string) =>
+    act(async () => {
+      const oldValue = localStorage.getItem(key);
+      localStorage.setItem(key, newValue);
+      window.dispatchEvent(new StorageEvent("storage", { key, oldValue, newValue, storageArea: localStorage }));
+    });
+  await update("{}");
+  expect(returns("c")).toEqual([{ ...copy, instruction: "u", notSent: true }]);
+  expect(screen.getByText(note)).toBeInTheDocument();
+  expect(screen.getByRole("list", { name: "전송 예약" }).querySelector('[data-image="i"]')).toBeInTheDocument();
+  if (kind === "local") {
+    await act(async () => {
+      useParts.getState().change("c", () => parts.c);
+      await navigator.locks.request(DRAFT_KEY, () => {});
+    });
+  } else await update(JSON.stringify(parts));
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual(parts);
+  expect(returns("c")).toEqual([]);
+  expect(screen.queryByText(note)).not.toBeInTheDocument();
+  expect(useDrafts.getState().text.c).toBe(copy.text);
+  expect(localStorage.getItem("devbox.chatSubmits")).toBe(book);
+  expect(chat.wire.sent.slice(count).filter((msg) => msg.method !== "agents.attachment")).toEqual([]);
+});
+
+test.each(["immediate", "queued", "quota"])("a local edit hides a stop copy after a saved write (%s)", async (when) => {
+  const chat = await lost();
+  chat.view.unmount();
+  chat.anew();
+  forgetWindow();
+  const copy = { text: "다른 글", notSent: true };
+  const stop = { task: "c", key: "u", hash: textHash(copy.text), copy };
+  const book = JSON.stringify({ sent: [], back: [], stops: [stop] });
+  localStorage.setItem("devbox.chatSubmits", book);
+  await chat.open([]);
+  const note = "보내지 않은 지시를 따로 보관했습니다.";
+  await screen.findByText(note);
+  const count = chat.wire.sent.length;
+  if (when === "quota") {
+    const set = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (key === DRAFT_KEY) throw new DOMException("quota", "QuotaExceededError");
+      set.call(this, key, value);
+    });
+  }
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const held = when === "queued" && navigator.locks.request(DRAFT_KEY, () => gate);
+  try {
+    await act(async () => useDrafts.getState().set("c", copy.text));
+    if (held) {
+      expect(JSON.parse(localStorage.getItem(DRAFT_KEY)!).state.text.c).toBe("초안");
+      expect(screen.getByText(note)).toBeInTheDocument();
+    }
+  } finally {
+    await act(async () => {
+      release();
+      await held;
+      await navigator.locks.request(DRAFT_KEY, () => {});
+    });
+  }
+  expect(useDrafts.getState().text.c).toBe(copy.text);
+  const saved = JSON.parse(localStorage.getItem(DRAFT_KEY)!).state.text.c;
+  if (when === "quota") {
+    expect(useDraftCopies.getState().failed.c).toBe(true);
+    expect(saved).toBe("초안");
+    expect(returns("c")).toEqual([{ ...copy, instruction: "u" }]);
+    expect(screen.getByText(note)).toBeInTheDocument();
+  } else {
+    expect(saved).toBe(copy.text);
+    expect(returns("c")).toEqual([]);
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+  }
+  expect(localStorage.getItem("devbox.chatSubmits")).toBe(book);
+  expect(chat.wire.sent).toHaveLength(count);
+});
+
+test.each(["local", "peer"])("a finished syllable covers a stop copy after the %s composition", async (where) => {
+  const chat = await lost();
+  chat.view.unmount();
+  chat.anew();
+  forgetWindow();
+  const copy = { text: where === "local" ? "초안한" : "초안", notSent: true };
+  const stop = { task: "c", key: "u", hash: textHash(copy.text), copy };
+  const book = JSON.stringify({ sent: [], back: [], stops: [stop] });
+  localStorage.setItem("devbox.chatSubmits", book);
+  const draft = () => JSON.parse(localStorage.getItem(DRAFT_KEY)!);
+  if (where === "peer") {
+    const saved = draft();
+    saved.state.inputs = { c: "before" };
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(saved));
+  }
+  await chat.open([]);
+  const note = "보내지 않은 지시를 따로 보관했습니다.";
+  await screen.findByText(note);
+  const count = chat.wire.sent.length;
+  if (where === "local") {
+    const box = screen.getByRole("textbox", { name: "에이전트에게 보낼 지시" });
+    fireEvent.compositionStart(box);
+    composeText("한");
+    expect(draft().state.inputs.c).toBeDefined();
+    expect(screen.getByText(note)).toBeInTheDocument();
+    fireEvent.compositionEnd(box);
+    await waitFor(() => expect(draft().state.inputs?.c).toBeUndefined());
+  } else {
+    const oldValue = localStorage.getItem(DRAFT_KEY);
+    const saved = draft();
+    delete saved.state.inputs;
+    const newValue = JSON.stringify(saved);
+    localStorage.setItem(DRAFT_KEY, newValue);
+    await act(async () => {
+      const event = { key: DRAFT_KEY, oldValue, newValue, storageArea: localStorage };
+      window.dispatchEvent(new StorageEvent("storage", event));
+    });
+  }
+  expect(draft().state.text.c).toBe(copy.text);
+  expect(returns("c")).toEqual([]);
+  expect(screen.queryByText(note)).not.toBeInTheDocument();
+  expect(localStorage.getItem("devbox.chatSubmits")).toBe(book);
+  expect(chat.wire.sent).toHaveLength(count);
+});
+
+test.each(["image", "draft"])("a peer uncovers a copy while a local %s edit cannot be saved", async (kind) => {
+  const chat = await lost();
+  chat.view.unmount();
+  chat.anew();
+  forgetWindow();
+  const copy = { text: "초안", images: ["i"], notSent: true };
+  const stop = { task: "c", key: "u", hash: textHash(copy.text), copy };
+  const book = JSON.stringify({ sent: [], back: [], stops: [stop] });
+  localStorage.setItem("devbox.chatSubmits", book);
+  const image = { id: "i", name: "i.png", mime: "image/png", size: 8 };
+  const parts = { c: { images: [image], pending: [], quotes: [] } };
+  useParts.setState({ parts });
+  localStorage.setItem("devbox.agentParts", JSON.stringify(parts));
+  await chat.open([]);
+  await screen.findByRole("group", { name: "대화 설정" });
+  const key = kind === "image" ? "devbox.agentParts" : DRAFT_KEY;
+  const oldValue = localStorage.getItem(key)!;
+  const set = Storage.prototype.setItem;
+  const quota = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, name, value) {
+    if (name === key) throw new DOMException("quota", "QuotaExceededError");
+    set.call(this, name, value);
+  });
+  try {
+    await act(async () => {
+      if (kind === "image") {
+        const images = [image, { ...image, id: "mine", name: "mine.png" }];
+        useParts.getState().change("c", (now) => ({ ...now, images }));
+      } else useDrafts.getState().set("c", "초안 유지");
+      await navigator.locks.request(DRAFT_KEY, () => {});
+    });
+    if (kind === "image") expect(unsavedParts("c")).toBe(true);
+    else expect(useDraftCopies.getState().failed.c).toBe(true);
+    expect(localStorage.getItem(key)).toBe(oldValue);
+    expect(returns("c")).toEqual([]);
+    const note = "보내지 않은 지시를 따로 보관했습니다.";
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+    const count = chat.wire.sent.length;
+    const state = { text: { c: "다른 글" }, marks: {}, stamps: { c: crypto.randomUUID() } };
+    const newValue = kind === "image" ? "{}" : JSON.stringify({ state, version: 0 });
+    // Only this window failed to save. The peer writes without the quota fault.
+    set.call(localStorage, key, newValue);
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent("storage", { key, oldValue, newValue, storageArea: localStorage }));
+    });
+    if (kind === "image") {
+      expect(unsavedParts("c")).toBe(true);
+      expect(partsOf("c").images.map((item) => item.id)).toEqual(["i", "mine"]);
+      expect(persistedImages("c", ["i"])).toBe(false);
+    } else expect(useDrafts.getState().text.c).toBe("초안 유지");
+    expect(localStorage.getItem(key)).toBe(newValue);
+    expect(localStorage.getItem("devbox.chatSubmits")).toBe(book);
+    expect(returns("c")).toEqual([{ ...copy, instruction: "u" }]);
+    expect(screen.getByText(note)).toBeInTheDocument();
+    expect(chat.wire.sent.slice(count).filter((msg) => msg.method !== "agents.attachment")).toEqual([]);
+  } finally {
+    quota.mockRestore();
+    if (kind === "draft") act(() => saveStatus("c", false));
+    // Release the fixture's unsaved selection without marking the shared task deleted.
+    if (unsavedParts("c")) act(() => useParts.getState().change("c", () => ({ images: [], pending: [], quotes: [] })));
+  }
 });
 
 test.each(["초안으로 옮기기", "닫기"])("a stale submission's [%s] leaves a later withdrawal alone", async (name) => {
@@ -248,7 +562,7 @@ test.each(others)("[%s] that the daemon took settles an earlier taking back", as
 test("a first press that is refused leaves no text behind", async () => {
   const chat = await lost();
   // Nothing left over from the lost try: what follows is a first one.
-  returns("c").forEach(({ instruction }) => returned("c", instruction));
+  act(() => returns("c").forEach(({ instruction }) => returned("c", instruction)));
   chat.view.unmount();
   await chat.open([row("u", { state: "unknown" })]);
   fireEvent.click(await screen.findByRole("button", { name: "초안으로 되돌리기" }));

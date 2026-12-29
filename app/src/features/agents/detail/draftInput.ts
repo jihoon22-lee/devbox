@@ -1,4 +1,5 @@
 import { DRAFT_KEY, parsed, type Stored } from "./draftStorage";
+import { draftSaved } from "./writing";
 
 export type Input = { text: string; stamp?: string; editor?: boolean; saved?: boolean; cleared?: string };
 export type Syllable = Input & { previous: Input };
@@ -85,7 +86,7 @@ export function finishInput(id: string, initial: Input) {
     const stamp = initial.stamp ?? "";
     if (state?.inputs && [stamp, "!" + stamp].includes(state.inputs[id] ?? "?")) {
       recordInput(state, id);
-      save(state);
+      if (save(state)) draftSaved(id);
     }
     return state;
   } catch {

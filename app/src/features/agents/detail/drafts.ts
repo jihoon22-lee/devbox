@@ -55,7 +55,7 @@ export {
   samePictures,
 } from "./draftStorage";
 
-import { writing, writingNow } from "./writing";
+import { draftSaved, writing, writingNow } from "./writing";
 
 /** The value last taken from or successfully written to the shared store. */
 const synchronized = new Map<string, Base>();
@@ -334,10 +334,12 @@ function store(
     if (others.copies !== state.copies) useDraftCopies.setState({ copies: state.copies ?? {} });
     saveStatus(id, false);
     if (move) useDrafts.setState({ moves: state.moves ?? {} });
-    return true;
   } catch {
     // The unsaved local revision still belongs to this window.
+    return;
   }
+  draftSaved(id);
+  return true;
 }
 
 /** Called under the shared writing lock, before the first RPC. Never replace
@@ -483,19 +485,26 @@ window.addEventListener("storage", (event) => {
     const value = after.text[id] ?? "";
     const mark = after.marks[id];
     const stamp = after.stamps?.[id];
-    if (was === value && sameMark(before.marks[id], mark) && before.stamps?.[id] === stamp) continue;
+    if (was === value && sameMark(before.marks[id], mark) && before.stamps?.[id] === stamp) {
+      // Finishing a syllable can change only whether the saved text covers a recovery copy.
+      if (before.inputs?.[id] !== after.inputs?.[id]) draftSaved(id);
+      continue;
+    }
     const held = text[id] ?? "";
     const input = activeEditors.get(id);
     if (input && !value && was && before.stamps?.[id]) input.cleared = before.stamps[id];
+    if (wasDeleted(id)) continue;
     if (
-      wasDeleted(id) ||
       held !== was ||
       queued(id) ||
       composingDrafts.has(id) ||
-      (before.stamps?.[id] && before.stamps[id] !== stamps[id])
-    )
+      (before.stamps?.[id] && before.stamps[id] !== stamps[id]) ||
+      (held === value && sameMark(marks[id], mark) && stamps[id] === stamp)
+    ) {
+      // The editor keeps its branch. The shared draft may no longer hold a recovery copy.
+      draftSaved(id);
       continue;
-    if (held === value && sameMark(marks[id], mark) && stamps[id] === stamp) continue;
+    }
     synchronized.set(id, { text: value, stamp });
     localEdits.delete(id);
     if (stamp) next.stamps[id] = stamp;
