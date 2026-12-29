@@ -437,15 +437,23 @@ fn a_paste_that_never_left_is_tried_again_and_one_that_may_have_is_not() {
             let mut watcher = crate::watch::Watcher::new(&f.svc).expect("patterns");
             fail_tmux(Some("load-buffer"));
             settle(&f, &mut watcher, capture!("idle-after-trust"), start).await;
-            // tmux's own buffer is dropped after a failed paste.
+            // A failed load may leave no buffer. Check its name and delete it in the
+            // same command group so a missing name cannot delete another buffer.
             assert_eq!(
                 calls(),
                 [
                     "list-sessions",
                     "capture-pane",
                     "load-buffer",
-                    "delete-buffer"
+                    "show-buffer"
                 ]
+            );
+            let name = fs::read_to_string(idle_pane::fake("failed-buffer")).expect("load name");
+            assert!(!name.is_empty());
+            let args = fs::read_to_string(idle_pane::fake("show-args")).expect("show arguments");
+            assert_eq!(
+                args.split_terminator('\0').collect::<Vec<_>>(),
+                ["-b", &name, ";", "delete-buffer", "-b", &name]
             );
             let held = f.task().await;
             assert_eq!(delivery(&held), Some(InstructionDelivery::Queued));
