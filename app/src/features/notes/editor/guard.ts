@@ -8,6 +8,7 @@ import {
   EditorState,
   type Extension,
   Facet,
+  type Range,
   RangeSet,
   type RangeValue,
   StateEffect,
@@ -155,6 +156,18 @@ export function drawn<T>(field: StateField<T>, read: (value: T) => DecorationSet
   return EditorView.decorations.compute([field], (state) =>
     safely(state, () => read(state.field(field)), Decoration.none),
   );
+}
+
+/** Only points that stay empty across edits and have no height or line break hints. */
+export function inlinePoint({ from, to, value }: Range<Decoration>): boolean {
+  if (!value.point || from !== to || value.spec.block || value.startSide !== value.endSide) return false;
+  const widget: WidgetType | undefined = value.spec.widget;
+  return !widget || (widget.estimatedHeight === -1 && widget.lineBreaks === 0);
+}
+
+/** Supply the same immutable points after height comparison. CodeMirror handles folds and offscreen selections. */
+export function drawnInline<T>(field: StateField<T>, read: (value: T) => DecorationSet): Extension {
+  return EditorView.decorations.of((view) => safely(view.state, () => read(view.state.field(field)), Decoration.none));
 }
 
 /** CodeMirror refuses these from a plugin, in the middle of drawing. */
