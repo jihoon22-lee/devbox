@@ -1,5 +1,15 @@
 import { create } from "zustand";
-import { DRAFT_KEY, type DraftCopies, type MoveCopy, type Stored, sameMove, stored, without } from "./draftStorage";
+import type { Input } from "./draftInput";
+import {
+  checkedDrafts,
+  DRAFT_KEY,
+  type DraftCopies,
+  type MoveCopy,
+  type Stored,
+  sameMove,
+  stored,
+  without,
+} from "./draftStorage";
 import { writing } from "./writing";
 
 export type Base = {
@@ -15,37 +25,69 @@ export type Base = {
     accepted?: boolean;
   };
 };
-export const useDraftCopies = create<{ copies: DraftCopies; failed: Record<string, boolean> }>(() => ({
+export const useDraftCopies = create<{
+  copies: DraftCopies;
+  failed: Record<string, boolean>;
+  waiting: Map<string, ReadonlyMap<string, string>>;
+}>(() => ({
   copies: stored()?.copies ?? {},
   failed: {},
+  waiting: new Map(),
 }));
 
-// A read, including adopting another window's version, cannot settle an
-// unsaved selection. Only a verified write, receipt or task deletion can.
-const waiting = new Map<string, Map<string, string>>();
+// Merely adopting another window's draft cannot settle an unsaved selection.
+// A matching copy, a receipt or a task deletion can.
+const waiting = () => useDraftCopies.getState().waiting;
 export const pendingCopies = {
-  has: (id: string) => waiting.has(id),
-  tasks: () => [...waiting.keys()],
+  has: (id: string) => waiting().has(id),
+  tasks: () => [...waiting().keys()],
   remember(id: string, stamp: string, text: string) {
-    const words = waiting.get(id) ?? new Map<string, string>();
-    words.set(stamp, text);
-    waiting.set(id, words);
+    const words = new Map(waiting().get(id)).set(stamp, text);
+    useDraftCopies.setState({ waiting: new Map(waiting()).set(id, words) });
   },
   forget(id: string, stamp?: string) {
-    const words = waiting.get(id);
-    if (stamp) words?.delete(stamp);
-    if (!stamp || !words?.size) waiting.delete(id);
+    const words = waiting().get(id);
+    if (!words || (stamp && !words.has(stamp))) return;
+    const next = new Map(waiting());
+    if (stamp && words.size > 1) {
+      const rest = new Map(words);
+      rest.delete(stamp);
+      next.set(id, rest);
+    } else next.delete(id);
+    useDraftCopies.setState({ waiting: next });
+    return true;
   },
-  write(id: string, state: Stored, verify = false) {
+  confirm(id: string, stamp: string, local?: string, saved?: string) {
+    if (pendingCopies.forget(id, stamp) && (!local || local === saved)) saveStatus(id, false);
+  },
+  // A failed readback can hide a successful write. A peer can even dismiss
+  // that exact copy before this window is able to read storage again.
+  observe(before: Stored, after: Stored, local: Record<string, string>) {
+    for (const [id, words] of waiting()) {
+      for (const [stamp, text] of words) {
+        const known = (state: Stored) =>
+          state.cleared?.[id] === stamp ||
+          state.inputs?.[id] === "!" + stamp ||
+          state.copies?.[id]?.some((item) => item.stamp === stamp && item.text === text);
+        if (known(before) || known(after)) pendingCopies.confirm(id, stamp, local[id], after.stamps?.[id]);
+      }
+    }
+    if (before.copies || after.copies) useDraftCopies.setState({ copies: (checkedDrafts() ?? after).copies ?? {} });
+  },
+  write(id: string, state: Stored, verify = false, input?: Input, current = true) {
+    const firstCopy =
+      input && !input.saved && !input.copied && state.copies?.[id]?.some((copy) => copy.owner === input.owner);
     const raw = JSON.stringify({ state, version: 0 });
     localStorage.setItem(DRAFT_KEY, raw);
-    if ((verify || waiting.has(id)) && localStorage.getItem(DRAFT_KEY) !== raw) return false;
-    waiting.delete(id);
+    if ((verify || firstCopy || (current && pendingCopies.has(id))) && localStorage.getItem(DRAFT_KEY) !== raw)
+      return false;
+    if (firstCopy) input.copied = true;
+    if (current) pendingCopies.forget(id);
     return true;
   },
   // Under the draft lock. Leave the winning text, marker and command intact.
   adopt(id: string) {
-    if (!waiting.has(id)) return;
+    if (!pendingCopies.has(id)) return;
     try {
       const state = stored();
       if (!state) return;
@@ -85,11 +127,12 @@ function retrySelection(id: string, state: Stored, prior: Stored, seen: Base) {
 /** Reading the latest value under a lock does not mean the editor has seen it.
  * Save the displaced text in the same write as the keystroke, never concatenate
  * unseen words with the user's next instruction. */
-export function keepPeer(id: string, state: Stored, prior: Stored, base?: Base, seen?: Base) {
+export function keepPeer(id: string, state: Stored, prior: Stored, base?: Base, seen?: Base, current = true) {
   // Empty local and stored drafts can compare equal even while a selection
   // is waiting. A new composition or a quote must save it too.
   const text = prior.text[id];
-  const unsaved = waiting.get(id);
+  // An older queued edit cannot publish a selection from a later revision.
+  const unsaved = current && waiting().get(id);
   if (unsaved) {
     for (const [stamp, words] of unsaved) {
       if (stamp === prior.cleared?.[id] || prior.inputs?.[id] === "!" + stamp) continue;
@@ -156,7 +199,7 @@ export function protectSelection(id: string, state: Stored, owner: string, { tex
 }
 
 export function saveStatus(id: string, failed: boolean) {
-  failed ||= waiting.has(id);
+  failed ||= pendingCopies.has(id);
   const state = useDraftCopies.getState();
   if (!!state.failed[id] !== failed)
     useDraftCopies.setState({ failed: failed ? { ...state.failed, [id]: true } : without(state.failed, id) });
@@ -202,6 +245,8 @@ export function dismissCopy(id: string, copy: MoveCopy) {
     if (!Object.keys(state.copies).length) delete state.copies;
     try {
       localStorage.setItem(DRAFT_KEY, JSON.stringify({ state, version: 0 }));
+      const stamp = items.find((item) => sameMove(item, copy))?.stamp;
+      if (stamp) pendingCopies.forget(id, stamp);
       useDraftCopies.setState({ copies: state.copies ?? {} });
       return true;
     } catch {

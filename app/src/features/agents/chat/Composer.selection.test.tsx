@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import { useDraftCopies } from "../detail/draftCopies";
 import { DRAFT_KEY, stored } from "../detail/draftStorage";
 import {
@@ -13,6 +13,7 @@ import {
   useDrafts,
   useSending,
 } from "../detail/drafts";
+import { OtherDrafts } from "../detail/OtherDrafts";
 import { writing } from "../detail/writing";
 import { markDeleted, useDeleted } from "../history/deleted";
 import { chatTask } from "../test-fixtures";
@@ -104,11 +105,7 @@ test("switching tasks after a failed edit retains the unsaved selection and the 
   const chat = await mount();
   const previous = "저장본";
   chat.type(previous);
-  const set = Storage.prototype.setItem;
-  const quota = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
-    if (key === DRAFT_KEY) throw new DOMException("quota", "QuotaExceededError");
-    set.call(this, key, value);
-  });
+  const quota = fillStorage();
   const local = previous + " + 미저장 문장";
   chat.type(local);
   await act(async () => navigator.locks.request(DRAFT_KEY, () => {}));
@@ -158,6 +155,139 @@ function replaceSelection(letter: string) {
   fireEvent.compositionStart(view.contentDOM);
   composeText(letter, end);
 }
+
+function refuseRead(after?: string) {
+  const read = Storage.prototype.getItem;
+  return vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, key) {
+    const raw = read.call(this, key);
+    if (key === DRAFT_KEY && (!after || raw?.includes(after))) throw new DOMException("denied", "SecurityError");
+    return raw;
+  });
+}
+
+test.each(["read", "lock"])("a denied %s cannot lose a pending selection on switching tasks", async (kind) => {
+  const chat = await mount();
+  const denied =
+    kind === "read" ? refuseRead() : vi.spyOn(navigator.locks, "request").mockRejectedValue(new Error("denied"));
+  try {
+    chat.type(original);
+    const stamp = stampOf("c");
+    await act(async () => {});
+    expect(useDraftCopies.getState().failed.c).toBe(true);
+    replaceSelection("");
+    chat.show({ task: chatTask("d") });
+    await act(async () => {});
+    chat.show({});
+    expect(boxText()).toBe("");
+    expect(useDraftCopies.getState().failed.c).toBe(true);
+    denied.mockRestore();
+    chat.type("새 글");
+    await flush();
+    expect(stored()?.copies?.c).toMatchObject([{ text: original, stamp }]);
+    expect(stored()?.text.c).toBe("새 글");
+    expect(useDraftCopies.getState().failed.c).toBeFalsy();
+    expect(chat.wire.requests("agents.submit")).toHaveLength(0);
+  } finally {
+    denied.mockRestore();
+    act(() => dropDrafts(new Set(["c"])));
+    await flush();
+  }
+});
+
+test.each(["saved", "accepted", "edited", "dropped"])(
+  "only a click copies a pending original until %s",
+  async (kind) => {
+    const chat = await mount();
+    const quota = fillStorage();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+    const review = within(render(<OtherDrafts id="c" />).container);
+    try {
+      chat.type(original);
+      await flush();
+      const stamp = stampOf("c");
+      const version = draftOf("c").version;
+      replaceSelection("");
+      chat.show({ task: chatTask("d") });
+      await flush();
+      chat.show({});
+      expect(review.getByRole("alert")).toHaveTextContent("이 글은 이 창에만 있습니다");
+      const notice = review.getByText("아직 저장하지 못한 초안");
+      fireEvent.click(notice);
+      expect(review.getByText(original)).toBeVisible();
+      expect(review.queryByText("이 보관본만 지우기")).toBeNull();
+      expect(writeText).not.toHaveBeenCalled();
+      await act(async () => {
+        fireEvent.click(review.getByRole("button", { name: "저장하지 못한 글 복사" }));
+      });
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(original);
+      expect(boxText()).toBe("");
+      expect(stored()?.copies?.c).toBeUndefined();
+      if (kind === "edited") {
+        chat.type("다른 미저장 글");
+        await flush();
+      }
+      quota.mockRestore();
+      if (kind === "dropped") act(() => dropDrafts(new Set(["c"])));
+      else if (kind === "accepted" || kind === "edited")
+        await act(async () => {
+          await writing(() => takeSent("c", original, version, stamp));
+        });
+      else chat.type("다음 글");
+      await flush();
+      expect(notice).not.toBeInTheDocument();
+      if (kind === "edited") expect(review.getByRole("alert")).toHaveTextContent("초안을 저장하지 못했습니다");
+      else expect(review.queryByRole("alert")).toBeNull();
+      expect(!!useDraftCopies.getState().failed.c).toBe(kind === "edited");
+      expect(review.queryAllByText(original)).toHaveLength(kind === "saved" ? 1 : 0);
+      expect(stored()?.copies?.c?.map((item) => item.text) ?? []).toEqual(kind === "saved" ? [original] : []);
+      expect(chat.wire.requests("agents.submit")).toHaveLength(0);
+    } finally {
+      quota.mockRestore();
+      vi.unstubAllGlobals();
+      act(() => dropDrafts(new Set(["c"])));
+      await flush();
+    }
+  },
+);
+
+test.each(["seen", "denied", "deleted"])("a peer reveals a copy after a failed readback (%s)", async (kind) => {
+  const chat = await mount();
+  const review = within(render(<OtherDrafts id="c" />).container);
+  const quota = fillStorage();
+  chat.type(original);
+  await flush();
+  replaceSelection("");
+  quota.mockRestore();
+  const read = Storage.prototype.getItem;
+  const denied = refuseRead(original);
+  try {
+    chat.show({ task: chatTask("d") });
+    await flush();
+    expect(review.getByText("아직 저장하지 못한 초안")).toBeVisible();
+    const key = DRAFT_KEY;
+    const oldValue = read.call(localStorage, key)!;
+    const state = { ...JSON.parse(oldValue).state, text: { d: "다른 작업" } };
+    expect(state.copies.c).toMatchObject([{ text: original }]);
+    if (kind !== "denied") denied.mockRestore();
+    if (kind === "deleted") delete state.copies;
+    const newValue = JSON.stringify({ state, version: 0 });
+    localStorage.setItem(key, newValue);
+    act(() => void window.dispatchEvent(new StorageEvent("storage", { key, oldValue, newValue })));
+    denied.mockRestore();
+    chat.show({});
+    expect(review.queryByText("아직 저장하지 못한 초안")).toBeNull();
+    expect(review.queryAllByText(original)).toHaveLength(kind === "deleted" ? 0 : 1);
+    expect(review.queryByRole("alert")).toBeNull();
+    chat.type("새 글");
+    await flush();
+    expect(stored()?.copies?.c?.map((item) => item.text) ?? []).toEqual(kind === "deleted" ? [] : [original]);
+  } finally {
+    denied.mockRestore();
+    act(() => dropDrafts(new Set(["c"])));
+    await flush();
+  }
+});
 
 test.each(["two", "full", "acceptFirst", "acceptPrevious"])(
   "separate interruptions during a storage failure protect every unsent selection (%s)",
@@ -213,6 +343,47 @@ test.each(["two", "full", "acceptFirst", "acceptPrevious"])(
     expect(chat.wire.requests("agents.submit")).toHaveLength(0);
   },
 );
+
+test("queued earlier edits cannot duplicate an interrupted selection", async () => {
+  const chat = await mount();
+  await navigator.locks.request(DRAFT_KEY, () => {
+    chat.type("먼저 입력한 글");
+    chat.type(original);
+    replaceSelection("ㅎ");
+    chat.show({ task: chatTask("d") });
+  });
+  await flush();
+  expect(stored()?.text.c).toBe("ㅎ");
+  expect(stored()?.copies?.c?.map((item) => item.text)).toEqual([original]);
+});
+
+test.each(["ignored", "readback"])("the first local copy needs verification (%s)", async (kind) => {
+  const chat = await mount();
+  const quota = fillStorage();
+  chat.type(original);
+  await flush();
+  const stamp = stampOf("c");
+  replaceSelection("");
+  if (kind === "ignored") quota.mockImplementation(() => {});
+  else quota.mockRestore();
+  const denied = refuseRead(original);
+  composeText("하");
+  denied.mockRestore();
+  chat.show({ task: chatTask("d") });
+  await flush();
+  chat.show({});
+  quota.mockRestore();
+  expect(!!useDraftCopies.getState().failed.c).toBe(kind === "ignored");
+  expect(useDraftCopies.getState().waiting.has("c")).toBe(kind === "ignored");
+  if (kind === "ignored") chat.type("새 글");
+  else
+    await act(async () => {
+      expect(await writing(() => appendQuote("c", "인용", () => true))).toBe("added");
+    });
+  await flush();
+  expect(stored()?.copies?.c).toMatchObject([{ text: original, stamp }]);
+  expect(useDraftCopies.getState().failed.c).toBeFalsy();
+});
 
 test.each(["letter", "retry", "quote", "return", "compose"])(
   "an empty intermediate letter cannot hide an unsaved selection (%s)",

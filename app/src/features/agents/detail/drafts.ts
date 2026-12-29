@@ -11,6 +11,7 @@ import {
   finishInput,
   type Input,
   recordInput,
+  releaseEditor,
   type Syllable,
 } from "./draftInput";
 import {
@@ -39,6 +40,7 @@ import {
   without,
 } from "./draftStorage";
 import { omit, safeStorage } from "./storage";
+import { draftSaved, writing, writingNow } from "./writing";
 
 export {
   appended,
@@ -55,8 +57,6 @@ export {
   sameMove,
   samePictures,
 } from "./draftStorage";
-
-import { draftSaved, writing, writingNow } from "./writing";
 
 /** The value last taken from or successfully written to the shared store. */
 const synchronized = new Map<string, Base>();
@@ -78,12 +78,11 @@ const editing = (id: string) => composingDrafts.has(id) || queued(id) || pending
 
 /** Reconcile any reply or edit skipped while the editor was composing. */
 export function finishEditorInput(id: string, input: Input) {
-  if (activeEditors.get(id) !== input) return;
-  activeEditors.delete(id);
-  composingDrafts.delete(id);
   const { text, version: revision } = draftOf(id);
   const now = { text, stamp: stampOf(id) };
-  const stillHere = () => revision === draftOf(id).version && !!draftOf(id).text;
+  if (!releaseEditor(id, input, now, synchronized.get(id))) return;
+  composingDrafts.delete(id);
+  const stillHere = () => revision === draftOf(id).version && (!!text || pendingCopies.has(id));
   finishWriting(id, stillHere, () => {
     // A drop removes the revision while this callback waits for the lock.
     if (wasDeleted(id) || draftOf(id).version < revision) return;
@@ -99,6 +98,7 @@ export function finishEditorInput(id: string, input: Input) {
     const action = ending(input, now, { text: value, stamp, cleared: saved.cleared?.[id] }, seen?.text);
     if (action.append) return useDrafts.getState().set(id, action.append, saved);
     if (action.commit) return saveStatus(id, !store(id, useDrafts.getState(), { base: input, verify: true }));
+    if (stamp && stamp === now.stamp && value === text && stamp !== seen?.stamp) synchronized.set(id, now);
     if (!action.adopt) return;
     pendingCopies.adopt(id);
     synchronized.set(id, { text: value, stamp });
@@ -114,7 +114,6 @@ export function finishEditorInput(id: string, input: Input) {
   });
 }
 
-// `safeStorage` always exists: its getter does not throw.
 const kept = safeStorage!;
 
 interface Change {
@@ -315,7 +314,8 @@ function store(
     marks: filled(withMark(others.marks, id, marks[id]), texts),
   };
   if (!Object.keys(state.stamps ?? {}).length) delete state.stamps;
-  keepPeer(id, state, others, base, synchronized.get(id));
+  const current = (localEdits.get(id)?.order ?? 0) <= order;
+  keepPeer(id, state, others, base, synchronized.get(id), current);
   recordInput(state, id, composing?.initial, cleared, others, revert);
   if (consumed) state.cleared = { ...state.cleared, [id]: consumed };
   const attempt = state.cliAttempts?.[id];
@@ -334,7 +334,7 @@ function store(
   if (!Object.keys(state.moves ?? {}).length) delete state.moves;
   if (!Object.keys(state.alternatives ?? {}).length) delete state.alternatives;
   try {
-    if (!pendingCopies.write(id, state, verify)) return false;
+    if (!pendingCopies.write(id, state, verify, composing?.initial, current)) return false;
     pendingAdditions.delete(id);
     published.set(id, order);
     synchronized.set(id, { text: state.text[id] ?? "", stamp: state.stamps?.[id] });
@@ -524,7 +524,7 @@ window.addEventListener("storage", (event) => {
     changed = true;
   }
   if (changed) useDrafts.setState(next);
-  if (before.copies || after.copies) useDraftCopies.setState({ copies: stored()?.copies ?? {} });
+  pendingCopies.observe(before, after, stamps);
   if (JSON.stringify(before.cliAttempts) !== JSON.stringify(after.cliAttempts))
     useDrafts.setState({ cliAttempts: stored()?.cliAttempts });
   if (JSON.stringify(before.moves) !== JSON.stringify(after.moves))

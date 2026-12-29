@@ -17,6 +17,7 @@ export type Input = {
   stamp?: string;
   editor?: boolean;
   saved?: boolean;
+  copied?: boolean;
   interrupted?: boolean;
   dropped?: boolean;
   cleared?: string;
@@ -85,7 +86,7 @@ export function acknowledgeInput(id: string, stamp?: string, seen?: Base, local?
   try {
     const active = activeEditors.get(id);
     if (active?.stamp === stamp) active.accepted = true;
-    pendingCopies.forget(id, stamp);
+    pendingCopies.confirm(id, stamp, local, seen?.stamp);
     if (seen?.stamp === stamp && local !== stamp && useDraftCopies.getState().failed[id]) seen.accepted = true;
     const retry = seen?.retry?.original === stamp ? seen.retry : undefined;
     if (retry) retry.accepted = true;
@@ -224,6 +225,33 @@ function retryWrite(seen: Base, initial: Input, interrupted: boolean) {
   return { retry: interrupted ? { base: initial } : { revert: initial.stamp ?? "" } };
 }
 
+function localSelection(initial: Input, seen?: Base) {
+  return (
+    initial.text &&
+    initial.stamp &&
+    !initial.saved &&
+    !initial.copied &&
+    seen?.stamp !== initial.stamp &&
+    seen?.retry?.original !== initial.stamp
+  );
+}
+
+// Closing the editor gives up its last reference to the selected words.
+// Neither the writing lock nor even a read of storage is guaranteed.
+export function releaseEditor(id: string, initial: Input, now: Input, seen?: Base) {
+  if (activeEditors.get(id) !== initial) return false;
+  activeEditors.delete(id);
+  if (
+    initial.interrupted &&
+    !initial.accepted &&
+    initial.stamp &&
+    localSelection(initial, seen) &&
+    !inserted(initial.text, now.text)
+  )
+    pendingCopies.remember(id, initial.stamp, initial.text);
+  return true;
+}
+
 /** Finish under the draft lock. A failed cancellation can leave our own
  * intermediate letter in storage. Never mistake a peer's edit for it. */
 export function finishInput(id: string, initial: Input, now: Input, seen?: Base) {
@@ -233,11 +261,23 @@ export function finishInput(id: string, initial: Input, now: Input, seen?: Base)
     const stamp = initial.stamp ?? "";
     // On an older draft the first cancellation assigns its first UUID.
     const cancelled = now.text === initial.text && (!initial.stamp || now.stamp === initial.stamp);
-    const interrupted =
-      !!initial.interrupted && !cancelled && !initial.accepted && !(state && accepted(state, id, initial));
+    const sent = initial.accepted || (state && accepted(state, id, initial));
+    const interrupted = !!initial.interrupted && !cancelled && !sent;
+    // The first readback may have failed after the copy reached storage.
+    const copied =
+      interrupted &&
+      pendingCopies.has(id) &&
+      state?.copies?.[id]?.some(
+        (copy) => copy.owner === initial.owner && copy.stamp === stamp && copy.text === initial.text,
+      );
+    if (stamp && (sent || copied)) pendingCopies.confirm(id, stamp, now.stamp, state?.stamps?.[id]);
     // The same task can stay open without the editor. Reveal its durable
     // copy even if the last letter still needs a retry under this lock.
-    if (interrupted && state && useDraftCopies.getState().copies[id]?.some((copy) => copy.owner === initial.owner))
+    if (
+      interrupted &&
+      state &&
+      (copied || useDraftCopies.getState().copies[id]?.some((copy) => copy.owner === initial.owner))
+    )
       useDraftCopies.setState({ copies: state.copies ?? {} });
     // The cancelled selection can still be on screen after a failed
     // restore. A second interrupted replacement still needs that copy.
@@ -251,20 +291,12 @@ export function finishInput(id: string, initial: Input, now: Input, seen?: Base)
       )
     )
       pending.displaced = "stored";
-    // Several selections can be interrupted before there is room to save.
-    // Keep only displaced local revisions, never intermediate IME events.
     else if (
       interrupted &&
-      initial.text &&
-      initial.stamp &&
-      !initial.saved &&
-      (!initial.owner || state?.inputOwners?.[id] !== initial.owner) &&
-      seen?.stamp !== initial.stamp &&
-      pending?.original !== initial.stamp
-    ) {
-      if (!inserted(initial.text, now.text)) pendingCopies.remember(id, initial.stamp, initial.text);
+      localSelection(initial, seen) &&
+      (!initial.owner || state?.inputOwners?.[id] !== initial.owner)
+    )
       return { retry: { base: initial } };
-    }
     if (
       interrupted &&
       initial.text &&
