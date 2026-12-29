@@ -15,6 +15,8 @@ import { useNoteViews } from "./noteViews";
 import { NotesSession } from "./session";
 import { drawLines, NotesWire } from "./test-wire";
 import * as places from "./viewPlace";
+// Keep Vite's first transform of the editor outside the wait for an editable note.
+import "./NoteBody";
 
 Object.defineProperties(Range.prototype, {
   getClientRects: { configurable: true, value: () => [] },
