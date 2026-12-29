@@ -1,6 +1,6 @@
 import { syntaxTree } from "@codemirror/language";
 import type { Extension } from "@codemirror/state";
-import { quiet } from "../../documents/composition";
+import { EditorView } from "@codemirror/view";
 import { apart } from "./apart";
 import { blockKeys } from "./blockKeys";
 import { blocks } from "./blocks";
@@ -13,6 +13,7 @@ import { links } from "./links";
 import { look } from "./look";
 import { marks } from "./marks";
 import { near } from "./near";
+import { restoredLetter } from "./restoredLetter";
 import { slash } from "./slash";
 import { tableKeys } from "./table/keys";
 
@@ -32,12 +33,14 @@ export const editLayer: Extension = [
   near,
   look,
   handles,
+  restoredLetter,
+  EditorView.scrollHandler.of((view) => {
+    // A heading jump can carry only a scroll effect, consumed during the pending measure.
+    view.plugin(restoredLetter)?.release();
+    return false;
+  }),
   listener((update) => {
-    if (!update.heightChanged || update.docChanged || update.selectionSet) return;
-    const { view, startState, state } = update;
-    if (syntaxTree(startState) === syntaxTree(state) || !quiet(view) || !view.scrollDOM.clientHeight) return;
-    // A late parse can replace many lines above the viewport. Finish CodeMirror's pending
-    // scroll correction before paint. It discards the old anchor if the user already scrolled.
-    view.lineBlockAtHeight(0);
+    if (update.docChanged || update.selectionSet || syntaxTree(update.startState) === syntaxTree(update.state)) return;
+    update.view.plugin(restoredLetter)?.afterParse(update.heightChanged);
   }),
 ];

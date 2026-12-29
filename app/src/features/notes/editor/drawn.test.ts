@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { ensureSyntaxTree } from "@codemirror/language";
-import { EditorState, RangeSet } from "@codemirror/state";
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
+import { Compartment, EditorState, RangeSet } from "@codemirror/state";
 import { drawSelection, EditorView } from "@codemirror/view";
 import { afterEach, expect, test, vi } from "vitest";
 import { watchComposition } from "../../documents/composition";
 import { noteLanguage } from "../markdown/language";
-import { blocks, drawnAt } from "./blocks";
+import { editorPlace, keepPlace } from "../viewPlace";
+import { blocks, drawnAt, hiddenAt } from "./blocks";
 import { DatabaseBox } from "./drawn/database";
 import { setFold } from "./folds";
 import { editLayer } from "./index";
@@ -232,23 +233,71 @@ test("typing leaves distant line and copy decorations separate from block replac
   }
 });
 
+test("watching for wheel and touch never blocks scrolling and ends with the edit layer", () => {
+  const slot = new Compartment();
+  const view = new EditorView({ parent: document.body, doc: "글", extensions: [language, slot.of([])] });
+  try {
+    const add = vi.spyOn(view.dom, "addEventListener");
+    const remove = vi.spyOn(view.dom, "removeEventListener");
+    view.dispatch({ effects: slot.reconfigure(editLayer) });
+    view.dispatch({ effects: slot.reconfigure([]) });
+    for (const name of ["wheel", "touchstart"]) {
+      const watched = add.mock.calls.find(([type]) => type === name);
+      expect(watched?.[2]).toMatchObject({ capture: true, passive: true });
+      expect(remove).toHaveBeenCalledWith(name, watched?.[1], watched?.[2]);
+    }
+  } finally {
+    view.destroy();
+  }
+});
+
 test.each([
-  ["still", 160],
-  ["still", 15],
-  ["scrolled", 160],
-  ["scrolled", 15],
-  ["composing", 160],
-  ["composing", 15],
-] as const)("a late parse above the restored heading while %s (%i lines)", (action, lines) => {
+  ["still", 160, 0],
+  ["still", 15, 0],
+  ["restored", 160, 14],
+  ["restored", 15, -51],
+  ["gap", 15, 14],
+  ["gapScroll", 15, 14],
+  ["gapSelection", 15, 14],
+  ["gapStillMissing", 15, 14],
+  ["gapParse", 15, 14],
+  ["gapParseScroll", 15, 14],
+  ["gapParseSelection", 15, 14],
+  ["gapParseMissing", 15, 14],
+  ["foldTitle", 15, 14],
+  ["foldBody", 15, -35],
+  ["restoreFocus", 15, 14],
+  ["focus", 15, 14],
+  ["navigate", 15, 14],
+  ["wheel", 15, 14],
+  ["touchstart", 15, 14],
+  ["pointerdown", 15, 14],
+  ["keydown", 15, 14],
+  ["focusout", 15, 14],
+  ["selection", 15, 14],
+  ["scrolled", 160, 14],
+  ["scrolled", 15, -51],
+  ["composing", 160, 14],
+  ["composing", 15, -51],
+] as const)("a late parse above the restored heading while %s (%i lines, %i px)", (action, lines, shift) => {
   // Beyond the initial parse, a tall fence becomes one widget. Both viewports are far from the fence.
   const prefix = "앞 문단\n\n".repeat(640);
   const fence = `~~~mermaid\ngraph TD\n${"  A --> B\n".repeat(lines)}~~~\n\n`;
   const above = prefix + fence + "가운데\n\n".repeat(180);
-  const doc = above + "## 읽던 제목\n\n" + "아래\n\n".repeat(300);
+  const folding = action === "foldTitle" || action === "foldBody";
+  const doc = above + "## 읽던 제목\n\n본문\n\n## 다음 제목\n\n" + "아래\n\n".repeat(300);
+  // Give jsdom a real scroll destination for an effects-only heading jump.
+  const navigate = EditorView.scrollHandler.of((view, range, { yMargin }) => {
+    if (action !== "navigate") return false;
+    const line = view.viewportLineBlocks.find(({ from }) => from === range.head);
+    if (!line) return false;
+    view.scrollDOM.scrollTop = line.top - yMargin;
+    return true;
+  });
   const view = new EditorView({
     parent: document.body,
     doc,
-    extensions: [language, drawSelection(), watchComposition, editLayer],
+    extensions: [language, drawSelection(), watchComposition, editLayer, navigate],
   });
   try {
     const { scrollDOM, contentDOM } = view;
@@ -271,17 +320,86 @@ test.each([
     expect(contentDOM).toHaveTextContent("읽던 제목");
     expect(drawnAt(view.state, prefix.length)).toBeNull();
 
-    if (action === "scrolled") scrollDOM.scrollTop += 900;
-    if (action === "composing") contentDOM.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    // jsdom has no layout. The parser can add heading padding or move the letter
+    // upwards relative to the block CodeMirror anchors. Offsets are in screen pixels.
+    const pos = action === "foldBody" ? doc.indexOf("본문") : at;
+    const zoom = 1.25;
+    const place = { pos, y: 2 + (view.lineBlockAt(pos).top - top()) * zoom };
+    const letter = (scroll: number) =>
+      place.y + (top() - scroll) * zoom + (drawnAt(view.state, prefix.length) ? shift : 0);
+    const gap = action.startsWith("gap");
+    const later = action.startsWith("gapParse");
+    let missing = false;
+    let misses = 0;
+    if (shift) {
+      vi.spyOn(view, "scaleY", "get").mockReturnValue(zoom);
+      const coords = view.coordsAtPos.bind(view);
+      vi.spyOn(view, "coordsAtPos").mockImplementation((pos, side) => {
+        const measured = coords(pos, side);
+        if (pos !== place.pos) return measured;
+        if (!missing) return new DOMRect(0, letter(scrollDOM.scrollTop), 1, 14);
+        misses++;
+        return null;
+      });
+      keepPlace(view, place, action === "restoreFocus");
+    }
+    if (gap) missing = true;
+    else if (folding) view.dispatch({ effects: setFold.of({ at, closed: true }) });
+    else if (action === "focus" || action === "restoreFocus") view.focus();
+    else if (action === "navigate")
+      view.dispatch({ effects: EditorView.scrollIntoView(at, { y: "start", yMargin: 40 }) });
+    else if (action === "scrolled") scrollDOM.scrollTop += 900;
+    else if (action === "composing")
+      contentDOM.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    else if (action === "selection") view.dispatch({ selection: { anchor: 0 } });
+    else if (action !== "still" && action !== "restored") scrollDOM.dispatchEvent(new Event(action, { bubbles: true }));
     const before = scrollDOM.scrollTop;
-    ensureSyntaxTree(view.state, doc.length, 5000);
+    ensureSyntaxTree(view.state, later ? at + 100 : doc.length, 5000);
     view.dispatch({});
     // Read the DOM before another frame or any geometry query that would flush the pending measure.
+    const after = scrollDOM.scrollTop;
     expect(drawnAt(view.state, prefix.length)).not.toBeNull();
-    if (action === "still") {
+    if (folding) expect(hiddenAt(view.state, pos)?.at).toBe(at);
+    if (gap) {
+      // A virtual gap can still occupy the target after the large block correction.
+      expect(misses).toBe(1);
+      expect(Math.abs(top() - after)).toBeLessThanOrEqual(1);
+      if (action === "gapScroll") scrollDOM.scrollTop += 70;
+      if (action === "gapSelection") view.dispatch({ selection: { anchor: 0 } });
+      let stopped = scrollDOM.scrollTop;
+      missing = action === "gapStillMissing" || later;
+      view.lineBlockAtHeight(0);
+      if (later) {
+        // The source line is inside the viewport but has no geometry until the next parse.
+        expect(misses).toBe(2);
+        expect(scrollDOM.scrollTop).toBe(stopped);
+        if (action === "gapParseScroll") scrollDOM.scrollTop += 70;
+        if (action === "gapParseSelection") view.dispatch({ selection: { anchor: 0 } });
+        stopped = scrollDOM.scrollTop;
+        missing = action === "gapParseMissing";
+        const previous = syntaxTree(view.state);
+        ensureSyntaxTree(view.state, doc.length, 5000);
+        view.dispatch({});
+        expect(syntaxTree(view.state)).not.toBe(previous);
+      }
+      const settled = scrollDOM.scrollTop;
+      if (action === "gap" || action === "gapParse") {
+        expect(Math.abs(letter(settled) - place.y)).toBeLessThanOrEqual(1);
+        expect(editorPlace(view)).toEqual(place);
+      } else expect(settled).toBe(stopped);
+      if (missing) {
+        view.lineBlockAtHeight(0);
+        expect(misses).toBe(later ? 3 : 2);
+      }
+    } else if (action === "restored" || action === "foldTitle" || action === "restoreFocus") {
+      expect(Math.abs(letter(after) - place.y)).toBeLessThanOrEqual(1);
+      expect(editorPlace(view)).toEqual(place);
+    } else if (action === "scrolled" || action === "composing") {
+      expect(after).toBe(before);
+    } else {
       expect(contentDOM).toHaveTextContent("읽던 제목");
-      expect(Math.abs(top() - scrollDOM.scrollTop)).toBeLessThanOrEqual(1);
-    } else expect(scrollDOM.scrollTop).toBe(before);
+      expect(Math.abs(top() - after - (action === "navigate" ? 40 : 0))).toBeLessThanOrEqual(1);
+    }
     expect(view.state.selection.main.head).toBe(0);
   } finally {
     view.destroy();

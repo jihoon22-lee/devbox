@@ -86,7 +86,7 @@ export function useNoteScreen(path: string, docId: string | undefined, wanted: N
   useLayoutEffect(() => {
     if (!change) return;
     const view = shown && mode !== "read" ? activeEditors.get(shown) : undefined;
-    if (view && change.place) keepPlace(view, change.place);
+    if (view && change.place) keepPlace(view, change.place, change.focus);
     if (!change.focus) return;
     if (mode === "read") reader.current?.focus();
     else view?.focus();

@@ -5,6 +5,7 @@ import { activeEditors } from "../documents/editorStates";
 import { editorText } from "../documents/editorText";
 import { outsideChanges } from "../documents/outsideText";
 import { bySource } from "./blockIndex";
+import { restoredLetter } from "./editor/restoredLetter";
 import { cellPlace, enterTableAt } from "./editor/table/keys";
 import type { ReadBlock } from "./readMarks";
 
@@ -89,10 +90,13 @@ export function placeEffect({ pos, y }: SeenPlace): StateEffect<unknown> {
 }
 
 /** The editor was just put at `place`. */
-export function keepPlace(view: EditorView, place: SeenPlace): void {
+export function keepPlace(view: EditorView, place: SeenPlace, focus = false): void {
   if (enterTableAt(view, place.pos) || !view.scrollDOM.clientHeight) return;
   const { doc, selection } = view.state;
-  inEditor.set(view, { place, seen: topIn(view, place.pos), doc, head: selection.main.head });
+  const seen = topIn(view, place.pos);
+  inEditor.set(view, { place, seen, doc, head: selection.main.head });
+  // A short note may have stopped at the beginning or end before reaching the requested offset.
+  if (Math.abs(seen - place.y) <= SAME) view.plugin(restoredLetter)?.keep(place, focus);
 }
 
 /** One block as it is drawn: screen pixels below the top of the view, and the lines of source in it. */
