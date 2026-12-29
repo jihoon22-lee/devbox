@@ -34,7 +34,15 @@ export const restoredLetter = plugin((view) => {
     true,
   );
   const moved = () => {
-    if (put && put.scroll !== scrollDOM.scrollTop) release();
+    if (!put) return;
+    const top = scrollDOM.scrollTop;
+    if (top === put.scroll) return;
+    // The browser can clamp the old offset before CodeMirror measures a shrinking widget.
+    // A scroll to an already reachable bottom still ends restoration.
+    if (top > put.scroll || put.letter.place.pos !== view.state.selection.main.head) return release();
+    const { scrollHeight, clientHeight } = scrollDOM;
+    if (!clientHeight || top !== scrollHeight - clientHeight) return release();
+    put.scroll = top;
   };
   on(view, scrollDOM, "scroll", moved);
   // During a resize CodeMirror can move the scroll offset to keep the first line in place.

@@ -406,18 +406,22 @@ test.each([
   }
 });
 
+const simpleResizes = ["grow", "shrink", "unplaced", "borrowed", "viewport"] as const;
 const resizeStops = ["scroll", "wheel", "selection", "edit", "composing", "jump"] as const;
 const dualResizes = ["dual", "dualSteps", "dualScroll", "dualReturn", "dualLater", "dualBorrowed"] as const;
-test.each(["grow", "shrink", "unplaced", "borrowed", "viewport", ...resizeStops, ...dualResizes] as const)(
+const endResizes = ["clamp", "clampEvent", "clampScroll", "clampWheel", "clampManual"] as const;
+test.each([...simpleResizes, ...resizeStops, ...dualResizes, ...endResizes] as const)(
   "a database between the top line and the restored cursor resizes without parsing (%s)",
   (action) => {
+    const clamp = action.startsWith("clamp");
+    const shrink = action === "shrink" || clamp;
     const dual = action.startsWith("dual");
     const steps = action === "dualSteps" || action === "dualLater";
     const prefix = "위 문단\n\n".repeat(48);
     const above = prefix + (dual ? "![그림](a.png)\n\n" : "") + "위 문단\n\n".repeat(12);
     const block = '~~~devbox-db\n{"id":"ops"}\n~~~\n\n';
     const pos = above.length + block.length;
-    const doc = above + block + "읽던 글\n\n" + "아래 문단\n\n".repeat(60);
+    const doc = above + block + "읽던 글\n\n" + "아래 문단\n\n".repeat(clamp ? 3 : 60);
     let heights = 0;
     const measured = EditorView.updateListener.of((update) => {
       if (!update.transactions.length && update.heightChanged) heights++;
@@ -434,16 +438,26 @@ test.each(["grow", "shrink", "unplaced", "borrowed", "viewport", ...resizeStops,
       scrollDOM.style.overflowY = "auto";
       contentDOM.style.padding = "0";
       let height = 360;
-      Object.defineProperties(scrollDOM, {
-        clientHeight: { get: () => height },
-        clientWidth: { value: 600 },
-        scrollHeight: { get: () => view.contentHeight },
-      });
       // CodeMirror measures the actual replacement widget. Only the DOM rectangles are synthetic.
-      const first = action === "shrink" ? 196 : 28;
+      const first = shrink ? 196 : 28;
       let size = first;
       let extra = 0;
       const textHeight = (state.doc.lines - 3) * 14;
+      Object.defineProperties(scrollDOM, {
+        clientHeight: { get: () => height },
+        clientWidth: { value: 600 },
+        scrollHeight: { get: () => (clamp ? textHeight + size : view.contentHeight) },
+      });
+      if (clamp) {
+        // A browser enforces the new bottom as soon as the widget shrinks, before CodeMirror measures it.
+        let offset = 0;
+        Object.defineProperty(scrollDOM, "scrollTop", {
+          get: () => Math.min(offset, scrollDOM.scrollHeight - height),
+          set: (y: number) => {
+            offset = Math.max(0, Math.min(y, scrollDOM.scrollHeight - height));
+          },
+        });
+      }
       vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
         if (this === scrollDOM) return new DOMRect(0, 0, 600, height);
         if (this === contentDOM) return new DOMRect(0, -scrollDOM.scrollTop, 600, textHeight + size + extra);
@@ -467,7 +481,12 @@ test.each(["grow", "shrink", "unplaced", "borrowed", "viewport", ...resizeStops,
       if (action === "scroll" || action === "dualScroll") scrollDOM.scrollTop += 28;
       // The native correction will exactly cancel this scroll, before a scroll event arrives.
       if (action === "dualReturn") scrollDOM.scrollTop -= 50;
-      if (action === "wheel") scrollDOM.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, bubbles: true }));
+      if (action === "wheel" || action === "clampWheel")
+        scrollDOM.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, bubbles: true }));
+      if (action === "clampManual") {
+        scrollDOM.scrollTop = scrollDOM.scrollHeight;
+        scrollDOM.dispatchEvent(new Event("scroll"));
+      }
       if (action === "selection") view.dispatch({ selection: { anchor: pos } });
       if (action === "edit") view.dispatch({ changes: { from: doc.length, insert: "!" } });
       if (action === "composing") contentDOM.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
@@ -492,7 +511,14 @@ test.each(["grow", "shrink", "unplaced", "borrowed", "viewport", ...resizeStops,
         }
       }
       if (action === "viewport") height = 420;
-      else size = action === "shrink" ? 28 : 308;
+      else size = shrink ? 28 : 308;
+      if (clamp) {
+        expect(scrollDOM.scrollTop).toBeLessThan(before);
+        expect(scrollDOM.scrollTop).toBe(scrollDOM.scrollHeight - height);
+        if (action === "clampEvent" || action === "clampScroll") scrollDOM.dispatchEvent(new Event("scroll"));
+        if (action === "clampScroll") scrollDOM.scrollTop -= 12;
+      }
+      const clipped = scrollDOM.scrollTop;
       view.requestMeasure();
       view.lineBlockAtHeight(0);
       const after = scrollDOM.scrollTop;
@@ -500,7 +526,8 @@ test.each(["grow", "shrink", "unplaced", "borrowed", "viewport", ...resizeStops,
       expect(heights).toBe(action === "viewport" ? 0 : steps ? 2 : 1);
       if (action === "viewport") expect(reads.mock.calls.some(([at]) => at === pos)).toBe(false);
       expect(top() - blockTop).toBe(size - first + extra);
-      if (action === "grow" || action === "shrink" || action === "dual" || action === "dualSteps") {
+      if (clamp && action !== "clamp" && action !== "clampEvent") expect(after).toBe(clipped);
+      else if (action === "grow" || shrink || action === "dual" || action === "dualSteps") {
         expect(after - before).toBe(size - first + extra);
         expect(editorPlace(view)).toEqual(place);
       } else expect(after - before).toBe(extra + (action === "dualLater" ? 28 : 0));
