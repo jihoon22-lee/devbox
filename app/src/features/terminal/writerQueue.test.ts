@@ -67,7 +67,12 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-async function setup(delayedDetach?: Promise<void>, delayedAttach?: Promise<void>, inputDrain = false) {
+async function setup(
+  delayedDetach?: Promise<void>,
+  delayedAttach?: Promise<void>,
+  inputDrain = false,
+  keys = ["a", "\r"],
+) {
   const leases = new Map<string, { window: string; deliver(frame: Uint8Array): void }>();
   const first = deferred();
   const close = deferred();
@@ -116,7 +121,7 @@ async function setup(delayedDetach?: Promise<void>, delayedAttach?: Promise<void
       accepted.push(window + ":attach");
       if (window === "A") await delayedAttach;
       const result = {
-        streamId: window === "A" ? 1 : 2,
+        streamId: msg.params.id === "other" ? 3 : window === "A" ? 1 : 2,
         cols: 80,
         rows: 24,
         extendedKeys: false,
@@ -141,10 +146,11 @@ async function setup(delayedDetach?: Promise<void>, delayedAttach?: Promise<void
     await settle();
     expect(client.state).toBe("ready");
     const unconfirmed = vi.fn();
+    const write = vi.fn((_bytes: Uint8Array, ack: () => void) => ack());
     const link = new TerminalLink(client, {
       id: "shared",
       readOnly: false,
-      sink: { write: (_bytes, ack) => ack(), reset() {} },
+      sink: { write, reset() {} },
       onInputDropped: vi.fn(),
       onInputUnconfirmed: unconfirmed,
       onState: (state) => {
@@ -166,18 +172,16 @@ async function setup(delayedDetach?: Promise<void>, delayedAttach?: Promise<void
       client.stop();
     });
     await settle();
-    return { client, link, writer, leave, unconfirmed };
+    return { client, link, writer, leave, unconfirmed, write };
   };
   const a = await start(false);
   const b = await start(true);
   expect(accepted).toEqual(["A:attach"]);
-  if (!delayedAttach) {
-    a.link.input("a");
-    a.link.input("\r");
-  }
-  const finish = () =>
-    [...leases.values()].find((lease) => lease.window === "A")!.deliver(streamFrame(1, 1, new Uint8Array()));
-  return { a, b, accepted, first, close, later, notify, finish, confirmInput: () => confirm() };
+  if (!delayedAttach) for (const key of keys) a.link.input(key);
+  const output = (data: Uint8Array, flags = 0) =>
+    [...leases.values()].find((lease) => lease.window === "A")!.deliver(streamFrame(1, flags, data));
+  const finish = (data = new Uint8Array()) => output(data, 1);
+  return { a, b, accepted, first, close, later, notify, output, finish, confirmInput: () => confirm() };
 }
 
 test.each(["take", "unmount"])("%s keeps the writer until both PTY receipt and native close", async (how) => {
@@ -198,6 +202,7 @@ test.each(["take", "unmount"])("%s keeps the writer until both PTY receipt and n
   if (how === "take") confirmInput();
   else close.resolve();
   await settle();
+  expect(a.unconfirmed).not.toHaveBeenCalled();
   expect(accepted).toEqual([...waiting, "A:close", "B:attach", "B:b"]);
 });
 
@@ -244,6 +249,7 @@ test.each(["take", "unmount"])("%s keeps the lock through earlier input and nati
   void a.client.call("system.ping", {}).catch(() => {});
   close.resolve();
   await settle();
+  expect(a.unconfirmed).not.toHaveBeenCalled();
   expect(accepted).toEqual(["A:attach", "A:a", "A:\r", "A:close", "B:attach", "B:b"]);
   await settle(10_000);
   expect(a.client.state).toBe("ready");
@@ -275,6 +281,7 @@ test.each(["failure", "timeout"])("a stalled sender's %s retires only its own le
   first.resolve();
   await settle(200);
   expect(a.client.state).toBe("ready");
+  expect(a.unconfirmed).toHaveBeenCalledOnce();
   expect(accepted).toEqual(["A:attach", "A:detach", "B:attach", "B:b"]);
 });
 
@@ -343,6 +350,7 @@ test.each(["before", "during"])("bridge restart %s a take cannot reuse a lease w
   expect(accepted).toEqual(["A:attach", "B:attach", "B:b"]);
   detach.resolve();
   await settle(10_000);
+  expect(a.unconfirmed).toHaveBeenCalledOnce();
   expect(a.client.state).toBe("ready");
   expect(b.client.state).toBe("ready");
 });
@@ -364,15 +372,133 @@ test("an unanswered writable attach keeps its lock until native retirement after
   expect(accepted.at(-1)).toBe("B:b");
 });
 
-test("a remote FIN still waits for queued terminal input without sending another close", async () => {
-  const { b, accepted, first, finish } = await setup();
+test.each(["take", "unmount", "legacy"])("a remote FIN before %s warns once after the queued input", async (how) => {
+  const { a, b, accepted, first, finish } = await setup(undefined, undefined, how !== "legacy");
   finish();
-  b.writer.take();
+  if (how === "unmount") a.leave();
+  else b.writer.take();
   await settle();
   expect.soft(b.link.inputTarget).toBeUndefined();
+  expect(a.unconfirmed).not.toHaveBeenCalled();
   first.resolve();
   await settle();
   expect(accepted).toEqual(["A:attach", "A:a", "A:\r", "B:attach", "B:b"]);
+  expect(a.unconfirmed).toHaveBeenCalledOnce();
+  expect(b.unconfirmed).not.toHaveBeenCalled();
+});
+
+test.each(["legacy", "renderer", "sent"])("a FIN racing native close checks only pending input (%s)", async (mode) => {
+  const { a, b, accepted, first, close, finish, output } = await setup(undefined, undefined, mode === "renderer");
+  if (mode === "renderer") {
+    a.write.mockImplementationOnce(() => {
+      throw new Error("renderer failed");
+    });
+    output(Uint8Array.of(42)); // Local close without a receipt, even on a capable daemon.
+  }
+  b.writer.take();
+  await settle();
+  expect(a.link.inputTarget).toBeUndefined();
+  if (mode !== "sent") finish();
+  first.resolve();
+  await settle();
+  if (mode === "sent") finish();
+  expect(b.link.inputTarget).toBeUndefined();
+  expect(a.unconfirmed).not.toHaveBeenCalled();
+  close.resolve();
+  await settle();
+  expect(accepted).toEqual(["A:attach", "A:a", "A:\r", "A:close", "B:attach", "B:b"]);
+  expect(a.unconfirmed).toHaveBeenCalledTimes(mode === "sent" ? 0 : 1);
+});
+
+test("a renderer failure on the final frame cannot hide FIN or enqueue another close", async () => {
+  const { a, b, accepted, first, close, finish } = await setup(undefined, undefined, true);
+  a.write.mockImplementationOnce(() => {
+    throw new Error("renderer failed");
+  });
+  finish(Uint8Array.of(42));
+  expect(a.write).toHaveBeenCalledOnce();
+  b.writer.take();
+  await settle();
+  expect(b.link.inputTarget).toBeUndefined();
+  first.resolve();
+  close.resolve();
+  await settle();
+  expect(accepted).toEqual(["A:attach", "A:a", "A:\r", "B:attach", "B:b"]);
+  expect(a.unconfirmed).toHaveBeenCalledOnce();
+});
+
+test("a remote FIN also catches a single key waiting behind a request", async () => {
+  const { a, b, accepted, later, finish } = await setup(undefined, undefined, true, []);
+  void a.client.call("system.ping", {}).catch(() => {});
+  a.link.input("\r");
+  finish();
+  b.writer.take();
+  await settle();
+  expect(b.link.inputTarget).toBeUndefined();
+  later.resolve();
+  await settle();
+  expect(accepted).toEqual(["A:attach", "A:\r", "B:attach", "B:b"]);
+  expect(a.unconfirmed).toHaveBeenCalledOnce();
+});
+
+test("a rejected in-flight key before handoff warns once after native retirement", async () => {
+  const detach = deferred();
+  const { a, b, accepted, first } = await setup(detach.promise, undefined, true, ["a"]);
+  first.reject(new Error("unknown delivery"));
+  await settle();
+  b.writer.take();
+  await settle();
+  expect(b.link.inputTarget).toBeUndefined();
+  expect(a.unconfirmed).not.toHaveBeenCalled();
+  detach.resolve();
+  await settle();
+  expect(accepted).toEqual(["A:attach", "A:detach", "B:attach", "B:b"]);
+  expect(a.unconfirmed).toHaveBeenCalledOnce();
+});
+
+test.each(["take", "unmount"])("%s after a renderer error waits and warns once for lost input", async (how) => {
+  const detach = deferred();
+  const { a, b, accepted, first, output } = await setup(detach.promise, undefined, true);
+  a.write.mockImplementationOnce(() => {
+    throw new Error("renderer failed");
+  });
+  output(Uint8Array.of(42));
+  expect(a.link.inputTarget).toBeUndefined();
+  if (how === "take") b.writer.take();
+  else a.leave();
+  await settle();
+  expect(b.link.inputTarget).toBeUndefined();
+  first.reject(new Error("unknown delivery"));
+  await settle();
+  expect(b.link.inputTarget).toBeUndefined();
+  expect(a.unconfirmed).not.toHaveBeenCalled();
+  detach.resolve();
+  await settle();
+  expect(accepted).toEqual(["A:attach", "A:detach", "B:attach", "B:b"]);
+  expect(a.unconfirmed).toHaveBeenCalledOnce();
+  expect(b.unconfirmed).not.toHaveBeenCalled();
+});
+
+test.each(["empty", "sent"])("FIN with %s input ignores another writer, a request and credit", async (mode) => {
+  const { a, b, first, later, output, finish } = await setup(undefined, undefined, true, mode === "empty" ? [] : ["x"]);
+  await settle();
+  const other = await a.client.openStream(
+    "terminal.attach",
+    { id: "other", cols: 80, rows: 24, readOnly: false },
+    { onData: vi.fn(), onEnd: vi.fn() },
+  );
+  other.write(Uint8Array.of(97)); // "a" blocks only this second stream on A's sender.
+  void a.client.call("system.ping", {}).catch(() => {});
+  output(Uint8Array.of(42)); // Return one byte of credit on the original stream.
+  finish();
+  b.writer.take();
+  await settle();
+  expect(b.link.inputTarget).toBeUndefined();
+  first.resolve();
+  later.resolve();
+  await settle();
+  expect(b.link.inputTarget).toBeDefined();
+  expect(a.unconfirmed).not.toHaveBeenCalled();
 });
 
 test("a stopped provider retries a rejected detach for the same lease without reopening it", async () => {

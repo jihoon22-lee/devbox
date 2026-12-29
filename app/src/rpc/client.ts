@@ -1,4 +1,4 @@
-import { type ClientStream, ClientStreams, type StreamHandlers } from "./client-streams";
+import { type ClientStream, ClientStreams, type InputWrites, type StreamHandlers } from "./client-streams";
 import { decodeFrame, FRAME, jsonFrame } from "./frame";
 import type { Methods, RpcErrorCode, Topics } from "./gen/rpc";
 import { parseServerMessage, type ServerMessage } from "./server-message";
@@ -9,7 +9,7 @@ export interface Transport {
   close(): void;
   /** Drop the current connection and retry with backoff. */
   reconnect?(): void;
-  send(frame: Uint8Array): void;
+  send(frame: Uint8Array, input?: InputWrites): void;
   /** Capture the writer before input or close can synchronously disconnect it. */
   trackClose?(): (() => Promise<void>) | undefined;
   onFrame(cb: (frame: Uint8Array) => void): () => void;
@@ -70,7 +70,7 @@ export class RpcClient {
   welcomeCount = 0;
   daemonId?: string;
   daemonVersion?: string;
-  private streams = new ClientStreams((frame) => this.sendRaw(frame));
+  private streams = new ClientStreams((frame, input) => this.sendRaw(frame, input));
   private nextId = 1;
   private nextSubKey = 1;
   private pending = new Map<number, Pending>();
@@ -238,6 +238,7 @@ export class RpcClient {
     const writer = method === "terminal.attach" && "readOnly" in params && !params.readOnly;
     const waitForClose = writer && this.transport.trackClose?.();
     const entry = this.streams.begin(handlers);
+    if (waitForClose) entry.input = { pending: 0 };
     try {
       let result: Methods[M]["result"];
       try {
@@ -283,9 +284,17 @@ export class RpcClient {
             if (reply?.drained !== true) throw new RpcError("result_unknown");
           }
         } finally {
-          stream.end();
-          if (waitForClose) await waitForClose().finally(() => clearTimeout(deadline));
+          const unwatch = this.streams.watchClosingInput(entry);
+          try {
+            stream.end();
+            if (waitForClose) await waitForClose();
+          } finally {
+            unwatch?.();
+            if (deadline !== undefined) clearTimeout(deadline);
+          }
         }
+        // Report a lost stream or discarded data only after the old native lease is safe to release.
+        if (entry.interruptedInput || entry.input?.pending) throw new RpcError("result_unknown");
       };
       let closing: Promise<void> | undefined;
       return {
@@ -368,10 +377,10 @@ export class RpcClient {
       this.failConnection();
     }
   }
-  private sendRaw(frame: Uint8Array): boolean {
+  private sendRaw(frame: Uint8Array, input?: InputWrites): boolean {
     if (!this.running || !this.live) return false;
     try {
-      this.transport.send(frame);
+      this.transport.send(frame, input);
       return true;
     } catch {
       this.failConnection();

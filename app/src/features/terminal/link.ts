@@ -252,9 +252,8 @@ export class TerminalLink {
               });
             } catch {
               if (!this.current(a)) return;
-              a.closed = true;
-              this.clearTimers();
-              this.close(a.stream);
+              // Detach before close so a later suspend only waits for the tracked close.
+              this.invalidate();
               this.setState("lost");
             }
           },

@@ -181,14 +181,13 @@ export function tauriTransport(): Transport {
       release();
       emit("closed");
     },
-    send(frame) {
+    send(frame, input) {
       const a = attachment;
       if (!active || !a?.open) throw new Error("Tauri transport is not open");
       validateFrame(frame);
       const owned = frame.slice();
-      if (
-        !a.sender?.enqueue(owned, (queued) => invoke("rpc_send", queued, { headers: { "x-devbox-attachment": a.id } }))
-      ) {
+      const headers = { "x-devbox-attachment": a.id };
+      if (!a.sender?.enqueue(owned, (queued) => invoke("rpc_send", queued, { headers }), input)) {
         throw new Error("Tauri transport queue is full");
       }
     },

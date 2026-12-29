@@ -1,4 +1,5 @@
 import { RpcClient, type Transport, type TransportState } from "./client";
+import type { InputWrites } from "./client-streams";
 import { decodeFrame, encodeFrame, FRAME, jsonFrame } from "./frame";
 
 class StreamTransport implements Transport {
@@ -206,6 +207,65 @@ async function terminal(inputDrain: boolean | undefined, readOnly = false, track
   t.deliver({ type: "response", id: t.lastRequest().id, result: { streamId: 9, inputDrain } });
   return { t, c, h, attach, stream: await p };
 }
+
+async function nativeTerminal() {
+  const retire: (() => void)[] = [];
+  const wait = () =>
+    new Promise<void>((resolve) => {
+      retire.push(resolve);
+    });
+  const { t, c, stream } = await terminal(false, false, () => wait);
+  const complete: (() => void)[] = [];
+  const send = t.send.bind(t);
+  t.send = (frame, input?: InputWrites) => {
+    if (input) {
+      input.pending++;
+      complete.push(() => {
+        input.pending--;
+      });
+    }
+    send(frame);
+  };
+  stream.write(Uint8Array.of(1));
+  return { t, c, stream, complete, retire };
+}
+
+test("late retirement after reset cannot erase a new writer waiting on the same stream ID", async () => {
+  const { t, c, stream, complete, retire } = await nativeTerminal();
+  const old = stream.endAndWait!();
+  t.emit("closed");
+  t.emit("open");
+  t.welcome();
+  const opened = c.openStream("terminal.attach", { id: "t", cols: 80, rows: 24, readOnly: false }, handlers());
+  t.response(9);
+  const fresh = await opened;
+  fresh.write(Uint8Array.of(2));
+  const closing = fresh.endAndWait!();
+  complete[0]!();
+  retire[0]!();
+  await expect(old).rejects.toMatchObject({ code: "result_unknown" });
+  t.raw(chunk(9, new Uint8Array(), 1));
+  complete[1]!();
+  retire[1]!();
+  await expect(closing).rejects.toMatchObject({ code: "result_unknown" });
+});
+
+test.each(["end", "wait"])("%s leaves no observer intercepting a new stream's early frames", async (mode) => {
+  const { t, c, stream, complete, retire } = await nativeTerminal();
+  if (mode === "end") stream.end();
+  else {
+    const closing = stream.endAndWait!();
+    complete[0]!();
+    retire[0]!();
+    await closing;
+  }
+  const next = handlers();
+  const opened = c.openStream("debug.echo", { bytes: 1 }, next);
+  t.raw(chunk(9, Uint8Array.of(3)));
+  t.response(9);
+  await opened;
+  expect(next.onData).toHaveBeenCalledOnce();
+});
 
 test("a writable terminal confirms all input before close even with no output credit or native queue", async () => {
   const { t, h, attach, stream } = await terminal(true);

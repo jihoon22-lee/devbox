@@ -1,3 +1,4 @@
+import type { InputWrites } from "./client-streams";
 import { decodeFrame, FRAME, jsonFrame } from "./frame";
 
 const MAX_PENDING = 256;
@@ -10,6 +11,7 @@ interface Credit {
 interface Write {
   frame: Uint8Array;
   credit?: Credit;
+  input?: InputWrites;
   send: (frame: Uint8Array) => Promise<void>;
   pending?: Promise<void>;
   settle?: () => void;
@@ -75,6 +77,7 @@ export function createOrderedSender(onFailure: () => void) {
         return;
       }
       if (stopped) return;
+      if (next.input) next.input.pending--;
       count--;
       bytes -= next.frame.byteLength;
       active = undefined;
@@ -101,7 +104,10 @@ export function createOrderedSender(onFailure: () => void) {
       return tail.pending;
     },
     /** False means the frame was dropped; capacity includes the active invocation. */
-    enqueue(frame: Uint8Array, send: (frame: Uint8Array) => Promise<void>): boolean {
+    enqueue(frame: Uint8Array, send: (frame: Uint8Array) => Promise<void>, input?: InputWrites): boolean {
+      // Count before a synchronous failure can reset the stream. Discarded
+      // writes stay unconfirmed, including the invocation already in flight.
+      if (input) input.pending++;
       if (stopped) return false;
       const credit = creditOf(frame);
       const previous = credit && credits.get(credit.stream);
@@ -123,7 +129,7 @@ export function createOrderedSender(onFailure: () => void) {
         fail();
         return false;
       }
-      const write = { frame, credit, send };
+      const write = { frame, credit, send, input };
       if (credit) credits.set(credit.stream, write);
       else credits.clear();
       pending.push(write);
