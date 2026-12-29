@@ -1,5 +1,5 @@
 import { emitTo, listen } from "@tauri-apps/api/event";
-import { EDITABLE } from "../documents/editorStates";
+import { activeEditors, EDITABLE } from "../documents/editorStates";
 import { noteHandoffTimeout as timeout } from "../documents/effects";
 import { useDocuments } from "../documents/store";
 import { windowId } from "../documents/windowId";
@@ -161,12 +161,22 @@ export function listenNoteHandoff(path: string) {
   let stop: (() => void) | undefined;
   async function respond(message: Request, send: (reply: Reply) => void | Promise<void>) {
     const reply = async (status: Reply["status"]) => send({ id: message.id, label, status });
-    const expected = native ? await nativePopoutLabel("note", path) : popoutLabel("note", path);
-    const route = location.pathname;
-    const current = () =>
-      !disposed && message.label === label && expected === label && location.pathname === route && windowId() === label;
-    if (!current() || decodeURIComponent(route) !== `/popout/note/${path}`) return reply("declined");
+    // A claim can finish before the lazy note body mounts. Reading mode keeps its editor mounted too.
     const key = noteKey(path);
+    const id = useDocuments.getState().find(key)?.id;
+    const editor = id && activeEditors.get(id);
+    if (!id || !editor) return reply("declined");
+    const route = location.pathname;
+    const expected = native ? await nativePopoutLabel("note", path) : popoutLabel("note", path);
+    const current = () =>
+      !disposed &&
+      message.label === label &&
+      expected === label &&
+      location.pathname === route &&
+      windowId() === label &&
+      useDocuments.getState().find(key)?.id === id &&
+      activeEditors.get(id) === editor;
+    if (!current() || decodeURIComponent(route) !== `/popout/note/${path}`) return reply("declined");
     if (message.displayOnly) {
       const docs = useDocuments.getState();
       const doc = docs.find(key);
@@ -184,7 +194,8 @@ export function listenNoteHandoff(path: string) {
       if (status === "unconfirmed") uncertain = true;
       else void reply(status).catch(() => {});
     });
-    return reply(accepted ? "accepted" : uncertain ? "unconfirmed" : "declined");
+    // Unlocking the document can unmount the editor before this reply.
+    return reply(accepted && current() ? "accepted" : uncertain ? "unconfirmed" : "declined");
   }
   if (native) {
     void listen<unknown>(
