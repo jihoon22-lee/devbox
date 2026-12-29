@@ -151,19 +151,16 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn enables_nodelay_on_each_accepted_connection() {
-        let socket = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-            .await
-            .unwrap();
-        let addr = socket.local_addr().unwrap();
+    async fn enables_nodelay_on_each_accepted_connection() -> anyhow::Result<()> {
+        let socket = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+        let addr = socket.local_addr()?;
         let mut listener = connections(socket);
         for _ in 0..2 {
-            let _client = TcpStream::connect(addr).await.unwrap();
+            let _client = TcpStream::connect(addr).await?;
             let (server, _) =
-                tokio::time::timeout(std::time::Duration::from_secs(3), listener.accept())
-                    .await
-                    .unwrap();
-            assert!(server.nodelay().unwrap());
+                tokio::time::timeout(std::time::Duration::from_secs(3), listener.accept()).await?;
+            assert!(server.nodelay()?);
         }
+        Ok(())
     }
 }
