@@ -13,6 +13,7 @@ interface Options {
   sink: TerminalSink;
   onState(state: LinkState, recovering: boolean): void;
   onInputDropped(reason: "connection" | "composition"): void;
+  onInputUnconfirmed?(): void;
 }
 interface Attachment {
   closed: boolean;
@@ -114,17 +115,17 @@ export class TerminalLink {
     if (this.disposed) return;
     this.disposed = true;
     this.off();
-    this.invalidate();
+    this.invalidate(true);
   }
-  /** Stop recovery and input now, then wait for any not-yet-numbered stream
-   * to be closed. A subsequent open begins with a fresh screen. */
+  /** Stop recovery and input now, then wait for pending input and late
+   * attachments to finish closing. A subsequent open starts with a fresh screen. */
   async suspend(): Promise<void> {
     this.started = false;
     // The next writer must publish its own connecting state and input warning
     // even if the previous writer never reached live.
     if (this.state !== "ended") this.state = undefined;
     this.warned = false;
-    this.invalidate();
+    this.invalidate(true);
     // A late open can queue another close while we wait for its stream ID.
     while (this.pending.size) await Promise.allSettled(this.pending);
   }
@@ -152,23 +153,23 @@ export class TerminalLink {
     this.resizeTimer = undefined;
     this.recoveryTimer = undefined;
   }
-  private close(stream: ClientStream | undefined): void {
+  private close(stream: ClientStream | undefined, drain = false): void {
     try {
       if (!this.options.readOnly && stream?.endAndWait) {
-        this.track(stream.endAndWait());
+        this.track(stream.endAndWait({ drain }).catch(() => this.options.onInputUnconfirmed?.()));
       } else stream?.end();
     } catch {
       /* Already disconnected. */
     }
   }
-  private invalidate(): void {
+  private invalidate(drain = false): void {
     this.clearTimers();
     const old = this.attachment;
     this.attachment = undefined;
     if (!old) return;
     old.closed = true;
     old.controller.abort();
-    this.close(old.stream);
+    this.close(old.stream, drain);
   }
   private attachmentLost(a: Attachment): void {
     if (!this.current(a)) return;

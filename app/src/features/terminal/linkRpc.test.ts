@@ -97,6 +97,33 @@ test.each(["cancelled", "late", "unanswered"])(
     f.client.stop();
   },
 );
+test("a suspended terminal never credits stale output while the daemon confirms its last input", async () => {
+  const f = realClientFixture(false, false, true);
+  f.client.start();
+  f.welcome();
+  const opening = f.link.open(80, 24);
+  const id = f.sent.at(-1)!.id;
+  f.receive(jsonFrame({ type: "response", id, result: { streamId: 1, cols: 80, rows: 24, inputDrain: true } }));
+  await opening;
+  f.receive(streamFrame(1, 0, new Uint8Array([65])));
+  f.link.input("a");
+  const done = vi.fn();
+  const closed = f.link.suspend().then(done);
+  const wait = f.sent.at(-1)!;
+  expect(wait.method).toBe("terminal.wait_input");
+  f.done[0]!();
+  f.receive(streamFrame(1, 0, new Uint8Array([66])));
+  await flush();
+  expect(done).not.toHaveBeenCalled();
+  expect(f.sink.write).toHaveBeenCalledOnce();
+  expect(f.sent.some((m) => m.type === "streamCredit")).toBe(false);
+  f.receive(jsonFrame({ type: "response", id: wait.id, result: { drained: true } }));
+  await closed;
+  expect(f.sent.at(-1)).toEqual({ type: "streamClose", stream: 1 });
+  f.link.dispose();
+  f.client.stop();
+});
+
 test("actual RpcClient early data and reset ordering reattach safely without stale credit", async () => {
   const f = realClientFixture();
   f.client.start();

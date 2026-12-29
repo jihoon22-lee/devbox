@@ -9,8 +9,8 @@ export interface ClientStream {
   write(bytes: Uint8Array, options?: { throwOnFailure?: boolean }): void;
   /** Dispose both directions; FIN only ends the peer's output. */
   end(): void;
-  /** End locally and wait for the ordered transport through streamClose, if queued. */
-  endAndWait?(): Promise<void>;
+  /** Confirm pending terminal input on handoff, then wait through the transport close. */
+  endAndWait?(options?: { drain?: boolean }): Promise<void>;
 }
 interface Entry {
   handlers: StreamHandlers;
@@ -18,6 +18,8 @@ interface Entry {
   closed: boolean;
   unacked: number;
   id?: number;
+  wrote?: boolean;
+  drain?: AbortController;
 }
 const WINDOW = 256 * 1024;
 const MAX_EARLY_IDS = 64;
@@ -50,6 +52,10 @@ function notify(callback: () => void): void {
     console.error("RPC stream listener failed", error);
   }
 }
+function notifyEnd(entry: Entry): void {
+  entry.drain?.abort();
+  notify(() => entry.handlers.onEnd());
+}
 
 /** Connection-local ownership; old handles never send on a replacement transport. */
 export class ClientStreams {
@@ -67,6 +73,15 @@ export class ClientStreams {
   }
   current(entry: Entry): boolean {
     return !entry.closed && entry.generation === this.generation;
+  }
+  /** Freeze writes before FIN. A synchronous disconnect must not send a query on the next connection. */
+  endInput(entry: Entry): AbortSignal | undefined {
+    if (!this.current(entry) || entry.id === undefined || !entry.wrote) return;
+    if (entry.drain) return entry.drain.signal;
+    entry.drain = new AbortController();
+    if (!this.send(streamFrame(entry.id, 1, new Uint8Array())) || !this.current(entry))
+      throw new Error("Stream write failed");
+    return entry.drain.signal;
   }
   reject(entry: Entry): void {
     this.opening.delete(entry);
@@ -96,17 +111,18 @@ export class ClientStreams {
       this.deliver(entry, data, early.ended);
     }
     this.clearOrphans();
+    const writable = () => this.current(entry) && !entry.drain;
     return {
       streamId: id,
       write: (bytes, options) => {
         const failed = () => {
           if (options?.throwOnFailure) throw new Error("Stream write failed");
         };
-        if (!this.current(entry)) return failed();
+        if (!writable()) return failed();
+        if (bytes.length) entry.wrote = true;
         for (let offset = 0; offset < bytes.length; offset += MAX_STREAM_CHUNK) {
-          if (!this.current(entry) || !this.send(streamFrame(id, 0, bytes.subarray(offset, offset + MAX_STREAM_CHUNK))))
+          if (!this.send(streamFrame(id, 0, bytes.subarray(offset, offset + MAX_STREAM_CHUNK))) || !writable())
             return failed();
-          if (!this.current(entry)) return failed();
         }
       },
       end: () => {
@@ -115,7 +131,7 @@ export class ClientStreams {
         entry.closed = true;
         this.active.delete(id);
         this.send(jsonFrame({ type: "streamClose", stream: id }, FRAME.control));
-        notify(() => entry.handlers.onEnd());
+        notifyEnd(entry);
       },
     };
   }
@@ -147,13 +163,13 @@ export class ClientStreams {
     this.early.clear();
     this.earlyBytes = 0;
     for (const entry of entries) entry.closed = true;
-    for (const entry of entries) notify(() => entry.handlers.onEnd());
+    for (const entry of entries) notifyEnd(entry);
   }
   private finish(entry: Entry): void {
     if (entry.closed) return;
     entry.closed = true;
     if (entry.id !== undefined && this.active.get(entry.id) === entry) this.active.delete(entry.id);
-    notify(() => entry.handlers.onEnd());
+    notifyEnd(entry);
   }
   private deliver(entry: Entry, data: Uint8Array, fin: boolean): void {
     if (!this.current(entry)) return;

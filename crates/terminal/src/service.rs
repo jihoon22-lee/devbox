@@ -127,6 +127,7 @@ impl TerminalService {
                 .await);
         };
         let stream_id = ends.id;
+        let input_drain = (cfg!(target_os = "linux") && !p.read_only).then_some(true);
         let tx = ends.tx.clone();
         let (dimensions, extended_keys) =
             match crate::attach::start(&self.tmux, &self.attachments, p, ends).await {
@@ -145,6 +146,7 @@ impl TerminalService {
             cols: dimensions.cols,
             rows: dimensions.rows,
             extended_keys,
+            input_drain,
         })
     }
     // A failed setup alone cannot tell a vanished session from a failed client.
@@ -153,6 +155,14 @@ impl TerminalService {
             Ok(false) => TerminalError::NotFound { id }.into(),
             _ => failed,
         }
+    }
+    pub async fn wait_input(
+        &self,
+        ctx: devbox_protocol::Ctx,
+        p: WaitTerminalInput,
+    ) -> Result<TerminalInputDrained> {
+        self.attachments.wait_input(&ctx, p.stream_id).await?;
+        Ok(TerminalInputDrained { drained: true })
     }
     pub async fn resize(&self, ctx: devbox_protocol::Ctx, p: ResizeStream) -> Result<Done> {
         crate::attach::validate(p.cols, p.rows)?;

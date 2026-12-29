@@ -38,6 +38,10 @@ const UNSENT = "조합 중인 글자를 보내지 못했습니다. 입력 내용
 const TRANSFORM_ITEMS = [
   { label: "변환 도구로 보내기", onSelect: (text: string) => void sendToTransforms(text, "terminal") },
 ];
+// The writer may outlive its pane while a handoff waits for the daemon.
+function onInputUnconfirmed() {
+  useToasts.getState().push({ tone: "warn", title: "마지막 입력의 전달 여부를 확인하지 못했습니다" });
+}
 export interface TerminalViewProps {
   id: string;
   readOnly?: boolean;
@@ -141,6 +145,7 @@ export function TerminalView({
         setState(recovering ? "recovering" : next);
       },
       onInputDropped: (reason) => warn(reason === "composition" ? UNSENT : "연결이 끊겨 입력을 보내지 못했습니다"),
+      onInputUnconfirmed,
     });
     const subscriptions = [
       sink,

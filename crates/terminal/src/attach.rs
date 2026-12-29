@@ -4,9 +4,17 @@ use portable_pty::{MasterPty, PtySize};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InputState {
+    Pending,
+    Drained,
+    Closed,
+}
+
 struct Attachment {
     master: Box<dyn MasterPty + Send>,
     read_only: bool,
+    input: tokio::sync::watch::Receiver<InputState>,
     session: String,
     tmux: Tmux,
     pid: u32,
@@ -37,6 +45,45 @@ pub(crate) fn validate(cols: u16, rows: u16) -> Result<(), TerminalError> {
     }
 }
 impl Attachments {
+    pub async fn wait_input(
+        &self,
+        ctx: &devbox_protocol::Ctx,
+        id: u32,
+    ) -> Result<(), TerminalError> {
+        let unavailable = || TerminalError::StreamUnavailable {};
+        let current = || {
+            if ctx.cancel.is_cancelled() || !ctx.streams.as_ref().is_some_and(|s| s.owns(id)) {
+                return Err(unavailable());
+            }
+            let clients = self.clients.lock().expect("attachments");
+            let attachment = clients.get(&id).ok_or_else(unavailable)?;
+            let closed = attachment.tx.closed();
+            if attachment.read_only || closed.is_cancelled() {
+                return Err(unavailable());
+            }
+            Ok((attachment.input.clone(), closed))
+        };
+        // Neither the attachment map nor the session lease may block close or resize.
+        let (mut input, closed) = current()?;
+        tokio::select! {
+            biased;
+            _ = ctx.cancel.cancelled() => return Err(unavailable()),
+            _ = closed.cancelled() => return Err(unavailable()),
+            _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => return Err(unavailable()),
+            result = input.wait_for(|state| *state != InputState::Pending) => {
+                result.map_err(|_| unavailable())?;
+            }
+        }
+        // FIN and teardown can race. Only the same live writer can confirm this query.
+        let (live, _) = current()?;
+        if !live.same_channel(&input)
+            || live.has_changed().is_err()
+            || *live.borrow() != InputState::Drained
+        {
+            return Err(unavailable());
+        }
+        Ok(())
+    }
     pub async fn resize(&self, id: u32, cols: u16, rows: u16) -> Result<(), Fail<TerminalError>> {
         let missing = move || TerminalError::NotFound { id: id.to_string() };
         let (session, tmux) = {
@@ -306,11 +353,13 @@ async fn initialize(
     if let Some(mut helper) = guard.resize_helper.take() {
         helper.stop().await;
     }
+    let (input_state, input) = tokio::sync::watch::channel(InputState::Pending);
     attachments.clients.lock().expect("attachments").insert(
         ends.id,
         Attachment {
             master: pair.master,
             read_only: p.read_only,
+            input,
             session: p.id.clone(),
             tmux: tmux.clone(),
             pid,
@@ -348,6 +397,7 @@ async fn initialize(
             }
         };
         let input = async {
+            let mut wrote = false;
             while let Some(bytes) = ends.input.recv().await {
                 if p.read_only {
                     continue;
@@ -363,8 +413,26 @@ async fn initialize(
                     if n == 0 {
                         return Err(pty_error("PTY write returned zero"));
                     }
+                    wrote = true;
                     bytes = &bytes[n..];
                 }
+            }
+            // recv() reaches EOF only after the last chunk, including partial writes.
+            if !p.read_only {
+                // A failed probe rejects only the query. A half-close must retain output.
+                #[cfg(target_os = "linux")]
+                let drained = !wrote || crate::attach_input::drained(&io.get_ref().0).await;
+                #[cfg(not(target_os = "linux"))]
+                let drained = !wrote;
+                input_state.send_modify(|state| {
+                    if *state == InputState::Pending {
+                        *state = if drained {
+                            InputState::Drained
+                        } else {
+                            InputState::Closed
+                        };
+                    }
+                });
             }
             // Input FIN is a half-close: retain output until explicit close or exit.
             std::future::pending::<Result<(), Fail<TerminalError>>>().await
@@ -381,6 +449,8 @@ async fn initialize(
                         && matches!(child.try_wait(), Ok(Some(_)))
                     {
                         guard.child = None;
+                        // Output may remain stalled on credit after the client exits.
+                        input_state.send_replace(InputState::Closed);
                         break;
                     }
                     match &mut sigchld {
@@ -396,6 +466,8 @@ async fn initialize(
                 std::future::pending::<()>().await;
             } => None,
         };
+        // Fail pending queries before waiting for cleanup, including PTY EIO or write-zero.
+        input_state.send_replace(InputState::Closed);
         if let Some(Err(Fail::Internal(reason))) = outcome {
             tracing::warn!(stream = ends.id, reason, "terminal attachment ended");
         }

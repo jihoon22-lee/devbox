@@ -3,6 +3,8 @@ mod attach;
 mod attach_gate;
 #[cfg(unix)]
 mod attach_history;
+#[cfg(target_os = "linux")]
+mod attach_input;
 mod foreground;
 mod limits;
 pub mod model;
@@ -29,6 +31,7 @@ pub const MIGRATIONS: &[Migration] = &[
     },
 ];
 method!(pub TerminalAttach = "terminal.attach", stream, AttachSession => TerminalAttached, TerminalError);
+method!(pub TerminalWaitInput = "terminal.wait_input", query, WaitTerminalInput => TerminalInputDrained, TerminalError);
 method!(pub TerminalResize = "terminal.resize", mutation, ResizeStream => devbox_protocol::Done, TerminalError);
 method!(pub TerminalList = "terminal.list", query, ListSessions => SessionList, TerminalError);
 method!(pub TerminalCreate = "terminal.create", mutation, CreateSession => TerminalSession, TerminalError);
@@ -41,6 +44,7 @@ method!(pub Profiles = "terminal.profiles", query, devbox_protocol::system::Ping
 topic!(pub TerminalChangedTopic = "terminal.changed", TerminalChanged);
 pub fn export<X: Exporter>(exporter: &mut X) {
     exporter.method::<TerminalAttach>();
+    exporter.method::<TerminalWaitInput>();
     exporter.method::<TerminalResize>();
     exporter.method::<TerminalList>();
     exporter.method::<TerminalCreate>();

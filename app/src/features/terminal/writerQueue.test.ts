@@ -67,12 +67,13 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-async function setup(delayedDetach?: Promise<void>, delayedAttach?: Promise<void>) {
+async function setup(delayedDetach?: Promise<void>, delayedAttach?: Promise<void>, inputDrain = false) {
   const leases = new Map<string, { window: string; deliver(frame: Uint8Array): void }>();
   const first = deferred();
   const close = deferred();
   const later = deferred();
   const accepted: string[] = [];
+  let confirm!: () => void;
   let count = 0;
   const notify = (state: "closed" | "open", revision: string) => {
     const attachmentId = native.invoke.mock.calls.find(([name]) => name === "rpc_attach")![1].attachmentId;
@@ -102,7 +103,8 @@ async function setup(delayedDetach?: Promise<void>, delayedAttach?: Promise<void
     const { window, deliver } = leases.get(id)!;
     const frame = decodeFrame(args);
     if (frame.kind === FRAME.stream) {
-      const text = new TextDecoder().decode(parseStreamFrame(frame.body).data);
+      const { flags, data } = parseStreamFrame(frame.body);
+      const text = flags === 1 ? "FIN" : new TextDecoder().decode(data);
       if (window === "A" && text === "a") await first.promise;
       if (!leases.has(id)) throw new Error("expired lease");
       accepted.push(window + ":" + text);
@@ -113,11 +115,22 @@ async function setup(delayedDetach?: Promise<void>, delayedAttach?: Promise<void
     if (msg.method === "terminal.attach") {
       accepted.push(window + ":attach");
       if (window === "A") await delayedAttach;
-      const result = { streamId: window === "A" ? 1 : 2, cols: 80, rows: 24, extendedKeys: false };
+      const result = {
+        streamId: window === "A" ? 1 : 2,
+        cols: 80,
+        rows: 24,
+        extendedKeys: false,
+        inputDrain: window === "A" && inputDrain,
+      };
       deliver(jsonFrame({ type: "response", id: msg.id, result }));
+    }
+    if (msg.method === "terminal.wait_input") {
+      accepted.push(window + ":wait");
+      confirm = () => deliver(jsonFrame({ type: "response", id: msg.id, result: { drained: true } }));
     }
     if (msg.type === "streamClose" && window === "A") {
       await close.promise;
+      if (!leases.has(id)) throw new Error("expired lease");
       accepted.push("A:close");
     }
     if (msg.method === "system.ping") await later.promise;
@@ -127,11 +140,13 @@ async function setup(delayedDetach?: Promise<void>, delayedAttach?: Promise<void
     client.start();
     await settle();
     expect(client.state).toBe("ready");
+    const unconfirmed = vi.fn();
     const link = new TerminalLink(client, {
       id: "shared",
       readOnly: false,
       sink: { write: (_bytes, ack) => ack(), reset() {} },
       onInputDropped: vi.fn(),
+      onInputUnconfirmed: unconfirmed,
       onState: (state) => {
         if (second && state === "live") link.input("b");
       },
@@ -151,7 +166,7 @@ async function setup(delayedDetach?: Promise<void>, delayedAttach?: Promise<void
       client.stop();
     });
     await settle();
-    return { client, link, writer, leave };
+    return { client, link, writer, leave, unconfirmed };
   };
   const a = await start(false);
   const b = await start(true);
@@ -162,8 +177,58 @@ async function setup(delayedDetach?: Promise<void>, delayedAttach?: Promise<void
   }
   const finish = () =>
     [...leases.values()].find((lease) => lease.window === "A")!.deliver(streamFrame(1, 1, new Uint8Array()));
-  return { a, b, accepted, first, close, later, notify, finish };
+  return { a, b, accepted, first, close, later, notify, finish, confirmInput: () => confirm() };
 }
+
+test.each(["take", "unmount"])("%s keeps the writer until both PTY receipt and native close", async (how) => {
+  const { a, b, accepted, first, close, confirmInput } = await setup(undefined, undefined, true);
+  if (how === "take") b.writer.take();
+  else a.leave();
+  await settle();
+  first.resolve();
+  await settle();
+  const waiting = ["A:attach", "A:a", "A:\r", "A:FIN", "A:wait"];
+  expect(accepted).toEqual(waiting);
+  expect(a.link.inputTarget).toBeUndefined();
+  expect(b.link.inputTarget).toBeUndefined();
+  if (how === "take") close.resolve();
+  else confirmInput();
+  await settle();
+  expect(accepted).toEqual(waiting);
+  if (how === "take") confirmInput();
+  else close.resolve();
+  await settle();
+  expect(accepted).toEqual([...waiting, "A:close", "B:attach", "B:b"]);
+});
+
+test.each(["input", "close"])("a stalled %s shares one ten-second handoff deadline with the receipt", async (stall) => {
+  const { a, b, accepted, first, close, confirmInput } = await setup(undefined, undefined, true);
+  b.writer.take();
+  await settle();
+  const before = ["A:attach"];
+  if (stall === "close") {
+    first.resolve();
+    await settle(8000);
+    confirmInput();
+    before.push("A:a", "A:\r", "A:FIN", "A:wait");
+  }
+  await settle(stall === "input" ? 9999 : 1999);
+  expect(accepted).toEqual(before);
+  expect(a.client.state).toBe("ready");
+  expect(a.unconfirmed).not.toHaveBeenCalled();
+  expect(b.link.inputTarget).toBeUndefined();
+  await settle(1);
+  expect(a.client.state).toBe("reconnecting");
+  expect(b.client.state).toBe("ready");
+  const after = [...before, "A:detach", "B:attach", "B:b"];
+  expect(accepted).toEqual(after);
+  first.resolve();
+  close.resolve();
+  await settle(10_000);
+  expect(a.client.state).toBe("ready");
+  expect(a.unconfirmed).toHaveBeenCalledTimes(stall === "input" ? 1 : 0);
+  expect(accepted).toEqual(after);
+});
 
 test.each(["take", "unmount"])("%s keeps the lock through earlier input and native streamClose", async (how) => {
   const { a, b, accepted, first, close, later } = await setup();

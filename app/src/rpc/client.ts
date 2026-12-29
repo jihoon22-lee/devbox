@@ -189,15 +189,18 @@ export class RpcClient {
     if (opts.retryOnly && (!this.supportsLookup || !opts.clientRequestId))
       return Promise.reject(new RpcError("result_unknown"));
     const id = this.allocateId();
+    const epoch = this.connectionEpoch;
     const probe =
       method === "system.performance" ||
       (method === "runtime.summary" && "storage" in params && params.storage === true);
     return new Promise((resolve, reject) => {
       let cancelDeadline: ReturnType<typeof setTimeout> | undefined;
       const abort = () => {
-        // A read-only CPU probe can be forgotten even if the daemon never replies.
+        // onClosed owns these pending calls, even if a listener has already reconnected.
+        if (epoch !== this.connectionEpoch) return;
+        // A read-only CPU probe or input receipt can be forgotten even without a reply.
         // Keep cooperative cancellation elsewhere: a mutation may still commit.
-        if (probe) this.take(id, "cancelled")?.reject(new RpcError("cancelled"));
+        if (probe || method === "terminal.wait_input") this.take(id, "cancelled")?.reject(new RpcError("cancelled"));
         // A cancelled attach may have just succeeded. Keep its response so
         // the view can close the numbered stream. If neither acknowledgement
         // nor result arrives, release the old channel before another writer.
@@ -215,6 +218,7 @@ export class RpcClient {
         },
       });
       opts.signal?.addEventListener("abort", abort, { once: true });
+      if (method === "terminal.wait_input") cancelDeadline = setTimeout(abort, 10_000);
       this.send({
         type: opts.retryOnly ? "lookup" : "request",
         id,
@@ -231,8 +235,8 @@ export class RpcClient {
   ): Promise<ClientStream & { result: Methods[M]["result"] }> {
     if (!this.running || !this.live || !this.welcomed || this.state !== "ready") throw new RpcError("connection_lost");
     const epoch = this.connectionEpoch;
-    const waitForClose =
-      method === "terminal.attach" && "readOnly" in params && !params.readOnly && this.transport.trackClose?.();
+    const writer = method === "terminal.attach" && "readOnly" in params && !params.readOnly;
+    const waitForClose = writer && this.transport.trackClose?.();
     const entry = this.streams.begin(handlers);
     try {
       let result: Methods[M]["result"];
@@ -261,13 +265,41 @@ export class RpcClient {
       }
       // Callbacks while replaying early data may close the connection synchronously.
       if (epoch !== this.connectionEpoch) throw new RpcError("connection_lost");
-      if (!waitForClose) return { ...stream, result };
+      const canDrain = writer && "inputDrain" in result && result.inputDrain === true;
+      if (!waitForClose && !canDrain) return { ...stream, result };
+      const close = async (drain: boolean) => {
+        let deadline: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const signal = canDrain && drain && this.streams.endInput(entry);
+          if (signal) {
+            // The queued input, receipt and native close share one write deadline.
+            // A replacement connection must never pay for the previous sender's timeout.
+            if (waitForClose) {
+              deadline = setTimeout(() => {
+                if (epoch === this.connectionEpoch) this.failConnection();
+              }, 10_000);
+            }
+            const reply = await this.call("terminal.wait_input", { streamId: stream.streamId }, { signal });
+            if (reply?.drained !== true) throw new RpcError("result_unknown");
+          }
+        } finally {
+          stream.end();
+          if (waitForClose) await waitForClose().finally(() => clearTimeout(deadline));
+        }
+      };
+      let closing: Promise<void> | undefined;
       return {
         ...stream,
         result,
-        endAndWait: () => {
-          stream.end();
-          return waitForClose();
+        endAndWait: ({ drain = true } = {}) => {
+          if (closing) return closing;
+          // Publish the shared promise before send can synchronously reenter through onEnd.
+          let start!: (work: Promise<void>) => void;
+          closing = new Promise<void>((resolve) => {
+            start = resolve;
+          });
+          start(close(drain));
+          return closing;
         },
       };
     } finally {

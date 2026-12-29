@@ -231,6 +231,16 @@ test("a handoff closes search and marks input unavailable while streamClose is p
   expect(f.area.closest("[inert]")).not.toBeNull();
 });
 
+test.each(["take", "unmount"])("an unconfirmed final input warns once after %s", async (how) => {
+  const f = await fixture(true);
+  f.endAndWait.mockRejectedValueOnce(new Error("private input"));
+  if (how === "take") await f.leave();
+  else f.show(false);
+  await advance();
+  expect(f.released).toHaveBeenCalledOnce();
+  expect(warnings()).toEqual(["마지막 입력의 전달 여부를 확인하지 못했습니다"]);
+});
+
 test("a waiting terminal leaves the take button reachable and becomes interactive before focus", async () => {
   const f = await fixture(false);
   const host = f.term.element!.parentElement!;

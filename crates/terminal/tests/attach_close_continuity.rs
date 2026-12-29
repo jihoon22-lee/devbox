@@ -36,7 +36,7 @@ struct Opener {
 }
 impl StreamOpener for Opener {
     fn owns(&self, id: u32) -> bool {
-        id == self.id
+        id == self.id && self.opened.load(Ordering::SeqCst)
     }
     fn open(&self) -> Result<StreamEnds, StreamError> {
         self.opened.store(true, Ordering::SeqCst);
@@ -385,6 +385,7 @@ async fn closing_writer_cannot_restore_grid_during_readonly_initialization() {
         .expect("request task")
         .expect("readonly attach");
     assert_eq!((attached.cols, attached.rows), (100, 10));
+    assert_eq!(attached.input_drain, None);
     until(async || {
         h.terminal
             .tmux()
@@ -402,4 +403,113 @@ async fn closing_writer_cannot_restore_grid_during_readonly_initialization() {
     readonly_closed.cancel();
     owner_closed.cancel();
     all_rows(&output);
+}
+
+#[cfg(target_os = "linux")]
+async fn assert_pending<T: std::fmt::Debug>(future: impl Future<Output = T>) {
+    tokio::select! {
+        biased;
+        result = future => panic!("premature reply: {result:?}"),
+        () = std::future::ready(()) => {}
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn wait_input_requires_fin_and_a_live_writer_even_at_zero_output_credit() {
+    let h = support::Harness::new();
+    let id = seeded(&h).await;
+    let output = Arc::new(Output::default());
+    let closed = CancellationToken::new();
+    let owned = Arc::new(AtomicBool::new(false));
+    let (send, input) = tokio::sync::mpsc::channel(4);
+    let tx = StreamTx::new(
+        14,
+        0,
+        Arc::new(Credit::new(0)),
+        output.clone(),
+        closed.clone(),
+    );
+    let ctx = Ctx {
+        channel: 0,
+        cancel: CancellationToken::new(),
+        streams: Some(Arc::new(Opener {
+            id: 14,
+            opened: owned.clone(),
+            ends: Mutex::new(Some(StreamEnds { id: 14, tx, input })),
+        })),
+    };
+    let attached = h
+        .terminal
+        .attach(
+            ctx.clone(),
+            AttachSession {
+                id: id.clone(),
+                cols: 100,
+                rows: 30,
+                read_only: false,
+            },
+        )
+        .await
+        .expect("writable attach");
+    assert_eq!(attached.input_drain, Some(true));
+    let wait = |ctx| {
+        h.terminal
+            .wait_input(ctx, WaitTerminalInput { stream_id: 14 })
+    };
+    let unavailable = |error| {
+        assert!(matches!(
+            error,
+            devbox_protocol::Fail::Domain(TerminalError::StreamUnavailable {})
+        ));
+    };
+
+    // A missing FIN has a bounded wait. It does not take down the stream.
+    tokio::time::pause();
+    let start = tokio::time::Instant::now();
+    let result = tokio::time::timeout(Duration::from_secs(6), wait(ctx.clone()))
+        .await
+        .expect("five-second deadline");
+    assert_eq!(start.elapsed().as_secs(), 5);
+    tokio::time::resume();
+    unavailable(result.expect_err("no FIN"));
+
+    let cancel = CancellationToken::new();
+    let mut cancelled = std::pin::pin!(wait(Ctx {
+        cancel: cancel.clone(),
+        ..ctx.clone()
+    }));
+    assert_pending(&mut cancelled).await;
+    cancel.cancel();
+    unavailable(support::bounded(cancelled).await.expect_err("cancelled"));
+
+    // Poll with input still queued, then revoke ownership before EOF wakes this query.
+    send.try_send(b"input".to_vec().into())
+        .expect("queued input");
+    drop(send);
+    let mut pending = std::pin::pin!(wait(ctx.clone()));
+    assert_pending(&mut pending).await;
+    owned.store(false, Ordering::SeqCst);
+    unavailable(support::bounded(pending).await.expect_err("owner changed"));
+    owned.store(true, Ordering::SeqCst);
+
+    // A late query observes the same completed FIN. Output is still stalled.
+    let reply = support::bounded(wait(ctx.clone())).await.expect("drained");
+    assert!(reply.drained);
+    assert!(output.0.lock().expect("output").is_empty());
+    assert!(!closed.is_cancelled());
+
+    // Buffered output can outlive its PTY client. A previous ACK must then expire.
+    h.terminal
+        .tmux()
+        .run(&["detach-client", "-s", &id])
+        .await
+        .expect("detach the fixture client");
+    until(async || wait(ctx.clone()).await.is_err()).await;
+    closed.cancel();
+    unavailable(
+        support::bounded(wait(ctx))
+            .await
+            .expect_err("closed stream"),
+    );
 }
