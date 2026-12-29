@@ -302,6 +302,45 @@ export function readWindow(
     (backward ? controls.at(-1) : controls[0])?.focus();
     entry.restore?.();
   };
+  // Native Home/End can keep animating against stale heights while sections are replaced.
+  // Jump once in the focused reader. The usual scroll handler measures the destination.
+  const jump = (event: KeyboardEvent) => {
+    if (
+      (event.key !== "Home" && event.key !== "End") ||
+      event.defaultPrevented ||
+      !event.cancelable ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      viewport.tabIndex !== 0
+    )
+      return;
+    const target = event.target;
+    if (!(target instanceof HTMLElement) || target !== host.ownerDocument.activeElement || target.isContentEditable)
+      return;
+    if (target !== viewport) {
+      if (!host.contains(target) || !target.matches("a[role=link][data-href],a[role=link][data-wiki]")) return;
+      for (let node = target.parentElement; node && node !== viewport; node = node.parentElement) {
+        if (node.matches("[contenteditable],[role],[data-database-host],button,summary,pre,[data-wide]")) return;
+        const style = getComputedStyle(node);
+        if ([style.overflowX, style.overflowY].some((value) => value === "auto" || value === "scroll")) return;
+      }
+    }
+    const selection = host.ownerDocument.getSelection();
+    if (
+      selection &&
+      (!selection.isCollapsed || (selection.focusNode instanceof Text && viewport.contains(selection.focusNode)))
+    )
+      return;
+    if (!viewport.clientHeight || viewport.scrollHeight <= viewport.clientHeight) return;
+    event.preventDefault();
+    if (event.key === "End") end.restore();
+    else viewport.scrollTop = 0;
+  };
+  viewport.addEventListener("keydown", jump);
   const stopEnd = end.watch(moved);
   host.ownerDocument.addEventListener("selectionchange", moved);
   host.addEventListener("focusin", focus);
@@ -327,6 +366,7 @@ export function readWindow(
       for (const index of active) slots[index]!.cancel?.();
       if (frame) cancelAnimationFrame(frame);
       sizes?.disconnect();
+      viewport.removeEventListener("keydown", jump);
       stopEnd();
       host.ownerDocument.removeEventListener("selectionchange", moved);
       host.removeEventListener("focusin", focus);
