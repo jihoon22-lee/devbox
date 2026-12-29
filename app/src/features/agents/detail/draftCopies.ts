@@ -5,6 +5,7 @@ import { writing } from "./writing";
 export type Base = {
   text: string;
   stamp?: string;
+  accepted?: boolean;
   /** Local edits can advance several times before a successful write replaces this snapshot. */
   retry?: {
     owner: string;
@@ -18,6 +19,43 @@ export const useDraftCopies = create<{ copies: DraftCopies; failed: Record<strin
   copies: stored()?.copies ?? {},
   failed: {},
 }));
+
+// A read, including adopting another window's version, cannot settle an
+// unsaved selection. Only a verified write, receipt or task deletion can.
+const waiting = new Map<string, Map<string, string>>();
+export const pendingCopies = {
+  has: (id: string) => waiting.has(id),
+  tasks: () => [...waiting.keys()],
+  remember(id: string, stamp: string, text: string) {
+    const words = waiting.get(id) ?? new Map<string, string>();
+    words.set(stamp, text);
+    waiting.set(id, words);
+  },
+  forget(id: string, stamp?: string) {
+    const words = waiting.get(id);
+    if (stamp) words?.delete(stamp);
+    if (!stamp || !words?.size) waiting.delete(id);
+  },
+  write(id: string, state: Stored, verify = false) {
+    const raw = JSON.stringify({ state, version: 0 });
+    localStorage.setItem(DRAFT_KEY, raw);
+    if ((verify || waiting.has(id)) && localStorage.getItem(DRAFT_KEY) !== raw) return false;
+    waiting.delete(id);
+    return true;
+  },
+  // Under the draft lock. Leave the winning text, marker and command intact.
+  adopt(id: string) {
+    if (!waiting.has(id)) return;
+    try {
+      const state = stored();
+      if (!state) return;
+      keepPeer(id, state, state);
+      if (pendingCopies.write(id, state)) useDraftCopies.setState({ copies: state.copies ?? {} });
+    } catch {
+      // Keep the warning and all pending selections for the next write.
+    }
+  },
+};
 
 // Only a retry of our own last durable letter, or of a first write that
 // left the original untouched. Another window can replace either one.
@@ -48,11 +86,22 @@ function retrySelection(id: string, state: Stored, prior: Stored, seen: Base) {
  * Save the displaced text in the same write as the keystroke, never concatenate
  * unseen words with the user's next instruction. */
 export function keepPeer(id: string, state: Stored, prior: Stored, base?: Base, seen?: Base) {
-  if (base && seen && retrySelection(id, state, prior, seen)) return;
+  // Empty local and stored drafts can compare equal even while a selection
+  // is waiting. A new composition or a quote must save it too.
   const text = prior.text[id];
+  const unsaved = waiting.get(id);
+  if (unsaved) {
+    for (const [stamp, words] of unsaved) {
+      if (stamp === prior.cleared?.[id] || prior.inputs?.[id] === "!" + stamp) continue;
+      if (stamp !== prior.stamps?.[id] && !inserted(words, state.text[id] ?? "")) keepCopy(id, state, words, stamp);
+    }
+  }
+  if (base && seen && retrySelection(id, state, prior, seen)) return;
   if (!base || !text || text === state.text[id]) return;
-  if (base.text === text && base.stamp === prior.stamps?.[id]) return;
-  keepCopy(id, state, text);
+  const stamp = prior.stamps?.[id];
+  if (seen?.accepted && seen.stamp === stamp) return;
+  if (!unsaved && base.text === text && base.stamp === stamp) return;
+  keepCopy(id, state, text, unsaved ? stamp : undefined);
 }
 
 export function keepCopy(id: string, state: Stored, text: string, stamp?: string) {
@@ -79,7 +128,7 @@ export function releaseInputCopy(id: string, state: Stored, owner: string, stamp
 }
 
 // Inserting one contiguous span retains every character, even in the middle.
-function inserted(before: string, after: string) {
+export function inserted(before: string, after: string) {
   if (after.length < before.length) return false;
   if (after.startsWith(before)) return true;
   if (after.length === before.length) return false;
@@ -107,6 +156,7 @@ export function protectSelection(id: string, state: Stored, owner: string, { tex
 }
 
 export function saveStatus(id: string, failed: boolean) {
+  failed ||= waiting.has(id);
   const state = useDraftCopies.getState();
   if (!!state.failed[id] !== failed)
     useDraftCopies.setState({ failed: failed ? { ...state.failed, [id]: true } : without(state.failed, id) });

@@ -529,3 +529,70 @@ test.each([false, true])("a peer can dismiss the original before interruption (r
   expect(saved().copies?.[id]).toBeUndefined();
   expect(saved().inputs?.[id]).toBeUndefined();
 });
+
+test.each([
+  "once",
+  "type",
+  "quote",
+  "return",
+  "accepted",
+  "late",
+  "dismiss",
+  "append",
+  "confirmed",
+  "empty",
+  "older",
+  "olderFirst",
+  "olderLate",
+  "same",
+])("an interrupted replacement protects a prior unsaved edit (%s)", async (kind) => {
+  const a = await openEditor();
+  const local = original + " + 미저장 문장";
+  if (kind !== "empty") a.set(original);
+  const older = { text: a.text(), stamp: a.stamp(), version: 1 };
+  const set = Storage.prototype.setItem;
+  const quota = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+    if (key === DRAFT_KEY && value.includes(local)) throw new DOMException("quota", "QuotaExceededError");
+    set.call(this, key, value);
+  });
+  a.set(local);
+  await navigator.locks.request(DRAFT_KEY, () => {});
+  await Promise.resolve();
+  expect(a.failed()).toBe(true);
+  const full = ["type", "quote", "return"].includes(kind);
+  if (!full) quota.mockRestore();
+  if (kind === "olderFirst") expect(await a.accept(older)).toBe(true);
+  const input = a.begin();
+  const next = kind === "append" ? local + "ㅎ" : kind === "same" ? original : "ㅎ";
+  input.write(next);
+  if (kind === "accepted") expect(await a.accept(input)).toBe(true);
+  if (kind === "older") expect(await a.accept(older)).toBe(true);
+  await input.finish(kind !== "confirmed");
+  if (kind === "olderLate") expect(await a.accept(older)).toBe(true);
+  if (full) {
+    expect(a.failed()).toBe(true);
+    expect(saved().text[id]).toBe(original);
+    quota.mockRestore();
+    if (kind === "quote") expect(await a.appendQuote("인용")).toBe("added");
+    else if (kind === "return") a.putLast("회수");
+    else a.set("하");
+    await navigator.locks.request(DRAFT_KEY, () => {});
+  }
+  const expected = kind === "quote" ? "ㅎ\n인용" : kind === "return" ? "ㅎ\n\n회수" : kind === "type" ? "하" : next;
+  expect(a.failed()).toBeFalsy();
+  expect(saved().text[id]).toBe(expected);
+  const copies = saved().copies?.[id] ?? [];
+  const protectedText = !["accepted", "confirmed", "append"].includes(kind);
+  const prior = ["empty", "older", "olderFirst", "olderLate", "same"].includes(kind) ? [] : [original];
+  expect(copies.map((copy) => copy.text).sort()).toEqual([...prior, ...(protectedText ? [local] : [])].sort());
+  const copy = copies.find((item) => item.text === local);
+  if (protectedText) expect(copy?.stamp).toBe(input.stamp);
+  if (kind === "late") expect(await a.accept(input)).toBe(true);
+  if (kind === "dismiss") {
+    const { dismissCopy } = await import("./draftCopies");
+    expect(await dismissCopy(id, copy!)).toBe(true);
+    a.set("하");
+  }
+  if (kind === "late" || kind === "dismiss")
+    expect((await openEditor()).copies()?.map((item) => item.text)).toEqual([original]);
+});

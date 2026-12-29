@@ -1,8 +1,10 @@
 import {
   acceptCopy,
   type Base,
+  inserted,
   interruptedSelection,
   keepCopy,
+  pendingCopies,
   protectSelection,
   releaseInputCopy,
   useDraftCopies,
@@ -16,6 +18,7 @@ export type Input = {
   editor?: boolean;
   saved?: boolean;
   interrupted?: boolean;
+  dropped?: boolean;
   cleared?: string;
   accepted?: boolean;
   superseded?: boolean;
@@ -25,6 +28,14 @@ export type Syllable = { initial: Input; previous: Input };
 
 // The editor can receive an acknowledgement even before its first input event.
 export const activeEditors = new Map<string, Input>();
+
+// A mounted editor can write back synchronously while its task is removed.
+export function dropInput(id: string) {
+  const input = activeEditors.get(id);
+  if (input) input.dropped = true;
+  activeEditors.delete(id);
+  pendingCopies.forget(id);
+}
 
 // Two editors can start from the same revision. Keep the identity of the
 // composition that wrote the marker, even if its lock was granted late.
@@ -69,18 +80,20 @@ function removeText(state: Stored, id: string) {
 
 /** Under the draft lock. Keep unconfirmed letters, even in a different
  * window, but never restore the sent revision if composition is cancelled. */
-export function acknowledgeInput(id: string, stamp?: string, seen?: Base): boolean | undefined {
+export function acknowledgeInput(id: string, stamp?: string, seen?: Base, local?: string): boolean | undefined {
   if (!stamp) return;
   try {
+    const active = activeEditors.get(id);
+    if (active?.stamp === stamp) active.accepted = true;
+    pendingCopies.forget(id, stamp);
+    if (seen?.stamp === stamp && local !== stamp && useDraftCopies.getState().failed[id]) seen.accepted = true;
+    const retry = seen?.retry?.original === stamp ? seen.retry : undefined;
+    if (retry) retry.accepted = true;
     const state = parsed(localStorage.getItem(DRAFT_KEY));
     if (!state) return;
     const original = state.inputs?.[id];
-    const active = activeEditors.get(id);
     const current = state.stamps?.[id] === stamp;
     const marked = original === stamp || original === "!" + stamp;
-    if (active && active.stamp === stamp) active.accepted = true;
-    const retry = seen?.retry?.original === stamp ? seen.retry : undefined;
-    if (retry) retry.accepted = true;
     // A peer may learn the outcome while a nested composition has even
     // removed the last letter. Only mark the revision that was accepted.
     const parents = state.inputParents?.[id];
@@ -96,7 +109,7 @@ export function acknowledgeInput(id: string, stamp?: string, seen?: Base): boole
     if (!marked && !nested && !(current && active?.stamp === stamp)) {
       // If even the first replacement failed, there is no marker to settle.
       // Only the stored original was sent. Keep the newer local letter.
-      if (current && seen?.stamp === stamp && retry?.displaced && seen.text === state.text[id]) {
+      if (current && seen?.stamp === stamp && (retry?.displaced || seen.accepted) && seen.text === state.text[id]) {
         removeText(state, id);
         state.cleared = { ...state.cleared, [id]: stamp };
         return save(state, retired);
@@ -169,11 +182,14 @@ export function recordInput(
     const sent = stamp && (cleared || accepted(state, id, input));
     if (sent) input.accepted = true;
     state.inputs = { ...state.inputs, [id]: sent ? "!" + stamp : stamp };
+    const first = !input.owner || prior?.inputOwners?.[id] !== input.owner;
     const owner = ownInput(state, id, input);
     if (input.text && !sent) {
       const starts = before === input.stamp && prior?.text[id] === input.text;
       const continues = prior?.inputOwners?.[id] === owner && prior?.inputs?.[id] === stamp;
       if (starts || continues) protectSelection(id, state, owner, input, prior?.text[id] ?? "");
+      // Erasing a local selection can temporarily match an empty store.
+      else if (first && !input.saved) protectSelection(id, state, owner, input);
     }
     if (sent && state.stamps?.[id] === stamp) removeText(state, id);
   } else if (state.inputs) {
@@ -217,7 +233,8 @@ export function finishInput(id: string, initial: Input, now: Input, seen?: Base)
     const stamp = initial.stamp ?? "";
     // On an older draft the first cancellation assigns its first UUID.
     const cancelled = now.text === initial.text && (!initial.stamp || now.stamp === initial.stamp);
-    const interrupted = !!initial.interrupted && !cancelled && !(state && accepted(state, id, initial));
+    const interrupted =
+      !!initial.interrupted && !cancelled && !initial.accepted && !(state && accepted(state, id, initial));
     // The same task can stay open without the editor. Reveal its durable
     // copy even if the last letter still needs a retry under this lock.
     if (interrupted && state && useDraftCopies.getState().copies[id]?.some((copy) => copy.owner === initial.owner))
@@ -234,6 +251,20 @@ export function finishInput(id: string, initial: Input, now: Input, seen?: Base)
       )
     )
       pending.displaced = "stored";
+    // Several selections can be interrupted before there is room to save.
+    // Keep only displaced local revisions, never intermediate IME events.
+    else if (
+      interrupted &&
+      initial.text &&
+      initial.stamp &&
+      !initial.saved &&
+      (!initial.owner || state?.inputOwners?.[id] !== initial.owner) &&
+      seen?.stamp !== initial.stamp &&
+      pending?.original !== initial.stamp
+    ) {
+      if (!inserted(initial.text, now.text)) pendingCopies.remember(id, initial.stamp, initial.text);
+      return { retry: { base: initial } };
+    }
     if (
       interrupted &&
       initial.text &&
