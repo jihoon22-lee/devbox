@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { type PersistStorage, persist } from "zustand/middleware";
 import { wasDeleted } from "../agents/history/deleted";
 import { runLink } from "../runs/search";
+import { compareOccurrence, correctedBody, type ItemIdentity, restoreNames, sameItem } from "./noticeIdentity";
 
 export interface NoticeTarget {
   to: "/agents" | "/terminal" | "/runs" | "/source" | "/notes" | "/tools" | "/settings";
@@ -13,6 +14,7 @@ export interface Notice {
   kind: "agent" | "run" | "error";
   title: string;
   body: string;
+  namesRestored?: true;
   // Occurrence on the daemon. atMs remains local delivery time for click/read guards.
   attention?: { atMs: number; seq?: number };
   /** The place of the request it is about. Not in `attention`, which a read receipt replaces as a whole. */
@@ -22,7 +24,7 @@ export interface Notice {
   target?: NoticeTarget;
 }
 // Only the occurrence ID goes into schedule history. The flag is not persisted.
-export type NoticeInput = Omit<Notice, "atMs" | "read"> & { scheduleApproval?: boolean };
+export type NoticeInput = Omit<Notice, "atMs" | "read" | "namesRestored"> & { scheduleApproval?: boolean };
 export const NOTICE_LIMIT = 100;
 // Persist only occurrence IDs for unresolved schedules. At most 512 Ki code units
 // before JSON encoding, independent of the display and recent receipt lists.
@@ -74,13 +76,15 @@ function notices(value: unknown): Notice[] {
     )
       continue;
     keys.add(item.key);
+    const attention = item.kind === "agent" ? occurrence(item.attention) : undefined;
     items.push({
       key: item.key,
       kind: item.kind,
       title: item.title,
       body: item.body,
       atMs: item.atMs,
-      attention: item.kind === "agent" ? occurrence(item.attention) : undefined,
+      attention,
+      ...(attention && item.namesRestored === true ? { namesRestored: true as const } : {}),
       read: item.read,
       ...(typeof item.id === "string" ? { id: item.id } : {}),
       ...(isPlace(item.request) ? { request: item.request } : {}),
@@ -186,17 +190,6 @@ function identities(history: Omit<NoticeHistory, "unread">) {
 }
 type Identities = ReturnType<typeof identities>;
 
-function compareOccurrence(a: Receipt["attention"], b: Receipt["attention"]) {
-  return a.seq !== undefined && b.seq !== undefined ? a.seq - b.seq : a.atMs - b.atMs;
-}
-
-type ItemIdentity = Pick<Notice, "attention" | "atMs">;
-function sameItem(a: ItemIdentity, b: ItemIdentity) {
-  return a.attention && b.attention
-    ? compareOccurrence(a.attention, b.attention) === 0
-    : !a.attention && !b.attention && a.atMs === b.atMs;
-}
-
 function reconcile(saved: NoticeHistory, local: NoticeHistory, before?: Identities) {
   if (!before || saved.clearGeneration > local.clearGeneration) return saved;
   if (saved.clearGeneration < local.clearGeneration) return local;
@@ -228,11 +221,14 @@ function reconcile(saved: NoticeHistory, local: NoticeHistory, before?: Identiti
   };
   const localItems = new Map(local.items.map((item) => [item.key, item]));
   const byKey = new Map<string, Notice>();
+  const corrected = new Map<string, string>();
   for (const item of local.items) if (!shared(item)) byKey.set(item.key, item);
   for (const item of saved.items) {
     const current = localItems.get(item.key);
     if (!current && shared(item)) continue;
     if (current) {
+      const body = correctedBody(item, current);
+      if (body !== undefined) corrected.set(item.key, body);
       // Prefer daemon order when both occurrences carry it. A legacy item can
       // still be identified as the shared predecessor after a clock reversal.
       const order =
@@ -269,8 +265,11 @@ function reconcile(saved: NoticeHistory, local: NoticeHistory, before?: Identiti
     // Advance both cursors on a shared entry even if only one window read it.
     if (a?.key === key) i++;
     if (b?.key === key) j++;
-    const next = byKey.get(key);
-    if (!next || (next !== a && next !== b)) continue;
+    const chosen = byKey.get(key);
+    if (!chosen || (chosen !== a && chosen !== b)) continue;
+    // Only now copy a corrected body. The cursor check needs the original object.
+    const body = corrected.get(key);
+    const next: Notice = body === undefined ? chosen : { ...chosen, body, namesRestored: true };
     // An evicted occurrence can still supersede a visible item in the other window.
     const latest = receipts.get(next.key)?.attention;
     if (!next.attention || !latest) merged.push(next);
@@ -465,7 +464,7 @@ function prepend(previous: NoticeHistory, newestFirst: NoticeInput[], pending?: 
 interface Store extends NoticeHistory {
   idleSnoozeUntilMs: number;
   push: (notice: NoticeInput) => void;
-  pushBatch: (newestFirst: NoticeInput[]) => void;
+  pushBatch: (newestFirst: NoticeInput[], refreshBody?: (item: Notice) => string) => void;
   pushOnce: (notice: NoticeInput) => boolean;
   pushOnceBatch: <T extends NoticeInput>(newestFirst: T[], snapshot?: ScheduleSnapshot) => T[];
   markRead: (key: string) => void;
@@ -481,8 +480,11 @@ export const useNotifications = create<Store>()(
       ...readHistory(null),
       idleSnoozeUntilMs: 0,
       push: (notice) => get().pushBatch([notice]),
-      pushBatch: (newestFirst) => {
-        if (newestFirst.length) set(prepend(latest(get()), newestFirst));
+      pushBatch: (newestFirst, refreshBody) => {
+        if (!newestFirst.length && !refreshBody) return;
+        const previous = latest(get());
+        if (refreshBody) previous.items = previous.items.map((item) => restoreNames(item, refreshBody));
+        set(newestFirst.length ? prepend(previous, newestFirst) : previous);
       },
       pushOnce: (notice) => get().pushOnceBatch([notice]).length > 0,
       pushOnceBatch: (newestFirst, snapshot) => {

@@ -448,3 +448,93 @@ for (const [from, to] of [
     },
   );
 }
+
+test.each([false, true])("a racing popout error preserves corrected agent names (read = %s)", async (read) => {
+  const main = await openWindow();
+  main.get().push({ ...agent, body: "claude — 승인 대기" });
+  const initial = main.get().items[0]!;
+  const side = await openWindow();
+  if (read) side.get().markRead(agent.key);
+  const body = "devbox · Claude Code — 승인 대기";
+  const rename = () => main.get().pushBatch([], () => body);
+  const log = () => side.get().push(error("new"));
+  // The popout repairs an unread item. In reverse order the main window repairs a read item.
+  interceptWrite(read ? rename : log);
+  if (read) log();
+  else rename();
+  side.refresh();
+  main.refresh();
+  side.refresh();
+  for (const view of [main, side, await openWindow()]) {
+    const state = view.get();
+    expect(state.unread).toBe(read ? 1 : 2);
+    expect(state.receipts).toEqual([{ key: agent.key, attention: agent.attention }]);
+    expect(state.items[1]?.body).toBe(body);
+    expect(state.items).toMatchObject([
+      { ...error("new"), read: false },
+      { ...initial, body, read },
+    ]);
+  }
+});
+
+test("a concurrent read mark and name correction both survive the repair", async () => {
+  const main = await openWindow();
+  main.get().push({ ...agent, body: "claude — 승인 대기" });
+  const side = await openWindow();
+  const body = "devbox · Claude Code — 승인 대기";
+  interceptWrite(() => main.get().pushBatch([], () => body));
+  side.get().markRead(agent.key);
+  main.refresh();
+  side.refresh();
+  for (const view of [main, side, await openWindow()]) {
+    expect(view.get().unread).toBe(0);
+    expect(view.get().items[0]?.body).toBe(body);
+    expect(view.get().items).toMatchObject([{ ...agent, body, read: true }]);
+  }
+});
+
+test("an older name correction never reaches a later occurrence at the same time", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(1000);
+  const main = await openWindow();
+  main.get().push(agent);
+  const side = await openWindow();
+  const next = { ...agent, body: "다음 요청", attention: { ...agent.attention, seq: 3 } };
+  interceptWrite(() => main.get().pushBatch([], () => "보완한 이름"));
+  side.get().push(next);
+  main.refresh();
+  side.refresh();
+  for (const view of [main, side, await openWindow()]) {
+    expect(view.get().items).toMatchObject([{ ...next, read: false }]);
+    expect(view.get().items[0]).not.toHaveProperty("namesRestored");
+    expect(view.get().receipts).toEqual([{ key: next.key, attention: next.attention }]);
+  }
+});
+
+test("an overlapping clear wins over a late name correction", async () => {
+  const main = await openWindow();
+  main.get().push(agent);
+  const side = await openWindow();
+  interceptWrite(() => side.get().clear());
+  main.get().pushBatch([], () => "보완한 이름");
+  side.refresh();
+  main.refresh();
+  for (const view of [main, side, await openWindow()])
+    expect(view.get()).toMatchObject({ items: [], receipts: [], unread: 0, clearGeneration: 1 });
+});
+
+test("a name correction marks only changed, stamped agent notices in version zero", async () => {
+  const old = { ...agent, key: "agent:old", body: "구형", attention: undefined, read: true, atMs: 42 };
+  localStorage.setItem(key, JSON.stringify({ version: 0, state: { items: [old] } }));
+  const main = await openWindow();
+  main.get().pushBatch([agent, error("unchanged")]);
+  main.get().pushBatch([], (item) => item.body);
+  expect(localStorage.getItem(key)).not.toContain("namesRestored");
+  main.get().pushBatch([], () => "보완한 이름");
+  const fresh = await openWindow();
+  expect(fresh.get().items).toMatchObject([
+    { ...agent, body: "보완한 이름", namesRestored: true },
+    error("unchanged"),
+    old,
+  ]);
+  expect(JSON.parse(localStorage.getItem(key)!).version).toBe(0);
+});
