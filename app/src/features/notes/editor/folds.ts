@@ -31,6 +31,17 @@ export const setFold = StateEffect.define<{ at: number; closed: boolean }>({
   map: ({ at, closed }, changes) => ({ at: changes.mapPos(at, 1), closed }),
 });
 
+/** A search reveals every fold it crosses. Keep that distinction while the edit layer is off. */
+export const searchSelection = field<boolean>({
+  create: () => false,
+  update(active, tr) {
+    if (tr.selection) return tr.isUserEvent("select.search");
+    return active && !tr.docChanged && !tr.effects.some((effect) => effect.is(setFold));
+  },
+  empty: false,
+  moved: () => false,
+});
+
 /** The sign of a callout to fold; empty for every other line. */
 const signOf = (line: string) => calloutOn(line)?.fold ?? "";
 /** Whether the file has the line folded. */
@@ -64,6 +75,7 @@ export const folds = field<ReadonlySet<number>>({
   },
   empty: new Set(),
   moved: carried,
+  provide: () => searchSelection,
 });
 
 /** The level of a heading, underlined or not. */

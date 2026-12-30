@@ -5,7 +5,7 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, type MockInstance, test, vi } from "vitest";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { ToastHost, useToasts } from "../../ui";
-import { memoryJournal } from "../documents/offlineJournal";
+import { memoryJournal, type OfflineJournal } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { useOpenDocument } from "../documents/useOpenDocument";
 import { editLayer } from "./editor";
@@ -28,6 +28,7 @@ Object.defineProperties(Range.prototype, {
 
 const TEXT = "# 첫째\n\n본문\n\n## 둘째\n\n끝\n";
 let wire: NotesWire;
+let journal: OfflineJournal;
 let scrolled: MockInstance<typeof EditorView.scrollIntoView>;
 
 function Open({ path, layer }: { path: string; layer?: Extension }) {
@@ -36,6 +37,7 @@ function Open({ path, layer }: { path: string; layer?: Extension }) {
 }
 beforeEach(() => {
   wire = new NotesWire();
+  journal = memoryJournal();
   wire.docs.write(noteKey("a.md"), TEXT);
   usePlaces.setState({ places: {} });
   useToasts.setState({ items: [] });
@@ -45,7 +47,7 @@ afterEach(cleanup);
 
 const Session = ({ path, layer }: { path: string; layer?: Extension }) => (
   <RpcProvider client={wire.client}>
-    <NotesSession journal={memoryJournal()} windowId="main" />
+    <NotesSession journal={journal} windowId="main" />
     <Open path={path} layer={layer} />
     <ToastHost />
   </RpcProvider>
@@ -81,7 +83,7 @@ test("a place in folded text is unfolded, and any other leaves the cursor and th
 
 async function withFoldedHeadings() {
   wire.docs.write(noteKey("a.md"), TEXT.trimEnd());
-  show("a.md", editLayer);
+  const { rerender } = show("a.md", editLayer);
   const content = await screen.findByRole("textbox", { name: "노트 편집기" });
   await waitFor(() => expect(content).toHaveAttribute("aria-readonly", "false"));
   const view = EditorView.findFromDOM(content)!;
@@ -89,11 +91,43 @@ async function withFoldedHeadings() {
   for (const at of [TEXT.indexOf("##"), 0])
     act(() => view.dispatch(folding(view.state, foldAt(view.state, at)!, true)));
   expect(hiddenFolds(view.state)).toMatchObject([{ at: 0, to: TEXT.length - 1 }]);
-  return view;
+  return { view, rerender };
 }
 
+test.each(["another tab", "source"])("a multiline hit stays visible after returning from %s", async (away) => {
+  wire.docs.write(noteKey("b.md"), "다른 노트");
+  const { view, rerender } = await withFoldedHeadings();
+  const { doc } = view.state;
+  const selection = { anchor: 2, head: doc.length };
+  const found = { atUtf16: selection.anchor, text: TEXT.trimEnd().slice(selection.anchor) };
+  act(() => requestPlace("a.md", { found }, null));
+  await waitFor(() => expect(view.state.selection.main.toJSON()).toEqual(selection));
+  expect(hiddenFolds(view.state)).toEqual([]);
+
+  if (away === "another tab") {
+    rerender(<Session path="b.md" layer={editLayer} />);
+    await waitFor(() => expect(view.state.doc.toString()).toBe("다른 노트"));
+  } else {
+    rerender(<Session path="a.md" />);
+    expect(view.contentDOM.querySelector(".cm-note-fold")).toBeNull();
+  }
+  rerender(<Session path="a.md" layer={editLayer} />);
+  expect(view.state.doc).toBe(doc);
+  expect(view.state.selection.main.toJSON()).toEqual(selection);
+  expect(hiddenFolds(view.state)).toEqual([]);
+  expect(view.contentDOM).toHaveTextContent("끝");
+
+  // The same range selected normally must not reuse the search drawing.
+  act(() => view.dispatch({ selection, userEvent: "select" }));
+  expect(hiddenFolds(view.state)).toMatchObject([{ at: 0 }]);
+  rerender(<Session path="a.md" />);
+  rerender(<Session path="a.md" layer={editLayer} />);
+  expect(hiddenFolds(view.state)).toMatchObject([{ at: 0 }]);
+  expect(useDocuments.getState().find(noteKey("a.md"))).toMatchObject({ state: "Clean", editSeq: 0 });
+});
+
 test("a requested place at the very end opens both folds", async () => {
-  const view = await withFoldedHeadings();
+  const { view } = await withFoldedHeadings();
   const at = TEXT.length - 1;
   act(() => requestPlace("a.md", { at }));
   await waitFor(() => expect(scrolled).toHaveBeenCalledWith(at, { y: "start" }));
@@ -103,7 +137,7 @@ test("a requested place at the very end opens both folds", async () => {
 });
 
 test("only the latest pending place moves the cursor after the syllable ends", async () => {
-  const view = await withFoldedHeadings();
+  const { view } = await withFoldedHeadings();
   const event = (name: string, data: string) =>
     act(() => void view.contentDOM.dispatchEvent(new CompositionEvent(name, { bubbles: true, data })));
   event("compositionstart", "");
