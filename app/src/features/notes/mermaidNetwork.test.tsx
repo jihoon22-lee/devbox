@@ -103,7 +103,7 @@ describe("allowed diagrams", () => {
         );
         // Mermaid loads its diagram and layout lazily. Await the preview's own
         // render, including its deadline, before checking the resulting DOM.
-        await waitFor(() => expect(draw).toHaveBeenCalledExactlyOnceWith(source));
+        await waitFor(() => expect(draw).toHaveBeenCalledExactlyOnceWith(source, expect.any(AbortSignal)));
         expect(await draw.mock.results[0]!.value).toHaveProperty("svg");
         await waitFor(() => expect(view.container.querySelector("svg")).not.toBeNull());
         const svg = view.container.querySelector("svg");
