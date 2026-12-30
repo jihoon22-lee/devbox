@@ -53,6 +53,7 @@ pub(crate) const APP_ONLY: &[&str] = &[
     "notes.capture_status",
     "notes.database_create",
     "notes.database_update",
+    "notes.images_current",
     "notes.insert",
     "notes.insert_preview",
     "notes.row_attach",

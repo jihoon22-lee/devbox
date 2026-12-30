@@ -1,3 +1,5 @@
+#[path = "app_only/image_checks.rs"]
+mod image_checks;
 mod support;
 use devbox_cli::client::{Client, ClientError};
 use devbox_protocol::frame::FrameCodec;

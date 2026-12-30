@@ -42,6 +42,19 @@ pub(crate) struct Pending {
 }
 
 impl Pending {
+    /// The optional fingerprint runs on the finishing worker and consumes
+    /// part of the same CPU allowance as parsing and sanitization.
+    pub(crate) fn fingerprint(
+        &mut self,
+        inputs: &crate::image_checks::Inputs,
+        images: &HashMap<String, ImageResult>,
+    ) -> Result<Option<[u8; 32]>, OverBudget> {
+        let until = Until::within(self.budget.time);
+        let digest = inputs.fingerprint(images);
+        self.budget.time = until.remaining()?;
+        Ok(digest)
+    }
+
     pub(crate) fn finish(
         self,
         images: &HashMap<String, ImageResult>,

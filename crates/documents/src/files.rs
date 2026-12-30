@@ -9,6 +9,36 @@ use crate::write::{Contents, encode_checked, write_checked};
 use crate::{CODE_LIMIT, R, sys};
 use devbox_protocol::Internal;
 use rustix::fs::FileType;
+use std::io::Read;
+
+// No revision is returned for an attachment. A single extra byte bounds
+// the work even when the file grows after the initial size check.
+fn limited_bytes(file: impl Read, size: u64, limit: u64) -> R<Vec<u8>> {
+    if size > limit {
+        return Err(DocumentsError::TooLarge { limit }.into());
+    }
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| sys_fail(e.into()))?;
+    if bytes.len() as u64 > limit {
+        return Err(DocumentsError::TooLarge { limit }.into());
+    }
+    Ok(bytes)
+}
+
+#[test]
+fn growing_attachment_stops_at_one_byte_over_the_limit() {
+    let mut input = std::io::Cursor::new([1; 64]);
+    let result = limited_bytes(&mut input, 4, 4);
+    assert!(matches!(
+        result,
+        Err(devbox_protocol::Fail::Domain(DocumentsError::TooLarge {
+            limit: 4
+        }))
+    ));
+    assert_eq!(input.position(), 5);
+}
 
 /// Who edits a document right now: the live lease and its latest unsaved journal
 /// `(seq, text)`. A journal without a lease is a draft waiting for recovery.
@@ -71,13 +101,10 @@ impl DocumentsService {
             return Ok(None);
         };
         blocking(move || {
-            let Some(file) = sys::read_at(&r.dir, &r.name, limit).map_err(sys_fail)? else {
+            let Some((file, size)) = sys::open_regular(&r.dir, &r.name).map_err(sys_fail)? else {
                 return Ok(None);
             };
-            match file.bytes {
-                Some(bytes) => Ok(Some((r.key.clone(), bytes))),
-                None => Err(DocumentsError::TooLarge { limit }.into()),
-            }
+            Ok(Some((r.key.clone(), limited_bytes(file, size, limit)?)))
         })
         .await
     }

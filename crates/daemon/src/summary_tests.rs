@@ -528,6 +528,7 @@ async fn links_carry_only_a_kind_and_an_id() {
             .expect("compose");
         // Read back as the daemon reads notes (pulldown-cmark).
         let read = devbox_notes::RenderNote {
+            check_images: None,
             path: None,
             text: Some(out.clone()),
         };

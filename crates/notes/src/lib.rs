@@ -24,6 +24,7 @@ mod response_model;
 pub use response_model::*;
 pub mod frontmatter;
 mod ids;
+mod image_checks;
 mod index;
 mod insert;
 mod insert_model;
@@ -88,6 +89,7 @@ method!(pub NotesWithTag = "notes.with_tag", query, WithTag => TaggedNotes, Note
 method!(pub NotesBacklinks = "notes.backlinks", query, NotePath => Backlinks, NotesError);
 method!(pub NotesResolve = "notes.resolve", query, ResolveLink => ResolvedLink, NotesError);
 method!(pub NotesRender = "notes.render", query, RenderNote => RenderedNote, NotesError);
+method!(pub NotesImagesCurrent = "notes.images_current", query, CheckNoteImages => ImageCheck, NotesError);
 method!(pub NotesAttach = "notes.attach", mutation, AttachImage => Attached, NotesError);
 method!(pub NotesTemplates = "notes.templates", query, NoParams => Templates, NotesError);
 method!(pub NotesRename = "notes.rename", mutation, RenameNote => RenameStarted, NotesError);
@@ -126,6 +128,7 @@ pub fn export<X: Exporter>(x: &mut X) {
     x.method::<NotesBacklinks>();
     x.method::<NotesResolve>();
     x.method::<NotesRender>();
+    x.method::<NotesImagesCurrent>();
     x.method::<NotesAttach>();
     x.method::<NotesTemplates>();
     x.method::<NotesRename>();

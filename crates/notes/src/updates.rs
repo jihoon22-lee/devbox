@@ -52,6 +52,7 @@ impl NotesService {
         self.s.omitted.lock().expect("omitted").clear();
         self.s.sink.rebound();
         *self.s.pages.lock().expect("pages") = Default::default();
+        self.s.image_checks.lock().expect("pictures").reset();
         *self.s.tree.lock().expect("tree") = Default::default();
         *partial = Some(self.s.docs.commit_revision());
         self.changed(&mut Told {

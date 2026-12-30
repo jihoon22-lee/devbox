@@ -104,6 +104,7 @@ pub(crate) struct Inner {
     pub omitted: Mutex<BTreeSet<String>>,
     /// The orders that the pages of database views walk.
     pub pages: Mutex<crate::database_pages::Orders>,
+    pub image_checks: Mutex<crate::image_checks::Checks>,
     /// Serializes updates. While a complete scan is outstanding, the guarded
     /// revision tracks saves already processed for the readable paths only.
     pub update: tokio::sync::Mutex<Option<u64>>,
@@ -167,6 +168,7 @@ impl NotesService {
                 behind: Mutex::default(),
                 omitted: Mutex::default(),
                 pages: Mutex::default(),
+                image_checks: Mutex::default(),
                 update: tokio::sync::Mutex::new(Some(0)),
                 ids: tokio::sync::Mutex::default(),
                 committed: AtomicU64::new(0),

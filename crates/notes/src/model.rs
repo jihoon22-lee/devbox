@@ -140,17 +140,37 @@ pub struct ResolvedLink {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RenderNote {
     /// Note whose folder anchors relative images; read from disk when `text` is `null`.
     pub path: Option<String>,
     pub text: Option<String>,
+    // Ask for a short-lived check of the local pictures in this exact buffer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub check_images: Option<bool>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RenderedNote {
     pub html: String,
     pub mermaid: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub image_token: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct CheckNoteImages {
+    pub path: String,
+    pub token: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct ImageCheck {
+    pub current: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

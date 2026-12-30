@@ -17,6 +17,8 @@ import { requestPlace } from "./notePlace";
 import { useNoteViews } from "./noteViews";
 import { NotesSession } from "./session";
 import { databasePage, drawLines, NotesWire } from "./test-wire";
+// Finish the editor module transform before timing the actual ready state.
+import "./NoteBody";
 
 // The preview imports libraries that probe canvas. This fixture measures only DOM boxes.
 vi.hoisted(() => {
@@ -501,6 +503,22 @@ test("a large unchanged note reuses one drawing across mode switches, never acro
   await change("읽기");
   expect(wire.requests("notes.render")).toHaveLength(2);
   expect(textOf()).toBe("바뀜\n" + first);
+});
+
+test("an unchanged large note checks its pictures without resending the text", async () => {
+  wire.docs.write(noteKey("a.md"), "# 처음\n![그림](pic.png)\n" + "x".repeat(64 * 1024));
+  const html = '<h1>처음</h1><img alt="그림" src="data:image/png;base64,AAAA">';
+  wire.handlers["notes.render"] = () => ({ html, mermaid: [], imageToken: "opaque" });
+  wire.handlers["notes.images_current"] = () => ({ current: true });
+  await openDrawn();
+  fireEvent.click(screen.getByRole("button", { name: "원문" }));
+  await waitFor(() => expect(screen.queryByRole("region", { name: "읽기" })).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "읽기" }));
+  await waitFor(() => expect(wire.requests("notes.images_current")).toHaveLength(1));
+  expect(wire.requests("notes.render")).toHaveLength(1);
+  expect(wire.requests("notes.render")[0]?.checkImages).toBe(true);
+  expect(wire.requests("notes.images_current")[0]).toEqual({ path: "a.md", token: "opaque" });
+  expect(within(page()).getByRole("img", { name: "그림" })).toBeInTheDocument();
 });
 
 test("a successful revalidation clears the error even for identical pictures", async () => {

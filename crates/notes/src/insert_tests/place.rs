@@ -232,7 +232,14 @@ async fn a_blank_line_stands_before_the_mark() {
         );
         // The source line is a link and not letters inside a block of HTML.
         let path = Some(NOTE.to_owned());
-        let read = n.svc.render(RenderNote { path, text: None }).await;
+        let read = n
+            .svc
+            .render(RenderNote {
+                check_images: None,
+                path,
+                text: None,
+            })
+            .await;
         let html = read.expect("rendered").html;
         assert!(!html.contains("](devbox:run/r1)"), "{note:?}: {html}");
     }

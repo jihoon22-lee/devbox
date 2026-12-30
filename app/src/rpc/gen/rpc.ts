@@ -483,6 +483,7 @@ export type Check = { id: string, status: Status, message: string, fix: string |
  * Where a `tool.*` row's tool is, from the full check only.
  */
 tool?: ToolCheck, };
+export type CheckNoteImages = { path: string, token: string, };
 export type CheckRef = { id: string, };
 export type ChildNews = { id: number, number: number, task: string, what: NewsKind, atMs: number, };
 export type ChildResult = { text: string | null, shortenedFrom: number | null, };
@@ -1060,6 +1061,7 @@ export type IgnoredOption = { name: string,
  * start window tells the user so.
  */
 rights: boolean, };
+export type ImageCheck = { current: boolean, };
 export type ImageProblem = "empty" | "too_large" | "unsupported" | "dimensions" | "encoding";
 export type ImageRefusal = "type" | "size" | "count" | "hash";
 export type ImportCandidate = { 
@@ -1565,8 +1567,8 @@ export type RenderNote = {
 /**
  * Note whose folder anchors relative images; read from disk when `text` is `null`.
  */
-path: string | null, text: string | null, };
-export type RenderedNote = { html: string, mermaid: Array<string>, };
+path: string | null, text: string | null, checkImages?: boolean, };
+export type RenderedNote = { html: string, mermaid: Array<string>, imageToken?: string, };
 export type RenewLeases = { leaseIds: Array<string>, };
 export type Renewed = { lost: Array<string>, };
 export type ReopenChat = { id: string, generation: number, 
@@ -2411,6 +2413,7 @@ export interface Methods {
   "notes.database_update": { kind: "mutation"; confirm: "none"; params: UpdateDatabase; result: DatabaseUpdated; error: NotesError };
   "notes.database_view": { kind: "query"; confirm: "none"; params: ViewParams; result: DatabaseView; error: NotesError };
   "notes.delete": { kind: "mutation"; confirm: "reversible"; params: NotePath; result: Trashed; error: NotesError };
+  "notes.images_current": { kind: "query"; confirm: "none"; params: CheckNoteImages; result: ImageCheck; error: NotesError };
   "notes.insert": { kind: "mutation"; confirm: "none"; params: InsertNote; result: InsertedNote; error: NotesError };
   "notes.insert_preview": { kind: "query"; confirm: "none"; params: PreviewInsert; result: InsertPreview; error: NotesError };
   "notes.insert_summary": { kind: "mutation"; confirm: "none"; params: InsertSummary; result: SummaryInserted; error: NotesError };
@@ -2699,6 +2702,7 @@ export const METHOD_INFO = {
   "notes.database_update": { kind: "mutation", confirm: "none" },
   "notes.database_view": { kind: "query", confirm: "none" },
   "notes.delete": { kind: "mutation", confirm: "reversible" },
+  "notes.images_current": { kind: "query", confirm: "none" },
   "notes.insert": { kind: "mutation", confirm: "none" },
   "notes.insert_preview": { kind: "query", confirm: "none" },
   "notes.insert_summary": { kind: "mutation", confirm: "none" },

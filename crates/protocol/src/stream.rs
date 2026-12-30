@@ -167,8 +167,26 @@ pub struct StreamEnds {
     pub tx: StreamTx,
     pub input: mpsc::Receiver<Bytes>,
 }
+
+/// Shared by requests from one live channel. Comparing it grants no authority
+/// to cancel that channel and keeps neither its streams nor its outbox alive.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ChannelGeneration(CancellationToken);
+
+impl ChannelGeneration {
+    pub fn new(token: CancellationToken) -> Self {
+        Self(token)
+    }
+    pub fn active(&self) -> bool {
+        !self.0.is_cancelled()
+    }
+}
+
 pub trait StreamOpener: Send + Sync {
     fn open(&self) -> Result<StreamEnds, StreamError>;
+    fn generation(&self) -> Option<ChannelGeneration> {
+        None
+    }
     fn owns(&self, _id: u32) -> bool {
         false
     }
