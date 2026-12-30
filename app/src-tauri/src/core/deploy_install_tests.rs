@@ -333,6 +333,63 @@ async fn a_damaged_linked_install_is_refused_before_any_answer() {
 }
 
 #[tokio::test]
+async fn the_warm_launch_does_not_recreate_directories_and_stats_each_target_once() {
+    let home = tempfile::tempdir().unwrap();
+    let bytes = b"owned binary";
+    let sha = digest(bytes);
+    offered(home.path(), bytes, &sha).await.unwrap();
+    let script = format!(
+        "mkdir() {{ exit 99; }}\nstat() {{ printf '%s\\n' stat >>calls; command stat \"$@\"; }}\n{}",
+        install_script_for(AppChannel::Prod)
+    );
+    let mut cmd = Command::new("sh");
+    cmd.current_dir(home.path())
+        .env("HOME", home.path())
+        .env_remove("XDG_DATA_HOME")
+        .args(["-c", &script, "sh", &sha, &bytes.len().to_string()]);
+    assert_eq!(
+        offer(
+            cmd,
+            vec![],
+            Duration::from_secs(5),
+            CancellationToken::new()
+        )
+        .await
+        .unwrap(),
+        Transfer::Kept
+    );
+    assert_eq!(
+        std::fs::read_to_string(home.path().join("calls")).unwrap(),
+        "stat\nstat\n"
+    );
+}
+
+#[tokio::test]
+async fn the_systemd_check_needs_only_the_shell_before_the_user_manager() {
+    let temp = tempfile::tempdir().unwrap();
+    let comm = temp.path().join("comm");
+    let script = SYSTEMD_SCRIPT.replace("/proc/1/comm", "./comm").replace(
+        "exec systemctl --user show --property=Version --value",
+        "exit 0",
+    );
+    for (text, expected) in [(None, 67), (Some("init\n"), 67), (Some("systemd\n"), 0)] {
+        if let Some(value) = text {
+            std::fs::write(&comm, value).unwrap();
+        }
+        let status = Command::new("/bin/sh")
+            .current_dir(temp.path())
+            .env_clear()
+            .env("PATH", temp.path())
+            .args(["-c", &script])
+            .output()
+            .await
+            .unwrap()
+            .status;
+        assert_eq!(status.code(), Some(expected));
+    }
+}
+
+#[tokio::test]
 async fn the_owner_marker_and_the_private_directory_are_checked_before_the_fast_path() {
     let home = tempfile::tempdir().unwrap();
     let a = b"owned daemon".as_slice();

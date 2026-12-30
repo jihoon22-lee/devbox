@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { useStore } from "zustand";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Button } from "../../ui";
@@ -16,25 +16,30 @@ export function CaptureWindow() {
   const disabled = busy || frozen !== null || text === null;
   const { submit, change, reviewing, lookup, inspected, arm, error, setError } = useCaptureSave(session);
   const [ready, setReady] = useState(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     let live = true;
     let frame = 0;
     let off: (() => void) | undefined;
     let offFocus: (() => void) | undefined;
+    const native = "__TAURI_INTERNALS__" in window;
+    const active = () => live && document.visibilityState !== "hidden" && (!native || document.hasFocus());
     const shown = () => {
-      if (document.visibilityState === "hidden") return;
       cancelAnimationFrame(frame);
+      if (!active()) return;
+      // A cold open can precede listener registration. Focus on commit so the
+      // first key reaches the field, without focusing a preloaded WebView.
+      input.current?.focus();
       frame = requestAnimationFrame(() => {
-        if (!live) return;
-        input.current?.focus();
+        if (!active()) return;
         setReady(true);
         frame = requestAnimationFrame(() => {
-          if (live && "__TAURI_INTERNALS__" in window) void invoke("capture_ready").catch(() => {});
+          if (native && active()) void invoke("capture_ready").catch(() => {});
         });
       });
     };
     document.addEventListener("visibilitychange", shown);
-    if ("__TAURI_INTERNALS__" in window) {
+    if (native) {
+      window.addEventListener("focus", shown);
       void getCurrentWindow()
         .onFocusChanged((event) => {
           if (event.payload) shown();
@@ -57,6 +62,7 @@ export function CaptureWindow() {
       cancelAnimationFrame(frame);
       off?.();
       offFocus?.();
+      window.removeEventListener("focus", shown);
       document.removeEventListener("visibilitychange", shown);
     };
   }, [input]);

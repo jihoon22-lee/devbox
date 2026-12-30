@@ -2,7 +2,7 @@ import type { SearchHit } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
 import { useRpcQuery } from "../../rpc/query";
 import { Button } from "../../ui";
-import { CodeView } from "../../ui/code/CodeView";
+import { CodeView } from "../../ui/code/deferredCode";
 export function CodePreview({
   hit,
   projectName,

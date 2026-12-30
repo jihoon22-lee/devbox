@@ -1,9 +1,11 @@
 import { focusManager } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { Profiler } from "react";
 import { useCurrentProject } from "../features/projects/store";
 import { ProjectWire } from "../features/projects/test-wire";
 import { useSystemView } from "../features/runs/systemView";
 import * as settings from "../features/settings/open";
+import { useConnection } from "../rpc/connection";
 import { RpcProvider } from "../rpc/RpcProvider";
 import * as history from "../workbench/history";
 import { activePane } from "../workbench/layout";
@@ -38,6 +40,39 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
+
+test("the status bar commits for connection state and daemon version but skips handshake counters", () => {
+  const wire = new ProjectWire();
+  // Hold the handshake so each store notification can be measured separately.
+  vi.spyOn(wire, "connect").mockImplementation(() => {});
+  let commits = 0;
+  render(
+    <RpcProvider client={wire.client}>
+      <Profiler id="status" onRender={() => commits++}>
+        <StatusBar />
+      </Profiler>
+    </RpcProvider>,
+  );
+  const measure = (change: () => void) => {
+    const before = commits;
+    act(change);
+    return commits - before;
+  };
+  const connection = useConnection.getState();
+  const failedAttempts = measure(() => connection.setFailedAttempts(1));
+  const welcomeCount = measure(() => connection.setWelcomeCount(1));
+  const daemonVersion = measure(() => connection.set("connecting", "1.0.0-dev"));
+  expect(screen.getByText("데몬 1.0.0-dev")).toBeInTheDocument();
+  const state = measure(() => connection.set("ready"));
+  expect(screen.getByText("데몬 연결됨")).toBeInTheDocument();
+  expect({ failedAttempts, welcomeCount, daemonVersion, state }).toEqual({
+    failedAttempts: 0,
+    welcomeCount: 0,
+    daemonVersion: 1,
+    state: 1,
+  });
+});
+
 test("status queries start only visible and all stop polling while hidden or unmounted", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   let visible = false;

@@ -4,8 +4,10 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, expect, it } from "vitest";
 import { useToasts } from "../../ui";
 import { goSection } from "../../workbench/history";
+import { activePane } from "../../workbench/layout";
 import { applyLink, readLink } from "../../workbench/links";
 import { closeTargets, openTarget } from "../../workbench/open";
+import { useWorkbench } from "../../workbench/store";
 import { useCurrentProject } from "../projects/store";
 import { ProjectWire } from "../projects/test-wire";
 import { emptyDraft } from "./api/model/draft";
@@ -95,7 +97,7 @@ it("sends a request once, and its answer is there after the tab was hidden", asy
   backend.reply = () => answer.promise;
   act(() => useApiTabs.getState().openNew(personal));
   const { user } = await setup({ view: "api" }, backend);
-  await user.type(screen.getByRole("textbox", { name: "URL" }), "https://fixture.invalid/");
+  await user.type(await screen.findByRole("textbox", { name: "URL" }), "https://fixture.invalid/");
   await user.click(screen.getByRole("button", { name: "보내기" }));
   hide();
   await act(async () => answer.resolve(textResponse("{}")));
@@ -112,6 +114,7 @@ it("keeps the chosen settings tab of each request", async () => {
     second = useApiTabs.getState().openNew(personal);
   });
   const { user } = await setup({ view: "api" });
+  await screen.findByRole("tablist", { name: "요청 설정" });
   const settings = () => within(screen.getByRole("tablist", { name: "요청 설정" }));
   const chosen = () => settings().getByRole("tab", { selected: true }).textContent;
   await user.click(settings().getByRole("tab", { name: "인증" }));
@@ -127,7 +130,7 @@ it("keeps the chosen settings tab of each request", async () => {
 
 it("closes a WebSocket when the tab is hidden and keeps what was typed and received", async () => {
   const { backend, user } = await setup({ view: "api", tool: "websocket" });
-  await user.type(screen.getByRole("textbox", { name: "URL" }), "wss://fixture.invalid/");
+  await user.type(await screen.findByRole("textbox", { name: "URL" }), "wss://fixture.invalid/");
   await user.click(screen.getByRole("button", { name: "연결 열기" }));
   await waitFor(() => expect(backend.realtime).toHaveLength(1));
   const session = backend.realtime[0]!;
@@ -164,7 +167,7 @@ it("closes a WebSocket when the tab is hidden and keeps what was typed and recei
 
 it("keeps what an MCP connection listed and marks a waiting call as cancelled", async () => {
   const { backend, user } = await setup({ view: "api", tool: "mcp" });
-  await user.selectOptions(screen.getByRole("combobox", { name: "연결 방식" }), "http");
+  await user.selectOptions(await screen.findByRole("combobox", { name: "연결 방식" }), "http");
   await user.type(screen.getByRole("textbox", { name: "MCP 주소" }), "https://fixture.invalid/mcp");
   await user.click(screen.getByRole("button", { name: "연결 열기" }));
   await waitFor(() => expect(backend.mcp).toHaveLength(1));
@@ -218,7 +221,7 @@ it("records a running gRPC call as cancelled and a new answer does not touch it"
     ],
   };
   const { user } = await setup({ view: "api", tool: "grpc" }, backend);
-  await user.type(screen.getByRole("textbox", { name: "gRPC 대상" }), "http://127.0.0.1:9");
+  await user.type(await screen.findByRole("textbox", { name: "gRPC 대상" }), "http://127.0.0.1:9");
   await user.click(screen.getByRole("button", { name: "서비스 불러오기" }));
   await screen.findByRole("option", { name: /demo\.Echo\/Say/ });
   await user.click(screen.getByRole("button", { name: "호출" }));
@@ -318,8 +321,9 @@ it("opens a clicked request behind when the user went elsewhere while the file w
   await act(async () => read.resolve({ text, digest, reviewed: true }));
   // Another tab is still in front.
   expect(screen.queryByRole("textbox", { name: "URL" })).toBeNull();
+  expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "empty", id: "away" });
   back();
-  expect(screen.getByRole("textbox", { name: "URL" })).toBeVisible();
+  expect(await screen.findByRole("textbox", { name: "URL" })).toBeVisible();
 });
 
 it("leaves a panel that was chosen while a clicked request was still being read", async () => {
@@ -332,7 +336,7 @@ it("leaves a panel that was chosen while a clicked request was still being read"
   await user.click(await screen.findByRole("treeitem", { name: "slow" }));
   await user.click(screen.getByRole("button", { name: "WebSocket" }));
   await act(async () => read.resolve({ text, digest, reviewed: true }));
-  expect(within(body()).getByRole("status", { name: "WebSocket 메시지 개수" })).toBeInTheDocument();
+  expect(await within(body()).findByRole("status", { name: "WebSocket 메시지 개수" })).toBeInTheDocument();
   expect(useApiTabs.getState().tabs).toHaveLength(1);
 });
 
@@ -409,6 +413,7 @@ it.each([
 
 it("leaves a pane on screen as it is for an address that comes behind a dialog", async () => {
   await setup({ view: "api", tool: "websocket" });
+  await within(body()).findByRole("status", { name: "WebSocket 메시지 개수" });
   act(() => void openTarget({ kind: "empty", id: "side" }, { place: "right" }));
   const dialog = document.body.appendChild(document.createElement("div"));
   dialog.setAttribute("role", "dialog");

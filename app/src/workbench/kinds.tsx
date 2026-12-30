@@ -2,26 +2,37 @@ import { Activity, Bot, Box, FileText, Folder, FolderGit2, Play, SquareDashed, S
 import type { ReactNode } from "react";
 import { GridPane } from "../features/agents/AgentGrid";
 import { AgentPane } from "../features/agents/AgentPane";
-import { HistoryPage } from "../features/agents/history/HistoryPage";
 import { keyId } from "../features/documents/offlineJournal";
 import { FolderPane } from "../features/folders/FolderPane";
 import { NotePane } from "../features/notes/NotePane";
 import { openNotePopout } from "../features/notes/openNoteWindow";
-import { ContainerPane } from "../features/runs/ContainerPane";
-import { RunPane } from "../features/runs/RunPane";
-import { SystemPane } from "../features/runs/SystemPane";
 import { SearchPage } from "../features/search/SearchPage";
-import { SettingsPage } from "../features/settings/SettingsPage";
 import { toDocKey } from "../features/source/editor/location";
 import { FilePane } from "../features/source/FilePane";
-import { GitPane } from "../features/source/GitPane";
 import { openNewTerminal } from "../features/terminal/newTerminal";
 import { openPopout } from "../features/terminal/popout";
 import { TerminalPane } from "../features/terminal/TerminalPane";
 import { ToolsPane } from "../features/tools/ToolsPane";
 import { Button, EmptyState } from "../ui";
+import { deferredScreen } from "../ui/deferredScreen";
 import { FirstScreen } from "./FirstScreen";
 import { type Target, type TargetOf, targetKey } from "./target";
+
+const HistoryPage = deferredScreen(
+  "작업 기록",
+  async () => (await import("../features/agents/history/HistoryPage")).HistoryPage,
+);
+const SettingsPage = deferredScreen(
+  "설정",
+  async () => (await import("../features/settings/SettingsPage")).SettingsPage,
+);
+const GitPane = deferredScreen("Git", async () => (await import("../features/source/GitPane")).GitPane);
+const ContainerPane = deferredScreen(
+  "컨테이너",
+  async () => (await import("../features/runs/ContainerPane")).ContainerPane,
+);
+const RunPane = deferredScreen("실행", async () => (await import("../features/runs/RunPane")).RunPane);
+const SystemPane = deferredScreen("시스템", async () => (await import("../features/runs/SystemPane")).SystemPane);
 
 export interface PaneKind<K extends Target["kind"]> {
   icon: ReactNode;

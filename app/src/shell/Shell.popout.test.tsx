@@ -274,6 +274,7 @@ test("a terminal popout asks the main window for a new terminal in its shell's f
 });
 
 test("the capture window has no new terminal shortcut", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
   mount("capture", "/popout/capture");
   await waitFor(() => expect(useCommands.getState().items.has("go./tools")).toBe(true));
   const input = await screen.findByRole("textbox", { name: "캡처할 내용" });

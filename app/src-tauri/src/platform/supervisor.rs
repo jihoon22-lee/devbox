@@ -2,13 +2,12 @@ use super::{connection::Connection, deploy, paint_trace::start_phase, wsl};
 use crate::core::{
     bridge::{self, Event},
     connection::{INSTANCE, IpcError},
-    deploy::SetupTrigger,
+    deploy::{SetupTrigger, startup::ReadyBridge},
     paint_trace::StartPhase,
-    process::ShellError,
+    process::{PipedChild, ShellError},
     secrets::{self, NativeSecrets},
     settings, wsl as selection,
 };
-use std::process::Stdio;
 use tauri::{AppHandle, Manager, ipc::InvokeResponseBody};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -87,7 +86,7 @@ pub async fn run(
         );
         return;
     }
-    if let Err(e) = settings::update(&path, |settings| settings.distro = Some(distro.clone())) {
+    if let Err(e) = selection::remember_choice(&path, saved.distro.as_deref(), &distro) {
         conn.gate(
             app,
             generation,
@@ -98,38 +97,56 @@ pub async fn run(
         return;
     }
     start_phase(StartPhase::Distro);
+    let mut first_probe = true;
     let setup = crate::core::supervision::prepare_wsl(
         trigger,
         &cancel,
-        || async { wsl::systemd(&distro, cancel.clone()).await },
+        || {
+            deploy::launch(
+                app,
+                &distro,
+                INSTANCE,
+                trigger,
+                std::mem::take(&mut first_probe),
+                cancel.clone(),
+                || conn.gate(app, generation, "deploying", None, None),
+            )
+        },
         || conn.gate(app, generation, "reconnectingWsl", None, Some(list)),
         tokio::time::sleep,
-        async {
-            conn.gate(app, generation, "deploying", None, None);
-            let _guard = deploy::maintenance_wait(cancel.clone()).await?;
-            let binary = deploy::bundled_binary(app)?;
-            start_phase(StartPhase::BundleRead);
-            deploy::apply(&distro, INSTANCE, binary, trigger, cancel.clone()).await
-        },
     )
     .await;
-    if let Err(e) = setup {
-        if !cancel.is_cancelled() {
-            let (state, detail) = match e {
-                ShellError::SystemdOff => ("systemdOff", distro),
-                _ => ("setupFailed", e.to_string()),
-            };
-            conn.gate(app, generation, state, Some(detail), None);
+    let mut prepared = match setup {
+        Ok(prepared) => prepared,
+        Err(e) => {
+            if !cancel.is_cancelled() {
+                let (state, detail) = match e {
+                    ShellError::SystemdOff => ("systemdOff", distro),
+                    _ => ("setupFailed", e.to_string()),
+                };
+                conn.gate(app, generation, state, Some(detail), None);
+            }
+            return;
         }
-        return;
-    }
+    };
     let mut backoff = devbox_mux::Backoff::default();
     loop {
         if cancel.is_cancelled() {
+            if let Some(bridge) = prepared.take() {
+                bridge.discard().await;
+            }
             return;
         }
         conn.gate(app, generation, "connecting", None, None);
-        let (result, ready_at) = bridge_once(app, conn, generation, &distro, cancel.clone()).await;
+        let (result, ready_at) = bridge_once(
+            app,
+            conn,
+            generation,
+            &distro,
+            cancel.clone(),
+            prepared.take(),
+        )
+        .await;
         if conn.state().close_generation(generation) {
             conn.broadcast(app);
         }
@@ -151,33 +168,29 @@ async fn bridge_once(
     generation: u64,
     distro: &str,
     cancel: CancellationToken,
+    prepared: Option<ReadyBridge>,
 ) -> (Result<(), ShellError>, Option<std::time::Instant>) {
-    let mut c = wsl::command(distro);
-    c.args([
-        "--exec",
-        "env",
-        &format!("DEVBOX_INSTANCE={INSTANCE}"),
-        "sh",
-        "-c",
-        &crate::core::deploy::exec_script(),
-        "sh",
-        "bridge",
-    ])
-    .kill_on_drop(true)
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
-    let mut child = match c.spawn() {
-        Ok(c) => c,
-        Err(e) => return (Err(e.into()), None),
+    // The installation lock is already released. All reconnects use the
+    // ordinary bridge command and never repeat setup or a transfer.
+    let process = if let Some(bridge) = prepared {
+        bridge.start(&cancel).await
+    } else {
+        let mut c = wsl::command(distro);
+        c.args([
+            "--exec",
+            "env",
+            &format!("DEVBOX_INSTANCE={INSTANCE}"),
+            "sh",
+            "-c",
+            &crate::core::deploy::exec_script(),
+            "sh",
+            "bridge",
+        ]);
+        PipedChild::spawn(c).await
     };
-    let _job = match super::job::Job::for_child(&child) {
-        Ok(j) => j,
-        Err(e) => {
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-            return (Err(e.into()), None);
-        }
+    let mut owned = match process {
+        Ok(process) => process,
+        Err(error) => return (Err(error), None),
     };
     let (writer, writes) = mpsc::channel(128);
     let (events, mut incoming) = mpsc::channel(16);
@@ -186,7 +199,7 @@ async fn bridge_once(
         let mut state = conn.state();
         state.cancel = bridge_cancel.clone();
     }
-    let drive = bridge::drive(&mut child, writes, events, bridge_cancel.clone());
+    let drive = bridge::drive(&mut owned.child, writes, events, bridge_cancel.clone());
     tokio::pin!(drive);
     let mut ready_at: Option<std::time::Instant> = None;
     let mut native = NativeSecrets::default();

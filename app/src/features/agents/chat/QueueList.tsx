@@ -124,7 +124,7 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
   const [opened, setOpened] = useState(false);
   /** The button whose press is on its way. */
   const [busy, setBusy] = useState<string>();
-  // The texts on their way back are in the storage, which tells nobody.
+  // A local withdrawal can finish without changing its recovery copy.
   const [, setDrawn] = useState(0);
   const redraw = () => setDrawn((drawn) => drawn + 1);
   const afterRestore = (ok: boolean) => {

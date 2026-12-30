@@ -170,7 +170,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
-    process::{ChildStderr, ChildStdin, ChildStdout, Command},
+    process::{Child, ChildStderr, ChildStdin, ChildStdout, Command},
 };
 use tokio_util::sync::CancellationToken;
 #[derive(Debug, thiserror::Error)]
@@ -360,8 +360,51 @@ where
 {
     drive_with_stderr(command, deadline, cancel, exchange, read_bounded).await
 }
+/// Keep the Windows job with its child, including across the startup/bridge handoff.
+pub struct PipedChild {
+    pub child: Child,
+    #[cfg(windows)]
+    _job: crate::platform::job::Job,
+}
+impl std::fmt::Debug for PipedChild {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PipedChild")
+            .field("pid", &self.child.id())
+            .finish()
+    }
+}
+impl PipedChild {
+    pub async fn spawn(mut command: Command) -> Result<Self, ShellError> {
+        let child = command
+            .kill_on_drop(true)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        #[cfg(windows)]
+        let _job = match crate::platform::job::Job::for_child(&child) {
+            Ok(job) => job,
+            Err(e) => {
+                let mut child = child;
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                return Err(e.into());
+            }
+        };
+        Ok(Self {
+            child,
+            #[cfg(windows)]
+            _job,
+        })
+    }
+    pub async fn reap(&mut self) {
+        let _ = self.child.kill().await;
+        let _ = self.child.wait().await;
+    }
+}
+
 async fn drive_with_stderr<E, F, S, SF>(
-    mut command: Command,
+    command: Command,
     deadline: Duration,
     cancel: CancellationToken,
     exchange: E,
@@ -376,21 +419,8 @@ where
     if cancel.is_cancelled() {
         return Err(ShellError::Cancelled);
     }
-    let mut child = command
-        .kill_on_drop(true)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    #[cfg(windows)]
-    let _job = match crate::platform::job::Job::for_child(&child) {
-        Ok(job) => job,
-        Err(e) => {
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-            return Err(e.into());
-        }
-    };
+    let mut owned = PipedChild::spawn(command).await?;
+    let child = &mut owned.child;
     let operation = async {
         let stdin = child
             .stdin
@@ -422,8 +452,7 @@ where
             stderr: super::wsl::decode_output(&out.stderr),
         }),
         Err(error) => {
-            let _ = child.kill().await;
-            let _ = child.wait().await;
+            owned.reap().await;
             Err(error)
         }
     }

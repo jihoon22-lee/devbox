@@ -14,24 +14,27 @@ import s from "./Detail.module.css";
 import { openAgentPr } from "./links";
 import { TitleEditor } from "./TitleEditor";
 
-/** The clock runs only while the tool works in a window that is seen, and not in a head that a low pane folds away. */
-function Elapsed({ task }: { task: AgentTask }) {
+function elapsedText(task: AgentTask) {
+  const end = task.closedMs ?? Date.now();
+  return `경과 ${elapsed(Math.max(0, Math.floor((end - task.createdMs) / 1000)))}`;
+}
+
+/** A low pane may start folded. Even an idle task needs a fresh reading when CSS unfolds its head. */
+function OpenElapsed({ task }: { task: AgentTask }) {
   const box = useRef<HTMLSpanElement>(null);
-  const [folded, setFolded] = useState(false);
+  const [shown, setShown] = useState(typeof ResizeObserver === "undefined");
   useLayoutEffect(() => {
     const el = box.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const look = () => setFolded(el.checkVisibility?.() === false);
-    look();
-    // What is folded away has no size.
-    const sizes = new ResizeObserver(look);
+    const sizes = new ResizeObserver(([entry]) => {
+      if (entry) setShown((entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height) > 0);
+    });
     sizes.observe(el);
     return () => sizes.disconnect();
   }, []);
   const works = task.state === "preparing" || task.state === "running";
-  useVisibleClock(works && !folded ? 1000 : false);
-  const end = task.closedMs ?? Date.now();
-  return <span ref={box}>경과 {elapsed(Math.max(0, Math.floor((end - task.createdMs) / 1000)))}</span>;
+  useVisibleClock(works && shown ? 1000 : false);
+  return <span ref={box}>{elapsedText(task)}</span>;
 }
 
 export function AgentHeader({
@@ -84,7 +87,7 @@ export function AgentHeader({
         <span>{toolName}</span>
       </div>
       <div className={s.metrics}>
-        <Elapsed task={task} />
+        {task.closedMs === null ? <OpenElapsed task={task} /> : <span>{elapsedText(task)}</span>}
         {resource?.cpuPercent != null && <span>CPU {resource.cpuPercent.toFixed(1)}%</span>}
         {resource?.memoryBytes != null && <span>메모리 {(resource.memoryBytes / 1048576).toFixed(0)} MB</span>}
         <TokenMetrics tokens={tokens} truncated={usage.data?.truncated ?? task.tokensTruncated} />

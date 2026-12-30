@@ -78,10 +78,15 @@ export function sanitizePreview(html: string): DocumentFragment {
       element.replaceWith(blocked(element));
       continue;
     }
-    for (const attr of [...element.attributes]) {
-      const name = attr.name.toLowerCase();
-      const keep = name === "src" ? tag === "img" : !(name.startsWith("on") || name === "style" || URL_ATTRS.has(name));
-      if (!keep) element.removeAttribute(attr.name);
+    // Snapshot qualified names before removal. Avoid a live attribute map and
+    // individual Attr wrappers for every block in a newly visible section.
+    if (element.hasAttributes()) {
+      for (const attribute of element.getAttributeNames()) {
+        const name = attribute.toLowerCase();
+        const keep =
+          name === "src" ? tag === "img" : !(name.startsWith("on") || name === "style" || URL_ATTRS.has(name));
+        if (!keep) element.removeAttribute(attribute);
+      }
     }
     const classes = element.getAttribute("class");
     if (classes !== null) {

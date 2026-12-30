@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { defineConfig } from "vite";
-import config from "../vite.config";
+import config, { entries } from "../vite.config";
 
 const cacheDir = process.env.DEVBOX_E2E_VITE_CACHE;
 const instance = process.env.VITE_DEVBOX_INSTANCE;
@@ -13,7 +13,7 @@ export default defineConfig({
     define: { ...config.define, __DEVBOX_MEASURE__: true },
     build: {
       outDir: join(process.env.DEVBOX_MEASURE_BUILD || cacheDir, "site"),
-      rollupOptions: { input: ["index.html", "e2e/commands.html"] },
+      rollupOptions: { input: [...entries, "e2e/commands.html"] },
     },
     preview: { headers: { "X-Devbox-E2E-Instance": instance } },
   }),

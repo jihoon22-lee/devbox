@@ -1,4 +1,4 @@
-import type { Extension, StateEffect, Text } from "@codemirror/state";
+import { type Extension, Facet, type StateEffect, type Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRpcSession } from "../../rpc/RpcProvider";
@@ -6,8 +6,8 @@ import { openExternal } from "../../shell/external";
 import { type MenuItem, useToasts } from "../../ui";
 import { usePane } from "../../workbench/pane";
 import { whenQuiet } from "../documents/composition";
-import { EDITABLE, EditorHost } from "../documents/EditorHost";
-import { activeEditors } from "../documents/editorStates";
+import { EditorHost } from "../documents/EditorHost";
+import { activeEditors, EDITABLE } from "../documents/editorStates";
 import { useDocuments } from "../documents/store";
 import type { Spot } from "./blocks/insert";
 import { createSlot, type DatabaseSlot } from "./database/slot";
@@ -19,17 +19,21 @@ import { noteHost } from "./editor/guard";
 import { held } from "./editor/held";
 import { start } from "./editor/touch";
 import { foundRange, showFound } from "./foundPlace";
+import { linkChange } from "./linkChange";
 import type { NoteLink } from "./linkTarget";
 import { noteLanguage } from "./markdown/language";
 import { noteKey } from "./notePaths";
 import { type PendingPlace, usePlace, usePlaces } from "./notePlace";
-import { takeMade, useNoteViews } from "./noteViews";
+import { takeMade, textArrived, useNoteViews } from "./noteViews";
 import { findHeading } from "./outline";
 import { imagePaste } from "./pasteImage";
 import { liftMarks } from "./readMarks";
 import { sanitizePreview } from "./safeHtml";
-import { headingNow, textArrived, useOutline } from "./useOutline";
+import { linkPlacement } from "./subPage";
+import { headingNow, useOutline } from "./useOutline";
 import { type WikiCandidate, wikiCompletion } from "./wikiComplete";
+
+const links = linkPlacement.install(Facet, linkChange);
 
 /**
  * The note editor: the shared `EditorHost` (one view, one state per note) with Markdown,
@@ -161,6 +165,7 @@ export function NoteEditor({
       // Inactive tabs shed the edit layer. Keep the cell position in the document state.
       held,
       rowNote,
+      links,
       noteHost.of({
         database: database ?? createSlot(),
         newDatabase: (spot) => createDatabase.current?.(spot),

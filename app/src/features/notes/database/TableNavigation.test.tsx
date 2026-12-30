@@ -1,5 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { Profiler } from "react";
 import type { Field, Row } from "../../../rpc/gen/rpc";
+import { PaneContext } from "../../../workbench/pane";
+import { resetWorkbench } from "../../../workbench/store";
 import { useRowChanges } from "./rowChanges";
 import { TableView } from "./TableView";
 import { rowKey } from "./useDatabase";
@@ -33,6 +36,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  resetWorkbench();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   open.mockClear();
   useRowChanges.setState({ changes: {}, confirmed: {}, blocked: undefined });
@@ -73,6 +78,55 @@ test("the keys move one tab stop in a window of at most forty rows", () => {
   selected(0, 0);
   key("Enter");
   expect(open).toHaveBeenCalledWith("0.md");
+});
+test.each(["edit", "read"])("a focused row stays in the %s viewport after the grid scrolls", (mode) => {
+  const page = (items: Row[]) => (
+    <div data-preview="off">
+      <section className="cm-scroller" />
+      <section className={mode === "edit" ? "cm-scroller" : undefined} tabIndex={-1}>
+        <div data-preview={mode === "read" ? "" : undefined}>{grid(items)}</div>
+      </section>
+    </div>
+  );
+  const { rerender } = render(page(rows));
+  const box = screen.getByRole("grid");
+  const note = box.closest("section")!;
+  const zoom = mode === "edit" ? 1.5 : 1;
+  Object.defineProperties(note, {
+    clientHeight: { value: 160 },
+    clientTop: { value: 2 },
+    currentCSSZoom: { value: zoom },
+  });
+  note.scrollTop = 20;
+  note.scrollLeft = 17;
+  // 48px of note content before the grid, then its sticky 32px header.
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (this === note) return new DOMRect(0, 100, 600, 164 * zoom);
+    if (this.getAttribute("role") !== "gridcell") return new DOMRect();
+    const row = Number(this.parentElement!.getAttribute("aria-rowindex")) - 1;
+    const y = 2 + 48 + row * 32 - note.scrollTop - box.scrollTop;
+    return new DOMRect(0, 100 + y * zoom, 200, 32 * zoom);
+  });
+  enter();
+  key("ArrowDown");
+  selected(1, 0);
+  expect(note.scrollTop).toBe(20);
+  key("PageDown");
+  selected(10, 0);
+  expect([box.scrollTop, note.scrollTop]).toEqual([64, 208]);
+  key("Home", true);
+  selected(0, 0);
+  expect([box.scrollTop, note.scrollTop]).toEqual([0, 80]);
+  key("End", true);
+  selected(999, 2);
+  expect([box.scrollTop, note.scrollTop]).toEqual([31712, 208]);
+  expect(note.scrollLeft).toBe(17);
+  expect(note.previousElementSibling!.scrollTop).toBe(0);
+
+  act(() => note.focus());
+  rerender(page(rows.toReversed()));
+  expect(note).toHaveFocus();
+  expect(note.scrollTop).toBe(208);
 });
 test("focus follows a row and field through sorting, then takes the missing row's place", () => {
   const list = rows.slice(0, 8);
@@ -125,6 +179,108 @@ test("a new placement restores both scroll offsets and composition keys leave th
   document.body.append(host);
   host.dispatchEvent(new Event("db-placed"));
   expect([box.scrollTop, box.scrollLeft]).toEqual([256, 100]);
+});
+
+test.each([
+  { top: 0, count: 1000, first: 0, last: 15 },
+  { top: 3200, count: 1000, first: 100, last: 115 },
+  { top: 3200, count: 45, first: 29, last: 44 },
+])("the first commit on return covers the saved viewport at $top with $count rows", ({ top, count, first, last }) => {
+  // The sticky header and 16 rows fit. The initial fallback covers only nine rows and overscan.
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(544);
+  const pane = { id: 1, active: true, holdsFocus: () => false };
+  const initial = render(<PaneContext.Provider value={pane}>{grid(rows)}</PaneContext.Provider>);
+  const box = screen.getByRole("grid");
+  box.scrollTop = top;
+  box.scrollLeft = 100;
+  fireEvent.scroll(box);
+  initial.unmount();
+
+  // jsdom sends no scroll event when the layout effect restores the DOM offsets.
+  const commits: number[][] = [];
+  const record = () => {
+    const mounted = document.querySelectorAll('[role="grid"] [aria-rowindex]');
+    commits.push(Array.from(mounted, (row) => Number(row.getAttribute("aria-rowindex")) - 2));
+  };
+  render(
+    <PaneContext.Provider value={pane}>
+      <Profiler id="table" onRender={record}>
+        {grid(rows.slice(0, count))}
+      </Profiler>
+    </PaneContext.Provider>,
+  );
+  expect(commits[0]).toEqual(expect.arrayContaining([first, last]));
+  const restored = screen.getByRole("grid");
+  expect(restored.scrollLeft).toBe(100);
+  if (count === rows.length) expect(restored.scrollTop).toBe(top);
+});
+
+function watchSizes() {
+  const observers: Observer[] = [];
+  class Observer implements ResizeObserver {
+    readonly targets = new Set<Element>();
+    constructor(readonly notify: ResizeObserverCallback) {
+      observers.push(this);
+    }
+    observe(target: Element) {
+      this.targets.add(target);
+    }
+    unobserve(target: Element) {
+      this.targets.delete(target);
+    }
+    disconnect() {
+      this.targets.clear();
+    }
+  }
+  vi.stubGlobal("ResizeObserver", Observer);
+  return (target: Element) => {
+    const contentRect = new DOMRect(0, 0, target.clientWidth, target.clientHeight);
+    for (const observer of observers) {
+      if (observer.targets.has(target)) observer.notify([{ target, contentRect } as ResizeObserverEntry], observer);
+    }
+  };
+}
+
+test.each([
+  { detached: false, late: false },
+  { detached: true, late: false },
+  { detached: false, late: true },
+  { detached: true, late: true },
+])("a taller grid clamps the saved top without a scroll event, detached=$detached late=$late", ({ detached, late }) => {
+  const pane = { id: 1, active: true, holdsFocus: () => false };
+  const items = rows.slice(0, 18);
+  const table = <PaneContext.Provider value={pane}>{grid(items)}</PaneContext.Provider>;
+  const initial = render(table);
+  const box = screen.getByRole("grid");
+  box.scrollTop = 288;
+  fireEvent.scroll(box);
+  initial.unmount();
+
+  // The header and all 18 rows now fit. A new element already at zero emits no scroll event.
+  const resize = watchSizes();
+  const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(detached || late ? 0 : 608);
+  const write = vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation(() => {});
+  const host = document.createElement("div");
+  host.dataset.databaseHost = "";
+  if (!detached) document.body.append(host);
+  render(table, { container: host });
+  if (detached) {
+    if (!late) height.mockReturnValue(608);
+    document.body.append(host);
+    act(() => {
+      host.dispatchEvent(new Event("db-placed"));
+    });
+  }
+  const restored = screen.getByRole("grid");
+  if (late) {
+    // Even placement left the grid at zero height. Only its observer sees the first real size.
+    write.mockClear();
+    height.mockReturnValue(608);
+    act(() => resize(restored));
+    expect(write).not.toHaveBeenCalled();
+  }
+  expect(restored.scrollTop).toBe(0);
+  expect(screen.getAllByRole("row")).toHaveLength(items.length + 1);
 });
 
 function partial(items: Row[], more: () => void) {

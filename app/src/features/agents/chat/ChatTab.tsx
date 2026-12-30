@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type ReactNode, useCallback, useMemo, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { useRpcQuery } from "../../../rpc/query";
 import { ChildrenStrip } from "../delegation/ChildrenStrip";
 import { DelegationDialog } from "../delegation/DelegationDialog";
@@ -45,7 +45,8 @@ export function ChatTab({
 }: {
   task: AgentTask;
   onMoved?: () => void;
-  focusRequest?: number;
+  /** A press outside the tab can predate the first import of this screen. */
+  focusRequest?: () => boolean;
   popout?: boolean;
 }): ReactNode {
   // Read by the parts themselves: nothing of the conversation draws this whole tab again.
@@ -57,6 +58,9 @@ export function ChatTab({
   /** How often something here led to the composer. */
   const [composed, setComposed] = useState(0);
   const toComposer = useCallback(() => setComposed((count) => count + 1), []);
+  useEffect(() => {
+    if (focusRequest?.()) toComposer();
+  }, [focusRequest, toComposer]);
   const compose = useCallback(
     (text: string) => {
       putLast(task.id, text);
@@ -116,12 +120,7 @@ export function ChatTab({
                 {whole.state === "closed" && <PastBar task={whole} />}
               </>
             ) : (
-              <Composer
-                task={task}
-                feed={feed}
-                focusRequest={focusRequest === undefined && !composed ? undefined : (focusRequest ?? 0) + composed}
-                popout={popout}
-              />
+              <Composer task={task} feed={feed} focusRequest={composed || undefined} popout={popout} />
             )}
           </ToComposerContext.Provider>
         </ListProvider>

@@ -4,6 +4,31 @@ fn windows() -> Vec<String> {
     vec!["main".into(), CAPTURE.into()]
 }
 
+#[test]
+fn a_late_capture_preload_cannot_create_a_window_or_revoke_an_active_quit() {
+    let mut quit = Quit::default();
+    let main = quit.register("main");
+    let labels = vec!["main".to_owned()];
+    for install in [false, true] {
+        let round = if install {
+            quit.start(labels.clone())
+        } else {
+            quit.start_confirmed(labels.clone(), CaptureDraft::default())
+        }
+        .unwrap();
+        let epoch = quit.epoch();
+        assert!(!quit.reserve_capture());
+        assert_eq!(quit.epoch(), epoch);
+        quit.ack("main", main, round, true);
+        assert!(quit.seal(round, &labels));
+        assert!(!quit.reserve_capture());
+        quit.unseal(round);
+        assert!(quit.reserve_capture());
+        assert!(quit.start(labels.clone()).is_none());
+        quit.complete_window();
+    }
+}
+
 fn capture(has_draft: bool) -> (Quit, u64, CaptureDraft) {
     let mut quit = Quit::default();
     let main = quit.register("main");

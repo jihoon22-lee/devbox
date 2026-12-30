@@ -156,7 +156,7 @@ test("start/stop are idempotent and can restart without duplicate listeners", as
 test("results, null and typed errors retain diagnostic detail", async () => {
   const { t, c } = setup();
   const p = c.call("system.ping", {});
-  t.deliver({ type: "response", id: t.last().id, result: null });
+  t.raw(Uint8Array.of(0, ...jsonFrame({ type: "response", id: t.last().id, result: null }), 0).subarray(1, -1));
   await expect(p).resolves.toBeNull();
   const bad = c.call("projects.add", { path: "rel" }, { clientRequestId: "stable" });
   expect(t.last().clientRequestId).toBe("stable");

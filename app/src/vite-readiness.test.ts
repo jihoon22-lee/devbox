@@ -156,7 +156,7 @@ test("the Vite build preserves browser imports and binds only per-page globals",
   });
   expect(config.build).toMatchObject({
     manifest: "manifest.json",
-    rollupOptions: { input: ["index.html", ...imports], preserveEntrySignatures: "strict" },
+    rollupOptions: { input: ["index.html", "src/startup.ts", ...imports], preserveEntrySignatures: "strict" },
   });
 });
 

@@ -52,6 +52,7 @@ function finish(part: Section, lines: ReadingLine[], next: number) {
 function scan(html: string): Section[] | null {
   const parts: Section[] = [];
   const stack: string[] = [];
+  let part: Section | undefined;
   let lines: ReadingLine[] = [];
   let line: ReadingLine | undefined;
   let marker = 0;
@@ -65,13 +66,29 @@ function scan(html: string): Section[] | null {
     if (line && !line.callout && end > next) {
       const text = html.slice(next, end);
       // Only the actual callout renderer can tell how much of the quote is visible.
-      if (stack.at(-2) === "blockquote" && stack.at(-1) === "p" && /^[ \t]{0,4}\[!/.test(text)) {
+      if (
+        stack.length >= 2 &&
+        stack[stack.length - 1] === "p" &&
+        stack[stack.length - 2] === "blockquote" &&
+        /^[ \t]{0,4}\[!/.test(text)
+      ) {
         line.text = "";
         line.callout = { start: marker, end: html.length };
       } else if (!line.pre || !text.includes("\n") || stack.includes("pre") || text.trim()) line.text += text;
     }
     if (start < 0) break;
-    if (html.startsWith(MARK, start)) {
+    const closing = html[start + 1] === "/";
+    const from = start + (closing ? 2 : 1);
+    if (closing) {
+      // The opener already passed the name checks. Only an exact </name>
+      // can skip parsing the tag again, including its attribute checks.
+      const open = stack[stack.length - 1];
+      if (open && html[from + open.length] === ">" && html.startsWith(open, from)) {
+        stack.pop();
+        next = from + open.length + 1;
+        continue;
+      }
+    } else if (html.startsWith(MARK, start)) {
       // Raw HTML can nest a source marker or move it inside a table.
       // Only the full DOM knows the actual selection boundaries then.
       if (stack.length) return null;
@@ -83,26 +100,32 @@ function scan(html: string): Section[] | null {
       if (!Number.isSafeInteger(at) || at <= previous) return null;
       previous = at;
       next = close + END.length;
-      const prior = parts.at(-1);
-      if (!prior || lines.length >= 36 || start - prior.start >= 24 * 1024) {
-        if (prior) {
-          prior.end = start;
-          finish(prior, lines, at);
+      if (!part || lines.length >= 36 || start - part.start >= 24 * 1024) {
+        if (part) {
+          part.end = start;
+          finish(part, lines, at);
           lines = [];
         }
-        parts.push({ at, start: prior ? start : 0, end: html.length, height: 0, groups: [] });
+        part = { at, start: parts.length ? start : 0, end: html.length, height: 0, groups: [] };
+        parts.push(part);
       }
       line = { at, text: "" };
       lines.push(line);
-      parts.at(-1)!.height += 28;
+      part.height += 28;
       continue;
     }
-    const closing = html[start + 1] === "/";
-    const from = start + (closing ? 2 : 1);
+    // Check [a-z][a-z0-9-]* while finding the end of the name.
     let to = from;
-    while (to < html.length && html[to] !== ">" && html[to] !== " " && html[to] !== "/") to++;
+    for (; to < html.length; to++) {
+      const code = html.charCodeAt(to);
+      if (code >= 97 && code <= 122) continue;
+      if (to > from && (code === 45 || (code >= 48 && code <= 57))) continue;
+      break;
+    }
+    const delimiter = html[to];
+    if (to === from || (delimiter !== ">" && delimiter !== " " && delimiter !== "/")) return null;
     const tag = html.slice(from, to);
-    if (!/^[a-z][a-z0-9-]*$/.test(tag) || WHOLE.has(tag)) return null;
+    if (WHOLE.has(tag)) return null;
     // Ammonia serializes attributes in double quotes. Skip a '>' in a quoted title.
     for (; to < html.length && html[to] !== ">"; to++) {
       if (html[to] === '"') {
@@ -112,7 +135,6 @@ function scan(html: string): Section[] | null {
     }
     if (to >= html.length) return null;
     next = to + 1;
-    const part = parts.at(-1);
     if (closing) {
       if (stack.pop() !== tag) return null;
     } else {

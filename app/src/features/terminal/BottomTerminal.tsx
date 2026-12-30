@@ -10,10 +10,10 @@ import { interrupted } from "../../workbench/open";
 import { useCurrentProject } from "../projects/store";
 import { ensureBottomSession, projectKey, readBottomSession, rememberBottomSession } from "./bottomSession";
 import { useCreateRecovery } from "./CreateRecovery";
+import { TerminalView } from "./deferredTerminal";
 import { ShellElsewhere } from "./ShellElsewhere";
 import { useShellPlace } from "./shown";
 import { demoteBottom } from "./shownPlaces";
-import { TerminalView } from "./TerminalView";
 import { type NewSession, useSessions } from "./useSessions";
 
 /** Everything and unlinked share the one shell that belongs to no project. */
@@ -29,7 +29,19 @@ export const forgetBottomPress = () => {
   seen = undefined;
 };
 const hold = (press: number) => {
-  seen = { press, stayed: startedHere() };
+  const untouched = startedHere();
+  // The press can outlive a pane. Do not retain its detached editor.
+  const origin = new WeakRef(document.activeElement ?? document.body);
+  seen = {
+    press,
+    stayed() {
+      const from = origin.deref();
+      const at = document.activeElement;
+      // A click within the same pane or outside all panes gives no new pane ID.
+      // Removing [여기서 보기] or the old shell itself leaves focus on the page.
+      return untouched() && (at === from || (at === document.body && !from?.isConnected));
+    },
+  };
 };
 const mayFocus = () => !interrupted() && (seen?.stayed() ?? true);
 

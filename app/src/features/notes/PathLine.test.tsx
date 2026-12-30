@@ -1,15 +1,15 @@
 import { createMemoryHistory, Outlet, RouterProvider } from "@tanstack/react-router";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { buildRouter } from "../../shell/router";
 import { TooltipProvider } from "../../ui";
 import { resetWorkbench } from "../../workbench/store";
-import { NotesList } from "./NotesList";
+import { NotesRoute } from "./NotesRoute";
 import { PathLine } from "./PathLine";
 import { NotesWire } from "./test-wire";
-import { useNoteList } from "./useNoteList";
+import { newNoteFolder, useNoteList } from "./useNoteList";
 
 const path = "운영/장애/장애 기록.md";
 const notes = [
@@ -115,7 +115,7 @@ test("[폴더 목록에서 보기] from another section shows the folder chosen 
           <Outlet />
         </>
       ),
-      pages: { "/notes": { component: NotesList } },
+      pages: { "/notes": { component: NotesRoute } },
       popouts: [],
     },
     history,
@@ -131,10 +131,12 @@ test("[폴더 목록에서 보기] from another section shows the folder chosen 
   const items = await menu("장애");
   await userEvent.click(items.at(-1)!);
   await waitFor(() => expect(history.location.pathname).toBe("/notes"));
+  await act(async () => vi.dynamicImportSettled());
   expect(await screen.findByRole("tab", { name: "폴더" })).toHaveAttribute("aria-selected", "true");
   expect(useNoteList.getState().query).toBe("");
   const list = within(await screen.findByRole("log", { name: "노트 목록" }));
   const folder = await list.findByTitle("운영/장애");
   expect(folder).toHaveAttribute("aria-current", "true");
   expect(folder).toHaveAttribute("aria-expanded", "true");
+  expect(newNoteFolder()).toBe("운영/장애");
 });

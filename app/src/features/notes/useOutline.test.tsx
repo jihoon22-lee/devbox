@@ -18,6 +18,8 @@ import * as outline from "./outline";
 import { NotesSession } from "./session";
 import { holdNote, NotesWire } from "./test-wire";
 import { useOutline } from "./useOutline";
+// Keep Vite's first transform of the editor outside the waits for the editor and preview.
+import "./NoteBody";
 
 // What shows the state of the document reads it itself, and is drawn with it.
 vi.mock("./SaveStatus", () => ({ SaveStatus: () => null }));

@@ -1,23 +1,11 @@
+import { language } from "@codemirror/language";
 import type { EditorView } from "@codemirror/view";
-import { type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { create } from "zustand";
+import { type Ref, useEffect, useImperativeHandle, useState } from "react";
 import { Menu, type MenuItem, useToasts } from "../../ui";
+import { useBlockMenuAsk, whyNoBlockMenu } from "./blockRequests";
 import { openBlockMenu } from "./editor/blockKeys";
 import { openInsertHere } from "./editor/slash";
-import { whyNotView } from "./noteMode";
-import { chosenView, useNoteViews } from "./noteViews";
-import { whyLocked } from "./whyLocked";
-
-/** The palette asks the screen of the note `path` for the menu, or for the list of blocks to put in. */
-const useBlockMenuAsk = create<{ path?: string; insert?: boolean }>(() => ({}));
-export const askBlockMenu = (path: string) => useBlockMenuAsk.setState({ path, insert: false });
-export const askInsert = (path: string) => useBlockMenuAsk.setState({ path, insert: true });
-
-/** Why the note has neither of them now: only the edit view has. */
-export function whyNoBlockMenu(path: string): string | undefined {
-  const editing = chosenView(useNoteViews.getState(), path) === "edit";
-  return whyLocked(path) ?? whyNotView(path, "edit", true) ?? (editing ? undefined : "편집 보기에서 열 수 있습니다.");
-}
+import { WAIT_FOR_EDITOR } from "./noteRequest";
 
 export interface BlockMenuRef {
   /** `at`: a point of the screen. */
@@ -40,20 +28,22 @@ export function BlockMenu({
     () => ({ open: (at, items, label = "블록 메뉴") => setMenu({ open: true, at, items, label }) }),
     [],
   );
-  const editor = useRef(view);
-  useEffect(() => {
-    editor.current = view;
+  // Let the palette close and the pane take focus first. Keep the request with this editor only.
+  const [asked, setAsked] = useState<{ path: string; editor: EditorView; action: "menu" | "insert" }>();
+  useBlockMenuAsk(path, (action) => {
+    const editor = view();
+    if (editor) setAsked({ path, editor, action });
   });
-  const asked = useBlockMenuAsk((state) => state.path === path);
   useEffect(() => {
     if (!asked) return;
-    const { insert } = useBlockMenuAsk.getState();
-    useBlockMenuAsk.setState({ path: undefined });
-    const shown = editor.current();
-    if (insert) shown && openInsertHere(shown);
-    else if (shown && !openBlockMenu(shown))
+    setAsked(undefined);
+    const shown = view();
+    if (asked.path !== path || shown !== asked.editor || whyNoBlockMenu(path) || shown.state.readOnly) return;
+    if (!shown.state.facet(language)) useToasts.getState().push({ tone: "warn", title: WAIT_FOR_EDITOR });
+    else if (asked.action === "insert") openInsertHere(shown);
+    else if (!openBlockMenu(shown))
       useToasts.getState().push({ tone: "warn", title: "빈 줄에는 블록이 없습니다. 커서를 블록에 두고 다시 여세요." });
-  }, [asked]);
+  }, [asked, path, view]);
   // Always mounted: the menu must see the key that opens it to start on its first item.
   return (
     <Menu
@@ -62,7 +52,7 @@ export function BlockMenu({
       at={menu.at}
       items={menu.items}
       onOpenChange={(open) => setMenu((now) => ({ ...now, open }))}
-      onCloseFocus={() => editor.current()?.focus()}
+      onCloseFocus={() => view()?.focus()}
     />
   );
 }

@@ -1,5 +1,5 @@
 import { CalendarDays, FilePlus } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { IconButton, Tabs } from "../../ui";
 import { ActivityView } from "../activity/ActivityView";
@@ -11,7 +11,7 @@ import { NoteResults, NoteSearch } from "./NoteSearch";
 import { NoteTree } from "./NoteTree";
 import s from "./notes.module.css";
 import { TagList } from "./TagList";
-import { listShown, useNoteList } from "./useNoteList";
+import { useNoteList } from "./useNoteList";
 
 const TABS = [
   { id: "folders", label: "폴더" },
@@ -28,7 +28,6 @@ export function NotesList() {
   // Held here: the tree, which also asks for it, leaves the screen when it cannot be read.
   const [templateIn, setTemplateIn] = useState<string | null>(null);
   const [databaseIn, setDatabaseIn] = useState<string>();
-  useEffect(listShown, []);
   return (
     <div className={s.list}>
       <NoteSearch onDown={() => body.current?.querySelector<HTMLElement>("[data-note]")?.focus()} />

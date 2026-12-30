@@ -122,6 +122,7 @@ test("the pane keeps its view, file, open folders, tab and reading place while i
   await userEvent.click(screen.getByRole("button", { name: "a.txt" }));
   await wire.answer("folders.read", file("kept text"));
   const scroller = () => pane().querySelector<HTMLElement>(".cm-scroller")!;
+  expect(await within(pane()).findByRole("textbox", { name: "a.txt" })).toHaveTextContent("kept text");
   Object.defineProperties(scroller(), {
     clientHeight: { configurable: true, get: () => 100 },
     scrollHeight: { configurable: true, get: () => 500 },

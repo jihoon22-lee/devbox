@@ -1,4 +1,6 @@
+import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { activeEditors } from "../documents/editorStates";
 import { keyId, memoryJournal } from "../documents/offlineJournal";
 import { type DocumentsStore, useDocuments } from "../documents/store";
 import { popoutLabel } from "../terminal/popout";
@@ -33,7 +35,14 @@ beforeEach(async () => {
   await main.settled();
   peer().open(key, policy);
   await peer().settled();
-  expect(peer().find(key)?.state).toBe("ReadOnly");
+  const doc = peer().find(key)!;
+  expect(doc.state).toBe("ReadOnly");
+  const view = new EditorView({ doc: doc.text });
+  activeEditors.set(doc.id, view);
+  stop.push(() => {
+    activeEditors.delete(doc.id);
+    view.destroy();
+  });
   main.edit(key, "saved before handoff");
   wire.docs.calls = [];
 });
@@ -87,6 +96,90 @@ async function windowSetup(reuse = true) {
   selection.getState().select(key.path);
   return { open: () => openNotePopout(key.path), selection };
 }
+
+test("a reused window cannot show or accept a note before its editor mounts", async () => {
+  const { open, selection } = await windowSetup();
+  const original = main.find(key)!;
+  const target = peer().find(key)!;
+  activeEditors.delete(target.id);
+  expect(await requestNoteHandoff({ label, browser: window }, () => true, "display")).toBe(false);
+  await open();
+  await main.settled();
+  expect(selection.getState().path).toBe(key.path);
+  expect(main.find(key)).toMatchObject({ id: original.id, text: original.text, state: "Clean" });
+  expect(peer().find(key)).toBe(target);
+  expect(wire.docs.of("documents.claim").map((call) => call.windowId)).toEqual(["main"]);
+  expect(wire.docs.count("documents.take")).toBe(0);
+  expect([...wire.docs.leases.values()].map((lease) => lease.window)).toEqual(["main"]);
+});
+
+test("a leased note without a mounted editor cannot close the original read-only tab", async () => {
+  const { open, selection } = await windowSetup();
+  main.save(key);
+  await main.settled();
+  const leaseId = main.find(key)!.leaseId!;
+  peer().take(key);
+  await peer().settled();
+  wire.docs.emit("documents.lease_lost", { key, leaseId });
+  await main.settled();
+  const original = main.find(key);
+  expect(original?.state).toBe("ReadOnly");
+  const target = peer().find(key)!;
+  expect(target.state).toBe("Clean");
+  const view = activeEditors.get(target.id)!;
+  activeEditors.delete(target.id);
+  const calls = wire.docs.calls.length;
+  await open();
+  expect(selection.getState().path).toBe(key.path);
+  expect(main.find(key)).toBe(original);
+  activeEditors.set(target.id, view);
+  await open();
+  expect(selection.getState().path).toBeUndefined();
+  expect(main.find(key)).toBeUndefined();
+  expect(wire.docs.calls.slice(calls)).toEqual([]);
+  expect(wire.docs.leases.get(target.leaseId!)?.window).toBe(label);
+});
+
+test.each(["unmount", "remount"])("a window returns the provisional lease after an editor %s", async (change) => {
+  const { open, selection } = await windowSetup();
+  const original = main.find(key)!;
+  const target = peer().find(key)!;
+  vi.spyOn(journal, "get").mockImplementationOnce(async () => {
+    activeEditors.delete(target.id);
+    if (change === "remount") {
+      const next = new EditorView({ doc: target.text });
+      activeEditors.set(target.id, next);
+      stop.push(() => next.destroy());
+    }
+    return undefined;
+  });
+  await open();
+  await main.settled();
+  expect(selection.getState().path).toBe(key.path);
+  expect(main.find(key)).toMatchObject({ id: original.id, text: original.text, state: "Clean" });
+  expect(peer().find(key)).toBe(target);
+  expect(wire.docs.of("documents.claim").map((call) => call.windowId)).toEqual([label, "main"]);
+  expect([...wire.docs.leases.values()].map((lease) => lease.window)).toEqual(["main"]);
+});
+
+test("a window losing its editor at unlock cannot confirm a completed claim", async () => {
+  const { open, selection } = await windowSetup();
+  const original = main.find(key)!;
+  const { id } = peer().find(key)!;
+  stop.push(
+    useDocuments.subscribe((now, before) => {
+      if (before.closingDocs[id] && !now.closingDocs[id]) activeEditors.delete(id);
+    }),
+  );
+  await open();
+  await main.settled();
+  expect(activeEditors.has(id)).toBe(false);
+  expect(selection.getState().path).toBe(key.path);
+  expect(main.find(key)).toMatchObject({ id: original.id, text: original.text, state: "ReadOnly" });
+  expect(peer().find(key)).toMatchObject({ id, text: original.text, state: "Clean" });
+  expect([...wire.docs.leases.values()].map((lease) => lease.window)).toEqual([label]);
+  expect(wire.docs.count("documents.take")).toBe(0);
+});
 
 for (const destination of ["new", "existing"]) {
   test.each(["again", "back", "other", "unchanged"])(

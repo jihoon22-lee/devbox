@@ -9,6 +9,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { SplitPane, useToasts } from "../../ui";
+import { deferredScreen } from "../../ui/deferredScreen";
 import { useNarrow } from "../../ui/useNarrow";
 import type { Target } from "../../workbench/target";
 import { documentText } from "../documents/documentText";
@@ -18,7 +19,6 @@ import { visibleTrustText as visible } from "../projects/visibleTrustText";
 import { BlockMenu, type BlockMenuRef } from "./BlockMenu";
 import type { Spot } from "./blocks/insert";
 import { CreateDatabase } from "./database/CreateDatabase";
-import { DatabaseBlock } from "./database/DatabaseBlock";
 import { RowPanel } from "./database/RowPanel";
 import rowStyles from "./database/rowPanel.module.css";
 import { useDatabaseSlot } from "./database/slot";
@@ -41,6 +41,11 @@ import { SidePanel } from "./SidePanel";
 import { useNoteLinks } from "./useNoteLinks";
 import { useNoteScreen } from "./useNoteScreen";
 import type { WikiCandidate } from "./wikiComplete";
+
+const DatabaseBlock = deferredScreen(
+  "데이터베이스",
+  async () => (await import("./database/DatabaseBlock")).DatabaseBlock,
+);
 
 const NO_HEADINGS = "읽기 보기에서는 이 노트의 제목 자리를 알 수 없습니다. 편집이나 원문 보기에서 눌러 주세요.";
 

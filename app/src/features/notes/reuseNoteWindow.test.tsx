@@ -8,11 +8,12 @@ import { TooltipProvider } from "../../ui";
 import { keyId, memoryJournal } from "../documents/offlineJournal";
 import { type DocumentsStore, useDocuments } from "../documents/store";
 import { nativePopoutLabel, popoutLabel } from "../terminal/popout";
+import * as peerBody from "./NoteBody";
 import { requestNoteHandoff } from "./noteHandoff";
 import { noteKey } from "./notePaths";
 import { PopoutNote } from "./PopoutNote";
 import { NotesSession } from "./session";
-import { NotesWire } from "./test-wire";
+import { drawLines, NotesWire } from "./test-wire";
 
 const native = vi.hoisted(() => ({
   label: "",
@@ -55,12 +56,15 @@ let stop: () => void;
 let openNotePopout: typeof import("./openNoteWindow").openNotePopout;
 
 beforeAll(() => {
+  // The sender resets its modules below. The lazy body must use the receiver's real RPC and document stores.
+  vi.doMock(import("./NoteBody"), () => peerBody);
   Object.defineProperties(Range.prototype, {
     getClientRects: { configurable: true, value: () => [] },
     getBoundingClientRect: { configurable: true, value: () => new DOMRect() },
   });
 });
 afterAll(() => {
+  vi.doUnmock(import("./NoteBody"));
   geometry.forEach((name, i) => {
     const original = saved[i];
     if (original) Object.defineProperty(Range.prototype, name, original);
@@ -254,6 +258,17 @@ test.each(["browser", "native"] as const)("normal %s refocus never asks for anot
   expect(wire.docs.count("documents.take")).toBe(0);
 });
 
+test("the reader keeps its hidden editor ready for a handoff", async () => {
+  await firstWindow("browser");
+  await bringBack();
+  wire.handlers["notes.render"] = drawLines;
+  fireEvent.click(screen.getByRole("button", { name: "읽기" }));
+  await waitFor(() => expect(screen.getByRole("region", { name: "읽기" })).toHaveTextContent("original"));
+  expect(screen.getByRole("textbox", { name: "노트 편집기", hidden: true })).not.toBeVisible();
+  await send();
+  expect([main.find(key), peer().find(key)?.state]).toEqual([undefined, "Clean"]);
+  fireEvent.click(screen.getByRole("button", { name: "편집" }));
+});
 test("native requests carry no body or lease, a late acknowledgement cannot answer another request", async () => {
   const label = await firstWindow("native");
   await bringBack();

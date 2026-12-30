@@ -30,6 +30,17 @@ export function RpcProvider({ client, children }: { client: RpcClient; children:
     </SessionProvider>
   );
 }
+
+// Subscriptions keep their original snapshot but need the current flag during a resync.
+function sessionSnapshot(runtime: Session): Session {
+  return {
+    ...runtime,
+    get restoring() {
+      return runtime.restoring;
+    },
+  };
+}
+
 function SessionProvider({ client, children }: { client: RpcClient; children: ReactNode }) {
   const [runtime] = useState<Session>(() => ({
     client,
@@ -40,12 +51,13 @@ function SessionProvider({ client, children }: { client: RpcClient; children: Re
     generation: 0,
     restoring: false,
   }));
-  const [snapshot, setSnapshot] = useState<Session>({ ...runtime });
+  const [snapshot, setSnapshot] = useState(() => sessionSnapshot(runtime));
   useEffect(() => {
     const connection = useConnection.getState();
     connection.reset();
-    const publish = () => setSnapshot({ ...runtime });
+    const publish = () => setSnapshot(sessionSnapshot(runtime));
     const onState = (state: ClientState) => {
+      const changed = runtime.state !== state;
       runtime.state = state;
       connection.set(state, client.daemonVersion);
       if (state === "ready") {
@@ -59,7 +71,7 @@ function SessionProvider({ client, children }: { client: RpcClient; children: Re
       } else {
         void runtime.qc.cancelQueries();
       }
-      publish();
+      if (changed) publish();
     };
     const offState = client.onState(onState);
     const offAttempts = client.onFailedAttempts(connection.setFailedAttempts);
@@ -85,14 +97,7 @@ function SessionProvider({ client, children }: { client: RpcClient; children: Re
     };
   }, [client, runtime]);
   return (
-    <Context.Provider
-      value={{
-        ...snapshot,
-        get restoring() {
-          return runtime.restoring;
-        },
-      }}
-    >
+    <Context.Provider value={snapshot}>
       <QueryClientProvider client={runtime.qc}>{children}</QueryClientProvider>
     </Context.Provider>
   );

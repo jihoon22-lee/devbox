@@ -30,8 +30,18 @@ function markers(doc: Text, from: number, to: number) {
   return found;
 }
 
+// View changes reinstall the field on the same immutable Text. Only a completed
+// full scan can establish that neither boundary occurs anywhere in the document.
+const unmarked = new WeakSet<Text>();
+function allMarkers(doc: Text): RangeSet<Boundary> {
+  if (unmarked.has(doc)) return RangeSet.empty;
+  const marks = RangeSet.of(markers(doc, 0, doc.length));
+  if (!marks.size) unmarked.add(doc);
+  return marks;
+}
+
 export const summaryMarks = field<RangeSet<Boundary>>({
-  create: ({ doc }) => RangeSet.of(markers(doc, 0, doc.length)),
+  create: ({ doc }) => allMarkers(doc),
   update(value, { changes, newDoc }) {
     let next = value.map(changes);
     changes.iterChangedRanges((_, __, from, to) => {
@@ -52,7 +62,7 @@ export const summaryMarks = field<RangeSet<Boundary>>({
 
 /** Insertion cannot move markers. A new line after the opening marker is inside, one after the end is outside. */
 export function inSummary(state: EditorState, at: number) {
-  const marks = state.field(summaryMarks, false) ?? RangeSet.of(markers(state.doc, 0, state.doc.length));
+  const marks = state.field(summaryMarks, false) ?? allMarkers(state.doc);
   const cursor = marks.iter();
   let open = false;
   while (cursor.value && cursor.from <= at) {

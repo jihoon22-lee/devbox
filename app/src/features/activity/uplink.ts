@@ -4,7 +4,6 @@ import { createElement, useEffect, useState } from "react";
 import { type RpcClient, RpcError } from "../../rpc/client";
 import type { Observation } from "../../rpc/gen/rpc";
 import { useRpc } from "../../rpc/RpcProvider";
-import { useActivityStorage, useActivityTray } from "./useActivityStatus";
 
 /** `activity_drain`: the native buffer's oldest observations, kept until `activity_ack`. */
 export interface Drained {
@@ -106,7 +105,8 @@ export function startActivityUplink(client: UplinkClient): () => void {
 function NativeActivity() {
   const client = useRpc();
   useEffect(() => startActivityUplink(client), [client]);
-  useActivityTray(useActivityStorage());
+  // AttentionBridge already subscribes to storage health for both the tray
+  // and the notification center in the main window.
   return null;
 }
 /** Mount once inside the RPC session; renders nothing outside the native main window. */

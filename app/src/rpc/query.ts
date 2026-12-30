@@ -38,6 +38,7 @@ export function useRpcQuery<M extends QueryMethod>(
   params: Methods[M]["params"],
   opts: {
     enabled?: boolean;
+    startOnReady?: boolean;
     staleTime?: UseQueryOptions<Methods[M]["result"], RpcError>["staleTime"];
     refetchOnMount?: UseQueryOptions<Methods[M]["result"], RpcError>["refetchOnMount"];
     refetchInterval?: UseQueryOptions<Methods[M]["result"], RpcError>["refetchInterval"];
@@ -79,7 +80,10 @@ export function useRpcQuery<M extends QueryMethod>(
   }, [polls, paused, enabled, qc, keyHash]);
   return useQuery<Methods[M]["result"], RpcError>({
     queryKey: [method, params],
-    enabled,
+    // RpcProvider refreshes active queries once the initial subscriptions settle. Let the first
+    // screen use that refresh while React is still rendering the change from connecting to ready.
+    enabled:
+      opts.startOnReady && state === "connecting" && opts.enabled !== false ? () => client.state === "ready" : enabled,
     // Local RPC readiness is independent of the browser's internet connection.
     networkMode: "always",
     retry: false,

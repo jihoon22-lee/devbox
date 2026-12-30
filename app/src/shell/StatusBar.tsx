@@ -47,7 +47,8 @@ export function StatusBar() {
   const unread = ports.data && portsUnread[ports.data.containers.state];
   const portTitle = [portText.all && `포트 ${portText.all}`, unread].filter(Boolean).join(" · ");
   const actionStyle = { background: "transparent", border: 0, cursor: "pointer", color: "inherit" };
-  const { state, daemonVersion } = useConnection();
+  const state = useConnection((connection) => connection.state);
+  const daemonVersion = useConnection((connection) => connection.daemonVersion);
   return (
     <footer
       className={s.bar}

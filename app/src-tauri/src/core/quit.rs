@@ -94,6 +94,10 @@ impl Quit {
     pub fn can_show_capture(&self) -> bool {
         !self.sealed && self.round.is_none()
     }
+    /// A deferred capture must never invalidate a quit that started while it waited.
+    pub fn reserve_capture(&mut self) -> bool {
+        self.can_show_capture() && self.reserve_window()
+    }
     pub fn hold(&mut self) {
         self.sealed = true;
         self.approved = false;

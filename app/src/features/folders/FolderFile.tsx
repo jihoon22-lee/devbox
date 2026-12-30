@@ -3,7 +3,7 @@ import type { RpcError } from "../../rpc/client";
 import type { ReadOnlyReason } from "../../rpc/gen/rpc";
 import { useRpcQuery } from "../../rpc/query";
 import { Button } from "../../ui";
-import { CodeView } from "../../ui/code/CodeView";
+import { CodeView } from "../../ui/code/deferredCode";
 import { composing } from "../../workbench/input";
 import { useKeptScroll } from "../../workbench/kept";
 import { usePane } from "../../workbench/pane";

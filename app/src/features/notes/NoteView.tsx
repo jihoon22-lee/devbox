@@ -2,6 +2,7 @@ import { ExternalLink, Link2, ListTree, MoveHorizontal, SquareSplitHorizontal, S
 import { useMemo, useRef } from "react";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Banner, Button, EmptyState, IconButton } from "../../ui";
+import { deferredScreen } from "../../ui/deferredScreen";
 import { useKept } from "../../workbench/kept";
 import { requestFocus } from "../../workbench/open";
 import { usePane } from "../../workbench/pane";
@@ -11,12 +12,12 @@ import { setFavorite } from "./actions";
 import { CompareView } from "./CompareView";
 import { InsertSummary } from "./InsertSummary";
 import { useLinkRelated } from "./LinkRelatedDialog";
-import { NoteBody } from "./NoteBody";
 import { NoteTaskButton } from "./NoteTaskButton";
 import { useVaultNotes } from "./noteMemory";
 import { EDIT_FAILED, useNoteMode, whyNotView } from "./noteMode";
 import { noteKey, stem } from "./notePaths";
 import { useForgetFailedPlace } from "./notePlace";
+import { WAIT_FOR_EDITOR } from "./noteRequest";
 import s from "./notes.module.css";
 import { type NoteMode, useNoteViews } from "./noteViews";
 import { openNotePopout } from "./openNoteWindow";
@@ -27,6 +28,8 @@ import { SaveStatus } from "./SaveStatus";
 import { useSubPage } from "./SubPageDialog";
 import { useNoteTree } from "./useNoteTree";
 import { ViewSwitch } from "./ViewSwitch";
+
+const NoteBody = deferredScreen("노트", async () => (await import("./NoteBody")).NoteBody);
 
 /** What the user chose last: a new pane starts with it, so a preview stays on while going through notes. */
 const last = { preview: false, ratio: 0.5, outline: true, backlinks: true };
@@ -77,6 +80,8 @@ export function NoteView({
   const favorite = favorites.includes(path);
   const subPage = useSubPage(path, popout, onOpen);
   const related = useLinkRelated(path);
+  // The body starts the import. The header only observes it so its link buttons wait for the editor.
+  const { View: body } = NoteBody.useScreen(false);
   const { mode, failed } = useNoteMode(path);
   const wide = useNoteViews((views) => views.wide);
   const online = useRpcSession().state === "ready";
@@ -150,7 +155,7 @@ export function NoteView({
         notes={candidates}
         popout={popout}
         onOpen={onOpen}
-        locked={subPage.locked}
+        locked={subPage.locked ?? (body ? undefined : WAIT_FOR_EDITOR)}
         onRelated={related.ask}
         onSubPage={subPage.ask}
       />
