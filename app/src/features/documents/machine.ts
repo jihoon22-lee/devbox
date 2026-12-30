@@ -300,7 +300,7 @@ function reclaimed(d: Doc, { claimed: c, local, floor }: ReturnType<typeof draft
   // The new claim is authoritative for daemon drafts. Local candidates were carried forward above.
   if (d.state === "ReadOnly" || d.state === "Recovering")
     next = { ...next, state: unsaved(d) ? draftState(next) : unedited(next), recovery: undefined };
-  if (next.state === "Conflict" && next.mergeDraft) return diskLoaded(next, c.rev, c.text);
+  if (next.state === "Conflict") return diskLoaded(next, c.rev, c.rev ? c.text : null);
   if (next.state === "Orphaned" && c.rev) return diskLoaded({ ...next, retry: false }, c.rev, c.text);
   if (missing && (next.state === "Dirty" || next.state === "Clean")) return orphaned(next);
   if (next.state === "Clean" && c.rev && (d.state === "ReadOnly" || !sameRev(c.rev, d.diskRev))) {
@@ -515,7 +515,7 @@ export function reduce(d: Doc, e: DocEvent): Step {
     case "journalFailed":
       if (staleLease(d, e.leaseId)) return out(d);
       if (e.code === "documents.lease_lost") return loseLease(d, e.reason ?? "expired");
-      if (!EDITING.has(d.state)) return out(d);
+      if (!EDITING.has(d.state) || (e.code === "documents.stale_journal" && e.seq <= d.savedSeq)) return out(d);
       if (e.code === "documents.stale_journal") {
         // Another lease wrote a higher seq: keep the edit on this device and reseed from a claim.
         const kept = drafts.offline(d);

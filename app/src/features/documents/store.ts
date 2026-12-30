@@ -167,10 +167,10 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
     if (input.type === "save" && (lock === "reclaiming" || (lock === "claimFailed" && get().windowClosing))) return;
     // Ctrl+S can retry a failed claim, but it cannot write without a confirmed lease.
     const event: DocEvent = lock === "claimFailed" && input.type === "save" ? { type: "reconnected" } : input;
-    // The displayed read-only base can match the notification while differing
-    // from the incoming claim. Compare this refresh with the offered bytes.
+    // A handoff must compare even a notification matching the displayed base with the incoming claim.
     const receiving = event.type === "external" && doc.state === "ReadOnly" && runner?.receivingHandoff(id);
     const step = updateDocument(doc, receiving ? { type: "resync" } : event, editors, get);
+    runner?.beforePublish(doc, event, step.doc);
     let closingDocs = get().closingDocs;
     if (lock === "reclaiming" || lock === "claimFailed") {
       // The runner already filters stale claims, including replies after moves and disconnects.

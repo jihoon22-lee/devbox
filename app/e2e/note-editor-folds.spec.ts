@@ -382,6 +382,8 @@ withDaemon("a row keeps its properties through selection, composition, saves and
   const save = async (expected: string) => {
     await page.keyboard.press("Control+s");
     await expect.poll(disk).toBe(expected);
+    // Delete and cut save the same bytes. Wait for this editor's acknowledgement too.
+    await expect(page.getByRole("status", { name: "저장 상태" })).toHaveAttribute("data-state", "Clean");
   };
   const body = editor.locator(".cm-line", { hasText: "본문" });
   await body.click();
@@ -414,6 +416,7 @@ withDaemon("a row keeps its properties through selection, composition, saves and
     await page.keyboard.press("Control+a");
     await page.keyboard.press(key);
     if (key === "Control+x") expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("본문");
+    await expect(editor.locator(".cm-line").last()).toHaveText(expected);
     await save(after + expected);
     await page.keyboard.press("Control+z");
     await expect(body).toHaveText("본문");

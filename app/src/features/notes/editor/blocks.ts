@@ -23,7 +23,7 @@ import { DatabaseBox, database, databaseRange } from "./drawn/database";
 import { diagram } from "./drawn/diagram";
 import { picture } from "./drawn/picture";
 import { front as properties, rowNote } from "./drawn/properties";
-import { type Fold, foldOf, folds, holds, setFold } from "./folds";
+import { type Fold, foldOf, folds, holds, searchSelection, setFold } from "./folds";
 import { front } from "./front";
 import { atoms, drawn, drawnInline, field, inlinePoint, keys } from "./guard";
 import { held } from "./held";
@@ -303,7 +303,8 @@ function visibility(closed: readonly Fold[], made: Screen, before?: Screen) {
 function basis(state: EditorState): Screen {
   const tree = syntaxTree(state);
   const body = state.field(front);
-  return { ...EMPTY, tree, body, known: knownTo(state.doc, tree, body), selection: state.selection };
+  const search = state.field(searchSelection);
+  return { ...EMPTY, tree, body, known: knownTo(state.doc, tree, body), selection: state.selection, search };
 }
 
 // Weakly key initial screens by Text: two with drawn parts or closed folds, two plain.
@@ -317,7 +318,8 @@ function create(state: EditorState): Screen {
   if (!id) return build(state, made);
   const cell = state.field(held, false);
   const row = state.field(rowNote, false);
-  const inputs = [made.tree, made.body, state.readOnly, state.field(folds), state.field(placed), cell, row];
+  const { tree, body, search } = made;
+  const inputs = [tree, body, search, state.readOnly, state.field(folds), state.field(placed), cell, row];
   const previous = (recent.get(id) ?? plain.get(id))?.get(state.doc);
   const same = previous && inputs.every((input, index) => previous.inputs[index] === input);
   const screen = same && made.selection.eq(previous.screen.selection, true) ? previous.screen : build(state, made);
@@ -415,9 +417,6 @@ function update(value: Screen, tr: Transaction): Screen {
   const made = basis(state);
   const { known, body, selection } = made;
   const set = tr.effects.filter((effect) => effect.is(setFold));
-  made.search = tr.selection
-    ? tr.isUserEvent("select.search")
-    : !tr.docChanged && !set.length && value.search && selection.eq(value.selection);
   const checkFolds = tr.docChanged || !!set.length || made.tree !== value.tree;
   const focus = state.field(held, false),
     prior = startState.field(held, false);
