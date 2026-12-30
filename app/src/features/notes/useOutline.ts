@@ -8,6 +8,7 @@ import { editorText } from "../documents/editorText";
 import type { Doc } from "../documents/machine";
 import { useDocuments } from "../documents/store";
 import { noteKey } from "./notePaths";
+import { textArrived } from "./noteViews";
 import { bodyOf, type Heading, headingAt, headingsWithin } from "./outline";
 
 const QUIET_MS = 300;
@@ -32,10 +33,6 @@ function remember(path: string, lines: Text, version: Doc | undefined, entry: Co
   recent.set(path, keys);
   if (recent.size > 4) recent.delete(recent.keys().next().value!);
 }
-
-/** Whether the text of the note is there: a document just made has none yet. */
-export const textArrived = (doc: Doc | undefined): boolean =>
-  !!doc && doc.state !== "Loading" && doc.state !== "Closed";
 
 function textOf(path: string): DocumentText | undefined {
   const doc = useDocuments.getState().find(noteKey(path));

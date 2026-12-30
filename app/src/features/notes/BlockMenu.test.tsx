@@ -5,9 +5,10 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { ToastHost, TooltipProvider, useToasts } from "../../ui";
+import { languageSlot } from "../documents/editorExtensions";
 import { memoryJournal } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
-import { askBlockMenu } from "./BlockMenu";
+import { askBlockMenu, askInsert } from "./blockRequests";
 import { refusalText } from "./blocks/plan";
 import { NoteView } from "./NoteView";
 import { noteKey } from "./notePaths";
@@ -121,7 +122,24 @@ test("on a blank line and in a note that is only read the key brings up the brow
   await user.keyboard("{ContextMenu>}");
   expect(browserMenu()).toBe(true);
   expect(menu()).toBeNull();
+  act(() => askBlockMenu("a.md"));
+  act(() => askInsert("a.md"));
+  expect(menu()).toBeNull();
+  expect(screen.queryByRole("combobox", { name: "넣을 블록 찾기" })).toBeNull();
   expect(said()).toEqual([]);
+});
+
+test("a block request before the Markdown language arrives is refused and never replayed", async () => {
+  const { view } = await show("하나¦");
+  const parser = languageSlot.get(view.state)!;
+  act(() => view.dispatch({ effects: languageSlot.reconfigure([]) }));
+  act(() => askBlockMenu("a.md"));
+  expect(said()).toEqual([expect.stringMatching(/편집기.*다시/)]);
+  act(() => view.dispatch({ effects: languageSlot.reconfigure(parser) }));
+  expect(menu()).toBeNull();
+  expect(editor()).toHaveFocus();
+  act(() => askBlockMenu("a.md"));
+  await waitFor(() => expect(menu()).toBeInTheDocument());
 });
 
 test("the palette opens it for the note it asks, and says when the cursor is in no block", async () => {

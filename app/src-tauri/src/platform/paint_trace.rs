@@ -6,13 +6,13 @@ use crate::core::{
     connection::IpcError,
     paint_trace::{
         FirstData, PaletteTraces, StartPhase, StartupTimings, TraceEnd, confirmed_visible,
-        start_phase_line,
+        output::TraceOutput, start_phase_line,
     },
 };
 use serde::Deserialize;
 use std::{
     sync::{LazyLock, Mutex, OnceLock},
-    time::Instant,
+    time::{Duration, Instant},
 };
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 
@@ -23,6 +23,14 @@ pub struct PaintTrace {
 /// The process start that `first-data-painted` measures from; start phases share it.
 static STARTED: OnceLock<Instant> = OnceLock::new();
 static TIMINGS: LazyLock<Mutex<StartupTimings>> = LazyLock::new(Mutex::default);
+static OUTPUT: LazyLock<TraceOutput> = LazyLock::new(|| TraceOutput::new(std::io::stderr()));
+
+/// Tauri exits the process after the last event. Give the writer the same
+/// shutdown allowance as the supervisor, even if startup never reached ready.
+pub fn finish() {
+    let _ = OUTPUT.flush(Duration::from_secs(5));
+}
+
 impl PaintTrace {
     pub fn new(started: Instant) -> Self {
         let _ = STARTED.set(started);
@@ -36,11 +44,10 @@ impl PaintTrace {
 pub fn start_phase(phase: StartPhase) {
     if let Some(started) = STARTED.get() {
         let elapsed = started.elapsed();
-        TIMINGS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .phase(phase, elapsed);
-        eprintln!("{}", start_phase_line(std::process::id(), phase, elapsed));
+        let mut timings = TIMINGS.lock().unwrap_or_else(|e| e.into_inner());
+        if timings.phase(phase, elapsed) {
+            OUTPUT.record(start_phase_line(std::process::id(), phase, elapsed));
+        }
     }
 }
 #[tauri::command]
@@ -117,15 +124,15 @@ pub fn first_data_painted(
     {
         // Windows may report a minimized window as visible.
         let visible = confirmed_visible(window.is_visible().ok(), window.is_minimized().ok());
-        TIMINGS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .paint(elapsed, visible);
-        eprintln!(
+        let mut timings = TIMINGS.lock().unwrap_or_else(|e| e.into_inner());
+        timings.paint(elapsed, visible);
+        OUTPUT.record(format!(
             "first-data-painted run={} elapsed_ms={} visible={visible}",
             std::process::id(),
             elapsed.as_millis()
-        );
+        ));
+        drop(timings);
+        super::capture::first_paint(window.app_handle());
     }
     Ok(())
 }

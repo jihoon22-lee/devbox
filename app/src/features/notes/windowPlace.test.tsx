@@ -112,6 +112,120 @@ test("a jump to the end stays at the end when the last section is taller than es
   expect(page.scrollHeight - page.scrollTop).toBe(page.clientHeight);
 });
 
+const linked = () => drawLines({ text: '<a href="a.md">링크</a>\n- [ ] 할 일\n' + paragraphs });
+
+test.each(["reader", "link"])("plain Home and End jump once in a windowed %s without moving focus", (where) => {
+  const view = render(<RenderedPreview callouts tabIndex={0} result={linked()} />);
+  const page = view.getByRole("region");
+  const { rows, frames } = layout(page, 646, 60);
+  const target = where === "reader" ? page : view.getByRole("link");
+  target.focus();
+  const before = page.scrollHeight;
+  const last = rows().at(-1)!;
+  expect(last).toHaveAttribute("data-resting");
+
+  // The browser must not keep animating over the reader's changing section heights.
+  expect(fireEvent.keyDown(target, { key: "End" })).toBe(false);
+  expect(page.scrollTop).toBe(page.scrollHeight - page.clientHeight);
+  fireEvent.scroll(page);
+  frames();
+  expect(last).not.toHaveAttribute("data-resting");
+  expect(page.scrollHeight).toBeGreaterThan(before);
+  expect(page.scrollTop).toBe(page.scrollHeight - page.clientHeight);
+  expect(target).toHaveFocus();
+
+  expect(fireEvent.keyDown(target, { key: "Home" })).toBe(false);
+  expect(page.scrollTop).toBe(0);
+  fireEvent.scroll(page);
+  frames();
+  expect(page.scrollTop).toBe(0);
+  expect(rows()[0]).not.toHaveAttribute("data-resting");
+  expect(target).toHaveFocus();
+
+  // A real move before the next frame wins. No pending key should pull it back to the edge.
+  expect(fireEvent.keyDown(target, { key: "End" })).toBe(false);
+  fireEvent.wheel(target, { deltaY: -80 });
+  page.scrollTop -= 80;
+  fireEvent.scroll(page);
+  frames();
+  expect(page.scrollHeight - page.clientHeight - page.scrollTop).toBe(80);
+});
+
+test("the windowed reader leaves selection, composition and other keyboard commands alone", () => {
+  const view = render(<RenderedPreview callouts tabIndex={0} result={linked()} />);
+  const page = view.getByRole("region");
+  layout(page, 646, 60);
+  const link = view.getByRole("link");
+  link.focus();
+  for (const option of [
+    { ctrlKey: true },
+    { metaKey: true },
+    { altKey: true },
+    { shiftKey: true },
+    { isComposing: true },
+    { keyCode: 229 },
+    { cancelable: false },
+  ]) {
+    expect(fireEvent.keyDown(link, { key: "End", ...option })).toBe(true);
+  }
+  for (const key of ["Tab", " ", "PageDown", "ArrowDown"]) expect(fireEvent.keyDown(link, { key })).toBe(true);
+  link.addEventListener("keydown", (event) => event.preventDefault(), { once: true });
+  expect(fireEvent.keyDown(link, { key: "End" })).toBe(false);
+  expect(page.scrollTop).toBe(0);
+
+  const selection = window.getSelection()!;
+  try {
+    selection.selectAllChildren(link);
+    expect(fireEvent.keyDown(link, { key: "End" })).toBe(true);
+    expect(selection.toString()).toBe("링크");
+    selection.collapse(link.firstChild!, 1);
+    expect(fireEvent.keyDown(link, { key: "End" })).toBe(true);
+    expect(selection.focusOffset).toBe(1);
+    expect(page.scrollTop).toBe(0);
+  } finally {
+    selection.removeAllRanges();
+  }
+});
+
+test("a nested control or scroller, a split preview and a replaced drawing keep native navigation", () => {
+  const result = linked();
+  const view = render(<RenderedPreview callouts tabIndex={0} result={result} onTask={() => true} />);
+  const page = view.getByRole("region");
+  layout(page, 646, 60);
+  const link = view.getByRole("link");
+  const own = (target: HTMLElement) => {
+    target.focus();
+    expect(target).toHaveFocus();
+    expect(fireEvent.keyDown(target, { key: "End" })).toBe(true);
+    expect(page.scrollTop).toBe(0);
+  };
+  own(view.getByRole("checkbox"));
+  const parent = link.parentElement!;
+  const input = parent.appendChild(document.createElement("input"));
+  own(input);
+  input.remove();
+  for (const [name, value] of [
+    ["contenteditable", "true"],
+    ["role", "grid"],
+    ["data-database-host", ""],
+  ] as const) {
+    parent.setAttribute(name, value);
+    own(link);
+    parent.removeAttribute(name);
+  }
+  parent.style.overflowX = "auto";
+  own(link);
+  parent.style.overflowX = "";
+
+  view.rerender(<RenderedPreview callouts result={result} />);
+  own(link);
+  const short = drawLines({ text: "짧은 글\n".repeat(20) });
+  view.rerender(<RenderedPreview callouts tabIndex={0} result={short} />);
+  expect(page.querySelector("[data-windowed]")).toBeNull();
+  expect(page.scrollHeight).toBeGreaterThan(page.clientHeight);
+  own(page);
+});
+
 test("End brings the last section into view even when the whole page is selected", () => {
   const view = render(<RenderedPreview callouts result={drawLines({ text: paragraphs })} />);
   const page = view.getByRole("region");

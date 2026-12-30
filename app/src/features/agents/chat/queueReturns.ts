@@ -1,12 +1,13 @@
-import { useEffect } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { QueueChange, QueuedInstruction } from "../../../rpc/gen/rpc";
-import { composingDrafts, sharedDraft, useSending } from "../detail/drafts";
-import { writing } from "../detail/writing";
+import { composingDrafts, sharedDraft, useDrafts, useSending } from "../detail/drafts";
+import { subscribeDraftSaved, writing } from "../detail/writing";
 import { contentText } from "./content";
 import type { Feed } from "./feed";
-import { persistedImages } from "./parts/parts";
+import { persistedImages, useParts } from "./parts/parts";
 import { askedHere, asRpcError, checkReturn, intoDraft, returned, returns, saveReturn, unanswered } from "./submission";
-import { checkedBook, type Recovery, sameBody, sameRecovery } from "./submitBook";
+import { subscribeSubmissions } from "./submitAttempts";
+import { type Back, checkedBook, type Recovery, read, sameBody, sameRecovery } from "./submitBook";
 import { useFates } from "./useFeed";
 
 /** Instructions this window still waits for the answer about, which settles their texts. */
@@ -91,6 +92,49 @@ export async function changeInstead<T>(task: string, instruction: string, change
   }
 }
 
+/** Reads can return fresh objects even for an unrelated receipt or lease.
+ * Keep the same snapshot until this task's copies or their owners change. */
+function recoveryStore(task: string) {
+  let last: Recovery[] = [];
+  let watchesDraft = false;
+  let needsSavedCopy = false;
+  const hasCopy = (row: { task: string; copy?: Back }) => row.task === task && !!row.copy;
+  const snapshot = () => {
+    const book = read();
+    // A copy can be absent from the visible rows because the draft already holds it.
+    const stopped = !!book.stops?.some(hasCopy);
+    watchesDraft = stopped || book.sent.some(hasCopy);
+    // Only these copies need proof that the matching draft and images reached storage.
+    needsSavedCopy = stopped || (watchesDraft && book.sent.some((row) => row.unresolved === 0 && hasCopy(row)));
+    const rows = returns(task, book);
+    if (
+      rows.length !== last.length ||
+      rows.some((row, i) => row.instruction !== last[i]!.instruction || !sameRecovery(row, last[i]!))
+    )
+      last = rows;
+    return last;
+  };
+  const subscribe = (run: () => void) => {
+    const submissions = subscribeSubmissions(run);
+    const saved = subscribeDraftSaved((id) => {
+      if (id === task && needsSavedCopy) run();
+    });
+    const drafts = useDrafts.subscribe((now, before) => {
+      if (watchesDraft && now.revisions[task] !== before.revisions[task]) run();
+    });
+    const parts = useParts.subscribe((now, before) => {
+      if (needsSavedCopy && now.parts[task]?.images !== before.parts[task]?.images) run();
+    });
+    return () => {
+      submissions();
+      saved();
+      drafts();
+      parts();
+    };
+  };
+  return { snapshot, subscribe };
+}
+
 /**
  * Settles the texts whose taking back or sending had no answer, once their rows are not in the queue, and answers
  * those that are nowhere else, for the user to decide about once their `fate` is read. `settled`: what was said about
@@ -98,10 +142,13 @@ export async function changeInstead<T>(task: string, instruction: string, change
  */
 export function useLostReturns(feed: Feed, items: QueuedInstruction[], settled: (saved: boolean) => void) {
   const { id } = feed;
-  // An instruction whose answer was lost may have put its text there. The storage tells nobody.
+  // A storage event can be late. Read the current copies, including on subscription.
+  const store = useMemo(() => recoveryStore(id), [id]);
+  const rows = useSyncExternalStore(store.subscribe, store.snapshot);
+  // A local send can finish without changing its recovery copy.
   useSending(({ keys }) => keys[id]);
   const listed = new Set(items.map((item) => item.id));
-  const left = returns(id).filter(({ instruction }) => !listed.has(instruction) && !waiting.has(instruction));
+  const left = rows.filter(({ instruction }) => !listed.has(instruction) && !waiting.has(instruction));
   const fates = useFates(
     feed,
     left.map(({ instruction }) => instruction),

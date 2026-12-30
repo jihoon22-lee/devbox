@@ -10,6 +10,8 @@ import { TooltipProvider } from "../../../ui";
 import { keyId, memoryJournal } from "../../documents/offlineJournal";
 import { useDocuments } from "../../documents/store";
 import { revOf } from "../../documents/test-daemon";
+import { placed } from "../editor/touch";
+import { insertRelated } from "../linkRelated";
 import { NoteView } from "../NoteView";
 import { noteKey } from "../notePaths";
 import { useNoteViews } from "../noteViews";
@@ -18,6 +20,9 @@ import { NotesWire } from "../test-wire";
 import { RowPanel } from "./RowPanel";
 import { useRowChanges } from "./rowChanges";
 import { useRow } from "./useRow";
+// Load the real editor with the suite. The row checks wait for editability
+// without counting the first transformation of the editor modules in Vite.
+import "../NoteBody";
 
 vi.hoisted(() => {
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
@@ -107,6 +112,36 @@ function type(text: string) {
     }),
   );
 }
+test("a fresh empty row gets its sub-page link outside the protected properties", async () => {
+  wire.handlers["notes.create"] = () => ({ path: "check/새.md", rev: null });
+  const header = "---\ndevbox-row: ops/a\n---\n";
+  await open(header);
+  await ready();
+  expect(editor().state.field(placed)).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "하위 페이지 추가" }));
+  const dialog = within(screen.getByRole("dialog", { name: "하위 페이지 추가" }));
+  fireEvent.change(dialog.getByRole("textbox", { name: "제목" }), { target: { value: "새" } });
+  fireEvent.click(dialog.getByRole("button", { name: "만들기" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(wire.requests("notes.create")).toHaveLength(1);
+  expect(docs().find(key)?.text).toBe(header + "[새](check/새.md)");
+  act(() => void undo(editor()));
+  expect(editor().state.doc.toString()).toBe(header);
+});
+
+test("a fresh empty row gets a related link as one undoable body edit", async () => {
+  await open(prefix);
+  await ready();
+  expect(editor().state.field(placed)).toBe(false);
+  act(() => {
+    const related = { link: { kind: "project", id: "p1" } as const, name: "작업", detail: "" };
+    expect(insertRelated(docs().find(key)!.id, related)).toBeUndefined();
+  });
+  expect(docs().find(key)?.text).toBe(prefix + "[작업](devbox:project/p1)");
+  act(() => void undo(editor()));
+  expect(editor().state.doc.toString()).toBe(prefix);
+});
+
 test.each([false, true])(
   "an edit and a value change both reach disk without a conflict, body first %s",
   async (bodyFirst) => {

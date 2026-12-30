@@ -276,6 +276,7 @@ describe("the time in the head", () => {
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
     // First: the spies stand on the clocks of the fake timers.
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     vi.useRealTimers();
   });
   const show = (state: Parameters<typeof task>[1], createdMs: number) => {
@@ -319,35 +320,112 @@ describe("the time in the head", () => {
       return set.mock.results.filter(({ value }) => !cleared.includes(value)).length;
     };
   };
-  test("no clock runs in a head that a low pane has folded away", async () => {
-    const looks: (() => void)[] = [];
+  const watchSize = () => {
+    const observe = vi.fn();
+    let notify: ResizeObserverCallback | undefined;
+    const disconnect = vi.fn(() => {
+      notify = undefined;
+    });
     vi.stubGlobal(
       "ResizeObserver",
       class {
-        constructor(look: () => void) {
-          looks.push(look);
+        constructor(callback: ResizeObserverCallback) {
+          notify = callback;
         }
-        observe() {}
-        disconnect() {}
+        observe = observe;
+        disconnect = disconnect;
       },
     );
+    const resize = (height: number, box: "content" | "border" = "content") => {
+      const entry = box === "border" ? { borderBoxSize: [{ blockSize: height }] } : { contentRect: { height } };
+      act(() => notify?.([entry as unknown as ResizeObserverEntry], {} as ResizeObserver));
+    };
+    return { observe, disconnect, resize };
+  };
+
+  test("a folded head can start with no size notification and shows the elapsed time at once", async () => {
+    const { resize } = watchSize();
     const clocks = counted();
-    show("running", 1_000_000);
-    const fold = (away: boolean) =>
-      act(async () => {
-        screen.getByText(/^경과/).checkVisibility = () => !away;
-        for (const look of looks) look();
-      });
-    await fold(false);
+    show("running", 999_000);
+    expect(time()).toBe("경과 1초");
+    expect(clocks()).toBe(0);
+    await pass(2000);
+    resize(16);
+    expect(time()).toBe("경과 3초");
     expect(clocks()).toBe(1);
-    await fold(true);
+    resize(0);
     expect(clocks()).toBe(0);
     await pass(4000);
-    // Unfolded it is right at once.
-    await fold(false);
-    expect(time()).toBe("경과 4초");
+    resize(16);
+    expect(time()).toBe("경과 7초");
     expect(clocks()).toBe(1);
-    vi.unstubAllGlobals();
+  });
+
+  test("unfolding an idle head by CSS alone refreshes the elapsed time without starting a clock", async () => {
+    const { resize } = watchSize();
+    const clocks = counted();
+    show("idle", 999_000);
+    // Let the initial usage query settle before the pane folds.
+    await pass(0);
+    resize(16);
+    resize(0);
+    await pass(3000);
+    expect(time()).toBe("경과 1초");
+    // No new task data or click on the disclosure.
+    resize(16);
+    expect(time()).toBe("경과 4초");
+    await pass(2000);
+    expect(time()).toBe("경과 4초");
+    expect(clocks()).toBe(0);
+  });
+
+  test("a fixed closing time needs neither a size observer nor a clock", () => {
+    const { observe } = watchSize();
+    const clocks = counted();
+    show("closed", 999_000);
+    expect(observe).not.toHaveBeenCalled();
+    expect(clocks()).toBe(0);
+  });
+
+  test("a task restarted while folded waits for a visible size", () => {
+    const { observe, resize } = watchSize();
+    const clocks = counted();
+    const chat = show("idle", 1_000_000);
+    chat.become("preparing");
+    expect(observe).toHaveBeenCalledWith(screen.getByText(/^경과/));
+    resize(16);
+    expect(clocks()).toBe(1);
+    chat.become("idle");
+    expect(clocks()).toBe(0);
+    resize(0);
+    chat.become("running");
+    expect(clocks()).toBe(0);
+    resize(16);
+    expect(clocks()).toBe(1);
+  });
+
+  test("a head first sized in a hidden window keeps one clock from preparing to running", async () => {
+    const { observe, disconnect, resize } = watchSize();
+    const clocks = counted();
+    await see("hidden");
+    const chat = show("preparing", 1_000_000);
+    resize(16, "border");
+    expect(clocks()).toBe(0);
+    await pass(5000);
+    await see("visible");
+    expect(time()).toBe("경과 5초");
+    expect(clocks()).toBe(1);
+    // Starting the tool halfway to the next tick must not restart the clock.
+    await pass(500);
+    chat.become("running");
+    expect(observe).toHaveBeenCalledOnce();
+    expect(clocks()).toBe(1);
+    await pass(500);
+    expect(time()).toBe("경과 6초");
+    chat.become("idle");
+    expect(clocks()).toBe(0);
+    chat.become("closed");
+    expect(disconnect).toHaveBeenCalledOnce();
   });
 
   test("no clock runs when nothing runs or the window is hidden", async () => {

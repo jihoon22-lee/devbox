@@ -1,10 +1,15 @@
 import { useEffect } from "react";
 import { ProblemsPanel } from "../features/problems/ProblemsPanel";
-import { BottomLogs } from "../features/runs/BottomLogs";
 import { openFile } from "../features/source/openFile";
 import { BottomTerminal } from "../features/terminal/BottomTerminal";
 import type { DocKey } from "../rpc/gen/rpc";
+import { deferredScreen } from "../ui/deferredScreen";
 import { registerBottomTab } from "./BottomPanel";
+
+const BottomLogs = deferredScreen<{ onOpenCode: typeof openCode }>(
+  "하단 로그",
+  async () => (await import("../features/runs/BottomLogs")).BottomLogs,
+);
 
 const openCode = (key: DocKey, { line, column = 1 }: { line: number; column?: number }) =>
   void openFile(key, { location: { line, column } });

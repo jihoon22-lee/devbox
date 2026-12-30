@@ -100,6 +100,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+async function waitForTerminal() {
+  await advance(2000);
+  // The fake clock does not complete the import started by the first pane.
+  await act(async () => {
+    await import("./TerminalView");
+  });
+}
+
 /** Two shells side by side, attached; the right one was opened last and has the keyboard. */
 async function sideBySide() {
   const opened = vi.spyOn(Terminal.prototype, "open");
@@ -112,7 +120,7 @@ async function sideBySide() {
       </TooltipProvider>
     </QueryClientProvider>,
   );
-  await advance(2000);
+  await waitForTerminal();
   const pane = (id: string) => document.querySelector<HTMLElement>(`[data-pane-target="terminal:${id}"]`)!;
   const area = (id: string) => pane(id).querySelector("textarea")!;
   const term = (id: string) =>
@@ -140,7 +148,8 @@ test("returning to a shell starts at its last grid without keeping its stream or
       </TooltipProvider>
     </QueryClientProvider>,
   );
-  await advance(2000);
+  await waitForTerminal();
+  expect(attaches).toEqual(["s1"]);
   const select = async (id: string) => {
     act(() => void openTarget(shell(id)));
     await advance(2000);

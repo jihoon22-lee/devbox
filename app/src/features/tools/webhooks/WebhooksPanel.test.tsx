@@ -72,7 +72,7 @@ it("opens a draft with a storage sanitization notice and never sends automatical
   const open = vi.fn();
   render(<WebhooksPanel openApi={open} />);
   fireEvent.click(screen.getByText(/POST \/hook/));
-  await waitFor(() => expect(screen.getByText("API 요청으로 열기")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText("API 요청으로 열기")).toBeEnabled());
   expect(screen.getByText(/프로젝트에 저장할 때 인증 정보/)).toBeInTheDocument();
   fireEvent.click(screen.getByText("API 요청으로 열기"));
   expect(open).toHaveBeenCalledOnce();
@@ -96,10 +96,11 @@ it("adopts the rule identity returned by the mutation for later saves", async ()
   await waitFor(() => expect(screen.getByRole("button", { name: "규칙 저장" })).not.toBeDisabled());
 });
 
-it("a received webhook cannot become a new API draft or navigate during native exit", () => {
+it("a received webhook cannot become a new API draft or navigate during native exit", async () => {
   const open = vi.fn();
   render(<WebhooksPanel openApi={open} />);
   fireEvent.click(screen.getByText(/POST \/hook/));
+  await waitFor(() => expect(screen.getByRole("button", { name: "API 요청으로 열기" })).toBeEnabled());
   const owner = new AbortController();
   try {
     act(() => {

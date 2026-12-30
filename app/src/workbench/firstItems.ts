@@ -2,13 +2,13 @@ import type { AgentTask } from "../features/agents/model";
 import type { Session } from "../features/terminal/useSessions";
 import type { TargetOf } from "./target";
 
-export interface FirstItem {
-  target: TargetOf<"agent"> | TargetOf<"terminal">;
-  atMs: number;
-}
+/** Name rows from the same snapshot that selected them, without another terminal list observer. */
+export type FirstItem =
+  | { target: TargetOf<"agent">; atMs: number; task: AgentTask; session?: never }
+  | { target: TargetOf<"terminal">; atMs: number; session: Session; task?: never };
 
 const RECENT = 8;
-const taskItem = (task: AgentTask, atMs: number): FirstItem => ({ target: { kind: "agent", id: task.id }, atMs });
+const taskItem = (task: AgentTask, atMs: number): FirstItem => ({ target: { kind: "agent", id: task.id }, atMs, task });
 
 /**
  * `waiting`: the tasks that wait for input, the longest waiting first.
@@ -24,6 +24,6 @@ export function firstItems(tasks: AgentTask[], sessions: Session[]): { waiting: 
     .map((task) => taskItem(task, task.updatedMs));
   const shells = sessions
     .filter((session) => session.alive && session.kind !== "agent")
-    .map((session): FirstItem => ({ target: { kind: "terminal", id: session.id }, atMs: session.createdMs }));
+    .map((session): FirstItem => ({ target: { kind: "terminal", id: session.id }, atMs: session.createdMs, session }));
   return { waiting, recent: [...others, ...shells].sort((a, b) => b.atMs - a.atMs).slice(0, RECENT) };
 }

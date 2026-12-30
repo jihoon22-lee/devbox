@@ -1,15 +1,17 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { wasDeleted } from "../history/deleted";
-import { type Base, finishWriting, keepPeer, saveEdit, saveStatus, useDraftCopies } from "./draftCopies";
+import { type Base, finishWriting, keepPeer, pendingCopies, saveEdit, saveStatus, useDraftCopies } from "./draftCopies";
 import {
   acceptedBeforeInput,
   acknowledgeInput,
   activeEditors,
+  dropInput,
   ending,
   finishInput,
   type Input,
   recordInput,
+  releaseEditor,
   type Syllable,
 } from "./draftInput";
 import {
@@ -38,6 +40,7 @@ import {
   without,
 } from "./draftStorage";
 import { omit, safeStorage } from "./storage";
+import { draftSaved, writing, writingNow } from "./writing";
 
 export {
   appended,
@@ -55,8 +58,6 @@ export {
   samePictures,
 } from "./draftStorage";
 
-import { writing, writingNow } from "./writing";
-
 /** The value last taken from or successfully written to the shared store. */
 const synchronized = new Map<string, Base>();
 const localEdits = new Map<string, { version: number; order: number }>();
@@ -73,27 +74,33 @@ const pendingAdditions = new Map<string, { stamp: string; length: number }>();
 export const wroteHereSince = (id: string, version: number) => (localEdits.get(id)?.version ?? 0) > version;
 /** The drafts this window is composing (Korean input) in a text box right now. */
 export const composingDrafts = new Set<string>();
+const editing = (id: string) => composingDrafts.has(id) || queued(id) || pendingCopies.has(id);
 
-/** Reconcile a cancelled syllable with any reply or edit skipped by the
- * storage listener. Never write the old text back to the shared store. */
+/** Reconcile any reply or edit skipped while the editor was composing. */
 export function finishEditorInput(id: string, input: Input) {
-  if (activeEditors.get(id) !== input) return;
-  activeEditors.delete(id);
+  const { text, version: revision } = draftOf(id);
+  const now = { text, stamp: stampOf(id) };
+  if (!releaseEditor(id, input, now, synchronized.get(id))) return;
   composingDrafts.delete(id);
-  const revision = draftOf(id).version;
-  const stillHere = () => revision === draftOf(id).version && !!draftOf(id).text;
+  const stillHere = () => revision === draftOf(id).version && (!!text || pendingCopies.has(id));
   finishWriting(id, stillHere, () => {
-    const saved = finishInput(id, input);
-    if (composingDrafts.has(id) || revision !== draftOf(id).version) return;
-    const current = draftOf(id).text;
-    if (!saved) return saveStatus(id, !!current && (!input.saved || current !== input.text));
+    // A drop removes the revision while this callback waits for the lock.
+    if (wasDeleted(id) || draftOf(id).version < revision) return;
+    const seen = synchronized.get(id);
+    const saved = finishInput(id, input, now, seen);
+    if (revision !== draftOf(id).version) return;
+    if (saved && "retry" in saved)
+      return saveStatus(id, !store(id, useDrafts.getState(), { verify: true, ...saved.retry }));
+    if (composingDrafts.has(id)) return;
+    if (!saved) return saveStatus(id, !!text && (!input.saved || text !== input.text || text !== seen?.text));
     const stamp = saved.stamps?.[id];
     const value = saved.text[id] ?? "";
-    const now = { text: current, stamp: stampOf(id) };
-    const action = ending(input, now, { text: value, stamp, cleared: saved.cleared?.[id] }, synchronized.get(id)?.text);
+    const action = ending(input, now, { text: value, stamp, cleared: saved.cleared?.[id] }, seen?.text);
     if (action.append) return useDrafts.getState().set(id, action.append, saved);
     if (action.commit) return saveStatus(id, !store(id, useDrafts.getState(), { base: input, verify: true }));
+    if (stamp && stamp === now.stamp && value === text && stamp !== seen?.stamp) synchronized.set(id, now);
     if (!action.adopt) return;
+    pendingCopies.adopt(id);
     synchronized.set(id, { text: value, stamp });
     saveStatus(id, false);
     localEdits.delete(id);
@@ -107,12 +114,12 @@ export function finishEditorInput(id: string, input: Input) {
   });
 }
 
-// `safeStorage` always exists: its getter does not throw.
 const kept = safeStorage!;
 
 interface Change {
   base?: Base;
   consumed?: string;
+  revert?: string;
   added?: boolean;
   move?: MoveCopy;
   composing?: Syllable;
@@ -142,7 +149,8 @@ export const useDrafts = create<
       const put = (id: string, text: string, mark: Mark | undefined, change: Change = {}) => {
         const { added, revisions, cliAttempts } = get();
         const version = revisions[id] ?? 0;
-        const initial = change.composing;
+        const initial = change.composing?.initial;
+        if (initial?.dropped) return;
         if (!initial)
           change.base = writingNow() ? localBase(id) : { text: get().text[id] ?? "", stamp: get().stamps[id] };
         const restored = initial?.text === text ? initial.stamp : undefined;
@@ -187,14 +195,14 @@ export const useDrafts = create<
         set: (id, text, after, move) => edit(id, text, { move }, after),
         compose: (id, text, initial) => {
           const previous = { text: get().text[id] ?? "", stamp: get().stamps[id] };
-          edit(id, text, { composing: { ...initial, previous } });
+          edit(id, text, { composing: { initial, previous } });
         },
         write: (id, text, mark, initial) => {
           const now = draftOf(id);
           const previous = { text: get().text[id] ?? "", stamp: get().stamps[id] };
           // What another window sent, or still holds, must not look edited.
           if (mark.late && now.origin === "typed" && now.text === text) set({ marks: withMark(get().marks, id, mark) });
-          else put(id, text, mark, initial ? { composing: { ...initial, previous } } : {});
+          else put(id, text, mark, initial ? { composing: { initial, previous } } : {});
         },
         append: (id, text) => append(id, text),
         appendOnce: (id, text) => append(id, text, true),
@@ -221,7 +229,7 @@ export const latestDraft = (id: string) => checkedDraft(id) ?? draftOf(id).text;
 /** A local edit can be ahead of its queued write. Keep a peer's unseen branch separate. */
 function localBase(id: string): Base | undefined {
   const base = synchronized.get(id) ?? { text: "" };
-  if (composingDrafts.has(id) || queued(id)) return base;
+  if (editing(id)) return base;
   const { text, stamps } = useDrafts.getState();
   return (text[id] ?? "") !== base.text || stamps[id] !== base.stamp ? base : undefined;
 }
@@ -276,7 +284,7 @@ export function appendQuote(
 function store(
   id: string,
   { text, marks, stamps, cliAttempts }: Stored,
-  { move, composing, verify, base, consumed }: Change & { verify?: boolean } = {},
+  { move, composing, verify, base, consumed, revert }: Change & { verify?: boolean } = {},
   order = ++serial,
 ) {
   if (wasDeleted(id) || (published.get(id) ?? 0) > order) return;
@@ -306,11 +314,12 @@ function store(
     marks: filled(withMark(others.marks, id, marks[id]), texts),
   };
   if (!Object.keys(state.stamps ?? {}).length) delete state.stamps;
-  keepPeer(id, state, others, base);
-  recordInput(state, id, composing, cleared, others.stamps?.[id]);
+  const current = (localEdits.get(id)?.order ?? 0) <= order;
+  keepPeer(id, state, others, base, synchronized.get(id), current);
+  recordInput(state, id, composing?.initial, cleared, others, revert);
   if (consumed) state.cleared = { ...state.cleared, [id]: consumed };
   const attempt = state.cliAttempts?.[id];
-  if (attempt && attempt !== state.stamps?.[id] && attempt !== composing?.stamp && state.cliAttempts)
+  if (attempt && attempt !== state.stamps?.[id] && attempt !== composing?.initial.stamp && state.cliAttempts)
     state.cliAttempts = without(state.cliAttempts, id);
   if (!Object.keys(state.cliAttempts ?? {}).length) delete state.cliAttempts;
   if (state.cliReceipts?.[id] && !state.cliAttempts?.[id]) {
@@ -325,19 +334,19 @@ function store(
   if (!Object.keys(state.moves ?? {}).length) delete state.moves;
   if (!Object.keys(state.alternatives ?? {}).length) delete state.alternatives;
   try {
-    const raw = JSON.stringify({ state, version: 0 });
-    localStorage.setItem(NAME, raw);
-    if (verify && localStorage.getItem(NAME) !== raw) return false;
+    if (!pendingCopies.write(id, state, verify, composing?.initial, current)) return false;
     pendingAdditions.delete(id);
     published.set(id, order);
     synchronized.set(id, { text: state.text[id] ?? "", stamp: state.stamps?.[id] });
     if (others.copies !== state.copies) useDraftCopies.setState({ copies: state.copies ?? {} });
     saveStatus(id, false);
     if (move) useDrafts.setState({ moves: state.moves ?? {} });
-    return true;
   } catch {
     // The unsaved local revision still belongs to this window.
+    return;
   }
+  draftSaved(id);
+  return true;
 }
 
 /** Called under the shared writing lock, before the first RPC. Never replace
@@ -412,18 +421,16 @@ export function storeEdit(task: string, edit: QueueEditing | undefined, before?:
 
 /** The tasks something is written for here or in the storage. */
 export function draftTasks(): string[] {
-  const { text, marks, edits, moves, cliAttempts, copies, cleared } = stored() ?? { text: {}, marks: {} };
-  return [useDrafts.getState().text, text, marks, edits, moves, cliAttempts, copies, cleared].flatMap((all) =>
-    Object.keys(all ?? {}),
-  );
+  const { text, marks, edits, moves, cliAttempts, copies, inputs, cleared } = stored() ?? { text: {}, marks: {} };
+  const all = [useDrafts.getState().text, text, marks, edits, moves, cliAttempts, copies, inputs, cleared];
+  return all.flatMap((rows) => Object.keys(rows ?? {})).concat(pendingCopies.tasks());
 }
 /** Takes away all that was written for these tasks, also an edit. Their records were deleted. */
 export function dropDrafts(tasks: ReadonlySet<string>): void {
   useDraftCopies.setState(({ copies, failed }) => ({ copies: omit(copies, tasks), failed: omit(failed, tasks) }));
-  for (const id of tasks) synchronized.delete(id);
-  for (const id of tasks) published.delete(id);
-  for (const id of tasks) pendingAdditions.delete(id);
-  for (const id of tasks) localEdits.delete(id);
+  for (const entries of [composingDrafts, synchronized, published, pendingAdditions, localEdits])
+    for (const id of tasks) entries.delete(id);
+  for (const id of tasks) dropInput(id);
   useDrafts.setState(({ text, marks, stamps, cliAttempts, moves, alternatives, revisions, added }) => ({
     text: omit(text, tasks),
     stamps: omit(stamps, tasks),
@@ -442,6 +449,8 @@ export function dropDrafts(tasks: ReadonlySet<string>): void {
       text: omit(text, tasks),
       copies: saved.copies && omit(saved.copies, tasks),
       inputs: saved.inputs && omit(saved.inputs, tasks),
+      inputOwners: saved.inputOwners && omit(saved.inputOwners, tasks),
+      inputParents: saved.inputParents && omit(saved.inputParents, tasks),
       cleared: saved.cleared && omit(saved.cleared, tasks),
       marks: omit(marks, tasks),
       stamps: stamps && omit(stamps, tasks),
@@ -478,24 +487,32 @@ window.addEventListener("storage", (event) => {
   const { text, marks, stamps, revisions, added } = useDrafts.getState();
   const next = { text: { ...text }, marks, stamps: { ...stamps }, revisions: { ...revisions }, added };
   let changed = false;
-  for (const id of new Set([...Object.keys(before.text), ...Object.keys(after.text)])) {
+  // An empty draft can still have a composition marker that affects recovery of a quote.
+  const ids = [before.text, after.text, before.inputs, after.inputs].flatMap((all) => Object.keys(all ?? {}));
+  for (const id of new Set(ids)) {
     const was = before.text[id] ?? "";
     const value = after.text[id] ?? "";
     const mark = after.marks[id];
     const stamp = after.stamps?.[id];
-    if (was === value && sameMark(before.marks[id], mark) && before.stamps?.[id] === stamp) continue;
+    if (was === value && sameMark(before.marks[id], mark) && before.stamps?.[id] === stamp) {
+      // Finishing a syllable can change only whether the saved text covers a recovery copy.
+      if (before.inputs?.[id] !== after.inputs?.[id]) draftSaved(id);
+      continue;
+    }
     const held = text[id] ?? "";
     const input = activeEditors.get(id);
     if (input && !value && was && before.stamps?.[id]) input.cleared = before.stamps[id];
+    if (wasDeleted(id)) continue;
     if (
-      wasDeleted(id) ||
       held !== was ||
-      queued(id) ||
-      composingDrafts.has(id) ||
-      (before.stamps?.[id] && before.stamps[id] !== stamps[id])
-    )
+      editing(id) ||
+      (before.stamps?.[id] && before.stamps[id] !== stamps[id]) ||
+      (held === value && sameMark(marks[id], mark) && stamps[id] === stamp)
+    ) {
+      // The editor keeps its branch. The shared draft may no longer hold a recovery copy.
+      draftSaved(id);
       continue;
-    if (held === value && sameMark(marks[id], mark) && stamps[id] === stamp) continue;
+    }
     synchronized.set(id, { text: value, stamp });
     localEdits.delete(id);
     if (stamp) next.stamps[id] = stamp;
@@ -507,7 +524,7 @@ window.addEventListener("storage", (event) => {
     changed = true;
   }
   if (changed) useDrafts.setState(next);
-  if (before.copies || after.copies) useDraftCopies.setState({ copies: stored()?.copies ?? {} });
+  pendingCopies.observe(before, after, stamps);
   if (JSON.stringify(before.cliAttempts) !== JSON.stringify(after.cliAttempts))
     useDrafts.setState({ cliAttempts: stored()?.cliAttempts });
   if (JSON.stringify(before.moves) !== JSON.stringify(after.moves))
@@ -553,7 +570,7 @@ export function putLast(task: string, text: string, checked?: Stored): void {
  * draft that was changed in any other way stays as it is.
  */
 export function takeSent(task: string, text: string, version: number, stamp?: string): boolean {
-  const handled = acknowledgeInput(task, stamp);
+  const handled = acknowledgeInput(task, stamp, synchronized.get(task), stampOf(task));
   if (handled !== undefined) return handled;
   const shared = sharedDraft(task, { stamp });
   if (shared === "storage") return false;

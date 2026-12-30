@@ -7,7 +7,7 @@ import { useDocuments } from "../documents/store";
 import { noteCloseHandler } from "../notes/closeNoteWindow";
 import { useOptionalProjectData, useProjectList } from "../projects/ProjectData";
 import { usePopoutTitle } from "../terminal/usePopoutTitle";
-import { CodeEditor } from "./editor/CodeEditor";
+import { CodeEditor } from "./editor/deferredEditor";
 import { decodeCodeKey } from "./editor/location";
 import { projectIdFromRoot } from "./session";
 import s from "./source.module.css";

@@ -107,9 +107,10 @@ test("the notes list and the open note share one tree refresh and still refresh 
     </TooltipProvider>,
   );
   expect(wire.requests("notes.tree")).toHaveLength(1);
-  const ids = wire.subscriptions("notes.changed");
-  expect(ids).toHaveLength(1);
-  await wire.ack(ids[0]);
+  await act(async () => vi.dynamicImportSettled());
+  expect(wire.requests("notes.backlinks")).toHaveLength(1);
+  expect(wire.subscriptions("notes.changed")).toHaveLength(1);
+  await wire.ack(wire.subscriptions("notes.changed")[0]);
   expect(wire.requests("notes.tree")).toHaveLength(2);
   expect(wire.requests("notes.backlinks")).toHaveLength(2);
   await step(() =>

@@ -57,9 +57,10 @@ export function listShown(): () => void {
   lists += 1;
   return () => {
     lists -= 1;
-    // A remount (StrictMode) comes before this runs.
+    // A remount (StrictMode) comes before this runs. If the tree was still
+    // loading, a later visit must not scroll to the abandoned selection.
     queueMicrotask(() => {
-      if (!lists) useNoteList.getState().select(undefined);
+      if (!lists) useNoteList.setState({ folder: undefined, revealed: undefined });
     });
   };
 }

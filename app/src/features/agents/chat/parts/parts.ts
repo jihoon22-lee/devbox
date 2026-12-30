@@ -2,7 +2,7 @@
 // stored now and leaves the other tasks as they are. The bytes of an image are never in here.
 import { create } from "zustand";
 import type { ChatImage } from "../../../../rpc/gen/rpc";
-import { writing, writingNow } from "../../detail/writing";
+import { draftSaved, writing, writingNow } from "../../detail/writing";
 import { markDeleted, wasDeleted } from "../../history/deleted";
 import type { Quote, QuoteSource } from "../../quotes/quote";
 import type { SentParts } from "../submitAttempts";
@@ -260,6 +260,7 @@ export const useParts = create<{
       else if (!local?.asked) unsaved.set(task, { base: all ? shared : (local?.base ?? shared) });
     }
     if (!same(next, held[task])) set({ parts: withOwn(held, task, next) });
+    else if (local && !unsaved.has(task)) draftSaved(task);
     // A controlled text area must see its edit immediately. Reconcile that
     // change over the latest shared selection once the lock is granted.
     if (!writingNow() && all && unsaved.has(task) && !local?.asked)
@@ -342,8 +343,14 @@ window.addEventListener("storage", (event) => {
   const after = parsed(event.newValue) ?? {};
   let { parts } = useParts.getState();
   for (const task of new Set([...Object.keys(before), ...Object.keys(after)])) {
-    if (wasDeleted(task) || unsaved.has(task) || same(before[task], after[task]) || !same(parts[task], before[task]))
+    if (wasDeleted(task) || same(before[task], after[task])) continue;
+    if (unsaved.has(task) || !same(parts[task], before[task])) {
+      // The selection stays local, but only stored images cover a recovery copy.
+      const was = before[task]?.images ?? NONE.images;
+      const now = after[task]?.images ?? NONE.images;
+      if (was.length !== now.length || was.some((image, i) => image.id !== now[i]?.id)) draftSaved(task);
       continue;
+    }
     parts = withOwn(parts, task, after[task] ?? NONE);
   }
   if (parts !== useParts.getState().parts) useParts.setState({ parts });

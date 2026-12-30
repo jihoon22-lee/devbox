@@ -24,14 +24,17 @@ test("reopening a run after five seconds picks up the changed PID without a live
     act(() => void openTarget(kind === "run" ? { kind, id: runFixture.id } : { kind: "container", id: "other" }));
   await advance();
   show("run");
+  await act(async () => vi.dynamicImportSettled());
   await advance();
   await advance();
   expect(screen.getByText("PID 111")).toBeVisible();
   show("other");
+  await act(async () => vi.dynamicImportSettled());
   wire.rev = "2";
   wire.selected = { ...runFixture, pid: 222 };
   wire.runs = [wire.selected];
   await advance(5000);
+  expect(screen.getByText("컨테이너를 찾을 수 없습니다")).toBeVisible();
   const methods = ["runtime.get", "runtime.runs"];
   const counts = () => methods.map((method) => wire.requests(method).length);
   const before = counts();

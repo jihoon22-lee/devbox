@@ -42,17 +42,20 @@ test.each([
   [5, 3],
   [9, 3],
   [10, 4],
-])("%i tasks use %i columns with read-only previews", (count, columns) => {
+])("%i tasks use %i columns with read-only previews", async (count, columns) => {
   const open = vi.fn();
   render(<AgentGrid tasks={Array.from({ length: count }, (_, i) => task(String(i)))} onOpen={open} />);
   expect(screen.getByRole("region", { name: "에이전트 터미널 격자" })).toHaveStyle({
     gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
   });
-  expect(terminal).toHaveBeenCalledWith(expect.objectContaining({ readOnly: true, scale: expect.any(Number) }));
+  // Tile layout and navigation are ready before the shared terminal renderer loads.
   fireEvent.click(screen.getByRole("button", { name: "작업 0 터미널 미리보기" }));
   expect(open).toHaveBeenCalledWith("0");
+  await waitFor(() =>
+    expect(terminal).toHaveBeenCalledWith(expect.objectContaining({ readOnly: true, scale: expect.any(Number) })),
+  );
 });
-test("tiles retain title and state without a session and observe cell width", () => {
+test("tiles retain title and state without a session and observe cell width", async () => {
   const observers: ResizeObserverCallback[] = [];
   vi.stubGlobal(
     "ResizeObserver",
@@ -69,7 +72,9 @@ test("tiles retain title and state without a session and observe cell width", ()
   );
   expect(screen.getByRole("button", { name: "작업 a 터미널 미리보기" })).toHaveTextContent("준비 중");
   act(() => observers[1]!([{ contentRect: { width: 350 } } as ResizeObserverEntry], {} as ResizeObserver));
-  expect(terminal).toHaveBeenLastCalledWith(expect.objectContaining({ id: "t", readOnly: true, scale: 0.75 }));
+  await waitFor(() =>
+    expect(terminal).toHaveBeenLastCalledWith(expect.objectContaining({ id: "t", readOnly: true, scale: 0.75 })),
+  );
   vi.unstubAllGlobals();
 });
 

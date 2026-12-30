@@ -14,10 +14,14 @@ export function holdUser(paneKey: string | undefined): () => boolean {
   const typedNothing = startedHere();
   const takes = shellTakes();
   const from = document.activeElement;
+  const dialog = from?.closest("[data-dialog-content]");
   return () => {
     const at = document.activeElement;
     // The pressed button may be gone by now, which leaves the focus on the page or the pane's frame.
-    const there = !at || at === document.body || at === from || at.getAttribute("data-pane-target") === paneKey;
+    // Dialog also restores to main if the conversation that opened it was replaced by the terminal.
+    const restored = dialog && !dialog.isConnected && at === document.querySelector("main[tabindex='-1']");
+    const there =
+      !at || at === document.body || at === from || at.getAttribute("data-pane-target") === paneKey || !!restored;
     const active = activePane(useWorkbench.getState().layout);
     const front = !paneKey || (isPaneVisible(paneKey) && !!active && targetKey(active) === paneKey);
     return there && front && typedNothing() && takes === shellTakes() && !popupOpen() && !composing();

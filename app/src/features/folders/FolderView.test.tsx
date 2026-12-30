@@ -17,7 +17,7 @@ beforeAll(() => {
 });
 beforeEach(() => useToasts.setState({ items: [] }));
 
-const textbox = () => screen.getByRole("textbox").textContent;
+const textbox = async () => (await screen.findByRole("textbox")).textContent;
 
 type More = Partial<ComponentProps<typeof FolderView>> & { closed?: boolean };
 
@@ -148,7 +148,7 @@ test("a shell that moved keeps the open file until [현재 폴더로 바꾸기]"
   expect(screen.queryByText("셸이 다른 폴더로 옮겼습니다.")).not.toBeInTheDocument();
   rerender({ currentPath: "/home/u/other" });
   expect(screen.getByText("셸이 다른 폴더로 옮겼습니다.")).toBeVisible();
-  expect(textbox()).toContain("kept text");
+  expect(await textbox()).toContain("kept text");
   expect(wire.requests("folders.open")).toHaveLength(1);
   await userEvent.click(screen.getByRole("button", { name: "현재 폴더로 바꾸기" }));
   await wire.answer("folders.open", view("v2", "/home/u/other"), 2);
@@ -239,7 +239,7 @@ test("changes show patches, new files, and why something cannot be shown", async
 
   await userEvent.click(screen.getByRole("button", { name: /new\.txt/ }));
   await wire.answer("folders.read", file("brand new"));
-  expect(textbox()).toContain("brand new");
+  expect(await textbox()).toContain("brand new");
 
   await userEvent.click(screen.getByRole("button", { name: /vendor/ }));
   expect(screen.getByText("안에 있는 다른 Git 저장소입니다.")).toBeVisible();
@@ -315,7 +315,7 @@ test("a second opening reads the folder again instead of showing what it held be
   expect(screen.getByRole("button", { name: "b.txt" })).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "a.txt" }));
   await wire.answer("folders.read", file("new text"), 2);
-  expect(textbox()).toContain("new text");
+  expect(await textbox()).toContain("new text");
   await userEvent.click(screen.getByRole("tab", { name: "변경" }));
   const later = [change("a.txt", "modified"), change("c.txt", "untracked")];
   await wire.answer("folders.changes", { items: later, truncated: false }, 2);

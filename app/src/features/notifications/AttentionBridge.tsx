@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type { RpcClient } from "../../rpc/client";
 import type { Methods, Notification, NotificationReason, ToolProfile } from "../../rpc/gen/rpc";
 import { useRpcQuery } from "../../rpc/query";
@@ -10,9 +10,11 @@ import { useActivityHealth } from "../activity/useActivityStatus";
 import { useAgentData } from "../agents/AgentData";
 import { wasDeleted } from "../agents/history/deleted";
 import { STATE_LABEL, taskFolder, toolLabel } from "../agents/model";
+import { useOptionalProjectData } from "../projects/ProjectData";
 import { ownerOf } from "../runs/owner";
 import { missedChats } from "./missedChats";
 import { nativeAttention, nativeBadge, type RunNavigation } from "./native";
+import { compareOccurrence, type Occurrence } from "./noticeIdentity";
 import { NOTICE_LIMIT, type Notice, type NoticeInput, PENDING_SCHEDULE_LIMIT, useNotifications } from "./store";
 
 const runReason: Record<NotificationReason, string> = {
@@ -108,7 +110,6 @@ function useRunNotifications(client: RpcClient) {
   }, [client, refetch]);
 }
 
-type Occurrence = NonNullable<Notice["attention"]>;
 type SeenAttention =
   | { stamp: Occurrence; awaitingLive?: Occurrence; otherFormat?: Occurrence }
   | { received: number; message: string };
@@ -120,9 +121,6 @@ function attentionMap(client: object) {
     seenAttentionEvents.set(client, map);
   }
   return map;
-}
-function compareOccurrence(a: Occurrence, b: Occurrence) {
-  return a.seq !== undefined && b.seq !== undefined ? a.seq - b.seq : a.atMs - b.atMs;
 }
 // Return true only for the first live delivery of an unread occurrence.
 function recordAttention(
@@ -220,10 +218,20 @@ function bodyPrefix(
   const parts = [project, tool].filter((part): part is string => !!part);
   return parts.length ? `${parts.join(" · ")} — ` : "";
 }
+type PendingName = {
+  stamp: Occurrence;
+  projectId: string | null;
+  profile: string;
+  place?: string;
+  prefix: string;
+};
 /** Shell mounts this only for the main host, regardless of route changes. */
 export function AttentionBridge() {
   const { client, qc, state } = useRpcSession();
   const data = useAgentData();
+  const projectsPending = useOptionalProjectData()?.isPending;
+  const namesPending = data.profiles.isPending || projectsPending;
+  const pendingNames = useRef(new Map<string, PendingName>());
   useRunNotifications(client);
   const system = useRpcQuery("system.info", {});
   const home = system.data?.homeDir;
@@ -288,6 +296,24 @@ export function AttentionBridge() {
     const projects = qc.getQueryData<Methods["projects.list"]["result"]>(["projects.list", {}]);
     const profiles =
       data.profiles.data ?? qc.getQueryData<Methods["agents.profiles"]["result"]>(["agents.profiles", {}]);
+    // The first list may beat either name lookup. Keep delivery order and read state even if
+    // a task changes or disappears before those requests finish. Never replay a live event.
+    const pending = pendingNames.current;
+    const refreshBody = (item: Notice) => {
+      const name = pending.get(item.key);
+      if (
+        !name ||
+        item.kind !== "agent" ||
+        !item.attention ||
+        name.stamp.atMs !== item.attention.atMs ||
+        name.stamp.seq !== item.attention.seq ||
+        !item.body.startsWith(name.prefix)
+      )
+        return item.body;
+      const message = item.body.slice(name.prefix.length);
+      const place = projects?.items.find((project) => project.id === name.projectId)?.name ?? name.place;
+      return `${bodyPrefix(name.profile, message, place, profiles?.items)}${message}`;
+    };
     // Compare the entire snapshot against the same read history. Input order is by task ID.
     const batch: NoticeInput[] = [];
     const waiting = data.tasks.flatMap((task) =>
@@ -298,11 +324,24 @@ export function AttentionBridge() {
     waiting.sort((a, b) => b.attention.atMs - a.attention.atMs);
     for (const { task, attention } of waiting.slice(0, NOTICE_LIMIT)) {
       const place = projects?.items.find((item) => item.id === task.projectId)?.name ?? taskFolder(task, home);
-      const body = `${bodyPrefix(task.profile, attention.message, place, profiles?.items)}${attention.message}`;
+      const prefix = bodyPrefix(task.profile, attention.message, place, profiles?.items);
       const title = `${task.title} · ${STATE_LABEL[task.state]}`;
-      recordAttention(client, task.id, { batch }, attention, title, body);
+      const index = batch.length;
+      recordAttention(client, task.id, { batch }, attention, title, prefix + attention.message);
+      const added = batch[index];
+      if (added?.attention && namesPending) {
+        const { projectId, profile } = task;
+        pending.set(added.key, { stamp: added.attention, projectId, profile, place, prefix });
+      }
     }
-    useNotifications.getState().pushBatch(batch);
+    const store = useNotifications.getState();
+    const refresh = !namesPending && pending.size && store.items.some((item) => refreshBody(item) !== item.body);
+    store.pushBatch(batch, refresh ? refreshBody : undefined);
+    if (!namesPending) pending.clear();
+    else if (pending.size > NOTICE_LIMIT) {
+      const kept = new Set(useNotifications.getState().items.map((item) => item.key));
+      for (const key of pending.keys()) if (!kept.has(key)) pending.delete(key);
+    }
     // A conversation's daemon may have died before it could tell, or the turn ended while this window was away.
     for (const notice of missedChats(client.welcomeCount > 1, batch, data.tasks)) {
       const id = notice.id!;
@@ -320,12 +359,22 @@ export function AttentionBridge() {
       const seen = attentionMap(client).get(id);
       if (seen && "stamp" in seen) seen.awaitingLive = undefined;
     }
-  }, [client, qc, state, data.list.data, data.tasks, data.profiles.data, system.isPending, home]);
+  }, [client, qc, state, data.list.data, data.tasks, data.profiles.data, namesPending, system.isPending, home]);
+  const hasList = !!data.list.data;
   useEffect(() => {
-    nativeBadge(data.attention, data.tasks.filter((item) => item.state !== "closed").length);
+    if (hasList) return;
+    // Connecting and fetching can both render an empty placeholder. Clear the
+    // native badge once, keeping the last known open count for the exit check.
+    nativeBadge(0, 0);
+    useNativeRuntime.setState({ snapshotCurrent: false });
+  }, [hasList]);
+  useEffect(() => {
+    if (!data.list.data) return;
+    const openTasks = data.tasks.filter((item) => item.state !== "closed").length;
+    nativeBadge(data.attention, openTasks);
     useNativeRuntime.setState({
-      snapshotCurrent: state === "ready" && !!data.list.data && !data.list.isFetching && !data.list.isError,
-      ...(data.list.data ? { openTasks: data.tasks.filter((item) => item.state !== "closed").length } : {}),
+      snapshotCurrent: state === "ready" && !data.list.isFetching && !data.list.isError,
+      openTasks,
     });
   }, [data.attention, data.tasks, data.list.data, data.list.isFetching, data.list.isError, state]);
   useEffect(

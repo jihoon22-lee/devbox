@@ -216,8 +216,21 @@ pub(crate) fn window_admission<T>(
     app: &AppHandle,
     create: impl FnOnce() -> tauri::Result<T>,
 ) -> tauri::Result<T> {
+    admit(app, Quit::reserve_window, create)
+}
+pub(crate) fn capture_admission<T>(
+    app: &AppHandle,
+    create: impl FnOnce() -> tauri::Result<T>,
+) -> tauri::Result<T> {
+    admit(app, Quit::reserve_capture, create)
+}
+fn admit<T>(
+    app: &AppHandle,
+    reserve: fn(&mut Quit) -> bool,
+    create: impl FnOnce() -> tauri::Result<T>,
+) -> tauri::Result<T> {
     let state = app.state::<QuitState>();
-    if !state.state.lock().expect("quit state").reserve_window() {
+    if !reserve(&mut state.state.lock().expect("quit state")) {
         return Err(std::io::Error::other("앱 종료를 준비하고 있습니다").into());
     }
     let result = create();

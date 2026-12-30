@@ -255,21 +255,21 @@ export function keys(bindings: readonly KeyBinding[]): Extension {
 
 /**
  * Listens on an element of a widget or tooltip, or on the document or window while a button is held.
- * The function returned ends it; so does the end of the editor or of its edit view. `first`: before the elements in it.
+ * The listener ends on cleanup or when the edit view ends. Pass true to listen during capture.
  */
 export function on<E extends Event>(
   view: EditorView,
   target: HTMLElement | Document | Window,
   type: string,
   run: (event: E) => void,
-  first = false,
+  options: boolean | AddEventListenerOptions = false,
 ): () => void {
   const listen = (event: Event) => safely(view.state, () => run(event as E), undefined);
   const off = () => {
-    target.removeEventListener(type, listen, first);
+    target.removeEventListener(type, listen, options);
     mounted.get(view)?.delete(off);
   };
-  target.addEventListener(type, listen, first);
+  target.addEventListener(type, listen, options);
   mounted.get(view)?.add(off);
   return off;
 }

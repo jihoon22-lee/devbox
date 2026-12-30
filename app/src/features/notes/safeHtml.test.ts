@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { sanitizePreview } from "./safeHtml";
 
 function clean(html: string): HTMLElement {
@@ -42,4 +42,38 @@ test("a wiki target longer than 512 bytes is removed", () => {
   // 171 Korean letters are 513 bytes.
   const long = clean(`<a data-wiki="${"가".repeat(171)}" href="x.md">a</a>`).querySelector("a");
   expect(long?.attributes).toHaveLength(0);
+});
+
+test("plain blocks need no attribute lists and a link needs no live attribute map", () => {
+  const plain = "<p>본문 <strong>강조</strong></p>".repeat(36);
+  const maps = vi.spyOn(Element.prototype, "attributes", "get");
+  const lists = vi.spyOn(Element.prototype, "getAttributeNames");
+  try {
+    sanitizePreview(`${plain}<a href="a.md">열기</a>`);
+    expect(maps).not.toHaveBeenCalled();
+    expect(lists.mock.calls.length).toBeLessThanOrEqual(1);
+  } finally {
+    lists.mockRestore();
+    maps.mockRestore();
+  }
+});
+
+test("removing adjacent attributes keeps source marks, permitted images and keyboard links", () => {
+  const host = clean(
+    "<svg><text>벡터</text></svg><math><mi>수식</mi></math><script></script><img>" +
+      '<span data-at="10" STYLE="color:red" OnClick="x" xlink:href="a" data-task="11:0"></span>' +
+      '<a href="a.md" PING="b" target="_blank" class="language-rust other">열기</a>' +
+      '<img src="data:image/png;base64,AAAA" srcset="b" onerror="x" alt="그림">',
+  );
+  expect(host.querySelector("svg, math, script, [style], [onclick], [ping], [target], [srcset], [onerror]")).toBeNull();
+  expect(host.querySelector("[data-at]")).toHaveAttribute("data-task", "11:0");
+  expect(host.querySelector("[data-at]")?.hasAttribute("xlink:href")).toBe(false);
+  const link = host.querySelector("a");
+  expect(link).toHaveAttribute("class", "language-rust");
+  expect(link).not.toHaveAttribute("href");
+  expect(link).toHaveAttribute("data-href", "a.md");
+  expect(link).toHaveAttribute("tabindex", "0");
+  expect(host.querySelector(".md-image-missing")).toHaveAttribute("data-reason", "remote-blocked");
+  expect(host.querySelectorAll("img")).toHaveLength(1);
+  expect(host.querySelector("img")).toHaveAttribute("src", "data:image/png;base64,AAAA");
 });

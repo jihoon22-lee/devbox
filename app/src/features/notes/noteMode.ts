@@ -1,8 +1,7 @@
 import { useEffect } from "react";
 import { type DocumentsStore, useDocuments } from "../documents/store";
 import { noteKey } from "./notePaths";
-import { chosenView, type NoteMode, type NoteViews, useNoteViews } from "./noteViews";
-import { textArrived } from "./useOutline";
+import { chosenView, type NoteMode, type NoteViews, textArrived, useNoteViews } from "./noteViews";
 import { READ_ONLY_REASONS } from "./whyLocked";
 
 const NOT_CONNECTED = "데몬에 연결되면 볼 수 있습니다.";

@@ -1,11 +1,4 @@
-use crate::core::{
-    paint_trace::StartPhase,
-    process::{self, ShellError},
-    wsl::Distro,
-};
-use crate::platform::paint_trace::start_phase;
-use std::time::Duration;
-use tokio_util::sync::CancellationToken;
+use crate::core::wsl::Distro;
 pub fn command(distro: &str) -> tokio::process::Command {
     let mut c = tokio::process::Command::new(devbox_win::sysbin::wsl_exe());
     c.args(["-d", distro]).creation_flags(0x0800_0000);
@@ -32,25 +25,4 @@ pub fn distros() -> std::io::Result<Vec<Distro>> {
             })
         })
         .collect()
-}
-pub async fn systemd(distro: &str, cancel: CancellationToken) -> Result<(), ShellError> {
-    let mut c = command(distro);
-    c.args([
-        "--exec",
-        "sh",
-        "-c",
-        crate::core::deploy::SYSTEMD_SCRIPT,
-        "sh",
-    ]);
-    match process::run(c, vec![], Duration::from_secs(15), cancel).await {
-        Ok(_) => {
-            start_phase(StartPhase::Systemd);
-            start_phase(StartPhase::UserManager);
-            Ok(())
-        }
-        Err(ShellError::Exit {
-            code: Some(code), ..
-        }) if code == crate::core::deploy::SYSTEMD_OFF_EXIT => Err(ShellError::SystemdOff),
-        Err(error) => Err(error),
-    }
 }

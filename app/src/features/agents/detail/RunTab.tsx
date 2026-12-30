@@ -5,9 +5,9 @@ import { localizedError, messageText } from "../../../rpc/messages";
 import { useRpcMutation, useRpcQuery, useTopicInvalidation } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Button, EmptyState, Tooltip } from "../../../ui";
+import { deferredScreen } from "../../../ui/deferredScreen";
 import { useKept } from "../../../workbench/kept";
 import { useProjectTrust } from "../../projects/useProjectTrust";
-import { LogView } from "../../runs/LogView";
 import { useLogLocationOpener } from "../../runs/openLogLocation";
 import { resultLabel } from "../../runs/runPresentation";
 import { type AgentTask, isChat, ownerProject } from "../model";
@@ -16,6 +16,9 @@ import { useAgentResult } from "./data";
 import { markSending, useDrafts, useSending } from "./drafts";
 import { readFailureLogs } from "./failureLogs";
 import { QueryError } from "./QueryError";
+
+const LogView = deferredScreen("로그", async () => (await import("../../runs/LogView")).LogView);
+
 export const useAgentRuns = create<{
   runs: Record<string, string>;
   set: (id: string, runId: string) => void;

@@ -45,6 +45,21 @@ pub struct BundledBinary {
     pub bytes: Option<Vec<u8>>,
 }
 
+impl BundledBinary {
+    pub async fn into_bytes(self) -> Result<Vec<u8>, ShellError> {
+        if let Some(bytes) = self.bytes {
+            return Ok(bytes);
+        }
+        let bytes = tokio::task::spawn_blocking(move || std::fs::read(&self.path))
+            .await
+            .map_err(|error| ShellError::Invalid(error.to_string()))??;
+        if bytes.is_empty() {
+            return Err(ShellError::Invalid("내장 바이너리가 비어 있습니다".into()));
+        }
+        Ok(bytes)
+    }
+}
+
 /// Version strings are not identities: development builds share the same version.
 /// The private directory and ownership marker belong exclusively to this installer.
 // Keep publish and every native invocation aligned with core::Paths: only absolute
@@ -81,7 +96,7 @@ pub fn setup_and_doctor_script() -> String {
 /// Checks PID 1 is systemd (exit 67 if off) and the systemd user manager responds in one `wsl.exe` spawn.
 pub const SYSTEMD_OFF_EXIT: i32 = 67;
 pub const SYSTEMD_SCRIPT: &str = r#"set -eu
-[ "$(cat /proc/1/comm 2>/dev/null || true)" = systemd ] || exit 67
+IFS= read -r init 2>/dev/null < /proc/1/comm && [ "$init" = systemd ] || exit 67
 exec systemctl --user show --property=Version --value
 "#;
 
@@ -128,12 +143,65 @@ fn exec_script_for(channel: AppChannel) -> String {
     let paths = PATHS_SCRIPT.replace("@STORAGE@", channel.config().storage_name);
     format!("{paths}\nexec \"$d/devbox\" \"$@\"")
 }
+const SETUP_DOCTOR_SCRIPT: &str = r#"case "$1" in
+ 2) "$d/devbox" "$2" "$3" || exit $?; shift 3;;
+ 3) "$d/devbox" "$2" "$3" "$4" || exit $?; shift 4;;
+ *) exit 61;;
+esac
+printf '\n---DEVBOX-PHASE-DOCTOR---\n'
+exec "$d/devbox" "$@""#;
+
 fn setup_and_doctor_script_for(channel: AppChannel) -> String {
     let paths = PATHS_SCRIPT.replace("@STORAGE@", channel.config().storage_name);
-    format!(
-        "{paths}\ncase \"$1\" in\n 2) \"$d/devbox\" \"$2\" \"$3\" || exit $?; shift 3;;\n 3) \"$d/devbox\" \"$2\" \"$3\" \"$4\" || exit $?; shift 4;;\n *) exit 61;;\nesac\nprintf '\\n---DEVBOX-PHASE-DOCTOR---\\n'\nexec \"$d/devbox\" \"$@\""
-    )
+    format!("{paths}\n{SETUP_DOCTOR_SCRIPT}")
 }
+
+// The probe cannot install anything without two complete lines from Windows.
+// Subshells isolate exec, exit, traps, file descriptors (including the install
+// lock), positional parameters and umask exactly like separate WSL calls.
+const STARTUP_SCRIPT: &str = r#"set -eu
+printf '%s\n' DEVBOX-SHELL/1
+(
+@SYSTEMD@
+) </dev/null >/dev/null
+printf '%s\n' DEVBOX-PROBE/1
+IFS= read -r sha
+IFS= read -r size
+(
+ set -- "$sha" "$size"
+@INSTALL@
+)
+printf '%s\n' DEVBOX-INSTALLED/1
+(
+@SETUP@
+) </dev/null
+# Both commands must have exited successfully before inviting the switch.
+# Only a kept launch leaves stdin open. No frame can arrive before the ACK.
+printf '\n\000DEVBOX-STARTED/1\n'
+IFS= read -r ack || exit 0
+[ "$ack" = DEVBOX-START-BRIDGE/1 ] || exit 61
+set -- bridge
+@EXEC@
+"#;
+
+pub fn startup_script() -> String {
+    STARTUP_SCRIPT
+        .replace("@SYSTEMD@", SYSTEMD_SCRIPT)
+        .replace("@INSTALL@", &install_script())
+        .replace("@SETUP@", &setup_and_doctor_script())
+        .replace("@EXEC@", &exec_script())
+}
+
+#[path = "deploy_startup.rs"]
+pub mod startup;
+
+#[cfg(all(test, unix))]
+#[path = "deploy_startup_tests.rs"]
+mod startup_tests;
+
+#[cfg(all(test, unix))]
+#[path = "deploy_probe_tests.rs"]
+mod probe_tests;
 
 /// Splits a combined `setup + doctor` failure into its original `ReportKind` and phase-local stdout.
 pub fn split_setup_doctor_error(error: ShellError) -> (ShellError, ReportKind) {
@@ -182,10 +250,10 @@ size="${2-}"
 if [ -n "$size" ]; then
  case "$size" in *[!0-9]*|0) exit 61;; esac
 fi
-mkdir -p -- "$root"
+[ -d "$root" ] || mkdir -p -- "$root"
 [ -d "$root" ] && [ ! -L "$root" ] || exit 62
-if mkdir "$d" 2>/dev/null; then printf '%s\n' 'devbox-desktop-bin-v1' > "$d/.owner"; fi
-[ ! -L "$d" ] && [ -d "$d" ] && [ "$(stat -c %u "$d")" = "$(id -u)" ] && [ "$(stat -c %a "$d")" = 700 ] || exit 63
+if [ ! -d "$d" ] && mkdir "$d" 2>/dev/null; then printf '%s\n' 'devbox-desktop-bin-v1' > "$d/.owner"; fi
+[ ! -L "$d" ] && [ -d "$d" ] && [ "$(stat -c '%u %a' "$d")" = "$(id -u) 700" ] || exit 63
 [ ! -L "$d/.owner" ] && [ -f "$d/.owner" ] && [ "$(cat "$d/.owner")" = devbox-desktop-bin-v1 ] || exit 63
 exec 9<"$d"
 flock -x -w 15 9

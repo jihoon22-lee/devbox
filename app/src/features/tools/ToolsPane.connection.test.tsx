@@ -1,24 +1,22 @@
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { decodeFrame } from "../../rpc/frame";
 import { renderSection } from "../../workbench/test-area";
 import { ProjectWire } from "../projects/test-wire";
 import { emptyDraft } from "./api/model/draft";
 import { fileFromDraft } from "./api/model/fileDraft";
 import { useApiTabs } from "./api/store";
-import type { ToolsSearch } from "./search";
 import { ToolsRoute } from "./ToolsRoute";
 import { ToolsSession } from "./ToolsSession";
 import { resetTools, showTools } from "./test-tools";
 
-async function setup(wire: DelayedWire, route: ToolsSearch) {
+async function setup(wire: DelayedWire) {
   renderSection(<ToolsRoute />, {
     client: wire.client,
     path: "/tools",
     around: (tree) => <ToolsSession>{tree}</ToolsSession>,
   });
   await screen.findByRole("heading", { name: "API 컬렉션" });
-  showTools(route);
 }
 class DelayedWire extends ProjectWire {
   override send(frame: Uint8Array) {
@@ -65,12 +63,18 @@ afterEach(() => {
 beforeEach(resetTools);
 it("initial runner navigation refreshes failed collection reads after Welcome without executing requests", async () => {
   const wire = new DelayedWire();
-  await setup(wire, { view: "api", tool: "runner", root: "personal" });
+  await setup(wire);
+  // The collection tree can show its own error before the runner has even loaded.
   await screen.findByRole("alert");
+  const calls = vi.spyOn(wire.client, "call");
+  showTools({ view: "api", tool: "runner", root: "personal" });
+  const plan = await screen.findByRole("list", { name: "실행 순서" });
+  const read = calls.mock.calls.findIndex(([method]) => method === "api.collections");
+  await expect(calls.mock.results[read]?.value).rejects.toMatchObject({ code: "connection_lost" });
   expect(wire.requests("api.collections")).toHaveLength(0);
   act(() => wire.welcome());
   await waitFor(() => expect(wire.client.state).toBe("ready"));
-  expect(await screen.findByRole("listitem", { name: "1. hello" })).toBeInTheDocument();
+  expect(await within(plan).findByRole("listitem", { name: "1. hello" })).toBeInTheDocument();
   expect(screen.getByRole("treeitem", { name: "hello" })).toBeInTheDocument();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(wire.requests("api.send")).toHaveLength(0);
@@ -78,7 +82,8 @@ it("initial runner navigation refreshes failed collection reads after Welcome wi
 
 it("a direct request path waits for Welcome and later readiness does not reopen it over another tab", async () => {
   const wire = new DelayedWire();
-  await setup(wire, { view: "api", root: "personal", path: "hello.request.json" });
+  await setup(wire);
+  showTools({ view: "api", root: "personal", path: "hello.request.json" });
   await screen.findByRole("alert");
   act(() => wire.welcome());
   expect(await screen.findByRole("textbox", { name: "URL" })).toBeInTheDocument();

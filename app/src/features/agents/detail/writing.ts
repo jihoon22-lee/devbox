@@ -24,3 +24,16 @@ export async function writing<T>(change: () => T): Promise<T | undefined> {
     return undefined;
   }
 }
+
+/** A local edit can already be on screen when it finally reaches storage.
+ * Storage events only notify other windows. */
+const saved = new Set<(task: string) => void>();
+export function subscribeDraftSaved(run: (task: string) => void) {
+  saved.add(run);
+  return () => {
+    saved.delete(run);
+  };
+}
+export function draftSaved(task: string) {
+  for (const run of saved) run(task);
+}

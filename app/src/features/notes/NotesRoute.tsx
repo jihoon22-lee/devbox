@@ -1,9 +1,8 @@
-import { openTarget } from "../../workbench/open";
-import { NotesList } from "./NotesList";
-import { noteTarget } from "./notePaths";
-import s from "./notes.module.css";
-import { RenameReport } from "./RenameReport";
-import { useRenameReport } from "./renameReportStore";
+import { useLayoutEffect } from "react";
+import { deferredScreen } from "../../ui/deferredScreen";
+import { listShown } from "./useNoteList";
+
+const NotesScreen = deferredScreen("노트 목록", async () => (await import("./NotesScreen")).NotesScreen);
 
 export type NotesSearch = {
   path?: string;
@@ -14,20 +13,8 @@ export const notesSearch = (search: Record<string, unknown>): NotesSearch => ({
   ...(typeof search.rename === "string" && /^[0-9a-f]{1,64}$/.test(search.rename) ? { rename: search.rename } : {}),
 });
 
-/** What `/notes` draws: the list beside the one body, under the result of a rename when there is one. */
 export function NotesRoute() {
-  const opId = useRenameReport((state) => state.opId);
-  const dismiss = useRenameReport((state) => state.dismiss);
-  return (
-    <div className={s.route}>
-      {opId && (
-        <RenameReport
-          opId={opId}
-          onOpen={(path) => void openTarget(noteTarget(path), { place: "preview" })}
-          onDismiss={dismiss}
-        />
-      )}
-      <NotesList />
-    </div>
-  );
+  // Ctrl+N must use the folder revealed from the path bar even while the first import is pending.
+  useLayoutEffect(listShown, []);
+  return <NotesScreen />;
 }

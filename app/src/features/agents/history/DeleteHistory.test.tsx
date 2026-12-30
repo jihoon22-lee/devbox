@@ -469,11 +469,12 @@ const openTask = async (each: AgentTask) => {
   if (each.closedHow === "archived") await screen.findByText("목록에서 정리한 작업입니다");
   else await screen.findByRole("article", { name: "에이전트 작업 상세" });
   await settle();
+  if (each.mode === "chat") await screen.findByRole("log", { name: "대화" });
   return wire;
 };
 async function menuItems() {
   const items: (string | null)[] = [];
-  for (const trigger of screen.queryAllByRole("button", { name: "더 보기" })) {
+  for (const trigger of screen.getAllByRole("button", { name: "더 보기" })) {
     await userEvent.click(trigger);
     items.push(...(await screen.findAllByRole("menuitem")).map((item) => item.textContent));
     await userEvent.keyboard("{Escape}");

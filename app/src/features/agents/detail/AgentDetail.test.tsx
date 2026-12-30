@@ -4,6 +4,7 @@ import { RpcProvider } from "../../../rpc/RpcProvider";
 import { activeSource } from "../../../shell/startSource";
 import { TooltipProvider } from "../../../ui";
 import buttonStyles from "../../../ui/Button.module.css";
+import { PaneContext } from "../../../workbench/pane";
 import { ProjectDataProvider } from "../../projects/ProjectData";
 import { ProjectWire } from "../../projects/test-wire";
 import { AgentDataProvider } from "../AgentData";
@@ -13,26 +14,23 @@ import { useAgentsUi } from "../ui";
 import { AgentDetail } from "./AgentDetail";
 import { useDrafts } from "./drafts";
 
-// The terminal itself is xterm; what matters here is whether the detail view asks it for focus.
-vi.mock("../../terminal/TerminalView", () => ({
-  TerminalView: ({ focusRequest }: { focusRequest?: number }) => (
-    <div data-testid="terminal" data-focus-request={focusRequest ?? "none"} />
-  ),
-}));
+vi.mock("../../terminal/TerminalView", () => import("./test-terminal"));
 
 const WAITING = "에이전트가 터미널에서 선택을 기다리는 동안에는 보낼 수 없습니다.";
 function Detail() {
   const data = useAgentsData();
   return <AgentDetail id="w" data={data} />;
 }
-async function show(state: ReturnType<typeof task>["state"]) {
+async function show(state: ReturnType<typeof task>["state"], focusRequest?: number) {
   const wire = new ProjectWire({ trustNotRequired: true });
   render(
     <RpcProvider client={wire.client}>
       <TooltipProvider>
         <AgentDataProvider>
           <ProjectDataProvider>
-            <Detail />
+            <PaneContext.Provider value={{ active: true, focusRequest, holdsFocus: () => true }}>
+              <Detail />
+            </PaneContext.Provider>
           </ProjectDataProvider>
         </AgentDataProvider>
       </TooltipProvider>
@@ -68,6 +66,16 @@ beforeEach(() => {
   useAgentsUi.setState({ detailTabs: {} });
 });
 afterEach(cleanup);
+
+test("the first terminal response takes focus even after pane request one", async () => {
+  const { box } = await show("waiting", 1);
+  const terminal = await screen.findByTestId("terminal");
+  expect(terminal).toHaveFocus();
+  box.focus();
+  expect(box).toHaveFocus();
+  await userEvent.click(screen.getByRole("button", { name: "터미널에서 응답" }));
+  expect(terminal).toHaveFocus();
+});
 
 test("a waiting task keeps the draft, sends nothing and points to its terminal, which the button then focuses", async () => {
   const { wire, box } = await show("waiting");

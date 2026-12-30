@@ -1,4 +1,10 @@
-import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
+import {
+  defaultRangeExtractor,
+  observeElementOffset,
+  observeElementRect,
+  type Rect,
+  useVirtualizer,
+} from "@tanstack/react-virtual";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { RpcClient } from "../../../rpc/client";
 import type { Cell, CellValue, Field, FieldType, Row, ShownDatabase } from "../../../rpc/gen/rpc";
@@ -55,9 +61,28 @@ interface Props {
   onOpen(path: string): void;
 }
 
+// The sticky header and title have already been accounted for inside the grid.
+// Its focused row can still be clipped by the editor or the reading pane.
+function revealInNote(cell: HTMLElement) {
+  if (cell.ownerDocument.activeElement !== cell) return;
+  const note = cell.closest<HTMLElement>(".cm-scroller") ?? cell.closest('[data-preview=""]')?.parentElement;
+  if (!note?.clientHeight) return;
+  const zoom = note.currentCSSZoom || 1;
+  const top = note.getBoundingClientRect().top + note.clientTop * zoom;
+  const bottom = top + note.clientHeight * zoom;
+  const rect = cell.getBoundingClientRect();
+  if (!rect.height) return;
+  if (rect.top < top) note.scrollTop += Math.floor((rect.top - top) / zoom);
+  else if (rect.bottom > bottom) note.scrollTop += Math.ceil((rect.bottom - bottom) / zoom);
+}
+
 export function TableView({ view, fields, groups, more, onOpen, edit }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const saved = useKeptRef("db-scroll:" + view, { top: 0, left: 0 });
+  const viewport = useKeptRef("db-viewport:" + view, { height: 320, width: 640 });
+  const reportRect = useRef<(rect: Rect) => void>(undefined);
+  const reportOffset = useRef<(top: number, moving: boolean) => void>(undefined);
+  const afterSize = useRef<() => void>(undefined);
   const rows = useMemo(() => groups.flatMap((group) => group.rows), [groups]);
   const stamps = useMemo(() => groups.flatMap((group) => group.readAt ?? group.rows.map(() => 0)), [groups]);
   const count = groups.reduce((sum, g) => sum + g.count, 0);
@@ -98,7 +123,24 @@ export function TableView({ view, fields, groups, more, onOpen, edit }: Props) {
     useFlushSync: false,
     paddingStart: HEIGHT,
     overscan: 4,
-    initialRect: { height: 320, width: 640 },
+    // Draw the rows at the saved position before the browser reports the restored scroll.
+    // A shorter answer may have arrived while the pane was hidden. Include the sticky header.
+    initialRect: viewport.current,
+    initialOffset: () => Math.max(0, Math.min(saved.current.top, (rows.length + 1) * HEIGHT - viewport.current.height)),
+    observeElementRect: (instance, notify) => {
+      reportRect.current = (rect) => {
+        if (rect.height > 0) {
+          viewport.current = rect;
+          afterSize.current?.();
+        }
+        notify(rect);
+      };
+      return observeElementRect(instance, reportRect.current);
+    },
+    observeElementOffset: (instance, notify) => {
+      reportOffset.current = notify;
+      return observeElementOffset(instance, notify);
+    },
     rangeExtractor: (range) => {
       const items = defaultRangeExtractor(range);
       for (const i of [index, session?.index]) {
@@ -128,14 +170,32 @@ export function TableView({ view, fields, groups, more, onOpen, edit }: Props) {
   useLayoutEffect(() => {
     const box = root.current!;
     const host = box.closest("[data-database-host]");
+    // A taller grid can clamp the saved top to zero without firing a scroll event.
+    const readOffset = () => {
+      if (!box.isConnected) return;
+      afterSize.current = undefined;
+      const top = box.scrollTop;
+      if (top !== virtual.scrollOffset) reportOffset.current?.(top, false);
+    };
     const restore = () => {
       box.scrollTop = saved.current.top;
       box.scrollLeft = saved.current.left;
+      const height = box.isConnected ? box.clientHeight : 0;
+      if (!height) {
+        // Placement can precede layout. Read the first measured position without scrolling again.
+        afterSize.current = readOffset;
+        return;
+      }
+      readOffset();
+      if (height !== virtual.scrollRect?.height) reportRect.current?.({ height, width: box.clientWidth });
     };
     restore();
     host?.addEventListener("db-placed", restore);
-    return () => host?.removeEventListener("db-placed", restore);
-  }, [saved]);
+    return () => {
+      afterSize.current = undefined;
+      host?.removeEventListener("db-placed", restore);
+    };
+  }, [saved, virtual]);
   // A refreshed cell can lose its focused button without changing either coordinate.
   useLayoutEffect(() => {
     const box = root.current!;
@@ -157,6 +217,7 @@ export function TableView({ view, fields, groups, more, onOpen, edit }: Props) {
     else if (cell.offsetLeft < box.scrollLeft + 260) box.scrollLeft = cell.offsetLeft - 260;
     else if (cell.offsetLeft + cell.offsetWidth > box.scrollLeft + box.clientWidth)
       box.scrollLeft = cell.offsetLeft + cell.offsetWidth - box.clientWidth;
+    revealInNote(cell);
   }, [index, col, id]);
 
   const move = (event: KeyboardEvent<HTMLDivElement>) => {

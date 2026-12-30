@@ -64,11 +64,41 @@ fn each_setup_call_site_passes_its_trigger() {
     let connection = flat(include_str!("../platform/connection.rs"));
     let supervisor = flat(include_str!("../platform/supervisor.rs"));
     assert!(connection.contains("supervisor::run(&app,&conn,generation,forced,trigger,cancel)"));
-    assert!(supervisor.contains("deploy::apply(&distro,INSTANCE,binary,trigger,"));
+    assert!(supervisor.contains("deploy::launch(app,&distro,INSTANCE,trigger,"));
+    assert!(supervisor.contains("trigger,std::mem::take(&mutfirst_probe),cancel.clone(),"));
+    let launch = &deploy[deploy.find("pubasyncfnlaunch(").expect("launch")..];
+    let launch = launch.split("pubasyncfninstall(").next().unwrap();
+    assert_eq!(launch.matches("wsl::command(distro)").count(), 1);
+    assert!(launch.contains("maintenance_wait(cancel.clone())"));
+    assert!(launch.contains("startup_script()"));
+    assert!(launch.contains("bundled_binary(app)"));
+    assert!(launch.contains(".args(setup_args(trigger)).args(STARTUP_DOCTOR_ARGS)"));
+    assert!(launch.contains("startup::run("));
+    assert!(launch.contains("startup::run(cmd,trigger,first_probe,cancel.clone(),"));
+    assert!(!supervisor.contains("wsl::systemd("));
+    assert!(!supervisor.contains("deploy::apply("));
     for source in [&connection, &supervisor] {
         assert!(!source.contains("SetupTrigger::"));
     }
 }
+#[test]
+fn handoff_guard_keeps_gate_retry_available_during_the_read_only_probe() {
+    // gate_retry uses try_lock. Do not hold the maintenance lock while the
+    // automatic reconnect still lets the user choose another distro.
+    let deploy = include_str!("../platform/deploy.rs")
+        .split_whitespace()
+        .collect::<String>();
+    let launch = deploy.split_once("pubasyncfnlaunch(").unwrap().1;
+    let launch = launch.split_once("pubasyncfninstall(").unwrap().0;
+    let probe = launch.find("startup::run(").unwrap();
+    let lock = launch.find("maintenance_wait(cancel.clone())").unwrap();
+    let binary = launch.find("bundled_binary(app)").unwrap();
+    assert!(
+        probe < lock && lock < binary,
+        "wait for the lock in the post-probe callback"
+    );
+}
+
 #[test]
 fn the_app_start_doctor_only_runs_checks_that_can_fail() {
     // Only failed rows are displayed by the app after setup.

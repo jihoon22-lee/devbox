@@ -64,6 +64,39 @@ async function mounted(wire?: NotesWire) {
   return screen.getByRole("textbox") as HTMLTextAreaElement;
 }
 
+test("a capture shown before mount accepts the first character before the first frame", async () => {
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  render(<NativeCaptureSession>{capture()}</NativeCaptureSession>);
+  const box = screen.getByRole("textbox");
+  expect(box).toHaveFocus();
+  fireEvent.input(box, { target: { value: "가" } });
+  expect(sessionStorage.getItem(DRAFT_KEY)).toBe("가");
+  expect(native.invoke).not.toHaveBeenCalledWith("capture_ready");
+  await act(async () => vi.advanceTimersByTimeAsync(48));
+  expect(native.invoke).toHaveBeenCalledWith("capture_ready");
+});
+
+test("a preloaded window waits for focus and a hidden window ignores a late show", async () => {
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+  const focused = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  render(<NativeCaptureSession>{capture()}</NativeCaptureSession>);
+  const box = screen.getByRole("textbox");
+  await act(async () => vi.advanceTimersByTimeAsync(48));
+  expect(box).not.toHaveFocus();
+  expect(native.invoke).not.toHaveBeenCalledWith("capture_ready");
+  focused.mockReturnValue(true);
+  fireEvent(window, new Event("focus"));
+  expect(box).toHaveFocus();
+  visibility.mockReturnValue("hidden");
+  box.blur();
+  events.get("capture://show")?.({ payload: 0 });
+  await act(async () => vi.advanceTimersByTimeAsync(48));
+  expect(box).not.toHaveFocus();
+  expect(native.invoke).not.toHaveBeenCalledWith("capture_ready");
+});
+
 test("a rejected first draft report does not silence the next 99 edits", async () => {
   const box = await mounted();
   native.report.mockRejectedValueOnce(new Error("owned failure"));

@@ -38,7 +38,9 @@ export interface MoveCopy {
   owner: string;
 }
 export type Moves = Record<string, MoveCopy>;
-export type DraftCopies = Record<string, MoveCopy[]>;
+/** A cancelled selection can still receive an answer for its original revision. */
+export type DraftCopies = Record<string, (MoveCopy & { stamp?: string })[]>;
+type InputParents = Record<string, { marker: string; owner: string; stamp: string }[]>;
 
 /** What is written and not sent, as it is stored. */
 export interface Stored extends Drafts {
@@ -46,6 +48,10 @@ export interface Stored extends Drafts {
   cliReceipts?: Record<string, MutationAttempt>;
   /** Which revision an unfinished syllable may revert to. */
   inputs?: Record<string, string>;
+  /** The composition that wrote each marker. Absent on older drafts. */
+  inputOwners?: Record<string, string>;
+  /** Only while an editor is composing on another editor's unfinished letter. */
+  inputParents?: InputParents;
   /** Last consumed stamp, including between syllables and before its storage event. */
   cleared?: Record<string, string>;
   /** Shared across windows. Unlike the in-memory counter, this survives a reload. */
@@ -79,6 +85,21 @@ function copiesIn(value: unknown): DraftCopies | undefined {
     if (valid.length) copies[id] = valid;
   }
   return Object.keys(copies).length ? copies : undefined;
+}
+
+function parentsIn(state: Partial<Stored>) {
+  const value = state.inputParents;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return;
+  const parents: InputParents = {};
+  for (const [id, rows] of Object.entries(value)) {
+    if (!Array.isArray(rows) || !rows.length) continue;
+    if (typeof state.inputs?.[id] !== "string" || !state.inputOwners?.[id]) continue;
+    const valid = rows.every(
+      (row) => typeof row?.marker === "string" && typeof row.owner === "string" && typeof row.stamp === "string",
+    );
+    if (valid) parents[id] = rows.map(({ marker, owner, stamp }) => ({ marker, owner, stamp }));
+  }
+  return Object.keys(parents).length ? parents : undefined;
 }
 
 function markMap(value: unknown): Record<string, Mark> {
@@ -174,6 +195,8 @@ export function parsed(raw: string | null): Stored | undefined {
       copies: copiesIn(state?.copies),
       cleared: state?.cleared ? stringMap(state.cleared) : undefined,
       inputs: state?.inputs ? stringMap(state.inputs) : undefined,
+      inputOwners: state?.inputOwners ? stringMap(state.inputOwners) : undefined,
+      inputParents: state?.inputParents ? parentsIn(state) : undefined,
       edits: state?.edits ? editMap(state.edits) : undefined,
     };
   } catch {

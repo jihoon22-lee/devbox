@@ -1,10 +1,11 @@
 /** Where a note is looked at, so that another view of it can show the same line at the same height. */
-import { ChangeSet, type StateEffect, Text } from "@codemirror/state";
+import { ChangeSet, type SelectionRange, type StateEffect, Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { activeEditors } from "../documents/editorStates";
 import { editorText } from "../documents/editorText";
 import { outsideChanges } from "../documents/outsideText";
 import { bySource } from "./blockIndex";
+import { restoredLetter, sourceCursor } from "./editor/restoredLetter";
 import { cellPlace, enterTableAt } from "./editor/table/keys";
 import type { ReadBlock } from "./readMarks";
 
@@ -46,17 +47,17 @@ export function placeNow(kept: KeptPlace | undefined, docId: string | undefined,
 const SAME = 1.5;
 
 /** The place a view was last put at: it is given again until the user moves, so that going there and back does not creep. */
-interface Put {
+export interface PlacedLetter {
   place: SeenPlace;
   /** Where the letter ended up: at the ends of a note the asked height is not reached. */
   seen: number;
 }
-const inEditor = new WeakMap<EditorView, Put & { doc: Text; head: number }>();
-const inPage = new WeakMap<HTMLElement, Put & { blocks: readonly ReadBlock[] }>();
+const inEditor = new WeakMap<EditorView, PlacedLetter & { doc: Text; head: number }>();
+const inPage = new WeakMap<HTMLElement, PlacedLetter & { blocks: readonly ReadBlock[] }>();
 
 /** The letter, not its line: a heading has room above it. */
-function topIn(view: EditorView, pos: number): number {
-  const top = view.coordsAtPos(pos)?.top ?? view.lineBlockAt(pos).top + view.documentTop;
+function topIn(view: EditorView, pos: number, letter = view.coordsAtPos(pos)): number {
+  const top = letter?.top ?? view.lineBlockAt(pos).top + view.documentTop;
   return top - view.scrollDOM.getBoundingClientRect().top;
 }
 
@@ -83,16 +84,38 @@ export function editorPlace(view: EditorView): SeenPlace {
   return { pos: inside, y: topIn(view, inside) };
 }
 
-export function placeEffect({ pos, y }: SeenPlace): StateEffect<unknown> {
+export function placeEffect(place: SeenPlace, source?: EditorView): StateEffect<unknown> {
   // Screen pixels are right also when the interface is zoomed.
-  return EditorView.scrollIntoView(pos, { y: "start", yMargin: y });
+  let target: number | SelectionRange = place.pos;
+  if (source && source.scaleY !== 1) {
+    const letter = source.coordsAtPos(place.pos);
+    if (letter && Math.abs(topIn(source, place.pos, letter) - place.y) <= SAME) target = sourceCursor(source, place);
+  }
+  return EditorView.scrollIntoView(target, { y: "start", yMargin: place.y });
 }
 
 /** The editor was just put at `place`. */
-export function keepPlace(view: EditorView, place: SeenPlace): void {
+export function keepPlace(view: EditorView, place: SeenPlace, focus = false): void {
   if (enterTableAt(view, place.pos) || !view.scrollDOM.clientHeight) return;
   const { doc, selection } = view.state;
-  inEditor.set(view, { place, seen: topIn(view, place.pos), doc, head: selection.main.head });
+  const letter = view.coordsAtPos(place.pos);
+  const seen = topIn(view, place.pos, letter);
+  const put = { place, seen, doc, head: selection.main.head };
+  inEditor.set(view, put);
+  const restore = view.plugin(restoredLetter);
+  if (!restore) return;
+  if (Math.abs(seen - place.y) > SAME) {
+    // A widget can be shorter than its source until its rows load. Follow only a real cursor
+    // stopped at the limit in the direction it still needs to scroll.
+    const { scrollTop, clientHeight } = view.scrollDOM;
+    if (!letter || put.head !== place.pos || place.y < 0 || place.y >= clientHeight * view.scaleY)
+      return restore.release();
+    // Only the bottom depends on rounded DOM heights. The top is exactly zero.
+    const clipped =
+      seen < place.y ? scrollTop === 0 : Math.abs(view.scrollDOM.scrollHeight - clientHeight - scrollTop) < 1;
+    if (!clipped) return restore.keep(put, focus, seen - place.y);
+  }
+  restore.keep(put, focus);
 }
 
 /** One block as it is drawn: screen pixels below the top of the view, and the lines of source in it. */
@@ -157,9 +180,41 @@ function reader(scroller: HTMLElement, blocks: readonly ReadBlock[], doc: Text) 
     }
     return { top: rect.top - top, bottom: Math.max(rect.top, bottom) - top };
   };
+  const shown = (index: number) => (blocks[index]?.element.getBoundingClientRect().height ?? 0) > 0;
   return {
-    shown: (index: number) => (blocks[index]?.element.getBoundingClientRect().height ?? 0) > 0,
-    bottom: (index: number) => span(index).bottom,
+    shown,
+    firstInView() {
+      // A zero-height box says nothing about its neighbours.
+      const endsAbove = (index: number) => {
+        const rect = blocks[index]!.element.getBoundingClientRect();
+        return rect.height > 0 && rect.bottom <= top;
+      };
+      let end = -1;
+      for (let i = 0; i < blocks.length; i++) {
+        if (!shown(i)) continue;
+        if (span(i).bottom > 0) return i;
+        if (!blocks[i]!.resting || i <= end) continue;
+        // Only readWindow sets resting. Adjacent resting boxes are sibling flow roots.
+        // Double the reach only while the whole interval is above the viewport.
+        // Check one extra sibling so span() still handles the last mark of a run.
+        end = i;
+        for (let step = 2; ; step *= 2) {
+          while (end <= i + step && blocks[end + 1]?.resting) {
+            if (blocks[end]!.element.nextElementSibling !== blocks[end + 1]!.element) break;
+            end++;
+          }
+          if (end <= i + 1 || !endsAbove(end - 1)) break;
+          i = end - 1;
+        }
+        let high = end - 1;
+        while (i + 1 < high) {
+          const mid = (i + high) >>> 1;
+          if (endsAbove(mid)) i = mid;
+          else high = mid;
+        }
+      }
+      return -1;
+    },
     draw(index: number): Drawn {
       const { at, element } = blocks[index] as ReadBlock;
       const edges = span(index);
@@ -193,7 +248,7 @@ function readMarkedPlace(scroller: HTMLElement, blocks: readonly ReadBlock[], do
     if (Math.abs(now - put.seen) <= SAME) return put.place;
   }
   const page = reader(scroller, blocks, doc);
-  const index = blocks.findIndex((_, index) => page.shown(index) && page.bottom(index) > 0);
+  const index = page.firstInView();
   if (index < 0) return;
   const drawn = page.draw(index);
   const line = drawn.top < 0 ? Math.floor((-drawn.top * drawn.lines) / (drawn.bottom - drawn.top)) : 0;

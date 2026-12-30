@@ -81,6 +81,9 @@ async function setup(agent = false) {
   };
   if (agent) wire.reply("agents.list", { rev: "1", items: [task("task")] });
   await reply();
+  await act(async () => {
+    await import("./TerminalView");
+  });
   expect(screen.getByTestId("attached")).toHaveTextContent("c");
   tool.mockClear();
   const updates = () =>

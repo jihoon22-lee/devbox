@@ -1,10 +1,9 @@
-import { isolateHistory } from "@codemirror/commands";
-import { create } from "zustand";
-import { composing } from "../documents/composition";
-import { activeEditors } from "../documents/editorStates";
+import { composing } from "../documents/compositionState";
+import { activeEditors, editsFor } from "../documents/editorStates";
 import { useDocuments } from "../documents/store";
 import { type DevboxLink, devboxLinkText } from "./devboxLinks";
-import { linkChange, whyNoSubPage } from "./subPage";
+import { noteRequest } from "./noteRequest";
+import { linkPlacement, whyNoSubPage } from "./subPage";
 import { READ_ONLY } from "./whyLocked";
 
 /** Something of Devbox a note can link to: its name, and what tells it from others of that name. */
@@ -15,8 +14,7 @@ export interface Related {
 }
 
 /** The palette asks the screen of the note `path` for the dialog. */
-export const useRelatedAsk = create<{ path?: string }>(() => ({}));
-export const askRelated = (path: string) => useRelatedAsk.setState({ path });
+export const { ask: askRelated, useRequest: useRelatedAsk } = noteRequest();
 
 /**
  * Puts the link at the cursor the document has now, as one step of its own for the undo. Answers why it
@@ -28,11 +26,15 @@ export function insertRelated(docId: string, item: Related): string | undefined 
   const reason = whyNoSubPage(doc.key.path);
   if (reason) return reason;
   const view = activeEditors.get(docId);
-  if (!view || view.state.readOnly) return READ_ONLY;
+  const linkChange = linkPlacement.get(view?.state);
+  if (!view || !linkChange || view.state.readOnly) return READ_ONLY;
   if (composing(view)) return "글자를 입력하는 중입니다. 입력을 마친 뒤 다시 고르세요.";
-  view.dispatch({
+  const { isolateHistory } = editsFor(view.state);
+  const change = view.state.update({
     changes: linkChange(view.state, devboxLinkText(item.link, item.name)),
     annotations: isolateHistory.of("full"),
   });
+  if (!change.docChanged) return "노트 본문에서 다른 위치를 선택해 주세요.";
+  view.dispatch(change);
   return undefined;
 }

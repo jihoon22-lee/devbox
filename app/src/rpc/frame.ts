@@ -5,6 +5,7 @@ export interface Frame {
   channel: number;
   body: Uint8Array;
 }
+export const FRAME_HEADER_BYTES = 9;
 export const MAX_STREAM_CHUNK = 64 * 1024;
 const LIMITS = [16 * 1024 * 1024, MAX_STREAM_CHUNK + 5, 4096] as const;
 function validate(kind: number, channel: number, size: number): asserts kind is FrameKind {
@@ -14,17 +15,17 @@ function validate(kind: number, channel: number, size: number): asserts kind is 
 }
 export function encodeFrame(f: Frame): Uint8Array {
   validate(f.kind, f.channel, f.body.byteLength);
-  const out = new Uint8Array(9 + f.body.byteLength);
+  const out = new Uint8Array(FRAME_HEADER_BYTES + f.body.byteLength);
   const v = new DataView(out.buffer);
   v.setUint32(0, 5 + f.body.byteLength, true);
   v.setUint8(4, f.kind);
   v.setUint32(5, f.channel, true);
-  out.set(f.body, 9);
+  out.set(f.body, FRAME_HEADER_BYTES);
   return out;
 }
 /** Validate exactly one complete frame without copying its body. */
 export function validateFrame(raw: Uint8Array): Pick<Frame, "kind" | "channel"> {
-  if (raw.byteLength < 9) throw new Error("Frame shorter than header");
+  if (raw.byteLength < FRAME_HEADER_BYTES) throw new Error("Frame shorter than header");
   const v = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
   const length = v.getUint32(0, true);
   if (length < 5 || length + 4 !== raw.byteLength) throw new Error("Expected exactly one complete frame");
@@ -35,7 +36,7 @@ export function validateFrame(raw: Uint8Array): Pick<Frame, "kind" | "channel"> 
 }
 export function decodeFrame(raw: Uint8Array): Frame {
   const { kind, channel } = validateFrame(raw);
-  return { kind, channel, body: raw.slice(9) };
+  return { kind, channel, body: raw.slice(FRAME_HEADER_BYTES) };
 }
 export function jsonFrame(msg: unknown, kind: FrameKind = FRAME.json): Uint8Array {
   const json = JSON.stringify(msg);

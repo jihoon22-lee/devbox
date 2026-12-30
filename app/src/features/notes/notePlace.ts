@@ -7,7 +7,7 @@ import { findPane } from "../../workbench/layout";
 import { openTarget } from "../../workbench/open";
 import { useWorkbench } from "../../workbench/store";
 import { targetKey } from "../../workbench/target";
-import { whenQuiet } from "../documents/composition";
+import { whenQuiet } from "../documents/compositionState";
 import { useDocuments } from "../documents/store";
 import { noteKey, noteTarget, VAULT } from "./notePaths";
 

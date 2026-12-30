@@ -42,6 +42,7 @@ async function setup(state: ReturnType<typeof task>["state"] = "running") {
     });
   });
   await screen.findByText(/종료 코드 1/);
+  await screen.findByRole("button", { name: "위치 열기" });
   return { wire, view, node };
 }
 test("agent test displays runtime logs and its runtime result", async () => {

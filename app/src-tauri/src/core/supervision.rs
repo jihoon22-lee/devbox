@@ -1,7 +1,10 @@
 //! One worker owns each attempt until cancellation cleanup has finished. The first attempt is
 //! the automatic start; every later one answers `gate_retry`: a distro choice when it carries a
 //! distro, [다시 시도] otherwise. The attempt gets that as its `SetupTrigger`.
-use super::{deploy::SetupTrigger, process::ShellError};
+use super::{
+    deploy::{SetupTrigger, startup::ReadyBridge},
+    process::ShellError,
+};
 use std::future::Future;
 use std::time::Duration;
 use tokio::sync::watch;
@@ -42,37 +45,54 @@ pub async fn run<F, Fut>(
     }
 }
 
-/// Only the read-only systemd probe can be repeated. Once the deployment future is polled,
-/// even a WSL timeout may mean its script is still running.
+/// A timeout or transport failure after installation was authorized is
+/// ambiguous. Never repeat that attempt automatically.
+#[derive(Debug)]
+pub enum PreparationError {
+    Probe(ShellError),
+    Deployment(ShellError),
+}
+
+impl PreparationError {
+    fn retryable(&self) -> bool {
+        matches!(self, Self::Probe(error) if transient_probe_error(error))
+    }
+}
+
 pub async fn prepare_wsl<P, W>(
     trigger: SetupTrigger,
     cancel: &CancellationToken,
-    mut probe: impl FnMut() -> P,
+    mut attempt: impl FnMut() -> P,
     reconnecting: impl FnOnce(),
     mut sleep: impl FnMut(Duration) -> W,
-    deploy: impl Future<Output = Result<(), ShellError>>,
-) -> Result<(), ShellError>
+) -> Result<Option<ReadyBridge>, ShellError>
 where
-    P: Future<Output = Result<(), ShellError>>,
+    P: Future<Output = Result<Option<ReadyBridge>, PreparationError>>,
     W: Future<Output = ()>,
 {
-    let mut result = probe().await;
-    if trigger == SetupTrigger::Launch && result.as_ref().is_err_and(transient_probe_error) {
+    let mut started = tokio::time::Instant::now();
+    let mut result = attempt().await;
+    if trigger == SetupTrigger::Launch && result.as_ref().is_err_and(PreparationError::retryable) {
         reconnecting();
         for seconds in [2, 5, 10] {
+            // Space out starts. A probe that already timed out and reaped
+            // its child has usually consumed the whole interval.
+            let remaining = Duration::from_secs(seconds).saturating_sub(started.elapsed());
             tokio::select! {
                 biased;
                 _ = cancel.cancelled() => return Err(ShellError::Cancelled),
-                _ = sleep(Duration::from_secs(seconds)) => {}
+                _ = sleep(remaining) => {}
             }
-            result = probe().await;
-            if !result.as_ref().is_err_and(transient_probe_error) {
+            started = tokio::time::Instant::now();
+            result = attempt().await;
+            if !result.as_ref().is_err_and(PreparationError::retryable) {
                 break;
             }
         }
     }
-    result?;
-    deploy.await
+    result.map_err(|error| match error {
+        PreparationError::Probe(error) | PreparationError::Deployment(error) => error,
+    })
 }
 
 fn transient_probe_error(error: &ShellError) -> bool {
@@ -169,7 +189,7 @@ mod tests {
         stop.cancel();
         task.await.unwrap();
     }
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_timeout_then_a_success_deploys_once_without_a_restart() {
         let trigger = SetupTrigger::Launch;
         let mut calls = 0;
@@ -182,19 +202,16 @@ mod tests {
             || {
                 calls += 1;
                 std::future::ready(if calls == 1 {
-                    Err(ShellError::Timeout)
+                    Err(PreparationError::Probe(ShellError::Timeout))
                 } else {
-                    Ok(())
+                    installs.push(trigger.forces_restart());
+                    Ok(None)
                 })
             },
             || notices += 1,
             |delay| {
                 delays.push(delay);
                 std::future::ready(())
-            },
-            async {
-                installs.push(trigger.forces_restart());
-                Ok(())
             },
         )
         .await
@@ -213,7 +230,61 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
+    async fn waiting_for_the_probe_and_reaping_its_child_count_towards_backoff() {
+        let mut attempts = [3_000, 15_000, 250, 40].into_iter();
+        let mut delays = Vec::new();
+        prepare_wsl(
+            SetupTrigger::Launch,
+            &CancellationToken::new(),
+            || {
+                let elapsed = Duration::from_millis(attempts.next().unwrap());
+                async move {
+                    tokio::time::advance(elapsed).await;
+                    match elapsed.as_millis() {
+                        40 => Ok(None),
+                        250 => Err(PreparationError::Probe(exit("", "vsock"))),
+                        _ => Err(PreparationError::Probe(ShellError::Timeout)),
+                    }
+                }
+            },
+            || {},
+            |delay| {
+                delays.push(delay.as_millis());
+                std::future::ready(())
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(attempts.len(), 0);
+        assert_eq!(delays, [0, 0, 9750]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancellation_during_cleanup_wins_when_no_backoff_remains() {
+        let cancel = CancellationToken::new();
+        let mut calls = 0;
+        let result = prepare_wsl(
+            SetupTrigger::Launch,
+            &cancel,
+            || {
+                calls += 1;
+                let token = cancel.clone();
+                async move {
+                    tokio::time::advance(Duration::from_secs(3)).await;
+                    token.cancel();
+                    Err(PreparationError::Probe(ShellError::Timeout))
+                }
+            },
+            || {},
+            |_| std::future::ready(()),
+        )
+        .await;
+        assert!(matches!(result, Err(ShellError::Cancelled)));
+        assert_eq!(calls, 1);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn three_failed_retries_return_the_last_error_for_setup_failed() {
         let mut failures = [
             ShellError::Timeout,
@@ -230,13 +301,12 @@ mod tests {
         let result = prepare_wsl(
             SetupTrigger::Launch,
             &CancellationToken::new(),
-            || std::future::ready(Err(failures.next().unwrap())),
+            || std::future::ready(Err(PreparationError::Probe(failures.next().unwrap()))),
             || notices += 1,
             |delay| {
                 delays.push(delay.as_secs());
                 std::future::ready(())
             },
-            async { panic!("installation must not run") },
         )
         .await;
         assert!(matches!(result, Err(ShellError::Timeout)));
@@ -255,21 +325,36 @@ mod tests {
             || {
                 calls += 1;
                 std::future::ready(if calls == 1 {
-                    Err(ShellError::Timeout)
+                    Err(PreparationError::Probe(ShellError::Timeout))
                 } else {
-                    Ok(())
+                    installs += 1;
+                    Err(PreparationError::Deployment(ShellError::Timeout))
                 })
             },
             || {},
             |_| std::future::ready(()),
-            async {
-                installs += 1;
-                Err(ShellError::Timeout)
-            },
         )
         .await;
         assert!(matches!(result, Err(ShellError::Timeout)));
         assert_eq!((calls, installs), (2, 1));
+    }
+
+    #[tokio::test]
+    async fn a_vsock_error_after_installation_was_authorized_is_final() {
+        let mut calls = 0;
+        let result = prepare_wsl(
+            SetupTrigger::Launch,
+            &CancellationToken::new(),
+            || {
+                calls += 1;
+                std::future::ready(Err(PreparationError::Deployment(exit("", "vsock"))))
+            },
+            || panic!("deployment must not be retried"),
+            |_| std::future::ready(()),
+        )
+        .await;
+        assert!(matches!(result, Err(ShellError::Exit { .. })));
+        assert_eq!(calls, 1);
     }
 
     #[test]
@@ -302,10 +387,9 @@ mod tests {
             let result = prepare_wsl(
                 trigger,
                 &CancellationToken::new(),
-                || std::future::ready(Err(failure.take().unwrap())),
+                || std::future::ready(Err(PreparationError::Probe(failure.take().unwrap()))),
                 || panic!("unexpected reconnect"),
                 |_| std::future::ready(()),
-                async { panic!("unexpected installation") },
             )
             .await;
             assert!(result.is_err());
@@ -336,7 +420,7 @@ mod tests {
                     let result = prepare_wsl(
                         trigger,
                         &cancel,
-                        || std::future::ready(Err(ShellError::Timeout)),
+                        || std::future::ready(Err(PreparationError::Probe(ShellError::Timeout))),
                         || {},
                         |_| {
                             if action.is_none() {
@@ -346,7 +430,6 @@ mod tests {
                             }
                             std::future::pending()
                         },
-                        async { panic!("unexpected installation") },
                     )
                     .await;
                     assert!(matches!(result, Err(ShellError::Cancelled)));

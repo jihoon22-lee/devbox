@@ -1,5 +1,5 @@
 import type { Transport, TransportState } from "./client";
-import { decodeFrame } from "./frame";
+import { validateFrame } from "./frame";
 
 const DELAYS = [200, 500, 1000, 2000, 5000] as const;
 export function wsTransport(url: string): Transport {
@@ -57,7 +57,7 @@ export function wsTransport(url: string): Transport {
       try {
         if (!(e.data instanceof ArrayBuffer)) throw new Error("Binary frame required");
         raw = new Uint8Array(e.data);
-        decodeFrame(raw);
+        validateFrame(raw);
       } catch {
         lost();
         return;

@@ -7,6 +7,7 @@ import { resetWorkbench } from "../../workbench/store";
 import { fakeKinds } from "../../workbench/test-kinds";
 import { AgentDataProvider } from "../agents/AgentData";
 import { profiles, task } from "../agents/test-fixtures";
+import { ProjectDataProvider } from "../projects/ProjectData";
 import { ProjectWire, projects } from "../projects/test-wire";
 import { AttentionBridge } from "./AttentionBridge";
 import { useNotifications } from "./store";
@@ -80,25 +81,34 @@ test("a task in a pane of the active tab is not announced by Windows, a hidden t
   expect(mocks.attention).toHaveBeenCalledTimes(8);
   expect(wire.sent.filter((message) => message.topic === "agents.attention")).toHaveLength(1);
 });
-test("startup and unmount badge zeros never become a proven empty task snapshot", async () => {
-  const { useNativeRuntime } = await import("../../shell/nativeRuntime");
-  useNativeRuntime.setState({ openTasks: null, snapshotCurrent: false });
-  const wire = new ProjectWire();
-  const view = render(
-    <RpcProvider client={wire.client}>
-      <AgentDataProvider>
-        <AttentionBridge />
-      </AgentDataProvider>
-    </RpcProvider>,
-  );
-  await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(1));
-  expect(useNativeRuntime.getState().openTasks).toBeNull();
-  await act(async () => wire.reply("agents.list", { rev: "1", items: [task("retained", "running")] }));
-  await waitFor(() => expect(useNativeRuntime.getState().openTasks).toBe(1));
-  view.unmount();
-  expect(useNativeRuntime.getState().openTasks).toBe(1);
-  expect(useNativeRuntime.getState().snapshotCurrent).toBe(false);
-});
+test.each([false, true])(
+  "startup and unmount badge zeros never become a proven empty task snapshot (start on ready %s)",
+  async (startOnReady) => {
+    mocks.badge.mockReset();
+    const { useNativeRuntime } = await import("../../shell/nativeRuntime");
+    useNativeRuntime.setState({ openTasks: null, snapshotCurrent: false });
+    const wire = new ProjectWire();
+    const view = render(
+      <RpcProvider client={wire.client}>
+        <AgentDataProvider startOnReady={startOnReady}>
+          <AttentionBridge />
+        </AgentDataProvider>
+      </RpcProvider>,
+    );
+    await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(1));
+    expect(mocks.badge.mock.calls).toEqual([[0, 0]]);
+    expect(useNativeRuntime.getState().openTasks).toBeNull();
+    expect(useNativeRuntime.getState().snapshotCurrent).toBe(false);
+    await act(async () => wire.reply("agents.list", { rev: "1", items: [task("retained", "running")] }));
+    await waitFor(() => expect(useNativeRuntime.getState().openTasks).toBe(1));
+    expect(useNativeRuntime.getState().snapshotCurrent).toBe(true);
+    expect(mocks.badge).toHaveBeenLastCalledWith(0, 1);
+    view.unmount();
+    expect(mocks.badge).toHaveBeenLastCalledWith(0, 0);
+    expect(useNativeRuntime.getState().openTasks).toBe(1);
+    expect(useNativeRuntime.getState().snapshotCurrent).toBe(false);
+  },
+);
 test("run failure deduplicates the event before both native toast and notification center", async () => {
   mocks.attention.mockReset();
   const wire = new ProjectWire();
@@ -411,4 +421,103 @@ test("cache-miss agents.attention uses event title/profile/projectId fallback an
   );
   expect(mocks.attention).toHaveBeenCalledTimes(1);
   useNotifications.getState().clearIdleSnooze();
+});
+
+async function earlySnapshot(ids = ["a"], wire = new ProjectWire()) {
+  mocks.attention.mockReset();
+  mocks.badge.mockReset();
+  render(
+    <RpcProvider client={wire.client}>
+      <ProjectDataProvider>
+        <AgentDataProvider startOnReady>
+          <AttentionBridge />
+        </AgentDataProvider>
+      </ProjectDataProvider>
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(1));
+  const attention = { kind: "input", message: "승인 대기", atMs: 1234, seq: 1 };
+  const items = ids.map((id) => ({ ...task(id, "waiting"), attention }));
+  await act(async () => wire.reply("agents.list", { rev: "1", items }));
+  await waitFor(() => expect(mocks.badge).toHaveBeenCalledWith(ids.length, ids.length));
+  return wire;
+}
+
+test.each(["projects.list", "agents.profiles"])("an early snapshot keeps both names after %s", async (last) => {
+  const wire = await earlySnapshot();
+  const projectNames = () => act(async () => wire.reply("projects.list", { rev: "1", items: projects }));
+  const toolNames = () => act(async () => wire.reply("agents.profiles", { items: profiles }));
+  if (last === "projects.list") {
+    await toolNames();
+    await projectNames();
+  } else {
+    await projectNames();
+    await toolNames();
+  }
+  await waitFor(() => expect(useNotifications.getState().items[0]?.body).toBe("devbox · Claude Code — 승인 대기"));
+  expect(useNotifications.getState().items).toHaveLength(1);
+  expect(useNotifications.getState().unread).toBe(1);
+  expect(mocks.attention).not.toHaveBeenCalled();
+});
+
+test("an early snapshot keeps read state, receipt and order if only one name lookup succeeds", async () => {
+  const wire = await earlySnapshot();
+  const get = useNotifications.getState;
+  get().markAllRead();
+  const read = get().items[0]!;
+  const receipts = get().receipts;
+  get().push({ key: "other", kind: "error", title: "오류", body: "" });
+  const newer = get().items[0];
+  await act(async () => wire.reply("agents.profiles", { items: profiles }));
+  await act(async () => wire.fail("projects.list"));
+  const expected = [newer, { ...read, body: "Claude Code — 승인 대기", namesRestored: true }];
+  await waitFor(() => expect(get().items).toEqual(expected));
+  await useNotifications.persist.rehydrate();
+  expect(get()).toMatchObject({ items: expected, receipts, unread: 1 });
+  expect(mocks.attention).not.toHaveBeenCalled();
+});
+
+test("an early snapshot uses the project name if the profile lookup fails first", async () => {
+  const wire = await earlySnapshot();
+  await act(async () => wire.fail("agents.profiles"));
+  await act(async () => wire.reply("projects.list", { rev: "1", items: projects }));
+  await waitFor(() => expect(useNotifications.getState().items[0]?.body).toBe("devbox · claude — 승인 대기"));
+  expect(mocks.attention).not.toHaveBeenCalled();
+});
+
+test("an early snapshot never overwrites a newer live prompt with the same timestamp", async () => {
+  const wire = await earlySnapshot(["a", "b"]);
+  const subId = wire.sent.find((message) => message.topic === "agents.attention")!.id;
+  const payload = { id: "a", state: "waiting", message: "다른 요청", atMs: 1234, seq: 2 };
+  await act(async () => wire.deliver({ type: "event", subId, rev: "2", payload }));
+  const get = useNotifications.getState;
+  const live = get().items[0];
+  expect(live).toMatchObject({ body: "claude — 다른 요청", attention: { atMs: 1234, seq: 2 } });
+  expect(mocks.attention).toHaveBeenCalledTimes(1);
+  await act(async () => wire.reply("projects.list", { rev: "1", items: projects }));
+  await act(async () => wire.reply("agents.profiles", { items: profiles }));
+  await waitFor(() => expect(get().items[1]?.body).toBe("devbox · Claude Code — 승인 대기"));
+  await act(async () => wire.deliver({ type: "event", subId, rev: "3", payload }));
+  expect(get().items).toHaveLength(2);
+  expect(get().items[0]).toEqual(live);
+  expect(mocks.attention).toHaveBeenCalledTimes(1);
+});
+
+test("an early snapshot keeps both names when the first welcome is cut off before the first ACK", async () => {
+  const wire = new ProjectWire();
+  const deliver = wire.deliver.bind(wire);
+  vi.spyOn(wire, "deliver").mockImplementationOnce((welcome) => {
+    deliver(welcome);
+    // Drop the queued acknowledgements before starting the next connection.
+    wire.close();
+    queueMicrotask(() => wire.connect());
+  });
+  await earlySnapshot(["a"], wire);
+  expect(wire.client.welcomeCount).toBe(2);
+  expect(wire.requests("agents.list")).toHaveLength(1);
+  await act(async () => wire.reply("projects.list", { rev: "1", items: projects }));
+  await act(async () => wire.reply("agents.profiles", { items: profiles }));
+  await waitFor(() => expect(useNotifications.getState().items[0]?.body).toBe("devbox · Claude Code — 승인 대기"));
+  expect(useNotifications.getState().items).toHaveLength(1);
+  expect(mocks.attention).not.toHaveBeenCalled();
 });

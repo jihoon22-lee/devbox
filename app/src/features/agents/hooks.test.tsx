@@ -19,10 +19,64 @@ function Metrics() {
   useAgentsData();
   return null;
 }
+function ListMetrics() {
+  const data = useAgentsData("list");
+  return (
+    <output data-observed={Array.from(data.resources.keys()).join()}>
+      {data.statsError || data.resourcesError ? "failed" : "ready"}-{data.list.data?.rev}
+    </output>
+  );
+}
 afterEach(() => {
   focusManager.setFocused(undefined);
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+test("a list reads metrics only after the first open task and stops polling after the last one closes", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const wire = new ProjectWire();
+  const counts = () => [wire.requests("agents.git_stats").length, wire.requests("agents.resources").length];
+  render(
+    <RpcProvider client={wire.client}>
+      <AgentDataProvider>
+        <ListMetrics />
+      </AgentDataProvider>
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(1));
+  expect(counts()).toEqual([0, 0]);
+  const reply = async (revision: number, items: ReturnType<typeof task>[]) => {
+    if (revision > 1) {
+      const subId = wire.sent.find((entry) => entry.topic === "agents.changed")!.id;
+      await act(async () => wire.deliver({ type: "event", subId, rev: String(revision), payload: {} }));
+      await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(revision));
+    }
+    await act(async () => wire.reply("agents.list", { rev: String(revision), items }));
+    await screen.findByText("ready-" + revision);
+  };
+  await reply(1, []);
+  await reply(2, [task("past", "closed")]);
+  await act(async () => vi.advanceTimersByTimeAsync(11_000));
+  expect(counts()).toEqual([0, 0]);
+  await reply(3, [task("live", "waiting")]);
+  await waitFor(() => expect(counts()).toEqual([1, 1]));
+  await act(async () => {
+    wire.fail("agents.git_stats");
+    wire.reply("agents.resources", { items: [{ id: "live", cpuPercent: 20 }] });
+  });
+  expect(await screen.findByText("failed-3")).toHaveAttribute("data-observed", "live");
+  await reply(4, [task("live", "closed")]);
+  const stopped = counts();
+  await act(async () => vi.advanceTimersByTimeAsync(11_000));
+  expect(counts()).toEqual(stopped);
+  await reply(5, [task("live", "closed"), task("other", "running")]);
+  await waitFor(() => expect(counts()[1]).toBe(2));
+  expect(screen.getByText("ready-5")).toHaveAttribute("data-observed", "");
+  await act(async () => {
+    wire.reply("agents.resources", { items: [{ id: "other", cpuPercent: 2 }] });
+  });
+  await waitFor(() => expect(screen.getByText("ready-5")).toHaveAttribute("data-observed", "other"));
 });
 
 test("one shared list subscription serves consumers; initially hidden metrics never start and poll only visible", async () => {

@@ -11,6 +11,7 @@ import { ConnectionGate } from "./shell/ConnectionGate";
 import { NativeMainController } from "./shell/NativeMainController";
 import { NativeQuitPreparation } from "./shell/NativeQuitPreparation";
 import { Shell } from "./shell/Shell";
+import type { MainStartup } from "./startup";
 import { Button, ErrorState, TooltipProvider } from "./ui";
 
 declare const __APP_VERSION__: string;
@@ -25,7 +26,13 @@ export async function pickTransport(
   if (!["ws:", "wss:"].includes(url.protocol)) throw new Error("gateway_invalid");
   return wsTransport(url.href);
 }
-export function App({ loadTransport = pickTransport }: { loadTransport?: () => Promise<Transport> }) {
+export function App({
+  loadTransport = pickTransport,
+  startup,
+}: {
+  loadTransport?: () => Promise<Transport>;
+  startup?: MainStartup;
+}) {
   const native = "__TAURI_INTERNALS__" in window;
   const [ready, setReady] = useState(false);
   if (native)
@@ -37,8 +44,14 @@ export function App({ loadTransport = pickTransport }: { loadTransport?: () => P
         <ApiQuitDialog />
         <NativeMainController ready={ready} />
         <NativeCaptureSession>
-          <ConnectionGate onReady={() => setReady(true)}>
-            {(instance) => <ConnectedApp loadTransport={loadTransport} instance={instance} native />}
+          <ConnectionGate startup={startup} onReady={() => setReady(true)}>
+            {(instance) =>
+              startup && loadTransport === pickTransport ? (
+                <MainSession key={instance} instance={instance} />
+              ) : (
+                <ConnectedApp loadTransport={loadTransport} instance={instance} native />
+              )
+            }
           </ConnectionGate>
         </NativeCaptureSession>
       </>
@@ -54,6 +67,15 @@ export function App({ loadTransport = pickTransport }: { loadTransport?: () => P
     </>
   );
 }
+function MainSession({ instance }: { instance: string }) {
+  // The native transport and client only allocate local state. RpcProvider still
+  // starts the transport after the shell mounts and stops it on cleanup.
+  const [client] = useState(
+    () => new RpcClient(tauriTransport(), { version: __APP_VERSION__, instance, client: "app" }),
+  );
+  return <ConnectedShell client={client} />;
+}
+
 function ConnectedApp({
   loadTransport,
   instance,
@@ -109,6 +131,10 @@ function ConnectedApp({
       />
     );
   if (!client) return <p role="status">연결을 준비하고 있습니다</p>;
+  return <ConnectedShell client={client} />;
+}
+
+function ConnectedShell({ client }: { client: RpcClient }) {
   return (
     <TooltipProvider>
       <RpcProvider client={client}>

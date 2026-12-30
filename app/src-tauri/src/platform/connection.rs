@@ -1,4 +1,8 @@
-use crate::core::connection::{GateStatus, INSTANCE, IpcError, Notice, State};
+use super::paint_trace::start_phase;
+use crate::core::{
+    connection::{GateStatus, INSTANCE, IpcError, Notice, State},
+    paint_trace::StartPhase,
+};
 use std::sync::{Arc, Mutex};
 use tauri::{
     AppHandle, Emitter, Manager, Window,
@@ -172,7 +176,10 @@ async fn supervise(app: AppHandle, conn: Connection) {
     .await;
 }
 #[tauri::command]
-pub fn gate_status(conn: tauri::State<'_, Connection>) -> GateStatus {
+pub fn gate_status(window: Window, conn: tauri::State<'_, Connection>) -> GateStatus {
+    if window.label() == "main" {
+        start_phase(StartPhase::MainGateStatus);
+    }
     conn.state().gate.clone()
 }
 #[tauri::command]
@@ -204,6 +211,9 @@ pub fn rpc_attach(
     let result = conn
         .state()
         .attach(window.label().into(), attachment_id, on_frame);
+    if window.label() == "main" && result.is_ok() {
+        start_phase(StartPhase::MainRpcAttach);
+    }
     conn.broadcast(&app);
     result
 }

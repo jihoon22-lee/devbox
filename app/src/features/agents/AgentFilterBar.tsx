@@ -12,6 +12,7 @@ import {
   projectPlace,
   type ToolProfile,
   toolLabel,
+  unresolvedProjectName,
 } from "./model";
 import { useAgentsUi } from "./ui";
 
@@ -51,7 +52,7 @@ export function PlaceSelect({ value, onChange }: { value: AgentPlace; onChange(p
           {project.name}
         </option>
       ))}
-      {missing && <option value={value}>프로젝트를 찾을 수 없음</option>}
+      {missing && <option value={value}>{unresolvedProjectName(!!projects?.data)}</option>}
     </select>
   );
 }

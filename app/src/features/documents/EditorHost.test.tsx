@@ -12,7 +12,7 @@ import { noteLanguage } from "../notes/markdown/language";
 import { composing } from "./composition";
 import { EditorHost } from "./EditorHost";
 import { fromStore } from "./editorExtensions";
-import { cacheEditor, editorSaves, editorStates } from "./editorStates";
+import { cacheEditor, editorSaves, editorStates, editsFor } from "./editorStates";
 import { editorText } from "./editorText";
 import { keyId, memoryJournal } from "./offlineJournal";
 import { useDocuments } from "./store";
@@ -363,8 +363,17 @@ test("typing with 20 tabs does not stringify the 19 inactive buffers", async () 
   }
 });
 
+test("a state without the document extensions cannot use another editor's operations", () => {
+  render(<EditorHost docKey={a} />);
+  expect(() => editsFor(EditorState.create())).toThrow("Missing document editor extensions");
+});
+
 test("an inactive external reload updates the cached state and remains undoable after switching back", async () => {
   const rendered = render(<EditorHost docKey={a} />);
+  const previous = editor().view.state;
+  const serialized = vi.spyOn(previous.doc, "toString");
+  expect(editorText(previous)).toBe("alpha");
+  expect(serialized).not.toHaveBeenCalled();
   rendered.rerender(<EditorHost docKey={b} />);
   const rev = daemon.write(a, "outside");
   await act(async () => {
@@ -372,9 +381,15 @@ test("an inactive external reload updates the cached state and remains undoable 
     await docs().settled();
   });
   expect(editor().view.state.doc.toString()).toBe("beta");
+  serialized.mockClear();
+  expect(editorText(previous)).toBe("alpha");
+  expect(serialized).toHaveBeenCalledOnce();
+  serialized.mockRestore();
   rendered.rerender(<EditorHost docKey={a} />);
   const { content, view } = editor();
+  expect(editsFor(view.state)).toBe(editsFor(previous));
   expect(view.state.doc.toString()).toBe("outside");
+  expect(editorText(view.state)).toBe("outside");
   expect(docs().find(a)).toMatchObject({ state: "Clean", editSeq: 0 });
   undo(content);
   expect(view.state.doc.toString()).toBe("alpha");

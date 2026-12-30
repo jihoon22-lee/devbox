@@ -4,7 +4,7 @@ import { MoreButton } from "../CardButton";
 import s from "../Chat.module.css";
 import { CutMark } from "../CutMark";
 import { leftOutText, openTail } from "../chatText";
-import { Copy } from "../markdown/CodeBlock";
+import { Copy } from "../markdown/Copy";
 import { useOpened } from "../opened";
 import { endText, tail } from "./summary";
 

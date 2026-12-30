@@ -1,4 +1,6 @@
-import { jsonFrame } from "./frame";
+import fixtures from "../../../crates/protocol/fixtures/envelopes.json";
+import { RpcClient } from "./client";
+import { decodeFrame, FRAME, jsonFrame } from "./frame";
 import { wsTransport } from "./transport-ws";
 
 class Socket {
@@ -10,7 +12,7 @@ class Socket {
   onclose?: () => void;
   onerror?: () => void;
   onmessage?: (e: { data: unknown }) => void;
-  send = vi.fn();
+  send = vi.fn<(frame: Uint8Array) => void>();
   close = vi.fn(() => {
     this.readyState = 3;
     this.onclose?.();
@@ -46,8 +48,36 @@ test("connect is idempotent; sends only while open and relays binary frames", ()
   const raw = jsonFrame({});
   t.send(raw);
   expect(latest().send).toHaveBeenCalledWith(raw);
+  expect(latest().send.mock.calls[0]![0].buffer).not.toBe(raw.buffer);
   latest().onmessage?.({ data: raw.buffer });
   expect(frame).toHaveBeenCalledWith(raw);
+});
+test("the WebSocket and RPC client receive Welcome, control and the first response without body copies", async () => {
+  const version = fixtures.server.welcome.version;
+  const client = new RpcClient(wsTransport("ws://test"), { version, instance: "test", client: "test" });
+  client.start();
+  const socket = latest();
+  socket.open();
+  const welcome = jsonFrame(fixtures.server.welcome);
+  const control = jsonFrame(fixtures.control.open, FRAME.control);
+  const slice = vi.spyOn(Uint8Array.prototype, "slice");
+  try {
+    socket.onmessage?.({ data: welcome.buffer });
+    const pending = client.call("projects.list", {});
+    const request = socket.send.mock.calls.at(-1)![0];
+    const { id } = JSON.parse(new TextDecoder().decode(decodeFrame(request).body));
+    const result = { rev: "1", items: [] };
+    const response = jsonFrame({ type: "response", id, result });
+    socket.onmessage?.({ data: control.buffer });
+    socket.onmessage?.({ data: response.buffer });
+    await expect(pending).resolves.toEqual(result);
+    const copies = (frame: Uint8Array) =>
+      slice.mock.contexts.filter((view) => view instanceof Uint8Array && view.buffer === frame.buffer).length;
+    expect([copies(welcome), copies(control), copies(response)]).toEqual([0, 0, 0]);
+  } finally {
+    slice.mockRestore();
+    client.stop();
+  }
 });
 test("close cancels reconnect and obsolete socket callbacks cannot affect restart", () => {
   const t = wsTransport("ws://test");

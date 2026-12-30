@@ -2,6 +2,8 @@
 pub mod activity;
 #[cfg(any(windows, test))]
 pub mod bridge;
+#[cfg(any(windows, test))]
+pub mod capture_load;
 pub mod channel;
 #[cfg(any(windows, test))]
 pub mod connection;

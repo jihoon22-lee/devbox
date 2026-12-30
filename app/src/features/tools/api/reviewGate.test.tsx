@@ -206,7 +206,9 @@ async function importInto(user: ReturnType<typeof userEvent.setup>, backend: Fak
   const area = screen.getByLabelText("가져올 내용");
   await user.click(area);
   await user.paste(text);
-  await user.click(screen.getByRole("button", { name: "미리보기" }));
+  const preview = screen.getByRole("button", { name: "미리보기" });
+  await waitFor(() => expect(preview).toBeEnabled());
+  await user.click(preview);
   await screen.findByRole("list", { name: "만들 파일" });
   await user.click(screen.getByRole("button", { name: "가져오기" }));
 }

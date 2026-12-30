@@ -1,20 +1,18 @@
-import { isolateHistory } from "@codemirror/commands";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useId, useRef, useState } from "react";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Banner, Button, Dialog } from "../../ui";
 import { startedHere } from "../../workbench/input";
 import { useKept } from "../../workbench/kept";
 import { openTarget, requestFocus } from "../../workbench/open";
 import { targetKey } from "../../workbench/target";
-import { whenQuiet } from "../documents/composition";
-import { activeEditors, editorStates } from "../documents/editorStates";
-import { fullText } from "../documents/outsideText";
+import { whenQuiet } from "../documents/compositionState";
+import { activeEditors, cacheHiddenEdits, editorStates, editsFor } from "../documents/editorStates";
 import { useDocuments } from "../documents/store";
 import { errorText } from "./actions";
 import { noteKey, noteTarget, titleProblem } from "./notePaths";
 import s from "./notes.module.css";
 import { chosenView, useNoteViews } from "./noteViews";
-import { childFolder, linkChange, linkLabel, NO_CURSOR, relativeLink, useSubPageAsk, whyNoSubPage } from "./subPage";
+import { childFolder, linkLabel, linkPlacement, NO_CURSOR, relativeLink, useSubPageAsk, whyNoSubPage } from "./subPage";
 import { useWhyLocked, whyLocked } from "./whyLocked";
 
 /** A sub-page that was made while its link could not go into the parent. */
@@ -35,16 +33,18 @@ function putLink(id: string, child: string, title: string): boolean {
   if (!parent || whyLocked(parent.key.path)) return false;
   const view = activeEditors.get(id);
   const state = view?.state ?? editorStates.get(id);
-  if (!state || view?.state.readOnly) return false;
+  const linkChange = linkPlacement.get(state);
+  if (!state || !linkChange || view?.state.readOnly) return false;
   const link = `[${linkLabel(title)}](${relativeLink(parent.key.path, child)})`;
-  const spec = { changes: linkChange(state, link), annotations: isolateHistory.of("full") };
-  if (view) view.dispatch(spec);
+  const { fullText, isolateHistory } = editsFor(state);
+  const change = state.update({ changes: linkChange(state, link), annotations: isolateHistory.of("full") });
+  if (!change.docChanged) return false;
+  if (view) view.dispatch(change);
   else {
     // A hidden parent has no view to report the change. The state goes in first, so that the
     // store's subscription finds the text already there.
-    const next = state.update(spec).state;
-    editorStates.set(id, next);
-    store.dispatch(id, { type: "edit", text: fullText(next) });
+    cacheHiddenEdits(id, [change]);
+    store.dispatch(id, { type: "edit", text: fullText(change.state) });
   }
   return true;
 }
@@ -155,12 +155,10 @@ export function useSubPage(path: string, popout: boolean, onOpen: (path: string)
   const [lost, setLost] = useKept<Lost[]>("subPage.lost", () => []);
   // The note opened in front while the dialog, which holds the focus, was still there.
   const made = useRef<string>(undefined);
-  const asked = useSubPageAsk((state) => state.path === path);
-  useEffect(() => {
-    if (!asked) return;
-    useSubPageAsk.setState({ path: undefined });
-    setAsking(true);
-  }, [asked]);
+  const ask = () => {
+    if (!whyNoSubPage(path)) setAsking(true);
+  };
+  useSubPageAsk(path, ask);
 
   // A popout takes no tabs: it goes on to the note.
   const openChild = (child: string, here: boolean) => {
@@ -246,9 +244,7 @@ export function useSubPage(path: string, popout: boolean, onOpen: (path: string)
   );
   return {
     locked,
-    ask: () => {
-      if (!whyNoSubPage(path)) setAsking(true);
-    },
+    ask,
     banner,
     dialog,
   };

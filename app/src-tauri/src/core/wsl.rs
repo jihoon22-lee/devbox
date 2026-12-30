@@ -2,6 +2,24 @@
 mod tests {
     use super::*;
     #[test]
+    fn saved_choice_is_not_rewritten_and_a_new_choice_preserves_other_updates() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("settings.json");
+        let original = br#"{ "distro": "Ubuntu", "autostart": false }"#;
+        std::fs::write(&file, original).unwrap();
+        let saved = crate::core::settings::load(&file).unwrap();
+        remember_choice(&file, saved.distro.as_deref(), "Ubuntu").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), original);
+
+        // The settings page saved another field after supervision read it.
+        crate::core::settings::update(&file, |s| s.autostart = true).unwrap();
+        remember_choice(&file, saved.distro.as_deref(), "Debian").unwrap();
+        let latest = crate::core::settings::load(&file).unwrap();
+        assert_eq!(latest.distro.as_deref(), Some("Debian"));
+        assert!(latest.autostart);
+    }
+
+    #[test]
     fn decode_bom_short_and_partial_utf16() {
         assert_eq!(decode_output(&[255, 254, 65, 0, 66]), "A�");
         let text = "Wsl/Service/WSL_E_DISTRO_NOT_FOUND\r\n";
@@ -75,6 +93,20 @@ pub fn pick(list: &[Distro], saved: Option<&str>) -> Option<String> {
         _ => None,
     }
 }
+
+/// Avoid replacing and syncing settings.json when the persisted choice is
+/// still in use. For a change, update the latest settings under their lock.
+pub fn remember_choice(
+    path: &std::path::Path,
+    saved: Option<&str>,
+    selected: &str,
+) -> std::io::Result<()> {
+    if saved == Some(selected) {
+        return Ok(());
+    }
+    super::settings::update(path, |settings| settings.distro = Some(selected.to_owned()))
+}
+
 pub fn decode_output(bytes: &[u8]) -> String {
     let bom = bytes.starts_with(&[255, 254]);
     let utf16 = bom

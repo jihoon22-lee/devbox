@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { defineConfig } from "vite";
-import config from "../vite.config";
+import config, { entries } from "../vite.config";
 import { bindings, modules } from "./app-bundle";
 
 const cacheDir = process.env.DEVBOX_E2E_VITE_CACHE;
@@ -16,6 +16,6 @@ export default defineConfig({
     outDir: join(cacheDir, "site"),
     emptyOutDir: false,
     manifest: "manifest.json",
-    rollupOptions: { input: ["index.html", ...modules], preserveEntrySignatures: "strict" },
+    rollupOptions: { input: [...entries, ...modules], preserveEntrySignatures: "strict" },
   },
 });
