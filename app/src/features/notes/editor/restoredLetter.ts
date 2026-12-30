@@ -111,14 +111,7 @@ export const restoredLetter = plugin((view) => {
     destroy: release,
     scrollTo(range: SelectionRange) {
       release();
-      if (!sources.has(range)) return;
-      initial = { range };
-      // EditorHost flushes the effect synchronously. Record the result before control returns to the user.
-      view.requestMeasure({
-        read() {
-          if (initial?.range === range) initial.scroll = scrollDOM.scrollTop;
-        },
-      });
+      if (sources.has(range)) initial = { range };
     },
     keep(letter: PlacedLetter, focus: boolean, miss?: number) {
       const scroll = scrollDOM.scrollTop;
@@ -147,6 +140,9 @@ export const restoredLetter = plugin((view) => {
       }
     },
     afterLayout(parsed: boolean, heightChanged: boolean) {
+      // The update listener runs after CodeMirror anchors the viewport. A measure read is too early.
+      // Keep only the first offset so a later resize cannot hide a user scroll.
+      if (!parsed && initial) initial.scroll ??= scrollDOM.scrollTop;
       if (measuring || (!put && !heightChanged)) return;
       // A database or picture can grow between the top line and the restored cursor
       // without a new parse. A borrowed reading position has no cursor to follow.

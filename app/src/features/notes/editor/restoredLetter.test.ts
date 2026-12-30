@@ -120,6 +120,13 @@ test.each([
 test.each([
   ["apply", 1.25],
   ["apply", 1.5],
+  ["anchor", 1.25],
+  ["anchor", 1.5],
+  ["anchorScroll", 1.25],
+  ["anchorScrollAgain", 1.25],
+  ["anchorWheel", 1.25],
+  ["anchorSelection", 1.25],
+  ["anchorComposing", 1.25],
   ["ordinary", 1.25],
   ["late", 1.25],
   ["wrong", 1.25],
@@ -130,14 +137,30 @@ test.each([
   ["selection", 1.25],
   ["composing", 1.25],
 ] as const)("the first source cursor after a long jump (%s, zoom %s)", async (action, zoom) => {
-  const before = "위\n".repeat(1000);
+  const anchor = action.startsWith("anchor");
+  const before = anchor ? "위\n".repeat(963) + "\n![그림](a.png)\n\n" + "위\n".repeat(34) : "위\n".repeat(1000);
+  let extra = 0;
+  let early = 0;
+  // The picture above the viewport grows during the jump. CodeMirror keeps its first visible line
+  // in place after the measure read. Observe that read without handling the scroll ourselves.
+  const picture = EditorView.scrollHandler.of((view) => {
+    if (anchor) {
+      extra = 24;
+      view.requestMeasure({
+        read() {
+          early = view.scrollDOM.scrollTop;
+        },
+      });
+    }
+    return false;
+  });
   const pos = before.length;
   const doc = before + "여기\n" + "아래\n".repeat(150);
   const slot = new Compartment();
   const state = EditorState.create({
     doc,
     selection: { anchor: pos },
-    extensions: [language, watchComposition, slot.of([])],
+    extensions: [language, watchComposition, slot.of([]), picture],
   });
   ensureSyntaxTree(state, doc.length, 5000);
   const view = new EditorView({ parent: document.body, state: state.update({}).state });
@@ -147,9 +170,9 @@ test.each([
     contentDOM.style.padding = "0";
     scrollDOM.style.position = "fixed";
     // The font changes in edit mode. The scroller's rounded offsetHeight changes the scale of a long jump.
-    const line = () => (slot.get(view.state) === editLayer ? 24 : 14);
-    const height = () => line() * state.doc.lines;
-    const letter = () => (line() * 1000 + 2 - scrollDOM.scrollTop) * zoom;
+    const line = () => (!anchor && slot.get(view.state) === editLayer ? 24 : 14);
+    const height = () => line() * state.doc.lines + extra;
+    const letter = () => (line() * 1000 + 2 + extra - scrollDOM.scrollTop) * zoom;
     Object.defineProperties(scrollDOM, {
       clientHeight: { value: 647 },
       offsetHeight: { value: 647 },
@@ -160,6 +183,7 @@ test.each([
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       if (this === scrollDOM) return new DOMRect(0, 0, 600, zoom === 1.25 ? 809 : 970);
       if (this === contentDOM) return new DOMRect(0, -scrollDOM.scrollTop * zoom, 600, height() * zoom);
+      if (this.classList.contains("cm-note-picture")) return new DOMRect(0, 0, 600, (14 + extra) * zoom);
       return new DOMRect(0, 0, 600, line() * zoom);
     });
     vi.spyOn(Range.prototype, "getClientRects").mockImplementation(function (this: Range) {
@@ -177,15 +201,27 @@ test.each([
     if (action === "replaced") effects.push(placeEffect(place));
     view.dispatch({ effects });
     view.lineBlockAtHeight(0);
+    if (anchor) {
+      expect(contentDOM.querySelector(".cm-note-picture")).not.toBeNull();
+      expect(scrollDOM.scrollTop - early).toBeCloseTo(extra);
+    }
     expect(Math.abs(letter() - place.y)).toBeGreaterThan(1.5);
-    if (action === "scroll") scrollDOM.scrollTop += 1;
-    if (action === "wheel") scrollDOM.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
-    if (action === "selection") view.dispatch({ selection: { anchor: pos } });
-    if (action === "composing") contentDOM.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    if (action === "scroll" || action.startsWith("anchorScroll")) scrollDOM.scrollTop += 1;
+    if (action === "anchorScrollAgain") {
+      // A second measurement must not adopt a user's scroll as the automatic correction.
+      contentDOM.style.paddingBottom = "6px";
+      view.requestMeasure();
+      view.lineBlockAtHeight(0);
+    }
+    if (action === "wheel" || action === "anchorWheel")
+      scrollDOM.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    if (action === "selection" || action === "anchorSelection") view.dispatch({ selection: { anchor: pos } });
+    if (action === "composing" || action === "anchorComposing")
+      contentDOM.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
     const arrived = scrollDOM.scrollTop;
     if (action === "late") await Promise.resolve();
     keepPlace(view, place);
-    if (action === "apply") {
+    if (action === "apply" || action === "anchor") {
       expect(Math.abs(letter() - place.y)).toBeLessThanOrEqual(1);
       expect(editorPlace(view)).toEqual(place);
       scrollDOM.scrollTop += 8;
