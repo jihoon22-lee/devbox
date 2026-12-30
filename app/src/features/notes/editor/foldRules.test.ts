@@ -4,12 +4,16 @@ import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorState, type TransactionSpec } from "@codemirror/state";
 import { EditorView, keymap, runScopeHandlers } from "@codemirror/view";
 import { expect, test } from "vitest";
+import { codeColors } from "../../../ui/code/theme";
+import { documentId, layerSlot, withLayer } from "../../documents/editorLayer";
 import { inLine, lines } from "../blocks/test-notes";
 import { noteLanguage } from "../markdown/language";
 import { blocks, hiddenFolds } from "./blocks";
 import { foldRules } from "./foldRules";
-import { foldAt, folding } from "./folds";
+import { foldAt, folding, folds } from "./folds";
+import { held } from "./held";
 import { editLayer } from "./index";
+import { placed } from "./touch";
 
 const language = await noteLanguage();
 const NOTE = "글⏎⏎# 가⏎하나⏎⏎둘⏎# 나⏎셋⏎";
@@ -52,6 +56,35 @@ test("a multiline search ending at EOF reveals nested folds until an ordinary se
   expect(hiddenFolds(hit)).toEqual([]);
   expect(hiddenFolds(hit.update({}).state)).toEqual([]);
   expect(hiddenFolds(hit.update({ selection, userEvent: "select" }).state)).toMatchObject([{ at: LINE }]);
+});
+
+test("a source search reveals only its current hit until a new selection, edit or fold", () => {
+  const doc = lines("# 가⏎본문⏎# 나⏎끝");
+  const second = doc.indexOf("# 나");
+  const state = EditorState.create({
+    doc,
+    extensions: [language, history(), documentId.of("source-search"), folds, held, placed, layerSlot.of(codeColors)],
+  });
+  ensureSyntaxTree(state, doc.length, 5000);
+  let edit = withLayer(state.update({}).state, editLayer);
+  for (const at of [0, second]) edit = edit.update(folding(edit, foldAt(edit, at)!, true)).state;
+  const hidden = (state: EditorState) => hiddenFolds(withLayer(state, editLayer)).map((fold) => fold.at);
+  expect(hidden(edit)).toEqual([0, second]);
+
+  const source = withLayer(edit, undefined);
+  const first = { anchor: 2, head: second - 1 };
+  const hit = source.update({ selection: first, userEvent: "select.search" }).state;
+  expect(hidden(hit)).toEqual([second]);
+  const next = hit.update({ selection: { anchor: second + 2, head: doc.length }, userEvent: "select.search" }).state;
+  expect(hidden(next)).toEqual([0]);
+  expect(hidden(hit.update({ selection: first, userEvent: "select" }).state)).toEqual([0, second]);
+  expect(hidden(hit.update({ changes: { from: 2, insert: "새" } }).state)).toEqual([0, second + 1]);
+
+  const back = withLayer(hit, editLayer);
+  const opened = back.update(folding(back, foldAt(back, second)!, false)).state;
+  expect(hidden(opened)).toEqual([0]);
+  expect(hidden(withLayer(opened, undefined))).toEqual([0]);
+  expect(opened.doc).toBe(state.doc);
 });
 
 test("an expanded front matter comment has no fold button", () => {

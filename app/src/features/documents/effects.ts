@@ -102,7 +102,10 @@ export function createEffectRunner(deps: EffectDeps) {
     movedTo?: DocKey;
     refresh?: Refresh;
   };
-  const claims = new Map<string, { lost: Set<string>; handoff?: Handoff }>();
+  type Claim = { lost: Set<string>; handoff?: Handoff; superseded?: { leaseId?: string } };
+  const claims = new Map<string, Claim>();
+  // Only the latest outstanding disk query for this open document can publish a base.
+  const reads = new Map<string, symbol>();
   let replaying: Promise<Map<string, Promise<void>>> | undefined;
   const track = (work: Promise<unknown>, owners?: Owners) => {
     pending.set(work, owners);
@@ -125,14 +128,16 @@ export function createEffectRunner(deps: EffectDeps) {
     handoff?: Handoff,
   ): Promise<void> {
     const lost = new Set<string>();
-    claims.set(id, { lost, handoff });
-    const current = () => claims.get(id)?.lost === lost;
+    const request: Claim = { lost, handoff };
+    claims.set(id, request);
+    const current = () => claims.get(id) === request;
     try {
       if (moved) await moved;
       if (replaying) await (await replaying).get(keyId(e.key));
       if (!current() || (handoff && !handoff.current())) return;
       let verifyBy = handoff ? Math.min(handoff.expires, Date.now() + noteHandoffTimeout) : Infinity;
       const params = { key: e.key, policy: e.policy, windowId: deps.windowId };
+      const previousRead = reads.get(id);
       const claimed = await client.call(e.take ? "documents.take" : "documents.claim", params);
       const revoked = () => !!claimed.leaseId && lost.has(claimed.leaseId);
       const active = () => current() && !revoked();
@@ -202,11 +207,28 @@ export function createEffectRunner(deps: EffectDeps) {
       }
       // Observe the successor without taking its lease back.
       if (revoked()) return claim(id, { ...e, take: false });
+      // Opening and reconnecting can observe a change before we have a lease.
+      // Never compare or retire a draft against that outdated disk snapshot.
+      if (request.superseded) {
+        if (
+          !claimed.leaseId ||
+          claimed.leaseId !== request.superseded.leaseId ||
+          claimed.journal ||
+          deps.acceptsOffline(id)
+        )
+          return claim(id, { ...e, take: false });
+        // A journal refresh on our existing lease only needs fresh disk bytes.
+        return dispatch(id, { type: "resync" });
+      }
+      const supersededRead = previousRead && reads.get(id) === previousRead;
+      if (supersededRead) reads.delete(id);
       if (claimed.leaseId && !handoff && deps.acceptsOffline(id) && retained.has(keyId(e.key))) {
         if (offline === undefined) return dispatch(id, { type: "claimed", claimed, retained: true });
         retained.delete(keyId(e.key));
       }
       dispatch(id, { type: "claimed", claimed, offline });
+      // A claim can preserve the local draft and still need the disk side of a conflict.
+      if (supersededRead && current() && !reads.has(id)) dispatch(id, { type: "resync" });
     } catch (error) {
       if (handoff && !current()) handoff.progress?.("unconfirmed");
       if (current() && !handoff) dispatch(id, { type: "claimFailed", code: codeOf(error) });
@@ -315,6 +337,8 @@ export function createEffectRunner(deps: EffectDeps) {
       case "offlineJournal":
         return keepOffline(e);
       case "readDisk": {
+        const request = Symbol();
+        reads.set(id, request);
         const handoff = claims.get(id)?.handoff;
         let read: Refresh | undefined;
         if (handoff) {
@@ -329,12 +353,14 @@ export function createEffectRunner(deps: EffectDeps) {
         }
         try {
           const disk = await client.call("documents.read", { key: e.key, policy: e.policy });
+          if (reads.get(id) !== request) return;
           if (handoff && (claims.get(id)?.handoff !== handoff || handoff.refresh !== read || handoff.movedTo)) return;
           if (read) read.rev = disk.text === null || disk.readOnly ? null : disk.rev;
           dispatch(id, { type: "diskLoaded", rev: disk.rev, text: disk.text, readOnly: disk.readOnly });
         } catch {
           // A failed refresh leaves its revision unknown and cannot confirm a handoff.
         } finally {
+          if (reads.get(id) === request) reads.delete(id);
           read?.finish();
         }
         return;
@@ -372,6 +398,7 @@ export function createEffectRunner(deps: EffectDeps) {
     },
     cancelClaims() {
       connectionId = Symbol();
+      reads.clear();
       for (const pending of claims.values()) pending.handoff?.refresh?.finish();
       claims.clear();
     },
@@ -381,6 +408,25 @@ export function createEffectRunner(deps: EffectDeps) {
     stillLeased,
     receivingHandoff(id: string) {
       return !!claims.get(id)?.handoff;
+    },
+    beforePublish(doc: Doc, event: DocEvent, next: Doc) {
+      const request = claims.get(doc.id);
+      if (next.state === "Closed") {
+        reads.delete(doc.id);
+        // The handoff still owns the return of a provisional lease.
+        if (!request?.handoff) claims.delete(doc.id);
+        return;
+      }
+      const saved = event.type === "saveOk" && next !== doc;
+      // A revert to our current bytes may supersede a lookup without starting another.
+      if (saved || event.type === "external") reads.delete(doc.id);
+      if (
+        request &&
+        !request.handoff &&
+        (saved || event.type === "external" || event.type === "diskLoaded" || event.type === "resync")
+      ) {
+        request.superseded = { leaseId: doc.leaseId };
+      }
     },
     renew(leased: { id: string; leaseId: string }[]) {
       if (!leased.length || client.state !== "ready") return;
@@ -400,12 +446,15 @@ export function createEffectRunner(deps: EffectDeps) {
     moveClaim(doc: Doc, key: DocKey, moved: Promise<void>) {
       // Invalidate old-path lookups immediately. A rename preserves the daemon lease,
       // so recheck the new path after the device move without taking a successor's lease.
+      const refreshing = reads.delete(doc.id);
       const pending = claims.get(doc.id);
       if (pending?.handoff) {
         pending.handoff.movedTo = key;
         pending.handoff.refresh?.finish();
       } else if (pending || reopenAfterMove(doc)) {
         track(claim(doc.id, { type: "claim", key, policy: doc.policy, take: false }, moved), doc.id);
+      } else if (refreshing) {
+        dispatch(doc.id, { type: "resync" });
       }
     },
     claimForHandoff(doc: Doc, handoff: Handoff) {
