@@ -18,6 +18,8 @@ import { resetWorkbench } from "../workbench/store";
 import { useCommands } from "./commands";
 import { NativeQuitPreparation } from "./NativeQuitPreparation";
 import { Shell } from "./Shell";
+// Load the real editor module before timing popout readiness and the native close handler.
+import "../features/notes/NoteBody";
 
 const native = vi.hoisted(() => ({
   label: "",

@@ -29,6 +29,8 @@ import {
   wire,
 } from "./test-documents";
 import { checkLayout } from "./test-layout";
+// Keep the first editor transform outside the wait for an editable pane.
+import "../features/notes/NoteBody";
 
 setUpNotes();
 
