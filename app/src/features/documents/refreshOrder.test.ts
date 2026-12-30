@@ -47,6 +47,102 @@ function deferRead() {
   return gate.resume;
 }
 
+function deferClaim() {
+  const gate = hold();
+  const send = daemon.call.bind(daemon);
+  let pending = true;
+  vi.spyOn(daemon, "call").mockImplementation(async (method, params) => {
+    const response = await send(method, params);
+    if (pending && method === "documents.claim") {
+      pending = false;
+      await gate.wait;
+    }
+    return response;
+  });
+  return gate.resume;
+}
+
+test("a rename while reconnecting keeps both sides of a pending comparison", async () => {
+  const resume = deferRead();
+  store().edit(key, prefix + "local");
+  const rev = daemon.write(key, prefix + "external");
+  daemon.emit("documents.changed", { key, rev });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(doc().state).toBe("Conflict");
+  expect(doc().disk).toBeUndefined();
+  store().dispatch(doc().id, { type: "reconnected" });
+  const to = { ...key, path: "moved.md" };
+  daemon.move(key, to);
+  resume();
+  await store().settled();
+  expect(store().find(to)).toMatchObject({
+    state: "Conflict",
+    text: prefix + "local",
+    disk: { rev, text: prefix + "external" },
+  });
+  store().resolve(to, "disk");
+  await store().settled();
+  expect(store().find(to)).toMatchObject({ state: "Clean", text: prefix + "external", diskRev: rev });
+});
+
+test("a reconnect reply cannot revert a later disk read while the previous lease is cleared", async () => {
+  const resume = deferClaim();
+  store().dispatch(doc().id, { type: "reconnected" });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(doc().leaseId).toBeUndefined();
+  const rev = daemon.write(key, prefix + "changed");
+  daemon.emit("documents.changed", { key, rev });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(doc().diskRev).toEqual(rev);
+  resume();
+  await store().settled();
+  expect(doc()).toMatchObject({ state: "Clean", text: prefix + "changed", diskRev: rev });
+  expect(daemon.leases.has(doc().leaseId!)).toBe(true);
+  expect(daemon.count("documents.take")).toBe(0);
+});
+
+test.each([true, false])(
+  "a claimed comparison distinguishes deletion from an empty file (deleted %s)",
+  async (deleted) => {
+    store().edit(key, prefix + "local");
+    daemon.emit("documents.changed", { key, rev: daemon.write(key, "external") });
+    await store().settled();
+    expect(doc().state).toBe("Conflict");
+    if (deleted) daemon.files.delete(keyId(key));
+    else daemon.write(key, "");
+    store().dispatch(doc().id, { type: "reconnected" });
+    await store().settled();
+    expect(doc().disk?.text).toBe(deleted ? null : "");
+    store().resolve(key, "disk");
+    await store().settled();
+    expect(doc()).toMatchObject(deleted ? { state: "Conflict", text: prefix + "local" } : { state: "Clean", text: "" });
+    if (deleted) expect(daemon.count("documents.journal_drop")).toBe(0);
+  },
+);
+
+test.each(["changed", "resync"])("opening across %s cannot drop a draft matching only the old disk", async (event) => {
+  const opening = { ...key, path: "opening.md" };
+  const draft = { kind: "draft", seq: 1, text: "earlier", baseRev: daemon.write(opening, "earlier") } as const;
+  await journal.put(opening, draft);
+  const resume = deferClaim();
+  store().open(opening, { kind: "note" });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(store().find(opening)?.state).toBe("Loading");
+  const rev = daemon.write(opening, "other");
+  if (event === "changed") daemon.emit("documents.changed", { key: opening, rev });
+  else daemon.resync();
+  resume();
+  await store().settled();
+  expect(await journal.get(opening)).toEqual(draft);
+  expect(store().find(opening)).toMatchObject({
+    state: "Recovering",
+    text: "other",
+    diskRev: rev,
+    recovery: { text: draft.text },
+  });
+  expect(daemon.count("documents.journal_drop")).toBe(0);
+});
+
 test("a read started before Delete cannot restore the previous saved body over its acknowledgement", async () => {
   const resume = deferRead();
   daemon.resync();

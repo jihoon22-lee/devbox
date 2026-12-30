@@ -102,7 +102,7 @@ export function createEffectRunner(deps: EffectDeps) {
     movedTo?: DocKey;
     refresh?: Refresh;
   };
-  type Claim = { lost: Set<string>; handoff?: Handoff; supersededLease?: string };
+  type Claim = { lost: Set<string>; handoff?: Handoff; superseded?: { leaseId?: string } };
   const claims = new Map<string, Claim>();
   // Only the latest outstanding disk query for this open document can publish a base.
   const reads = new Map<string, symbol>();
@@ -207,10 +207,17 @@ export function createEffectRunner(deps: EffectDeps) {
       }
       // Observe the successor without taking its lease back.
       if (revoked()) return claim(id, { ...e, take: false });
-      // A journal refresh can claim the editor's existing lease. Recheck its
-      // snapshot if a save or external edit overtook it during the device lookup.
-      if (!handoff && claimed.leaseId && request.supersededLease === claimed.leaseId) {
-        if (claimed.journal || deps.acceptsOffline(id)) return claim(id, { ...e, take: false });
+      // Opening and reconnecting can observe a change before we have a lease.
+      // Never compare or retire a draft against that outdated disk snapshot.
+      if (request.superseded) {
+        if (
+          !claimed.leaseId ||
+          claimed.leaseId !== request.superseded.leaseId ||
+          claimed.journal ||
+          deps.acceptsOffline(id)
+        )
+          return claim(id, { ...e, take: false });
+        // A journal refresh on our existing lease only needs fresh disk bytes.
         return dispatch(id, { type: "resync" });
       }
       const supersededRead = previousRead && reads.get(id) === previousRead;
@@ -413,8 +420,12 @@ export function createEffectRunner(deps: EffectDeps) {
       const saved = event.type === "saveOk" && next !== doc;
       // A revert to our current bytes may supersede a lookup without starting another.
       if (saved || event.type === "external") reads.delete(doc.id);
-      if (request && doc.leaseId && (saved || event.type === "external" || event.type === "diskLoaded")) {
-        request.supersededLease = doc.leaseId;
+      if (
+        request &&
+        !request.handoff &&
+        (saved || event.type === "external" || event.type === "diskLoaded" || event.type === "resync")
+      ) {
+        request.superseded = { leaseId: doc.leaseId };
       }
     },
     renew(leased: { id: string; leaseId: string }[]) {
