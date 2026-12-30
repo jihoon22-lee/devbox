@@ -179,16 +179,22 @@ test("a five-second container poll drops the missing choice before another log s
   renderSection(<></>, { client: wire.client });
   act(() => void openTarget({ kind: "run", id: runFixture.id }));
   await advance();
+  // The router has mounted the pane. Its import runs outside the fake clock.
+  await act(async () => vi.dynamicImportSettled());
   await advance();
+  const opened = wire.requests("logs.open").length;
+  expect(opened).toBeGreaterThan(0);
   toggle();
   change("소스 종류", "container");
   await advance();
   const old = wire.containers[0]!;
   change("컨테이너 선택", old.id);
-  const opened = wire.requests("logs.open").length;
-  expect(opened).toBeGreaterThan(0);
+  expect(screen.getByLabelText("컨테이너 선택")).toHaveValue(old.id);
+  expect(submit()).toBeEnabled();
+  expect(wire.requests("runtime.containers")).toHaveLength(1);
   wire.containers = [{ ...old, id: "b".repeat(64), name: "replacement" }];
   await advance(5000);
+  expect(wire.requests("runtime.containers")).toHaveLength(2);
   expect(screen.getByRole("option", { name: /replacement/ })).toBeVisible();
   expect(screen.getByLabelText("컨테이너 선택")).toHaveValue("");
   fireEvent.submit(submit().form!);
