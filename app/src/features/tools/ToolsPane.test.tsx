@@ -170,7 +170,7 @@ it("a collection click from before quit cannot replace a new name draft after ro
   } finally {
     await act(async () => owner.abort());
   }
-  fireEvent.click(screen.getByRole("button", { name: "새 요청으로 저장" }));
+  fireEvent.click(await screen.findByRole("button", { name: "새 요청으로 저장" }));
   const input = screen.getByLabelText("요청 이름");
   fireEvent.change(input, { target: { value: "after rollback" } });
   await act(async () => finish());
@@ -204,7 +204,7 @@ it.each(["edited", "composing"])("a route retry cannot discard a new name (%s)",
     await act(async () => owner.abort());
   }
   expect(backend.read).toHaveBeenCalledOnce();
-  fireEvent.click(screen.getByRole("button", { name: "새 요청으로 저장" }));
+  fireEvent.click(await screen.findByRole("button", { name: "새 요청으로 저장" }));
   const name = screen.getByLabelText("요청 이름");
   if (mode === "edited") fireEvent.change(name, { target: { value: "new name" } });
   else fireEvent.compositionStart(name);
