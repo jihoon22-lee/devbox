@@ -396,6 +396,47 @@ test("an inactive external reload updates the cached state and remains undoable 
   expect(docs().find(a)).toMatchObject({ state: "Dirty", text: "alpha" });
 });
 
+test("a late disk reply cannot insert a new undo step after saving Delete", async () => {
+  render(<EditorHost docKey={a} />);
+  const { content, view } = editor();
+  const replace = (insert: string) =>
+    act(() =>
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert },
+        annotations: isolateHistory.of("full"),
+      }),
+    );
+  replace("x");
+  await act(async () => {
+    docs().save(a);
+    await docs().settled();
+  });
+  let deliver!: () => void;
+  const held = new Promise<void>((resolve) => {
+    deliver = resolve;
+  });
+  const send = daemon.call.bind(daemon);
+  vi.spyOn(daemon, "call").mockImplementationOnce(async (method, params) => {
+    const answer = await send(method, params);
+    await held;
+    return answer;
+  });
+  docs().dispatch(docs().find(a)!.id, { type: "resync" });
+  expect(daemon.count("documents.read")).toBe(1);
+  undo(content);
+  expect(editorText(view.state)).toBe("alpha");
+  replace("");
+  await act(async () => docs().save(a));
+  expect(docs().find(a)).toMatchObject({ state: "Clean", text: "" });
+  await act(async () => {
+    deliver();
+    await docs().settled();
+  });
+  const beforeUndo = editorText(view.state);
+  undo(content);
+  expect([beforeUndo, editorText(view.state)]).toEqual(["", "alpha"]);
+});
+
 test("the per-document state survives the StrictMode effect remount", () => {
   const rendered = render(
     <StrictMode>

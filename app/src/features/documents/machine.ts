@@ -515,7 +515,7 @@ export function reduce(d: Doc, e: DocEvent): Step {
     case "journalFailed":
       if (staleLease(d, e.leaseId)) return out(d);
       if (e.code === "documents.lease_lost") return loseLease(d, e.reason ?? "expired");
-      if (!EDITING.has(d.state)) return out(d);
+      if (!EDITING.has(d.state) || (e.code === "documents.stale_journal" && e.seq <= d.savedSeq)) return out(d);
       if (e.code === "documents.stale_journal") {
         // Another lease wrote a higher seq: keep the edit on this device and reseed from a claim.
         const kept = drafts.offline(d);
