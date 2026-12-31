@@ -24,6 +24,8 @@ import { NotesSession } from "./session";
 import { showNotes } from "./test-pane";
 import { noteSelection } from "./test-selection";
 import { NotesWire } from "./test-wire";
+// Load the editor module before measuring when an opened note becomes editable.
+import "./NoteBody";
 
 const a = { root: "vault", path: "a.md" };
 const b = { root: "vault", path: "b.md" };

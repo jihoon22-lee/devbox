@@ -198,6 +198,7 @@ async fn a_crlf_file_is_marked_in_the_text_the_document_reads() -> T {
     let out = n
         .svc
         .render(RenderNote {
+            check_images: None,
             path: Some("note.md".into()),
             text: None,
         })
@@ -385,6 +386,7 @@ async fn a_long_render_leaves_the_daemon_answering() -> T {
     let n = fixture(&[("note.md", "x\n")]).await;
     let text = "글 [^1] **굵게** `code`\n\n".repeat(4_000);
     let render = n.svc.render(RenderNote {
+        check_images: None,
         path: None,
         text: Some(text),
     });

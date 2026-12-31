@@ -21,7 +21,10 @@ type Result = { svg: DocumentFragment } | { refused: string };
 let ready = Promise.resolve();
 let rendering = false;
 
-export async function drawDiagram(source: string): Promise<Result> {
+export function drawDiagram(source: string, signal: AbortSignal): Promise<Result | undefined>;
+export function drawDiagram(source: string): Promise<Result>;
+export async function drawDiagram(source: string, signal?: AbortSignal): Promise<Result | undefined> {
+  if (signal?.aborted) return;
   if (!networkFreeDiagram(source)) return { refused: NETWORK_BLOCKED };
   let board: HTMLElement | undefined;
   let expired = false;
@@ -34,10 +37,14 @@ export async function drawDiagram(source: string): Promise<Result> {
     }, 10000);
   });
   const previous = ready;
-  const draw = async (): Promise<Result> => {
+  const draw = async (): Promise<Result | undefined> => {
+    // Never release the shared queue while a previous render is still
+    // active. Retired readers skip their turn once it reaches them.
     await previous;
+    if (signal?.aborted) return;
     if (expired) return timeout;
     const { default: mermaid } = await import("mermaid");
+    if (signal?.aborted) return;
     if (expired) return timeout;
     mermaid.initialize({
       startOnLoad: false,
@@ -54,6 +61,7 @@ export async function drawDiagram(source: string): Promise<Result> {
     if (!recover) rendering = true;
     try {
       const { svg } = await (recover || mermaid).render(id, source, board);
+      if (signal?.aborted) return;
       return expired ? timeout : { svg: sanitizeDiagram(svg) };
     } finally {
       if (!recover) rendering = false;

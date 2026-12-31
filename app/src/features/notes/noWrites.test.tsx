@@ -15,6 +15,8 @@ import { NoteView } from "./NoteView";
 import { noteKey } from "./notePaths";
 import { NotesSession } from "./session";
 import { databasePage, NotesWire } from "./test-wire";
+// Prepare the real editor before checking that viewing a note never writes to it.
+import "./NoteBody";
 
 // jsdom has no canvas or window scrolling. The browser tests cover both.
 vi.hoisted(() => {

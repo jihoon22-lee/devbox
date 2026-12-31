@@ -268,6 +268,75 @@ test("leaving a queued section skips its renderer and returning draws only the c
   expect(view.container.querySelectorAll(".mermaid-block svg")).toHaveLength(2);
 });
 
+test.each(["unwatch", "stop"])("retired diagrams skip Mermaid after waiting (%s)", async (retire) => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.stubGlobal("IntersectionObserver", undefined);
+  draw.mockImplementationOnce(later(300));
+  const page = document.body.appendChild(document.createElement("main"));
+  const count = document.body.childElementCount;
+  const reader = (index: number) => {
+    const viewport = page.appendChild(document.createElement("section"));
+    const host = viewport.appendChild(document.createElement("div"));
+    const block = host.appendChild(document.createElement("div"));
+    block.className = "mermaid-block";
+    block.dataset.idx = String(index);
+    const drawings = readDiagrams(host, mermaid, true, trackReadingEnd(host));
+    return { block, unwatch: drawings.watch(host)!, stop: drawings.stop };
+  };
+  // Each reader has started its own drain. Only the first can enter Mermaid.
+  const first = reader(0);
+  const retired = reader(1);
+  const last = reader(2);
+  try {
+    await vi.advanceTimersByTimeAsync(1);
+    const started = draw.mock.calls.map(([, source]) => source);
+    const boards = document.body.childElementCount - count;
+    if (retire === "unwatch") retired.unwatch();
+    else retired.stop();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(started).toEqual([mermaid[0]]);
+    expect(boards).toBe(1);
+    expect(document.body.childElementCount).toBe(count);
+    expect(first.block.querySelector("svg")).toHaveTextContent("완료");
+    expect(retired.block).toBeEmptyDOMElement();
+    expect(last.block.querySelector("svg")).toHaveTextContent("그림");
+    expect(draw.mock.calls.map(([, source]) => source)).toEqual([mermaid[0], mermaid[2]]);
+  } finally {
+    first.stop();
+    retired.stop();
+    last.stop();
+    page.remove();
+  }
+});
+
+test("retiring a running diagram preserves a new watch on the same block", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  draw.mockImplementationOnce(later(300));
+  const host = document.createElement("section");
+  document.createElement("div").append(host);
+  const block = host.appendChild(document.createElement("div"));
+  block.className = "mermaid-block";
+  block.dataset.idx = "0";
+  const drawings = readDiagrams(host, mermaid, false, trackReadingEnd(host));
+  const count = document.body.childElementCount;
+  try {
+    const unwatch = drawings.watch(host)!;
+    await vi.advanceTimersByTimeAsync(1);
+    unwatch();
+    block.dataset.idx = "2";
+    drawings.watch(host);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(draw).toHaveBeenCalledOnce();
+    expect(document.body.childElementCount).toBe(count + 1);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(draw.mock.calls.map(([, source]) => source)).toEqual([mermaid[0], mermaid[2]]);
+    expect(block).toHaveTextContent("그림");
+    expect(document.body.childElementCount).toBe(count);
+  } finally {
+    drawings.stop();
+  }
+});
+
 test("a blocked source remains inert and does not delay the next visible diagram", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const refused = "graph TD; A[<img src=x>]";

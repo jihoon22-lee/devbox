@@ -10,6 +10,7 @@ import { documentText, LARGE_NOTE_LENGTH, sameText } from "../documents/document
 import { activeEditors } from "../documents/editorStates";
 import { editorText } from "../documents/editorText";
 import { useDocuments } from "../documents/store";
+import { type PictureState, readNote } from "./imageRefresh";
 import { inTurn } from "./inTurn";
 import { noteKey } from "./notePaths";
 import { textArrived } from "./noteViews";
@@ -41,6 +42,7 @@ export interface Rendering {
 }
 
 const REST_MS = 250;
+const REUSE_LENGTH = 16 * 1024;
 
 /** The open document at `path` when it is `docId` and has its text. */
 function documentAt(path: string, docId: string | undefined) {
@@ -69,25 +71,34 @@ export function useRendering(
   { on = true, now = false }: { on?: boolean; now?: boolean } = {},
 ): Rendering {
   const { client, state } = useRpcSession();
+  // A close and welcome can be batched into one commit with the same
+  // daemon ID. The previous channel's picture check is no longer live.
+  const generation = client.welcomeCount;
   const online = state === "ready";
   const [shown, setShown] = useState<{
     drawing?: Drawing;
     error?: { docId: string; path: string; text: string };
   }>({});
   const last = useRef<Drawing>(undefined);
-  type Entry = { drawing: Drawing; client: typeof client };
+  type Entry = { drawing: Drawing; client: typeof client; generation: number; pictures?: PictureState };
   const recent = useRef<Entry>(undefined);
   const offline = useKeptRef<Entry | undefined>(now ? "offline-reader" : "offline-preview", undefined);
   // Invalidate, cancel and start requests in the same commit. The first read can then run
   // while useNoteScreen measures the editor. Split previews still wait for a rest.
   useLayoutEffect(() => {
     const entry = recent.current;
-    if (!online || entry?.client !== client || entry.drawing.docId !== docId || entry.drawing.path !== path) {
+    if (
+      !online ||
+      entry?.client !== client ||
+      entry.generation !== generation ||
+      entry.drawing.docId !== docId ||
+      entry.drawing.path !== path
+    ) {
       recent.current = undefined;
     }
     // A displayed note is still editable offline. Only its reuse across modes expires.
     if (last.current?.path !== path || last.current.docId !== docId) last.current = undefined;
-  }, [docId, path, client, online]);
+  }, [docId, path, client, online, generation]);
   const ask = useRef<() => void>(undefined);
 
   useLayoutEffect(() => {
@@ -132,7 +143,7 @@ export function useRendering(
     }
     const turn = inTurn(REST_MS, () => {
       const text = read();
-      if (text === undefined || text === failed) return undefined;
+      if (text === undefined || text === failed || client.welcomeCount !== generation) return undefined;
       if (last.current !== validate && last.current?.text === text && last.current.path === path) {
         // Undo can restore the cached drawing after a different text failed.
         setShown((before) => (before.error ? { drawing: before.drawing } : before));
@@ -141,10 +152,37 @@ export function useRendering(
       const source = now ? undefined : previewSource(docId, text);
       // A cache hit needs no request. All calls in this turn belong to the same reader or preview.
       requests ??= new AbortController();
-      return client.call("notes.render", { path, text }, { signal: requests.signal }).then(
-        (rendered) => {
+      const signal = requests.signal;
+      const keep = now && text.length >= REUSE_LENGTH;
+      const previous =
+        validate && last.current === validate && recent.current?.drawing === validate && validate.text === text
+          ? recent.current
+          : undefined;
+      const current = () =>
+        live &&
+        !signal.aborted &&
+        client.welcomeCount === generation &&
+        client.state === "ready" &&
+        read() === text &&
+        (!previous ||
+          (recent.current === previous && last.current === previous.drawing && previous.drawing.text === text));
+      return readNote(client, path, text, signal, keep && text.includes("!["), previous?.pictures, current).then(
+        (reply) => {
           // The document can have ended, or another one come, in the meantime.
-          if (!live || !documentAt(path, docId) || (validate && read() !== text)) return;
+          if (
+            !reply ||
+            !live ||
+            client.welcomeCount !== generation ||
+            !documentAt(path, docId) ||
+            (validate && !current())
+          )
+            return;
+          if (reply === "current") {
+            validate = undefined;
+            setShown((before) => (before.error ? { drawing: before.drawing } : before));
+            return;
+          }
+          const { rendered, pictures } = reply;
           if (
             validate?.text === text &&
             last.current === validate &&
@@ -152,18 +190,21 @@ export function useRendering(
             validate.rendered.mermaid.length === rendered.mermaid.length &&
             rendered.mermaid.every((source, i) => source === validate?.rendered.mermaid[i])
           ) {
+            // Keep the section layout keyed by the original rendered object,
+            // even if the daemon issued a replacement token for identical bytes.
+            recent.current = keep ? { drawing: validate, client, generation, pictures } : undefined;
             validate = undefined;
             setShown((before) => (before.error ? { drawing: before.drawing } : before));
             return;
           }
           validate = undefined;
           last.current = { docId, path, text, source, rendered, checked: new Map() };
-          recent.current = now && text.length >= 16 * 1024 ? { drawing: last.current, client } : undefined;
+          recent.current = keep ? { drawing: last.current, client, generation, pictures } : undefined;
           setShown({ drawing: last.current });
         },
         (failure) => {
           // For a newer text the next request says how it goes, and after a lost connection the first one.
-          if (!live || read() !== text) return;
+          if (!live || client.welcomeCount !== generation || read() !== text) return;
           const e = failure instanceof RpcError ? failure : new RpcError("internal");
           if (e.code === "connection_lost") return;
           failed = text;
@@ -196,7 +237,7 @@ export function useRendering(
       ask.current = undefined;
       requests?.abort();
     };
-  }, [client, online, path, docId, on, now, offline]);
+  }, [client, generation, online, path, docId, on, now, offline]);
 
   // A move keeps the document and its reading position, but changes relative links and pictures.
   // Forget the old answer even if the note moves back before the next request finishes.
@@ -231,7 +272,7 @@ export function useRendering(
       drawing.text = change.newDoc.toString();
       if (drawing.source) drawing.source = change.newDoc;
       drawing.checked.set(at, checked);
-      if (!online) offline.current = { drawing, client };
+      if (!online) offline.current = { drawing, client, generation };
       view.dispatch(change);
       return true;
     },

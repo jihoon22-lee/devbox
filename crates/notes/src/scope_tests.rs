@@ -26,6 +26,7 @@ async fn notes_io_cannot_follow_final_or_parent_links_to_registered_projects() -
         refused(
             n.svc
                 .render(RenderNote {
+                    check_images: None,
                     path: Some(path.into()),
                     text: None,
                 })

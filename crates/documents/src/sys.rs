@@ -96,12 +96,8 @@ pub(crate) fn read_note_at(dir: &OwnedFd, name: &str) -> Result<Option<DiskFile>
     read_file(dir, name, crate::NOTE_LIMIT, true)
 }
 
-fn read_file(
-    dir: &OwnedFd,
-    name: &str,
-    limit: u64,
-    bounded: bool,
-) -> Result<Option<DiskFile>, SysError> {
+/// Read the size from the very descriptor the caller will consume.
+pub(crate) fn open_regular(dir: &OwnedFd, name: &str) -> Result<Option<(File, u64)>, SysError> {
     let flags =
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOCTTY;
     let fd = match openat(dir, name, flags, Mode::empty()) {
@@ -114,10 +110,21 @@ fn read_file(
     if FileType::from_raw_mode(before.st_mode) != FileType::RegularFile {
         return Err(SysError::NotFile);
     }
-    if bounded && before.st_size as u64 > limit {
+    Ok(Some((File::from(fd), before.st_size as u64)))
+}
+
+fn read_file(
+    dir: &OwnedFd,
+    name: &str,
+    limit: u64,
+    bounded: bool,
+) -> Result<Option<DiskFile>, SysError> {
+    let Some((mut file, size)) = open_regular(dir, name)? else {
+        return Ok(None);
+    };
+    if bounded && size > limit {
         return Err(SysError::NoteTooLarge);
     }
-    let mut file = File::from(fd);
     let (mut hasher, mut kept, mut total) = (Sha256::new(), Vec::new(), 0_u64);
     let mut buf = vec![0_u8; 64 * 1024];
     loop {

@@ -139,9 +139,15 @@ pub(super) fn register(router: Router<Services>) -> Router<Services> {
             notes_on(&s)?;
             s.notes.resolve(p).await
         })
-        .register::<notes::NotesRender, _, _>(|s, _, p| async move {
+        .register::<notes::NotesRender, _, _>(|s, ctx, p| async move {
             notes_on(&s)?;
-            s.notes.render(p).await
+            let owner = ctx.streams.and_then(|streams| streams.generation());
+            s.notes.render_for(p, owner).await
+        })
+        .register::<notes::NotesImagesCurrent, _, _>(|s, ctx, p| async move {
+            notes_on(&s)?;
+            let owner = ctx.streams.and_then(|streams| streams.generation());
+            s.notes.images_current(p, owner).await
         })
         .register::<notes::NotesAttach, _, _>(|s, _, p| async move {
             notes_on(&s)?;

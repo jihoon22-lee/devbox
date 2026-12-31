@@ -190,6 +190,7 @@ async fn note_images_inline_only_from_the_vault() -> T {
     let out = n
         .svc
         .render(RenderNote {
+            check_images: None,
             path: Some("d/note.md".into()),
             text: Some(text.into()),
         })
@@ -211,6 +212,40 @@ async fn note_images_inline_only_from_the_vault() -> T {
 }
 
 #[tokio::test]
+async fn a_large_note_only_returns_an_image_token_on_request() -> T {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Legacy {
+        html: String,
+        mermaid: Vec<String>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Ticket {
+        #[serde(rename = "imageToken")]
+        token: String,
+    }
+
+    let n = fixture(&[("d/note.md", "x\n")]).await;
+    n.write("d/pic.png", png(64));
+    let text = serde_json::to_string(&format!("![p](pic.png)\n\n{}", "x".repeat(64 * 1024)))?;
+    let old: RenderNote =
+        serde_json::from_str(&format!(r#"{{"path":"d/note.md","text":{text}}}"#))?;
+    let old = n.svc.render(old).await.expect("legacy render");
+    let old: Legacy = serde_json::from_slice(&serde_json::to_vec(&old)?)?;
+    assert!(old.html.contains("src=\"data:image/png;base64,"));
+
+    let request: RenderNote = serde_json::from_str(&format!(
+        r#"{{"path":"d/note.md","text":{text},"checkImages":true}}"#
+    ))?;
+    let out = n.svc.render(request).await.expect("opt-in render");
+    assert!(out.html == old.html && out.mermaid == old.mermaid);
+    let ticket: Ticket = serde_json::from_slice(&serde_json::to_vec(&out)?)?;
+    assert!(!ticket.token.trim().is_empty());
+    assert!(!ticket.token.contains("pic.png"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn reading_preserves_offsets_and_blocks_remote_references() -> T {
     let n = fixture(&[("d/note.md", "x\n")]).await;
     n.write("d/asset.png", png(64));
@@ -221,6 +256,7 @@ async fn reading_preserves_offsets_and_blocks_remote_references() -> T {
     let out = n
         .svc
         .render(RenderNote {
+            check_images: None,
             path: Some("d/note.md".into()),
             text: Some(text.into()),
         })
@@ -259,6 +295,7 @@ async fn note_render_marks_images_past_the_budget_and_the_count_limit() -> T {
     let text: String = (0..5).map(|i| format!("![b{i}](big{i}.png)\n\n")).collect();
     let render = |text: String| {
         n.svc.render(RenderNote {
+            check_images: None,
             path: Some("note.md".into()),
             text: Some(text),
         })
@@ -290,6 +327,7 @@ async fn images_resolving_into_another_root_are_not_inlined() -> T {
     let out = n
         .svc
         .render(RenderNote {
+            check_images: None,
             path: Some("d/note.md".into()),
             text: Some("![p](proj.png)".into()),
         })

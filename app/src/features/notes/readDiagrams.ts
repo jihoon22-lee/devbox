@@ -11,7 +11,7 @@ export function readDiagrams(
   const pending = new Set<HTMLElement>();
   const nearby = new Set<HTMLElement>();
   const waiting = new Set<HTMLElement>();
-  let drawing: HTMLElement | undefined;
+  let drawing: { block: HTMLElement; controller: AbortController } | undefined;
   let rest: ReturnType<typeof setTimeout> | undefined;
 
   // Once the window settles, finish the rest of its diagrams too. This
@@ -32,13 +32,15 @@ export function readDiagrams(
       // The viewport can change while a previous background job runs.
       while (nearby.size || waiting.size) {
         const block = (nearby.size ? nearby : waiting).values().next().value!;
-        drawing = block;
+        const controller = new AbortController();
+        drawing = { block, controller };
         nearby.delete(block);
         waiting.delete(block);
         observer?.unobserve(block);
         const source = sources[Number(block.dataset.idx)]!;
-        const result = await drawDiagram(source);
-        if (!pending.delete(block)) continue;
+        const result = await drawDiagram(source, controller.signal);
+        // A block can already be watched again for a later turn.
+        if (controller.signal.aborted || !result || !pending.delete(block)) continue;
         // The reader may have scrolled up while the diagram was drawing.
         const atEnd = end.atEnd();
         if ("svg" in result) block.replaceChildren(result.svg);
@@ -61,7 +63,7 @@ export function readDiagrams(
           (entries) => {
             for (const { target, isIntersecting } of entries) {
               const block = target as HTMLElement;
-              if (block === drawing || !pending.has(block)) continue;
+              if (!pending.has(block) || (block === drawing?.block && !drawing.controller.signal.aborted)) continue;
               if (isIntersecting) nearby.add(block);
               else nearby.delete(block);
             }
@@ -87,6 +89,7 @@ export function readDiagrams(
       else void drain();
       return () => {
         for (const block of blocks) {
+          if (drawing?.block === block) drawing.controller.abort();
           pending.delete(block);
           nearby.delete(block);
           waiting.delete(block);
@@ -97,6 +100,7 @@ export function readDiagrams(
     },
     stop() {
       clearTimeout(rest);
+      drawing?.controller.abort();
       observer?.disconnect();
       pending.clear();
       nearby.clear();

@@ -3,7 +3,8 @@ use super::outbox::{Outbox, Outgoing};
 use bytes::Bytes;
 use devbox_protocol::frame::Frame;
 use devbox_protocol::stream::{
-    Credit, STREAM_WINDOW, StreamEnds, StreamError, StreamOpener, StreamSink, StreamTx,
+    ChannelGeneration, Credit, STREAM_WINDOW, StreamEnds, StreamError, StreamOpener, StreamSink,
+    StreamTx,
 };
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -126,6 +127,10 @@ struct Opener {
     outbox: Arc<Outbox>,
 }
 impl StreamOpener for Opener {
+    fn generation(&self) -> Option<ChannelGeneration> {
+        Some(ChannelGeneration::new(self.generation.clone()))
+    }
+
     fn owns(&self, id: u32) -> bool {
         !self.generation.is_cancelled()
             && self
@@ -188,6 +193,22 @@ mod tests {
         let q = Arc::new(Outbox::default());
         let generation = CancellationToken::new();
         let opener = registry.opener(1, generation.clone(), q.clone());
+        let owner = opener.generation().expect("channel");
+        assert!(owner.active());
+        assert!(
+            registry
+                .opener(1, generation.clone(), q.clone())
+                .generation()
+                .as_ref()
+                == Some(&owner)
+        );
+        assert!(
+            registry
+                .opener(1, CancellationToken::new(), q.clone())
+                .generation()
+                .as_ref()
+                != Some(&owner)
+        );
         let mut stream = opener.open().expect("fixture operation succeeds");
         assert!(opener.owns(stream.id));
         assert!(
@@ -224,6 +245,7 @@ mod tests {
             &b"ok"[..]
         );
         generation.cancel();
+        assert!(!owner.active());
         registry.close_channel(1);
         assert!(opener.open().is_err());
         assert!(!opener.owns(stream.id));

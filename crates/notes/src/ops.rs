@@ -340,11 +340,21 @@ impl NotesService {
     }
 
     pub async fn render(&self, p: RenderNote) -> R<RenderedNote> {
+        self.render_for(p, None).await
+    }
+
+    pub async fn render_for(
+        &self,
+        p: RenderNote,
+        owner: Option<devbox_protocol::stream::ChannelGeneration>,
+    ) -> R<RenderedNote> {
         if let Some(path) = &p.path
             && !vault::valid_note_path(path)
         {
             return invalid();
         }
+        let check_images = p.check_images == Some(true)
+            && p.text.as_ref().is_some_and(|text| text.len() >= 16 * 1024);
         let text = match (p.text, p.path.as_deref()) {
             (Some(text), _) => {
                 if text.contains('\0') {
@@ -376,22 +386,41 @@ impl NotesService {
             .await
             .internal("join note render")?
             .map_err(too_large)?;
-        let (html, mermaid) = match step {
-            Reading::Ready(result) => result,
-            Reading::Load(sources, pending) => {
+        let ((html, mermaid), image_token) = match step {
+            Reading::Ready(result) => (result, None),
+            Reading::Load(sources, mut pending) => {
+                let inputs = p
+                    .path
+                    .as_deref()
+                    .filter(|_| check_images)
+                    .and_then(|path| self.image_inputs(path, &sources, owner));
                 let images = self.load_images(p.path.as_deref(), sources).await;
-                tokio::task::spawn_blocking(move || pending.finish(&images))
-                    .await
-                    .internal("join note render")?
-                    .map_err(too_large)?
+                let (drawing, checked) = tokio::task::spawn_blocking(move || {
+                    let checked = match inputs {
+                        Some(i) => pending.fingerprint(&i, &images)?.map(|hash| (i, hash)),
+                        None => None,
+                    };
+                    pending.finish(&images).map(|drawing| (drawing, checked))
+                })
+                .await
+                .internal("join note render")?
+                .map_err(too_large)?;
+                (
+                    drawing,
+                    checked.and_then(|(i, hash)| self.remember_images(i, hash)),
+                )
             }
         };
-        Ok(RenderedNote { html, mermaid })
+        Ok(RenderedNote {
+            html,
+            mermaid,
+            image_token,
+        })
     }
     /// Loads local images in document order until the inline budget is spent or
     /// [`reading::MAX_IMAGES`] distinct images were seen; every later image gets a `budget`
     /// notice without being read.
-    async fn load_images(
+    pub(crate) async fn load_images(
         &self,
         from: Option<&str>,
         sources: Vec<String>,

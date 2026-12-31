@@ -90,7 +90,11 @@ impl FilesService {
             let (html, mermaid) = render_bounded(body, &loader, Budget::default())
                 .map_err(|_| FilesError::LimitExceeded)?;
             Ok(SourcePreview::Markdown {
-                rendered: RenderedNote { html, mermaid },
+                rendered: RenderedNote {
+                    html,
+                    mermaid,
+                    image_token: None,
+                },
             })
         })
         .await

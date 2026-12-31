@@ -11,6 +11,8 @@ import { usePlaces } from "./notePlace";
 import { PopoutNote } from "./PopoutNote";
 import { NotesSession } from "./session";
 import { NotesWire } from "./test-wire";
+// Prepare the real editor before timing the popout link and its late reply.
+import "./NoteBody";
 
 // jsdom has no layout: what CodeMirror asks of a range.
 Object.defineProperties(Range.prototype, {

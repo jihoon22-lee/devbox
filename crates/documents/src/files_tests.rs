@@ -92,6 +92,40 @@ async fn trashing_an_open_note_keeps_its_lease_and_journal_on_the_old_key() -> T
 }
 
 #[tokio::test]
+async fn oversized_attachments_are_rejected_without_reading_their_contents() -> T {
+    use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
+    let fx = Fx::new();
+    fx.write("pic.png", "12345");
+    let watch = inotify::init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC)?;
+    inotify::add_watch(&watch, fx.vault.join("pic.png"), WatchFlags::ACCESS)?;
+    assert_eq!(
+        domain(fx.svc.read_bytes(&key("pic.png"), 4).await),
+        DocumentsError::TooLarge { limit: 4 }
+    );
+    let mut buffer = [0; 512];
+    assert_eq!(
+        rustix::io::read(&watch, &mut buffer[..]),
+        Err(rustix::io::Errno::WOULDBLOCK)
+    );
+    // A CAS revision still covers the whole file above the byte retention limit.
+    let dir = sys::open_dir(&fx.vault)?;
+    let disk = sys::read_at(&dir, "pic.png", 4)?.expect("present");
+    assert!(disk.bytes.is_none());
+    assert_eq!(disk.rev.size, 5);
+    assert!(rustix::io::read(&watch, &mut buffer[..])? > 0);
+    for limit in [5, u64::MAX] {
+        let (_, bytes) = fx
+            .svc
+            .read_bytes(&key("pic.png"), limit)
+            .await
+            .expect("within limit")
+            .expect("present");
+        assert_eq!(bytes, b"12345");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn bytes_are_created_without_replacing_and_read_within_scope() -> T {
     let fx = Fx::new();
     let png = b"\x89PNG\r\n\x1a\n\0binary\0".to_vec();

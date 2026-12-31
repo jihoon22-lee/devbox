@@ -33,6 +33,8 @@ import {
   viewIn,
   wire,
 } from "./test-documents";
+// Keep the first editor transform outside the wait for an editable pane.
+import "../features/notes/NoteBody";
 
 setUpNotes();
 
