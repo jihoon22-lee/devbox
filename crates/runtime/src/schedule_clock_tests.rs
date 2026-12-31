@@ -116,12 +116,29 @@ async fn a_clock_jump_follows_the_missed_policy() {
                     .await
                     .expect("projects");
             };
-            if !readable {
+            let held = if readable {
+                None
+            } else {
                 list("'unreadable'").await;
-            }
+                Some(clocks.f.runs.owner_lock(&RunOwner::Personal).await)
+            };
+            let before = clocks.reads.load(Ordering::SeqCst);
             clocks.a_minute_after(BASE + 9 * 60 * MINUTE).await;
-            if !readable {
-                clocks.slept(2).await;
+            if let Some(held) = held {
+                // The personal scan blocks after one read. Three new reads mean the project
+                // loop has both started its scan and returned from reading the broken list.
+                until("the broken project list was scanned", async || {
+                    clocks.reads.load(Ordering::SeqCst) >= before + 3
+                })
+                .await;
+                drop(held);
+                // Advancing the retry clock would also advance the personal folder deadline.
+                let only_personal = async || {
+                    clocks.started.load(Ordering::SeqCst) == starts / 2
+                        && claims(&clocks.f).await == [("personal".into(), NOON, outcome)]
+                };
+                let phase = format!("personal {outcome:?} before list repair");
+                until(&phase, only_personal).await;
                 list("0").await;
                 until("the project is read again", async || {
                     clocks.a_second().await;
