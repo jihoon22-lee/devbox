@@ -1,6 +1,6 @@
 # 사용 안내
 
-Devbox 1.1.1 화면을 처음 쓰는 사람을 위한 안내다. 설치와 첫 실행은 [README](../README.md#설치와-첫-실행), 설정 파일은 [설정 파일 안내](config.md), 보안 범위는 [SECURITY](../SECURITY.md)에 있다. 화면에 쓰는 말은 [화면 용어](ui-terms.md)를 따른다.
+Devbox 1.1.1을 처음 쓰는 사람을 위한 안내다. [설치 파일과 릴리스 노트](https://github.com/jihoon22-lee/devbox/releases/tag/v1.1.1)는 GitHub에서 확인한다. 설치와 첫 실행은 [README](../README.md#설치와-첫-실행), 설정 파일은 [설정 파일 안내](config.md), 보안 범위는 [SECURITY](../SECURITY.md)에 있다. 화면에 쓰는 말은 [화면 용어](ui-terms.md)를 따른다.
 
 ## 화면 구성
 

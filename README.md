@@ -6,7 +6,7 @@ Windows 11 + WSL에서 여러 프로젝트를 AI 에이전트와 함께 열고·
 - 이전 소스: [v0.9.0 태그](https://github.com/jihoon22-lee/devbox/tree/v0.9.0). 공개 상태는 GitHub Release에서 확인한다.
 - 설계: [01-design](docs/01-design.md)
 - 진행 원장: [PROGRESS](docs/PROGRESS.md)
-- 이 안내는 1.1.1 기준이다. 설치 파일과 공개 여부는 [GitHub Release](https://github.com/jihoon22-lee/devbox/releases)에서 확인한다.
+- 이 안내는 1.1.1 기준이다. [1.1.1 설치 파일과 릴리스 노트](https://github.com/jihoon22-lee/devbox/releases/tag/v1.1.1)
 - 사용 안내: [docs/guide.md](docs/guide.md). 문서 전체는 아래 [문서](#문서)에 있다.
 - 라이선스: MIT([LICENSE](LICENSE)). 함께 배포하는 서드파티 소프트웨어의 고지는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에 있다. 두 파일은 설치 폴더에도 들어간다.
 
