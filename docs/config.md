@@ -1,6 +1,6 @@
 # 설정 파일
 
-Devbox 1.1.0의 설정 파일은 아래 네 가지다. 경로는 prod 채널 기준이다. accept 채널은 `~/.config/devbox-accept`와 `%LOCALAPPDATA%\io.github.jihoon22lee.devbox.accept`를 쓴다.
+Devbox 1.1.1의 설정 파일은 아래 네 가지다. 경로는 prod 채널 기준이다. accept 채널은 `~/.config/devbox-accept`와 `%LOCALAPPDATA%\io.github.jihoon22lee.devbox.accept`를 쓴다.
 
 | 파일 | 위치 | 담는 것 |
 |---|---|---|
@@ -9,7 +9,7 @@ Devbox 1.1.0의 설정 파일은 아래 네 가지다. 경로는 prod 채널 기
 | `.devbox/devbox.toml` | 각 프로젝트 저장소 | 작업·서비스·예약, 에이전트 작업의 준비·테스트·정리 명령, 시작 구성 |
 | `settings.json` | `%LOCALAPPDATA%\io.github.jihoon22lee.devbox\settings.json` | Windows 앱 설정: 배포판, 전역 단축키, 활동 기록 동의 |
 
-1.0.5에서 올릴 때 기존 설정 파일을 그대로 쓴다. [1.0.5로 돌아가면](guide.md#105로-돌아가기) Devbox는 `[conversations]`를 모르는 영역이라고 알리고 무시한다. `acp`를 적었거나 `hooks = "omp"`인 도구 프로필은 항목 전체를 건너뛴다. 설정 파일은 그대로 남는다.
+1.1.0이나 1.0.5에서 올릴 때 기존 설정 파일을 그대로 쓴다. [1.1.0으로 돌아갈 때](guide.md#110으로-돌아가기)는 변환 전 데이터베이스도 필요하다. [1.0.5로 돌아가면](guide.md#105로-돌아가기) Devbox는 `[conversations]`를 모르는 영역이라고 알리고 무시한다. `acp`를 적었거나 `hooks = "omp"`인 도구 프로필은 항목 전체를 건너뛴다. 설정 파일은 그대로 남는다.
 
 앱을 끄기 전에 설정 → 정보 → 데몬 정보에서 ‘데이터’ 경로를 확인한다. 기본값은 WSL의 `~/.local/share/devbox/prod`다. PC마다 표시된 경로를 쓴다. 개인 작업·서비스·예약은 그 폴더의 `devbox.db`에 있어 설정 파일만 복사하면 옮겨지지 않는다.
 
