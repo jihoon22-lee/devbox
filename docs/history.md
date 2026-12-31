@@ -1,9 +1,13 @@
 # 끝난 계획과 이전 기록
 
-끝난 계획과 줄이기 전 진행 원장을 모았다. v1.1.0 계획을 마쳤고 지금 진행 중인 계획은 없다. 현재 규칙은 [CONVENTIONS](../CONVENTIONS.md), 설계는 [01-design](01-design.md)에 있다. 착수 범위는 사용자 지시와 [PROGRESS §1](PROGRESS.md#1-현재-위치)에서 확인한다. 열린 후속은 [GitHub 이슈](https://github.com/jihoon22-lee/devbox/issues)에서 관리한다.
+끝난 계획과 줄이기 전 진행 원장을 모았다. 현재 규칙은 [CONVENTIONS](../CONVENTIONS.md), 설계는 [01-design](01-design.md)에 있다. 착수 범위는 사용자 지시와 [PROGRESS §1](PROGRESS.md#1-현재-위치)에서 확인한다. 열린 후속은 [GitHub 이슈](https://github.com/jihoon22-lee/devbox/issues)에서 관리한다.
 
 - 원문은 고정 링크로 보거나 저장소에서 `git show <커밋>:<경로>`로 읽는다.
 - 기록의 PASS·FAIL·NOT_RUN은 그 기록이 적은 source SHA의 결과다. 지금 상태로 읽지 않는다.
+
+## v1.1.1 안정화와 공개
+
+[Devbox v1.1.1](https://github.com/jihoon22-lee/devbox/releases/tag/v1.1.1)을 2027-01-01(KST)에 정식으로 공개했다. [릴리스 PR #803](https://github.com/jihoon22-lee/devbox/pull/803)을 병합한 시점의 [진행 원장 전문](https://github.com/jihoon22-lee/devbox/blob/aadf7d9ba70770cf9e9ad3c365d8fd5f8afb80a4/docs/PROGRESS.md#1-현재-위치)에는 공개 준비 기록과 v1.1.0 공개 당시의 한계·미실행 항목이 남아 있다. 지금 상태는 [현재 진행 원장](PROGRESS.md#1-현재-위치)에서 확인한다.
 
 ## v1.1.0 계획과 기록
 
