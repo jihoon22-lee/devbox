@@ -8,6 +8,8 @@ import { noteKey, noteTarget } from "./notePaths";
 import { useNoteViews } from "./noteViews";
 import { showNotes } from "./test-pane";
 import { NotesWire } from "./test-wire";
+// Keep compilation outside the waits for editor and reader focus.
+import "./NoteBody";
 
 vi.hoisted(() => {
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);

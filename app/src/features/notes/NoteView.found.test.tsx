@@ -25,6 +25,8 @@ import { showNotes } from "./test-pane";
 import { databasePage, drawLines, NotesWire } from "./test-wire";
 import { useNoteList } from "./useNoteList";
 import * as places from "./viewPlace";
+// Load the editor code up front. The document and its selection still load asynchronously.
+import "./NoteBody";
 
 vi.hoisted(() => {
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);

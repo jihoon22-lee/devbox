@@ -15,6 +15,8 @@ import { noteKey } from "./notePaths";
 import { useNoteViews } from "./noteViews";
 import { NotesSession } from "./session";
 import { NotesWire } from "./test-wire";
+// The first block menu needs the editor, even on a cold test worker.
+import "./NoteBody";
 
 Object.defineProperties(Range.prototype, {
   getClientRects: { configurable: true, value: () => [] },
