@@ -3,6 +3,7 @@ from contextlib import ExitStack
 import copy
 import json
 from pathlib import Path
+import re
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -19,6 +20,9 @@ PROJECT = '1' * 32
 AGENT = 'a' + '2' * 32
 STEPS = ('connected', 'result', 'isolated', 'resource', 'draftDenied', 'callDenied', 'returned',
          'approved', 'confirmed', 'closed', 'chat', 'draftAdded', 'draftOnly', 'disconnected', 'cleanup')
+FIRST_PHASES = ('prepare', 'select-tool', 'open-view', 'read-resource', 'propose-draft', 'request-call',
+                'return-result', 'open-view', 'wait-confirmation', 'return-result', 'agents', 'tools',
+                'return-result', 'verify-disconnect', 'cleanup')
 DIGEST = '56a2c07d31ab7d22a33b10bbfa8142a13591a00c6f7880c4a8433a4ec9966001'
 
 
@@ -26,11 +30,47 @@ def native(step=None, reason='script'):
     until = STEPS.index(step) if step else len(STEPS)
     row = dict(appPid=31, checks={key: i < until for i, key in enumerate(STEPS)})
     if step:
-        row.update(failure=dict(step=step, reason=reason))
+        row.update(failure=dict(step=step, phase=FIRST_PHASES[until], reason=reason))
     return row
 
 
 class Evidence(unittest.TestCase):
+    def test_native_phases_and_post_action_checks_match_the_evidence_allowlist(self):
+        root = Path(__file__).parent
+        native_script = (root / 'native-mcp-app.ps1').read_text(encoding='ascii')
+        steps = (root / 'mcp-steps.ps1').read_text(encoding='ascii')
+        owner = (root / 'mcp-owner.ps1').read_text(encoding='ascii')
+        self.assertIn("$McpProgress=@{Phase='prepare'}", native_script)
+        self.assertIn('failure=@{step=$next;phase=$McpProgress.Phase;reason=$reason}', native_script)
+        phases = {'prepare'}
+        for script in (native_script, owner, steps):
+            phase = None
+            for line in script.splitlines():
+                mark = re.fullmatch(r"\s*\$McpProgress\.Phase='([a-z-]+)'", line)
+                if mark:
+                    phase = mark[1]
+                    phases.add(phase)
+                if line.lstrip().startswith(('Invoke-McpControl ', 'Set-McpField ', 'Select-McpItem ', 'Select-McpCombo ')):
+                    self.assertIsNotNone(phase)
+                    phases.add(phase + '-after')
+        self.assertEqual(tuple(probe.PHASES), STEPS)
+        self.assertEqual(set.union(*probe.PHASES.values()), phases)
+
+    def test_failed_phase_is_required_and_must_belong_to_the_first_unfinished_step(self):
+        row = native('connected', 'desktop-input')
+        failure = dict(step='connected', reason='desktop-input')
+        for phase in ('initial-idle', 'settle', 'uia', 'tools', 'tools-after', 'command', 'arguments',
+                      'arguments-after', 'folder', 'connect', 'approve-command', 'wait-tool'):
+            self.assertTrue(probe.valid_evidence(dict(row, failure=dict(failure, phase=phase)), 31), phase)
+        for bad in (failure, dict(failure, phase='select-tool'), dict(failure, phase='private-sentinel'),
+                    dict(failure, phase=['uia']), dict(failure, phase='uia', tick=42),
+                    dict(failure, phase='initial-idle-after'), dict(failure, phase='command-after-after')):
+            self.assertFalse(probe.valid_evidence(dict(row, failure=bad), 31))
+        next_row = native('result', 'desktop-input')
+        next_row['failure']['phase'] = 'select-tool'
+        self.assertTrue(probe.valid_evidence(next_row, 31))
+        self.assertFalse(probe.valid_evidence(dict(native(), phase='uia'), 31))
+
     def test_requires_a_strict_prefix_and_never_allows_extra_fields(self):
         full = native()
         partial = native('confirmed', 'approval')
@@ -42,10 +82,10 @@ class Evidence(unittest.TestCase):
             dict(full, port=0), dict(full, failure=partial['failure']),
             dict(full, checks=dict(full['checks'], chat=1)), dict(full, checks={}),
             dict(partial, checks=dict(partial['checks'], cleanup=True)),
-            dict(partial, failure=dict(step='closed', reason='approval')),
-            dict(partial, failure=dict(step='confirmed', reason=['script'])),
-            dict(partial, failure=dict(step='confirmed', reason='unknown')),
-            dict(partial, failure=dict(step='confirmed', reason='script', title='unsafe')),
+            dict(partial, failure=dict(partial['failure'], step='closed')),
+            dict(partial, failure=dict(partial['failure'], reason=['script'])),
+            dict(partial, failure=dict(partial['failure'], reason='unknown')),
+            dict(partial, failure=dict(partial['failure'], title='unsafe')),
         ):
             self.assertFalse(probe.valid_evidence(bad, 31))
 
@@ -267,6 +307,60 @@ class Installed(ProbeFixture):
         probe.run(self.session)
         self.assertEqual(self.session.case_result.call_args.args[:2],('MCPAPP','NOT_RUN'))
         self.assertEqual(self.load()['agentIds'],[])
+
+    def test_desktop_input_during_argument_entry_stops_once_with_a_fixed_phase(self):
+        row = native('connected', 'desktop-input')
+        row['failure']['phase'] = 'arguments'
+        self.session.native.side_effect = lambda *a, **kw: row
+        probe.run(self.session)
+        self.session.native.assert_called_once()
+        result = self.session.case_result.call_args.args
+        self.assertEqual(result[:2], ('MCPAPP', 'NOT_RUN'))
+        self.assertIn('arguments', result[3])
+        report = json.loads((self.evidence / 'cases/MCPAPP.json').read_text())
+        self.assertEqual(report['failure'], row['failure'])
+        self.assertEqual(self.session.mcp_profile_state, 'not-opened')
+
+    def test_marker_before_the_confirmed_label_keeps_only_the_failure_diagnostic(self):
+        row = native('confirmed', 'desktop-input')
+        row['failure']['phase'] = 'wait-confirmation'
+        def interrupted(*args, **kwargs):
+            self.marker.write_bytes(b'17')
+            return row
+        self.session.native.side_effect = interrupted
+        probe.run(self.session)
+        self.session.native.assert_called_once()
+        result = self.session.case_result.call_args.args
+        self.assertEqual(result[:2], ('MCPAPP', 'FAIL'))
+        report = json.loads((self.evidence / 'cases/MCPAPP.json').read_text())
+        self.assertEqual(report, dict(invalidEvidence=True, failure=row['failure']))
+        self.assertEqual(self.session.mcp_profile_state, 'unverified')
+
+    def test_sent_before_the_permission_card_keeps_the_chat_for_cleanup_but_fails(self):
+        row = native('chat', 'desktop-input')
+        row['failure']['phase'] = 'wait-chat-card'
+        def interrupted(*args, **kwargs):
+            self.complete()
+            return row
+        self.session.native.side_effect = interrupted
+        probe.run(self.session)
+        self.session.native.assert_called_once()
+        self.assertEqual(self.session.case_result.call_args.args[:2], ('MCPAPP', 'FAIL'))
+        self.assertEqual(self.load()['agentIds'], [AGENT])
+        report = json.loads((self.evidence / 'cases/MCPAPP.json').read_text())
+        self.assertEqual(report, dict(invalidEvidence=True, failure=row['failure']))
+        self.assertEqual(self.session.mcp_profile_state, 'unverified')
+
+    def test_invalid_phase_cannot_reach_the_diagnostic_or_prove_no_view_opened(self):
+        row = native('connected', 'desktop-input')
+        row['failure']['phase'] = 'private-sentinel'
+        self.session.native.side_effect = lambda *args, **kwargs: row
+        probe.run(self.session)
+        self.assertEqual(self.session.case_result.call_args.args[:2], ('MCPAPP', 'FAIL'))
+        self.assertNotIn('private-sentinel', str(self.session.case_result.call_args))
+        report = json.loads((self.evidence / 'cases/MCPAPP.json').read_text())
+        self.assertEqual(report, dict(invalidEvidence=True))
+        self.assertEqual(self.session.mcp_profile_state, 'unverified')
 
     def test_malformed_output_has_no_raw_native_text_in_the_result(self):
         self.session.native.side_effect = lambda *a, **kw: dict(native(),title='private-sentinel')

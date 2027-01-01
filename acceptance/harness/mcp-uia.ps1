@@ -26,6 +26,7 @@ function Get-McpUiaRoot([bool]$App) {
   Assert-McpOwner $McpOwner
   $handle=if ($App) {Get-McpAppHandle $McpOwner} else {$McpOwner.Main}
   if (!$handle) {return $null}
+  if ($App -and $handle -ne $McpActiveView) {throw 'window'}
   $root=[System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]::new([long]$handle))
   if (!$root -or $root.Current.NativeWindowHandle -ne $handle -or $root.Current.ProcessId -ne $McpOwner.Pid) {
     throw 'window'
@@ -115,10 +116,26 @@ function Get-McpPattern($Node,$Pattern) {
 }
 
 function Confirm-McpElement($Node,[string]$Kind,[string]$Name,[bool]$App,[string]$Under) {
+  # Recheck the browser before resolving the control again. An action can
+  # legitimately hide the view, so visibility is required only up to dispatch.
+  if ($App) {Assert-McpViewIdentity $McpActiveView}
   $actual=Find-McpNode $Kind $Name $App $Under
   if (!$actual -or ![System.Windows.Automation.Automation]::Compare($Node,$actual) -or
       !$actual.Current.IsEnabled -or $actual.Current.IsPassword -or $actual.Current.Name -cne $Name) {throw 'unexpected'}
   Assert-McpOwner $McpOwner
+  if ($App -and (Get-McpAppHandle $McpOwner) -ne $McpActiveView) {throw 'window'}
+}
+
+function Confirm-McpAction([scriptblock]$Observe=$null) {
+  # No catch or retry here. Leave the suffix in place if this check throws.
+  $priorPhase=$McpProgress.Phase
+  $McpProgress.Phase=$priorPhase+'-after'
+  Assert-McpOwner $McpOwner
+  if ($Observe) {
+    & $Observe
+    Assert-McpOwner $McpOwner
+  }
+  $McpProgress.Phase=$priorPhase
 }
 
 function Get-McpActionNode([string]$Kind,[string]$Name,[bool]$App,[string]$Under) {
@@ -128,6 +145,8 @@ function Get-McpActionNode([string]$Kind,[string]$Name,[bool]$App,[string]$Under
     if (!$scroll) {throw 'unavailable'}
     Confirm-McpElement $node $Kind $Name $App $Under
     $scroll.ScrollIntoView()
+    # Scrolling is still preparation, not evidence that the control ran.
+    Assert-McpOwner $McpOwner
     Wait-McpCondition {!$node.Current.IsOffscreen} 3
   }
   return $node
@@ -146,6 +165,7 @@ function Invoke-McpControl([string]$Name,[bool]$App=$false,[string]$Under='',[sc
   Confirm-McpElement $node Button $Name $App $Under
   # Never repeat an invoke, even on a transient UIA exception.
   if ($action) {$action.Invoke()} else {$toggle.Toggle()}
+  Confirm-McpAction
 }
 
 function Get-McpValue($Node) {
@@ -170,9 +190,11 @@ function Set-McpField([string]$Name,[string]$Value) {
   if (!$field -or $field.Current.IsReadOnly) {throw 'unavailable'}
   Confirm-McpElement $node Edit $Name $false ''
   $field.SetValue($Value)
-  Wait-McpCondition {
-    $again=Find-McpNode Edit $Name
-    $again -and (Get-McpValue $again) -ceq $Value
+  Confirm-McpAction {
+    Wait-McpCondition {
+      $again=Find-McpNode Edit $Name
+      $again -and (Get-McpValue $again) -ceq $Value
+    }
   }
 }
 
@@ -187,6 +209,7 @@ function Select-McpItem([string]$Name,[string]$Kind='Option',[string]$Under='',[
   if ($action) {$action.Invoke()}
   elseif ($selected) {$selected.Select()}
   else {throw 'unavailable'}
+  Confirm-McpAction
 }
 
 function Test-McpRadio([string]$Name) {
@@ -206,6 +229,7 @@ function Select-McpCombo([string]$Name,[string]$Label,[scriptblock]$Before=$null
   if ($expand) {$expand.Expand()}
   elseif ($action) {$action.Invoke()}
   else {throw 'unavailable'}
+  Assert-McpOwner $McpOwner
   Select-McpItem $Label 'Option' '' $Before
   Wait-McpCondition {
     $again=Find-McpNode Combo $Name

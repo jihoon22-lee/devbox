@@ -1,6 +1,7 @@
 """Dispatch and evidence for MCP Apps, without a desktop or a fixture on disk."""
 import json
 from pathlib import Path
+import subprocess
 import sys
 from types import SimpleNamespace
 import unittest
@@ -32,6 +33,38 @@ def session():
 
 
 class McpAppDispatch(unittest.TestCase):
+    def test_mcp_ui_helper_is_never_restarted_even_if_interop_reports_a_dropped_connection(self):
+        s = session()
+        s.windows = lambda path: 'C:\\fixture\\' + path.name
+        s.mcp_stage, s.load = object(), Mock()
+        lost = '<3>WSL (1234 - ) ERROR: UtilAcceptVsock:273: accept4 failed 110\n'
+        success = subprocess.CompletedProcess([], 0, '{"ok":true}', '')
+        for first in (subprocess.CompletedProcess([], 1, '', lost),
+                      subprocess.CompletedProcess([], 1, '{"ok":true}', 'private message'),
+                      subprocess.TimeoutExpired(['private command'], 3)):
+            with self.subTest(first=type(first)), patch('common.record_bridge_repeat') as repeat, \
+                    patch('common.time.sleep'), patch('driver_support.subprocess.run', side_effect=[first, success]) as run:
+                with self.assertRaises(RuntimeError):
+                    WindowsFlows.native(s, 'native-mcp-app.ps1', timeout=3, Ownership='fixture')
+                run.assert_called_once()
+                repeat.assert_not_called()
+                self.assertEqual(run.call_args.kwargs['timeout'], 3)
+        with patch('driver_support.subprocess.run', return_value=success) as run:
+            self.assertEqual(WindowsFlows.native(s, 'native-mcp-app.ps1', Ownership='fixture'), {'ok': True})
+            run.assert_called_once()
+        self.assertEqual(s.load.call_count, 4)
+
+    def test_observation_keeps_its_existing_bridge_recovery(self):
+        s = session()
+        s.windows = lambda path: 'C:\\fixture\\' + path.name
+        lost = '<3>WSL (1234 - ) ERROR: UtilAcceptVsock:273: accept4 failed 110\n'
+        results = [subprocess.CompletedProcess([], 1, '', lost), subprocess.CompletedProcess([], 0, '{}', '')]
+        with patch('common.record_bridge_repeat') as repeat, patch('common.time.sleep'), \
+                patch('driver_support.subprocess.run', side_effect=results) as run:
+            self.assertEqual(WindowsFlows.native(s, 'native-observe.ps1'), {})
+            self.assertEqual(run.call_count, 2)
+            repeat.assert_called_once()
+
     def test_staging_binds_the_exact_windows_plan_and_candidate_only_for_this_run(self):
         s = session()
         with patch.object(driver, 'stage', return_value='/owned/manifest') as stage, patch.object(driver, 'dump'):

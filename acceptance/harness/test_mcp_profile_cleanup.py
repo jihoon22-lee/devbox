@@ -399,7 +399,9 @@ class ProfileCleanup(ProbeFixture):
         self.assertEqual(before.count('Wait-McpCondition'), 1)
         self.assertIn('if (!$opening.Recorded)', before)
         self.assertIn('$opening.Handle -ne $current', before)
-        self.assertIn('Get-McpAppHandle $McpOwner', after)
-        self.assertIn('Get-McpBrowser', after)
+        self.assertLess(after.index('Assert-McpViewIdentity $opening.Handle'), after.index('return $opening.Handle'))
+        identity = steps.split('function Assert-McpViewIdentity(', 1)[1].split('\n}', 1)[0]
+        self.assertLess(identity.index('Get-McpAppHandle $McpOwner'), identity.index('Get-McpBrowser'))
+        self.assertGreater(identity.rindex('Get-McpAppHandle $McpOwner'), identity.index('Get-McpBrowser'))
         for key in ('Id', 'Started', 'Folder'):
-            self.assertIn('$record.' + key, after)
+            self.assertIn('$record.' + key, identity)

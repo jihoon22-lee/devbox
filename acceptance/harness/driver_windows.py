@@ -4,6 +4,7 @@ import daemon_rows
 import evidence as ev
 import json
 import shutil
+import subprocess
 import time
 from common import BASE, PS, dump, git, interop_probe, redact_text
 from driver_support import DaemonOps, NativeOps, command, merge_manifest, native_command, probe_marker, seal_owned, wsl_owned
@@ -25,7 +26,18 @@ class WindowsFlows:
             raise Unavailable('Cold sequence stopped after desktop activity or missing input evidence')
         if 'Ownership' in params and hasattr(self, 'mcp_stage'):
             self.load()  # A lost stage still permits the read-only production fingerprint.
-        result = json.loads(command(args, timeout=timeout).stdout.lstrip('\ufeff'))
+        if script == 'native-mcp-app.ps1':
+            # One attempt receipt can authorize just one native UI sequence.
+            # Even a lost interop connection can race a late PowerShell start.
+            try:
+                completed = command(args, timeout=timeout, check=False)
+            except (OSError, subprocess.TimeoutExpired, UnicodeError):
+                raise RuntimeError('MCP Apps native delivery was not confirmed') from None
+            if completed.returncode:
+                raise RuntimeError('MCP Apps native helper did not complete')
+        else:
+            completed = command(args, timeout=timeout)
+        result = json.loads(completed.stdout.lstrip('\ufeff'))
         if cold and result == {'status': 'NOT_RUN', 'reason': 'desktop-input'}:
             self.cold_refused = True
             raise Unavailable('Desktop input changed or could not be checked')

@@ -28,8 +28,13 @@ belong to its own document. A missing or ambiguous control stops the sequence.
 `mcp-app-attempt.json` reserves one attempt before the native call. Keep this file even after a timeout.
 The helper records each distinct browser and temporary profile as soon as the owned window and its browser
 are visible, then verifies the same window, process and profile when the view reports ready.
-`cases/MCPAPP.json` records the ordered checks, the script hash and receipts. Desktop input or unavailable
-UI Automation yields NOT_RUN. Failed steps or invalid evidence yield FAIL.
+`cases/MCPAPP.json` records the ordered checks, the script hash and receipts. A valid interruption records
+the first unfinished step, its phase and a reason from fixed lists. The record omits control text, input
+times and exception messages. A changed [session input time](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getlastinputinfo)
+does not identify its source. Stop even if a window just took focus. Never reset the initial value, issue the
+action again or assume that the person at the keyboard caused the change. A desktop input stop or unavailable
+UI Automation yields NOT_RUN only with valid evidence. Failed steps, missing receipts and contradictory
+markers yield FAIL. A phase retained with an invalid result cannot prove that a call succeeded or a view closed.
 
 `teardown-mcp-app-profiles.json` records `not-opened` when the validated sequence stopped before requesting
 the first view, or `verified-closed` after checking that all three browsers, profiles and windows are gone.
@@ -138,7 +143,10 @@ Each run writes to `$S7/runs/<sha8>-<hex8>/` (mode 0700):
 After a Windows flow, `teardown-wsl-worktree-orphans.json` checks for live processes of the current WSL user
 whose parent is PID 1, whose kernel start tick is newer than the run's start tick, and whose cwd has the exact
 device and inode of the acceptance checkout. A match fails teardown and records only its PID and start tick.
-The scan sends no signals. The controller can review the retained process.
+The scan sends no signals. After an access denial it reads the process owner, state, parent, start tick and
+working directory again, once, within the original ten-second limit. Persistent denial, uncertain identity
+after the denial or a missed deadline fails the check. Keep the original verdict when a later read succeeds.
+The controller can review the retained process.
 
 The driver prints `{status, evidenceDirectory, cases}` at the end.
 
@@ -175,9 +183,10 @@ The driver prints `{status, evidenceDirectory, cases}` at the end.
   very short gap remains: when the fourth connection completes just after WSL's last wait ended, the program starts and
   is not reliably ended. After a WSL update, read the source again. The harness repeats at most 5 times, after 2, 4, 8, 8
   and 8 s, then fails as for any other command. Any other result, a timeout included, is never repeated.
-  - Repeated: the calls through `run_checked`, the interop probe and `validate.py`'s parser check. Not repeated:
-    `run_probe` and the long-lived `LineProcess` helpers, so one such failure can still end G1 or G2 (both use both), A4
-    (its unrelated listener), A8 (the window agent) or W1-F (the console watcher).
+  - Calls through `run_checked`, the interop probe and `validate.py`'s parser check can repeat.
+    `native-mcp-app.ps1` runs at most once per reserved attempt, including on this bridge error.
+    `run_probe` and the long-lived `LineProcess` helpers also stop after one failed start. Such a failure
+    can end G1 or G2 (both use both), A4 (its unrelated listener), A8 (the window agent) or W1-F (the console watcher).
   - **Wait; do not kill the driver.** With a dead bridge each call takes 90 s and nothing is printed: the clean-up takes
     about 6 min (about 18 min in the update flow). Killing the driver then leaves the test build installed.
   - `bridgeRepeats` in `driver-result.json` lists each repeat (UTC time, helper script and action where the call names

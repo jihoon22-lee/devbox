@@ -93,6 +93,38 @@ class McpOwner(unittest.TestCase):
         self.assertRegex(self.source, r'GetWindow\(window,4\)\s*!=\s*main')
         self.assertIn('matches > 1', self.source)
 
+    def test_single_idle_baseline_survives_uia_and_bounded_preparation(self):
+        start = self.function('Start-McpOwner')
+        self.assertRegex(start, r"Phase='initial-idle'\s+\$owner\.Input=Get-McpInputTick\s+\$McpProgress\.Phase='owner-check'")
+        native = Path(__file__).with_name('native-mcp-app.ps1').read_text(encoding='ascii')
+        uia = Path(__file__).with_name('mcp-uia.ps1').read_text(encoding='ascii')
+        steps = Path(__file__).with_name('mcp-steps.ps1').read_text(encoding='ascii')
+        scripts = self.source + native + uia + steps
+        self.assertEqual(len(re.findall(r'\.\s*Input\s*=', scripts, re.I)), 1)
+        self.assertEqual(native.count('Start-McpOwner '), 1)
+        self.assertEqual(native.count('Invoke-McpSequence'), 1)
+        setup = native.split("Phase='uia'", 1)[1].split('Invoke-McpSequence', 1)[0]
+        load, settle = setup.split("Phase='settle'", 1)
+        self.assertLess(load.index('Assert-McpOwner'), load.index('Initialize-McpUia'))
+        self.assertGreater(load.rindex('Assert-McpOwner'), load.index('Initialize-McpUia'))
+        self.assertIn('$poll -lt 10', settle)
+        self.assertRegex(settle, r'Assert-McpBudget\s+Start-Sleep -Milliseconds 100\s+Assert-McpOwner \$McpOwner')
+        self.assertNotIn('catch', settle)
+        self.assertNotIn('Get-McpInputTick', setup)
+
+    def test_action_receipts_never_repeat_input_and_recheck_before_advancing(self):
+        uia = Path(__file__).with_name('mcp-uia.ps1').read_text(encoding='ascii')
+        check = uia.split('function Confirm-McpAction(', 1)[1].split('\n}', 1)[0]
+        self.assertLess(check.index("+'-after'"), check.index('Assert-McpOwner'))
+        self.assertLess(check.rindex('Assert-McpOwner'), check.rindex('$McpProgress.Phase=$priorPhase'))
+        self.assertNotRegex(check, r'\bcatch\s*[\[{]')
+        for name, action in (('Invoke-McpControl', '$action.Invoke()'), ('Set-McpField', '$field.SetValue($Value)'),
+                             ('Select-McpItem', '$selected.Select()')):
+            fn = uia.split('function ' + name + '(', 1)[1].split('\n}', 1)[0]
+            self.assertEqual(fn.count(action), 1)
+            self.assertLess(fn.index('Confirm-McpElement'), fn.index(action))
+            self.assertGreater(fn.index('Confirm-McpAction'), fn.index(action))
+
     def test_public_errors_have_only_recognized_probe_reasons(self):
         for name in ('Start-McpOwner', 'Assert-McpOwner', 'Assert-McpProcess', 'Assert-McpPlainLaunch',
                      'Get-McpAppHandle', 'Get-McpInputTick'):

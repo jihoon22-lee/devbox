@@ -17,6 +17,38 @@ REASONS = {'ownership', 'desktop-input', 'window', 'unavailable', 'timeout', 'am
            'selection', 'unexpected', 'approval', 'marker', 'profile', 'script'}
 
 
+def _actions(*phases):
+    """Only actual UIA actions have a post-action owner check."""
+    return {phase + suffix for phase in phases for suffix in ('', '-after')}
+
+
+_CONNECT = _actions('tools', 'inspector', 'command', 'arguments', 'folder', 'connect', 'approve-command') | {
+    'tools-panel', 'wait-tool'}
+_RESULT = _actions('select-tool', 'call-tool') | {'tool-input', 'wait-result'}
+_OPEN = _actions('open-view') | {'wait-view', 'check-browser'}
+_RETURN = _actions('return-result') | {'wait-close'}
+_CLOSE = _RETURN | _actions('disconnect') | {'wait-disconnect'}
+PHASES = {
+    'connected': _CONNECT | {'prepare', 'initial-idle', 'owner-check', 'uia', 'settle', 'initial-markers'},
+    'result': _RESULT,
+    'isolated': _OPEN,
+    'resource': _actions('read-resource'),
+    'draftDenied': _actions('propose-draft', 'refuse-draft'),
+    'callDenied': _actions('request-call', 'refuse-call'),
+    'returned': _RETURN,
+    'approved': _OPEN | _actions('request-call', 'approve-call'),
+    'confirmed': {'wait-confirmation', 'confirm-marker'},
+    'closed': _CLOSE,
+    'chat': _actions('agents', 'new-task', 'chat-profile', 'chat-location', 'chat-project',
+                     'chat-mode', 'chat-prompt', 'start-chat') | {'wait-chat-marker', 'wait-chat-card'},
+    'draftAdded': _CONNECT | _RESULT | _OPEN | _actions('propose-draft', 'draft-recipient',
+                                                      'review-draft', 'approve-draft') | {'wait-draft'},
+    'draftOnly': _CLOSE | _actions('agents', 'draft-tab') | {'draft-editor'},
+    'disconnected': {'verify-disconnect'},
+    'cleanup': {'cleanup'},
+}
+
+
 def valid_evidence(row, pid):
     """Allow a complete success or a prefix ending at the first failed operation."""
     if (not isinstance(row, dict) or type(row.get('appPid')) is not int or row['appPid'] != pid
@@ -31,7 +63,8 @@ def valid_evidence(row, pid):
     failed = row.get('failure')
     first = flags.index(False)
     return (not any(flags[first:]) and row.keys() == fields | {'failure'} and isinstance(failed, dict)
-            and failed.keys() == {'step', 'reason'} and failed['step'] == STEPS[first]
+            and failed.keys() == {'step', 'phase', 'reason'} and failed['step'] == STEPS[first]
+            and isinstance(failed['phase'], str) and failed['phase'] in PHASES[STEPS[first]]
             and isinstance(failed['reason'], str) and failed['reason'] in REASONS)
 
 
@@ -156,9 +189,11 @@ def _operate(session, project, token):
     return row, task
 
 
-def _check(session, before, project, pid, row, task):
-    if not valid_evidence(row, pid):
-        raise ValueError('Invalid native result')
+def _failure_summary(failure):
+    return 'MCP Apps: {step}/{phase} ({reason})'.format(**failure)
+
+
+def _check(session, before, project, row, task):
     owned = session.mcp_owner.read(session.ownership)
     if (owned['token'] != before['token'] or owned['sourceSha'] != before['sourceSha']
             or owned['mcpInputIdentity'] != before['mcpInputIdentity']
@@ -186,7 +221,7 @@ def _check(session, before, project, pid, row, task):
         return report, 'PASS', None
     failure = row['failure']
     status = 'NOT_RUN' if failure['reason'] in ('desktop-input', 'unavailable') else 'FAIL'
-    return report, status, 'MCP Apps: ' + failure['step'] + ' (' + failure['reason'] + ')'
+    return report, status, _failure_summary(failure)
 
 
 def run(session):
@@ -206,15 +241,24 @@ def run(session):
     # one check. Reserve this attempt before handing it the desktop. The
     # marker survives interruption and never authorizes another invocation.
     session.mcp_profile_state = 'unverified'
+    failure = None
     try:
         with (session.evidence / 'mcp-app-attempt.json').open('x', encoding='ascii') as receipt:
             json.dump({'appPid': pid, 'status': 'NOT_PROVEN'}, receipt)
             receipt.flush()
             os.fsync(receipt.fileno())
         row, task = _operate(session, project, m['token'])
-        report, status, reason = _check(session, m, project, pid, row, task)
+        if not valid_evidence(row, pid):
+            raise ValueError('Invalid native result')
+        failure = row.get('failure')
+        report, status, reason = _check(session, m, project, row, task)
     except Exception:
         report, status, reason = {'invalidEvidence': True}, 'FAIL', 'MCP Apps operation or receipt check failed'
+        # A marker can arrive before its UI acknowledgement. Keep only the
+        # validated diagnostic. No check or cleanup claim survives a mismatch.
+        if failure:
+            report['failure'] = failure
+            reason += ' (' + _failure_summary(failure) + ')'
     name = 'cases/MCPAPP.json'
     dump(session.evidence / name, report)
     # Only a validated prefix before the first Open-McpExample, or the final

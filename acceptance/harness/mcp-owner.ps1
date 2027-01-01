@@ -354,7 +354,9 @@ function Start-McpOwner([string]$Ownership, [string]$HelperRoot) {
   try { $owner=Read-McpEvidence $Ownership $HelperRoot } catch { throw 'ownership' }
   Assert-McpProcess $owner -Launch
   try { Initialize-McpReader } catch { throw 'unavailable' }
+  $McpProgress.Phase='initial-idle'
   $owner.Input=Get-McpInputTick
+  $McpProgress.Phase='owner-check'
   Assert-McpProcess $owner
   try { $owner.Main=[S7McpReader]::MainHandle($owner.Pid) } catch { throw 'window' }
   Assert-McpOwner $owner

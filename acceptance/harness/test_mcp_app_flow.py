@@ -13,6 +13,33 @@ CASES = ("A1", "A2", "MCPAPP", "A6", "A7", "M4")
 
 
 class InstalledApps(unittest.TestCase):
+    def test_isolated_controls_recheck_the_opened_window_and_browser_before_actions(self):
+        path = Path(__file__).parent
+        ui = (path / 'mcp-uia.ps1').read_text(encoding='ascii')
+        steps = (path / 'mcp-steps.ps1').read_text(encoding='ascii')
+        def function(script, name):
+            return script.split('function ' + name, 1)[1].split('\n}', 1)[0]
+        root = function(ui, 'Get-McpUiaRoot')
+        self.assertIn('$handle -ne $McpActiveView', root)
+        self.assertLess(root.index('$handle -ne $McpActiveView'), root.index('::FromHandle('))
+        opening = function(steps, 'Open-McpExample')
+        self.assertLess(opening.index('$McpActiveView=$opening.Handle'), opening.index('Find-McpNode Text $McpNames.Ready'))
+        confirm = function(ui, 'Confirm-McpElement')
+        self.assertIn('if ($App) {Assert-McpViewIdentity $McpActiveView}', confirm)
+        self.assertLess(confirm.index('Assert-McpViewIdentity'), confirm.index('Find-McpNode'))
+        self.assertGreater(confirm.index('Get-McpAppHandle $McpOwner'), confirm.index('::Compare('))
+        self.assertIn('-ne $McpActiveView', confirm)
+        identity = function(steps, 'Assert-McpViewIdentity')
+        self.assertIn('$McpProfiles[$McpProfiles.Count-1]', identity)
+        self.assertIn('Get-McpBrowser', identity)
+        for field in ('Id', 'Started', 'Folder'):
+            self.assertIn('$record.' + field, identity)
+        for name, act in (('Get-McpActionNode', '$scroll.ScrollIntoView()'), ('Invoke-McpControl', '$action.Invoke()')):
+            body = function(ui, name)
+            self.assertLess(body.index('Confirm-McpElement'), body.index(act))
+        # Follow and Propose may intentionally hide the view after invocation.
+        self.assertNotIn('Get-McpAppHandle', function(ui, 'Confirm-McpAction'))
+
     def test_agent_probes_use_the_pinned_script_and_resume_the_same_tab(self):
         root = Path(__file__).parent
         names = json.loads((root / 'mcp-strings.json').read_text())

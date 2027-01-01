@@ -11,6 +11,9 @@ $McpChecks=[ordered]@{
   draftOnly=$false; disconnected=$false; cleanup=$false
 }
 $McpVerified=[ordered]@{appPid=0;checks=$McpChecks}
+# Mutate one shared value so a throw in a nested helper preserves its phase.
+# Only literal phase names and the fixed post-action suffix are permitted.
+$McpProgress=@{Phase='prepare'}
 $McpProfiles=New-Object System.Collections.ArrayList
 
 function Read-McpHelper([string]$Name) {
@@ -144,7 +147,17 @@ try {
   }
   $McpOwner=Start-McpOwner -Ownership $Ownership -HelperRoot $HelperRoot
   if ($McpOwner.Pid -ne $McpVerified.appPid) {throw 'ownership'}
+  $McpProgress.Phase='uia'
+  Assert-McpOwner $McpOwner
   try {Initialize-McpUia} catch {throw 'unavailable'}
+  Assert-McpOwner $McpOwner
+  $McpProgress.Phase='settle'
+  # A short observation period, never a retry of a refused idle check.
+  for ($poll=0; $poll -lt 10; $poll++) {
+    Assert-McpBudget
+    Start-Sleep -Milliseconds 100
+    Assert-McpOwner $McpOwner
+  }
   $null=Invoke-McpSequence
   if ($McpChecks.Values -contains $false) {throw 'script'}
 } catch {
@@ -153,6 +166,6 @@ try {
   if ($reason -cnotin 'ownership','desktop-input','window','unavailable','timeout','ambiguous','input',
                       'selection','unexpected','approval','marker','profile','script') {$reason='script'}
   $next=$McpChecks.Keys | Where-Object {!$McpChecks[$_]} | Select-Object -First 1
-  $McpVerified.failure=@{step=$next;reason=$reason}
+  $McpVerified.failure=@{step=$next;phase=$McpProgress.Phase;reason=$reason}
 }
 $McpVerified | ConvertTo-Json -Depth 4 -Compress
