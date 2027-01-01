@@ -8,10 +8,12 @@ import runpy
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
+RELEASE_VERSION = '1.2.0'
 SHA = 'a' * 40
 NOTES = 'Notes "quoted" `literal` $(touch escaped)\nsecond line\n\n'
 ASSET = dict(id=9, size=7, state='uploaded', digest='sha256:' + hashlib.sha256(b'fixture').hexdigest())
@@ -104,10 +106,46 @@ class Release(unittest.TestCase):
             if not failure and not preflight and state['release']:
                 self.assertEqual((state['release']['draft'], state['release']['prerelease']), (False, '-rc.' in version))
 
+    def test_release_version_matches_manifests_and_local_packages(self):
+        def cargo(path):
+            with (ROOT / path).open('rb') as file:
+                return tomllib.load(file)
+
+        workspace = cargo('Cargo.toml')['workspace']
+        app = cargo('app/src-tauri/Cargo.toml')
+        versions = {'Cargo.toml': workspace['package']['version'],
+                    'app/src-tauri/Cargo.toml': app['package']['version']}
+        for path in ('app/package.json', 'app/src-tauri/tauri.conf.json'):
+            versions[path] = json.loads((ROOT / path).read_text(encoding='utf-8'))['version']
+        for path, version in versions.items():
+            with self.subTest(manifest=path):
+                self.assertEqual(version, RELEASE_VERSION)
+
+        # An accidental opt-out from version inheritance must not drop a crate from the check.
+        members = [cargo(f'{path}/Cargo.toml')['package'] for path in workspace['members']]
+        shared = {p['name'] for p in members}
+        for member in members:
+            with self.subTest(member=member['name']):
+                self.assertIn(member['version'], ({'workspace': True}, RELEASE_VERSION))
+        native = {app['package']['name']}
+        for table in (app, *app.get('target', {}).values()):
+            for section in ('dependencies', 'dev-dependencies', 'build-dependencies'):
+                for name, dep in table.get(section, {}).items():
+                    if isinstance(dep, dict) and 'path' in dep and dep.get('package', name) in shared:
+                        native.add(dep.get('package', name))
+
+        for path, required in [('Cargo.lock', shared), ('app/src-tauri/Cargo.lock', native)]:
+            with self.subTest(lock=path):
+                # Cargo omits source for local packages. Ignore registry and Git versions.
+                local = [p for p in cargo(path)['package'] if 'source' not in p]
+                self.assertLessEqual(required, {p['name'] for p in local})
+                self.assertEqual([(p['name'], p['version']) for p in local
+                                  if p['name'] in shared | native and p['version'] != RELEASE_VERSION], [])
+
     def test_success_and_retries(self):
         for options in [dict(writes=['POST', 'POST', 'PATCH']), dict(existing='draft', writes=['PATCH']), dict(existing='public'), dict(preflight=True)]:
             with self.subTest(options=options):
-                self.scenario(version='1.1.1', **options)
+                self.scenario(version=RELEASE_VERSION, **options)
         for kind in ['PGP SIGNATURE', 'SSH SIGNATURE', 'SIGNED MESSAGE']:  # A signed tag publishes only its message.
             self.scenario(lambda s, r, e, d: s.update(notes=NOTES + f'-----BEGIN {kind}-----\nfixture\n-----END {kind}-----\n'), writes=['POST', 'POST', 'PATCH'])
 
