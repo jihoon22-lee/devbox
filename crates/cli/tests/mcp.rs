@@ -216,23 +216,11 @@ async fn read_tools_return_projects_and_only_open_tasks_and_denied_send_has_no_e
     closed.id = "owned-closed".into();
     closed.state = devbox_agents::state::AgentState::Closed;
     closed.closed_ms = Some(i64::MAX);
-    let migrations: Vec<_> = [
-        devbox_projects::MIGRATIONS,
-        devbox_terminal::MIGRATIONS,
-        devbox_agents::MIGRATIONS,
-        devbox_runtime::MIGRATIONS,
-        devbox_secrets::MIGRATIONS,
-        devbox_api::MIGRATIONS,
-        devbox_webhooks::MIGRATIONS,
-        devbox_search::MIGRATIONS,
-        devbox_activity::MIGRATIONS,
-    ]
-    .concat();
     let db = devbox_core::Db::open(
         &d.paths.db_path,
         &d.paths.backups_dir,
         devbox_cli::VERSION,
-        &migrations,
+        &devbox_daemon::migrations(),
     )
     .expect("owned fixture");
     db.write(move |tx| devbox_agents::store::put(tx, &closed))

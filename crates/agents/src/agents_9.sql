@@ -35,8 +35,16 @@ CREATE TABLE agents_replay_turns (
   chat TEXT NOT NULL REFERENCES agents_chats(id) ON DELETE CASCADE,
   generation INTEGER NOT NULL, turn TEXT NOT NULL,
   opened_change INTEGER NOT NULL, through_change INTEGER, row_count INTEGER, outcome TEXT,
+  quota_reached INTEGER NOT NULL DEFAULT 0, reset_ms INTEGER, ended_ms INTEGER,
   PRIMARY KEY (chat, generation, turn)
 ) WITHOUT ROWID;
+-- Only matched times can authorize an instruction. Never store account
+-- information, credits, balances, or the original notification here.
+CREATE INDEX agents_replay_quota ON agents_replay_turns(chat,generation)
+ WHERE quota_reached=1 OR reset_ms IS NOT NULL;
+CREATE INDEX agents_replay_recent ON agents_replay_turns(chat,generation,opened_change)
+ WHERE outcome IS NOT NULL;
+CREATE INDEX agents_news_workflow ON agents_news(parent,task,id DESC);
 -- A queue position is mutable, so look up the last request by insertion order.
 CREATE INDEX agents_instructions_by_chat ON agents_instructions(chat) WHERE id IS NOT NULL;
 -- A workflow send is admitted once. Returning it to an ordinary queue after

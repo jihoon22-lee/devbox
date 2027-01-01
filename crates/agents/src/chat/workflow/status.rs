@@ -26,6 +26,7 @@ pub(in crate::chat) fn ended(
     chat: &ChatRow,
     open: &OpenTurn,
     end: &TurnEnd,
+    at_ms: i64,
 ) -> rusqlite::Result<()> {
     let outcome = if open.by != TurnBy::User {
         "unconfirmed"
@@ -39,11 +40,28 @@ pub(in crate::chat) fn ended(
             TurnEnd::Quiet => "unconfirmed",
         }
     };
+    let usage = outcome == "failed"
+        && matches!(
+            end,
+            TurnEnd::Failed {
+                reason: devbox_harness::adapter::FailReason::UsageLimit,
+                ..
+            }
+        );
     tx.prepare_cached(
-        "UPDATE agents_replay_turns SET outcome=?4
+        "UPDATE agents_replay_turns SET outcome=?4,ended_ms=?5,
+            quota_reached=CASE WHEN ?6 THEN quota_reached ELSE 0 END,
+            reset_ms=CASE WHEN ?6 AND quota_reached=1 AND reset_ms>?5 THEN reset_ms END
           WHERE chat=?1 AND generation=?2 AND turn=?3 AND outcome IS NULL",
     )?
-    .execute(params![chat.id, chat.generation, open.id, outcome])?;
+    .execute(params![
+        chat.id,
+        chat.generation,
+        open.id,
+        outcome,
+        at_ms,
+        usage
+    ])?;
     Ok(())
 }
 
@@ -269,6 +287,36 @@ fn status(
     receipt(tx, task, chat, row, source)
 }
 
+/// The daemon and the actor must compare the exact same request identity.
+/// A completed result is meaningful only for this selected instruction.
+pub(super) fn wait(
+    tx: &Transaction<'_>,
+    task: &AgentTask,
+    chat: &ChatRow,
+) -> rusqlite::Result<Option<(String, WorkStatus)>> {
+    let Some(request) = latest(tx, &task.id)? else {
+        return Ok(None);
+    };
+    let Some((owner, row)) = chats::instruction(tx, &request)? else {
+        return Ok(None);
+    };
+    if owner != task.id || row.stored.as_ref().is_none_or(|s| s.by_parent) {
+        return Ok(None);
+    }
+    let identity = serde_json::to_vec(&(
+        &task.id,
+        task.created_ms,
+        chat.generation,
+        &row.id,
+        row.version,
+        &row.hash,
+    ))
+    .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    let marker = format!("{:x}", Sha256::digest(identity));
+    let result = receipt(tx, task, chat, row, Source::Observed)?;
+    Ok(Some((marker, result)))
+}
+
 impl AgentsService {
     pub async fn workflow_status(
         &self,
@@ -302,27 +350,7 @@ impl AgentsService {
                 let ReadChat::Found(chat) = chats::read(tx, &id)? else {
                     return Ok(None);
                 };
-                let Some(request) = latest(tx, &id)? else {
-                    return Ok(None);
-                };
-                let Some((owner, row)) = chats::instruction(tx, &request)? else {
-                    return Ok(None);
-                };
-                if owner != task.id || row.stored.as_ref().is_none_or(|s| s.by_parent) {
-                    return Ok(None);
-                }
-                let identity = serde_json::to_vec(&(
-                    &task.id,
-                    task.created_ms,
-                    chat.generation,
-                    &row.id,
-                    row.version,
-                    &row.hash,
-                ))
-                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-                let marker = format!("{:x}", Sha256::digest(identity));
-                let result = receipt(tx, &task, &chat, row, Source::Observed)?;
-                Ok(Some((marker, result)))
+                wait(tx, &task, &chat)
             })
             .await
             .internal("read selected workflow instruction")?;

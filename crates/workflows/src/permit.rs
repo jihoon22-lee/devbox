@@ -5,6 +5,21 @@ use crate::{StepState, WorkflowError, WorkflowRun, WorkflowState};
 use rusqlite::{Transaction, params};
 use uuid::Uuid;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DelegationCondition {
+    pub child: String,
+    pub point: i64,
+    pub accepted_ms: i64,
+    pub cause: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DeliveryCondition {
+    pub delegation: Option<DelegationCondition>,
+    pub reset_ms: Option<i64>,
+    pub prerequisite: Option<(String, String)>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeliveryPermit {
     run: String,
@@ -36,20 +51,40 @@ impl DeliveryPermit {
         self.request
     }
 
+    pub fn automatic(&self) -> bool {
+        self.cause.starts_with("auto-")
+    }
+
     pub fn permits(&self, tx: &Transaction<'_>) -> rusqlite::Result<bool> {
-        tx.prepare_cached(
-            "SELECT 1 FROM workflow_deliveries d JOIN workflow_runs r ON d.run_id=r.id
+        Ok(self.condition(tx)?.is_some())
+    }
+
+    /// Read the authority and the exact condition in one receiving transaction.
+    pub fn condition(&self, tx: &Transaction<'_>) -> rusqlite::Result<Option<DeliveryCondition>> {
+        let request = self.request.to_string();
+        let active = tx
+            .prepare_cached(
+                "SELECT 1 FROM workflow_deliveries d JOIN workflow_runs r ON d.run_id=r.id
              JOIN workflow_steps s ON s.run_id=d.run_id AND d.step=s.step
              WHERE r.id=?1 AND d.step=?2 AND d.request=?3 AND d.cause=?4
              AND r.state='active' AND s.state='dispatching' AND d.state='dispatching'
+             AND ((d.grant_id IS NULL AND r.synthetic=0 AND d.cause IN ('user','manual'))
+                 OR (d.grant_id IS NOT NULL AND d.cause GLOB 'auto-*'))
              AND d.epoch=r.epoch AND d.body=s.body",
-        )?
-        .exists(params![
-            self.run,
-            self.step,
-            self.request.to_string(),
-            self.cause
-        ])
+            )?
+            .exists(params![self.run, self.step, request, self.cause])?;
+        if !active {
+            return Ok(None);
+        }
+        if !self.automatic() {
+            return Ok(Some(DeliveryCondition::default()));
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|t| i64::try_from(t.as_millis()).ok())
+            .ok_or(rusqlite::Error::InvalidQuery)?;
+        crate::store::approved_condition(tx, &self.run, &self.step, &request, &self.cause, now)
     }
 }
 

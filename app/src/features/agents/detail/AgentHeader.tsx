@@ -19,6 +19,7 @@ import { PlanButton } from "../plans/WorkPlan";
 import { Records } from "../records/Records";
 import { TokenMetrics } from "../TokenMetrics";
 import { repeatDraft, useAgentsUi } from "../ui";
+import { AutomationButton } from "./AutomationButton";
 import { CleanupNotice } from "./CleanupNotice";
 import s from "./Detail.module.css";
 import { openAgentPr } from "./links";
@@ -99,6 +100,7 @@ export function AgentHeader({
         <ContextButton key={`context-${task.id}`} task={task} />
         <Records key={`records-${task.id}`} task={task} />
         <CompareButton ids={[task.id]} />
+        {!popout && <AutomationButton key={`automatic-${task.id}`} task={task} />}
         {!popout && (
           <Button size="sm" onClick={() => openConnections(task.id)}>
             외부 에이전트

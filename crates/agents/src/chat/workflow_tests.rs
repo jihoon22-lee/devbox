@@ -1,4 +1,5 @@
 //! Workflows must follow the receipt and the actual end of its own turn.
+mod automatic;
 use super::{
     apply_fixture::{approval, completed, ended, event, over, said, started},
     model::{InstructionState, PauseReason},

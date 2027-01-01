@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { readAgentList } from "../../rpc/agentPages";
 import type { RpcClient } from "../../rpc/client";
+import type { AutomationStatus } from "../../rpc/gen/rpc";
 import { useRpcSession } from "../../rpc/RpcProvider";
+import { automationNotice, readAutomation, sameAutomation } from "../../shell/automationStatus";
 import { Button, Dialog } from "../../ui";
 import { chatRuns, isChat } from "../agents/model";
 import { type InstallSummary, readInstallSummary } from "./nativeUpdate";
@@ -11,13 +13,15 @@ interface Counts {
   open: number;
   services: number;
   active: number;
+  automation: AutomationStatus;
 }
 const states = ["preparing", "running", "waiting", "idle", "failed", "review", "closed"];
 const live = ["running", "waiting", "idle", "review"];
 async function executionCounts(client: RpcClient, signal: AbortSignal): Promise<Counts> {
-  const [agents, runtime] = await Promise.all([
+  const [agents, runtime, automation] = await Promise.all([
     readAgentList(client, { includeClosedHours: 0 }, signal),
     client.call("runtime.summary", {}, { signal }),
+    readAutomation(client, signal),
   ]);
   if (
     !agents.items.every((task) => states.includes(task.state) && typeof task.toolExited === "boolean") ||
@@ -37,6 +41,7 @@ async function executionCounts(client: RpcClient, signal: AbortSignal): Promise<
     open: agents.items.filter((task) => task.state !== "closed").length,
     services: runtime.activeServices,
     active: runtime.active,
+    automation,
   };
 }
 function blockedMessage(summary: InstallSummary) {
@@ -81,6 +86,10 @@ export function UpdateConfirmation({
   const alive = useRef(false);
   const querying = useRef(true);
   const confirming = useRef(false);
+  const submitted = useRef(false);
+  const [checking, setChecking] = useState(false);
+  const [automaticChanged, setAutomaticChanged] = useState(false);
+  const sessionCheck = useRef<AbortController | null>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     alive.current = true;
@@ -91,6 +100,7 @@ export function UpdateConfirmation({
   // biome-ignore lint/correctness/useExhaustiveDependencies: an explicit retry refreshes both informational counts and the native confirmation ticket.
   useEffect(() => {
     const controller = new AbortController();
+    sessionCheck.current = controller;
     let current = true;
     querying.current = true;
     setView(loading);
@@ -124,15 +134,38 @@ export function UpdateConfirmation({
     view.native.blocked === null &&
     view.native.confirmationId !== null &&
     !view.loading &&
-    !busy;
+    !busy &&
+    !checking;
   const confirm = async () => {
-    if (!enabled || querying.current || confirming.current || view.native?.confirmationId == null) return;
+    const signal = sessionCheck.current?.signal;
+    if (
+      !enabled ||
+      querying.current ||
+      confirming.current ||
+      view.native?.confirmationId == null ||
+      !view.counts ||
+      !signal ||
+      signal.aborted
+    )
+      return;
     confirming.current = true;
+    setChecking(true);
     try {
+      const automatic = await readAutomation(session.client, signal).catch(() => null);
+      if (signal.aborted || !alive.current || querying.current) return;
+      if (!automatic || !sameAutomation(view.counts.automation, automatic)) {
+        setAutomaticChanged(true);
+        retry();
+        return;
+      }
+      submitted.current = true;
       await onConfirm(view.native.generation, view.native.confirmationId);
     } finally {
       confirming.current = false;
-      if (alive.current) onCancel();
+      if (alive.current) {
+        setChecking(false);
+        if (submitted.current) onCancel();
+      }
     }
   };
   const retry = () => {
@@ -140,13 +173,18 @@ export function UpdateConfirmation({
     setView(loading);
     setAttempt((value) => value + 1);
   };
+  const dismiss = () => {
+    if (busy || submitted.current) return;
+    sessionCheck.current?.abort();
+    onCancel();
+  };
   return (
     <Dialog
       open
       title="업데이트 설치"
       description="앱을 닫고 업데이트를 설치한 뒤 다시 시작합니다. 현재 연결된 WSL 배포판에는 최대 15분 동안 연결 유지를 시도합니다. 연결이 없거나 유지에 실패하면 작업이 중단될 수 있습니다. 중요한 작업이 실행 중이면 업데이트가 끝날 때까지 해당 배포판의 터미널을 열어 두세요."
       onOpenChange={(open) => {
-        if (!open && !busy && !confirming.current) onCancel();
+        if (!open) dismiss();
       }}
       onOpenAutoFocus={(event) => {
         event.preventDefault();
@@ -154,13 +192,7 @@ export function UpdateConfirmation({
       }}
       footer={
         <>
-          <Button
-            ref={cancel}
-            disabled={busy}
-            onClick={() => {
-              if (!confirming.current) onCancel();
-            }}
-          >
+          <Button ref={cancel} disabled={busy} onClick={dismiss}>
             취소
           </Button>
           <Button variant="primary" disabled={!enabled} onClick={() => void confirm()}>
@@ -172,6 +204,9 @@ export function UpdateConfirmation({
       <p>설치할 버전 {version}</p>
       <p>앱에서 시작한 Windows 작업은 설치 전에 완료하거나 실행 화면에서 직접 중지해야 합니다.</p>
       {view.loading && <p role="status">설치 전 상태를 확인하고 있습니다.</p>}
+      {automaticChanged && !view.loading && view.counts && (
+        <p role="alert">자동 실행 상태를 다시 조회했습니다. 설치 전에 확인하세요.</p>
+      )}
       {view.counts && (
         <>
           <p>
@@ -180,12 +215,13 @@ export function UpdateConfirmation({
           <p>
             서비스: 실행 중 {view.counts.services}개 · 작업·서비스 전체 {view.counts.active}개
           </p>
+          {automationNotice(view.counts.automation) && <p>{automationNotice(view.counts.automation)}</p>}
         </>
       )}
       {view.countsProblem && <p role="alert">실행 요약을 조회하지 못했습니다. 연결을 확인하고 다시 조회하세요.</p>}
       {view.nativeProblem && <p role="alert">설치 준비 상태를 확인하지 못했습니다. 상태를 확인하고 다시 조회하세요.</p>}
       {view.native?.blocked && <p role="alert">{blockedMessage(view.native)}</p>}
-      <Button disabled={view.loading || busy} onClick={retry}>
+      <Button disabled={view.loading || busy || checking} onClick={retry}>
         다시 조회
       </Button>
     </Dialog>

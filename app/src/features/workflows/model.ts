@@ -37,30 +37,10 @@ export const stepLabels: Record<StepState, string> = {
 
 export function problem(error: unknown) {
   if (!(error instanceof RpcError)) return "워크플로를 확인할 수 없습니다. 연결과 저장된 내용을 확인하세요.";
-  switch (error.code) {
-    case "workflows.changed":
-      return "정의, 실행 상태 또는 대상이 달라졌습니다. 다시 확인하세요.";
-    case "workflows.not_found":
-      return "저장한 워크플로나 실행 기록을 찾을 수 없습니다.";
-    case "workflows.invalid_input":
-      return "단계의 입력, 앞 단계 조건과 결과 전달 범위를 확인하세요.";
-    case "workflows.cycle":
-      return "서로를 기다리는 단계가 있습니다. 앞 단계 조건을 바꾸세요.";
-    case "workflows.busy":
-      return "진행 중인 요청이 있습니다. 실행 기록에서 진행 상황을 확인하세요.";
-    case "workflows.limit":
-      return "워크플로, 단계 또는 입력 크기가 한도를 넘었습니다.";
-    case "workflows.not_ready":
-      return "프로젝트와 도구, 작업 상태, 검사 설정과 권한을 확인하고 다시 시도하세요.";
-    case "workflows.sensitive":
-      return "비밀 값을 확인할 수 없거나 입력에 비밀이 있습니다. 비밀 저장소를 열고 입력을 확인하세요.";
-    case "workflows.unconfirmed":
-    case "connection_lost":
-    case "result_unknown":
-      return "처리 여부를 확인하지 못했습니다. 다시 요청하기 전에 실행 기록을 확인하세요.";
-    default:
-      return messageText(error.code, error.detail, error.diagnosticId);
-  }
+  if (error.code === "connection_lost" || error.code === "result_unknown")
+    return "처리 여부를 확인하지 못했습니다. 다시 요청하기 전에 실행 기록을 확인하세요.";
+  if (error.code.startsWith("workflows.")) return messageText(error.code);
+  return messageText(error.code, error.detail, error.diagnosticId);
 }
 
 export const sameDefinition = (a: WorkflowDefinition, b: WorkflowDefinition) => hashKey([a]) === hashKey([b]);

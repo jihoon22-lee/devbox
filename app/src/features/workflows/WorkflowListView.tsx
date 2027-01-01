@@ -12,6 +12,7 @@ export function WorkflowListView({
   create,
   edit,
   inspect,
+  manage,
 }: {
   data?: WorkflowList;
   ready: boolean;
@@ -20,14 +21,18 @@ export function WorkflowListView({
   create(template?: Template): void;
   edit(id: string): void;
   inspect(id: string, change: number): void;
+  manage(): void;
 }) {
   return (
     <>
       <div className={s.spread}>
         <p>단계를 연결해 작업을 준비하고, 실행별로 결과와 다음에 할 일을 확인하세요.</p>
-        <Button variant="primary" onClick={() => create()}>
-          새 워크플로
-        </Button>
+        <div className={s.line}>
+          <Button onClick={manage}>자동 실행 관리</Button>
+          <Button variant="primary" onClick={() => create()}>
+            새 워크플로
+          </Button>
+        </div>
       </div>
       <details open={data ? !data.definitions.length : undefined}>
         <summary>예제로 시작하기</summary>

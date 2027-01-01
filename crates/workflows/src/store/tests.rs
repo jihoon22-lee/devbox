@@ -2,6 +2,8 @@ use super::*;
 use devbox_core::HubMessage;
 use std::path::Path;
 
+mod automation;
+
 fn key() -> String {
     uuid::Uuid::new_v4().to_string()
 }

@@ -71,7 +71,9 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-fn migrations() -> Vec<devbox_core::Migration> {
+/// Ordered migrations for the daemon's main database. Callers reopening
+/// a daemon database, including integration fixtures, need every domain.
+pub fn migrations() -> Vec<devbox_core::Migration> {
     [
         devbox_projects::MIGRATIONS,
         devbox_terminal::MIGRATIONS,

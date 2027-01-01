@@ -6,6 +6,8 @@ mod mcp_support;
 #[path = "chat_delegation/pairs.rs"]
 mod pairs;
 mod support;
+#[path = "chat_delegation/workflow.rs"]
+mod workflow;
 
 use devbox_cli::client::Client;
 use devbox_protocol::message::ClientKind;

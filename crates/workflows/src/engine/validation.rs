@@ -53,7 +53,7 @@ pub(crate) fn opaque(value: &str) -> Checked {
     Ok(())
 }
 
-fn instruction(value: &str) -> Checked {
+pub(crate) fn instruction(value: &str) -> Checked {
     text(value, 16 * 1024, true)?;
     if value.contains(['\r', '\t']) || value.trim_start().starts_with('/') {
         return Err(Error::InvalidInput);

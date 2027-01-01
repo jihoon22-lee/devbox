@@ -182,23 +182,11 @@ async fn stored(d: &TestDaemon) -> Vec<devbox_activity::Session> {
         assert!(Instant::now() < deadline, "writer deadline: {status:?}");
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    let migrations = [
-        devbox_projects::MIGRATIONS,
-        devbox_terminal::MIGRATIONS,
-        devbox_agents::MIGRATIONS,
-        devbox_runtime::MIGRATIONS,
-        devbox_secrets::MIGRATIONS,
-        devbox_api::MIGRATIONS,
-        devbox_webhooks::MIGRATIONS,
-        devbox_search::MIGRATIONS,
-        devbox_activity::MIGRATIONS,
-    ]
-    .concat();
     let db = devbox_core::Db::open(
         &d.paths.db_path,
         &d.paths.backups_dir,
         devbox_cli::VERSION,
-        &migrations,
+        &devbox_daemon::migrations(),
     )
     .expect("owned DB");
     devbox_activity::store::overlapping(&db, local_ms(0), local_ms(23))

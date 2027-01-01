@@ -76,12 +76,11 @@ fn ready(chat: &ChatRow, task: &AgentTask) -> bool {
         })
 }
 
-fn stamp(
+pub(super) fn available(
     tx: &Transaction<'_>,
     chat: &ChatRow,
     task: &AgentTask,
-    key: &str,
-) -> rusqlite::Result<Option<String>> {
+) -> rusqlite::Result<bool> {
     if !ready(chat, task)
         || !chats::unfinished(tx, &chat.id)?.is_empty()
         || !chats::open_requests(tx, &chat.id)?.is_empty()
@@ -91,6 +90,18 @@ fn stamp(
             .prepare_cached("SELECT 1 FROM agents_children WHERE task=?1")?
             .exists([&chat.id])?
     {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+fn stamp(
+    tx: &Transaction<'_>,
+    chat: &ChatRow,
+    task: &AgentTask,
+    key: &str,
+) -> rusqlite::Result<Option<String>> {
+    if !available(tx, chat, task)? {
         return Ok(None);
     }
     let Some((path, project)) = tx

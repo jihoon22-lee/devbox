@@ -1,5 +1,6 @@
 //! Cross-domain orchestration. A saved definition never has execution authority.
 //! Each delivery first wins a durable, versioned step claim on the app channel.
+mod automation;
 mod background;
 mod dispatch;
 mod flight;
@@ -60,7 +61,8 @@ impl Coordinator {
 }
 
 pub(super) fn register(r: Router<Services>) -> Router<Services> {
-    r.register::<WorkflowsList, _, _>(|s, _, p| async move { s.workflows.store.list(p).await })
+    automation::register(r)
+        .register::<WorkflowsList, _, _>(|s, _, p| async move { s.workflows.store.list(p).await })
         .register::<WorkflowsDefinition, _, _>(|s, _, p| async move {
             s.workflows.store.definition(&p.id).await
         })
@@ -173,6 +175,14 @@ async fn confirm(s: &Arc<Services>, p: ConfirmWorkflow) -> R<WorkflowRun> {
     manager.admitting()?;
     let mut run = manager.store.get(&p.id).await?;
     let index = confirmation_index(&run, &p)?;
+    if manager
+        .store
+        .grant_for_run(&run.id)
+        .await?
+        .is_some_and(|g| matches!(g.request.scope, AutomationScope::Task { .. }))
+    {
+        return Err(WorkflowError::NotReady.into());
+    }
     let step = &run.definition.steps[index];
     let effect = p.approve && !matches!(step.action, A::Confirm { .. });
     if effect {
@@ -181,7 +191,7 @@ async fn confirm(s: &Arc<Services>, p: ConfirmWorkflow) -> R<WorkflowRun> {
     let _lock = manager.writes.lock().await;
     manager.admitting()?;
     if effect {
-        return claim(s, run, index, "user".into()).await;
+        return claim(s, run, index, "user".into(), None).await;
     }
     run.steps[index].state = if p.approve { S::Success } else { S::Failure };
     run.steps[index].detail = Some(
@@ -204,8 +214,10 @@ async fn claim(
     mut run: WorkflowRun,
     index: usize,
     cause: String,
+    grant: Option<AutomationGrant>,
 ) -> R<WorkflowRun> {
     let manager = &s.workflows;
+    manager.admitting()?;
     if manager.store.in_flight().await? >= 2 {
         return Err(WorkflowError::Busy.into());
     }
@@ -215,7 +227,15 @@ async fn claim(
     row.request_id = Some(request.to_string());
     row.cause = Some(cause);
     row.state = S::Dispatching;
-    let saved = manager.store.update(run, crate::now_ms()).await?;
+    let saved = match grant {
+        Some(authority) => {
+            manager
+                .store
+                .claim_auto(run, authority, index, crate::now_ms())
+                .await?
+        }
+        None => manager.store.update(run, crate::now_ms()).await?,
+    };
     // Nothing below derives authority from the renderer being connected. If the
     // daemon dies between the commit and this spawn, recovery only looks up the id.
     let target = saved.clone();

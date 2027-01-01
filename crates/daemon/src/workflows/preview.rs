@@ -64,6 +64,10 @@ async fn sealed(s: &Services) -> R<[u8; 32]> {
 
 pub(super) async fn inspect(s: &Services, id: &str) -> R<WorkflowPreview> {
     let definition = s.workflows.store.definition(id).await?;
+    bind(s, definition).await
+}
+
+pub(super) async fn bind(s: &Services, definition: WorkflowDefinition) -> R<WorkflowPreview> {
     validate(&definition)?;
     let credentials = sealed(s).await?;
     screen(s, &definition).await?;
@@ -371,7 +375,7 @@ async fn resolve(
     Ok((binding, permit))
 }
 
-pub(super) async fn verify(s: &Services, run: &WorkflowRun, index: usize) -> R<Permit> {
+pub(super) async fn verify_target(s: &Services, run: &WorkflowRun, index: usize) -> R<Permit> {
     let credentials = sealed(s).await?;
     let step = &run.definition.steps[index];
     screen(s, &run.definition).await?;
@@ -380,6 +384,11 @@ pub(super) async fn verify(s: &Services, run: &WorkflowRun, index: usize) -> R<P
     if binding != run.bindings[index] || sealed(s).await? != credentials {
         return Err(WorkflowError::Changed.into());
     }
+    Ok(permit)
+}
+
+pub(super) async fn verify(s: &Services, run: &WorkflowRun, index: usize) -> R<Permit> {
+    let permit = verify_target(s, run, index).await?;
     if matches!(permit, Permit::Agent(_) | Permit::FollowUp(_)) {
         screen(s, &instruction(run, index)?).await?;
     }

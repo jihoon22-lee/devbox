@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { type CaptureDraft, captureReply } from "../features/capture/capture";
 import { appPreferences, isNative, markAutostartAsked, setAutostart } from "../features/settings/nativePreferences";
 import { Button } from "../ui";
+import { sameAutomation } from "./automationStatus";
 import { FirstRun } from "./FirstRun";
 import { useNativeRuntime } from "./nativeRuntime";
 import { QuitConfirmation, type QuitReasons } from "./QuitConfirmation";
@@ -19,6 +20,15 @@ async function readCapture(): Promise<CaptureDraft | null> {
     typeof draft.hasDraft === "boolean"
     ? draft
     : null;
+}
+
+// Full quit remains available when the daemon is down. A late response
+// issued by a replaced session cannot stand in for a new session's counts.
+async function readAutomaticWork() {
+  const read = useNativeRuntime.getState().readAutomation;
+  if (!read) return null;
+  const result = await captureReply(read());
+  return useNativeRuntime.getState().readAutomation === read ? (result ?? null) : null;
 }
 
 function unchangedCapture(before: CaptureDraft, current: CaptureDraft) {
@@ -52,18 +62,20 @@ export function NativeMainController({ ready }: { ready: boolean }) {
     setBusy("checking");
     setError(null);
     try {
-      const capture = await readCapture();
+      const [capture, automation] = await Promise.all([readCapture(), readAutomaticWork()]);
       if (request.current !== own) return;
       const expected = quit.capture;
-      if (!capture || !expected || !unchangedCapture(expected, capture)) {
-        setQuit({ tasks: quit.tasks, capture, changed: !!capture && !!expected });
+      const changed = !!capture && !!expected && !unchangedCapture(expected, capture);
+      const automaticChanged = !sameAutomation(quit.automation, automation);
+      if (!capture || !expected || changed || automaticChanged) {
+        setQuit({ tasks: quit.tasks, capture, changed, automation, automaticChanged });
         return;
       }
       own.committing = true;
       setBusy("committing");
       await invoke("quit_app", { capture });
     } catch {
-      setQuit({ tasks: quit.tasks, capture: null, failed: true });
+      setQuit({ tasks: quit.tasks, capture: null, failed: true, automation: quit.automation });
     } finally {
       own.checking = false;
       own.committing = false;
@@ -80,12 +92,12 @@ export function NativeMainController({ ready }: { ready: boolean }) {
       if (request.current) return;
       const own = { checking: false, committing: false };
       request.current = own;
-      const capture = await readCapture();
+      const [capture, automation] = await Promise.all([readCapture(), readAutomaticWork()]);
       if (cancelled || request.current !== own) return;
       const snapshot = useNativeRuntime.getState();
       const tasks = snapshot.snapshotCurrent || (snapshot.openTasks ?? 0) > 0 ? snapshot.openTasks : null;
       setFirstRun(false);
-      setQuit({ tasks, capture });
+      setQuit({ tasks, capture, automation });
     };
     void (async () => {
       try {

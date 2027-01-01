@@ -10,6 +10,7 @@ import type {
   WorkspaceMode,
   WorkspaceStatus,
 } from "../../rpc/gen/rpc";
+import { messageText } from "../../rpc/messages";
 import { resultUncertain } from "../../rpc/mutationAttempt";
 import { ownerProject, stateLabel } from "../agents/model";
 
@@ -30,24 +31,7 @@ export const issues: Record<WorkspaceIssue, string> = {
 export function problem(error: unknown) {
   if (resultUncertain(error))
     return "응답을 받지 못했습니다. 새 요청을 보내기 전에 공간과 작업 목록을 다시 확인하세요.";
-  if (error instanceof RpcError) {
-    switch (error.code) {
-      case "workspaces.changed":
-        return "공간이나 실행 대상이 바뀌었습니다. 다시 확인하세요.";
-      case "workspaces.not_found":
-        return "공간을 찾을 수 없습니다. 목록을 다시 확인하세요.";
-      case "workspaces.busy":
-        return "다른 요청을 처리하고 있습니다. 잠시 뒤 다시 확인하세요.";
-      case "workspaces.invalid_input":
-        return "공간 이름, 계획, 프로젝트와 기준 브랜치를 확인하세요.";
-      case "workspaces.not_ready":
-        return "선택한 프로젝트를 아직 준비할 수 없습니다. 상태를 다시 확인하세요.";
-      case "workspaces.unsafe_member":
-        return "소유 프로젝트와 작업 폴더를 확인할 수 없습니다.";
-      case "workspaces.limit":
-        return "작업 공간이나 항목 수 제한을 넘었습니다.";
-    }
-  }
+  if (error instanceof RpcError && error.code.startsWith("workspaces.")) return messageText(error.code);
   return "공동 작업 공간의 상태를 확인할 수 없습니다. 연결을 확인한 뒤 다시 시도하세요.";
 }
 

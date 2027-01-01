@@ -41,7 +41,7 @@ pub(super) async fn perform(s: &Arc<Services>, run: &WorkflowRun, index: usize, 
 /// must not initiate a delivery. Already accepted agent work belongs to that task.
 async fn admitted(s: &Services, run: &WorkflowRun, index: usize) -> R<()> {
     let manager = &s.workflows;
-    let current = manager.store.get(&run.id).await?;
+    let current = manager.store.get(&run.id).await.map_err(before_send)?;
     manager.admitting()?;
     if current.state != State::Active
         || current.steps.get(index) != Some(&run.steps[index])
@@ -50,6 +50,17 @@ async fn admitted(s: &Services, run: &WorkflowRun, index: usize) -> R<()> {
         return Err(WorkflowError::Changed.into());
     }
     Ok(())
+}
+
+// No external operation has happened yet. A refusal here does not need
+// receipt recovery, even if the private marker could not be synchronized.
+fn before_send(error: Fail<WorkflowError>) -> Fail<WorkflowError> {
+    match error {
+        Fail::Internal(_) | Fail::Domain(WorkflowError::Unconfirmed) => {
+            WorkflowError::NotReady.into()
+        }
+        other => other,
+    }
 }
 
 async fn send(
@@ -64,7 +75,12 @@ async fn send(
     if delivery.request() != request {
         return Err(WorkflowError::Changed.into());
     }
-    let permit = preview::verify(s, run, index).await?;
+    let permit = preview::verify(s, run, index).await.map_err(before_send)?;
+    if delivery.automatic() {
+        automation::admit(s, run, index, request)
+            .await
+            .map_err(before_send)?;
+    }
     match (&step.action, permit) {
         (A::Agent { .. }, Permit::Agent(fixed)) => {
             let input =

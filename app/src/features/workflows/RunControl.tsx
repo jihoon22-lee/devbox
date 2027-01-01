@@ -27,12 +27,14 @@ const consequences = {
 
 export function RunControl({
   run,
+  hold,
   choice,
   ready,
   back,
   accept,
 }: {
   run: WorkflowRun;
+  hold?: boolean;
   choice: Control;
   ready: boolean;
   back(): void;
@@ -136,6 +138,11 @@ export function RunControl({
               <small>{visibleTrustNote}</small>
             </>
           )
+        )}
+        {hold && (
+          <p className={s.notice}>
+            직접 처리하면 이 실행에 남아 있는 자동 실행 허용이 모두 중단됩니다. 다시 켜지지 않습니다.
+          </p>
         )}
         {!ready && <p role="alert">실행 상태를 다시 확인하세요.</p>}
         {unavailable && !query.isFetching && (

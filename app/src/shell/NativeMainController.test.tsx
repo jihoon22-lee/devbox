@@ -27,7 +27,7 @@ beforeEach(() => {
     listeners.set(name, callback);
     return () => listeners.delete(name);
   });
-  useNativeRuntime.setState({ openTasks: null, intents: [] });
+  useNativeRuntime.setState({ openTasks: null, intents: [], readAutomation: null });
 });
 afterEach(() => {
   cleanup();
@@ -243,6 +243,39 @@ test("개수를 모르면 '확인하지 못했습니다' 창이 뜬다", async (
   expect(await screen.findByRole("dialog", { name: "devbox 종료" })).toHaveTextContent(
     "실행 중인 작업을 확인하지 못했습니다. 앱을 끄면 에이전트 작업·서비스·터미널이 WSL과 함께 종료될 수 있습니다.",
   );
+});
+
+test("a new automatic delivery during quit needs another confirmation and never loses the capture", async () => {
+  const readAutomation = vi
+    .fn()
+    .mockResolvedValueOnce({ active: 1, executing: 0, uncertain: 0, rev: "1" })
+    .mockResolvedValue({ active: 0, executing: 1, uncertain: 1, rev: "2" });
+  useNativeRuntime.setState({ openTasks: 0, snapshotCurrent: true, readAutomation });
+  captureDraft(true);
+  await requestQuit();
+  const dialog = await screen.findByRole("dialog", { name: "devbox 종료" });
+  expect(dialog).toHaveTextContent("자동 실행 허용 중 1건");
+  await userEvent.click(screen.getByRole("button", { name: "버리고 종료" }));
+  expect(called("quit_app")).toEqual([]);
+  expect(dialog).toHaveTextContent("실행 중 1건 · 결과 확인 필요 1건");
+  expect(dialog).toHaveTextContent("자동 실행 상태가 바뀌었습니다.");
+  await userEvent.click(screen.getByRole("button", { name: "버리고 종료" }));
+  expect(called("quit_app")).toEqual([["quit_app", { capture: unsaved }]]);
+});
+
+test("an unavailable follow-up query is never reported as no automatic work", async () => {
+  useNativeRuntime.setState({
+    openTasks: 0,
+    snapshotCurrent: true,
+    readAutomation: vi.fn().mockRejectedValue(new Error("private error")),
+  });
+  captureDraft(false);
+  await requestQuit();
+  const dialog = await screen.findByRole("dialog", { name: "devbox 종료" });
+  expect(dialog).toHaveTextContent("자동 실행 상태를 확인하지 못했습니다.");
+  expect(dialog).not.toHaveTextContent("private error");
+  await userEvent.click(screen.getByRole("button", { name: "취소" }));
+  expect(called("quit_app")).toEqual([]);
 });
 
 test("캡처 초안이 있으면 종료를 묻고 quit_app을 부르지 않는다", async () => {

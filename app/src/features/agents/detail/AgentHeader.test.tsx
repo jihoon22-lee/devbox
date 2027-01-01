@@ -5,9 +5,25 @@ import { RpcProvider } from "../../../rpc/RpcProvider";
 import { useCurrentProject } from "../../projects/store";
 import { ProjectWire } from "../../projects/test-wire";
 import { registerSettingsNavigation, useSettingsUi } from "../../settings/open";
-import { task } from "../test-fixtures";
+import { chatTask, task } from "../test-fixtures";
 import { useAgentsUi } from "../ui";
 import { AgentHeader } from "./AgentHeader";
+
+test("only an owned chat in the main window offers a scoped follow-up", async () => {
+  const wire = new ProjectWire();
+  const header = (item: ReturnType<typeof task>, popout = false) => (
+    <RpcProvider client={wire.client}>
+      <AgentHeader task={item} place="fixture" toolName="Codex" popout={popout} />
+    </RpcProvider>
+  );
+  const chat = chatTask("a");
+  const view = render(header(chat));
+  expect(await screen.findByRole("button", { name: "자동 실행" })).toBeVisible();
+  for (const hidden of [header(chat, true), header({ ...chat, delegatedBy: "parent" }), header(task("a"))]) {
+    view.rerender(hidden);
+    expect(screen.queryByRole("button", { name: "자동 실행" })).toBeNull();
+  }
+});
 
 test.each(["running", "idle", "closed"] as const)(
   "[같은 지시로 새 작업] on a %s task opens the new task form with only its first prompt, place and project",

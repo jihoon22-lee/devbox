@@ -41,7 +41,8 @@ pub(super) fn opened_turn(
     tx.prepare_cached(
         "INSERT INTO agents_replay_turns(chat,generation,turn,opened_change,outcome)
         VALUES(?1,?2,?3,?4,?5) ON CONFLICT(chat,generation,turn) DO UPDATE SET
-        opened_change=excluded.opened_change,through_change=NULL,row_count=NULL,outcome=excluded.outcome",
+        opened_change=excluded.opened_change,through_change=NULL,row_count=NULL,outcome=excluded.outcome,
+        quota_reached=0,reset_ms=NULL,ended_ms=NULL",
     )?
     .execute(params![chat.id, chat.generation, turn, chat.change, chat.record.lost_turn.then_some("unconfirmed")])?;
     Ok(())

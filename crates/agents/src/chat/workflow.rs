@@ -1,6 +1,9 @@
 //! Internal workflow commands. Queries do not create an actor, start a tool,
 //! answer permission questions or reserve a place in a conversation.
+mod automatic;
 mod guard;
+pub use automatic::news_cause;
+pub(super) use automatic::{admit, clear, observe};
 mod status;
 pub(super) use guard::Guard;
 pub(super) use status::{delivery_state, ended};

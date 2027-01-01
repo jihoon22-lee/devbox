@@ -154,3 +154,82 @@ async fn workflow_start_requires_the_matching_claim_at_reservation_even_after_re
     assert!(f.svc.started(input).await.expect("lookup").is_none());
     assert_eq!(counts(&f).await, (0, 0));
 }
+
+fn synthetic(f: &mut Fixture, command: String) {
+    let svc = std::sync::Arc::get_mut(&mut f.svc).expect("owned service");
+    svc.profiles = vec![crate::profile::ToolProfile {
+        id: "chat".into(),
+        label: "Fixture".into(),
+        command,
+        hooks: crate::profile::Hooks::Synthetic,
+        waiting_patterns: vec![],
+        prompt_arg: None,
+        acp: None,
+    }];
+}
+
+#[tokio::test]
+async fn quoted_absolute_program_is_display_only_and_the_original_profile_stays_pinned() {
+    let mut f = Fixture::new().await;
+    let mut input = start(
+        "review",
+        crate::StartTarget::Project {
+            project_id: f.project.clone(),
+        },
+    );
+    input.mode = crate::AgentMode::Chat;
+    input.profile = "chat".into();
+    input.prompt = "review the fixture".into();
+    // A preflight cannot require or execute a file at this path.
+    let path = f.root.path().join("owned tools").join("synthetic");
+    let path = path.to_str().expect("path");
+    synthetic(&mut f, devbox_core::sh_quote(path));
+    assert_eq!(f.svc.profiles[0].lookup_program(), None);
+    let approved = f.svc.bind_start(&input).await.expect("single quoted path");
+    assert_eq!(approved.program(), "synthetic");
+    assert!(approved.agrees(&f.svc, &input).await);
+
+    synthetic(&mut f, format!(r#""{path}""#));
+    assert_eq!(f.svc.profiles[0].lookup_program(), None);
+    let changed = f.svc.bind_start(&input).await.expect("double quoted path");
+    assert_eq!(changed.program(), approved.program());
+    assert!(!approved.same_environment(&changed));
+    assert_ne!(
+        approved.marker().expect("original"),
+        changed.marker().expect("changed")
+    );
+    assert!(!approved.agrees(&f.svc, &input).await);
+    assert_eq!(counts(&f).await, (0, 0));
+    f.drain().await;
+}
+
+#[tokio::test]
+async fn quoted_preview_does_not_admit_shell_syntax_arguments_or_relative_programs() {
+    let mut f = Fixture::new().await;
+    let mut input = start("review", worktree(&f.project));
+    input.mode = crate::AgentMode::Chat;
+    input.profile = "chat".into();
+    input.prompt = "review the fixture".into();
+    for command in [
+        "'synthetic'",
+        "'./synthetic'",
+        "'~/bin/synthetic'",
+        "PATH=/owned '/owned/synthetic'",
+        r#""$HOME/synthetic""#,
+        r#""/owned/$TOOL""#,
+        r#""/owned/$(tool)""#,
+        r#""/owned/`tool`""#,
+        "'/owned/synthetic' --flag",
+        "'/owned/synthetic' '/extra'",
+        "'/owned/synthetic' | '/second'",
+        "'/owned/synthetic'; '/second'",
+        "'/owned/'synthetic",
+        "'/owned/''synthetic'",
+        "'/owned/synthetic",
+    ] {
+        synthetic(&mut f, command.into());
+        assert!(f.svc.bind_start(&input).await.is_err(), "{command}");
+    }
+    assert_eq!(counts(&f).await, (0, 0));
+    f.drain().await;
+}

@@ -7,18 +7,7 @@ async fn insert(f: &RuntimeFixture, project: &str, id: &str, def: &RunDef) -> Ru
         &f.daemon.paths.db_path,
         &f.daemon.paths.backups_dir,
         env!("CARGO_PKG_VERSION"),
-        &[
-            devbox_projects::MIGRATIONS,
-            devbox_terminal::MIGRATIONS,
-            devbox_agents::MIGRATIONS,
-            devbox_runtime::MIGRATIONS,
-            devbox_secrets::MIGRATIONS,
-            devbox_api::MIGRATIONS,
-            devbox_webhooks::MIGRATIONS,
-            devbox_search::MIGRATIONS,
-            devbox_activity::MIGRATIONS,
-        ]
-        .concat(),
+        &devbox_daemon::migrations(),
     )
     .expect("fixture result");
     let run = Run {

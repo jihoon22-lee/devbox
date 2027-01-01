@@ -285,7 +285,7 @@ impl Applying<'_, '_> {
         calls::end_turn(self.tx, self.chat, calls::Why::NoTurn)?;
         if !open.quiet {
             crate::inbox::finish(self.tx, self.task, self.chat, &id, &end, at_ms)?;
-            crate::chat::workflow::ended(self.tx, self.chat, &open, &end)?;
+            crate::chat::workflow::ended(self.tx, self.chat, &open, &end, at_ms)?;
         }
         self.compacted(&open);
         for row in chats::open_requests(self.tx, &self.chat.id)? {

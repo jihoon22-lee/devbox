@@ -1,8 +1,10 @@
 //! One durable transaction covers the pinned graph, every step and every
 //! external delivery claim. No task or runtime operation happens in the writer.
 mod admission;
+mod grants;
 mod listing;
 mod records;
+pub(crate) use grants::approved_condition;
 #[cfg(test)]
 mod tests;
 
@@ -72,6 +74,9 @@ impl WorkflowStore {
         self.commit(d.id.clone(),move|tx|{
             let previous=records::definition(tx,&d.id)?;
             if previous.as_ref().map_or(0,|old|old.version)!=d.version{return reject(WorkflowError::Changed);}
+            if previous.is_none() && tx.prepare_cached("SELECT 1 FROM workflow_revisions WHERE id=?1")?.exists([&d.id])?{
+                return reject(WorkflowError::Changed);
+            }
             if previous.is_none() && tx.query_row("SELECT count(*) FROM workflow_definitions",[],|r|r.get::<_,usize>(0))?>=PAGE{
                 return reject(WorkflowError::Limit);
             }
@@ -188,36 +193,44 @@ impl WorkflowStore {
         .await
     }
 
-    pub async fn update(&self, mut run: WorkflowRun, now: i64) -> R<WorkflowRun> {
+    pub async fn update(&self, run: WorkflowRun, now: i64) -> R<WorkflowRun> {
         uuid(&run.id, true)?;
         self.commit(run.id.clone(), move |tx| {
             let Some(old) = records::get(tx, &run.id)? else {
                 return reject(WorkflowError::NotFound);
             };
-            if let Err(reason) = admission::transition(&old, &run) {
-                return reject(reason);
-            }
-            let Some(change) = run.change.checked_add(1) else {
-                return reject(WorkflowError::Limit);
-            };
-            run.change = change;
-            run.updated_ms = now.max(old.updated_ms);
-            if let Err(reason) = admission::check(&run) {
-                return reject(reason);
-            }
-            let issuing = old
-                .steps
-                .iter()
-                .zip(&run.steps)
-                .filter(|(previous, next)| {
-                    previous.request_id.is_none() && next.request_id.is_some()
-                })
-                .count();
-            if issuing > 0 && listing::in_flight(tx)?.saturating_add(issuing) > 2 {
-                return reject(WorkflowError::Busy);
-            }
-            records::write(tx, run, Some(&old))
+            grants::update(tx, &old, run, now)
         })
         .await
     }
+}
+
+fn advance(
+    tx: &Transaction<'_>,
+    old: &WorkflowRun,
+    mut run: WorkflowRun,
+    now: i64,
+) -> Write<WorkflowRun> {
+    if let Err(reason) = admission::transition(old, &run) {
+        return reject(reason);
+    }
+    grants::settle_direct(tx, &mut run)?;
+    let Some(change) = run.change.checked_add(1) else {
+        return reject(WorkflowError::Limit);
+    };
+    run.change = change;
+    run.updated_ms = now.max(old.updated_ms);
+    if let Err(reason) = admission::check(&run) {
+        return reject(reason);
+    }
+    let issuing = old
+        .steps
+        .iter()
+        .zip(&run.steps)
+        .filter(|(previous, next)| previous.request_id.is_none() && next.request_id.is_some())
+        .count();
+    if issuing > 0 && listing::in_flight(tx)?.saturating_add(issuing) > 2 {
+        return reject(WorkflowError::Busy);
+    }
+    records::write(tx, run, Some(old))
 }

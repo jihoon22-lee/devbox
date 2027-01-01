@@ -16,6 +16,8 @@ pending: number,
 dropped: number, lastError: StorageProblem | null, };
 export type AddProject = { path: string, };
 export type Advisory = { id: string, url: string, };
+export type AgUiReplay = { threadId: string, runId: string, events: Array<string>, };
+export type AgentBinding = "jsonRpc" | "httpJson" | "sse";
 export type AgentChanges = { base: string, ahead: number, behind: number, headOid: string, baseOid: string, 
 /**
  * Where the task's work folder lies in its repository, without the last `/`; "" at the root.
@@ -27,6 +29,7 @@ export type AgentChild = { number: number, name: string, profile: string, task: 
 export type AgentChildren = { enabled: boolean, budgetUncertain?: boolean, link: DelegateLink, used: number, limit: number, running: number, runningLimit: number, children: Array<AgentChild>, news: Array<ChildNews>, refused: RefusedStart | null, };
 export type AgentCommits = { items: Array<Commit>, };
 export type AgentConfig = { copy: Array<string>, setup: Array<string>, teardown: Array<string>, test: string | null, };
+export type AgentConnection = { id: string, version: number, config: ConnectionConfig, info: ConnectionInfo | null, checkedMs: number | null, archived: boolean, };
 export type AgentEventParams = { agentId: string, launchId?: string, source: HookSource, payload: string, code: number | null, };
 export type AgentGitFailure = { id: string, code: string, };
 export type AgentGitStat = { id: string, changedFiles: number, added: number, removed: number, ahead: number, behind: number, };
@@ -215,6 +218,24 @@ export type AuditProgress = { id: string, projectId: string, state: AuditState, 
 export type AuditReport = { fingerprint: string, completedAtMs: number, packages: Array<AuditPackage>, skipped: number, };
 export type AuditState = "running" | "succeeded" | "failed";
 export type Auth = { "kind": "none" } | { "kind": "basic", username: string, password: string, } | { "kind": "bearer", token: string, } | { "kind": "apiKey", name: string, value: string, placement: KeyPlacement, } | { "kind": "oauth2ClientCredentials", tokenUrl: string, clientId: string, clientSecret: string, scope: string | null, } | { "kind": "oauth2AuthCode", authorizationUrl: string, tokenUrl: string, clientId: string, clientSecret: string | null, scope: string | null, };
+export type AutomationApproval = { request: AutomationRequest, expect: string, };
+export type AutomationDelivery = { step: string, requestId: string, cause: string, atMs: number, modelCall: boolean, state: StepState, };
+export type AutomationGrant = { id: string, runId: string, version: number, request: AutomationRequest, observation: AutomationObservation, expect: string, daemonId: string, acceptedMs: number, updatedMs: number, used: number, phase: AutomationPhase, reason: AutomationReason | null, deliveries: Array<AutomationDelivery>, };
+export type AutomationList = { items: Array<AutomationGrant>, next: string | null, rev: string, };
+export type AutomationObservation = { 
+/**
+ * Source identity. The initial cursor is compared separately.
+ */
+key: string, point: number, detail: string, };
+export type AutomationPhase = "armed" | "held" | "consumed" | "expired" | "revoked" | "unconfirmed";
+export type AutomationPreview = { request: AutomationRequest, run: WorkflowRun, observation: AutomationObservation, expect: string, nowMs: number, };
+export type AutomationQuery = { runId: string | null, task: string | null, before: string | null, };
+export type AutomationReason = "targetChanged" | "notReady" | "unknown" | "paused" | "stopped" | "restarted" | "missed" | "expired" | "duplicate" | "limit" | "locked" | "user" | "condition" | "unconfirmed";
+export type AutomationRequest = { id: string, scope: AutomationScope, expiresMs: number, notBeforeMs: number | null, maxCalls: number, allowTransfer: boolean, };
+export type AutomationScope = { "type": "workflow", run: string, change: number, steps: Array<string>, } | { "type": "task", task: string, instruction: string, trigger: AutomationTrigger, };
+export type AutomationStatus = { active: number, executing: number, uncertain: number, rev: string, };
+export type AutomationStatusQuery = Record<symbol, never>;
+export type AutomationTrigger = { "type": "atTime", } | { "type": "check", runId: string, success: boolean, } | { "type": "delegation", child: string, } | { "type": "prerequisite", task: string, } | { "type": "usageReset", };
 export type Backlink = { src: string, title: string, 
 /**
  * 1-based line of the link in `src`.
@@ -617,12 +638,24 @@ stopRunning?: boolean,
  * `state` of the `agents.work_running` the user confirmed.
  */
 confirmed?: string, trust?: TrustAnswer, };
+export type ConfirmWorkflow = { id: string, expect: number, step: string, approve: boolean, };
 export type ConflictApply = { target: SourceTarget, path: string, resolution: string | null, token: ConflictToken, };
 export type ConflictEntry = { path: string, kind: ConflictKind, };
 export type ConflictKind = "modifyModify" | "deleteModify" | "addAdd" | "other";
 export type ConflictLabels = { base: string, ours: string, theirs: string, rebase: boolean, };
 export type ConflictPreview = { base: string | null, ours: string | null, theirs: string | null, merged: string | null, labels: ConflictLabels, token: ConflictToken, textSupported: boolean, };
 export type ConflictToken = { target: SourceTarget, path: string, worktreeHash: string, stageOids: [string | null, string | null, string | null], identity: string, };
+export type ConnectionChange = { connection: string, task: string | null, rev: string, };
+export type ConnectionCommit = { intent: ConnectionIntent, expect: string, };
+export type ConnectionConfig = { name: string, protocol: ExternalProtocol, endpoint: string, cardUrl: string | null, secretRef: string | null, write: boolean, };
+export type ConnectionError = { "code": "connections.refused", "detail": { reason: ExternalFault, } };
+export type ConnectionHistory = { id: string, before: string | null, origin: string | null, };
+export type ConnectionInfo = { name: string, description: string, skills: Array<string>, binding: AgentBinding, canSend: boolean, canCancel: boolean, streaming: boolean, };
+export type ConnectionIntent = { previousUpdate: number | null, connection: string, version: number, nonce: string, origin: string | null, previous: string | null, input: ExternalInput | null, };
+export type ConnectionKey = { id: string, version: number, };
+export type ConnectionList = { next: string | null, rev: string, items: Array<AgentConnection>, };
+export type ConnectionPreview = { intent: ConnectionIntent, expect: string, operation: ExternalOperation, endpoint: string, protocol: ExternalProtocol, remoteId: string | null, threadId: string | null, masked: number, };
+export type ConnectionRead = { id: string, version: number, page: string | null, };
 export type ContainerAction = "start" | "stop" | "restart";
 export type ContainerActionParams = { id: string, action: ContainerAction, expect: ContainerExpectation, };
 export type ContainerActionResult = { id: string, action: ContainerAction, undo: ContainerActionParams | null, };
@@ -670,6 +703,7 @@ export type ContextUse = {
  */
 used: number | null, size: number | null, };
 export type Contribution = "ai" | "unknown";
+export type ControlWorkflow = { id: string, expect: number, };
 export type ConversationAction = "startNew" | "archive";
 export type CookieInfo = { name: string, value: string, domain: string, path: string, secure: boolean, httpOnly: boolean, expiresMs: number | null, };
 export type CookieJarRef = { jar: string, };
@@ -905,6 +939,23 @@ export type ExportQuery = {
  */
 from: string, to: string, format: ExportFormat, };
 export type Exported = { path: string, };
+export type ExternalAnswer = { id: string, cancelled: boolean, payload: string | null, };
+export type ExternalArtifact = { name: string, mime: string, text: string, };
+export type ExternalDelivery = "pending" | "observed" | "unconfirmed" | "stopped" | "rejected";
+export type ExternalEvent = { kind: ExternalEventKind, id: string | null, name: string | null, text: string, };
+export type ExternalEventKind = "user" | "answer" | "reasoning" | "tool" | "toolResult" | "plan" | "state" | "progress" | "error" | "system";
+export type ExternalFault = "invalid" | "unsupported" | "readOnly" | "changed" | "unavailable" | "auth" | "protocol" | "tooLarge" | "rejected" | "disconnected" | "canceled" | "busy" | "notFound" | "secrets" | "expired";
+export type ExternalFetch = { id: string, version: number, remoteId: string, previous: string | null, };
+export type ExternalHeader = { id: string, connection: string, version: number, origin: string | null, previous: string | null, operation: ExternalOperation, delivery: ExternalDelivery, state: ExternalState, remoteId: string | null, startedMs: number, updatedMs: number, update: number, fault: ExternalFault | null, };
+export type ExternalHistory = { items: Array<ExternalHeader>, more: boolean, rev: string, };
+export type ExternalInput = { message: string, answers: Array<ExternalAnswer>, };
+export type ExternalInterrupt = { id: string, reason: string, detail: string, expiresAt: string | null, };
+export type ExternalKey = { connection: string, task: string, };
+export type ExternalOperation = "send" | "resume" | "cancel" | "lookup";
+export type ExternalProtocol = "a2a" | "agUi";
+export type ExternalSnapshot = { statusId: string | null, remoteId: string | null, contextId: string | null, threadId: string | null, runId: string | null, state: ExternalState, events: Array<ExternalEvent>, artifacts: Array<ExternalArtifact>, interrupts: Array<ExternalInterrupt>, };
+export type ExternalState = "unknown" | "submitted" | "working" | "completed" | "failed" | "canceled" | "inputRequired" | "authRequired" | "rejected" | "disconnected";
+export type ExternalTask = { header: ExternalHeader, snapshot: ExternalSnapshot, };
 export type FailedCheck = { runId: string, definition: string, };
 export type FailedRewrite = { path: string, reason: RewriteFailure, };
 export type Field = { key: string, type: FieldType, name: string, 
@@ -1292,6 +1343,7 @@ export type LeaseLost = { key: DocKey, leaseId: string, };
 export type LeaseRef = { leaseId: string, };
 export type LinkKind = "wiki" | "md";
 export type ListAgents = { includeClosedHours: number | null, afterId?: string, };
+export type ListConnections = { after: string | null, };
 export type ListProjects = Record<symbol, never>;
 export type ListRuns = { owner?: RunOwner, projectId?: string, cursor: DefinitionCursor | null, };
 export type ListSessions = { projectId: string | null, afterId?: string, };
@@ -1328,11 +1380,13 @@ text: string,
  */
 count: number, };
 export type McpConnect = { transport: McpTransport, env: EnvSnapshot, source: McpSource, };
-export type McpEvent = { "type": "authorize", url: string, } | { "type": "ready", serverName: string, serverVersion: string, protocolVersion: string, capabilitiesJson: string, } | { "type": "result", id: string, json: string, } | { "type": "error", id: string, code: number, message: string, } | { "type": "failed", error: WireError, } | { "type": "closed" };
-export type McpInput = { "type": "list", id: string, what: McpList, cursor: string | null, } | { "type": "call", id: string, name: string, argumentsJson: string, } | { "type": "read", id: string, uri: string, } | { "type": "getPrompt", id: string, name: string, argumentsJson: string, };
+export type McpEvent = { "type": "view", id: string, event: McpViewEvent, } | { "type": "cancelled", id: string, } | { "type": "authorize", url: string, } | { "type": "ready", serverName: string, serverVersion: string, protocolVersion: string, capabilitiesJson: string, } | { "type": "result", id: string, json: string, } | { "type": "error", id: string, code: number, message: string, } | { "type": "failed", error: WireError, } | { "type": "closed" };
+export type McpInput = { "type": "view", id: string, action: McpViewInput, } | { "type": "cancel", id: string, } | { "type": "list", id: string, what: McpList, cursor: string | null, } | { "type": "call", id: string, name: string, argumentsJson: string, } | { "type": "read", id: string, uri: string, } | { "type": "getPrompt", id: string, name: string, argumentsJson: string, };
 export type McpList = "tools" | "resources" | "prompts";
 export type McpSource = { "kind": "draft" } | { "kind": "file", root: CollectionRoot, path: string, digest: string, };
 export type McpTransport = { "kind": "stdio", command: string, args: Array<string>, cwd: string | null, env: Array<Pair>, } | { "kind": "http", url: string, headers: Array<HeaderRow>, tls: TlsOptions, };
+export type McpViewEvent = { "type": "opened", view: string, tool: string, uri: string, html: string, inputJson: string, resultJson: string, } | { "type": "approval", view: string, expect: string, name: string, argumentsJson: string, } | { "type": "result", view: string, json: string, } | { "type": "closed", view: string, };
+export type McpViewInput = { "type": "open", resultId: string, uri: string, } | { "type": "list", view: string, what: McpList, } | { "type": "read", view: string, uri: string, } | { "type": "prepare", view: string, name: string, argumentsJson: string, } | { "type": "approve", view: string, expect: string, name: string, argumentsJson: string, } | { "type": "dismiss", view: string, expect: string, } | { "type": "close", view: string, };
 export type MergeAgent = { id: string, strategy: MergeKind, message: string | null, expect: ReviewExpect & { baseOid: string }, 
 /**
  * The user confirmed ending what still runs (`agents.work_running`).
@@ -1649,6 +1703,8 @@ export type RefusedStart = { name: string, child?: number, why: RefusedWhy, atMs
 export type RefusedWhy = { "kind": "confirm", recheck: Recheck, } | { "kind": "permission", } | { "kind": "shared", task: TaskRef, };
 export type RelayMessage = { json: string, leaseId?: string, };
 export type RemoteExpect = { branch: string | null, headOid: string | null, upstream: Upstream | null, upstreamOid: string | null, };
+export type RemotePage = { tasks: Array<RemoteTask>, next: string | null, };
+export type RemoteTask = { id: string, contextId: string | null, state: ExternalState, label: string, };
 export type RemoveProject = { id: string, };
 export type RenameDocument = { leaseId: string | null, key: DocKey, to: DocKey, };
 export type RenameIncomplete = { opId: string, 
@@ -1696,6 +1752,7 @@ trust?: TrustAnswer,
  * Ask about the folder's settings again, past the stored answer.
  */
 askAgain?: boolean, };
+export type ReplayTurn = { id: string, generation: number, turn: string, position: number, };
 export type ReportedPermission = { 
 /**
  * Set only when it is the same as one of our choices.
@@ -1746,6 +1803,7 @@ export type ResumeAgent = { id: string, plan?: string, };
 export type ResumeText = { position: number, part: number, bytes: number, continuation: string, };
 export type ReviewExpect = { headOid: string, baseOid?: string, unmergedCommits?: number, discardFingerprint?: string, };
 export type ReviewFile = { root: CollectionRoot, path: string, digest: string, };
+export type RevokeAutomation = { id: string, expect: number, };
 export type RewriteFailure = "conflict" | "open" | "missing" | "unsupported" | "too_large";
 export type RewriteReply = { opId: string, key: DocKey, 
 /**
@@ -1839,6 +1897,7 @@ export type RunsResult = { rev: string, items: Array<Run>,
 nextCursor?: RunsCursor, };
 export type RuntimeChange = { rev: string, projectId: string | null, };
 export type RuntimeError = { "code": "runtime.definition_exists", "detail": { id: string, } } | { "code": "runtime.outcome_unknown" } | { "code": "runtime.state_changed" } | { "code": "runtime.definition_changed" } | { "code": "runtime.def_invalid", "detail": { id: string, reason: string, } } | { "code": "runtime.project_not_found", "detail": { id: string, } } | { "code": "projects.trust_required", "detail": { id: string, } } | { "code": "projects.trust_preview_stale", "detail": { id: string, } } | { "code": "runtime.project_config_invalid", "detail": { message: string, } } | { "code": "runtime.run_not_found", "detail": { id: string, } } | { "code": "runtime.run_unreadable", "detail": { id: string, } } | { "code": "runtime.not_ready", "detail": { id: string, run_id: string, attempt_id: string | null, } } | { "code": "runtime.dependency_failed", "detail": { id: string, run_id: string, attempt_id: string | null, } } | { "code": "runtime.detect_parse", "detail": { file: string, message: string, } } | { "code": "runtime.detect_limit", "detail": { subject: string, limit: number, } } | { "code": "runtime.detect_io", "detail": { file: string, message: string, } } | { "code": "runtime.invalid_cursor" } | { "code": "runtime.owner_required" } | { "code": "runtime.owner_conflict" } | { "code": "runtime.windows_copy_busy" } | { "code": "runtime.windows_copy_unavailable" } | { "code": "secrets_locked" } | { "code": "secrets.key_mismatch" } | { "code": "runtime.secret_missing", "detail": { names: Array<string>, } } | { "code": "windows.config_invalid", "detail": { message: string, } } | { "code": "windows.observer_unavailable" } | { "code": "runtime.folder_invalid", "detail": { path: string, } } | { "code": "runtime.folder_private", "detail": { path: string, } } | { "code": "runtime.folder_changed", "detail": { id: string, path: string, } } | { "code": "runtime.definition_limit", "detail": { limit: number, } } | { "code": "runtime.schedule_changed", "detail": { id: string, } } | { "code": "runtime.schedule_too_large" };
+export type SaveConnection = { id: string, expect: number, config: ConnectionConfig, };
 export type SaveDocument = { leaseId: string, seq: number, baseRev: DiskRev | null, expect: Expect, text: string, };
 export type SavePreset = { 
 /**
@@ -2080,11 +2139,17 @@ export type StartTarget = { "kind": "project", projectId: string, } | { "kind": 
  * The user has said that no other program has the conversation open.
  */
 alone?: boolean, };
+export type StartWorkflow = { id: string, 
+/**
+ * Also the run id. Generated by the caller once per reviewed request.
+ */
+requestId: string, expect: string, };
 export type StartedTask = { id: string, same: boolean, };
 export type StartupProblem = { "kind": "configFile", file: string, message: string, } | { "kind": "configSection", file: string, section: string, message: string, effect: SectionEffect, } | { "kind": "agentsReconcile", message: string, } | { "kind": "activityRules", file: string, message: string, local: boolean, };
 export type StashEntry = { oid: string, reference: string, subject: string, };
 export type Status = "ok" | "warn" | "fail";
 export type StatusSummary = { branch: string | null, ahead: number, behind: number, staged: number, unstaged: number, untracked: number, conflicted: Array<string>, clean: boolean, };
+export type StepState = "pending" | "awaiting" | "dispatching" | "running" | "success" | "failure" | "unknown" | "skipped" | "unconfirmed";
 export type StorageProblem = "disk_full" | "database";
 export type StorageState = "ok" | "storage_failed";
 export type StreamOpened = { streamId: number, };
@@ -2406,9 +2471,60 @@ tag: string,
  * `null` starts at the first note; otherwise the previous page's `nextCursor`.
  */
 cursor: string | null, };
+export type WorkflowAction = { "type": "agent", projectId: string, baseBranch: string | null, profile: string, instruction: string, share: Array<string>, } | { "type": "followUp", task: string, instruction: string, share: Array<string>, } | { "type": "check", projectId: string, definition: string, agentStep: string | null, } | { "type": "wait", target: WorkflowWait, } | { "type": "branch", source: string, } | { "type": "parallel", } | { "type": "confirm", question: string, } | { "type": "record", share: Array<string>, };
+export type WorkflowBinding = { step: string, marker: string, projectId: string | null, path: string | null, branch: string | null, profile: string | null, model: string | null, permission: string | null, detail: string, };
+export type WorkflowChanged = { id: string, rev: string, };
+export type WorkflowDefinition = { id: string, 
+/**
+ * The expected version on save. Zero creates a new definition.
+ */
+version: number, name: string, steps: Array<WorkflowStep>, };
+export type WorkflowEdge = { step: string, on: WorkflowWhen, };
+export type WorkflowError = { "code": "workflows.invalid_input" } | { "code": "workflows.cycle" } | { "code": "workflows.not_found" } | { "code": "workflows.changed" } | { "code": "workflows.busy" } | { "code": "workflows.limit" } | { "code": "workflows.not_ready" } | { "code": "workflows.sensitive" } | { "code": "workflows.unconfirmed" };
+export type WorkflowHeader = { id: string, name: string, version: number, };
+export type WorkflowKey = { id: string, };
+export type WorkflowList = { definitions: Array<WorkflowHeader>, runs: Array<WorkflowRunHeader>, next: string | null, rev: string, };
+export type WorkflowPreview = { definition: WorkflowDefinition, bindings: Array<WorkflowBinding>, expect: string, };
+export type WorkflowProgress = { step: string, state: StepState, requestId: string | null, cause: string | null, task: string | null, runId: string | null, attemptId: string | null, detail: string | null, draft: string | null, };
+export type WorkflowQuery = { task: string | null, before: string | null, };
+export type WorkflowRevision = { id: string, version: number, };
+export type WorkflowRun = { id: string, change: number, definition: WorkflowDefinition, bindings: Array<WorkflowBinding>, state: WorkflowState, steps: Array<WorkflowProgress>, createdMs: number, updatedMs: number, };
+export type WorkflowRunHeader = { id: string, definition: WorkflowHeader, change: number, state: WorkflowState, awaiting: number, updatedMs: number, };
+export type WorkflowState = "active" | "paused" | "completed" | "failed" | "cancelled" | "unconfirmed";
+export type WorkflowStep = { id: string, label: string, needs: Array<WorkflowEdge>, action: WorkflowAction, };
+export type WorkflowWait = { "type": "task", id: string, } | { "type": "run", id: string, };
+export type WorkflowWhen = "success" | "failure" | "unknown" | "settled";
+export type Workspace = { id: string, name: string, version: number, updatedMs: number, plan: Array<WorkspaceStep>, members: Array<WorkspaceMember>, };
+export type WorkspaceAction = { id: string, expect: string, projects: Array<string>, };
+export type WorkspaceAssignment = { projectId: string, role: string, baseBranch: string, profile: string, mode: WorkspaceMode, 
+/**
+ * An omitted field must not detach an existing task.
+ */
+task: string | null, };
 export type WorkspaceBaseline = { uri: string, diskRev: DiskRev | null, textHash: string, leaseId?: string, version?: number, };
+export type WorkspaceChanged = { id: string, version: number, rev: string, };
+export type WorkspaceCheck = { projectId: string, name: string | null, path: string | null, baseOid: string | null, configDigest: string | null, 
+/**
+ * Display name only. No command line or setup content.
+ */
+command: string | null, setupCount: number, copyCount: number, task: string | null, workdir: string | null, branch: string | null, state: string | null, issue: WorkspaceIssue | null, };
+export type WorkspaceDelete = { id: string, expect: number, };
+export type WorkspaceDraft = { id: string, name: string, plan: Array<WorkspaceStep>, members: Array<WorkspaceAssignment>, expect: number, };
+export type WorkspaceError = { "code": "workspaces.invalid_input" } | { "code": "workspaces.not_found" } | { "code": "workspaces.changed" } | { "code": "workspaces.busy" } | { "code": "workspaces.limit" } | { "code": "workspaces.not_ready" } | { "code": "workspaces.unsafe_member" };
+export type WorkspaceHeader = { id: string, name: string, version: number, updatedMs: number, count: number, };
 export type WorkspaceIdentity = { token: string, requestId: string, rootUri: string, generation: string, };
+export type WorkspaceIssue = "missing" | "untrusted" | "moved" | "base" | "profile" | "disabled" | "rejected" | "changed" | "unconfirmed" | "mismatch" | "failed" | "readying";
+export type WorkspaceKey = { id: string, };
+export type WorkspaceList = { rev: string, items: Array<WorkspaceHeader>, };
+export type WorkspaceMember = { projectId: string, role: string, baseBranch: string, profile: string, mode: WorkspaceMode, task: string | null, 
+/**
+ * The daemon's request receipt, independent of whether the response reached the app.
+ */
+request: string | null, issue: WorkspaceIssue | null, };
+export type WorkspaceMode = "chat" | "cli";
 export type WorkspaceProof = { token: string, requestId: string, rootUri: string, generation: string, targets: Array<WorkspaceBaseline>, };
+export type WorkspaceStatus = { workspace: Workspace, members: Array<WorkspaceCheck>, expect: string, rev: string, };
+export type WorkspaceStep = { text: string, done: boolean, };
 export type WorkspaceValidation = { targets: Array<WorkspaceBaseline>, token: string, requestId: string, rootUri: string, generation: string, };
 export type WriteFile = { root: CollectionRoot, path: string, text: string, expect: CollectionExpect, };
 export type WriteJournal = { leaseId: string, seq: number, baseRev: DiskRev | null, text: string, };
@@ -2526,10 +2642,23 @@ export interface Methods {
   "api.grpc_describe": { kind: "query"; confirm: "none"; params: GrpcTarget; result: GrpcCatalog; error: ApiError };
   "api.history": { kind: "query"; confirm: "none"; params: HistoryQuery; result: HistoryPage; error: ApiError };
   "api.history_get": { kind: "query"; confirm: "none"; params: HistoryId; result: HistoryEntry; error: ApiError };
+  "api.mcp_apps_connect": { kind: "stream"; confirm: "none"; params: McpConnect; result: StreamOpened; error: ApiError };
   "api.mcp_connect": { kind: "stream"; confirm: "none"; params: McpConnect; result: StreamOpened; error: ApiError };
   "api.send": { kind: "stream"; confirm: "none"; params: SendRequest; result: StreamOpened; error: ApiError };
   "api.sse_open": { kind: "stream"; confirm: "none"; params: SseOpen; result: StreamOpened; error: ApiError };
   "api.ws_open": { kind: "stream"; confirm: "none"; params: WsOpen; result: StreamOpened; error: ApiError };
+  "connections.cancel": { kind: "mutation"; confirm: "always"; params: ConnectionCommit; result: ExternalTask; error: ConnectionError };
+  "connections.fetch": { kind: "mutation"; confirm: "always"; params: ExternalFetch; result: ExternalTask; error: ConnectionError };
+  "connections.history": { kind: "query"; confirm: "none"; params: ConnectionHistory; result: ExternalHistory; error: ConnectionError };
+  "connections.list": { kind: "query"; confirm: "none"; params: ListConnections; result: ConnectionList; error: ConnectionError };
+  "connections.preview": { kind: "query"; confirm: "none"; params: ConnectionIntent; result: ConnectionPreview; error: ConnectionError };
+  "connections.probe": { kind: "mutation"; confirm: "always"; params: ConnectionKey; result: AgentConnection; error: ConnectionError };
+  "connections.remote": { kind: "query"; confirm: "none"; params: ConnectionRead; result: RemotePage; error: ConnectionError };
+  "connections.remove": { kind: "mutation"; confirm: "always"; params: ConnectionKey; result: Done; error: ConnectionError };
+  "connections.replay": { kind: "query"; confirm: "none"; params: ReplayTurn; result: AgUiReplay; error: ConnectionError };
+  "connections.save": { kind: "mutation"; confirm: "always"; params: SaveConnection; result: AgentConnection; error: ConnectionError };
+  "connections.send": { kind: "mutation"; confirm: "always"; params: ConnectionCommit; result: ExternalTask; error: ConnectionError };
+  "connections.task": { kind: "query"; confirm: "none"; params: ExternalKey; result: ExternalTask; error: ConnectionError };
   "debug.echo": { kind: "stream"; confirm: "none"; params: EchoParams; result: StreamOpened; error: DebugError };
   "deps.audit": { kind: "mutation"; confirm: "none"; params: ProjectQuery; result: AuditJob; error: DepsError };
   "deps.audit_status": { kind: "query"; confirm: "none"; params: JobQuery; result: AuditJob; error: DepsError };
@@ -2709,6 +2838,27 @@ export interface Methods {
   "webhooks.rules": { kind: "query"; confirm: "none"; params: WebhookListenerId; result: WebhookRuleList; error: WebhooksError };
   "webhooks.start": { kind: "mutation"; confirm: "none"; params: WebhookStartListener; result: WebhookListener; error: WebhooksError };
   "webhooks.stop": { kind: "mutation"; confirm: "none"; params: WebhookListenerId; result: Done; error: WebhooksError };
+  "workflows.automation_preview": { kind: "query"; confirm: "none"; params: AutomationRequest; result: AutomationPreview; error: WorkflowError };
+  "workflows.automation_status": { kind: "query"; confirm: "none"; params: AutomationStatusQuery; result: AutomationStatus; error: WorkflowError };
+  "workflows.cancel": { kind: "mutation"; confirm: "always"; params: ControlWorkflow; result: WorkflowRun; error: WorkflowError };
+  "workflows.confirm": { kind: "mutation"; confirm: "always"; params: ConfirmWorkflow; result: WorkflowRun; error: WorkflowError };
+  "workflows.definition": { kind: "query"; confirm: "none"; params: WorkflowKey; result: WorkflowDefinition; error: WorkflowError };
+  "workflows.grant": { kind: "mutation"; confirm: "always"; params: AutomationApproval; result: AutomationGrant; error: WorkflowError };
+  "workflows.grants": { kind: "query"; confirm: "none"; params: AutomationQuery; result: AutomationList; error: WorkflowError };
+  "workflows.list": { kind: "query"; confirm: "none"; params: WorkflowQuery; result: WorkflowList; error: WorkflowError };
+  "workflows.pause": { kind: "mutation"; confirm: "always"; params: ControlWorkflow; result: WorkflowRun; error: WorkflowError };
+  "workflows.preview": { kind: "query"; confirm: "none"; params: WorkflowKey; result: WorkflowPreview; error: WorkflowError };
+  "workflows.resume": { kind: "mutation"; confirm: "always"; params: ControlWorkflow; result: WorkflowRun; error: WorkflowError };
+  "workflows.revision": { kind: "query"; confirm: "none"; params: WorkflowRevision; result: WorkflowDefinition; error: WorkflowError };
+  "workflows.revoke": { kind: "mutation"; confirm: "always"; params: RevokeAutomation; result: AutomationGrant; error: WorkflowError };
+  "workflows.run": { kind: "query"; confirm: "none"; params: WorkflowKey; result: WorkflowRun; error: WorkflowError };
+  "workflows.save": { kind: "mutation"; confirm: "always"; params: WorkflowDefinition; result: WorkflowDefinition; error: WorkflowError };
+  "workflows.start": { kind: "mutation"; confirm: "always"; params: StartWorkflow; result: WorkflowRun; error: WorkflowError };
+  "workspaces.list": { kind: "query"; confirm: "none"; params: ListProjects; result: WorkspaceList; error: WorkspaceError };
+  "workspaces.prepare": { kind: "mutation"; confirm: "always"; params: WorkspaceAction; result: WorkspaceStatus; error: WorkspaceError };
+  "workspaces.remove": { kind: "mutation"; confirm: "always"; params: WorkspaceDelete; result: Done; error: WorkspaceError };
+  "workspaces.save": { kind: "mutation"; confirm: "always"; params: WorkspaceDraft; result: Workspace; error: WorkspaceError };
+  "workspaces.status": { kind: "query"; confirm: "none"; params: WorkspaceKey; result: WorkspaceStatus; error: WorkspaceError };
 }
 
 export interface Topics {
@@ -2721,6 +2871,7 @@ export interface Topics {
   "agents.pins_changed": Done;
   "agents.timeline_changed": TimelineChanged;
   "api.collections_changed": CollectionsChange;
+  "connections.changed": ConnectionChange;
   "deps.audit_changed": AuditProgress;
   "documents.changed": DocumentChanged;
   "documents.lease_lost": LeaseLost;
@@ -2738,6 +2889,8 @@ export interface Topics {
   "search.changed": SearchChanged;
   "terminal.changed": TerminalChanged;
   "webhooks.received": WebhookReceived;
+  "workflows.changed": WorkflowChanged;
+  "workspaces.changed": WorkspaceChanged;
 }
 
 export const METHOD_INFO = {
@@ -2841,10 +2994,23 @@ export const METHOD_INFO = {
   "api.grpc_describe": { kind: "query", confirm: "none" },
   "api.history": { kind: "query", confirm: "none" },
   "api.history_get": { kind: "query", confirm: "none" },
+  "api.mcp_apps_connect": { kind: "stream", confirm: "none" },
   "api.mcp_connect": { kind: "stream", confirm: "none" },
   "api.send": { kind: "stream", confirm: "none" },
   "api.sse_open": { kind: "stream", confirm: "none" },
   "api.ws_open": { kind: "stream", confirm: "none" },
+  "connections.cancel": { kind: "mutation", confirm: "always" },
+  "connections.fetch": { kind: "mutation", confirm: "always" },
+  "connections.history": { kind: "query", confirm: "none" },
+  "connections.list": { kind: "query", confirm: "none" },
+  "connections.preview": { kind: "query", confirm: "none" },
+  "connections.probe": { kind: "mutation", confirm: "always" },
+  "connections.remote": { kind: "query", confirm: "none" },
+  "connections.remove": { kind: "mutation", confirm: "always" },
+  "connections.replay": { kind: "query", confirm: "none" },
+  "connections.save": { kind: "mutation", confirm: "always" },
+  "connections.send": { kind: "mutation", confirm: "always" },
+  "connections.task": { kind: "query", confirm: "none" },
   "debug.echo": { kind: "stream", confirm: "none" },
   "deps.audit": { kind: "mutation", confirm: "none" },
   "deps.audit_status": { kind: "query", confirm: "none" },
@@ -3024,6 +3190,27 @@ export const METHOD_INFO = {
   "webhooks.rules": { kind: "query", confirm: "none" },
   "webhooks.start": { kind: "mutation", confirm: "none" },
   "webhooks.stop": { kind: "mutation", confirm: "none" },
+  "workflows.automation_preview": { kind: "query", confirm: "none" },
+  "workflows.automation_status": { kind: "query", confirm: "none" },
+  "workflows.cancel": { kind: "mutation", confirm: "always" },
+  "workflows.confirm": { kind: "mutation", confirm: "always" },
+  "workflows.definition": { kind: "query", confirm: "none" },
+  "workflows.grant": { kind: "mutation", confirm: "always" },
+  "workflows.grants": { kind: "query", confirm: "none" },
+  "workflows.list": { kind: "query", confirm: "none" },
+  "workflows.pause": { kind: "mutation", confirm: "always" },
+  "workflows.preview": { kind: "query", confirm: "none" },
+  "workflows.resume": { kind: "mutation", confirm: "always" },
+  "workflows.revision": { kind: "query", confirm: "none" },
+  "workflows.revoke": { kind: "mutation", confirm: "always" },
+  "workflows.run": { kind: "query", confirm: "none" },
+  "workflows.save": { kind: "mutation", confirm: "always" },
+  "workflows.start": { kind: "mutation", confirm: "always" },
+  "workspaces.list": { kind: "query", confirm: "none" },
+  "workspaces.prepare": { kind: "mutation", confirm: "always" },
+  "workspaces.remove": { kind: "mutation", confirm: "always" },
+  "workspaces.save": { kind: "mutation", confirm: "always" },
+  "workspaces.status": { kind: "query", confirm: "none" },
 } as const;
 
 export const RPC_ERROR_CODES = [
@@ -3171,6 +3358,7 @@ export const RPC_ERROR_CODES = [
   "api.too_many_streams",
   "api.variable_missing",
   "cancelled",
+  "connections.refused",
   "daemon_restarting",
   "debug.unsupported",
   "deps.busy",
@@ -3385,5 +3573,21 @@ export const RPC_ERROR_CODES = [
   "webhooks.storage",
   "windows.config_invalid",
   "windows.observer_unavailable",
+  "workflows.busy",
+  "workflows.changed",
+  "workflows.cycle",
+  "workflows.invalid_input",
+  "workflows.limit",
+  "workflows.not_found",
+  "workflows.not_ready",
+  "workflows.sensitive",
+  "workflows.unconfirmed",
+  "workspaces.busy",
+  "workspaces.changed",
+  "workspaces.invalid_input",
+  "workspaces.limit",
+  "workspaces.not_found",
+  "workspaces.not_ready",
+  "workspaces.unsafe_member",
 ] as const;
 export type RpcErrorCode = (typeof RPC_ERROR_CODES)[number];

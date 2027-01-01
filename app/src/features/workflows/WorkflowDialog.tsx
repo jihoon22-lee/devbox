@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button, Dialog } from "../../ui";
 import { composing } from "../../workbench/input";
+import { AutomationDialog } from "./AutomationDialog";
 import { problem, show } from "./model";
 import { Review } from "./Review";
 import { useWorkflow } from "./useWorkflow";
@@ -12,6 +13,7 @@ import { WorkflowProgressView } from "./WorkflowProgressView";
 export function WorkflowDialog({ definition, close }: { definition?: string; close(): void }) {
   const w = useWorkflow(definition);
   const [discard, ask] = useState<"list" | "close">();
+  const [automation, manage] = useState(false);
   const { screen, input, online, busy, list } = w;
   const leave = (target: "close" | "list") => {
     if (busy || w.pending() || composing()) return;
@@ -76,6 +78,9 @@ export function WorkflowDialog({ definition, close }: { definition?: string; clo
               create={w.create}
               edit={w.open}
               inspect={w.progress}
+              manage={() => {
+                if (!composing()) manage(true);
+              }}
             />
           </>
         )}
@@ -122,8 +127,13 @@ export function WorkflowDialog({ definition, close }: { definition?: string; clo
               <WorkflowProgressView
                 key={screen.id}
                 run={w.run}
+                grant={w.grant}
                 ready={w.canControl}
-                reviewKey={!online || w.runStale ? null : JSON.stringify([w.generation, w.welcome, w.run.change])}
+                reviewKey={
+                  !online || w.runStale
+                    ? null
+                    : JSON.stringify([w.generation, w.welcome, w.run.change, w.grant?.id, w.grant?.version])
+                }
                 busy={busy}
                 close={() => leave("close")}
                 copy={() => w.copy(w.run!.definition)}
@@ -135,6 +145,7 @@ export function WorkflowDialog({ definition, close }: { definition?: string; clo
           </>
         )}
       </div>
+      {automation && <AutomationDialog onClose={() => manage(false)} />}
       {discard && (
         <Dialog
           open

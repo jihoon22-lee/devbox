@@ -1,4 +1,4 @@
-import type { AgentTask, WorkflowDefinition, WorkflowList, WorkflowRun } from "../../rpc/gen/rpc";
+import type { AgentTask, AutomationGrant, Run, WorkflowDefinition, WorkflowList, WorkflowRun } from "../../rpc/gen/rpc";
 import { chatTask, profiles, task } from "../agents/test-fixtures";
 import { ProjectWire, projects } from "../projects/test-wire";
 
@@ -52,6 +52,9 @@ export class WorkflowWire extends ProjectWire {
   run = snapshot();
   definition = snapshot().definition;
   rev = 1;
+  grants: AutomationGrant[] = [];
+  grantsNext: string | null = null;
+  runs: Run[] = [];
   hold = new Set<string>();
   tasks: AgentTask[] = [
     chatTask("owned"),
@@ -79,6 +82,22 @@ export class WorkflowWire extends ProjectWire {
     const rev = String(this.rev);
     let result: unknown;
     switch (method) {
+      case "workflows.grants": {
+        const { task, runId } = params as { task: string | null; runId: string | null };
+        result = {
+          rev,
+          next: this.grantsNext,
+          items: this.grants.filter(
+            (g) =>
+              (!runId || g.runId === runId) &&
+              (!task || (g.request.scope.type === "task" && g.request.scope.task === task)),
+          ),
+        };
+        break;
+      }
+      case "workflows.automation_status":
+        result = { rev, active: this.grants.filter((g) => g.phase === "armed").length, executing: 0, uncertain: 0 };
+        break;
       case "workflows.list":
         result = {
           definitions: [{ id: definition.id, name, version }],
@@ -140,7 +159,7 @@ export class WorkflowWire extends ProjectWire {
         result = { rev, items: this.tasks, inbox: [] };
         break;
       case "runtime.runs":
-        result = { rev, items: [] };
+        result = { rev, items: this.runs };
         break;
       default:
         return;

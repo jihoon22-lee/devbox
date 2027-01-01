@@ -22,7 +22,7 @@ pub(crate) fn launch(s: Arc<Services>, stop: CancellationToken) -> tokio::task::
         while !stop.is_cancelled() {
             let delay = tokio::select! {
                 _=stop.cancelled()=>return,
-                result=tick(&s)=>result.unwrap_or(Some(Duration::from_secs(15))),
+                result=cycle(&s)=>result.unwrap_or(Some(Duration::from_secs(15))),
             };
             tokio::select! {
                 _=stop.cancelled()=>return,
@@ -33,11 +33,18 @@ pub(crate) fn launch(s: Arc<Services>, stop: CancellationToken) -> tokio::task::
     })
 }
 
+async fn cycle(s: &Arc<Services>) -> R<Option<Duration>> {
+    let watching = tick(s).await?;
+    let automatic = automation::tick(s).await?;
+    Ok(watching.into_iter().chain(automatic).min())
+}
+
 /// A previous instance may have crashed on either side of every external
 /// call. Pause first. The ticker reconciles even a stale Dispatching receipt.
 pub(super) async fn recover(s: &Services) -> R<()> {
     let manager = &s.workflows;
     let _guard = manager.writes.lock().await;
+    automation::recover(s).await?;
     for mut run in manager.store.live().await? {
         let mut changed = false;
         if run.state == State::Active {

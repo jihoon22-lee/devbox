@@ -8,10 +8,12 @@ import { useRpcSession } from "../../rpc/RpcProvider";
 import { isInvalidationPending } from "../../rpc/revisions";
 import { mainWindow } from "../../shell/mainWindow";
 import { composing } from "../../workbench/input";
+import { isDirect } from "./automation";
 import { checkDraft, fork, newDraft, type Template } from "./graph";
 import { bound, completeRun, problem, sameDefinition } from "./model";
 import type { ReviewRequest } from "./Review";
 import type { Control } from "./RunControl";
+import { grantQuery } from "./useAutomationData";
 
 type Page =
   | { kind: "list" | "invalid" }
@@ -33,7 +35,14 @@ function editing(draft: WorkflowDefinition, copied?: string): Page {
 }
 
 const reads = { refetchOnMount: "always", refetchOnWindowFocus: "always" } as const;
-const statements = ["workflows.list", "workflows.run", "workflows.definition", "workflows.revision"];
+const statements = [
+  "workflows.list",
+  "workflows.run",
+  "workflows.definition",
+  "workflows.revision",
+  "workflows.grants",
+  "workflows.automation_status",
+];
 
 export function useWorkflow(definition?: string) {
   const { client, generation, qc, state } = useRpcSession();
@@ -55,7 +64,16 @@ export function useWorkflow(definition?: string) {
   const current = useRpcQuery("workflows.definition", { id }, { ...reads, enabled: !!id && !version });
   const old = useRpcQuery("workflows.revision", { id, version: version ?? 0 }, { ...reads, enabled: !!version });
   const status = useRpcQuery("workflows.run", { id: runId }, { ...reads, enabled: !!runId });
-  useTopicInvalidation("workflows.changed", [["workflows.list"], ["workflows.definition"], ["workflows.run"]]);
+  const grantParams = grantQuery(runId || null);
+  const grants = useRpcQuery("workflows.grants", grantParams, { ...reads, enabled: !!runId });
+  const grant = grants.data?.items.find((g) => g.runId === runId);
+  useTopicInvalidation("workflows.changed", [
+    ["workflows.list"],
+    ["workflows.definition"],
+    ["workflows.run"],
+    ["workflows.grants"],
+    ["workflows.automation_status"],
+  ]);
 
   const source = version ? old : current;
   const loaded = source.data;
@@ -82,7 +100,16 @@ export function useWorkflow(definition?: string) {
   const listReady = online && !list.isFetching && !list.isError && !!list.data;
   const canEdit =
     listReady && !busy && !!input && !stale && (!id || (!!current.data && !current.isError && !current.isFetching));
-  const canControl = listReady && !busy && !!run && !runStale && !status.isError && !status.isFetching;
+  const canControl =
+    listReady &&
+    !busy &&
+    !!run &&
+    !runStale &&
+    !status.isError &&
+    !status.isFetching &&
+    !!grants.data &&
+    !grants.isError &&
+    !grants.isFetching;
   const valid = () => mainWindow() && !composing() && client.state === "ready" && welcome === client.welcomeCount;
   const fresh = (key: QueryKey, expected: unknown) => {
     const s = qc.getQueryState(key);
@@ -199,7 +226,15 @@ export function useWorkflow(definition?: string) {
   }
 
   function control(choice: Control) {
-    if (!run || !canControl || !freshList() || !fresh(["workflows.run", { id: run.id }], run)) return;
+    if (
+      !run ||
+      !canControl ||
+      isDirect(run, grant) ||
+      !freshList() ||
+      !fresh(["workflows.grants", grantParams], grants.data) ||
+      !fresh(["workflows.run", { id: run.id }], run)
+    )
+      return;
     const params = { id: run.id, expect: run.change };
     void act(
       () => {
@@ -225,6 +260,7 @@ export function useWorkflow(definition?: string) {
     busy,
     notice,
     run,
+    grant,
     runStale,
     input,
     modified,
@@ -241,7 +277,7 @@ export function useWorkflow(definition?: string) {
     control,
     copy,
     sourceError: version ? old.error : id ? current.error : undefined,
-    runError: runId ? status.error : undefined,
+    runError: runId ? status.error || grants.error : undefined,
     refresh: () => {
       ask(undefined);
       say("");

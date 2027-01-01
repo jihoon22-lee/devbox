@@ -99,6 +99,11 @@ impl Reached {
 // Nearly all of them are events; a box would cost more than it saves.
 #[allow(clippy::large_enum_variant)]
 pub enum Change {
+    /// Session-local evidence. This is not a host command or a timeline item.
+    Quota {
+        at_ms: i64,
+        signal: devbox_harness::adapter::QuotaSignal,
+    },
     ConnectExpired,
     /// A record `apply` writes down itself: `Prep`, `PrepEnd`, `Lost`, `TooLong`, and an `Err`
     /// that came before `Started`. The first `Prep` line opens the item `g<generation>:prepare`;
@@ -346,6 +351,9 @@ impl<'a, 't> Applying<'a, 't> {
             }
             self.write_texts()?;
             match change {
+                Change::Quota { at_ms, signal } => {
+                    super::workflow::observe(self.tx, self.chat, signal, at_ms)?
+                }
                 Change::ConnectExpired => super::asker::expired(&mut self.chat.record),
                 Change::Entry(entry) => self.entry(entry)?,
                 Change::Tool { process } => {
@@ -456,6 +464,7 @@ impl<'a, 't> Applying<'a, 't> {
                 }
             }
             Entry::Lost { .. } => {
+                super::workflow::clear(self.tx, self.chat)?;
                 if self.chat.record.awaiting_turn.is_some() && self.chat.record.turn.is_none() {
                     self.chat.record.lost_turn = true;
                     crate::delegation::calls::end_turn(
@@ -469,6 +478,7 @@ impl<'a, 't> Applying<'a, 't> {
                 self.notice(at_ms, turn, NoticeLevel::Warning, code, "")?;
             }
             Entry::TooLong { .. } => {
+                super::workflow::clear(self.tx, self.chat)?;
                 let turn = self.open_turn();
                 let code = NoticeCode::LineTooLong;
                 self.notice(at_ms, turn, NoticeLevel::Warning, code, "")?;

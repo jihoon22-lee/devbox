@@ -1,8 +1,9 @@
 import type { WorkflowAction, WorkflowStep, WorkflowWhen } from "../../rpc/gen/rpc";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { useDeleted } from "../agents/history/deleted";
-import { ownerProject, stateLabel } from "../agents/model";
+import { stateLabel } from "../agents/model";
 import { resultLabel } from "../runs/runPresentation";
+import { eligibleChat } from "./automation";
 import { agentTest } from "./graph";
 import { show, stepName, time } from "./model";
 import s from "./Workflow.module.css";
@@ -188,22 +189,7 @@ function TaskField({ task, follow, set }: { task: string; follow: boolean; set(i
   const removed = useDeleted();
   // Mirror chat::workflow::eligible. Observation can refer to a finished chat,
   // but sending needs a live, idle actor. The daemon binds the instruction.
-  const tasks = (query.data?.items ?? []).filter(
-    (t) =>
-      !removed.has(t.id) &&
-      ownerProject(t) &&
-      t.mode === "chat" &&
-      !t.imported &&
-      !t.wasChat &&
-      !t.delegatedBy &&
-      (!follow ||
-        (t.state === "idle" &&
-          !t.toolExited &&
-          t.closedMs === null &&
-          t.chat?.process === "on" &&
-          !t.chat.unknown &&
-          !t.chat.waiting)),
-  );
+  const tasks = (query.data?.items ?? []).filter((t) => !removed.has(t.id) && eligibleChat(t, follow));
   return (
     <>
       <SelectTarget

@@ -260,7 +260,9 @@ const size = (text: string) => new TextEncoder().encode(text).length;
 const hidden = /[\p{Cc}\p{Cf}\p{Cs}\u034f\u115f\u1160\u2028\u2029\u2065\u3164\uffa0]/u;
 const valid = (value: string, limit: number, block = false) =>
   !!value.trim() && size(value) <= limit && !hidden.test(block ? value.replace(/[\r\n\t]/gu, "") : value);
-const opaque = (id: string) => valid(id, 128) && id !== "." && id !== ".." && /^[\p{L}\p{N}_.:-]+$/u.test(id);
+export const opaque = (id: string) => valid(id, 128) && id !== "." && id !== ".." && /^[\p{L}\p{N}_.:-]+$/u.test(id);
+export const validInstruction = (value: string) =>
+  valid(value, 16 * 1024, true) && !/[\r\t]/u.test(value) && !value.trimStart().startsWith("/");
 
 function branch(value: string) {
   return (
@@ -278,12 +280,7 @@ function branch(value: string) {
 function checkAction(steps: WorkflowStep[], step: WorkflowStep, path: Map<string, WorkflowWhen>, targets: Set<string>) {
   const a = step.action;
   if ("projectId" in a && !valid(a.projectId, 256)) return "프로젝트를 선택하세요.";
-  if (
-    "instruction" in a &&
-    (!valid(a.instruction, 16 * 1024, true) ||
-      /[\r\t]/u.test(a.instruction) ||
-      a.instruction.trimStart().startsWith("/"))
-  )
+  if ("instruction" in a && !validInstruction(a.instruction))
     return "첫머리의 /, 탭과 보이지 않는 문자를 빼고 지시를 입력하세요. 줄바꿈은 LF만, 전체는 16 KiB까지 가능합니다.";
   if (
     "share" in a &&

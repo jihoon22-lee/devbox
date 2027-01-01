@@ -1,17 +1,21 @@
 import { useEffect, useRef } from "react";
 import type { CaptureDraft } from "../features/capture/capture";
+import type { AutomationStatus } from "../rpc/gen/rpc";
 import { Button, Dialog } from "../ui";
+import { automationNotice } from "./automationStatus";
 
 /** What a full quit would end or drop. */
 export interface QuitReasons {
   /** Open agent tasks; `null` while the count is not known. */
   tasks: number | null;
   capture: CaptureDraft | null;
+  automation: AutomationStatus | null;
+  automaticChanged?: boolean;
   changed?: boolean;
   failed?: boolean;
 }
 
-function sentences({ tasks, capture, changed, failed }: QuitReasons): string[] {
+function sentences({ tasks, capture, changed, failed, automation, automaticChanged }: QuitReasons): string[] {
   const out: string[] = [];
   if (tasks === null) out.push("실행 중인 작업을 확인하지 못했습니다.");
   else if (tasks > 0) out.push(`에이전트 ${tasks}개가 실행 중입니다.`);
@@ -20,6 +24,9 @@ function sentences({ tasks, capture, changed, failed }: QuitReasons): string[] {
   else if (!capture) out.push("빠른 캡처 초안을 확인하지 못했습니다. 잠시 후 다시 시도하세요.");
   if (changed) out.push("빠른 캡처 내용이 바뀌었습니다. 다시 확인하세요.");
   if (capture?.hasDraft) out.push("빠른 캡처에 저장하지 않은 초안이 있습니다. 종료하면 사라집니다.");
+  if (automaticChanged) out.push("자동 실행 상태가 바뀌었습니다. 다시 확인하세요.");
+  const notice = automationNotice(automation);
+  if (notice) out.push(notice);
   return out;
 }
 

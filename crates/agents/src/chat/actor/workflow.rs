@@ -104,12 +104,15 @@ impl Actor {
         let act = ask.act;
         ask.sends = Sends::Workflow;
         ask.act = Box::new(move |tx, chat, task, linked| {
+            let condition = permit.condition(tx)?.ok_or(AgentsError::ChatChanged {
+                generation: chat.generation,
+            })?;
             if !linked
                 || !connected()
                 || stop.is_cancelled()
                 || id != permit.request().to_string()
-                || !permit.permits(tx)?
                 || !guard.agrees(tx, chat, task)?
+                || (permit.automatic() && !crate::chat::workflow::admit(tx, chat, task, condition)?)
             {
                 return Err(AgentsError::ChatChanged {
                     generation: chat.generation,

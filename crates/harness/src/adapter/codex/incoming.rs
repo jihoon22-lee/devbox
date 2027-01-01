@@ -15,10 +15,25 @@ impl Session {
             // It may have been a change that nobody saw.
             let said = bytes.iter().any(|byte| !byte.is_ascii_whitespace());
             if said && self.0.phase == Phase::Opened && !self.0.closing {
+                step.quota = Some(crate::adapter::QuotaSignal::Clear);
                 self.distrust(step);
             }
             return;
         };
+        match line.method.as_deref() {
+            Some("account/rateLimits/updated") => {
+                let window = if line.id.is_none() && line.result.is_none() && line.error.is_none() {
+                    self.quota(line.params.as_deref())
+                } else {
+                    None
+                };
+                step.quota = Some(window.unwrap_or(crate::adapter::QuotaSignal::Clear));
+            }
+            Some("account/updated" | "account/login/completed") => {
+                step.quota = Some(crate::adapter::QuotaSignal::Clear);
+            }
+            _ => {}
+        }
         match (line.method, line.id) {
             (Some(method), Some(id)) => {
                 self.server_request(step, &id, &method, line.params.as_deref());

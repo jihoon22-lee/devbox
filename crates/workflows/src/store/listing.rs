@@ -6,7 +6,7 @@ use rusqlite::OptionalExtension;
 
 // Row shape failures are local to this id. In particular, never downgrade
 // transaction, I/O or database-level errors to missing data.
-fn damaged(error: &rusqlite::Error) -> bool {
+pub(super) fn damaged(error: &rusqlite::Error) -> bool {
     matches!(
         error,
         rusqlite::Error::InvalidQuery
@@ -217,7 +217,7 @@ pub(super) fn live(tx: &Transaction<'_>) -> rusqlite::Result<Vec<WorkflowRun>> {
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut healthy = Vec::new();
     for id in ids {
-        match records::get(tx, &id) {
+        match grants::recoverable(tx, &id) {
             Ok(Some(run)) => healthy.push(run),
             Ok(None) => {}
             Err(e) if damaged(&e) => {}

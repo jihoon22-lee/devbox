@@ -11,6 +11,25 @@ test("all generated codes have Korean messages and uncertain results stay explic
   expect(messageFor("cancelled").title).not.toContain("되돌");
 });
 
+test("workflow and workspace errors have their own guidance instead of a generic diagnostic", () => {
+  for (const code of RPC_ERROR_CODES) {
+    if (code.startsWith("workflows.") || code.startsWith("workspaces.")) {
+      expect(messageFor(code).title, code).not.toBe(messageFor("internal").title);
+    }
+  }
+  expect(messageText("workflows.cycle")).toContain("앞 단계 조건을 바꾸세요");
+  expect(messageText("workflows.sensitive", { input: "private-text" })).not.toContain("private-text");
+  expect(messageText("workspaces.unsafe_member")).toContain("소유 프로젝트와 작업 폴더");
+  expect(messageFor("workspaces.not_found").action).toContain("목록을 다시 확인");
+});
+
+test("an unconfirmed workflow calls for checking the execution record before any further request", () => {
+  const message = messageFor("workflows.unconfirmed");
+  expect(message.title).toContain("처리 여부를 확인하지 못했습니다");
+  expect(message.action).toContain("자동으로 다시 보내지 않습니다");
+  expect(message.action).toContain("다시 요청하기 전에 실행 기록을 확인하세요");
+});
+
 test("agent errors use actual generated file details and terminal codes", () => {
   expect(messageFor("agents.base_dirty", { files: ["src/main.rs"] }).action).toContain("src/main.rs");
   expect(messageFor("agents.conflict", { files: ["app.tsx"] }).action).toContain("app.tsx");

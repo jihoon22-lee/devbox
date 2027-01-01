@@ -1,11 +1,13 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import type { WorkflowProgress, WorkflowRun } from "../../rpc/gen/rpc";
+import type { AutomationGrant, WorkflowProgress, WorkflowRun } from "../../rpc/gen/rpc";
 import { mainWindow } from "../../shell/mainWindow";
 import { Button } from "../../ui";
 import { composing } from "../../workbench/input";
 import { openTarget } from "../../workbench/open";
 import { useDeleted, wasDeleted } from "../agents/history/deleted";
 import { sendToNote, useSendToNote } from "../notes/sendToNote";
+import { AutomationDialog } from "./AutomationDialog";
+import { isDirect, phaseLabels } from "./automation";
 import { kinds } from "./graph";
 import { resultText, show, stateLabels, stepLabels, stepName, time } from "./model";
 import { StepSummary } from "./Review";
@@ -126,6 +128,7 @@ function CompareResults({ run, ready, close }: { run: WorkflowRun; ready: boolea
 
 export function WorkflowProgressView({
   run,
+  grant,
   ready,
   reviewKey,
   busy,
@@ -134,6 +137,7 @@ export function WorkflowProgressView({
   submit,
 }: {
   run: WorkflowRun;
+  grant?: AutomationGrant;
   ready: boolean;
   reviewKey: string | null;
   busy: boolean;
@@ -142,6 +146,11 @@ export function WorkflowProgressView({
   submit(control: Control): void;
 }) {
   const [request, ask] = useState<{ key: string; choice: Control }>();
+  const [automation, manage] = useState(false);
+  const direct = isDirect(run, grant);
+  const scope = grant?.request.scope;
+  const automated = (step: string) =>
+    grant?.phase === "armed" && (scope?.type === "task" || (scope?.type === "workflow" && scope.steps.includes(step)));
   useEffect(() => {
     if (reviewKey === null) ask(undefined);
   }, [reviewKey]);
@@ -164,26 +173,42 @@ export function WorkflowProgressView({
           {show(definition.name)} · 버전 {definition.version}
         </h2>
         <div className={s.line}>
-          <Button disabled={!ready} onClick={copy}>
-            이 버전으로 사본 만들기
+          <Button
+            disabled={busy}
+            onClick={() => {
+              if (!composing()) manage(true);
+            }}
+          >
+            자동 실행 관리
           </Button>
-          {active && (
+          {!direct && (
+            <Button disabled={!ready} onClick={copy}>
+              이 버전으로 사본 만들기
+            </Button>
+          )}
+          {active && !direct && (
             <Button disabled={!ready} onClick={() => control({ kind: "pause" })}>
               멈추기
             </Button>
           )}
-          {paused && (
+          {paused && !direct && (
             <Button disabled={!ready} onClick={() => control({ kind: "resume" })}>
               계속
             </Button>
           )}
-          {(active || paused || uncertain) && (
+          {!direct && (active || paused || uncertain) && (
             <Button variant="danger" disabled={!ready} onClick={() => control({ kind: "cancel" })}>
               실행 취소
             </Button>
           )}
         </div>
       </div>
+      {grant && (
+        <p>
+          자동 실행 · {phaseLabels[grant.phase]} · 모델 호출 {grant.used} / {grant.request.maxCalls}회
+        </p>
+      )}
+      {direct && <small>한 번만 이어서 지시하는 실행입니다. 남은 허용은 자동 실행 관리에서 철회하세요.</small>}
       <p role="status">
         {stateLabels[run.state]} · 끝난 단계 {completed} / {run.steps.length} · 확인 대기 {awaiting}
       </p>
@@ -206,7 +231,7 @@ export function WorkflowProgressView({
         const step = definition.steps[index]!;
         const waiting = active && row.state === "awaiting";
         const failed = row.state === "failure" || row.state === "unknown" || row.state === "unconfirmed";
-        const showActions = waiting && ["agent", "followUp", "check", "confirm"].includes(step.action.type);
+        const showActions = !direct && waiting && ["agent", "followUp", "check", "confirm"].includes(step.action.type);
         const summary = <StepSummary definition={definition} step={step} binding={run.bindings[index]} run={run} />;
         return (
           <section className={s.card} key={row.step} data-pending={waiting}>
@@ -217,6 +242,13 @@ export function WorkflowProgressView({
               <strong className={failed ? s.notice : undefined}>{stepLabels[row.state]}</strong>
             </div>
             {row.detail && <p className={s.text}>{show(row.detail)}</p>}
+            {automated(row.step) && !row.requestId && (row.state === "pending" || waiting) && (
+              <small className={s.notice}>
+                {direct
+                  ? "허용한 조건을 기다립니다."
+                  : "자동 실행 허용 중입니다. 직접 승인하거나 거절하면 이 실행의 남은 자동 실행이 모두 보류됩니다."}
+              </small>
+            )}
             {waiting ? (
               summary
             ) : (
@@ -253,9 +285,11 @@ export function WorkflowProgressView({
         );
       })}
       <CompareResults run={run} ready={ready} close={close} />
-      {request && request.key === reviewKey && !busy && (
+      {automation && <AutomationDialog run={run} onClose={() => manage(false)} />}
+      {!direct && request && request.key === reviewKey && !busy && (
         <RunControl
           run={run}
+          hold={request.choice.kind === "confirm" ? !!automated(request.choice.step) : grant?.phase === "armed"}
           choice={request.choice}
           ready={ready}
           back={() => ask(undefined)}

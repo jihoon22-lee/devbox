@@ -37,6 +37,21 @@ fn fingerprint(value: &impl serde::Serialize) -> Result<String> {
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
+/// Display only. The shell still receives the original profile command, and
+/// the environment fingerprint covers that entire profile. The literal must
+/// be the whole command, with just one pair of quotes around it.
+fn quoted_program(command: &str) -> Option<String> {
+    let command = command.trim_matches([' ', '\t']);
+    let quote = command.chars().next()?;
+    if !matches!(quote, '\'' | '"') {
+        return None;
+    }
+    let literal = command.strip_prefix(quote)?.strip_suffix(quote)?;
+    let launch = crate::command_path::plain_launch(command, None)?;
+    let [program]: [String; 1] = launch.words.try_into().ok()?;
+    (program == literal && Path::new(&program).is_absolute()).then_some(program)
+}
+
 impl StartBinding {
     pub(crate) fn checkout(task: &AgentTask) -> Result<String> {
         let folder = Path::new(&task.workdir);
@@ -273,7 +288,9 @@ impl AgentsService {
         let program = if p.mode == AgentMode::Chat && profile.acp.is_some() {
             profile.acp.as_deref().and_then(|a| a.first()).cloned()
         } else {
-            profile.lookup_program()
+            profile
+                .lookup_program()
+                .or_else(|| quoted_program(&profile.command))
         }
         .filter(|program| {
             !program.is_empty() && program.len() <= 4096 && !program.chars().any(char::is_control)
