@@ -3,6 +3,8 @@ use devbox_core::Instance;
 use devbox_protocol::message::ClientKind;
 
 pub(crate) const APP_ONLY: &[&str] = &[
+    "agents.compare",
+    "lsp.semantic",
     "observe.task_resources",
     "observe.termination_status",
     "agents.bundles",
@@ -185,7 +187,12 @@ mod tests {
 
     #[test]
     fn observation_details_stay_in_the_app() {
-        for method in ["observe.task_resources", "observe.termination_status"] {
+        for method in [
+            "agents.compare",
+            "lsp.semantic",
+            "observe.task_resources",
+            "observe.termination_status",
+        ] {
             assert!(APP_ONLY.contains(&method));
         }
     }

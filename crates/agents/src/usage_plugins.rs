@@ -43,9 +43,14 @@ struct ExportedMessage {
 
 #[derive(Deserialize)]
 struct MessageInfo {
+    id: Option<String>,
+    #[serde(rename = "sessionID")]
+    session: Option<String>,
     role: String,
     /// A message that failed before the model answered has none.
     tokens: Option<MessageTokens>,
+    // Malformed optional prices must not invalidate the token report.
+    cost: Option<Box<serde_json::value::RawValue>>,
 }
 
 /// opencode 1.19.3 keeps reasoning apart from the visible output, and input apart from the
@@ -64,6 +69,18 @@ struct MessageTokens {
 struct CacheTokens {
     read: u64,
     write: u64,
+}
+
+// Integer storage also keeps old task JSON readable. Reject non-finite or
+// incomplete costs, and totals outside JavaScript's exact integer range.
+fn with_price(sum: Option<u64>, price: Option<f64>) -> Option<u64> {
+    const LAST: u64 = 9_007_199_254_740_991;
+    let price = price?;
+    if !price.is_finite() || price < 0.0 {
+        return None;
+    }
+    sum?.checked_add((price * 1e9).round() as u64)
+        .filter(|v| *v <= LAST)
 }
 
 /// The tokens of the assistant messages in `opencode export` output, reasoning counted as
@@ -88,19 +105,47 @@ pub(crate) fn opencode_tokens(export: &[u8], session: &str, workdir: &str) -> Ag
             u64::MAX
         });
     };
+    let mut price = Some(0);
+    let mut seen = std::collections::HashSet::new();
+    let mut missing = false;
     for message in export.messages {
-        let (role, Some(tokens)) = (message.info.role, message.info.tokens) else {
-            continue;
-        };
-        if role != "assistant" {
+        if message.info.role != "assistant" {
             continue;
         }
+        if message
+            .info
+            .session
+            .as_deref()
+            .is_some_and(|id| id != session)
+            || message
+                .info
+                .id
+                .is_some_and(|id| id.is_empty() || id.len() > 256 || !seen.insert(id))
+        {
+            missing = true;
+            continue;
+        }
+        let Some(tokens) = message.info.tokens else {
+            if message.info.cost.is_some() {
+                missing = true;
+            }
+            continue;
+        };
+        let value = message
+            .info
+            .cost
+            .and_then(|value| serde_json::from_str::<f64>(value.get()).ok());
+        price = with_price(price, value);
         let total = sum.get_or_insert_with(Tokens::default);
         add(&mut total.input, tokens.input);
         add(&mut total.output, tokens.output);
         add(&mut total.output, tokens.reasoning);
         add(&mut total.cache_read, tokens.cache.read);
         add(&mut total.cache_write, tokens.cache.write);
+    }
+    truncated |= missing;
+    if let Some(total) = sum.as_mut().filter(|_| !truncated) {
+        total.reported_cost_nano_usd = price;
     }
     AgentUsage {
         tokens: sum,
@@ -303,6 +348,48 @@ mod tests {
         (usage.tokens, usage.truncated)
     }
     #[test]
+    fn reported_cost_skips_repeated_parts_and_needs_every_contributing_message() {
+        let sum = |text: &str| {
+            opencode_tokens(text.as_bytes(), "ses_taskroot", WORKDIR)
+                .tokens
+                .expect("known task")
+                .reported_cost_nano_usd
+        };
+        assert_eq!(sum(EXPORT), Some(8_010_000));
+        let changed = EXPORT.replacen(r#""cost": 0.003717"#, r#""unavailable": true"#, 1);
+        assert_ne!(changed, EXPORT);
+        assert_eq!(sum(&changed), None);
+        assert_eq!(sum(&EXPORT.replace("0.004293", "-1")), None);
+        assert_eq!(sum(&EXPORT.replace("0.004293", "null")), None);
+    }
+    #[test]
+    fn neither_repeated_message_ids_nor_foreign_or_unmetered_messages_are_billed() {
+        let original: serde_json::Value = serde_json::from_str(EXPORT).expect("fixture");
+        for kind in ["repeated", "foreign", "missing"] {
+            let mut data = original.clone();
+            let messages = data["messages"].as_array_mut().expect("messages");
+            let mut copy = messages[1].clone();
+            if kind == "foreign" {
+                copy["info"]["sessionID"] = serde_json::json!("other");
+                copy["info"]["id"] = serde_json::json!("unique");
+            }
+            if kind == "missing" {
+                copy["info"]["tokens"] = serde_json::Value::Null;
+                copy["info"]["id"] = serde_json::json!("unique");
+            }
+            messages.push(copy);
+            let usage = opencode_tokens(
+                &serde_json::to_vec(&data).expect("encode"),
+                "ses_taskroot",
+                WORKDIR,
+            );
+            let kept = usage.tokens.expect("other messages");
+            assert_eq!(kept.input, 2500);
+            assert!(kept.reported_cost_nano_usd.is_none());
+            assert!(usage.truncated);
+        }
+    }
+    #[test]
     fn opencode_export_fixture_sums_assistant_tokens() {
         // Two assistant messages: the task tool call and the final reply. The subagent's
         // tokens live in its own session, and step-finish parts repeat their message's.
@@ -310,6 +397,7 @@ mod tests {
             input: 1160 + 1340,
             output: 11 + 13,
             cache_read: 240 + 260,
+            reported_cost_nano_usd: Some(8_010_000),
             cache_write: 0,
         };
         assert_eq!(
@@ -344,6 +432,7 @@ mod tests {
                     input: 11,
                     output: 2 + 9 + 20,
                     cache_read: 33,
+                    reported_cost_nano_usd: None,
                     cache_write: 44,
                 }),
                 false

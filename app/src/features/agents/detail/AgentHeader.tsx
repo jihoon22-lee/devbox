@@ -6,6 +6,7 @@ import { Button, Menu } from "../../../ui";
 import { ResourceButton } from "../../runs/TaskResources";
 import { useAgentSummary } from "../AgentData";
 import { AgentStateMark } from "../AgentStateMark";
+import { CompareButton } from "../compare/CompareButton";
 import { ContextButton } from "../context/ContextButton";
 import { CriteriaButton } from "../criteria/Criteria";
 import { DeleteMenu } from "../history/DeleteHistory";
@@ -96,6 +97,7 @@ export function AgentHeader({
         <CriteriaButton key={task.id} id={task.id} closed={shown.state === "closed"} projectId={ownerProject(task)} />
         <ContextButton key={`context-${task.id}`} task={task} />
         <Records key={`records-${task.id}`} task={task} />
+        <CompareButton ids={[task.id]} />
         {shown.inbox && (
           <Menu
             trigger={

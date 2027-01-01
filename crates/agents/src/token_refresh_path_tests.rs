@@ -59,6 +59,7 @@ async fn codex_turn_on_an_idle_task_refreshes_tokens() {
         input: 1200,
         output: 34,
         cache_read: 800,
+        reported_cost_nano_usd: None,
         cache_write: 0,
     };
     assert_eq!(f.listed().await.tokens, Some(first));
@@ -68,6 +69,7 @@ async fn codex_turn_on_an_idle_task_refreshes_tokens() {
         input: 2600,
         output: 70,
         cache_read: 1700,
+        reported_cost_nano_usd: None,
         cache_write: 0,
     };
     f.next_turn("two", "2026-10-13T00:00:04Z", &second);

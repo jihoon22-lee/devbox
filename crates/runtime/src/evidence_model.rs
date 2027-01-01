@@ -7,6 +7,11 @@ use ts_rs::TS;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CodeSnapshot {
+    /// The physical checkout, also used by the Git comparison. The scoped worktree
+    /// identity below still binds the project and command directory separately.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub checkout: Option<String>,
     pub worktree: String,
     pub head: String,
     pub index: String,
@@ -116,6 +121,7 @@ mod tests {
 
     fn sample() -> CodeSnapshot {
         CodeSnapshot {
+            checkout: Some("physical".into()),
             worktree: "project:a".into(),
             head: "abc".into(),
             index: "stage".into(),
@@ -141,6 +147,10 @@ mod tests {
             EvidenceValidity::Current
         );
         for edit in [
+            CodeSnapshot {
+                checkout: Some("another".into()),
+                ..sample()
+            },
             CodeSnapshot {
                 index: "staged".into(),
                 ..sample()

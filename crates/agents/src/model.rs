@@ -45,6 +45,11 @@ pub struct Tokens {
     pub output: u64,
     pub cache_read: u64,
     pub cache_write: u64,
+    /// Total reported by the tool for this session, in billionths of a US dollar.
+    /// A tool can provide a catalog estimate. No local rate or billing assumption.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reported_cost_nano_usd: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

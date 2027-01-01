@@ -30,6 +30,7 @@ struct Header {
 /// What usage reads of the other lines; everything else in them is ignored.
 #[derive(Deserialize)]
 struct Entry {
+    id: Option<String>,
     #[serde(rename = "type")]
     kind: String,
     usage: Option<Box<RawValue>>,
@@ -42,7 +43,12 @@ struct Message {
     usage: Option<Box<RawValue>>,
 }
 
-/// pi 1.3.0 counts reasoning in the output already, and its cost is not summed.
+#[derive(Deserialize)]
+struct Cost {
+    total: f64,
+}
+
+/// pi 1.3.0 already counts reasoning in its output. Only count the top-level total once.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Usage {
@@ -50,6 +56,7 @@ struct Usage {
     output: u64,
     cache_read: u64,
     cache_write: u64,
+    cost: Option<Box<RawValue>>,
 }
 
 /// A path variable the way pi reads it: `~` is the home folder, and a relative path is one in
@@ -228,6 +235,8 @@ fn pi_read(reader: impl BufRead, session: &str, cwd: &str, until: Instant) -> Ag
     let mut header = None;
     let mut sum: Option<Tokens> = None;
     let mut overflow = false;
+    let mut price = Some(0);
+    let mut seen = std::collections::HashSet::new();
     let truncated = records(
         Deadline {
             inner: reader,
@@ -247,6 +256,10 @@ fn pi_read(reader: impl BufRead, session: &str, cwd: &str, until: Instant) -> Ag
                 return false;
             };
             let usage = match entry.kind.as_str() {
+                "session" => {
+                    header = Some(false);
+                    return false;
+                }
                 "usage" => match entry.usage {
                     Some(usage) => usage,
                     None => return false,
@@ -270,9 +283,20 @@ fn pi_read(reader: impl BufRead, session: &str, cwd: &str, until: Instant) -> Ag
                 }
                 _ => return true,
             };
+            if entry
+                .id
+                .is_some_and(|id| id.is_empty() || id.len() > 256 || !seen.insert(id))
+            {
+                return false;
+            }
             let Ok(usage) = serde_json::from_str::<Usage>(usage.get()) else {
                 return false;
             };
+            let value = usage
+                .cost
+                .and_then(|raw| serde_json::from_str::<Cost>(raw.get()).ok())
+                .map(|cost| cost.total);
+            price = super::with_price(price, value);
             let total = sum.get_or_insert_with(Tokens::default);
             for (target, value) in [
                 (&mut total.input, usage.input),
@@ -290,6 +314,9 @@ fn pi_read(reader: impl BufRead, session: &str, cwd: &str, until: Instant) -> Ag
     );
     if header != Some(true) {
         return empty(true);
+    }
+    if let Some(total) = sum.as_mut().filter(|_| !truncated && !overflow) {
+        total.reported_cost_nano_usd = price;
     }
     AgentUsage {
         tokens: sum,

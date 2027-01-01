@@ -16,22 +16,29 @@ fn read(body: &str, session: &str, cwd: &str) -> Read {
     let usage = pi_read(body.as_bytes(), session, cwd, later());
     (usage.tokens, usage.truncated)
 }
-fn tokens(input: u64, output: u64, cache_read: u64, cache_write: u64) -> Option<Tokens> {
+fn tokens(
+    input: u64,
+    output: u64,
+    cache_read: u64,
+    cache_write: u64,
+    reported_cost_nano_usd: Option<u64>,
+) -> Option<Tokens> {
     Some(Tokens {
         input,
         output,
         cache_read,
         cache_write,
+        reported_cost_nano_usd,
     })
 }
 
 #[test]
 fn pi_session_fixture_sums_usage() {
     // The answer of run 1 and the one of its resume (run 2). pi counts reasoning in the output
-    // already, and the cost is not summed.
+    // already. The fixture reports zero cost for both assistant messages.
     assert_eq!(
         read(SESSION, ID, CWD),
-        (tokens(890 + 980, 8 + 9, 210 + 220, 0), false)
+        (tokens(890 + 980, 8 + 9, 210 + 220, 0, Some(0)), false)
     );
     // Another session's file, or one made in another folder, is not this task's.
     for (session, cwd) in [
@@ -42,7 +49,7 @@ fn pi_session_fixture_sums_usage() {
     }
     // A file still being written is read up to its last whole line, and says so.
     let cut = &SESSION[..SESSION.len() - 20];
-    assert_eq!(read(cut, ID, CWD), (tokens(890, 8, 210, 0), true));
+    assert_eq!(read(cut, ID, CWD), (tokens(890, 8, 210, 0, None), true));
     // A file that does not start with this session's header is never read as its usage.
     for broken in ["", "not json\n", "{\"type\":\"message\"}\n", "[]\n"] {
         assert_eq!(read(broken, ID, CWD), (None, true), "{broken:?}");
@@ -90,7 +97,10 @@ fn pi_counts_what_pi_bills_once_and_reports_what_it_cannot_read() {
     let body = lines.join("\n") + "\n";
     assert_eq!(
         read(&body, "s", "/w"),
-        (tokens(11111, 22222, 33333, 44444), false)
+        (
+            tokens(11111, 22222, 33333, 44444, Some(25_000_000_000)),
+            false
+        )
     );
     // A session that has not answered yet has no usage, which is complete.
     assert_eq!(read(&format!("{}\n", lines[0]), "s", "/w"), (None, false));
@@ -104,7 +114,11 @@ fn pi_counts_what_pi_bills_once_and_reports_what_it_cannot_read() {
         "not json",
     ] {
         let body = format!("{}\n{}\n{bad}\n", lines[0], lines[3]);
-        assert_eq!(read(&body, "s", "/w"), (tokens(1, 2, 3, 4), true), "{bad}");
+        assert_eq!(
+            read(&body, "s", "/w"),
+            (tokens(1, 2, 3, 4, None), true),
+            "{bad}"
+        );
     }
     // Sums saturate instead of wrapping.
     let huge = r#"{"type":"usage","usage":{"input":18446744073709551615,"output":0,"cacheRead":0,"cacheWrite":0}}"#;
@@ -177,7 +191,7 @@ fn only_the_task_session_file_in_its_folder_is_read() {
         let usage = usage_in(dir, session, CWD, until);
         (usage.tokens, usage.truncated)
     };
-    let summed = tokens(1870, 17, 430, 0);
+    let summed = tokens(1870, 17, 430, 0, Some(0));
     // No folder or no file for the session yet: nothing to read, which is complete.
     assert_eq!(
         usage(&root.path().join("missing"), ID, later()),
@@ -262,4 +276,54 @@ fn the_session_folder_setting_is_followed_in_the_order_of_pi() {
     )
     .expect("owned pi fixture");
     assert!(usage_in(&folder(), ID, cwd, later()).tokens.is_none());
+}
+
+#[test]
+fn reported_cost_is_optional_and_incomplete_files_never_have_a_total() {
+    let input = |cost: &str| {
+        r#"{"type":"session","id":"s","cwd":"/w"}
+{"type":"message","message":{"role":"assistant","usage":{"input":12,"output":1,"cacheRead":0,"cacheWrite":0,"cost":COST}}}
+"#.replace("COST",cost)
+    };
+    let reported = |s: &str| {
+        let summary = pi_read(s.as_bytes(), "s", "/w", later());
+        assert_eq!(summary.tokens.as_ref().expect("token count").input, 12);
+        summary.tokens.and_then(|t| t.reported_cost_nano_usd)
+    };
+    assert_eq!(reported(&input(r#"{"total":0.0025}"#)), Some(2_500_000));
+    assert_eq!(reported(&input(r#"{"total":0}"#)), Some(0));
+    for problem in [
+        r#"{"total":-1}"#,
+        r#"{"total":"missing"}"#,
+        r#"{}"#,
+        "null",
+        r#"{"total":1e50}"#,
+    ] {
+        assert_eq!(reported(&input(problem)), None);
+    }
+    assert_eq!(reported(&(input(r#"{"total":1}"#) + "{\"type\":")), None);
+}
+
+#[test]
+fn pi_duplicate_record_does_not_inflate_tokens_or_claim_a_price() {
+    let row = SESSION
+        .lines()
+        .find(|line| line.contains(r#""usage":"#))
+        .expect("usage");
+    let twice = format!("{}\n{row}\n", SESSION.trim_end());
+    let (sum, truncated) = read(&twice, ID, CWD);
+    assert!(truncated);
+    let total = sum.expect("earlier");
+    assert_eq!(total.input, 1870);
+    assert_eq!(total.reported_cost_nano_usd, None);
+}
+
+#[test]
+fn concatenated_sessions_are_not_one_complete_report() {
+    let two = format!(
+        "{}\n{}\n",
+        SESSION.trim_end(),
+        SESSION.replace(ID, "other").trim_end()
+    );
+    assert_eq!(read(&two, ID, CWD), (None, true));
 }

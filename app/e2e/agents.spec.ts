@@ -109,7 +109,15 @@ test("new task → approval in terminal → idle → instruct → diff → squas
     )
     .toEqual([{ text: "yes", delivery: "delivered" }]);
   await expect(idle).toBeVisible({ timeout: 10_000 });
-  await page.getByRole("tab", { name: "변경", exact: true }).click();
+  await detail.getByRole("button", { name: "결과 비교", exact: true }).click();
+  const comparison = page.getByRole("dialog", { name: "작업 결과 비교" });
+  await comparison.getByRole("button", { name: "선택한 작업 비교" }).click();
+  await expect(comparison.getByRole("button", { name: "Fix login 기여 기록" })).toBeVisible({ timeout: 15_000 });
+  await comparison.getByText("변경 파일", { exact: true }).click();
+  await expect(comparison.getByRole("table")).toContainText("agent.txt");
+  await comparison.getByRole("button", { name: "변경 검토" }).click();
+  await expect(comparison).toBeHidden();
+  await expect(page.getByRole("tab", { name: "변경", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("tabpanel", { name: "변경" })).toContainText("agent.txt");
   await page.getByRole("button", { name: "병합", exact: true }).click();
   await page.getByRole("menuitem", { name: "커밋 하나로 합쳐 병합", exact: true }).click();

@@ -165,6 +165,7 @@ fn exported() -> Option<Tokens> {
         input: 2500,
         output: 24,
         cache_read: 500,
+        reported_cost_nano_usd: Some(8_010_000),
         cache_write: 0,
     })
 }

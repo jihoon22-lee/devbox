@@ -37,6 +37,7 @@ impl Counts {
             input: self.input_tokens.unwrap_or(0),
             output: self.output_tokens.unwrap_or(0),
             cache_read: self.cache_read_input_tokens.unwrap_or(0),
+            reported_cost_nano_usd: None,
             cache_write: self.cache_creation_input_tokens.unwrap_or(0),
         })
     }

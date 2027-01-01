@@ -160,7 +160,11 @@ async fn outline_has_only_anchors_with_compact_labels_and_stable_paging() {
         id: "a".into(),
         before,
     };
-    let recent = f.svc.outline(request(None)).await.expect("recent");
+    let recent = f
+        .svc
+        .outline(request(None), str::to_owned)
+        .await
+        .expect("recent");
     assert_eq!(recent.rows.len(), 48);
     assert_eq!(recent.rows[0].position, 59);
     assert!(recent.rows[0].label.is_empty());
@@ -176,11 +180,20 @@ async fn outline_has_only_anchors_with_compact_labels_and_stable_paging() {
         chat_store::put_item(tx, chat, "new", false, &answer("arrived"))
     })
     .await;
-    let old = f.svc.outline(request(Some(page))).await.expect("earlier");
+    let old = f
+        .svc
+        .outline(request(Some(page)), str::to_owned)
+        .await
+        .expect("earlier");
     assert_eq!(old.rows.len(), 10);
     assert_eq!(old.rows.last().expect("first").position, 1);
     assert!(old.before.is_none());
-    assert!(f.svc.outline(request(Some(0))).await.is_err());
+    assert!(
+        f.svc
+            .outline(request(Some(0)), str::to_owned)
+            .await
+            .is_err()
+    );
     assert!(
         !serde_json::to_string(&recent)
             .expect("wire")
@@ -277,4 +290,40 @@ async fn a_replayed_earlier_turn_cannot_replace_a_later_turn_plan() {
         .expect("latest");
     assert_eq!(current.latest, 2);
     assert_eq!(current.plan.steps[0].text, "second");
+}
+
+#[tokio::test]
+async fn an_outline_masks_the_entire_answer_before_shortening_it_and_omits_live_text() {
+    let f = Fixture::new();
+    f.chat("a", AgentState::Idle).await;
+    f.write("a", |tx, chat, _| {
+        chat_store::put_item(
+            tx,
+            chat,
+            "earlier",
+            false,
+            &answer(&format!("{}{}", "a".repeat(92), "private-value")),
+        )?;
+        chat_store::put_item(tx, chat, "live", true, &answer("streaming"))?;
+        Ok(())
+    })
+    .await;
+    let read = || GetOutline {
+        id: "a".into(),
+        before: None,
+    };
+    let page = f
+        .svc
+        .outline(read(), |text| text.replace("private-value", "*"))
+        .await
+        .expect("masked");
+    assert_eq!(page.rows[1].label, format!("{}*", "a".repeat(92)));
+    assert!(page.rows[0].label.is_empty());
+    let locked = f
+        .svc
+        .outline(read(), |_| String::new())
+        .await
+        .expect("positions");
+    assert_eq!(locked.rows.len(), 2);
+    assert!(locked.rows.iter().all(|r| r.label.is_empty()));
 }

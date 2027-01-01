@@ -129,6 +129,7 @@ pub(super) async fn observe(
         return None;
     }
     Some(CodeSnapshot {
+        checkout: Some(observed.worktree.clone()),
         head: observed.head,
         index: observed.index,
         changes: observed.changes,

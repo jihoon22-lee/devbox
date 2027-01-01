@@ -46,6 +46,7 @@ impl Applying<'_, '_> {
                     input: tokens.input,
                     output: tokens.output,
                     cache_read: tokens.cache_read,
+                    reported_cost_nano_usd: None,
                     cache_write: tokens.cache_write,
                 });
             }

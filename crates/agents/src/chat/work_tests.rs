@@ -494,6 +494,7 @@ async fn the_tokens_of_a_conversation_are_those_its_tool_told() {
         input: 5,
         output: 7,
         cache_read: 0,
+        reported_cost_nano_usd: None,
         cache_write: 0,
     };
     let tokens = told.clone();

@@ -5,6 +5,10 @@ use devbox_protocol::Router;
 
 pub(super) fn register(router: Router<Services>) -> Router<Services> {
     router
+        .register::<agents::AgentsCompare, _, _>(|s, _, p| async move { s.agents.compare(p).await })
+        .register::<devbox_lsp::LspSemantic, _, _>(|s, _, p| async move {
+            super::semantic::read(s, p).await
+        })
         .register::<agents::AgentsBundles, _, _>(|s, _, _| async move {
             s.agents.bundles(&s.secrets, mask_plain).await
         })
@@ -27,5 +31,15 @@ pub(super) fn register(router: Router<Services>) -> Router<Services> {
         .register::<agents::AgentsSetPlan, _, _>(
             |s, _, p| async move { s.agents.set_plan(p).await },
         )
-        .register::<agents::AgentsOutline, _, _>(|s, _, p| async move { s.agents.outline(p).await })
+        .register::<agents::AgentsOutline, _, _>(|s, _, p| async move {
+            let known = s.secrets.known().await.ok();
+            s.agents
+                .outline(p, move |text| {
+                    known
+                        .as_ref()
+                        .map(|k| mask_plain(k, text).text)
+                        .unwrap_or_default()
+                })
+                .await
+        })
 }

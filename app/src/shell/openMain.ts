@@ -42,7 +42,8 @@ type Request =
   | (typeof views)[number]
   | `go.${string}`
   | `settings.tab.${SettingsTab}`
-  | { agent: string; request?: number }
+  | { agent: string; request?: number; view?: never }
+  | { agent: string; view: "changes"; request?: never }
   | { run: string }
   | { newTerminal: StartSource | null }
   | { newAgent: StartSource | null }
@@ -119,11 +120,18 @@ const unkeptInput = () =>
 const liveWork = () => !!document.querySelector("[data-live]");
 
 /** `look`: as asked for in the main window itself. The next one may take its tab, and it leads to the request. */
-function agentRequest(id: string, label: string, look = false, position?: number | null): Action | undefined {
+function agentRequest(
+  id: string,
+  label: string,
+  look = false,
+  position?: number | null,
+  changes = false,
+): Action | undefined {
   const link = readLink("/agents", { id });
   if (!link) return;
   const open = (outside: boolean) => {
-    applyLink(link, { outside });
+    if (!applyLink(link, { outside })) return;
+    if (changes) useAgentsUi.getState().setDetailTab(id, "changes");
     if (look && position !== null) askForRequest(id, position);
   };
   return {
@@ -165,6 +173,11 @@ function navigation(value: unknown, showAgents: () => void, listEdited: () => bo
     };
   }
   if ("agent" in value && typeof value.agent === "string" && AGENT_ID.test(value.agent)) {
+    if ("view" in value) {
+      return value.view === "changes" && !("request" in value)
+        ? agentRequest(value.agent, "변경 검토", false, undefined, true)
+        : undefined;
+    }
     const row = "request" in value ? value.request : undefined;
     const position = typeof row === "number" && Number.isSafeInteger(row) && row > 0 ? row : undefined;
     return agentRequest(value.agent, "에이전트 작업 열기", position !== undefined, position);

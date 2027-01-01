@@ -38,11 +38,18 @@ pub struct Outline {
 
 const PAGE: usize = 48;
 const PAGE_SQL: &str =
-    "SELECT position,kind,CASE WHEN length(CAST(body AS BLOB))<=65536 THEN body END
+    "SELECT position,kind,CASE WHEN length(CAST(body AS BLOB))<=65536 AND (kind!='answer' OR open=0) THEN body END
   FROM agents_items INDEXED BY agents_items_outline WHERE chat=?1 AND position<?2
   AND kind IN ('user','answer','plan','files','request') ORDER BY position DESC LIMIT 49";
 
-fn anchor(row: &rusqlite::Row<'_>) -> rusqlite::Result<OutlineAnchor> {
+// Raw text is held only while the bounded page is masked and never serialized.
+struct RawAnchor {
+    position: u64,
+    kind: AnchorKind,
+    label: String,
+    at_ms: Option<i64>,
+}
+fn anchor(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawAnchor> {
     let position = row.get(0)?;
     let kind = match row.get::<_, String>(1)?.as_str() {
         "user" => AnchorKind::User,
@@ -66,27 +73,26 @@ fn anchor(row: &rusqlite::Row<'_>) -> rusqlite::Result<OutlineAnchor> {
         }
         _ => "",
     };
-    let label = label
-        .trim_start()
-        .chars()
-        .take(96)
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    Ok(OutlineAnchor {
+    Ok(RawAnchor {
         position,
         kind,
-        label,
+        label: label.to_owned(),
         at_ms: item.map(|i| i.at_ms).filter(|&n| n > 0),
     })
 }
 
 impl AgentsService {
-    pub async fn outline(&self, request: GetOutline) -> Result<Outline> {
+    pub async fn outline(
+        &self,
+        request: GetOutline,
+        mask: impl Fn(&str) -> String + Send + 'static,
+    ) -> Result<Outline> {
         let before = request.before.unwrap_or(i64::MAX as u64);
         if before == 0 || before > i64::MAX as u64 {
             return Err(AgentsError::InvalidInput.into());
         }
-        self.db
+        let (rows, before) = self
+            .db
             .read(move |tx| {
                 let _guard = devbox_core::log::place_only();
                 if !tx
@@ -108,10 +114,33 @@ impl AgentsService {
                     .collect::<rusqlite::Result<Vec<_>>>()?;
                 let before = (rows.len() > PAGE).then(|| rows[PAGE - 1].position);
                 rows.truncate(PAGE);
-                Ok(Ok(Outline { rows, before }))
+                Ok(Ok((rows, before)))
             })
             .await
             .internal("read conversation outline")?
-            .map_err(Fail::Domain)
+            .map_err(Fail::Domain)?;
+        tokio::task::spawn_blocking(move || {
+            let rows = rows
+                .into_iter()
+                .map(|row| {
+                    let result = mask(&row.label);
+                    let label = result
+                        .trim_start()
+                        .chars()
+                        .take(96)
+                        .map(|c| if c.is_control() { ' ' } else { c })
+                        .collect();
+                    OutlineAnchor {
+                        label,
+                        kind: row.kind,
+                        position: row.position,
+                        at_ms: row.at_ms,
+                    }
+                })
+                .collect();
+            Outline { rows, before }
+        })
+        .await
+        .internal("mask conversation outline")
     }
 }

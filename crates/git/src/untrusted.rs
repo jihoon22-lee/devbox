@@ -6,6 +6,8 @@
 #[path = "checked_out.rs"]
 pub mod checked_out;
 mod command;
+#[path = "compare.rs"]
+pub mod compare;
 mod status;
 #[path = "verification.rs"]
 pub mod verification;

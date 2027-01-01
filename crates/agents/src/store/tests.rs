@@ -38,6 +38,7 @@ fn task(id: &str) -> AgentTask {
             input: 1,
             output: 2,
             cache_read: 3,
+            reported_cost_nano_usd: None,
             cache_write: 4,
         }),
         pr_url: Some("https://example.test/pr".into()),

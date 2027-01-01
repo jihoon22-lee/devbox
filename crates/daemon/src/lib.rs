@@ -26,6 +26,7 @@ mod quote;
 mod response_note;
 pub mod routes;
 mod secret_routes;
+mod semantic;
 pub mod server;
 mod socket;
 mod source_deps;

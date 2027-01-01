@@ -285,6 +285,7 @@ fn transcribed() -> Tokens {
         input: 1200 + 1500,
         output: 30 + 45,
         cache_read: 800 + 900,
+        reported_cost_nano_usd: None,
         cache_write: 64,
     }
 }
@@ -296,6 +297,7 @@ fn exported(input: u64) -> Tokens {
         input,
         output: 7 + 2,
         cache_read: 30,
+        reported_cost_nano_usd: None,
         cache_write: 0,
     }
 }
@@ -361,6 +363,7 @@ async fn codex_turn_completion_refreshes_tokens() {
         input: 1200,
         output: 34,
         cache_read: 800,
+        reported_cost_nano_usd: None,
         cache_write: 0,
     };
     assert_eq!(listed.tokens, Some(total));

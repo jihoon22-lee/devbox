@@ -23,3 +23,12 @@
 | B11 | 미리 본 기록을 기존 노트 경로로 넘긴다. 지시와 인용을 분리하고, 구성 복제 시 확인·권한·기존 결과를 넘기지 않는다. | `features/agents/records/Records.test.tsx`, `features/agents/records/model.test.ts`, `agents/task_info.rs`, `agents/bundles/tests.rs` |
 | B8 | 실행 식별자·소속·터미널 세션을 검증하고 대상별 자원과 포트를 표시한다. 실행 교체·관측 불가·오래된 값·표본 상한과 숨김 전환을 검증한다. | `observe/task_resources/tests.rs`, `agents/resources_tests.rs`, `terminal/listing.rs`, `daemon/task_resources.rs`, `features/runs/TaskResources.test.tsx`, `features/terminal/SessionList.lifecycle.test.tsx` |
 | B9 | 시작 시각과 선택한 리스너를 대조한다. 신호 접수 후 실제 종료·소켓 상속·해제·재점유·확인 불가를 구별하고 읽기 재시도 때 신호를 보내지 않는다. | `observe/termination/tests.rs`, `observe/processes_tests.rs`, `features/runs/ProcessTermination.test.tsx`, `features/runs/ObserveActions.test.tsx` |
+
+## 변경 검토와 기여 기록
+
+| 요구 | 사용자가 확인할 동작 | 연결 코드와 재현 시험 |
+| --- | --- | --- |
+| B5 | 같은 작업 폴더, 같은 파일, 같은 줄 또는 삽입 위치, 실제 충돌을 구분한다. 다른 기준과 확인 불가 정보로 충돌을 추정하지 않는다. | `git/compare/tests.rs`, `agents/compare/tests.rs`, `features/agents/compare/CompareDialog.test.tsx` |
+| B6 | 결과·비용·미해결 실패·검사 범위·완료 조건을 대조하고 한 답변만 인계한다. 비용 기록이 잘리거나 중복되면 합계를 표시하지 않는다. | `agents/usage_plugins.rs`, `agents/usage_pi_tests.rs`, `features/agents/compare/model.test.ts`, `features/agents/compare/CompareDialog.test.tsx`, `shell/openMain.test.ts`, `app/e2e/agents.spec.ts` |
+| C6 | 심볼·정의·참조와 검사 후보를 필요할 때 확인한다. 서버가 없거나 위치·식별자가 바뀌면 파일 비교로 돌아간다. | `daemon/semantic.rs`, `lsp/semantic/tests.rs`, `features/agents/semantic/SemanticComparison.test.tsx`, `features/agents/compare/Location.test.tsx` |
+| C7 | 도구 보고와 실제 변경이 일치할 때만 자동 귀속한다. 미리 본 내용과 현재 작업이 같고 비밀 값이 없을 때만 로컬 JSON으로 내보낸다. | `agents/compare/evidence.rs`, `agents/compare/tests.rs`, `features/agents/compare/trace.test.ts`, `features/agents/compare/TracePanel.test.tsx` |

@@ -44,7 +44,7 @@ export function showContext(client: RpcClient, open: Opening = {}) {
   if (!store.getState().open) store.setState({ open });
 }
 
-export async function collect(client: RpcClient, read: () => Promise<ContextSource>) {
+export async function collect(client: RpcClient, read: () => Promise<ContextSource>, openAfter = false) {
   const connection = client.welcomeCount;
   try {
     const source = await read();
@@ -64,6 +64,10 @@ export async function collect(client: RpcClient, read: () => Promise<ContextSour
     }
     const key = crypto.randomUUID();
     store.setState({ items: [...items, { key, source }] });
+    if (openAfter) {
+      showContext(client, { task: source.task, projectId: source.projectId, selected: key });
+      return true;
+    }
     useToasts.getState().push({
       tone: "ok",
       title: "선택한 내용을 이 창의 참고 자료에 담았습니다.",

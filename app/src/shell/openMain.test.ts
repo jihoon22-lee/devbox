@@ -485,3 +485,24 @@ test("the next waiting task asked for by a popout leads to its request, another 
     resetWorkbench();
   }
 });
+
+test("a popout can open the changes of exactly one task, with no generic tab override", () => {
+  resetWorkbench();
+  const stop = receiveMainNavigation(vi.fn(), vi.fn());
+  const previous = useAgentsUi.getState().detailTabs;
+  try {
+    useAgentsUi.getState().setDetailTab("chosen", "chat");
+    openMainEvent({ agent: "chosen", view: "terminal" });
+    expect(useAgentsUi.getState().detailTabs.chosen).toBe("chat");
+    openMainEvent({ agent: "chosen", request: 13, view: "changes" });
+    expect(useAgentsUi.getState().detailTabs.chosen).toBe("chat");
+    openMainEvent({ agent: "chosen", view: "changes" });
+    expect(useAgentsUi.getState().detailTabs.chosen).toBe("changes");
+    openMainEvent({ agent: "../other", view: "changes" });
+    expect(useAgentsUi.getState().detailTabs["../other"]).toBeUndefined();
+  } finally {
+    stop();
+    useAgentsUi.setState({ detailTabs: previous });
+    resetWorkbench();
+  }
+});

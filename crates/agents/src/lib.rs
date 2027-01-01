@@ -2,6 +2,7 @@ pub mod bundles;
 pub mod chat;
 mod close;
 pub mod command_path;
+pub mod compare;
 pub mod criteria;
 pub mod delegation;
 pub use delegation::news::{ChildNews, NewsKind, TakeNews};
@@ -108,6 +109,7 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("agents_9.sql"),
     },
 ];
+method!(pub AgentsCompare = "agents.compare", query, compare::CompareTasks => compare::Comparison, AgentsError);
 method!(pub AgentsBundles = "agents.bundles", query, NoParams => bundles::BundleList, AgentsError);
 method!(pub AgentsBundle = "agents.bundle", query, GetAgent => task_info::ContextBundle, AgentsError);
 method!(pub AgentsSaveBundle = "agents.save_bundle", mutation, task_info::ContextBundle => bundles::BundleHeader, AgentsError);
@@ -196,6 +198,7 @@ topic!(pub AgentsHistoryDeletedTopic = "agents.history_deleted", DeletedIds);
 topic!(pub AgentsChangedTopic = "agents.changed", AgentsChanged);
 topic!(pub AgentsAttentionTopic = "agents.attention", AgentsAttention);
 pub fn export<X: Exporter>(e: &mut X) {
+    e.method::<AgentsCompare>();
     e.method::<AgentsBundles>();
     e.method::<AgentsBundle>();
     e.method::<AgentsSaveBundle>();

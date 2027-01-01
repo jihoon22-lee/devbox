@@ -133,6 +133,9 @@ impl AgentsService {
                         task.tokens = usage.tokens;
                         task.tokens_truncated = usage.truncated;
                     } else {
+                        if let Some(previous) = task.tokens.as_mut() {
+                            previous.reported_cost_nano_usd = None;
+                        }
                         task.tokens_truncated = true;
                     }
                     task.closed_how = Some(how);
