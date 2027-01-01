@@ -1,6 +1,7 @@
 mod agent_test;
 mod app_only;
 mod check_routes;
+mod connections;
 mod debug;
 mod dedupe;
 mod distro;
@@ -329,7 +330,14 @@ fn build_services_with_runtime(
         terminal.tmux(),
         &runtime,
     ));
+    let connections = Arc::new(devbox_api::connections::Connections::new(
+        db.clone(),
+        hub.clone(),
+        secrets.clone(),
+        secret_routes::mask_plain,
+    ));
     Ok(Arc::new(Services {
+        connections,
         windows,
         doctor,
         startup: startup::Startup::new(disabled, problems, activity_rules),
@@ -392,6 +400,12 @@ pub async fn run(paths: Paths, foreground: bool) -> anyhow::Result<()> {
     let runtime = system::Runtime::new(!foreground);
     let shutdown = runtime.shutdown.clone();
     let services = build_services_with_runtime(paths.clone(), runtime.clone())?;
+    let connections = services.connections.clone();
+    tokio::spawn(async move {
+        if connections.recover().await.is_err() {
+            tracing::warn!("external receipts require reconciliation");
+        }
+    });
     // Before the notes write their own index: this waits its turn behind them. It is filled in the
     // background, and without it only the search for past tasks fails.
     if let Err(error) = services.agents.start_history(services.index.clone()) {

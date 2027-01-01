@@ -8,7 +8,7 @@ use zeroize::Zeroizing;
 const MAX_PEM: u64 = 1024 * 1024;
 
 /// ring 공급자를 한 곳에서 설치한다(reqwest `rustls-no-provider`).
-fn provider() {
+pub(crate) fn provider() {
     static ONCE: OnceLock<()> = OnceLock::new();
     ONCE.get_or_init(|| {
         let _ = rustls::crypto::ring::default_provider().install_default();

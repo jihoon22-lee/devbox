@@ -27,6 +27,7 @@ mod probe;
 pub(crate) mod procs;
 mod queue;
 pub mod reopen;
+pub mod replay;
 mod requests;
 pub(crate) mod restore;
 mod send_images;

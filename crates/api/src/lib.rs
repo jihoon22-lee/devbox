@@ -1,6 +1,7 @@
 //! API 요청 실행: 검사한 snapshot을 보내고 응답을 스트림으로 돌려주며 기록을 남긴다.
 mod auth;
 mod collections;
+pub mod connections;
 mod cookies;
 mod error;
 mod events;
@@ -55,6 +56,7 @@ method!(pub ApiCollectionReview = "api.collection_review", mutation, ReviewFile 
 topic!(pub ApiCollectionsChanged = "api.collections_changed", CollectionsChange);
 
 pub fn export<X: Exporter>(x: &mut X) {
+    connections::export(x);
     x.method::<ApiSend>();
     x.method::<ApiWsOpen>();
     x.method::<ApiSseOpen>();

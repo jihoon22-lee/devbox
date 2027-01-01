@@ -12,6 +12,7 @@ devbox-protocol.workspace = true
 devbox-projects.workspace = true
 devbox-secrets.workspace = true
 bytes.workspace = true
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 cookie_store.workspace = true
 data-encoding.workspace = true
 futures.workspace = true

@@ -1,9 +1,11 @@
+import { connectionMessage } from "./connectionMessages";
 import { check, configFile, field, type Messages, names, row } from "./messageDetail";
 import { responseExportMessage } from "./responseExportMessage";
 
-type Domain = "api" | "webhooks" | "secrets";
+type Domain = "api" | "webhooks" | "secrets" | "connections";
 /** Messages for API requests, webhooks and secrets. */
 export const API_MESSAGES: Messages<Domain> = {
+  "connections.refused": connectionMessage,
   "api.storage_sensitive_body": {
     title: "본문에 비밀 값이 있거나 저장 형식을 확인할 수 없습니다.",
     action: "JSON 형식을 확인하고 비밀 값은 참조({{secret:NAME}})나 [REDACTED]로 바꿔 주세요.",

@@ -3,6 +3,7 @@ import type { Methods } from "../../../rpc/gen/rpc";
 import { useRpcQuery } from "../../../rpc/query";
 import { useVisibleClock } from "../../../shell/visibility";
 import { Button, Menu } from "../../../ui";
+import { openConnections } from "../../connections/ConnectionsHost";
 import { ResourceButton } from "../../runs/TaskResources";
 import { useAgentSummary } from "../AgentData";
 import { AgentStateMark } from "../AgentStateMark";
@@ -98,6 +99,11 @@ export function AgentHeader({
         <ContextButton key={`context-${task.id}`} task={task} />
         <Records key={`records-${task.id}`} task={task} />
         <CompareButton ids={[task.id]} />
+        {!popout && (
+          <Button size="sm" onClick={() => openConnections(task.id)}>
+            외부 에이전트
+          </Button>
+        )}
         {shown.inbox && (
           <Menu
             trigger={

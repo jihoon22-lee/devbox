@@ -29,3 +29,11 @@ CREATE INDEX agents_tasks_project_latest ON agents_tasks(project_id,updated_ms D
 -- Read a bounded page of landmarks without walking every command in a long session.
 CREATE INDEX agents_items_outline ON agents_items(chat,position)
  WHERE kind IN ('user','answer','plan','files','request');
+-- Only genuine turn events can prove completion. No inference from pre-upgrade
+-- transcripts, whose rows may have been closed by process cleanup.
+CREATE TABLE agents_replay_turns (
+  chat TEXT NOT NULL REFERENCES agents_chats(id) ON DELETE CASCADE,
+  generation INTEGER NOT NULL, turn TEXT NOT NULL,
+  opened_change INTEGER NOT NULL, through_change INTEGER, row_count INTEGER,
+  PRIMARY KEY (chat, generation, turn)
+) WITHOUT ROWID;

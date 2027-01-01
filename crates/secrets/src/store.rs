@@ -45,3 +45,24 @@ pub fn reset(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<()> {
     tx.execute("DELETE FROM secrets_key", [])?;
     init(tx, id)
 }
+
+/// Bind an external delivery to the exact sealed rows used for its credentials
+/// and masking rules. Never derive a public identifier from plaintext values.
+pub fn sealed_revision(tx: &Transaction<'_>) -> rusqlite::Result<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    let mut query =
+        tx.prepare_cached("SELECT name,key_id,sealed FROM secrets_values ORDER BY name")?;
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        for i in 0..3 {
+            let data = row
+                .get_ref(i)?
+                .as_bytes()
+                .map_err(|_| rusqlite::Error::InvalidQuery)?;
+            digest.update((data.len() as u64).to_be_bytes());
+            digest.update(data);
+        }
+    }
+    Ok(digest.finalize().into())
+}

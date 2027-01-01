@@ -40,6 +40,7 @@ pub struct Services {
     pub index: devbox_core::IndexDb,
     pub webhooks: Arc<devbox_webhooks::WebhooksService>,
     pub api: Arc<devbox_api::ApiService>,
+    pub connections: Arc<devbox_api::connections::Connections>,
     pub api_collections: Arc<devbox_api::CollectionsService>,
 }
 

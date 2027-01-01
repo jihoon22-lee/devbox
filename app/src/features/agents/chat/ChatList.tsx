@@ -4,6 +4,7 @@ import { useRpcQuery } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { usePageVisible } from "../../../shell/visibility";
 import { Button, useToasts } from "../../../ui";
+import { ReplayHost } from "../../connections/ReplayButton";
 import { answerParcel, sendToNote } from "../../notes/sendToNote";
 import { SelectionMenu } from "../../tools/transforms/SelectionMenu";
 import { collect } from "../context/shelf";
@@ -295,7 +296,7 @@ export function ChatList({ feed, task, popout = false }: { feed: Feed; task: Age
   );
   return (
     <SurfaceHost key={id} writable={task.mode === "chat" && task.state !== "closed"}>
-      {list}
+      <ReplayHost feed={feed}>{list}</ReplayHost>
     </SurfaceHost>
   );
 }

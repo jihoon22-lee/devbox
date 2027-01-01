@@ -43,6 +43,7 @@ pub use chat::turn_changes::{GetTurnChanges, TurnChanges, TurnFile, TurnStep};
 pub use chat::wire::*;
 pub use close::CloseAgent;
 use devbox_core::Migration;
+pub use devbox_harness::model::ItemStatus;
 use devbox_protocol::{Exporter, method, topic};
 pub use history::{
     DeleteHistory, DeletedHistory, DeletedIds, GetDeleted, GetHistory, GetKeep, HistoryEntry,

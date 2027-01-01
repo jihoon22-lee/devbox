@@ -425,6 +425,13 @@ impl<'a, 't> Applying<'a, 't> {
         item::notice(self.tx, self.chat, at_ms, turn, level, code, text)
     }
 
+    fn close(&mut self, key: &str, status: ItemStatus, answered: bool) -> rusqlite::Result<()> {
+        if let Some(row) = chats::item(self.tx, &self.chat.id, key)?.filter(|row| row.open) {
+            item::close(self.tx, self.chat, row, status, answered)?;
+        }
+        Ok(())
+    }
+
     fn open_turn(&self) -> Option<String> {
         self.chat.record.turn.as_ref().map(|turn| turn.id.clone())
     }

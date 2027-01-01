@@ -215,6 +215,7 @@ impl Applying<'_, '_> {
         if self.open_turn().as_ref() == Some(&id) {
             return Ok(());
         }
+        crate::chat::replay::opened_turn(self.tx, self.chat, &id)?;
         // A stop while sending belongs to the first turn that opens.
         if self.chat.record.turn.is_some() {
             calls::end_turn(self.tx, self.chat, calls::Why::NoTurn)?;
@@ -314,6 +315,9 @@ impl Applying<'_, '_> {
             }
             TurnEnd::Interrupted => {}
             TurnEnd::Completed => {
+                if !open.quiet {
+                    crate::chat::replay::completed_turn(self.tx, self.chat, &id)?;
+                }
                 if let Some(version) = &self.chat.record.version {
                     chats::tool_worked(self.tx, &self.chat.record.tool, version, at_ms)?;
                 }
@@ -588,13 +592,6 @@ impl Applying<'_, '_> {
             update.turn,
             body,
         )?;
-        Ok(())
-    }
-
-    fn close(&mut self, key: &str, status: ItemStatus, answered: bool) -> rusqlite::Result<()> {
-        if let Some(row) = chats::item(self.tx, &self.chat.id, key)?.filter(|row| row.open) {
-            item::close(self.tx, self.chat, row, status, answered)?;
-        }
         Ok(())
     }
 }

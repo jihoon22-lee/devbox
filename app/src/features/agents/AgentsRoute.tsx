@@ -3,6 +3,7 @@ import { Banner, Button, Kbd } from "../../ui";
 import { activePane } from "../../workbench/layout";
 import { openTarget } from "../../workbench/open";
 import { useWorkbench } from "../../workbench/store";
+import { openConnections } from "../connections/ConnectionsHost";
 import { openSettings } from "../settings/open";
 import { openWorkspaces } from "../workspaces/WorkspaceHost";
 import { AgentList } from "./AgentList";
@@ -38,6 +39,11 @@ export function AgentsRoute() {
         <>
           {page("agents-grid", "격자")}
           {page("agents-history", "지난 대화")}
+          {mainWindow() && (
+            <Button size="sm" onClick={() => openConnections()}>
+              외부 에이전트
+            </Button>
+          )}
           {mainWindow() && (
             <Button size="sm" onClick={openWorkspaces}>
               공동 작업 공간

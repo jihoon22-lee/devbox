@@ -1,6 +1,7 @@
 import { createContext, memo, type ReactNode, useContext, useId } from "react";
 import type { ChatItemBody, TimelineItem } from "../../../rpc/gen/rpc";
 import { Button, useToasts } from "../../../ui";
+import { ReplayButton } from "../../connections/ReplayButton";
 import { answerParcel, sendToNote } from "../../notes/sendToNote";
 import { CollectButton } from "../context/ContextButton";
 import { capture } from "../context/sources";
@@ -108,6 +109,7 @@ export const ChatRow = memo(
             </RowBoundary>
           </AskedContext.Provider>
         </div>
+        <ReplayButton feed={feed} item={item} />
         {!OURS.has(item.body.kind) && (
           <div className={s.copy}>
             <Copy text={whole} onFail={copyFailed} />

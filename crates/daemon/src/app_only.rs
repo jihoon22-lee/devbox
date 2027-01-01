@@ -3,6 +3,18 @@ use devbox_core::Instance;
 use devbox_protocol::message::ClientKind;
 
 pub(crate) const APP_ONLY: &[&str] = &[
+    "connections.list",
+    "connections.save",
+    "connections.remove",
+    "connections.probe",
+    "connections.history",
+    "connections.task",
+    "connections.remote",
+    "connections.fetch",
+    "connections.preview",
+    "connections.send",
+    "connections.cancel",
+    "connections.replay",
     "workspaces.list",
     "workspaces.status",
     "workspaces.save",
@@ -95,6 +107,7 @@ pub(crate) const APP_ONLY: &[&str] = &[
 
 /// Topics whose events carry the text of a conversation or say which past tasks were deleted.
 pub(crate) const APP_ONLY_TOPICS: &[&str] = &[
+    "connections.changed",
     "agents.bundles_changed",
     "agents.history_deleted",
     "agents.timeline_changed",
@@ -213,7 +226,13 @@ mod tests {
     #[test]
     fn every_agent_folder_and_schedule_method_is_listed_once() {
         let declared = crate::routes::declared().methods;
-        let areas = ["agents.", "folders.", "runtime.schedule_", "workspaces."];
+        let areas = [
+            "agents.",
+            "folders.",
+            "runtime.schedule_",
+            "workspaces.",
+            "connections.",
+        ];
         let decided = declared.iter().filter(|method| {
             **method == "secrets.mask" || areas.iter().any(|area| method.starts_with(area))
         });
@@ -234,7 +253,11 @@ mod tests {
         let declared: Vec<&str> = crate::routes::declared()
             .topics
             .into_iter()
-            .filter(|topic| topic.starts_with("agents.") || topic.starts_with("workspaces."))
+            .filter(|topic| {
+                topic.starts_with("agents.")
+                    || topic.starts_with("workspaces.")
+                    || topic.starts_with("connections.")
+            })
             .collect();
         for topic in &declared {
             let listed = APP_ONLY_TOPICS
