@@ -25,9 +25,29 @@ belong to its own document. A missing or ambiguous control stops the sequence.
    again. Review the draft recipient and text. After accepting, return to the same tab and verify the composer
    and exactly one original instruction. No live account or additional model turn is used.
 
-`cases/MCPAPP.json` records the ordered checks, the script hash and receipts. Each view has a distinct browser
-and temporary profile. Verify their disappearance as well as the normal uninstall, WSL cleanup and production
-checks. Desktop input or unavailable UI Automation yields NOT_RUN. Failed steps or invalid evidence yield FAIL.
+`mcp-app-attempt.json` reserves one attempt before the native call. Keep this file even after a timeout.
+The helper records each distinct browser and temporary profile as soon as the owned window and its browser
+are visible, then verifies the same window, process and profile when the view reports ready.
+`cases/MCPAPP.json` records the ordered checks, the script hash and receipts. Desktop input or unavailable
+UI Automation yields NOT_RUN. Failed steps or invalid evidence yield FAIL.
+
+`teardown-mcp-app-profiles.json` records `not-opened` when the validated sequence stopped before requesting
+the first view, or `verified-closed` after checking that all three browsers, profiles and windows are gone.
+Otherwise it records `unverified`. A6 and M4 fail and `retainedResources` flags the MCP Apps WebView2 resources
+for review, even if the probe itself was NOT_RUN. Normal uninstall and WSL cleanup still require their usual
+ownership and stop checks. The production comparisons still run. Never infer ownership from a temporary
+folder name, search for other browsers or retry desktop input to complete this proof.
+
+From the first exclusive ownership record, the driver keeps each staging write in memory. This includes
+which parent folders were absent and the identities of the socket directory, inputs and configuration.
+It checks the phase and seal against what this run wrote before candidate registration and before cleanup.
+An interrupted stage can still clean up its proven WSL resources. The interrupted Windows run remains
+failed. A probe also checks the candidate, preflight and seal between cleanup operations.
+Missing, linked or changed ownership stops all remaining changes. Keep the installation, installer stage,
+fixtures and any attempt file for review. The driver still reads the WSL and Windows production fingerprints,
+marks A6 and M4 as FAIL and leaves A7 as NOT_RUN. If a probe was attempted, it records the profiles as
+`unverified`. A declined probe alone does not prevent cleanup of an unchanged installation.
+
 Keep the run directory and follow §5 if interrupted. Inspect any retained fixture paths before taking action.
 Never discard a changed fixture tree. Last-input checks and visibility checks are independent of control matching.
 

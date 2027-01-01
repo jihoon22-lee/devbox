@@ -199,8 +199,14 @@ def owned_chat(session, project):
 
 def record_chat(session, project, *, mcp_owner=None):
     """Only the single synthetic project task just opened by the view belongs in ordinary teardown."""
+    if mcp_owner is not None:
+        # An agents.list reply can itself update the manifest, even on the
+        # final observation after a helper timeout.
+        session.mcp_owner.read(session.ownership)
     task = owned_chat(session, project)
     if not task:
+        if mcp_owner is not None:
+            session.mcp_owner.read(session.ownership)
         return None
 
     def record(owned):
@@ -230,7 +236,10 @@ def record_chat(session, project, *, mcp_owner=None):
             raise ValueError('Unexpected chat ownership')
         owned['agentIds'].append(task['id'])
         owned['chatGeneration'] = (task.get('chat') or {}).get('generation')
-    update_manifest(session.ownership, record)
+    if mcp_owner is not None:
+        session.mcp_owner.record_chat(session.ownership, record)
+    else:
+        update_manifest(session.ownership, record)
     return task
 
 

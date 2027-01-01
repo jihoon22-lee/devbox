@@ -97,11 +97,12 @@ function Get-McpBrowser {
 
 function Record-McpBrowser {
   $browser=Get-McpBrowser
-  if (!$browser) {throw 'profile'}
+  if (!$browser) {return $false}
   foreach ($prior in $McpProfiles) {
     if ($prior.Folder -ieq $browser.Folder -or ($prior.Id -eq $browser.Id -and $prior.Started -eq $browser.Started)) {throw 'profile'}
   }
   [void]$McpProfiles.Add($browser)
+  return $true
 }
 
 function Test-McpCleanup {

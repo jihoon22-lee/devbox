@@ -494,7 +494,7 @@ def make_project(path, files, run=subprocess.run):
             run(argv, check=True, capture_output=True, timeout=15, env=GIT_ENV)
 
 
-def stage(sha, evidence, mode, proof, root=None, upgrade=False, extra=None, worktree=None):
+def stage(sha, evidence, mode, proof, root=None, upgrade=False, extra=None, worktree=None, mcp_record=None):
     """Windows mode needs native_preflight acceptAbsent; WSL mode needs wsl_daemon.drvfs_absent()."""
     require_lock()
     evidence = Path(evidence).resolve()
@@ -513,8 +513,7 @@ def stage(sha, evidence, mode, proof, root=None, upgrade=False, extra=None, work
         raise ValueError('Fixture mode is windows or wsl')
     token = 'owned-' + uuid.uuid4().hex[:12]
     apps = (extra or {}).get('mcpApps') is True
-    m = fixture_plan(sha, token, mode, windows_root, home=HOME, upgrade=upgrade,
-                     pf_case=(extra or {}).get('pfCase'), mcp_apps=apps)
+    m = fixture_plan(sha, token, mode, windows_root, home=HOME, upgrade=upgrade, pf_case=(extra or {}).get('pfCase'), mcp_apps=apps)
     m.update(**(extra or {}))
     validate_plan(m)
     if apps:
@@ -530,6 +529,7 @@ def stage(sha, evidence, mode, proof, root=None, upgrade=False, extra=None, work
              fixtureRootAbsentBefore=True, status='ownership-recorded-before-mutation')
     manifest = evidence / ('ownership-' + token + '.json')
     with manifest.open('x') as stream:
+        save = mcp_record(manifest, m) if apps and mcp_record else lambda: dump(manifest, m)
         json.dump(m, stream, indent=2)
     manifest.chmod(0o600)
     create_root(root, token, sha)
@@ -537,20 +537,20 @@ def stage(sha, evidence, mode, proof, root=None, upgrade=False, extra=None, work
     def write_owned(path, text, mode=0o600):
         data = text.encode()
         m['createdFiles'].append({'path': str(path), 'sha256': hashlib.sha256(data).hexdigest()})
-        dump(manifest, m)
+        save()
         with path.open('xb') as stream:
             stream.write(data)
         path.chmod(mode)
 
     def owned_dir(directory):
         m['sealedPaths'].append({'path': str(directory), 'kind': 'directory'})
-        dump(manifest, m)
+        save()
         directory.mkdir(mode=0o700)
         (directory / MARKER).write_text(json.dumps({'token': token, 'sourceSha': sha}))
 
     if m.get('pfCase') == 'chatView' or apps:
         create_agent_sockets(m)
-        dump(manifest, m)
+        save()
     vault = Path(m['vaultPath'])
     vault.mkdir(mode=0o700)
     write_owned(vault / m['markerPath'], m['markerText'])
@@ -567,7 +567,7 @@ def stage(sha, evidence, mode, proof, root=None, upgrade=False, extra=None, work
     # The owned P1 추가 target: never approved, removed by cleanup if present (empty file).
     if not apps:
         m['createdFiles'].append({'path': '/tmp/devbox-s7-p1x-' + m['nonce'], 'sha256': hashlib.sha256(b'').hexdigest(), 'optional': True})
-        dump(manifest, m)
+        save()
     for name, path in m['projectPaths'].items():
         if apps:
             # Empty project. No Git hooks, task definitions or unrelated files.
@@ -578,7 +578,7 @@ def stage(sha, evidence, mode, proof, root=None, upgrade=False, extra=None, work
             m['mcpInputIdentity'] = view_fixture.mcp_inputs(m, MARKER)
             if any(view_fixture.mcp_outputs(m)):
                 raise ValueError('Pre-existing MCP Apps output')
-            dump(manifest, m)
+            save()
             continue
         files = project_files(name)
         if m.get('pfCase') == 'runView' and name == 'P-TOOLS':
@@ -595,5 +595,5 @@ def stage(sha, evidence, mode, proof, root=None, upgrade=False, extra=None, work
         write_owned(item, text)
     verify_staged(m)
     m['status'] = 'staged-before-install'
-    dump(manifest, m)
+    save()
     return manifest

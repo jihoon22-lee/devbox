@@ -51,6 +51,16 @@ def _load_wsl_owned():
 wsl_owned = _load_wsl_owned()
 
 
+def seal_owned(session, action):
+    """Seal the verified manifest and keep even the partial unit seal a failed setup can write."""
+    manifest = session.load()
+    try:
+        return action(session.ownership, manifest)
+    finally:
+        if hasattr(session, 'mcp_stage'):
+            session.mcp_stage.written(session.ownership, manifest)
+
+
 def command(argv, timeout=60, check=True):
     """A harness child process. With check, a failure raises common.CommandFailed (bounded, redacted stderr)."""
     argv = list(map(str, argv))

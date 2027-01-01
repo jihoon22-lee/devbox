@@ -40,6 +40,7 @@ import subprocess
 import sys
 import time
 import uuid
+import view_fixture
 import wsl_daemon
 from common import (
     BASE, cgroup_evidence, dump, error_evidence, evidence_root, redact_text, require_lock,
@@ -193,11 +194,17 @@ class Session(WindowsFlows, SessionCleanup):
         return wsl_owned.rpc_owned(self.ownership, method, params or {})
 
     def load(self):
+        if hasattr(self, 'mcp_stage'):
+            return getattr(self, 'mcp_owner', self.mcp_stage).read(self.ownership)
         return json.loads(Path(self.ownership).read_text())
 
     def set_phase(self, side):
         row = self.sides[side]
-        update_manifest(self.ownership, lambda m: m.update(phase=side, phaseSha=row['sha'], phaseVersion=row['version']))
+        change = lambda m: m.update(phase=side, phaseSha=row['sha'], phaseVersion=row['version'])
+        if hasattr(self, 'mcp_stage'):
+            self.mcp_stage.update(self.ownership, change)
+        else:
+            update_manifest(self.ownership, change)
 
     def remote_run(self, side):
         row = self.sides[side]
@@ -230,9 +237,19 @@ class Session(WindowsFlows, SessionCleanup):
         if 'MCPAPP' in self.cases:
             if mode != 'windows' or not ev.mcp_app_run(self.flow_name, self.cases, self.answers):
                 raise Unavailable('The MCP Apps fixture requires the approved dedicated Windows run')
+
+            # Even if exclusive creation fails, teardown must never adopt an existing file by name.
+            self.mcp_stage = None
+
+            def remember(path, manifest):
+                # Start with the exclusive claim, then pin each write even if staging is interrupted.
+                self.ownership = path
+                self.mcp_stage = view_fixture.McpStage(self.evidence, manifest)
+                return lambda: self.mcp_stage.update(path, lambda row: row.update(manifest))
+
             extra['mcpApps'] = True
             extra['mcpCases'] = list(self.cases)
-            source['worktree'] = self.args.worktree
+            source.update(worktree=self.args.worktree, mcp_record=remember)
         for case in ev.PF_CASES:
             if case in self.cases:
                 extra['pfCase'] = case
@@ -250,6 +267,8 @@ class Session(WindowsFlows, SessionCleanup):
                 proof = wsl_owned.instance_proof(self.load())
                 break
             except Exception as error:
+                if hasattr(self, 'mcp_stage') and self.mcp_stage.lost:
+                    raise
                 if time.monotonic() >= deadline:
                     raise RuntimeError('Owned accept instance not proven within %d s: %s' % (timeout, str(error)[:400]))
                 time.sleep(2)

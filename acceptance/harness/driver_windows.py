@@ -6,7 +6,7 @@ import json
 import shutil
 import time
 from common import BASE, PS, dump, git, interop_probe, redact_text
-from driver_support import DaemonOps, NativeOps, command, merge_manifest, native_command, probe_marker, wsl_owned
+from driver_support import DaemonOps, NativeOps, command, merge_manifest, native_command, probe_marker, seal_owned, wsl_owned
 from evidence import Unavailable, wait_sc2
 from fixture import MARKER, inspect_accept_absent
 from pathlib import Path
@@ -23,6 +23,8 @@ class WindowsFlows:
         cold = script == 'native-lifecycle.ps1' and params.get('Action') in ('launch', 'stop-owned') and 'firstView' in self.cases
         if cold and getattr(self, 'cold_refused', False):
             raise Unavailable('Cold sequence stopped after desktop activity or missing input evidence')
+        if 'Ownership' in params and hasattr(self, 'mcp_stage'):
+            self.load()  # A lost stage still permits the read-only production fingerprint.
         result = json.loads(command(args, timeout=timeout).stdout.lstrip('\ufeff'))
         if cold and result == {'status': 'NOT_RUN', 'reason': 'desktop-input'}:
             self.cold_refused = True
@@ -86,6 +88,8 @@ class WindowsFlows:
         self.stage_dir, self.windows_stage = target, windows_stage
         self.outcome['stageDirectory'] = str(target)
         self.save()
+        if hasattr(self, 'mcp_stage'):
+            self.load()
         target.mkdir(mode=0o700)
         m = self.load()
         # Same owned token as the fixture manifest: native-lifecycle Check-Owner compares the stage root marker.
@@ -143,9 +147,11 @@ class WindowsFlows:
                 if reseal:
                     self.observed('reseal-owned-resources', lambda: wsl_owned.reseal(self.ownership, self.load()))
                 else:
-                    self.observed('seal-owned-resources', lambda: wsl_owned.seal(self.ownership, self.load()))
+                    self.observed('seal-owned-resources', lambda: seal_owned(self, wsl_owned.seal))
                 break
             except Exception:
+                if hasattr(self, 'mcp_stage') and self.mcp_stage.lost:
+                    raise
                 if time.monotonic() >= deadline:
                     raise
                 time.sleep(2)

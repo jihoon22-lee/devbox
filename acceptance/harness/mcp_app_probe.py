@@ -1,6 +1,7 @@
 """Prove one installed, uninstrumented MCP Apps conversation in the owned accept channel."""
 from concurrent.futures import ThreadPoolExecutor, wait
 import json
+import os
 from pathlib import Path
 import re
 
@@ -41,6 +42,26 @@ def _read(session, name):
     return json.loads(path.read_text())
 
 
+class _McpOwner(view_fixture.McpStage):
+    """Admission also fixes the completed phase and seal. Advance only the observed chat."""
+
+    @staticmethod
+    def _snapshot(m):
+        # agents.list may add terminal IDs only for the one already observed chat.
+        for key, details in m['agents'].items():
+            if (m['agentIds'] != [key] or set(details) != {'terminalIds', 'sessionIds'} or details['sessionIds'] != []
+                    or not isinstance(details['terminalIds'], list) or not all(isinstance(t, str) for t in details['terminalIds'])):
+                raise ValueError('Unexpected MCP Apps agent metadata')
+        return view_fixture.manifest_text(dict(m, agents={}))
+
+    def registered(self, candidate, project):
+        self.expected = self._snapshot(dict(candidate, projectIds=[project['id']], projectIdByName={'P-TOOLS': project['id']}))
+
+    def record_chat(self, path, change):
+        # Only pf_windows.record_chat can advance the task ID and its first generation.
+        self.update(path, change)
+
+
 def _candidate(session):
     candidate = session.binding['candidate']
     sha = session.args.candidate_sha
@@ -51,12 +72,14 @@ def _candidate(session):
             or any(session.matrix['gates'][key]['status'] != 'PASS' for key in evidence.gates_for('fresh','MCPAPP'))
             or candidate['sha'] != sha or session.binding.get('baseline') is not None):
         raise ValueError('Expected the installed MCP Apps candidate')
-    m = session.load()
+    manifest = Path(session.ownership)
+    if manifest.parent != session.evidence or not re.fullmatch(r'ownership-owned-[0-9a-f]{12}\.json', manifest.name):
+        raise ValueError('Unexpected MCP Apps ownership record')
+    m = session.mcp_stage.read(manifest) if hasattr(session, 'mcp_stage') else view_fixture.read_mcp_manifest(manifest)
     preflight = m['nativePreflight']
     artifact = m['linuxArtifacts']['candidate']
     proof = _read(session, 'instance-proof')
     install = session.local + '\\DevboxAccept-s7-' + session.token
-    manifest = Path(session.ownership)
     if (m.get('mcpApps') is not True or manifest != session.evidence / ('ownership-' + m['token'] + '.json')
             or manifest.resolve(strict=True) != manifest or m['sourceSha'] != sha
             or m['phase'] != 'candidate' or m['phaseSha'] != sha or m['phaseVersion'] != candidate['version']
@@ -86,13 +109,18 @@ def _candidate(session):
 
 
 def _register(session, m):
+    owner = session.mcp_owner = _McpOwner(session.evidence, m)
+    owner.read(session.ownership)
     pf_windows.quiet_projects(session.rpc, {})
+    owner.read(session.ownership)
     path = m['projectPaths']['P-TOOLS']
     project = session.rpc('projects.add', {'path': path})
     if project['path'] != path or not re.fullmatch('[0-9a-f]{32}', project['id']):
         raise ValueError('Changed project')
+    owner.registered(m, project)
+    owner.read(session.ownership)
     pf_windows.quiet_projects(session.rpc, {project['id']: path})
-    owned = session.load()
+    owned = owner.read(session.ownership)
     if (owned['token'] != m['token'] or owned['projectIds'] != [project['id']]
             or owned['projectIdByName'] != {'P-TOOLS': project['id']} or owned['agentIds']
             or owned['mcpInputIdentity'] != m['mcpInputIdentity']):
@@ -109,6 +137,7 @@ def _operate(session, project, token):
     Only the app starts the chat. The observer reads agents.list, which the
     existing owned RPC authorizes, and keeps no other conversation data.
     """
+    session.mcp_owner.read(session.ownership)
     ownership = session.windows(session.ownership)
     try:
         with ThreadPoolExecutor(max_workers=1) as executor:
@@ -130,16 +159,18 @@ def _operate(session, project, token):
 def _check(session, before, project, pid, row, task):
     if not valid_evidence(row, pid):
         raise ValueError('Invalid native result')
-    owned = session.load()
+    owned = session.mcp_owner.read(session.ownership)
     if (owned['token'] != before['token'] or owned['sourceSha'] != before['sourceSha']
             or owned['mcpInputIdentity'] != before['mcpInputIdentity']
             or owned['projectIdByName'] != {'P-TOOLS': project['id']}
             or owned['projectIds'] != [project['id']] or owned['agentIds'] != ([task['id']] if task else [])):
         raise ValueError('Changed MCP Apps identity')
     current = session.rpc('projects.list')['items']
+    session.mcp_owner.read(session.ownership)
     if (len(current) != 1 or current[0]['id'] != project['id'] or current[0]['path'] != project['path']
             or session.rpc('runtime.runs', dict(projectId=project['id'], limit=1))['items']):
         raise ValueError('Unexpected project or run list')
+    session.mcp_owner.read(session.ownership)
     fixture.verify_staged(owned)
     confirmed, sent = view_fixture.mcp_outputs(owned)
     checks = row['checks']
@@ -165,12 +196,33 @@ def run(session):
         project = _register(session, m)
     except Exception:
         # Neither native/RPC errors nor unvalidated paths belong in the evidence.
+        if hasattr(session, 'mcp_owner'):
+            try:
+                session.mcp_owner.read(session.ownership)
+            except ValueError:
+                session.mcp_profile_state = 'unverified'
         raise ValueError('MCP Apps candidate, ownership or fixture validation failed') from None
+    # The native helper can open a view and disappear before returning even
+    # one check. Reserve this attempt before handing it the desktop. The
+    # marker survives interruption and never authorizes another invocation.
+    session.mcp_profile_state = 'unverified'
     try:
+        with (session.evidence / 'mcp-app-attempt.json').open('x', encoding='ascii') as receipt:
+            json.dump({'appPid': pid, 'status': 'NOT_PROVEN'}, receipt)
+            receipt.flush()
+            os.fsync(receipt.fileno())
         row, task = _operate(session, project, m['token'])
         report, status, reason = _check(session, m, project, pid, row, task)
     except Exception:
         report, status, reason = {'invalidEvidence': True}, 'FAIL', 'MCP Apps operation or receipt check failed'
     name = 'cases/MCPAPP.json'
     dump(session.evidence / name, report)
+    # Only a validated prefix before the first Open-McpExample, or the final
+    # check over all three profiles, can settle the separate cleanup proof.
+    # Even a successful Return can be immediately followed by another Open.
+    if 'checks' in report:
+        if report['checks']['result'] is False:
+            session.mcp_profile_state = 'not-opened'
+        elif report['checks']['cleanup'] is True:
+            session.mcp_profile_state = 'verified-closed'
     session.case_result('MCPAPP', status, [name], reason, surface='installed-native')

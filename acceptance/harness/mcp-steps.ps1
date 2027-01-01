@@ -66,12 +66,30 @@ function Get-McpExample {
 function Open-McpExample {
   Assert-McpNoView
   Invoke-McpControl $McpNames.View
-  # This status is set by mcp_window.py only after initialization, the
-  # actual input + matching result, and checks in the opaque inner frame.
-  Wait-McpText $McpNames.Ready $true
-  $handle=Get-McpAppHandle $McpOwner
-  if (!$handle) {throw 'window'}
-  Record-McpBrowser
+  # Keep the first visible owned handle while its browser starts. Never
+  # repeat the action or substitute a different window during initialization.
+  $opening=@{Handle=[long]0; Recorded=$false}
+  Wait-McpCondition {
+    $current=Get-McpAppHandle $McpOwner
+    if ($opening.Handle -and $opening.Handle -ne $current) {throw 'window'}
+    if (!$current) {return $false}
+    $opening.Handle=$current
+    if (!$opening.Recorded) {
+      $opening.Recorded=Record-McpBrowser
+      if (!$opening.Recorded) {return $false}
+      if ((Get-McpAppHandle $McpOwner) -ne $current) {throw 'window'}
+    }
+    # The same exact UIA text check as Wait-McpText, in the original
+    # readiness deadline. Only mcp_window.py can complete initialization.
+    return ($null -ne (Find-McpNode Text $McpNames.Ready $true))
+  }
+  $handle=$opening.Handle
+  $record=$McpProfiles[$McpProfiles.Count-1]
+  if ((Get-McpAppHandle $McpOwner) -ne $handle) {throw 'window'}
+  $ready=Get-McpBrowser
+  if (!$ready -or $ready.Id -ne $record.Id -or $ready.Started -ne $record.Started -or
+      $ready.Folder -ine $record.Folder) {throw 'profile'}
+  if ((Get-McpAppHandle $McpOwner) -ne $handle) {throw 'window'}
   return $handle
 }
 

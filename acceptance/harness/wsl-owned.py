@@ -119,7 +119,11 @@ def rpc_owned(path, method, params=None, call=rpc):
     if tool in ('claude', 'codex') and not (m.get('trustObservation') or {}).get(tool):
         update_manifest(path, lambda disk: disk.setdefault('trustObservation', {}).setdefault(tool, PENDING))
     result = call(m, method, params)
-    update_manifest(path, lambda disk: record_reply(disk, method, params, result))
+    record = lambda disk: record_reply(disk, method, params, result)
+    if view_fixture.mcp_manifest(m):
+        view_fixture.update_mcp_manifest(path, m, record)
+    else:
+        update_manifest(path, record)
     return result
 
 

@@ -5,9 +5,10 @@ import json
 import os
 import re
 import stat
+import tempfile
 from pathlib import Path
 
-from common import SHA_RE, dump, git
+from common import MANIFEST_LOCK, SHA_RE, dump, git
 
 VIEWS = ('chatView', 'noteView', 'runView')
 # Only the synthetic protocol. No interpreter for commands, templates or incoming text.
@@ -126,6 +127,75 @@ def _regular(path, limit, mode=None):
         if len(data) != st.st_size:
             raise ValueError('MCP Apps file changed during read')
         return data, [st.st_dev, st.st_ino, st.st_ctime_ns]
+
+
+def read_mcp_manifest(path):
+    """The original regular file only. A replacement link is never a recovery source."""
+    data, _ = _regular(Path(path), 4 * 1024 * 1024)
+    return json.loads(data)
+
+
+def manifest_text(value):
+    # JSON equality must distinguish e.g. generation 1 from true and 1.0.
+    return json.dumps(value, sort_keys=True, allow_nan=False)
+
+
+class McpStage:
+    """Remember only records written by this run, starting with its first private claim."""
+
+    def __init__(self, evidence, manifest):
+        self.path = evidence / ('ownership-' + manifest['token'] + '.json')
+        self.expected = self._snapshot(manifest)
+        self.lost = False
+
+    @staticmethod
+    def _snapshot(m):
+        return manifest_text(m)
+
+    def written(self, path, manifest):
+        # The writer's own object is authoritative, even on a partial setup.
+        self.expected = self._snapshot(manifest)
+        self.read(path)
+
+    def update(self, path, change):
+        self.written(path, update_mcp_manifest(path, self.read(path), change))
+
+    def read(self, path):
+        try:
+            if not self.lost and Path(path) == self.path:
+                m = read_mcp_manifest(self.path)
+                if self._snapshot(m) == self.expected:
+                    return m
+        except Exception:
+            pass
+        self.lost = True
+        raise ValueError('Changed MCP Apps ownership')
+
+
+def update_mcp_manifest(path, before, change):
+    """A daemon reply cannot restore or replace an ownership record lost during the call."""
+    path = Path(path)
+    with MANIFEST_LOCK:
+        old = manifest_text(before)
+        current = read_mcp_manifest(path)
+        if manifest_text(current) != old:
+            raise ValueError('Changed MCP Apps ownership')
+        change(current)
+        if manifest_text(current) == old:
+            return current
+        # Keep the shared dump() format, without following an existing .tmp entry.
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as file:
+            temp = Path(file.name)
+            try:
+                json.dump(current, file, ensure_ascii=False, indent=2)
+                file.write('\n')
+                file.flush()
+                if manifest_text(read_mcp_manifest(path)) != old:
+                    raise ValueError('Changed MCP Apps ownership')
+                temp.replace(path)
+            finally:
+                temp.unlink(missing_ok=True)
+        return current
 
 
 def mcp_source(worktree, sha):
