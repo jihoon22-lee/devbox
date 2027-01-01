@@ -82,7 +82,13 @@ and case records `failure.step` and `failure.reason`, also in the case's `viewFa
 uses `chatReturn` in the error and stays under `chatView`. Only known step and reason codes are saved.
 An unrecognized reply or a transport error gives a generic failure without page text.
 When running the unit tests from the separate harness copy, set `S7_WORKTREE` to the checkout as in the
-[preparation instructions](README.md) so the conversation tests can read that revision's tmux configuration.
+[preparation instructions](README.md). The conversation tests use that revision's tmux configuration.
+To include both optional scripted daemon tests, set `CONVERSATION_TEST_BIN` to the absolute path of the
+matching WSL debug CLI with `dev-gateway` support. Check that loopback ports 1450 and 1451 are free first.
+The sandbox replaces `/tmp`. Keep the checkout, harness copy and CLI outside that directory. The tests
+create private homes under `/var/tmp`. Only the watch supervisor receives the checkout's app directory,
+as the working directory for its Vite process.
+The scripted tests use synthetic tools. Leave the real-use conversation run out of unit verification.
 
 ## 3. W1 (라): a controller step, not a harness case
 
