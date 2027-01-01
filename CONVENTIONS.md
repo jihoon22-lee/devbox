@@ -22,17 +22,20 @@ tracing 로그·TanStack 등 v1 설계가 승인한 스택은 해당 단계에�
 
 필요한 개발·회귀·CI 검증은 에이전트가 직접 수행한다. 미구현 기능은 해당 구현 단계에서 검증하며 사용자 실기 항목으로 넘기지 않는다. 중간 설치·사용자 실기 요청을 개발·머지 gate로 두지 않는다. 실사용은 기능 완성 뒤가 기본이며 조기 사용은 사용자가 고른다(안내만 하고 기다리지 않는다). 사용자가 알려 준 문제는 GitHub 이슈로 적고 진행 중인 브랜치에서 고친다(PROGRESS §4에는 [차단] 항목과 이슈 링크만 둔다). 공개 릴리스의 명시 승인은 별도다.
 
-과제마다 로직의 실패 테스트부터 작성하고 해당 테스트와 직접 영향받는 테스트만 실행한다.
-전체 검증·clippy·build·E2E·Windows/WSL 실기는 PR 모든 과제 완료 뒤 한 번 모아 실행한다. Windows 설치본 스모크는 01 §11과 아래 "Windows 수용"대로 에이전트가 수행한다.
-실패를 고친 뒤 실패·영향 범위만 재실행한다. 통과한 무관한 검사는 반복하지 않는다.
-완료 커밋·push 전 `pnpm exec biome ci .`를 실행한다. flaky 테스트는 해당 PR에서 수정하거나 제거한다.
+**로컬과 GitHub Actions의 검증 분담**(사용자 결정 2027-01-01)
+
+- 과제마다 좁은 실패 테스트부터 작성한다. 로컬에서는 `pnpm verify:local`로 변경한 코드와 직접 영향받는 범위를 검증한다. 변경한 crate의 단위 시험은 관련 필터로, 통합 시험은 해당 실행 파일로, 화면 시험은 해당 Vitest 파일로 좁힌다. 같은 실행 파일의 필터는 묶는다. 공유 타입·계약은 생성물과 사용하는 쪽까지, DB 형식은 이전 버전의 자료 변환까지 확인한다. 수정 뒤에는 실패·영향 범위만 다시 검사한다. 완료 커밋·push 전 `pnpm exec biome ci .`를 실행한다.
+- 코드 PR의 전체 검사는 GitHub Actions가 맡는다. `ci.yml`이 Python 시험·화면 용어·Biome·Rust 포맷·Clippy·워크스페이스 테스트·Tauri 공통부 테스트·RPC 생성물 대조·앱 타입 검사·Vitest·빌드·Playwright E2E를 나눠 실행한다. `windows.yml`이 Linux musl과 Windows 코드를 검사한다. §8의 필수 검사 4개가 모두 성공해야 한다.
+- `pnpm check`와 전체 Clippy·워크스페이스 테스트·빌드·E2E는 로컬에서 자동 실행하지 않는다. CI 실패 재현은 해당 명령과 실패한 대상부터 좁혀 진행한다. flaky 테스트는 해당 PR에서 수정하거나 제거한다.
+- 실제 WSL·Windows 수용은 [설계 §11](docs/01-design.md#11-검증과-개발-방식)과 아래 Windows 수용 규칙을 따른다. 에이전트가 모든 과제를 마친 뒤 PR 전에 해당 실기를 모아 수행한다.
+
 `.github`+`scripts`(`scripts/tests/` 제외, 2026-12-01 사용자 결정)는 합계 2,000줄 이하, 워크플로는 3개 이하를 유지한다(2026-10-26 사용자 추가 승인). 수용 harness(`acceptance/harness/`)는 이 합계에 넣지 않는다(사용자 결정 2026-11-25, [ADR 0018](docs/adr/0018-v1-release-gate-and-scope.md)).
 
-로컬 검증은 Cargo jobs 2·Vitest workers 2·Rust test threads 2, CPU 4개·nice +10으로 제한한다.
-사용 가능한 cgroup에서 memory high 6GiB/max 8GiB·swap max 1GiB를 적용한다.
-cgroup이 걸리지 않으면 available 메모리가 2 GiB 아래일 때 무거운 빌드를 멈추고, 실행 결과에 미적용을 적는다(사용자 결정 2026-10-22).
-무거운 검증은 `python3 scripts/verify-resources.py [--wait] [--lock <이름>] -- <명령>`으로 실행한다.
-Git common-dir의 공유 잠금을 비차단으로 획득하고 경합 시 exit 75로 종료한다. 무거운 검증은 worktree 전체에서 하나만 실행한다. 여러 작업을 동시에 진행할 때의 전체 검사·E2E는 `--wait`(최대 60분)를 쓴다. 기한 초과 exit 75는 검사 대기 초과로 보고하고 재시도한다. 작업별 좁은 검사는 잠금 없이 위 자원 제한을 지킨다.
+**로컬 자원 제한**
+
+- 저부하 모드에서는 Rust와 화면 검사를 직렬로 실행한다. Cargo jobs·Rust test threads·Vitest 및 Playwright workers를 각각 1로, CPU를 2개로 제한하고 nice +10을 적용한다. 지원하는 cgroup에서는 memory high 6GiB/max 8GiB·swap max 1GiB를 유지한다. 이 예산은 로컬 검증 명령에만 적용한다. 다른 프로젝트와 전역 설정, GitHub 호스팅 러너의 예산은 바꾸지 않는다.
+- 무거운 검사를 시작하기 전에 가용 메모리와 PSI를 확인한다. `MemAvailable` 4GiB 미만, 메모리 `full avg10` 2% 이상, 입출력 `full avg10` 10% 이상 중 한 조건이 두 번 연속 관측되면 시작을 미룬다. cgroup을 적용하지 못하면 그 사실을 기록하고 가용 메모리가 2GiB 미만이면 즉시 무거운 빌드를 멈춘다(사용자 결정 2026-10-22).
+- 무거운 검증은 `python3 scripts/verify-resources.py [--wait] [--lock <이름>] -- <명령>`의 자원 제한과 Git common-dir 공유 잠금 안에서 worktree 전체에 하나만 실행한다. 비차단 잠금 경합 시 exit 75로 종료한다. 별도로 전체 검사·E2E를 실행할 때는 진입점에 내장된 `--wait`(최대 60분)를 쓰고 잠금을 중첩하지 않는다. 기한 초과 exit 75는 검사 대기 초과로 보고하고 재시도한다. 작업별 좁은 검사는 잠금 없이 위 자원 제한을 지킨다.
 
 전역 Rust target-dir(`~/.cache/targets/devbox`)은 worktree마다 incremental 산출물이 따로 쌓여 커진다. 작업 PR이 머지된 뒤와 `du -sh ~/.cache/targets/devbox`가 150 GiB를 넘을 때 정리하되, 실행 중인 cargo·rustc가 없을 때(`pgrep -a -x cargo; pgrep -a -x rustc`가 비어 있을 때)만 한다.
 다른 Rust 프로젝트도 쓰는 target이므로 산출물만 지운다(사용자 결정 2026-10-27 결정 6: §8 공유 cache 보존의 예외, 다시 만들 수 있는 target 산출물에 한함). 먼저 `cargo sweep --time 3`(최근 3일 쓰지 않은 산출물)을 하고, 그래도 150 GiB 아래가 아니면 `debug/incremental/`만 비운다. 의존성 산출물은 남겨 새 worktree의 첫 빌드를 줄인다.
@@ -62,10 +65,10 @@ Windows 수용(사용자 결정 2026-10-13·2026-10-14):
 작업 하나 = 브랜치 하나 = PR 하나다. 브랜치는 `feat/<이름>`·`fix/<이름>`·`docs/<이름>`·`release/<이름>` 가운데 하나이고 전용 worktree 하나(`../devbox-wt/<브랜치 이름의 /를 -로>`, 원본 체크아웃 `/home/jihoon/projects/devbox` 기준)를 쓰며 `origin/main`에서 만든다. 예: `fix/<이름>` → `/home/jihoon/projects/devbox-wt/fix-<이름>`. 1.0.0 전(S0–S7)은 하위 프로젝트마다 `v1/<s>-<name>`을 썼다. 1.0.0 뒤의 작업은 이 모델을 따른다.
 그 작업의 모든 과제와 하위 에이전트는 이 브랜치·worktree에서 차례로 일한다. 원본 체크아웃은 `main`으로 두고 직접 작업하지 않는다(다른 세션이 동시에 일할 수 있다). 오타·계획 문서 같은 사소한 수정은 진행 중인 브랜치에 함께 넣고 따로 PR을 만들지 않는다.
 영어 Conventional Commits로 과제마다 커밋하며 작성자는 noreply 주소를 쓴다: `git -c user.name=jihoon22-lee -c user.email=188744452+jihoon22-lee@users.noreply.github.com commit`(GitHub 이메일 비공개 설정 때문이며 저장소 설정은 바꾸지 않는다).
-작업 중간에는 push하지 않고 상세 최종 검증 뒤 push·PR을 한 번 한다. CI·리뷰 수정 뒤 필요한 push와 Windows 산출물을 만들기 위한 백업 push·workflow 실행만 예외다. 백업으로 push한 브랜치도 그 작업의 마무리 과제 전에는 PR을 열지 않는다(리뷰 회차는 PR을 연 뒤의 push마다 센다). 하네스가 push 뒤 PR 생성을 기본으로 안내해도 이 규칙이 우선한다.
+작업 중간에는 push하지 않고 §5의 로컬 검증 뒤 push·PR을 한 번 한다. CI·리뷰 수정 뒤 필요한 push와 Windows 산출물을 만들기 위한 백업 push·workflow 실행만 예외다. 백업으로 push한 브랜치도 그 작업의 마무리 과제 전에는 PR을 열지 않는다(리뷰 회차는 PR을 연 뒤의 push마다 센다). 하네스가 push 뒤 PR 생성을 기본으로 안내해도 이 규칙이 우선한다.
 main은 squash만 사용한다. PR 최종 변경의 `Frontend (pnpm)`, `Rust (Cargo workspace)`, `Rust (Windows)`, `ci-ok` CI 성공이 필수다. `ci-ok`는 `ci.yml`의 검사 결과를 모은 것으로 브라우저 시험(`e2e`)도 포함한다. 이 시험이 실패했거나 다시 도는 중이면 병합할 수 없다(사용자 결정 2026-12-27).
-작업의 마지막 과제가 끝나면 브랜치 전체 검토·최종 로컬 검사·Biome CI 뒤 최종 소스 SHA를 push한다. `windows.yml`을 그 SHA의 브랜치에서 수동 실행해 검증된 설치본으로 스모크(§5 Windows 수용)를 수행한 뒤 PR을 한 번 연다. 문서 전용 PR(`code=false`)은 수동 실행·스모크 없이 연다(§5 Windows 수용).
-브랜치 전체 검토는 PR 전에 별도로 수행하고 결과를 PROGRESS에 남긴다. 과제별 검토로 대신하지 않으며, 기록이 없으면 수행하지 않은 것으로 본다.
+마지막 과제를 마치면 과제별 검토와 별도로 브랜치 전체를 검토해 PROGRESS에 결과를 남긴다. 기록이 없으면 수행하지 않은 것으로 본다.
+변경·영향 범위의 로컬 검사 결과를 확인하고 Biome CI 뒤 최종 소스 SHA를 push한다. `windows.yml`을 그 SHA의 브랜치에서 수동 실행해 검증된 설치본으로 스모크(§5 Windows 수용)를 수행한 뒤 PR을 한 번 연다. 문서 전용 PR(`code=false`)은 수동 실행·스모크 없이 연다(§5 Windows 수용). PR을 연 뒤 GitHub Actions 필수 검사와 리뷰를 확인한다. 브랜치 push나 수동 설치본 빌드로 PR 필수 검사를 대신하지 않는다.
 최종 SHA 원칙: 실패 수정으로 SHA가 바뀌면 새 SHA 산출물로 필요한 스모크를 다시 수행한다. 문서 전용 커밋(`scripts/ci-scope.sh`가 `code=false`로 보는 변경)은 검증한 소스를 바꾸지 않는 것으로 본다: 결과 기록을 같은 브랜치에 바로 커밋하고 설치본을 다시 확인하지 않는다(사용자 결정 2026-11-25, [ADR 0018](docs/adr/0018-v1-release-gate-and-scope.md). 그 전에는 다음 작업 브랜치로 인계했다). 최종 스모크 결과는 PR 본문과 PROGRESS에 기록한다. 검증 뒤 현재 브랜치에 `code=true` 커밋을 만들면 그 SHA의 설치본을 다시 확인한다. 버전 문자열과 문서·시험·harness만 바꾸는 릴리스 PR은 직전 코드 후보의 수용 결과를 쓴다: PR 전 수용을 하지 않고 본문에 "Windows 수용: NOT_RUN(직전 코드 후보 결과 사용)"으로 적는다. 새 squash SHA의 accept 설치 스모크가 모두 PASS이고 남은 자원이 없고 prod가 그대로일 때만 태그를 만들 수 있다(ADR 0018 결정 1). 태그 push와 Release 공개의 릴리스별 명시 승인(아래 릴리스 절, §11)은 그대로 필요하다.
 
 lock·생성 파일 병합(00 §3.3·§3.6에서 옮김):
@@ -112,6 +115,7 @@ v0.9 데이터 이전은 하지 않는다. 기존 버전은 태그와 Git 이력
 ## 11. 기록과 인계
 
 PROGRESS.md가 진행 상태의 유일한 원장이다. 결정·검증·미실행 항목은 현재 계획(없으면 PROGRESS §1)과 단일 PR 본문·artifact에 기록한다.
+로컬 변경·영향 검사, GitHub Actions 필수 검사 4개, 실제 WSL·Windows 수용 결과를 나눠 적는다. 로컬은 실행한 범위와 자원 제한·보류 사유, CI는 대상 SHA·실행 링크와 결과, 실기는 설치본 출처와 확인한 시나리오를 남긴다. 미실행은 `NOT_RUN`으로 적는다. CI가 끝나기 전에는 대기 중임을 기록하고 최종 결과를 확인한 뒤 PR 본문을 갱신한다.
 PROGRESS는 지금 상태만 200줄 이하로 적는다(구성은 그 파일 §0, 사용자 결정 4). 열린 후속은 GitHub 이슈로 관리하고 PROGRESS §4에는 [차단] 항목과 이슈 링크만 둔다(사용자 결정 2026-11-25, 1.0.0 기록 PR에서 옮겼다). 줄이기 전 전문과 끝난 계획은 [docs/history.md](docs/history.md)가 가리킨다.
 새 workthrough·날짜별 복제 보고서를 만들지 않는다. 닫힌 이슈 #580(v0.9.0 출시 후 이슈·실사용 추적 원장)을 재오픈하거나 사용자 실기 요청을 만들지 않는다.
 인계에는 목표·범위·branch/worktree·결정·검증·다음 과제를 남기고 재개 시 실제 Git/CI와 대조한다.
@@ -142,7 +146,7 @@ PROGRESS는 지금 상태만 200줄 이하로 적는다(구성은 그 파일 §0
 혼자 정해도 되는 것: 계획 코드의 컴파일 오류를 같은 의도로 고치기, 시험 이름·파일 분할, 라이브러리 패치 버전, 문구 다듬기, 사용자 홈에 까는 개발 도구(`cargo install`, 저장소의 `pnpm install`), 저장소 범위의 git 설정(`merge.lockfile.driver`·`rerere`). 고친 것은 현재 계획의 그 과제 아래(계획 문서가 없으면 PROGRESS §1)와 PR 본문에 적는다.
 
 과제 검토 기준(별도 검토자는 과제 문서·바뀐 파일·시험 결과를 보고 확인한다. 하나라도 어기면 되돌려 보낸다):
-1. 실패하는 시험을 먼저 썼고, 그 시험과 바꾼 crate·화면의 시험이 통과한다.
+1. 실패하는 시험을 먼저 썼고, 그 시험과 직접 영향받는 crate·화면의 관련 시험이 통과한다. PR 전체 검사 결과는 §8에서 확인한다.
 2. 이름·시그니처가 과제의 Interfaces → Produces와 같다(다르면 현재 계획의 그 과제 아래나 PROGRESS §1에 적었는가).
 3. 계획 문서의 Global Constraints와 01-design §5.3(오류·`Result<T, String>` 허용 범위)·§8.6(정합성 규칙)을 지킨다.
 4. 바꾼 도메인의 01-design §9.1 회귀 조건과 §9.4 추적표의 시험이 이 과제에 걸려 있으면 들어 있다.

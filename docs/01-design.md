@@ -1220,32 +1220,33 @@ CV·AR이 확정한 v0.9.0 결함을 새 구조에서 어떻게 막는지 적는
 
 ## 11. 검증과 개발 방식
 
-**원칙:** 검증은 결함이 실제로 생기는 곳에 둔다. 검증 코드가 제품 코드보다 빨리 자라지 않게 한다(SC7).
+검증은 결함이 실제로 생기는 곳에 둔다. 검증 코드가 제품 코드보다 빨리 자라지 않게 한다(SC7).
+로컬에서는 변경·직접 영향 범위와 실기를 확인한다. 코드 PR의 전체 검사는 GitHub Actions에서 나눠 실행한다([CONVENTIONS §5](../CONVENTIONS.md#5-검증)).
 
 | 층 | 무엇 | 어디서 | 언제 |
 |---|---|---|---|
-| L1 | Rust 단위: 도메인 순수 로직, `mux` 라우팅, 이식한 기존 테스트 | Linux | 매 PR |
-| L2 | 데몬 통합: `DEVBOX_INSTANCE=test-<난수>`로 실제 git·tmux·systemd user에서 데몬을 띄워 RPC 시나리오 실행 | Linux(WSL·CI) | 매 PR |
-| L3 | 화면 E2E 133개. Playwright(Chromium) + dev-gateway + 실제 데몬으로 여정을 검증한다. 별도로 측정할 때만 켜는 시험 13개가 있다 | Linux | 매 PR 전부(측정 제외) |
-| 브라우저 부품 시험 | 실제 Chromium에서 데몬 없이 노트 편집기만 띄워 키·조합·초점·선택·배치를 검증한다(146개) | Linux | 매 PR 전부 |
-| L4 | Windows: `crates/win` 단위 테스트, 앱 빌드, self-check | Windows CI | 태그, 수동 실행, `app/src-tauri/**`·`crates/win/**`를 바꾼 PR |
-| L5 | 에이전트 Windows CI 설치본 스모크 | Windows(WSL에서 절대 경로 PowerShell 호출) | S1부터 하위 프로젝트마다 PR 전 1회. 사용자 실사용은 기능 완성 뒤 기본, S2 뒤 선택적 조기 사용 |
+| L1 | Rust 단위, 워크스페이스 테스트, Clippy, 포맷·RPC 생성물 검사, Python 시험 | Linux CI | 코드 PR마다 |
+| L2 | `DEVBOX_INSTANCE=test-<난수>`로 실제 git·tmux·systemd user에서 데몬을 띄워 RPC 시나리오 실행 | Linux CI·실제 WSL | 코드 PR마다, WSL 수용은 아래 규칙대로 |
+| L3 | 앱 타입 검사·Vitest·빌드, Playwright(Chromium) + dev-gateway + 실제 데몬으로 화면 E2E | Linux CI | 코드 PR마다 전부(별도 측정 제외) |
+| 브라우저 부품 시험 | 실제 Chromium에서 데몬 없이 노트 편집기만 띄워 키·조합·초점·선택·배치 검증 | Linux CI | 코드 PR마다 전부 |
+| L4 | Linux musl 빌드·테스트, Windows Rust·Tauri 검사 | `windows.yml` | 코드 PR마다. 설치본 빌드와 self-check는 수동 실행·코드 변경 main push·태그에서 수행 |
+| L5 | 검증된 Windows CI 설치본 스모크 | 실제 Windows(WSL에서 절대 경로 PowerShell 호출) | 코드 PR 전 1회. 수용 예외와 SHA 변경 시 재검사는 CONVENTIONS §5·8 적용 |
 
-- CI의 systemd user 세션: GitHub Ubuntu 러너에서 `sudo loginctl enable-linger $USER`와 `XDG_RUNTIME_DIR`을 설정한다. S0a에서 확인하고, 안 되면 systemd에 의존하는 L2 시나리오만 WSL 로컬 필수로 옮긴다.
+- GitHub Ubuntu 러너에서 `XDG_RUNTIME_DIR`과 `DBUS_SESSION_BUS_ADDRESS`를 설정하고 systemd user 세션을 확인한다. CI에서 systemd user를 쓸 수 없으면 해당 L2 시나리오를 실제 WSL에서 필수로 확인하고 CI 실패도 해결한다.
 - **flaky 테스트:** 발견한 PR에서 고치거나 지운다. 재시도 래퍼·격리 목록은 만들지 않는다.
 - **PR 규칙:**
   - 1.0.0 뒤에는 작업 하나에 브랜치와 전용 worktree, PR을 하나씩 둔다([CONVENTIONS §8](../CONVENTIONS.md#8-git)).
   - PR 전 작업 브랜치 전체를 별도 검토하고 PROGRESS에 결과를 남긴다. 최종 SHA의 `Frontend (pnpm)`·`Rust (Cargo workspace)`·`Rust (Windows)`·`ci-ok` 필수 CI와 PR 리뷰 규칙(자동 리뷰 3회 상한, 꺼지면 독립 검토 1회)을 마친 뒤 squash 머지한다([CONVENTIONS §8](../CONVENTIONS.md)).
   - 진행 상태의 유일한 원장은 PROGRESS.md다. PR과 각 계획 문서 머리의 "상태" 줄은 이에 맞춘다. 체크박스는 작업 보조일 뿐이다.
-- **에이전트 작업 규칙(새 AGENTS.md, S0b 첫 과제):**
-  - 한 장 이내로 쓴다.
-  - 로직은 실패 테스트부터 작성한다.
-  - 바꾼 crate·화면의 테스트만 먼저 돌리고, PR 끝에 전체를 한 번 돌린다.
+- **에이전트 작업 규칙**
+  - AGENTS.md는 한 장 이내로 쓴다. 로직은 좁은 실패 테스트부터 작성한다.
+  - `pnpm verify:local`로 변경한 코드와 직접 영향받는 테스트를 검증하고, 완료 커밋·push 전 `pnpm exec biome ci .`를 실행한다. 로컬에서 `pnpm check`나 전체 Clippy·워크스페이스 테스트·빌드·E2E를 자동 실행하지 않는다. 실패를 고친 뒤 실패·영향 범위만 다시 검사한다.
   - 새 방어 장치·검증 단계를 더하기 전에 구조로 없앨 수 있는지 먼저 본다.
   - 파일 600줄, 컴포넌트 300줄을 넘으면 나눈다.
   - RPC 경계에 `serde_json::Value`를 쓰지 않는다. `Result<T, String>`은 §5.3의 허용 범위에서만 쓴다.
-- **자원:**
-  - Cargo jobs 2·Rust test threads 2·Vitest workers 2, CPU 4개·nice +10과 지원 cgroup 6/8GiB·swap 1GiB를 적용한다(CONVENTIONS §5).
+- **로컬 자원**
+  - Rust와 화면 검사는 직렬로 실행한다. Cargo jobs·Rust test threads·Vitest 및 Playwright workers 각 1, CPU 2개·nice +10과 지원 cgroup 6/8GiB·swap 1GiB를 적용한다.
+  - 무거운 검사 전에 `MemAvailable` 4GiB 미만, 메모리 PSI `full avg10` 2% 이상, 입출력 PSI `full avg10` 10% 이상 중 한 조건이 두 번 연속 관측되면 시작을 미룬다. cgroup 미적용 시 가용 메모리 2GiB 미만이면 즉시 무거운 빌드를 멈춘다.
   - 빌드 산출물 정리는 [CONVENTIONS §5](../CONVENTIONS.md#5-검증)를 따른다.
   - 무거운 검증은 한 번에 하나만 돌린다.
 
@@ -1260,12 +1261,12 @@ CV·AR이 확정한 v0.9.0 결함을 새 구조에서 어떻게 막는지 적는
 
 - SC3·SC4는 S0b 수용 시험처럼 고유 `DEVBOX_INSTANCE=test-<난수>`와 실제 user systemd에서 에이전트가 확인한다. `DEVBOX_NO_SCOPE` 없이 실제 `systemd-run --user --scope`를 거친다. 데몬 재시작 시 세션 유지와 tmux 종료 시 PTY 소실·SIGHUP 동작을 구분해 검증한다. §4.3에 따라 SIGHUP을 무시하는 프로세스는 남을 수 있으므로 작업 종료 시 scope를 명시적으로 멈추고 소유 자원만 정리한다. 실제 claude·codex hook을 각각 1회 발생시켜 `agents` 상태 반영을 확인한다. 가짜 hook·scope 우회 시험은 이 수용 검증을 대신하지 않는다.
 - Windows 설치본 스모크는 에이전트가 WSL에서 PowerShell을 **절대 경로로 호출**해 CI 설치본을 설치·실행·제거한다(사용자 승인 2026-10-13). 실제 앱 실행과 배포 빌드는 Windows에서만 한다. `scripts/dogfood.sh`처럼 해당 브랜치 최종 SHA의 `windows.yml` 산출물을 받고 저장소·workflow·run·source SHA와 설치 파일 SHA256을 확인한 것만 사용한다. 출처·해시를 PROGRESS와 PR 본문에 기록한다.
-- S1부터 하위 프로젝트마다 PR 전에 1회 실행한다. 최종 로컬 검증·브랜치 전체 검토 뒤 한 번 push하고 `windows.yml`을 workflow dispatch하여 해당 SHA의 산출물을 확보한 뒤 스모크·PR 순서로 진행한다. S1에서는 가능하면 Task 2 직후에도 그 시점 SHA의 산출물로 S0b 범위를 먼저 시도하되 최종 SHA 검증을 대체하지 않는다. 조기 스모크에 필요한 그 시점 SHA push·workflow dispatch는 00 §2.2의 예외로 허용하며 일반 묶음별 push를 재개하지 않는다. 실행할 수 없으면 조기 시도만 미실행 사유를 기록한다.
+- PR 전 로컬 변경·영향 검사와 브랜치 전체 검토를 마치고 최종 소스 SHA를 push한다. 수용 대상이면 해당 브랜치에서 `windows.yml`을 수동 실행하고 `accept` 설치본으로 스모크를 마친 뒤 PR을 연다. PR의 Windows 검사는 설치본을 만들지 않는다.
 - 공통 S0b 범위: 첫 실행 배포판 선택, WSL 바이너리 배치, setup, `wsl.exe` 브리지, ping·projects 목록·추가, 창 닫기 뒤 Job 정리. 각 S가 추가한 Windows 기능을 함께 확인한다. S1은 알림·트레이·전역 단축키·분리 창이며 창 닫기와 앱 완전 종료의 Job 수명을 구분한다.
 - S2 Task 15c부터 스모크는 `accept` 채널 설치본만 쓴다(사용자 결정 2026-10-14). prod 설치본·`devbox@prod`는 사용자의 실사용 자원이라 바꾸지 않고(불변 확인용 읽기 전용 해시·상태 비교만 한다), 있어도 멈추지 않는다. `accept` 채널 자원이 소유 표식 없이 이미 있을 때만 **제거하지 말고 멈춰서 묻는다**. Task 15c 전 스모크(prod 채널)는 기존 규칙대로 v1 설치본이나 `devbox@prod` 데이터가 있으면 멈춰서 묻는다. v0.9.0 앱(`com.devbox.*`, DevboxSuite)과 기존 devbox 데이터는 건드리지 않는다. 이번 스모크가 만든 설치 경로·데이터·WSL unit·소켓만 제거한다. 기존 자원과 소유 자원을 설치 전후 비교해 식별한다.
 - 설치본 스모크는 `windows-acceptance` 공통 잠금(S2 Task 15b)을 잡고 한 번에 하나만 한다.
 - UAC 승인 창·재부팅·사용자 클릭이 필요하면 멈추고 보고한다. 앱·데몬 로그, `systemctl --user` unit 상태, 진단 정보와 필요시 스크린샷으로 근거를 남긴다. UI 자동 조작이 필요하면 tauri-driver/WebDriver 등 가능한 방법을 검토하고 쓸 수 없으면 **그 항목만 미실행**으로 기록한다.
-- 결과는 PROGRESS와 PR 본문에 **PASS·FAIL·미실행**으로 구분한다. 자동 시험 성공을 Windows 실기 PASS로 바꾸지 않는다. 사용자에게 중간 확인 목록을 넘기거나 실사용을 기다리지 않는다. R1 30분 유휴 유지와 R2 WSL shutdown 뒤 재연결(걸린 시간 기록)은 **S6 공개 직전 사용자 확인**으로 남기며 그전까지 미실행이다(07 S6-6).
+- 로컬·CI·실기 결과를 PROGRESS와 PR 본문에 **PASS·FAIL·NOT_RUN**으로 구분한다. 자동 시험 성공을 Windows 실기 PASS로 바꾸지 않는다. 사용자에게 중간 확인 목록을 넘기거나 실사용을 기다리지 않는다. R1 30분 유휴 유지와 R2 WSL shutdown 뒤 재연결(걸린 시간 기록)은 **S6 공개 직전 사용자 확인**으로 남기며 그전까지 미실행이다(07 S6-6).
 
 ## 12. 보안 범위 (ADR 0016 유지)
 
