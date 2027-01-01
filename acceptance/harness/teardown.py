@@ -85,25 +85,50 @@ def worktree_orphans(worktree_stat, start_tick, proc=Path('/proc')):
     uid = os.getuid()
     retained = []
     deadline = time.monotonic() + 10
+
+    def check_limit(index=None):
+        if time.monotonic() >= deadline or (index is not None and index >= ORPHAN_SCAN_LIMIT):
+            raise RuntimeError('WSL worktree orphan scan exceeded its limit')
+
+    def inspect(directory):
+        # DirEntry.stat() caches the owner. A retry must also handle a reused PID.
+        if directory.stat().st_uid != uid:
+            return None
+        # /proc stat field 2 is parenthesized and may itself contain spaces or ')'.
+        fields = (directory / 'stat').read_bytes().rsplit(b')', 1)[1].split()
+        started = int(fields[19])
+        if fields[1] != b'1' or fields[0] == b'Z' or started <= start_tick:
+            return None
+        return started if os.path.samestat(worktree_stat, (directory / 'cwd').stat()) else None
+
     with os.scandir(proc) as entries:
         for index, entry in enumerate(entries):
-            if index >= ORPHAN_SCAN_LIMIT or time.monotonic() >= deadline:
-                raise RuntimeError('WSL worktree orphan scan exceeded its limit')
+            check_limit(index)
             if not entry.name.isdecimal():
                 continue
             directory = Path(entry.path)
             try:
-                if entry.stat().st_uid != uid:
-                    continue
-                # /proc stat field 2 is parenthesized and may itself contain spaces or ')'.
-                fields = (directory / 'stat').read_bytes().rsplit(b')', 1)[1].split()
-                started = int(fields[19])
-                if fields[1] != b'1' or fields[0] == b'Z' or started <= start_tick:
-                    continue
-                if os.path.samestat(worktree_stat, (directory / 'cwd').stat()):
-                    retained.append(f'WSL PID {entry.name} (start tick {started})')
+                started = inspect(directory)
             except (FileNotFoundError, ProcessLookupError):
                 continue  # A process can exit between any two of the reads.
+            except PermissionError:
+                # During exit or an owner change, cwd can briefly deny access.
+                # Recheck this PID once under the original deadline. A second denial escapes.
+                check_limit(index)
+                try:
+                    started = inspect(directory)
+                except (FileNotFoundError, ProcessLookupError):
+                    try:
+                        owner = directory.stat().st_uid
+                    except (FileNotFoundError, ProcessLookupError):
+                        continue
+                    if owner == uid:
+                        raise RuntimeError('WSL worktree orphan scan could not confirm process state') from None
+                    continue
+            if started is not None:
+                retained.append(f'WSL PID {entry.name} (start tick {started})')
+    # The last stat (including a retry) may itself consume the remaining time.
+    check_limit()
     return {'status': 'FAIL' if retained else 'PASS', 'retainedResources': sorted(retained)}
 
 
