@@ -1,21 +1,10 @@
 #!/usr/bin/env python3
-"""Owned accept-instance proof, bounded RPC, seal/reseal and exact cleanup (ported from the reviewed S6 helper).
-
-S7 changes (changes §10-§11), flagged for review:
-- The RPC allowlist covers every call of the S7 cases, each bound to recorded owned identities. The
-  replies that later calls must match (trust preview, discard check, changes, cleanup candidates) and
-  the identities a create returns are written to the manifest on disk by rpc_owned() before it returns,
-  so authorize() always judges against the on-disk record, as the S6 subprocess did.
-- agents.changes is read-only and added: the product's merge `expect` comes from it
-  (app/src/features/agents/detail/useReviewAction.ts); agents.review returns no oids.
-- The Hello version is the running phase's version (m['phaseVersion']); rc.1 needs an exact match.
-- reseal() accepts only setup-managed unit files that changed; cleanup ends owned product objects first.
-- N1 (review 2 §3.3; Ruling 88): the owned recovery (RECOVERY, from main only) goes on when lstat proves the fixture
-  root absent, skipping only the root's own steps. The run, its RPC and its teardown still need the root.
-"""
+"""Owned accept-instance proof, bounded RPC, seal/reseal and exact cleanup (changes §10-§11).
+Only main's recovery actions accept a fixture root that lstat proves absent (Ruling 88)."""
 import argparse
 import hashlib
 import fixture
+import view_fixture
 import json
 import os
 import shutil
@@ -36,7 +25,7 @@ from pathlib import Path
 
 
 SETUP_MARKER = b'# Managed by devbox setup\n'
-# setup.rs render_units names and the instance paths.conf drop-ins (setup.rs:129-228).
+# setup.rs render_units names and the instance paths.conf drop-ins (setup.rs:27-125).
 SETUP_UNITS = {'devbox-accept@.socket', 'devbox-accept@.service', 'devbox-accept-tmux@.service'}
 SETUP_DROPINS = {'devbox-accept@accept.service.d', 'devbox-accept@accept.socket.d', 'devbox-accept-tmux@accept.service.d'}
 INSTANCE_UNITS = ('devbox-accept@accept.service', 'devbox-accept@accept.socket', 'devbox-accept-tmux@accept.service')
@@ -250,6 +239,12 @@ def seal_row(item, wanted):
 
 def seal(path, m):
     """Mark every accept root the installer/setup created (all proved absent before this run)."""
+    try:
+        view_fixture.seal_runtime(path, m, MARKER, fixture.HOME / '.config/devbox-accept')
+    except ValueError:
+        fixture.validate_plan(m)
+        view_fixture.seal_interrupted_units(path, m, MARKER, UNIT, SETUP_MARKER, accept_paths())
+        raise
     wanted = {'token': m['token'], 'sourceSha': m['sourceSha']}
     created = [row for row in (seal_row(Path(raw), wanted) for raw in m['absentBefore']) if row]
     m['sealedPaths'] = created
@@ -264,12 +259,8 @@ def setup_managed(item):
 
 
 def reseal(path, m):
-    """Upgrade flows (changes §11): a sealed file may change only into a setup-managed unit file.
-
-    Directories need their marker re-checked; links and sockets must be unchanged. A path absent at the
-    first seal and present now was still proved absent before this run, so it is sealed by the same rule
-    as seal(). Anything else raises and every resource is retained.
-    """
+    """Upgrade flows (§11): only setup-managed unit files may change. New paths follow seal()."""
+    view_fixture.seal_runtime(path, m, MARKER, fixture.HOME / '.config/devbox-accept')
     wanted = {'token': m['token'], 'sourceSha': m['sourceSha']}
     sealed = {row['path']: row for row in m.get('sealedPaths', [])}
     rows, changes = [], []
@@ -404,25 +395,30 @@ def remove_absent_parents(m):
 
 
 def cleanup(path, m, call=None, absent_ok=False):
-    # M5: the load_owned checks (location, name, mode, marker) run here, on the driver path too, before anything
-    # is stopped or removed; the on-disk manifest is the one used.
-    # N1 (review 2 §3.3; Ruling 88): only main's RECOVERY passes absent_ok. A fixture root that lstat proves absent skips
-    # only the root's own steps: the product objects of its projects (the owned RPC needs the root), its worktrees, the
-    # created files under it and its removal. Everything else goes by the manifest and seal rows, as before, and the
-    # result says "fixtureRoot": "absent".
+    # M5/N1: verify on disk before any stop or removal. An absent root skips only its own resources.
     path, owned, root_state = owned_manifest(path, absent_ok)
     absent = root_state == 'absent'
     if any(owned.get(key) != m.get(key) for key in ('token', 'fixtureRoot', 'sourceSha')):
         raise ValueError('Cleanup was given a manifest that differs from the owned one on disk')
+    apps = view_fixture.mcp_manifest(owned) or view_fixture.mcp_manifest(m)
     m = owned
+    interrupted = apps and view_fixture.interrupted_setup(m)
     if set(m['absentBefore']) != {str(p) for p in accept_paths()}:
         raise ValueError('Cleanup allowlist mismatch')
     if not set(m.get('absentParentsBefore') or []) <= {str(p) for p in parent_candidates()}:
         raise ValueError('Recorded parent directory is not one the product creates; retain everything')
+    proof = fixture.mcp_cleanup_proof(m) if apps and not absent and not interrupted else None
+    profile = fixture.HOME / '.config/devbox-accept' if apps else None
+    profile_proof = view_fixture.profile_receipts(m, MARKER, profile) if apps else None
+    held = []
     mcp = stop_mcp(m.get('mcpProcesses', []))
     if absent:
         # Their processes still end below: the recorded run and agent units, the tmux unit and the daemon are stopped.
         product = [{'action': 'product', 'status': 'NOT_RUN', 'reason': 'fixture root absent'}]
+    elif apps:
+        # A synthetic chat in a non-Git folder has no changes or checkout
+        # to discard. Its host is stopped by the recorded scope below.
+        product = [{'action': 'product', 'status': 'NOT_RUN', 'reason': 'No MCP Apps checkout to discard'}]
     elif Path(m['socketPath']).is_socket():
         product = end_product_objects(path, m, call)
     else:
@@ -436,8 +432,11 @@ def cleanup(path, m, call=None, absent_ok=False):
     if any(not u.endswith(('.service', '.scope')) for u in units):
         raise ValueError('Unknown owned runtime unit')
     allowed = set(INSTANCE_UNITS)
-    known = {'devbox-accept-run-' + i + '.service' for i in m.get('runIds', [])}
-    known |= {u for u in units if any(agent_scope_of(i, u) for i in m.get('agentIds', []))}
+    if apps:
+        known = view_fixture.mcp_scopes(m)
+    else:
+        known = {'devbox-accept-run-' + i + '.service' for i in m.get('runIds', [])}
+        known |= {u for u in units if any(agent_scope_of(i, u) for i in m.get('agentIds', []))}
     if not units <= known:
         raise ValueError('Unrecorded accept jobs; preserve until ownership reviewed')
     sealed = {row['path']: row for row in m.get('sealedPaths', [])}
@@ -446,7 +445,7 @@ def cleanup(path, m, call=None, absent_ok=False):
         if state['LoadState'] == 'not-found':
             continue
         if unit in allowed:
-            check_fragment(state, sealed, unit)
+            check_fragment(state, sealed, unit, interrupted)
         run_checked(['systemctl', '--user', 'stop', unit], timeout=20, env=systemd_env())
     for unit in sorted(units | allowed):
         if unit_state(unit)['ActiveState'] not in ('inactive', 'failed'):
@@ -457,10 +456,10 @@ def cleanup(path, m, call=None, absent_ok=False):
         if unit_state(unit)['ActiveState'] == 'failed':
             run_checked(['systemctl', '--user', 'reset-failed', unit], timeout=20, env=systemd_env())
     root = Path(m['fixtureRoot'])
-    for project, tree in ([] if absent else owned_worktrees(m)):
+    for project, tree in ([] if absent or apps else owned_worktrees(m)):
         run_checked(['git', '-C', str(project), 'worktree', 'remove', '--force', str(tree)], timeout=30,
                     env={'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_CONFIG_NOSYSTEM': '1', 'PATH': '/usr/bin:/bin'})
-    for row in reversed(m.get('createdFiles', [])):
+    for row in ([] if apps else reversed(m.get('createdFiles', []))):
         item = Path(row['path'])
         if item.is_relative_to(root):
             continue
@@ -474,6 +473,13 @@ def cleanup(path, m, call=None, absent_ok=False):
             fixture.remove_agent_sockets(m)
             continue
         row = sealed.get(raw)
+        if interrupted and (not row or row.get('kind') != 'file' or 'setupIdentity' not in row):
+            held.append(raw)
+            continue
+        if item == profile:
+            if not row or row['kind'] != 'directory' or not view_fixture.remove_profiles(m, MARKER, item, profile_proof, path):
+                held.append(raw)
+            continue
         if row is None:
             if item.is_dir() and not item.is_symlink() and not any(item.iterdir()):
                 item.rmdir()
@@ -490,7 +496,7 @@ def cleanup(path, m, call=None, absent_ok=False):
                 raise ValueError('Owned link changed')
             item.unlink()
         elif row['kind'] == 'file':
-            if item.is_symlink() or hashlib.sha256(item.read_bytes()).hexdigest() != row['sha256']:
+            if not sealed_file(item, row, interrupted):
                 raise ValueError('Owned file changed')
             item.unlink()
         elif row['kind'] == 'socket':
@@ -499,9 +505,21 @@ def cleanup(path, m, call=None, absent_ok=False):
             item.unlink()
     run_checked(['systemctl', '--user', 'daemon-reload'], timeout=20, env=systemd_env())
     parents = remove_absent_parents(m)
+    retained = apps and not absent
     if absent:
         if owned_manifest(path, True)[2] != 'absent':  # N1: a root that appeared since the first check is retained
             raise ValueError('Owned fixture root appeared during cleanup; retain: ' + str(root))
+    elif apps:
+        if proof is not None and not held:
+            try:
+                _, final = load_owned(path)
+                fixture.validate_plan(final)
+                if final != m:
+                    raise ValueError('Changed MCP Apps ownership')
+                view_fixture.remove_mcp_root(final, MARKER, proof)
+                retained = False
+            except view_fixture.UNCERTAIN:
+                pass  # Never record foreign file names, contents or command output.
     else:
         load_owned(path)  # M5: checked again right before the root goes
         shutil.rmtree(root)
@@ -511,19 +529,30 @@ def cleanup(path, m, call=None, absent_ok=False):
     while loaded and time.monotonic() < deadline:
         time.sleep(0.5)
         loaded = accept_runtime_units()
-    if remaining or loaded:
+    if set(remaining) - set(held) or loaded:
         raise ValueError('Accept resources remain after cleanup: ' + repr(remaining + loaded))
     failed = [s for s in product if s.get('status') == 'FAIL']
     note = {'fixtureRoot': 'absent'} if absent else {}
-    dump(path.parent / 'fixture-cleanup.json', {'status': 'PASS', 'units': sorted(units | allowed), 'root': str(root), **note, 'parents': parents,
-                                                'productFailures': failed})
-    return {'status': 'PASS', 'productFailures': failed, **note}
+    if retained:
+        held.insert(0, str(root))
+        note['fixtureRoot'] = 'retained'
+    if held:
+        note.update(retainedResources=held, reason='MCP Apps fixture changed or ownership incomplete')
+    result = {'status': 'FAIL' if held else 'PASS', 'productFailures': failed, **note}
+    dump(path.parent / 'fixture-cleanup.json', {**result, 'units': sorted(units | allowed), 'root': str(root), 'parents': parents})
+    return result
 
 
-def check_fragment(state, sealed, unit):
+def sealed_file(item, row, interrupted, unit=None):
+    if interrupted:
+        return view_fixture.setup_matches(item, row, UNIT, SETUP_MARKER, unit)
+    return row and row.get('kind') == 'file' and not item.is_symlink() and hashlib.sha256(item.read_bytes()).hexdigest() == row['sha256']
+
+
+def check_fragment(state, sealed, unit, interrupted=False):
     template = Path(state.get('FragmentPath', ''))
     row = sealed.get(str(template))
-    if not row or row.get('kind') != 'file' or template.is_symlink() or hashlib.sha256(template.read_bytes()).hexdigest() != row['sha256']:
+    if not sealed_file(template, row, interrupted, unit):
         raise ValueError('Unit file ownership changed; will not stop it: ' + unit)
 
 
@@ -557,7 +586,10 @@ def main():
         return
     actions = {'instance': lambda: instance_proof(m), 'seal': lambda: {**seal(path, m), **note}, 'reseal': lambda: {**reseal(path, m), **note},
                'cleanup': lambda: cleanup(path, m, absent_ok=True), 'restart-tmux': lambda: restart_tmux(m, args.case)}
-    print(json.dumps(actions[args.action]()))
+    result = actions[args.action]()
+    print(json.dumps(result))
+    if args.action == 'cleanup' and result.get('status') == 'FAIL':
+        raise SystemExit(1)
 
 
 if __name__ == '__main__':

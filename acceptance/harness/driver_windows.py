@@ -151,6 +151,9 @@ class WindowsFlows:
                 time.sleep(2)
 
     def fresh_flow(self, a4_windows_service, w1_windows):
+        mcp_app = 'MCPAPP' in self.cases
+        if mcp_app and not ev.mcp_app_run(self.flow_name, self.cases, self.answers):
+            raise Unavailable('MCP Apps requires its own approved fresh run')
         identity, comparison = self.install('candidate')
         self.case_result('A1', 'PASS', ['artifact-chain-candidate.json', 'verified-workflow-candidate.json', 'native-install-candidate.json',
                                         'installed-identity-candidate.json', 'prod-after-install-candidate.json'], surface='installed-native',
@@ -170,12 +173,21 @@ class WindowsFlows:
         first = sc2['firstDataPainted']
         launch = json.loads((self.evidence / 'native-launch-candidate.json').read_text())
         painted = ev.visible_paint(launch.get('pid'), first)
+        plain = type(launch.get('cdpPort')) is int and launch['cdpPort'] == 0 and launch.get('updateFixture') in (None, '')
         self.case_result('A2', 'PASS' if painted else 'FAIL', ['native-launch-candidate.json', 'instance-proof-candidate.json', 'sc2-candidate.json'],
                          None if painted else 'Expected one visible first-data-painted line for the owned PID', surface='installed-native',
-                         measurement={'firstDataPainted': first, 'startPhases': sc2['startPhases'], 'instrumented': 'CdpPort' in launch_params,
+                         measurement={'firstDataPainted': first, 'startPhases': sc2['startPhases'], 'instrumented': 'CdpPort' in launch_params or (mcp_app and not plain),
                                       'condition': 'cold app process, WSL running, accept daemon first start after setup'})
         self.sc2 = (self.binding['candidate']['version'], first)
         if not painted:
+            return
+        if mcp_app:
+            if not plain:
+                self.case_result('MCPAPP', 'NOT_RUN', ['native-launch-candidate.json'],
+                                 'A normal launch without instrumentation could not be verified', surface='installed-native')
+                return
+            import mcp_app_probe
+            self.run_case('MCPAPP', lambda: mcp_app_probe.run(self))
             return
         if view:
             import pf_windows

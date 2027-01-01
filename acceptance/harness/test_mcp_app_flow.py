@@ -1,0 +1,82 @@
+"""The installed MCP Apps probe is never part of an ordinary installation."""
+from pathlib import Path
+import hashlib
+import json
+import unittest
+
+import driver_support
+import evidence
+import validate
+import view_fixture
+
+CASES = ("A1", "A2", "MCPAPP", "A6", "A7", "M4")
+
+
+class InstalledApps(unittest.TestCase):
+    def test_agent_probes_use_the_pinned_script_and_resume_the_same_tab(self):
+        root = Path(__file__).parent
+        names = json.loads((root / 'mcp-strings.json').read_text())
+        for name, text in view_fixture.files('MCPAPP').items():
+            self.assertEqual(names['Pinned'][name], hashlib.sha256(text.encode()).hexdigest())
+        steps = (root / 'mcp-steps.ps1').read_text()
+        start = steps.split('function Start-McpChat {', 1)[1].split('\n}', 1)[0]
+        self.assertLess(start.index('Assert-McpChatFixture'), start.index('Invoke-McpControl $McpNames.New'))
+        self.assertIn("Select-McpCombo $McpNames.Tools 's7 chat' {Assert-McpChatFixture}", start)
+        self.assertIn("Assert-McpChatFixture", start.split('Invoke-McpControl $McpNames.Start', 1)[1])
+        # The row in the task list repeats the permission prompt.
+        self.assertIn("Wait-McpText 's7-never-run' $false $McpNames.Chat $true", start)
+        self.assertIn("Select-McpItem 's7-instruction' 'Tab' $McpNames.Tabs", steps)
+        self.assertLess(steps.index("Select-McpItem 's7-instruction'"), steps.index('Wait-McpNode Edit $McpNames.Composer'))
+
+    def test_validation_stages_only_the_pinned_project(self):
+        self.assertEqual(validate.check_fixture()['MCPAPP'], ['P-TOOLS'])
+
+    def test_shutdown_rechecks_the_owner_and_draft_receipt_rejects_collections(self):
+        path = Path(__file__).parent
+        native = (path / 'native-mcp-app.ps1').read_text()
+        ui = (path / 'mcp-steps.ps1').read_text()
+        self.assertIn('Get-McpBrowser', native.split('function Test-McpCleanup {', 1)[1].split('\n}', 1)[0])
+        self.assertIn('function Test-McpDraft', ui)
+        for field in ('source', 'content'):
+            self.assertIn('$json.' + field + ' -isnot [string]', ui)
+        self.assertIn('Wait-McpCondition', ui.split('function Connect-McpExample {', 1)[1].split('\n}', 1)[0])
+
+    def test_only_the_complete_opt_in_fresh_run_can_open_the_view(self):
+        select = driver_support.selected_cases
+        for flow in evidence.FLOWS:
+            self.assertNotIn("MCPAPP", select(flow))
+            if flow != "fresh":
+                with self.assertRaises(ValueError):
+                    select(flow, ",".join(CASES))
+        for case in (*CASES[:2], *CASES[3:]):
+            with self.assertRaises(ValueError):
+                select("fresh", ",".join(k for k in CASES if k != case))
+        for name in ("A8", "DRAFT", "SC10", "MCPAPP", *evidence.PF_CASES):
+            with self.assertRaises(ValueError):
+                select("fresh", ",".join((*CASES[:2], name, *CASES[2:])))
+        self.assertEqual(select("fresh", ",".join(CASES)), list(CASES))
+        self.assertEqual(evidence.MCP_APP_CASES, CASES)
+        self.assertEqual(evidence.NEEDS["fresh"]["MCPAPP"], {"A1", "A2"})
+        self.assertEqual(evidence.TRUST_GATED["MCPAPP"], ("Q0",))
+        self.assertIn("MCPAPP", evidence.REQUIRES_NATIVE)
+
+    def test_runner_approves_both_the_native_guard_and_the_ui_operations(self):
+        hashes = evidence.helper_hashes(Path(__file__).parent)
+        self.assertTrue({"mcp_app_probe.py", "native-mcp-app.ps1", "mcp-uia.ps1", "mcp-steps.ps1",
+                         "mcp-owner.ps1", "mcp-strings.json"} <= hashes.keys())
+        for helper in ("native-mcp-app.ps1", "mcp-uia.ps1", "mcp-steps.ps1"):
+            code = Path(__file__).with_name(helper).read_text(encoding="utf-8-sig")
+            for word in ("--remote-debugging", "devtools", "setfocus(", "mouse_event(", "sendkeys", "invoke-command"):
+                self.assertNotIn(word, code.lower())
+
+    def test_no_instrumentation_in_the_isolation_launch(self):
+        start = Path(__file__).with_name('native-lifecycle.ps1').read_text()
+        guard = start.split("if ($Action -eq 'launch') {", 1)[1].split('$view=if', 1)[0]
+        self.assertIn("$m.PSObject.Properties['mcpApps']", guard)
+        self.assertIn("A1,A2,MCPAPP,A6,A7,M4", guard)
+        for token in ("$CdpPort", "$UpdateFixture", "$m.draftProbe", "$m.pfCase", "DEVBOX_UPDATE_FIXTURE",
+                      "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "WEBVIEW2_USER_DATA_FOLDER",
+                      "WEBVIEW2_WAIT_FOR_SCRIPT_DEBUGGER", "WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER",
+                      "WEBVIEW2_CHANNEL_SEARCH_KIND", "WEBVIEW2_RELEASE_CHANNEL_PREFERENCE",
+                      "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", "WEBVIEW2_RELEASE_CHANNELS"):
+            self.assertIn(token, guard)

@@ -226,11 +226,18 @@ class Session(WindowsFlows, SessionCleanup):
                  'linuxArtifacts': {side: chain['linux'] for side, chain in self.chains.items()}, 'phase': None, 'phaseSha': None, 'phaseVersion': None}
         if self.flow_name == 'fresh' and tuple(self.cases) == ev.DRAFT_CASES:
             extra['draftProbe'] = True
+        source = {}
+        if 'MCPAPP' in self.cases:
+            if mode != 'windows' or not ev.mcp_app_run(self.flow_name, self.cases, self.answers):
+                raise Unavailable('The MCP Apps fixture requires the approved dedicated Windows run')
+            extra['mcpApps'] = True
+            extra['mcpCases'] = list(self.cases)
+            source['worktree'] = self.args.worktree
         for case in ev.PF_CASES:
             if case in self.cases:
                 extra['pfCase'] = case
         self.ownership = Path(self.coordinator.phase('stage-fixture', lambda: stage(self.args.candidate_sha, self.evidence, mode, proof, root=self.root,
-                                                                                    upgrade=self.flow_name in UPGRADE_FLOWS, extra=extra)))
+                                                                                    upgrade=self.flow_name in UPGRADE_FLOWS, extra=extra, **source)))
         self.outcome['ownership'] = str(self.ownership)
         for side, row in self.sides.items():
             self.scripts[side] = wsl_daemon.scripts(self.args.worktree, row['sha'], self.binding[side]['files'][wsl_daemon.DEPLOY_CORE])

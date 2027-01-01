@@ -2,6 +2,35 @@
 
 [Harness preparation and running a flow](README.md)
 
+## Installed MCP Apps
+
+Use the reviewed Windows `fresh` procedure in §2.4 with Q0 and exactly
+`--cases A1,A2,MCPAPP,A6,A7,M4`. Use a separate binding and a desktop that has been idle for
+30 seconds. Any new input ends the probe. This run opens no debugging port and accepts no WebView2
+launch overrides. It is excluded from the usual fresh, update and performance lists.
+
+Review the helper hashes and the pinned copy of [the stdio fixture](../../crates/api/tests/support/mcp_window.py).
+The driver registers only P-TOOLS. The native helper matches the approved install, PID, start time,
+top-level window and owned window before interacting with either surface. It finds
+[UI Automation elements](https://learn.microsoft.com/en-us/dotnet/framework/ui-automation/obtaining-ui-automation-elements)
+under those windows and uses [control patterns](https://learn.microsoft.com/en-us/dotnet/framework/ui-automation/ui-automation-control-patterns-for-clients).
+It never clicks by screen position, changes the clipboard or sends keystrokes. A main UI approval must
+belong to its own document. A missing or ambiguous control stops the sequence.
+
+1. Call `show_demo` with an empty object. Check the original result and the isolated app's receipt of input
+   and result. Read the declared UI resource. Decline the draft and the extra call. Verify absence of both markers.
+2. Return to the result and reopen the app. Approve only the displayed `confirm_demo` with value 17.
+   Verify the single marker, close the view and disconnect. The JSON result must remain available.
+3. Start the pinned synthetic chat and leave its permission request unanswered. Reconnect and open the app
+   again. Review the draft recipient and text. After accepting, return to the same tab and verify the composer
+   and exactly one original instruction. No live account or additional model turn is used.
+
+`cases/MCPAPP.json` records the ordered checks, the script hash and receipts. Each view has a distinct browser
+and temporary profile. Verify their disappearance as well as the normal uninstall, WSL cleanup and production
+checks. Desktop input or unavailable UI Automation yields NOT_RUN. Failed steps or invalid evidence yield FAIL.
+Keep the run directory and follow §5 if interrupted. Inspect any retained fixture paths before taking action.
+Never discard a changed fixture tree. Last-input checks and visibility checks are independent of control matching.
+
 ## Installed performance
 
 Use the approved Windows `fresh` procedure in §2.4 with Q0 and exactly one of the following case lists per run.

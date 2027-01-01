@@ -20,7 +20,7 @@ import sys
 import tomllib
 
 from common import BASE, PS, dump, probe_script, redact_text, run_checked, run_repeating, verification_root
-from evidence import helper_hashes
+from evidence import MCP_APP_CASES, helper_hashes
 from fixture import BINDING_FILE, fixture_plan, fixture_root, source_config, validate_plan, verify_source
 
 # S6 validate.py:18-20 plus the changes §13 additions. A raw substring scan of each .py/.ps1 helper (tests
@@ -82,7 +82,8 @@ DRIVER_MODULES = ('driver.py', 'driver_support.py', 'driver_cleanup.py', 'driver
 NATIVE_NAMES = {'ps_command', 'PS', 'native', 'run_probe', 'stop_exact', 'identity_states', 'LineProcess', 'native_class_source',
                 'interop_probe', 'IDENTITY_TYPE', 'STOP_TYPE', 'NativeOps', 'windows_flow', 'native_teardown', 'native_absent',
                 'native_command', 'console_watch', 'console_windows', 'window_agent'}
-NATIVE_MODULES = {'a4_windows_service', 'w1_windows', 'g1_live_member', 'g2_probe_timing', 'update_flow', 'a8_window', 'w1_observe', 'driver_windows', 'draft_probe', 'pf_windows'}
+NATIVE_MODULES = {'a4_windows_service', 'w1_windows', 'g1_live_member', 'g2_probe_timing', 'update_flow', 'a8_window', 'w1_observe', 'driver_windows', 'draft_probe', 'pf_windows',
+                  'mcp_app_probe'}
 UTF8_BOM = b'\xef\xbb\xbf'
 NATIVE_TEXT = re.compile(r'(?i)\.ps1\b|powershell\.exe|/mnt/c/Windows')
 # The driver's WSL-only paths (changes §13): reachable from these Session methods, with `if native_flow:`
@@ -396,6 +397,11 @@ def check_fixture():
     for case in ('idle16', 'chatView', 'noteView', 'runView'):
         plan = fixture_plan('a' * 40, 'owned-123456abcdef', 'windows', r'C:\dev\devbox-s7-accept-test', pf_case=case)
         validate_plan(dict(plan, flow='fresh', answers={'Q0': True}))
+    plan = fixture_plan('a' * 40, 'owned-123456abcdef', 'windows', r'C:\dev\devbox-s7-accept-test', mcp_apps=True)
+    validate_plan(dict(plan, flow='fresh', answers={'Q0': True}, mcpCases=list(MCP_APP_CASES)))
+    rows['MCPAPP'] = sorted(plan['projectPaths'])
+    if rows['MCPAPP'] != ['P-TOOLS']:
+        raise ValueError('Unexpected project in the isolated view fixture')
     if fixture_root('owned-123456abcdef').exists():
         raise ValueError('fixture_plan wrote to disk')
     return rows

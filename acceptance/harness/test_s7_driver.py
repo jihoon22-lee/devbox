@@ -140,7 +140,8 @@ class Validate(unittest.TestCase):
 
     def test_fixture_check(self):
         rows = validate.check_fixture()
-        self.assertEqual(sorted(rows), ['windows', 'windows-upgrade', 'wsl', 'wsl-upgrade'])
+        self.assertEqual(sorted(rows), ['MCPAPP', 'windows', 'windows-upgrade', 'wsl', 'wsl-upgrade'])
+        self.assertEqual(rows['MCPAPP'], ['P-TOOLS'])
 
 
 class A4NonBlockingStart(unittest.TestCase):

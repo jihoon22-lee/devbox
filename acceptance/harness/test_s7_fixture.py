@@ -338,9 +338,16 @@ class ConsoleWindows(unittest.TestCase):
                           'IsIconic', 'IsWindow', 'IsWindowVisible', 'PostMessage'])
         self.assertEqual(window.count('DllImport'), 12)  # and kernel32 GetTickCount, for the input time
         self.assertIn('[DllImport("kernel32.dll")] static extern uint GetTickCount();', window)
+        reader = (BASE / 'mcp-owner.ps1').read_text()
+        self.assertEqual(sorted(re.findall(r'\[DllImport\("user32\.dll"[^\]]*\)\]\s*static extern \w+ (\w+)\(', reader)),
+                         ['EnumWindows', 'GetClassName', 'GetLastInputInfo', 'GetWindow', 'GetWindowLong', 'GetWindowText',
+                          'GetWindowThreadProcessId', 'IsIconic', 'IsWindow', 'IsWindowVisible'])
+        self.assertEqual(reader.count('DllImport'), 11)
+        self.assertIn('[DllImport("kernel32.dll")] static extern uint GetTickCount();', reader)
+        self.assertEqual(validate.scan_user32(validate.helpers()), [])
         for path in BASE.glob('*.ps1'):
             source = path.read_text()
-            if path.name not in ('native-observe.ps1', validate.WINDOW_POST_FILE):
+            if path.name not in ('native-observe.ps1', 'mcp-owner.ps1', validate.WINDOW_POST_FILE):
                 self.assertNotIn('user32', source, path.name)
             for name in ('SendMessage', 'PostMessage', 'SetForegroundWindow', 'SendInput', 'keybd_event', 'mouse_event'):
                 if name == 'PostMessage' and path.name == validate.WINDOW_POST_FILE:
