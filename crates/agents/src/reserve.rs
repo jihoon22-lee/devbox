@@ -203,6 +203,14 @@ impl AgentsService {
     }
 
     pub(crate) async fn reserve_task(self: &Arc<Self>, new: NewTask) -> Result<Reservation> {
+        self.reserve_bound(new, None).await
+    }
+
+    pub(crate) async fn reserve_bound(
+        self: &Arc<Self>,
+        new: NewTask,
+        guard: Option<crate::StartBinding>,
+    ) -> Result<Reservation> {
         let NewTask {
             handover,
             delegation,
@@ -473,7 +481,7 @@ impl AgentsService {
                         }
                         let project = project.as_ref().map(|(project, config)| (project, config));
                         if let Err(error) = svc
-                            .prepare(&task, &profile, tool.as_ref(), project, once)
+                            .prepare(&task, &profile, tool.as_ref(), project, once,guard.as_ref())
                             .await
                         {
                             // A conversation's error can name the work folder: the code alone.

@@ -51,12 +51,16 @@ impl AuthorizedConfig {
 /// Restricted preparation data cannot authorize test, teardown or launch commands.
 #[derive(Debug, Clone)]
 pub struct SetupSnapshot {
+    digest: String,
     project_id: String,
     canonical_path: String,
     copy: Vec<String>,
     setup: Vec<String>,
 }
 impl SetupSnapshot {
+    pub fn digest(&self) -> &str {
+        &self.digest
+    }
     pub fn project_id(&self) -> &str {
         &self.project_id
     }
@@ -247,6 +251,7 @@ impl ProjectsService {
             return Err(ProjectsError::TrustRequired { id: s.project.id }.into());
         }
         Ok(SetupSnapshot {
+            digest: s.digest,
             project_id: s.project.id,
             canonical_path: s.project.path,
             copy: s.config.agent.copy,
@@ -273,6 +278,7 @@ impl ProjectsService {
         Ok(LaunchSnapshot {
             run_config,
             preparation: SetupSnapshot {
+                digest: s.digest,
                 project_id: s.project.id,
                 canonical_path: s.project.path,
                 copy: s.config.agent.copy,

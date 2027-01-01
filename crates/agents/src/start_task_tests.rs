@@ -3,7 +3,7 @@ use super::*;
 use crate::{StartAgentTask, StartTarget, profile::Hooks, title::auto_title};
 use devbox_protocol::Fail;
 
-fn start(request_id: &str, target: StartTarget) -> StartAgentTask {
+pub(super) fn start(request_id: &str, target: StartTarget) -> StartAgentTask {
     StartAgentTask {
         request_id: request_id.into(),
         target,
@@ -19,7 +19,7 @@ fn start(request_id: &str, target: StartTarget) -> StartAgentTask {
     }
 }
 
-fn worktree(project: &str) -> StartTarget {
+pub(super) fn worktree(project: &str) -> StartTarget {
     StartTarget::Worktree {
         project_id: project.into(),
         base_branch: Some("main".into()),
@@ -55,7 +55,7 @@ fn restarted(f: &Fixture, profiles: Vec<ToolProfile>) -> Arc<AgentsService> {
 }
 
 /// How many tasks (closed ones too) and terminals there are.
-async fn counts(f: &Fixture) -> (usize, usize) {
+pub(super) async fn counts(f: &Fixture) -> (usize, usize) {
     let tasks = f
         .svc
         .db

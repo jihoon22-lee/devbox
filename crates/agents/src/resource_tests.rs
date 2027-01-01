@@ -26,6 +26,9 @@ mod title_tests;
 #[path = "start_task_tests.rs"]
 mod start_task_tests;
 
+#[path = "start_bound_tests.rs"]
+mod start_bound_tests;
+
 #[path = "scope_tests.rs"]
 mod scope_tests;
 

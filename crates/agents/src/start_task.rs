@@ -18,7 +18,10 @@ use crate::{
 use devbox_harness::model::ChosenSettings;
 use devbox_protocol::{Fail, Internal};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+mod binding;
+mod hash;
+pub use binding::StartBinding;
+pub(crate) use hash::content_hash;
 use std::{path::Path, sync::Arc};
 use ts_rs::TS;
 
@@ -98,32 +101,6 @@ pub struct StartedTask {
     pub same: bool,
 }
 
-/// What makes two requests the same one: everything but the ID and the answers to a question about
-/// the folder or the conversation, as received.
-pub(crate) fn content_hash(p: &StartAgentTask) -> Result<String> {
-    let mut target = p.target.clone();
-    if let StartTarget::Past { alone, .. } = &mut target {
-        *alone = false;
-    }
-    let before = (&target, &p.title, &p.profile, &p.prompt);
-    // A request without a mode and settings hashes as it did before they existed.
-    let content = if let Some(pairs) = &p.delegation {
-        if p.handover {
-            serde_json::to_vec(&(before, p.mode, &p.settings, pairs, "handover"))
-        } else {
-            serde_json::to_vec(&(before, p.mode, &p.settings, pairs))
-        }
-    } else if p.handover {
-        serde_json::to_vec(&(before, p.mode, &p.settings, "handover"))
-    } else if p.mode == AgentMode::Cli && p.settings.is_none() {
-        serde_json::to_vec(&before)
-    } else {
-        serde_json::to_vec(&(before, p.mode, &p.settings))
-    }
-    .internal("encode start request")?;
-    Ok(format!("{:x}", Sha256::digest(content)))
-}
-
 impl AgentsService {
     /// Check the exact attempted start without opening a tool or returning the request hash.
     pub async fn started(&self, p: StartAgentTask) -> Result<Option<StartedTask>> {
@@ -149,6 +126,13 @@ impl AgentsService {
     }
 
     pub async fn start(self: &Arc<Self>, p: StartAgentTask) -> Result<AgentTask> {
+        self.start_inner(p, None).await
+    }
+    async fn start_inner(
+        self: &Arc<Self>,
+        p: StartAgentTask,
+        guard: Option<StartBinding>,
+    ) -> Result<AgentTask> {
         crate::limits::identity(&p.request_id)?;
         let hash = content_hash(&p)?;
         // Before every other check: the trust, profile or project the first start had may be gone.
@@ -196,17 +180,24 @@ impl AgentsService {
             carried: None,
         };
         match p.target {
-            StartTarget::Project { project_id } => {
-                self.start_in_project(start, project_id, None).await
-            }
+            StartTarget::Project { project_id } => ordinary(
+                self.project_start_bound(start, project_id, None, None, guard)
+                    .await?,
+            ),
             StartTarget::Worktree {
                 project_id,
                 base_branch,
                 branch,
-            } => {
-                self.start_in_project(start, project_id, Some((base_branch, branch)))
-                    .await
-            }
+            } => ordinary(
+                self.project_start_bound(
+                    start,
+                    project_id,
+                    Some((base_branch, branch)),
+                    None,
+                    guard,
+                )
+                .await?,
+            ),
             StartTarget::Managed { project_id } => {
                 self.start_in_folder(start, None, project_id).await
             }
@@ -247,6 +238,17 @@ impl AgentsService {
         project_id: String,
         worktree: Option<(Option<String>, Option<String>)>,
         seat: Option<(Seat, Seen)>,
+    ) -> Result<Reservation> {
+        self.project_start_bound(start, project_id, worktree, seat, None)
+            .await
+    }
+    async fn project_start_bound(
+        self: &Arc<Self>,
+        start: Start,
+        project_id: String,
+        worktree: Option<(Option<String>, Option<String>)>,
+        seat: Option<(Seat, Seen)>,
+        guard: Option<StartBinding>,
     ) -> Result<Reservation> {
         let is_worktree = worktree.is_some();
         let (base, branch) = worktree.unwrap_or_default();
@@ -310,26 +312,32 @@ impl AgentsService {
             .start_trust(&start, &profile, repo, repo, location)
             .await?;
         let title = start.title(&profile);
-        self.reserve_task(NewTask {
-            handover: start.handover,
-            seat,
-            id: new_id(),
-            location,
-            link: Some(project_id),
-            project: Some((project, snapshot)),
-            folder: None,
-            base,
-            branch,
-            title,
-            profile,
-            tool,
-            prompt: start.prompt,
-            request: Some(start.request),
-            chat: start.chat,
-            once,
-            carried: start.carried,
-            delegation: start.delegation,
-        })
+        if let Some(bound) = &guard {
+            bound.validate(self, &profile, &snapshot).await?;
+        }
+        self.reserve_bound(
+            NewTask {
+                handover: start.handover,
+                seat,
+                id: new_id(),
+                location,
+                link: Some(project_id),
+                project: Some((project, snapshot)),
+                folder: None,
+                base,
+                branch,
+                title,
+                profile,
+                tool,
+                prompt: start.prompt,
+                request: Some(start.request),
+                chat: start.chat,
+                once,
+                carried: start.carried,
+                delegation: start.delegation,
+            },
+            guard,
+        )
         .await
     }
 

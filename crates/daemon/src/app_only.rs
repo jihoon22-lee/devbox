@@ -3,6 +3,11 @@ use devbox_core::Instance;
 use devbox_protocol::message::ClientKind;
 
 pub(crate) const APP_ONLY: &[&str] = &[
+    "workspaces.list",
+    "workspaces.status",
+    "workspaces.save",
+    "workspaces.prepare",
+    "workspaces.remove",
     "agents.compare",
     "lsp.semantic",
     "observe.task_resources",
@@ -93,6 +98,7 @@ pub(crate) const APP_ONLY_TOPICS: &[&str] = &[
     "agents.bundles_changed",
     "agents.history_deleted",
     "agents.timeline_changed",
+    "workspaces.changed",
     "agents.pins_changed",
 ];
 
@@ -207,7 +213,7 @@ mod tests {
     #[test]
     fn every_agent_folder_and_schedule_method_is_listed_once() {
         let declared = crate::routes::declared().methods;
-        let areas = ["agents.", "folders.", "runtime.schedule_"];
+        let areas = ["agents.", "folders.", "runtime.schedule_", "workspaces."];
         let decided = declared.iter().filter(|method| {
             **method == "secrets.mask" || areas.iter().any(|area| method.starts_with(area))
         });
@@ -228,7 +234,7 @@ mod tests {
         let declared: Vec<&str> = crate::routes::declared()
             .topics
             .into_iter()
-            .filter(|topic| topic.starts_with("agents."))
+            .filter(|topic| topic.starts_with("agents.") || topic.starts_with("workspaces."))
             .collect();
         for topic in &declared {
             let listed = APP_ONLY_TOPICS

@@ -32,3 +32,9 @@
 | B6 | 결과·비용·미해결 실패·검사 범위·완료 조건을 대조하고 한 답변만 인계한다. 비용 기록이 잘리거나 중복되면 합계를 표시하지 않는다. | `agents/usage_plugins.rs`, `agents/usage_pi_tests.rs`, `features/agents/compare/model.test.ts`, `features/agents/compare/CompareDialog.test.tsx`, `shell/openMain.test.ts`, `app/e2e/agents.spec.ts` |
 | C6 | 심볼·정의·참조와 검사 후보를 필요할 때 확인한다. 서버가 없거나 위치·식별자가 바뀌면 파일 비교로 돌아간다. | `daemon/semantic.rs`, `lsp/semantic/tests.rs`, `features/agents/semantic/SemanticComparison.test.tsx`, `features/agents/compare/Location.test.tsx` |
 | C7 | 도구 보고와 실제 변경이 일치할 때만 자동 귀속한다. 미리 본 내용과 현재 작업이 같고 비밀 값이 없을 때만 로컬 JSON으로 내보낸다. | `agents/compare/evidence.rs`, `agents/compare/tests.rs`, `features/agents/compare/trace.test.ts`, `features/agents/compare/TracePanel.test.tsx` |
+
+## 공동 작업 공간과 연결
+
+| 요구 | 사용자가 확인할 동작 | 연결 코드와 재현 시험 |
+| --- | --- | --- |
+| C1 | 멤버별로 승인한 폴더와 커밋에 작업을 시작한다. 일부 거절·접수 불명·재시작·도구 설정 변경·폴더 교체와 미등록 멤버를 구별한다. 연결과 공간을 지워도 실제 작업은 남는다. | `projects/workspaces/tests.rs`, `agents/start_bound_tests.rs`, `daemon/workspaces/tests.rs`, `features/workspaces/WorkspaceDialog.test.tsx`, `features/workspaces/WorkspaceComparison.test.tsx`, `app/e2e/workspaces.spec.ts` |

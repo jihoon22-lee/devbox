@@ -11,7 +11,7 @@ import s from "./Compare.module.css";
 import { loadComparison, type Report } from "./model";
 import { Results } from "./Results";
 
-export function CompareDialog({ ids, close }: { ids: string[]; close(): void }) {
+export function CompareDialog({ ids, close, onNavigate }: { ids: string[]; close(): void; onNavigate?(): void }) {
   const { client, state, generation } = useRpcSession();
   const { data, error } = useRpcQuery("agents.list", { includeClosedHours: 24 });
   const deleted = useDeleted();
@@ -159,7 +159,13 @@ export function CompareDialog({ ids, close }: { ids: string[]; close(): void }) 
         ) : null}
         {!disabled && result && (
           <>
-            <Results report={result} close={close} />
+            <Results
+              report={result}
+              close={() => {
+                close();
+                onNavigate?.();
+              }}
+            />
             <ChangeDetails report={result} />
           </>
         )}

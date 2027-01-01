@@ -1,8 +1,10 @@
+import { mainWindow } from "../../shell/mainWindow";
 import { Banner, Button, Kbd } from "../../ui";
 import { activePane } from "../../workbench/layout";
 import { openTarget } from "../../workbench/open";
 import { useWorkbench } from "../../workbench/store";
 import { openSettings } from "../settings/open";
+import { openWorkspaces } from "../workspaces/WorkspaceHost";
 import { AgentList } from "./AgentList";
 import { useAgentsData } from "./hooks";
 import { useAgentsUi } from "./ui";
@@ -36,6 +38,11 @@ export function AgentsRoute() {
         <>
           {page("agents-grid", "격자")}
           {page("agents-history", "지난 대화")}
+          {mainWindow() && (
+            <Button size="sm" onClick={openWorkspaces}>
+              공동 작업 공간
+            </Button>
+          )}
           <Button size="sm" variant="primary" onClick={() => setCreating(true)}>
             새 에이전트 작업 <Kbd keys={["Ctrl", "Shift", "N"]} />
           </Button>

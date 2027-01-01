@@ -4,7 +4,7 @@ use devbox_agents as agents;
 use devbox_protocol::Router;
 
 pub(super) fn register(router: Router<Services>) -> Router<Services> {
-    router
+    super::workspaces::register(router)
         .register::<agents::AgentsCompare, _, _>(|s, _, p| async move { s.agents.compare(p).await })
         .register::<devbox_lsp::LspSemantic, _, _>(|s, _, p| async move {
             super::semantic::read(s, p).await

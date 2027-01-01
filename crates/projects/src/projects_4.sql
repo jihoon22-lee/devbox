@@ -1,5 +1,6 @@
 CREATE TABLE projects_workspaces (
-  id TEXT NOT NULL PRIMARY KEY, version INTEGER NOT NULL, name TEXT NOT NULL, updated_ms INTEGER NOT NULL
+  id TEXT NOT NULL PRIMARY KEY, version INTEGER NOT NULL, name TEXT NOT NULL, updated_ms INTEGER NOT NULL,
+  plan TEXT NOT NULL DEFAULT '[]'
 );
 -- Keep membership when a project is disconnected.
 CREATE TABLE projects_workspace_members (

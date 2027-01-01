@@ -1,0 +1,96 @@
+.stack,
+.grid,
+.card,
+.fields,
+.plan {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  align-items: start;
+}
+.card,
+.plan {
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  gap: var(--space-2);
+}
+.stack :is(p, h2, h3, ol, pre),
+.fields {
+  margin: 0;
+}
+.stack h2 {
+  font-size: var(--text-lg);
+}
+.stack h3 {
+  font-size: var(--text-md);
+}
+.stack pre,
+.stack li {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.stack pre {
+  background: var(--bg-0);
+  padding: var(--space-2);
+}
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.line > * {
+  max-width: 100%;
+}
+.stack small {
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+.warn {
+  color: var(--warn);
+}
+.stack [role="alert"] {
+  color: var(--danger);
+}
+.fields {
+  border: 0;
+  padding: 0;
+}
+.fields label:not(.line) {
+  display: grid;
+  gap: var(--space-1);
+}
+.fields :is(input:not([type="checkbox"]), textarea, select) {
+  border: 1px solid var(--border-strong);
+  padding: var(--space-1) var(--space-2);
+  background: var(--bg-0);
+  color: var(--fg);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  max-width: 100%;
+  min-height: var(--control-md);
+  min-width: 0;
+}
+.fields textarea {
+  flex: 1 1 14rem;
+  resize: vertical;
+}
+.stack button {
+  height: auto;
+  min-height: var(--control-sm);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.stack label.line {
+  cursor: pointer;
+}
+.stack :is(input, textarea, select):disabled {
+  opacity: 0.7;
+}

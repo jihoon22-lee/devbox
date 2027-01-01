@@ -158,7 +158,8 @@ test("switching to a popout removes task commands atomically and returning resto
     view.rerender(commands(forward));
     expect(published).toEqual([globals]);
     view.rerender(commands());
-    expect(published).toEqual([globals, [...globals, "agents.open.a"]]);
+    expect(published).toEqual([globals, [...globals, "agents.workspaces", "agents.open.a"]]);
+    expect(items().get("agents.workspaces")?.label).toBe("공동 작업 공간");
     expect(items().get("agents.open.a")?.label).toBe("작업으로 이동: 변경 · Codex · 입력 대기");
     items().get("agents.open.a")!.run();
     expect(opened()).toBe("a");
@@ -184,7 +185,7 @@ test.each([500, 1000])("one task change publishes one complete list of %i and re
     data.tasks = [task("0", "running", 2), ...data.tasks.slice(1)];
     view.rerender(commands());
     expect(published).toHaveLength(1);
-    expect(published[0]).toBe(count + 35);
+    expect(published[0]).toBe(count + 36);
     expect(before.get("agents.open.0")?.label).toContain("다음 지시 대기");
     expect(items().get("agents.open.0")?.label).toContain("실행 중");
     for (const [id, command] of before) {
@@ -195,7 +196,7 @@ test.each([500, 1000])("one task change publishes one complete list of %i and re
     items().get("agents.open.1")?.run();
     expect(opened()).toBe("1");
     view.unmount();
-    expect(published).toEqual([count + 35, 30]);
+    expect(published).toEqual([count + 36, 30]);
   } finally {
     off();
   }
@@ -249,6 +250,7 @@ test("task order drives keyboard selection, keeping unrelated commands on either
     "chat.stop",
     "agents.history",
     "agents.import",
+    "agents.workspaces",
     "agents.open.c",
     "agents.open.a",
     "agents.open.d",
@@ -272,6 +274,7 @@ test("StrictMode keeps the last duplicate and never replaces or removes a newer 
     "chat.stop",
     "agents.history",
     "agents.import",
+    "agents.workspaces",
     "agents.open.a",
     "agents.open.b",
   ]);
@@ -347,7 +350,9 @@ test("a new task before the selected terminal action does not change what Enter 
   useCommands.getState().register({ id: "term.new", label: "새 터미널", run: create });
   useCommands.getState().register({ id: "term.popout", label: "터미널을 새 창으로", run: popout });
   const { select, selected } = palette();
-  for (let i = 0; i < 6; i++) select("ArrowDown");
+  const position = ids().indexOf("term.popout");
+  expect(position).toBeGreaterThan(0);
+  for (let i = 0; i < position; i++) select("ArrowDown");
   expect(selected()).toHaveTextContent("터미널을 새 창으로");
   data.tasks = [task("a")];
   view.rerender(commands());

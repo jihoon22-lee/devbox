@@ -1,12 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Command, createCommandGroup } from "../../shell/commands";
 import { type Binding, useKeymap } from "../../shell/keymap";
+import { mainWindow } from "../../shell/mainWindow";
 import { activeSource, type StartSource } from "../../shell/startSource";
 import { useToasts } from "../../ui";
 import { composing } from "../../workbench/input";
 import { activePane } from "../../workbench/layout";
 import { openTarget } from "../../workbench/open";
 import { useWorkbench } from "../../workbench/store";
+import { WorkspaceHost, workspaceCommand } from "../workspaces/WorkspaceHost";
 import { useAgentData } from "./AgentData";
 import { askForRequest } from "./chat/requested";
 import { canStop, stopHere } from "./chat/stop";
@@ -138,6 +140,7 @@ export function AgentCommands({
     }));
     commands.push(past);
     if (allowImport) commands.push(bring);
+    if (!forward && mainWindow()) commands.push(workspaceCommand);
     let index = 0;
     for (const task of forward ? [] : data.tasks) {
       if (task.state === "closed") continue;
@@ -171,6 +174,7 @@ export function AgentCommands({
   return (
     <>
       <MoveNotices />
+      {!forward && mainWindow() && <WorkspaceHost />}
       {allowImport && importing && <ImportDialog onClose={() => setImporting(false)} onOpen={started} />}
       <NewTaskDialog open={creating} onOpenChange={setCreating} onCreated={started} />
     </>

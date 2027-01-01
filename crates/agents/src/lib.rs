@@ -60,7 +60,7 @@ pub use model::*;
 pub use past::{CarryOn, PastLeaves, PastReason, PastTask, TaskRef};
 pub use presets::{AgentPreset, AgentPresets, DeletePreset, NoParams, SavePreset};
 pub use service::{AgentRuntime, AgentsService};
-pub use start_task::{StartAgentTask, StartTarget, StartedTask};
+pub use start_task::{StartAgentTask, StartBinding, StartTarget, StartedTask};
 pub use title::{SetAgentTitle, TitleExpect};
 pub const MIGRATIONS: &[Migration] = &[
     Migration {
