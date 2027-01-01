@@ -360,7 +360,7 @@ impl Dialogs {
         let open_turn = talk.turn.as_ref().filter(|_| !card.loose);
         let turn = open_turn.map(|turn| turn.id.clone());
         let mut reply = card.reply;
-        let mut body = ChatItemBody::Request(ChatRequest {
+        let mut body = ChatItemBody::Request(Box::new(ChatRequest {
             id: request.clone(),
             requester: None,
             about: card.about,
@@ -383,7 +383,7 @@ impl Dialogs {
             },
             complete: card.complete,
             state: RequestState::Open,
-        });
+        }));
         body.bound();
         if let ChatItemBody::Request(request) = &body {
             reply.narrow(request);

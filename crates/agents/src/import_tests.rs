@@ -65,7 +65,7 @@ fn an_item_is_closed_and_has_a_time() {
     let request: ChatRequest = serde_json::from_value(json!({"id":"r","kind":"command"}))
         .expect("a stored request may lack anything else");
     let asked = PastItem {
-        body: ChatItemBody::Request(request),
+        body: ChatItemBody::Request(Box::new(request)),
         ..said(Some(2), "")
     };
     let stored = history(vec![said(Some(1), "a"), asked, said(None, "b")], false, 7);

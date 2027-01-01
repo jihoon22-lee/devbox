@@ -57,7 +57,7 @@ fn card(step: &Step) -> ChatRequest {
         .iter()
         .find_map(|event| match event {
             Event::Item(item) => match &item.body {
-                ChatItemBody::Request(card) => Some(card.clone()),
+                ChatItemBody::Request(card) => Some(card.as_ref().clone()),
                 _ => None,
             },
             _ => None,

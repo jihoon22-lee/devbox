@@ -108,7 +108,7 @@ pub enum ChatItemBody {
         #[ts(optional)]
         steps: Option<Vec<ChatPlanStep>>,
     },
-    Request(ChatRequest),
+    Request(Box<ChatRequest>),
     Compaction {
         #[serde(default)]
         status: ItemStatus,

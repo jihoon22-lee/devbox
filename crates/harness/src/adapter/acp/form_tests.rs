@@ -27,7 +27,7 @@ fn form(id: u64, properties: &str, required: &str) -> String {
 fn card(events: &[Event]) -> ChatRequest {
     let mut cards = events.iter().filter_map(|event| match event {
         Event::Item(item) => match &item.body {
-            ChatItemBody::Request(request) => Some(request.clone()),
+            ChatItemBody::Request(request) => Some(request.as_ref().clone()),
             _ => None,
         },
         _ => None,

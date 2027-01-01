@@ -224,7 +224,7 @@ fn asked(ask: ChatAsk) -> Result<(), &'static str> {
         key: "r".into(),
         turn: None,
         open: true,
-        body: ChatItemBody::Request(request),
+        body: ChatItemBody::Request(Box::new(request)),
     });
     let line = Input::Line {
         stream: Stream::Out,

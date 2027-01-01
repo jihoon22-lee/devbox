@@ -10,8 +10,7 @@ use devbox_harness::{
     adapter::{Event, FolderSettings, Input, OpenFailure, Stream, TurnEnd},
     client::Received,
     model::{
-        ChatAnswer, ChatChoice, ChatItemBody, ChatOutput, ChatRequest, ItemStatus, NoticeCode,
-        RequestState,
+        ChatAnswer, ChatChoice, ChatItemBody, ChatOutput, ItemStatus, NoticeCode, RequestState,
     },
     wire::Entry,
 };
@@ -36,7 +35,7 @@ fn kinds(items: &[TimelineItem]) -> Vec<&'static str> {
 
 fn request_state(item: &TimelineItem) -> &RequestState {
     match &item.body {
-        ChatItemBody::Request(ChatRequest { state, .. }) => state,
+        ChatItemBody::Request(request) => &request.state,
         other => panic!("not a request: {}", other.kind()),
     }
 }

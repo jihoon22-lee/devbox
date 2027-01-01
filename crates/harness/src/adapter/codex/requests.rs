@@ -308,7 +308,7 @@ impl Session {
     }
 
     fn card(&mut self, step: &mut Step, key: String, id: String, turn: Option<String>, card: Card) {
-        let mut body = ChatItemBody::Request(ChatRequest {
+        let mut body = ChatItemBody::Request(Box::new(ChatRequest {
             id: key.clone(),
             requester: None,
             about: card.about,
@@ -317,7 +317,7 @@ impl Session {
             options: Vec::new(),
             complete: card.complete,
             state: RequestState::Open,
-        });
+        }));
         body.bound();
         let offers = offers_chat(&body);
         let ChatItemBody::Request(request) = &body else {

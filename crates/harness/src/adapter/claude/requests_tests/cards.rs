@@ -133,7 +133,7 @@ fn every_request_gives_this_card() {
             key: "g1-r".into(),
             turn: Some("g1-t1".into()),
             open: true,
-            body: ChatItemBody::Request(wanted),
+            body: ChatItemBody::Request(Box::new(wanted)),
         });
         assert_eq!(step.events, [item], "{}", row.name);
         assert_eq!(sent(&step), Vec::<Value>::new());
@@ -381,7 +381,7 @@ fn what_cannot_be_shown_can_only_be_refused() {
                 .expect("an object")
                 .remove("tool_name");
         }
-        let mut body = ChatItemBody::Request(card(&drive.line(&line)));
+        let mut body = ChatItemBody::Request(Box::new(card(&drive.line(&line))));
         body.bound();
         let ChatItemBody::Request(card) = body else {
             panic!("a request");

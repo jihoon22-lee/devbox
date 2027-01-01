@@ -60,7 +60,7 @@ fn card(run: &mut Run) -> ChatRequest {
             open: true,
             body: ChatItemBody::Request(card),
             ..
-        }) => Some(card.clone()),
+        }) => Some(card.as_ref().clone()),
         _ => None,
     };
     let events = run.until(|event| of(event).is_some());

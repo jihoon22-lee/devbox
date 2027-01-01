@@ -194,10 +194,7 @@ async fn each_request_is_told_and_one_left_still_waits() {
     assert!(!items[0].open && items[1].open);
     assert!(matches!(
         &items[0].body,
-        ChatItemBody::Request(ChatRequest {
-            state: RequestState::Gone,
-            ..
-        })
+        ChatItemBody::Request(request) if request.state == RequestState::Gone
     ));
     let old: Attention = serde_json::from_str(r#"{"kind":"idle","message":"m","atMs":1,"seq":1}"#)
         .expect("an earlier record");
@@ -237,7 +234,7 @@ async fn a_request_names_what_it_asks_for() {
             state: RequestState::Open,
             ..Default::default()
         };
-        item(id, None, true, ChatItemBody::Request(request))
+        item(id, None, true, ChatItemBody::Request(Box::new(request)))
     };
     for (n, (action, files, expected)) in cases.into_iter().enumerate() {
         let permission = ChatAsk::Permission {

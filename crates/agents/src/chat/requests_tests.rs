@@ -46,7 +46,7 @@ pub(super) async fn request(f: &Fixture, id: &str, key: &str) -> (TimelineItem, 
     let ChatItemBody::Request(request) = item.body.clone() else {
         unreachable!()
     };
-    (item, request)
+    (item, *request)
 }
 
 /// Answers `key` with the confirm value the card shows now.
@@ -232,7 +232,7 @@ async fn a_secret_goes_to_the_tool_and_is_not_stored() {
     };
     f.apply(
         "a",
-        vec![item("r", None, true, ChatItemBody::Request(card))],
+        vec![item("r", None, true, ChatItemBody::Request(Box::new(card)))],
     )
     .await;
     let filled = |token: &str| ChatAnswer::Fields {

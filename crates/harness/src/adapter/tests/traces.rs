@@ -97,7 +97,7 @@ pub(super) fn request() -> Event {
         state: RequestState::Open,
         ..ChatRequest::default()
     };
-    item("r", true, ChatItemBody::Request(request))
+    item("r", true, ChatItemBody::Request(Box::new(request)))
 }
 
 pub(super) fn answer_request() -> Input<'static> {
@@ -306,7 +306,7 @@ fn request_item(open: bool, state: RequestState) -> Event {
         state,
         ..ChatRequest::default()
     };
-    item("r", open, ChatItemBody::Request(request))
+    item("r", open, ChatItemBody::Request(Box::new(request)))
 }
 
 fn set(key: SettingKey, value: Option<&str>) -> Input<'static> {
@@ -393,12 +393,12 @@ fn what_a_tool_did_comes_written_out() {
 }
 
 fn request_of(ask: ChatAsk) -> ChatItemBody {
-    ChatItemBody::Request(ChatRequest {
+    ChatItemBody::Request(Box::new(ChatRequest {
         id: "r".into(),
         state: RequestState::Open,
         ask,
         ..ChatRequest::default()
-    })
+    }))
 }
 
 fn answer_with(label: &str) -> ChatItemBody {

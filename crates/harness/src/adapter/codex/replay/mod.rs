@@ -433,7 +433,7 @@ pub(super) fn replay(name: &str, play: &Play<'_>) -> Replay {
             let id = line["msg"]["id"].to_string();
             let asked = run.replay.at(at).iter().find_map(|event| match event {
                 Event::Item(update) => match &update.body {
-                    ChatItemBody::Request(card) => Some(card.clone()),
+                    ChatItemBody::Request(card) => Some(card.as_ref().clone()),
                     _ => None,
                 },
                 _ => None,

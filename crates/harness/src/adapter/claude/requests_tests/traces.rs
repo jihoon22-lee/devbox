@@ -25,7 +25,7 @@ fn carded(replay: &Replay, line: usize) -> Card {
             ChatItemBody::Request(request) => Card {
                 key: update.key.clone(),
                 turn: update.turn.clone(),
-                request: request.clone(),
+                request: request.as_ref().clone(),
             },
             other => panic!("line {line}: {other:?}"),
         },

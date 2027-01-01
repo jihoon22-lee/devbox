@@ -142,7 +142,7 @@ async fn a_recheck_has_a_different_id_and_an_old_approval_cannot_run_a_new_defin
             .await
             .expect("original")
             .rechecks,
-        [again.id.clone()]
+        std::slice::from_ref(&again.id)
     );
     let proof = f.runs.evidence(id(&again)).await.expect("final");
     assert_eq!(proof.unresolved.len(), 2);

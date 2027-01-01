@@ -60,7 +60,7 @@ fn closes(key: &str) -> Event {
 fn card(step: &Step) -> ChatRequest {
     let mut cards = step.events.iter().filter_map(|event| match event {
         Event::Item(update) => match &update.body {
-            ChatItemBody::Request(request) => Some(request.clone()),
+            ChatItemBody::Request(request) => Some(request.as_ref().clone()),
             _ => None,
         },
         _ => None,

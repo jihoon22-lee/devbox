@@ -251,10 +251,10 @@ impl AgentsService {
                 .await
                 .remove(&saved.target.id);
         }
-        if let Some(current) = &mut current {
-            if !saved.damaged {
-                current.files().await;
-            }
+        if !saved.damaged
+            && let Some(current) = &mut current
+        {
+            current.files().await;
         }
         Ok(row(saved, current, true))
     }

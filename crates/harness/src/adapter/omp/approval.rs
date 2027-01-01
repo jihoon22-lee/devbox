@@ -251,7 +251,7 @@ fn scope(tool: &str, tier: Option<Tier>) -> &'static str {
 
 /// Whether a card with this would be cut on its way to the screen.
 fn cut(ask: &ChatAsk) -> bool {
-    let mut body = ChatItemBody::Request(ChatRequest {
+    let mut body = ChatItemBody::Request(Box::new(ChatRequest {
         id: String::new(),
         requester: None,
         about: None,
@@ -260,7 +260,7 @@ fn cut(ask: &ChatAsk) -> bool {
         options: Vec::new(),
         complete: true,
         state: RequestState::Open,
-    });
+    }));
     body.bound();
     matches!(body, ChatItemBody::Request(request) if !request.complete)
 }

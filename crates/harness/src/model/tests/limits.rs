@@ -199,12 +199,12 @@ fn a_hidden_name_is_a_plain_short_word() {
 }
 
 fn bounded(request: ChatRequest) -> ChatRequest {
-    let mut body = ChatItemBody::Request(request);
+    let mut body = ChatItemBody::Request(Box::new(request));
     body.bound();
     let ChatItemBody::Request(request) = body else {
         panic!("not a request")
     };
-    request
+    *request
 }
 
 #[test]
@@ -368,7 +368,7 @@ fn one_byte_over_is_cut_everywhere() {
     };
     *reason = Some(long.clone());
     *folder = Some(name.clone());
-    let asked = size(ChatItemBody::Request(asked));
+    let asked = size(ChatItemBody::Request(Box::new(asked)));
     assert_eq!(len(&asked, "/ask/reason"), 64 * KIB);
     assert_eq!(len(&asked, "/ask/folder"), 4 * KIB);
     assert_eq!(asked["complete"], false);
@@ -377,12 +377,12 @@ fn one_byte_over_is_cut_everywhere() {
         description: Some(name.clone()),
         ..option("v")
     };
-    let asked = size(ChatItemBody::Request(question(vec![ChatField {
+    let asked = size(ChatItemBody::Request(Box::new(question(vec![ChatField {
         label: name.clone(),
         options: vec![described],
         preset: vec![long],
         ..field("f", FieldKind::One)
-    }])));
+    }]))));
     assert_eq!(len(&asked, "/ask/fields/0/label"), 4 * KIB);
     assert_eq!(len(&asked, "/ask/fields/0/options/0/description"), 4 * KIB);
     assert_eq!(len(&asked, "/ask/fields/0/preset/0"), 64 * KIB);

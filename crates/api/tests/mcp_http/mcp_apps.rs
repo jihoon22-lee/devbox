@@ -57,7 +57,7 @@ impl Peer {
     fn count(&self, method: &str) -> usize {
         self.sent
             .lock()
-            .unwrap()
+            .expect("lock the request log to count calls")
             .iter()
             .filter(|v| v["method"] == method)
             .count()
@@ -67,19 +67,32 @@ impl Peer {
         req: hyper::Request<hyper::body::Incoming>,
     ) -> hyper::Response<Full<Bytes>> {
         let (head, body) = req.into_parts();
-        let body = body.collect().await.unwrap().to_bytes();
-        let mut msg: Value = serde_json::from_slice(&body).unwrap();
+        let body = body
+            .collect()
+            .await
+            .expect("read the complete HTTP request body")
+            .to_bytes();
+        let mut msg: Value = serde_json::from_slice(&body).expect("parse the MCP request JSON");
         if let Some(item) = head.headers.get("mcp-param-count") {
-            msg["mirror"] = json!(item.to_str().unwrap());
+            msg["mirror"] = json!(
+                item.to_str()
+                    .expect("read the mcp-param-count header as text")
+            );
         }
-        self.sent.lock().unwrap().push(msg.clone());
+        self.sent
+            .lock()
+            .expect("lock the request log for recording")
+            .push(msg.clone());
         let mut reply = json!({"jsonrpc":"2.0","id":msg["id"]});
-        let mode = *self.mode.lock().unwrap();
+        let mode = *self.mode.lock().expect("read the fixture response mode");
         let mut caps = json!({"tools":{"listChanged":true},"resources":{}});
         if mode == Mode::Nested {
             caps["extra"] = json!({"token":"fixture-secret"});
         }
-        let result = match msg["method"].as_str().unwrap() {
+        let result = match msg["method"]
+            .as_str()
+            .expect("MCP request must include a method name")
+        {
             "server/discover" if self.legacy => {
                 reply["error"] = json!({"code":-32601,"message":"legacy"});
                 None
@@ -95,7 +108,11 @@ impl Peer {
                     self.checking.notify_one();
                     self.resume.notified().await;
                 }
-                let description = if *self.changed.lock().unwrap() {
+                let description = if *self
+                    .changed
+                    .lock()
+                    .expect("read the tool definition change flag")
+                {
                     "different"
                 } else {
                     "original"
@@ -108,11 +125,14 @@ impl Peer {
                     {"name":"private","inputSchema":{"type":"object"},"_meta":{"ui":{"visibility":["model"]}}}
                 ]});
                 if mode == Mode::RejectedSibling {
-                    data["tools"].as_array_mut().unwrap().push(json!({
-                        "name":"broken","inputSchema":{"type":"object","properties":{
-                            "n":{"type":"number","x-mcp-header":"invalid"}
-                        }}
-                    }));
+                    data["tools"]
+                        .as_array_mut()
+                        .expect("fixture catalog must contain a tools array")
+                        .push(json!({
+                            "name":"broken","inputSchema":{"type":"object","properties":{
+                                "n":{"type":"number","x-mcp-header":"invalid"}
+                            }}
+                        }));
                 }
                 Some(data)
             }
@@ -131,7 +151,7 @@ impl Peer {
                     return hyper::Response::builder()
                         .header("content-type", "text/event-stream")
                         .body(Full::new(Bytes::from(format!("data: {changed}\n\n"))))
-                        .unwrap();
+                        .expect("build the catalog invalidation SSE response");
                 }
                 Mode::Nested => {
                     reply["error"] =
@@ -147,7 +167,7 @@ impl Peer {
                 return hyper::Response::builder()
                     .status(202)
                     .body(Full::new(Bytes::new()))
-                    .unwrap();
+                    .expect("build the empty HTTP 202 response");
             }
         };
         if let Some(mut value) = result {
@@ -161,14 +181,19 @@ impl Peer {
         hyper::Response::builder()
             .header("content-type", "application/json")
             .body(Full::new(Bytes::from(reply.to_string())))
-            .unwrap()
+            .expect("build the MCP JSON response")
     }
 }
 
 impl Server {
     async fn start(legacy: bool, hold: bool) -> Self {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind the loopback MCP fixture");
+        let address = listener
+            .local_addr()
+            .expect("read the bound fixture address");
+        let url = format!("http://{address}/mcp");
         let peer = Arc::new(Peer {
             legacy,
             hold,
@@ -205,20 +230,26 @@ impl Server {
         let mut io = if apps {
             open(|ctx| h.api.mcp_apps_connect(ctx, p, &h.collections))
                 .await
-                .unwrap()
+                .expect("open the MCP Apps stream")
         } else {
             open(|ctx| h.api.mcp_connect(ctx, p, &h.collections))
                 .await
-                .unwrap()
+                .expect("open the ordinary MCP inspector stream")
         };
-        let ready = io.next(WAIT).await.unwrap();
+        let ready = io.next(WAIT).await.expect("receive the MCP ready event");
         assert_eq!(ready["type"], "ready");
-        if *self.peer.mode.lock().unwrap() == Mode::Nested {
+        if *self
+            .peer
+            .mode
+            .lock()
+            .expect("read the fixture response mode")
+            == Mode::Nested
+        {
             assert!(!ready.to_string().contains("fixture-secret"));
             assert!(
                 ready["capabilitiesJson"]
                     .as_str()
-                    .unwrap()
+                    .expect("ready event must contain serialized capabilities")
                     .contains(devbox_api::REDACTED)
             );
         }
@@ -230,7 +261,10 @@ fn action(id: &str, action: Value) -> Value {
 }
 async fn send(io: &mut Lines, req: Value) -> Value {
     io.send(req.clone()).await;
-    let event = io.next(WAIT).await.unwrap();
+    let event = io
+        .next(WAIT)
+        .await
+        .expect("receive the matching MCP response");
     assert_eq!(event["id"], req["id"]);
     event
 }
@@ -259,7 +293,12 @@ async fn view(io: &mut Lines) -> Value {
     assert_eq!(e["tool"], "show");
     assert_eq!(e["html"], "<body>owned</body>");
     assert_eq!(e["inputJson"], r#"{"hello":1}"#);
-    assert!(e["resultJson"].as_str().unwrap().contains("done"));
+    assert!(
+        e["resultJson"]
+            .as_str()
+            .expect("opened view must include the original result JSON")
+            .contains("done")
+    );
     e["view"].clone()
 }
 async fn approval(io: &mut Lines, v: &Value, id: &str) -> Value {
@@ -300,7 +339,7 @@ async fn ordinary_stream_does_not_advertise_or_accept_views() {
             !s.peer
                 .sent
                 .lock()
-                .unwrap()
+                .expect("inspect the ordinary MCP handshake")
                 .iter()
                 .any(|m| m.to_string().contains("io.modelcontextprotocol/ui"))
         );
@@ -329,8 +368,12 @@ async fn both_generations_require_a_real_result_and_recheck_before_one_exact_cal
             action("visible", json!({"type":"list","view":v,"what":"tools"})),
         )
         .await;
-        let list: Value = serde_json::from_str(listed["event"]["json"].as_str().unwrap()).unwrap();
-        assert_eq!(list["tools"].as_array().unwrap().len(), 2);
+        let raw = listed["event"]["json"]
+            .as_str()
+            .expect("the view must receive a serialized tool list");
+        let list: Value = serde_json::from_str(raw).expect("parse the app-visible tool list");
+        let tools = list["tools"].as_array().expect("app-visible tools array");
+        assert_eq!(tools.len(), 2);
         assert!(!list.to_string().contains("private"));
         let approved = approval(&mut io, &v, "review").await;
         assert_eq!(s.peer.count("tools/call"), 1);
@@ -343,7 +386,11 @@ async fn both_generations_require_a_real_result_and_recheck_before_one_exact_cal
         io.close();
         assert_eq!(s.peer.count("tools/call"), 2);
         assert_eq!(s.peer.count("tools/list"), 2);
-        let sent = s.peer.sent.lock().unwrap();
+        let sent = s
+            .peer
+            .sent
+            .lock()
+            .expect("inspect negotiated MCP capabilities");
         for m in sent
             .iter()
             .filter(|m| !legacy || m["method"] == "initialize")
@@ -358,7 +405,10 @@ async fn both_generations_require_a_real_result_and_recheck_before_one_exact_cal
                 json!([MIME])
             );
         }
-        let call = sent.iter().rfind(|m| m["method"] == "tools/call").unwrap();
+        let call = sent
+            .iter()
+            .rfind(|m| m["method"] == "tools/call")
+            .expect("find the approved follow-up tool call");
         assert_eq!(call["params"]["arguments"], json!({"count":4}));
         if !legacy {
             assert_eq!(call["mirror"], "4");
@@ -385,9 +435,15 @@ async fn altered_arguments_consume_authorization_and_a_changed_definition_preven
         "error"
     );
     let check = approval(&mut io, &v, "another").await;
-    *s.peer.changed.lock().unwrap() = true;
+    *s.peer
+        .changed
+        .lock()
+        .expect("replace the fixture tool definition") = true;
     io.send(action("race", check)).await;
-    let events = [io.next(WAIT).await.unwrap(), io.next(WAIT).await.unwrap()];
+    let events = [
+        io.next(WAIT).await.expect("first invalidation event"),
+        io.next(WAIT).await.expect("second invalidation event"),
+    ];
     assert!(
         events
             .iter()
@@ -416,7 +472,14 @@ async fn close_during_recheck_cancels_the_review_without_a_late_tool_call() {
         .expect("held list");
     io.send(action("close", json!({"type":"close","view":v})))
         .await;
-    let events = [io.next(WAIT).await.unwrap(), io.next(WAIT).await.unwrap()];
+    let events = [
+        io.next(WAIT)
+            .await
+            .expect("first event after closing during review"),
+        io.next(WAIT)
+            .await
+            .expect("second event after closing during review"),
+    ];
     assert!(
         events
             .iter()
@@ -455,7 +518,9 @@ async fn cancelling_a_pending_confirmation_does_not_cancel_the_original_or_leave
         .expect("held list");
     io.send(json!({"type":"cancel","id":"confirm"})).await;
     assert_eq!(
-        io.next(WAIT).await.unwrap(),
+        io.next(WAIT)
+            .await
+            .expect("receive the confirmation cancellation"),
         json!({"type":"cancelled","id":"confirm"})
     );
     s.peer.resume.notify_one();
@@ -483,8 +548,18 @@ async fn an_explicit_refresh_closes_the_active_view_even_for_an_identical_catalo
     let approved = approval(&mut io, &v, "prepare").await;
     io.send(json!({"type":"list","id":"new-list","what":"tools","cursor":null}))
         .await;
-    assert_eq!(io.next(WAIT).await.unwrap(), action_event(&v));
-    assert_eq!(io.next(WAIT).await.unwrap()["id"], "new-list");
+    assert_eq!(
+        io.next(WAIT)
+            .await
+            .expect("close the view on catalog refresh"),
+        action_event(&v)
+    );
+    assert_eq!(
+        io.next(WAIT)
+            .await
+            .expect("receive the refreshed tool list")["id"],
+        "new-list"
+    );
     assert_eq!(
         send(&mut io, action("again", approved)).await["type"],
         "error"

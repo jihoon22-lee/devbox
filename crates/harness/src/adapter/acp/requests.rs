@@ -260,7 +260,7 @@ impl Session {
         self.state.requests.last += 1;
         let generation = self.state.open.generation;
         let request = format!("g{generation}-r{}", self.state.requests.last);
-        let mut body = ChatItemBody::Request(ChatRequest {
+        let mut body = ChatItemBody::Request(Box::new(ChatRequest {
             id: request.clone(),
             about: self.key_of(child.as_deref(), &call),
             requester: owner
@@ -271,7 +271,7 @@ impl Session {
             options: own,
             complete: kind.whole(),
             state: RequestState::Open,
-        });
+        }));
         body.bound();
         let kept = matches!(&body, ChatItemBody::Request(card) if card.complete);
         let kind = if kept { kind } else { kind.refusable() };

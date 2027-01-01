@@ -27,8 +27,9 @@ fn entry() -> Apps {
     let mut apps = Apps::default();
     let mask = Redactor::default();
     apps.capture("catalog", Ticket::Catalog(None), &tools(), &mask)
-        .unwrap();
-    apps.capture("source", origin(), &call(), &mask).unwrap();
+        .expect("capture the complete fixture tool catalog");
+    apps.capture("source", origin(), &call(), &mask)
+        .expect("capture the original display result");
     apps
 }
 fn open(id: &str) -> Input {
@@ -50,8 +51,13 @@ fn pending(flow: Flow) -> Work {
 fn active() -> (Apps, String) {
     let mut app = entry();
     let mask = Redactor::default();
-    let step = pending(app.command(open("source"), &mask).unwrap());
-    let Flow::Reply(Event::Opened { view, .. }) = app.finish(step, html(PATH), &mask).unwrap()
+    let step = pending(
+        app.command(open("source"), &mask)
+            .expect("request the original view resource"),
+    );
+    let Flow::Reply(Event::Opened { view, .. }) = app
+        .finish(step, html(PATH), &mask)
+        .expect("open the matching HTML resource")
     else {
         panic!("no view")
     };
@@ -97,12 +103,15 @@ fn one_exact_resource_accepts_utf8_html_or_a_decoded_blob_and_no_extra_privilege
     let mask = Redactor::default();
     let mut source = html(PATH);
     assert_eq!(
-        safe::content(&source, PATH, &mask).unwrap(),
+        safe::content(&source, PATH, &mask).expect("read inline HTML"),
         "<main>hello</main>"
     );
     source["contents"][0] =
         json!({"uri":PATH,"mimeType":MIME,"blob":data_encoding::BASE64.encode("보임".as_bytes())});
-    assert_eq!(safe::content(&source, PATH, &mask).unwrap(), "보임");
+    assert_eq!(
+        safe::content(&source, PATH, &mask).expect("decode a UTF-8 HTML blob"),
+        "보임"
+    );
     for bad in [
         json!({"contents":[]}),
         html(EXTRA),
@@ -142,7 +151,7 @@ fn only_current_or_explicitly_listed_ui_resources_can_be_read() {
             },
             &mask,
         )
-        .unwrap(),
+        .expect("request the active view resource list"),
     );
     let entries = json!({"resources":[
         {"uri":EXTRA,"name":"within","mimeType":MIME},
@@ -150,14 +159,16 @@ fn only_current_or_explicitly_listed_ui_resources_can_be_read() {
         {"uri":"https://other.invalid","name":"remote","mimeType":MIME},
         {"uri":"ui://demo/hidden","name":"denied","mimeType":MIME,"_meta":{"ui":{"domain":"unsupported"}}}
     ]});
-    let Flow::Reply(Event::Result { json, .. }) = app.finish(request, entries, &mask).unwrap()
+    let Flow::Reply(Event::Result { json, .. }) = app
+        .finish(request, entries, &mask)
+        .expect("filter the resource list for the active view")
     else {
         panic!("list")
     };
     assert_eq!(
-        serde_json::from_str::<Value>(&json).unwrap()["resources"]
+        serde_json::from_str::<Value>(&json).expect("filtered resource list JSON")["resources"]
             .as_array()
-            .unwrap()
+            .expect("filtered resources must be an array")
             .len(),
         1
     );
@@ -186,7 +197,7 @@ fn only_current_or_explicitly_listed_ui_resources_can_be_read() {
 #[test]
 fn secret_arguments_results_metadata_and_binary_html_do_not_become_views() {
     let secret = "private-fixture";
-    let mask = Redactor::new([secret]).unwrap();
+    let mask = Redactor::new([secret]).expect("build the fixture secret mask");
     let mut app = entry();
     let nested = json!({"payload":"{\"value\":\"priv\\u0061te-fixture\"}"});
     for args in [
@@ -219,7 +230,8 @@ fn secret_arguments_results_metadata_and_binary_html_do_not_become_views() {
             Err("view_sensitive")
         );
     }
-    let rotated = Redactor::new(["first"]).unwrap();
+    let rotated =
+        Redactor::new(["first"]).expect("rotate the mask to cover the saved display result");
     assert!(app.command(open("source"), &rotated).is_err());
 }
 
@@ -236,8 +248,9 @@ fn a_grant_is_consumed_on_dismissal_and_bound_to_this_view_and_session() {
     for name in ["hidden", "not-listed"] {
         assert!(app.command(prepare(&view, name, "{}"), &mask).is_err());
     }
-    let Flow::Reply(Event::Approval { expect, .. }) =
-        app.command(prepare(&view, "app", "{}"), &mask).unwrap()
+    let Flow::Reply(Event::Approval { expect, .. }) = app
+        .command(prepare(&view, "app", "{}"), &mask)
+        .expect("prepare an approval for dismissal")
     else {
         panic!("approval")
     };
@@ -254,16 +267,18 @@ fn a_grant_is_consumed_on_dismissal_and_bound_to_this_view_and_session() {
         .is_ok()
     );
     assert!(app.command(approve(&view, &expect), &mask).is_err());
-    let Flow::Reply(Event::Approval { expect, .. }) =
-        app.command(prepare(&view, "app", "{}"), &mask).unwrap()
+    let Flow::Reply(Event::Approval { expect, .. }) = app
+        .command(prepare(&view, "app", "{}"), &mask)
+        .expect("prepare a new approval after dismissal")
     else {
         panic!("second approval")
     };
     app.prepared("pending");
     app.cancelled("pending");
     assert!(app.command(approve(&view, &expect), &mask).is_err());
-    let Flow::Reply(Event::Approval { expect, .. }) =
-        app.command(prepare(&view, "app", "{}"), &mask).unwrap()
+    let Flow::Reply(Event::Approval { expect, .. }) = app
+        .command(prepare(&view, "app", "{}"), &mask)
+        .expect("prepare a new approval after cancellation")
     else {
         panic!("third approval")
     };
@@ -281,11 +296,11 @@ fn no_failed_call_or_incomplete_catalog_can_supply_a_view_and_receipts_are_bound
         &json!({"content":[],"isError":true}),
         &mask,
     )
-    .unwrap();
+    .expect("accept a tool error without opening a view");
     assert!(app.command(open("failed"), &mask).is_err());
     for i in 0..9 {
         app.capture(&i.to_string(), origin(), &call(), &mask)
-            .unwrap();
+            .expect("capture another result before checking eviction");
     }
     assert!(app.command(open("0"), &mask).is_err());
     assert!(app.command(open("8"), &mask).is_ok());
@@ -294,7 +309,7 @@ fn no_failed_call_or_incomplete_catalog_can_supply_a_view_and_receipts_are_bound
     let mut page = tools();
     page["nextCursor"] = json!("next");
     app.capture("catalog", Ticket::Catalog(None), &page, &mask)
-        .unwrap();
+        .expect("capture the first tool catalog page");
     assert!(app.capture("not-ready", origin(), &call(), &mask).is_err());
     assert!(
         app.capture(
@@ -372,11 +387,14 @@ fn resource_permissions_replace_atomically_only_after_all_pages_and_revoke_on_fa
     };
     let item = |uri: &str| json!({"uri":uri,"name":"fixture","mimeType":MIME});
     let second = "ui://demo/other";
-    let first = pending(app.command(list(), &mask).unwrap());
+    let first = pending(
+        app.command(list(), &mask)
+            .expect("request initial resources"),
+    );
     app.finish(first, json!({"resources":[item(EXTRA)]}), &mask)
-        .unwrap();
+        .expect("accept the initial resource list");
     assert!(app.command(read(EXTRA), &mask).is_ok());
-    let refresh = pending(app.command(list(), &mask).unwrap());
+    let refresh = pending(app.command(list(), &mask).expect("refresh resources"));
     assert!(app.command(read(EXTRA), &mask).is_err());
     let next = pending(
         app.finish(
@@ -384,19 +402,19 @@ fn resource_permissions_replace_atomically_only_after_all_pages_and_revoke_on_fa
             json!({"resources":[item(second)],"nextCursor":"next"}),
             &mask,
         )
-        .unwrap(),
+        .expect("request the second page without granting access"),
     );
     assert!(app.command(read(second), &mask).is_err());
     let Flow::Reply(Event::Result { json, .. }) = app
         .finish(next, json!({"resources":[item(PATH)]}), &mask)
-        .unwrap()
+        .expect("complete the resource refresh")
     else {
         panic!("complete list")
     };
     assert_eq!(
-        serde_json::from_str::<Value>(&json).unwrap()["resources"]
+        serde_json::from_str::<Value>(&json).expect("combined resource list JSON")["resources"]
             .as_array()
-            .unwrap()
+            .expect("combined resources must be an array")
             .len(),
         2
     );
@@ -407,7 +425,10 @@ fn resource_permissions_replace_atomically_only_after_all_pages_and_revoke_on_fa
         json!({"resources":[item(EXTRA)],"nextCursor":12}),
         json!({"resources":(0..257).map(|n|item(&format!("ui://demo/{n}"))).collect::<Vec<_>>()}),
     ] {
-        let step = pending(app.command(list(), &mask).unwrap());
+        let step = pending(
+            app.command(list(), &mask)
+                .expect("start a new resource listing"),
+        );
         assert!(app.finish(step, failure, &mask).is_err());
         for removed in [EXTRA, second, "ui://demo/0"] {
             assert!(app.command(read(removed), &mask).is_err());
@@ -428,7 +449,7 @@ fn a_superseded_inspector_page_cannot_restore_permissions() {
     let old = app.inspect(&list(), &mask, 0);
     let fresh = app.inspect(&list(), &mask, 0);
     app.capture("new", fresh, &json!({"resources":[]}), &mask)
-        .unwrap();
+        .expect("accept the newer empty inspector page");
     let late = json!({"resources":[{"uri":EXTRA,"name":"fixture","mimeType":MIME}]});
     assert!(app.capture("old", old, &late, &mask).is_err());
     assert!(

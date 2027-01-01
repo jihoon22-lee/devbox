@@ -29,7 +29,7 @@ fn ask(drive: &mut Drive, id: u64, method: &str, mut params: Value) -> Step {
 fn card(step: &Step) -> ChatRequest {
     let found = step.events.iter().find_map(|event| match event {
         Event::Item(update) => match &update.body {
-            ChatItemBody::Request(request) => Some(request.clone()),
+            ChatItemBody::Request(request) => Some(request.as_ref().clone()),
             _ => None,
         },
         _ => None,
