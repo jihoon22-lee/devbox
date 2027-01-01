@@ -274,16 +274,44 @@ mod tests {
 
     #[test]
     fn the_final_exit_drains_phases_even_when_no_window_ever_painted() {
-        // The Windows event loop exits the process. A static destructor cannot drain it.
-        let source = include_str!("../lib.rs")
-            .split_whitespace()
-            .collect::<String>();
+        let flat = |source: &str| {
+            source
+                .lines()
+                .map(|line| line.split_once("//").map_or(line, |(code, _)| code))
+                .flat_map(str::split_whitespace)
+                .collect::<String>()
+        };
+        let source = flat(include_str!("../lib.rs"));
         let event_loop = source.split_once(".run(|app,event|{").unwrap().1;
-        assert!(
-            event_loop
-                .contains("iflettauri::RunEvent::Exit=event{platform::paint_trace::finish();"),
-            "drain on final Exit, never on a cancellable ExitRequested"
+        let (_, final_exit) = event_loop
+            .split_once("iflettauri::RunEvent::Exit=event{")
+            .unwrap();
+        let (exit, requested) = final_exit
+            .split_once("}elseiflettauri::RunEvent::ExitRequested{api,..}=event{")
+            .unwrap();
+
+        // Final Exit cannot wait for a destructor or depend on the window ever painting.
+        // Main-window destruction also shuts down MCP, but does not end the event loop.
+        assert_eq!(
+            exit,
+            concat!(
+                "platform::mcp_window::shutdown(app);",
+                "platform::paint_trace::finish();"
+            )
         );
-        assert!(include_str!("../platform/paint_trace.rs").contains("OUTPUT.flush("));
+        assert_eq!(event_loop.matches("mcp_window::shutdown(").count(), 1);
+        assert_eq!(source.matches("paint_trace::finish(").count(), 1);
+        assert!(requested.contains("if!platform::quit::approved(app){api.prevent_exit();"));
+        assert!(requested.contains(".begin_exit(app.clone()){api.prevent_exit();"));
+
+        let trace = flat(include_str!("../platform/paint_trace.rs"));
+        let finish = trace
+            .split_once("pubfnfinish(){")
+            .unwrap()
+            .1
+            .split_once('}')
+            .unwrap()
+            .0;
+        assert!(finish.contains("OUTPUT.flush("));
     }
 }
