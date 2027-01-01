@@ -66,7 +66,7 @@ async function textAt(
 }
 
 export const lastInstruction = (task: AgentTask) =>
-  task.followUps.findLast((row) => row.delivery === "delivered" || row.delivery === undefined)?.text;
+  task.followUps.findLast((row) => row.delivery === "delivered" || row.delivery === undefined);
 
 export async function selectedText(client: RpcClient, task: AgentTask, chosen: Choices, signal: AbortSignal) {
   const { instruction, answer } = chosen;
@@ -77,7 +77,7 @@ export async function selectedText(client: RpcClient, task: AgentTask, chosen: C
       : instruction === "user"
         ? (await textAt(client, task.id, rows.user, "user", signal)).text
         : instruction === "followUp"
-          ? lastInstruction(task)
+          ? lastInstruction(task)?.text
           : "";
   if (instruction !== "none" && !prompt?.trim()) throw new RecordProblem("선택한 지시를 찾을 수 없습니다.");
   const result = answer ? await textAt(client, task.id, rows.answer, "answer", signal) : undefined;

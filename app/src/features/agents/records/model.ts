@@ -17,6 +17,7 @@ export const MAX_SOURCES = 20;
 export interface Choices {
   name: string;
   instruction: "prompt" | "user" | "followUp" | "none";
+  includeTerminalQuotes: boolean;
   answer: boolean;
   run?: Run;
   evidence: boolean;

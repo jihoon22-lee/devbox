@@ -2,13 +2,13 @@ import type { RpcClient } from "../../../rpc/client";
 import type { ContextBundle, InsertSource } from "../../../rpc/gen/rpc";
 import { resultLabel } from "../../runs/runPresentation";
 import { shown } from "../chat/unseen";
-import { nameOf, plainInstruction } from "../context/model";
+import { instructionParts, nameOf } from "../context/model";
 import { criteriaProblem, sources } from "../criteria/model";
 import { bytes, visibleText } from "../handover/compose";
 import { INPUT_BYTES, MASK_BYTES } from "../limits";
 import { type AgentTask, stateLabel } from "../model";
 import { type Choices, MEMO_LIMIT, type Mode, project, proofLines, RecordProblem, recipeCriteria } from "./model";
-import { selectedRun, selectedSources, selectedText } from "./read";
+import { lastInstruction, selectedRun, selectedSources, selectedText } from "./read";
 
 export interface Preview {
   text: string;
@@ -65,9 +65,36 @@ export async function prepare(
   const refs = await selectedSources(client, task, chosen, signal);
   const selected = await selectedRun(client, task, chosen, signal);
   const text = await selectedText(client, task, chosen, signal);
-  const prompt = plainInstruction(text.prompt);
-  if (prompt !== text.prompt)
-    warnings.push("이전 지시에 붙인 참고 자료를 분리했습니다. 필요한 자료는 묶음에서 다시 고르세요.");
+  const followUp = chosen.instruction === "followUp";
+  if (followUp && chosen.includeTerminalQuotes) {
+    const previous = lastInstruction(original);
+    const current = lastInstruction(task);
+    if (
+      !previous ||
+      !current ||
+      current.atMs !== previous.atMs ||
+      current.instructionId !== previous.instructionId ||
+      current.text !== previous.text
+    ) {
+      throw new RecordProblem("마지막으로 전달한 추가 지시가 바뀌었습니다. 창을 닫고 다시 선택하세요.");
+    }
+  }
+  const terminal = chosen.includeTerminalQuotes ? "include" : "exclude";
+  const {
+    instruction: prompt,
+    attachments,
+    terminalQuotes,
+  } = instructionParts(text.prompt, followUp ? terminal : undefined);
+  if (attachments) warnings.push("이전 지시에 붙인 참고 자료를 분리했습니다. 필요한 자료는 묶음에서 다시 고르세요.");
+  if (terminalQuotes) {
+    if (chosen.includeTerminalQuotes) {
+      warnings.push("터미널 인용으로 보이는 제목과 코드를 포함했습니다. 이전 자료가 남아 있는지 확인하세요.");
+    } else {
+      if (mode === "recipe" && !prompt.trim())
+        throw new RecordProblem("터미널 인용을 빼면 지시가 남지 않습니다. 직접 쓴 코드라면 포함을 선택하세요.");
+      warnings.push("터미널 인용으로 보이는 제목과 코드를 뺐습니다. 직접 쓴 코드라면 다시 선택해서 포함하세요.");
+    }
+  }
   const references = refs.map(({ source, status, redacted }) => {
     masked ||= redacted || !!source.masked;
     const scope = source.projectId ? `프로젝트 ${shown(source.projectId)}` : "프로젝트 미연결";

@@ -5,6 +5,7 @@ import { ProjectWire } from "../../projects/test-wire";
 import { runFixture } from "../../runs/test-wire";
 import { formatInstruction } from "../context/model";
 import type { AgentTask } from "../model";
+import { instructionOf, referenceFields, terminalText } from "../quotes/quote";
 import { chatTask, task } from "../test-fixtures";
 import { Records } from "./Records";
 
@@ -363,6 +364,92 @@ test("a recipe separates attached material from the original instruction", async
   expect(preview).not.toHaveTextContent("제외할 예전 인용");
   expect(screen.getByText(/이전 지시에 붙인 참고 자료를 분리/)).toBeVisible();
   expect(wire.requests("agents.bundle")).toHaveLength(0);
+});
+
+test("a saved instruction keeps comments but not the source text of ordinary and mixed quotes", async () => {
+  const wire = await setup(true);
+  wire.item.prompt = instructionOf("사용자 지시 원문", [
+    {
+      id: "file",
+      atMs: 1,
+      source: { kind: "file", path: "hidden.dat" },
+      text: "이전 파일 내용\n```\n끝",
+      masked: 0,
+      note: "일반 의견",
+    },
+    { id: "ref", atMs: 2, ...referenceFields(source), note: "자료 의견" },
+    {
+      id: "log",
+      atMs: 3,
+      source: { kind: "log", title: "earlier-job" },
+      text: "이전 작업 로그",
+      masked: 0,
+      note: "마지막 의견",
+    },
+  ]);
+  press("작업 구성 저장");
+  fireEvent.change(await screen.findByLabelText("구성 이름"), { target: { value: "다음 구성" } });
+  fireEvent.change(screen.getByLabelText("지시"), { target: { value: "prompt" } });
+  press("미리보기");
+  const preview = await screen.findByLabelText("구성 미리보기");
+  for (const text of ["사용자 지시 원문", "일반 의견", "자료 의견", "마지막 의견"])
+    expect(preview).toHaveTextContent(text);
+  for (const text of ["이전 파일 내용", "hidden.dat", source.excerpt, "이전 작업 로그", "earlier-job"])
+    expect(preview).not.toHaveTextContent(text);
+});
+
+test("a terminal follow-up excludes ranged and whole-file quotes by default when saving a recipe", async () => {
+  const wire = await setup(true);
+  const range = terminalText({ kind: "file", path: "a`b.ts", from: 1, to: 3 }, "첫 줄\n```\n이전 코드");
+  const file = terminalText({ kind: "file", path: "input.txt" }, "이전 파일\u0007");
+  const text = "원래 지시\n" + range + "사이 의견\n" + file + "마지막 의견";
+  wire.item.followUps = [{ atMs: 1, text, delivery: "delivered" }];
+  press("작업 구성 저장");
+  fireEvent.change(await screen.findByLabelText("구성 이름"), { target: { value: "다음 구성" } });
+  fireEvent.change(screen.getByLabelText("지시"), { target: { value: "followUp" } });
+  press("미리보기");
+  const preview = await screen.findByLabelText("구성 미리보기");
+  expect(preview).toHaveTextContent("원래 지시 사이 의견 마지막 의견");
+  expect(preview).not.toHaveTextContent(/a`b\.ts|input\.txt|이전 코드|이전 파일|제어 문자/);
+  fireEvent.click(screen.getByLabelText("확인이 필요한 내용을 검토했습니다"));
+  press("구성 저장");
+  await waitFor(() => expect(wire.requests("agents.save_bundle")).toHaveLength(1));
+  expect(wire.request("agents.save_bundle").params).toMatchObject({
+    recipe: { instruction: "원래 지시\n사이 의견\n마지막 의견" },
+  });
+});
+
+test("including a terminal code example requires an explicit choice for that same follow-up", async () => {
+  const wire = await setup(true);
+  const mixed = instructionOf("", [
+    { id: "file", atMs: 1, source: { kind: "file", path: "old.ts" }, text: "이전 원문", masked: 0, note: "내 의견" },
+    { id: "ref", atMs: 2, ...referenceFields(source), note: "참고 의견" },
+  ]);
+  const text = "직접 쓴 예시\n" + terminalText({ kind: "file", path: "예시" }, "비밀 코드") + mixed;
+  wire.item.followUps = [{ atMs: 1, text, delivery: "delivered" }];
+  press("개발 기록");
+  const select = await screen.findByLabelText("지시");
+  const label = "터미널 인용으로 보이는 제목과 코드 포함";
+  fireEvent.change(select, { target: { value: "followUp" } });
+  expect(screen.getByLabelText(label)).not.toBeChecked();
+  fireEvent.click(screen.getByLabelText(label));
+  fireEvent.change(select, { target: { value: "prompt" } });
+  expect(screen.queryByLabelText(label)).toBeNull();
+  fireEvent.change(select, { target: { value: "followUp" } });
+  expect(screen.getByLabelText(label)).not.toBeChecked();
+  fireEvent.click(screen.getByLabelText(label));
+  press("미리보기");
+  const preview = await screen.findByLabelText("기록 미리보기");
+  expect(preview).toHaveTextContent("[REDACTED] 코드");
+  expect(preview).toHaveTextContent("내 의견");
+  expect(preview).toHaveTextContent("참고 의견");
+  expect(preview).not.toHaveTextContent(/비밀|old\.ts|이전 원문|인용/);
+  wire.item = { ...wire.item, followUps: [{ atMs: 2, text: text.replace("비밀", "다른"), delivery: "delivered" }] };
+  fireEvent.click(screen.getByLabelText("확인이 필요한 내용을 검토했습니다"));
+  press("노트로 보내기");
+  await screen.findByRole("alert");
+  expect(screen.queryByText(/다른 코드/)).toBeNull();
+  expect(useSendToNote.getState().parcel).toBeUndefined();
 });
 
 test("refreshing the picker never reselects an excluded instruction", async () => {

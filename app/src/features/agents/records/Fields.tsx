@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useRpcQuery } from "../../../rpc/query";
 import { Button, TextArea } from "../../../ui";
 import { shown } from "../chat/unseen";
+import { instructionParts } from "../context/model";
 import type { AgentTask } from "../model";
 import { type Choices, MEMO_LIMIT, type Mode, RUN_LIMIT } from "./model";
 import s from "./Records.module.css";
@@ -21,6 +22,11 @@ export function Fields({ task, mode, choices, menu, disabled, change, reload }: 
   const recipe = mode === "recipe";
   const runs = recipe ? menu.runs.filter((run) => run.kind !== "service") : menu.runs;
   const selected = choices.run;
+  const followUp = lastInstruction(task)?.text;
+  const hasTerminalQuotes = useMemo(
+    () => choices.instruction === "followUp" && followUp && instructionParts(followUp, "exclude").terminalQuotes,
+    [choices.instruction, followUp],
+  );
   return (
     <fieldset className={s.fields} disabled={disabled}>
       <legend>{recipe ? "다시 사용할 내용" : "기록에 넣을 내용"}</legend>
@@ -35,15 +41,27 @@ export function Fields({ task, mode, choices, menu, disabled, change, reload }: 
         <select
           aria-label="지시"
           value={choices.instruction}
-          onChange={(e) => change({ instruction: e.target.value as Choices["instruction"] })}
+          onChange={(e) =>
+            change({ instruction: e.target.value as Choices["instruction"], includeTerminalQuotes: false })
+          }
         >
           <option value="none">{recipe ? "지시 선택" : "넣지 않음"}</option>
           {task.prompt.trim() && <option value="prompt">처음 지시</option>}
           {menu.user && <option value="user">대화의 최근 지시</option>}
-          {lastInstruction(task) && <option value="followUp">마지막으로 전달한 추가 지시</option>}
+          {followUp && <option value="followUp">마지막으로 전달한 추가 지시</option>}
         </select>
       </label>
-      {recipe && !task.prompt.trim() && !menu.user && !lastInstruction(task) && (
+      {hasTerminalQuotes && (
+        <label>
+          <input
+            type="checkbox"
+            checked={choices.includeTerminalQuotes}
+            onChange={(e) => change({ includeTerminalQuotes: e.target.checked })}
+          />{" "}
+          터미널 인용으로 보이는 제목과 코드 포함
+        </label>
+      )}
+      {recipe && !task.prompt.trim() && !menu.user && !followUp && (
         <p role="status">이 작업에 저장할 지시가 없습니다.</p>
       )}
       {recipe ? (

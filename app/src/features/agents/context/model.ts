@@ -140,32 +140,129 @@ export function referenceBlock(refs: string[]) {
   return `${header}\n[참고 자료 ${n} 시작]\n\n${body}\n\n[참고 자료 ${n} 끝]`;
 }
 export const hasReferences = (text: string) => text.includes(header) || text.includes("[참고 자료 ");
-export function plainInstruction(prompt: string) {
-  const pieces: string[] = [];
-  let at = 0;
-  while (at < prompt.length) {
-    const start = prompt.indexOf(header + "\n[참고 자료 ", at);
-    if (start < 0) break;
-    const number = /^\n\[참고 자료 (\d{1,6}) 시작\]/.exec(prompt.slice(start + header.length))?.[1];
-    pieces.push(prompt.slice(at, start).replace(/\n{1,2}$/, ""));
-    if (!number) {
-      at = prompt.length;
-      break;
-    }
-    const end = `[참고 자료 ${number} 끝]`;
-    const finish = prompt.indexOf(end, start + header.length);
-    if (finish < 0) {
-      at = prompt.length;
-      break;
-    }
-    at = finish + end.length;
-    if (prompt[at] === "\n") at++;
+
+// Match only the one-line notice emitted by fenced(), since the user's comment follows it directly.
+const label = /(?:[␀-␡] [A-Z0-9]{2,3}|<U\+00[89][0-9A-F]>)/.source;
+const controlNotice = new RegExp(
+  `^\n제어 문자는 보이는 글자로 바꿔 적었습니다: ${label}(?:, ${label}){0,4}(?: 등)?(?=\n|$)`,
+);
+
+type TerminalQuotes = "include" | "exclude";
+const fenceLine = /\n(`{3,})(?=\n|$)/g;
+
+// logs.quote groups consecutive rows by source using the timestamp shown in LogBody.
+// A source label without at least one matching row is ordinary user text.
+const logHead = /(?<=^|\n)(?:\[앞의 [1-9]\d{0,9}줄을 뺐습니다\]\n)?출처: [^\n]+/;
+const logDay = /\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])/;
+const hours = /(?:[01]\d|2[0-3]):[0-5]\d/;
+const logTime = String.raw`${logDay.source} ${hours.source}:[0-5]\d(?: UTC|[+-]${hours.source})?`;
+const logRow = String.raw`\n> ${logTime} (?:stdout|stderr|system)(?: [^\n]*)?(?=\n|$)`;
+const quoted = /(?<=^|\n)(?:\[인용 [1-9]\d{0,5}\] [^\n]+|([^\n]+:))\n(`{3,})(?:\n|$)|\[참고 자료 /;
+const blocks = new RegExp(`${quoted.source}|(${logHead.source}(?:${logRow})+)`, "g");
+
+function terminalSource(title: string) {
+  const range = title.startsWith("`") && /` L\d+(?:-\d+)?(?: \(변경 전\))?:$/.test(title);
+  return range || /^(?:로그 |터미널 |노트 |맡긴 작업 ‘)|\.[\p{L}\p{N}_+-]+:$/u.test(title);
+}
+
+// Pair fences from the right before interpreting titles. The user's own code,
+// including a block with a language tag, needs its closing fence too.
+function openingFences(prompt: string) {
+  const markdownFence = /\n(`{3,})([^`\n]*)(?=\n|$)/g;
+  const openings = new Set<number>();
+  const stack: RegExpExecArray[] = [];
+  for (const line of [...prompt.matchAll(markdownFence)].reverse()) {
+    const width = line[1]!.length;
+    while (stack.length && stack.at(-1)![1]!.length < width) stack.pop();
+    const next = stack.at(-1);
+    if (next && next[1] === line[1] && !next[2]?.trim() && !openings.has(next.index)) openings.add(line.index);
+    stack.push(line);
   }
-  if (!pieces.length) return prompt;
+  return openings;
+}
+
+function afterQuote(prompt: string, opening: RegExpExecArray, followUp: boolean, openings?: Set<number>) {
+  const body = opening.index + opening[0].length;
+  const width = opening[2]!.length;
+  // fenced() uses more backticks than any run in the excerpt, even in nested quotes.
+  const closing = new RegExp(fenceLine);
+  closing.lastIndex = body;
+  for (const line of prompt.matchAll(closing)) {
+    const size = line[1]!.length;
+    if (size < width) continue;
+    const end = line.index + line[0].length;
+
+    // An unfinished example may run into the opening fence of a real attachment.
+    // Discard the incomplete text and resume at that attachment's own heading.
+    const titleAt = prompt.lastIndexOf("\n", line.index - 1) + 1;
+    const title = prompt.slice(titleAt, line.index);
+    if (/^\[참고 [1-9]\d{0,5}\] /.test(title)) {
+      const ref = prompt.slice(body, titleAt).lastIndexOf(header + "\n[참고 자료 ");
+      if (ref >= 0 && afterReference(prompt, body + ref + header.length + 1) > line.index) return body + ref;
+    }
+    if ((followUp || prompt.endsWith("\n\n", titleAt)) && /^\[인용 [1-9]\d{0,5}\] [^\n]+$/.test(title)) return titleAt;
+    if (openings && title.length > 1 && title.endsWith(":")) {
+      // Incomplete examples on both sides can shift the inferred fence pairs.
+      const separate = titleAt > body && prompt.endsWith("\n\n", titleAt);
+      const heading = opening[1];
+      // A paired source takes precedence over a colon in its last line of code,
+      // even when another attachment follows the user's comment.
+      const paired =
+        size === width && heading && terminalSource(heading) && openings.has(opening.index + heading.length);
+      if (!paired && (openings.has(line.index) || separate || terminalSource(title))) return titleAt;
+    }
+    if (size > width) return prompt.length;
+    return end + (controlNotice.exec(prompt.slice(end))?.[0].length ?? 0);
+  }
+  return prompt.length;
+}
+
+function afterReference(prompt: string, marker: number) {
+  const number = /^\[참고 자료 (\d{1,6}) 시작\]/.exec(prompt.slice(marker))?.[1];
+  if (!number) return prompt.length;
+  const end = `[참고 자료 ${number} 끝]`;
+  const finish = prompt.indexOf(end, marker);
+  return finish < 0 ? prompt.length : finish + end.length;
+}
+
+export function plainInstruction(prompt: string) {
+  return instructionParts(prompt).instruction;
+}
+
+export function instructionParts(prompt: string, terminal?: TerminalQuotes) {
+  // terminalText() follows a single newline and has no unique marker. Only consider
+  // these headings for a terminal follow-up. A numbered quote always takes priority.
+  const openings = terminal === "exclude" ? openingFences(prompt) : undefined;
+  const pieces: string[] = [];
+  let terminalQuotes = false;
+  let attachments = false;
+  let references = false;
+  let at = 0;
+  for (const block of prompt.matchAll(blocks)) {
+    const fence = block[2];
+    const reference = !fence && !block[3];
+    const start = reference ? block.index - header.length - 1 : block.index;
+    if (start < at || (reference && !prompt.startsWith(header + "\n", start))) continue;
+    if (!terminal && fence && start > 0 && !prompt.endsWith("\n\n", start)) continue;
+    if (block[1]) {
+      if (!terminal) continue;
+      terminalQuotes = true;
+      if (terminal === "include") continue;
+    } else {
+      attachments = true;
+    }
+    // Skip nested markers, including those in a truncated attachment.
+    pieces.push(prompt.slice(at, start).replace(/\n{1,2}$/, ""));
+    references ||= reference;
+    if (reference) at = afterReference(prompt, block.index);
+    else if (fence) at = afterQuote(prompt, block, !!terminal, openings);
+    else at = start + block[0].length;
+    if (prompt.startsWith("\n\n", at)) at += 2;
+    else if (prompt[at] === "\n") at++;
+  }
   pieces.push(prompt.slice(at));
-  const instruction = pieces.filter(Boolean).join("\n");
-  if (instruction === sideIntro) return "";
-  return instruction.startsWith(sideIntro + "\n\n") ? instruction.slice(sideIntro.length + 2) : instruction;
+  if (references && prompt.startsWith(sideIntro + "\n\n")) pieces[0] = pieces[0]!.slice(sideIntro.length + 2);
+  return { instruction: pieces.filter(Boolean).join("\n"), attachments, terminalQuotes };
 }
 export function formatInstruction(prompt: string, context?: ContextRequest) {
   if (!context?.sources.length) return prompt;

@@ -14,6 +14,7 @@ import { type Menu, menuFor } from "./read";
 const initial = (): Choices => ({
   name: "",
   instruction: "none",
+  includeTerminalQuotes: false,
   answer: false,
   evidence: false,
   failures: false,
