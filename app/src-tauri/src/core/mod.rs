@@ -61,6 +61,8 @@ pub mod quit;
 pub mod update;
 
 #[cfg(any(windows, test))]
+pub mod mcp_document;
+#[cfg(any(windows, test))]
 pub mod popout;
 #[cfg(any(windows, test))]
 pub mod presence;
@@ -69,3 +71,6 @@ pub mod presence;
 pub mod native_activity;
 #[cfg(any(windows, test))]
 pub mod paint_trace;
+
+#[cfg(any(windows, test))]
+pub mod mcp_window;

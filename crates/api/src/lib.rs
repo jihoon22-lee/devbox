@@ -31,7 +31,9 @@ pub use grpc::{
     CatalogSource, GrpcCall, GrpcCatalog, GrpcEvent, GrpcMethod, GrpcService, GrpcTarget,
 };
 pub use history::API_INDEX_VERSION;
-pub use mcp::{McpConnect, McpEvent, McpInput, McpList, McpSource, McpTransport};
+pub use mcp::{
+    McpConnect, McpEvent, McpInput, McpList, McpSource, McpTransport, McpViewEvent, McpViewInput,
+};
 pub use model::*;
 pub use realtime::{Direction, MAX_SESSIONS, MessageKind, RealtimeEvent, SseOpen, WsInput, WsOpen};
 pub use response_export::ResponseNoteExport;
@@ -43,6 +45,7 @@ method!(pub ApiWsOpen = "api.ws_open", stream, WsOpen => devbox_protocol::Stream
 method!(pub ApiSseOpen = "api.sse_open", stream, SseOpen => devbox_protocol::StreamOpened, ApiError);
 method!(pub ApiGrpcDescribe = "api.grpc_describe", query, GrpcTarget => GrpcCatalog, ApiError);
 method!(pub ApiGrpcCall = "api.grpc_call", stream, GrpcCall => devbox_protocol::StreamOpened, ApiError);
+method!(pub ApiMcpAppsConnect = "api.mcp_apps_connect", stream, McpConnect => devbox_protocol::StreamOpened, ApiError);
 method!(pub ApiMcpConnect = "api.mcp_connect", stream, McpConnect => devbox_protocol::StreamOpened, ApiError);
 method!(pub ApiHistory = "api.history", query, HistoryQuery => HistoryPage, ApiError);
 method!(pub ApiHistoryGet = "api.history_get", query, HistoryId => HistoryEntry, ApiError);
@@ -63,6 +66,7 @@ pub fn export<X: Exporter>(x: &mut X) {
     x.method::<ApiGrpcDescribe>();
     x.method::<ApiGrpcCall>();
     x.method::<ApiMcpConnect>();
+    x.method::<ApiMcpAppsConnect>();
     x.method::<ApiHistory>();
     x.method::<ApiHistoryGet>();
     x.method::<ApiCookies>();

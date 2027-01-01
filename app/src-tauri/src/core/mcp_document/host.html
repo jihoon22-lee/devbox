@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>Devbox · MCP 앱</title>
+<style>body{margin:0}iframe{display:block;width:100vw;height:100vh;border:0}</style></head>
+<body><script>
+(() => {
+  "use strict";
+  const origin = "https://sandbox.devbox.invalid";
+  const bridge = window.chrome.webview;
+  const proxy = document.createElement("iframe");
+  proxy.setAttribute("sandbox", "allow-scripts allow-same-origin");
+  proxy.title = "MCP 앱 프레임";
+  proxy.referrerPolicy = "no-referrer";
+  function frame(data) {
+    try {
+      if (!data || Array.isArray(data) || typeof data !== "object" || data.jsonrpc !== "2.0") return false;
+      if (typeof data.method !== "string" && !Object.hasOwn(data, "id")) return false;
+      return new TextEncoder().encode(JSON.stringify(data)).byteLength <= 1048576;
+    } catch { return false; }
+  }
+  window.addEventListener("message", e => {
+    if (e.origin === origin && e.source === proxy.contentWindow && frame(e.data)) bridge.postMessage(e.data);
+  });
+  bridge.addEventListener("message", e => {
+    if (frame(e.data)) proxy.contentWindow.postMessage(e.data, origin);
+  });
+  proxy.src = origin + "/";
+  document.body.replaceChildren(proxy);
+})();
+</script></body></html>

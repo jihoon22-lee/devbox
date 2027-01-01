@@ -1,6 +1,10 @@
 //! One session owns both message ids and delivery. A failed call is never reissued.
+mod requests;
+
 use super::{
-    McpEvent, McpInput, McpList, http,
+    McpEvent, McpInput, McpList, McpViewEvent, McpViewInput,
+    apps::{self, Apps, Flow, Job, Ticket},
+    http,
     mirror::{Catalog, Headers},
     stdio,
     wire::{self, INIT, PROBE, Packet, Reply},
@@ -25,6 +29,7 @@ pub(crate) enum Prepared {
 }
 
 pub(crate) struct Session {
+    pub(crate) apps: bool,
     pub(crate) transport: Prepared,
     pub(crate) tx: StreamTx,
     pub(crate) input: mpsc::Receiver<Bytes>,
@@ -50,14 +55,18 @@ impl Conn {
             Self::Http(http) => http.send(message, headers, tx, redaction).await,
         }
     }
-    async fn recv(&mut self, redaction: &mut Redaction) -> Result<Option<Packet>, ApiError> {
+    async fn recv(
+        &mut self,
+        redaction: &mut Redaction,
+        apps: bool,
+    ) -> Result<Option<Packet>, ApiError> {
         match self {
             Self::Stdio(child) => {
                 let packet = child
                     .recv()
                     .await?
                     .as_deref()
-                    .map(wire::decode)
+                    .map(|bytes| wire::decode_for(bytes, apps))
                     .transpose()?;
                 if let Some(Packet::Reply(rpc, _)) = &packet
                     && child.pending(*rpc)
@@ -66,7 +75,7 @@ impl Conn {
                 }
                 Ok(packet)
             }
-            Self::Http(http) => http.recv(redaction).await,
+            Self::Http(http) => http.recv(redaction, apps).await,
         }
     }
     async fn close(self) {
@@ -108,6 +117,7 @@ fn request(input: &McpInput) -> Result<(&'static str, Value), (i64, &'static str
         }
     };
     Ok(match input {
+        McpInput::View { .. } => return Err((-32600, "view_session")),
         McpInput::Cancel { .. } => return Err((-32600, "cancel")),
         McpInput::List { what, cursor, .. } => {
             let method = match what {
@@ -155,6 +165,7 @@ fn request(input: &McpInput) -> Result<(&'static str, Value), (i64, &'static str
 fn ui_id(input: &McpInput) -> &str {
     match input {
         McpInput::List { id, .. }
+        | McpInput::View { id, .. }
         | McpInput::Call { id, .. }
         | McpInput::Read { id, .. }
         | McpInput::GetPrompt { id, .. }
@@ -163,6 +174,7 @@ fn ui_id(input: &McpInput) -> &str {
 }
 
 struct Pending {
+    ticket: Ticket,
     id: String,
     deadline: Instant,
     method: &'static str,
@@ -170,6 +182,8 @@ struct Pending {
 }
 
 struct Driver<'a> {
+    apps: Option<Apps>,
+    view_capable: bool,
     tx: &'a StreamTx,
     redaction: Redaction,
     next: i64,
@@ -179,6 +193,23 @@ struct Driver<'a> {
 }
 impl Driver<'_> {
     async fn emit(&self, event: McpEvent) -> Result<(), ApiError> {
+        if let McpEvent::View { id, .. } = &event
+            && serde_json::to_vec(&event)
+                .map_err(|_| ApiError::mcp("encode"))?
+                .len()
+                >= apps::MAX_EVENT
+        {
+            return write(
+                self.tx,
+                &McpEvent::Error {
+                    id: id.clone(),
+                    code: -32001,
+                    message: "view_too_large".into(),
+                },
+            )
+            .await
+            .map_err(|_| ApiError::network("cancelled"));
+        }
         write(self.tx, &event)
             .await
             .map_err(|_| ApiError::network("cancelled"))
@@ -200,6 +231,10 @@ impl Driver<'_> {
     ) -> Result<Option<(i64, Reply)>, ApiError> {
         match packet {
             Packet::Reply(id, result) => Ok(Some((id, result))),
+            Packet::CatalogChanged => {
+                self.invalidate(conn).await?;
+                Ok(None)
+            }
             Packet::Notification => Ok(None),
             Packet::Request(id, method) => {
                 if self.modern {
@@ -225,12 +260,16 @@ impl Driver<'_> {
                 super::REQUEST_TIMEOUT
             };
         loop {
-            let packet =
-                match tokio::time::timeout_at(deadline, conn.recv(&mut self.redaction)).await {
-                    Ok(packet) => packet?.ok_or_else(|| ApiError::mcp("closed"))?,
-                    Err(_) if may_timeout => return Ok(None),
-                    Err(_) => return Err(ApiError::network("timeout")),
-                };
+            let packet = match tokio::time::timeout_at(
+                deadline,
+                conn.recv(&mut self.redaction, self.apps.is_some()),
+            )
+            .await
+            {
+                Ok(packet) => packet?.ok_or_else(|| ApiError::mcp("closed"))?,
+                Err(_) if may_timeout => return Ok(None),
+                Err(_) => return Err(ApiError::network("timeout")),
+            };
             if let Some((rpc, reply)) = self.dispatch(conn, packet).await? {
                 if rpc == id {
                     return Ok(Some(reply));
@@ -245,10 +284,16 @@ impl Driver<'_> {
     async fn initialize(&mut self, conn: &mut Conn) -> Result<(), ApiError> {
         self.send(
             conn,
-            &wire::request(PROBE, "server/discover", json!({}), true),
+            &wire::request(
+                PROBE,
+                "server/discover",
+                json!({}),
+                true,
+                self.apps.is_some(),
+            ),
         )
         .await?;
-        let result = match self.wait(conn, PROBE).await? {
+        let mut result = match self.wait(conn, PROBE).await? {
             Some(Ok(result)) => result,
             Some(Err(error)) if wire::modern_error(error.code) => {
                 return Err(ApiError::mcp(if error.code == -32022 {
@@ -259,14 +304,20 @@ impl Driver<'_> {
             }
             _ => {
                 self.modern = false;
-                self.send(conn, &wire::initialize()).await?;
+                self.send(conn, &wire::initialize(self.apps.is_some()))
+                    .await?;
                 self.wait(conn, INIT)
                     .await?
                     .and_then(Result::ok)
                     .ok_or_else(|| ApiError::mcp("initialize"))?
             }
         };
+        if self.apps.is_some() {
+            Apps::mask(&mut result, &self.redaction.redactor);
+        }
         let (version, info) = wire::server(&result, self.modern)?;
+        self.view_capable = result["capabilities"]["tools"].is_object()
+            && result["capabilities"]["resources"].is_object();
         if let Conn::Http(h) = conn {
             h.set_protocol(version);
         }
@@ -299,131 +350,11 @@ impl Driver<'_> {
                 return Ok(());
             }
         }
-        self.send(conn, &wire::cancelled(rpc, self.modern)).await
-    }
-    async fn input(&mut self, conn: &mut Conn, line: &[u8]) -> Result<(), ApiError> {
-        let input: McpInput =
-            serde_json::from_slice(line).map_err(|_| ApiError::input("input", "parse"))?;
-        let id = ui_id(&input).to_owned();
-        if id.is_empty() || id.len() > MAX_ID_BYTES {
-            return Err(ApiError::input("input", "id"));
-        }
-        let refuse = |code: i64, message: &str| McpEvent::Error {
-            id: id.clone(),
-            code,
-            message: message.into(),
-        };
-
-        if matches!(input, McpInput::Cancel { .. }) {
-            if let Some((&rpc, _)) = self.pending.iter().find(|(_, pending)| pending.id == id) {
-                self.pending.remove(&rpc);
-                self.cancel(conn, rpc).await?;
-                self.emit(McpEvent::Cancelled { id }).await?;
-            }
-            return Ok(());
-        }
-        if self.pending.values().any(|pending| pending.id == id) {
-            // An error carrying this ID would incorrectly settle the original.
-            return Ok(());
-        }
-        if self.pending.len() >= super::MAX_PENDING {
-            return self.emit(refuse(-32000, "too_many_pending")).await;
-        }
-        let (method, params) = match request(&input) {
-            Ok(value) => value,
-            Err((code, message)) => return self.emit(refuse(code, message)).await,
-        };
-        self.next = self
-            .next
-            .checked_add(1)
-            .ok_or_else(|| ApiError::mcp("protocol"))?;
-        let rpc = self.next;
-        let headers = if self.modern && matches!(conn, Conn::Http(_)) {
-            if method == "tools/list" && params.get("cursor").is_none() {
-                self.catalog.reset(rpc);
-            }
-            match self.catalog.headers(method, &params) {
-                Ok(headers) => headers,
-                Err(message) => return self.emit(refuse(-32602, message)).await,
-            }
-        } else {
-            vec![]
-        };
-        self.pending.insert(
-            rpc,
-            Pending {
-                id,
-                deadline: Instant::now() + super::REQUEST_TIMEOUT,
-                method,
-                epoch: self.catalog.epoch,
-            },
-        );
-        conn.send(
-            &wire::request(rpc, method, params, self.modern),
-            headers,
-            self.tx,
-            &mut self.redaction,
+        self.send(
+            conn,
+            &wire::cancelled(rpc, self.modern, self.apps.is_some()),
         )
         .await
-    }
-
-    async fn response(&mut self, rpc: i64, reply: Reply, http: bool) -> Result<(), ApiError> {
-        let Some(Pending {
-            id, method, epoch, ..
-        }) = self.pending.remove(&rpc)
-        else {
-            // A cancelled or timed-out request can still receive a late response on stdio.
-            if rpc > self.next || rpc < PROBE {
-                return Err(ApiError::mcp("protocol"));
-            }
-            return Ok(());
-        };
-        let event = match reply {
-            Ok(mut result) => {
-                if self.modern {
-                    match wire::complete(method, &result) {
-                        Ok(()) => {}
-                        Err("input_required") => {
-                            return self
-                                .emit(McpEvent::Error {
-                                    id,
-                                    code: -32000,
-                                    message: "input_required".into(),
-                                })
-                                .await;
-                        }
-                        Err(_) => return Err(ApiError::mcp("protocol")),
-                    }
-                    if http && method == "tools/list" {
-                        if epoch != self.catalog.epoch {
-                            return self
-                                .emit(McpEvent::Error {
-                                    id,
-                                    code: -32602,
-                                    message: "tool_list_changed".into(),
-                                })
-                                .await;
-                        }
-                        self.catalog.record(&mut result);
-                    }
-                }
-                McpEvent::Result {
-                    id,
-                    json: self.shown(&result),
-                }
-            }
-            Err(error) => {
-                if self.modern && http && error.code == -32020 {
-                    self.catalog.reset(-rpc);
-                }
-                McpEvent::Error {
-                    id,
-                    code: error.code,
-                    message: self.redaction.redactor.text(&error.message),
-                }
-            }
-        };
-        self.emit(event).await
     }
 
     async fn drive(
@@ -434,21 +365,27 @@ impl Driver<'_> {
         self.initialize(conn).await?;
         let mut lines = Lines::default();
         let mut input_open = true;
-        let http = matches!(conn, Conn::Http(_));
         loop {
             let deadline = self.pending.values().map(|pending| pending.deadline).min();
             tokio::select! {
+                // Process an already queued close/cancel before a recheck can authorize a send.
+                biased;
                 chunk=input.recv(),if input_open=>{
-                    let Some(chunk)=chunk else{input_open=false;continue;};
+                    let Some(chunk)=chunk else{
+                        input_open=false;
+                        if self.apps.is_some(){self.invalidate(conn).await?;}
+                        continue;
+                    };
                     for line in lines.push(&chunk)?{self.input(conn,&line).await?;}
                 }
-                next=conn.recv(&mut self.redaction)=>{
+                next=conn.recv(&mut self.redaction,self.apps.is_some())=>{
                     let Some(packet)=next? else{
                         if !self.pending.is_empty(){return Err(ApiError::mcp("closed"));}
+                        self.invalidate(conn).await?;
                         return self.emit(McpEvent::Closed).await;
                     };
                     if let Some((rpc,reply))=self.dispatch(conn,packet).await?{
-                        self.response(rpc,reply,http).await?;
+                        self.response(conn,rpc,reply).await?;
                     }
                 }
                 _=tokio::time::sleep_until(deadline.unwrap_or_else(Instant::now)),if deadline.is_some()=>{
@@ -456,8 +393,10 @@ impl Driver<'_> {
                     let late:Vec<i64>=self.pending.iter().filter(|(_,p)|p.deadline<=now).map(|(k,_)|*k).collect();
                     for rpc in late {
                         if let Some(pending)=self.pending.remove(&rpc){
-                            self.cancel(conn,rpc).await?;
-                            self.emit(McpEvent::Error{id:pending.id,code:-32001,message:"timeout".into()}).await?;
+                            let cancelled=self.cancel(conn,rpc).await;
+                            let code=if pending.ticket.view()&&!pending.ticket.sent_call(){-32602}else{-32001};
+                            self.emit(McpEvent::Error{id:pending.id,code,message:"timeout".into()}).await?;
+                            cancelled?;
                         }
                     }
                 }
@@ -468,6 +407,7 @@ impl Driver<'_> {
 pub(crate) async fn run(s: Session) {
     let started = std::time::Instant::now();
     let Session {
+        apps,
         transport,
         tx,
         mut input,
@@ -488,6 +428,8 @@ pub(crate) async fn run(s: Session) {
         }
     };
     let mut driver = Driver {
+        apps: apps.then(Apps::default),
+        view_capable: false,
         tx: &tx,
         redaction,
         next: 0,
@@ -501,6 +443,7 @@ pub(crate) async fn run(s: Session) {
         r = driver.drive(&mut conn, &mut input) => match r {
             Ok(()) => "closed",
             Err(error) => {
+                driver.fail_view().await;
                 let _ = write(&tx, &failed(&error)).await;
                 "failed"
             }
@@ -509,7 +452,11 @@ pub(crate) async fn run(s: Session) {
     conn.close().await;
     tx.finish().await;
     tracing::debug!(
-        method = "api.mcp_connect",
+        method = if apps {
+            "api.mcp_apps_connect"
+        } else {
+            "api.mcp_connect"
+        },
         elapsed_ms = started.elapsed().as_millis() as u64,
         outcome
     );

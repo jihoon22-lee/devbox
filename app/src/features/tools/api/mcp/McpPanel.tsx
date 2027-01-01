@@ -219,7 +219,15 @@ export function McpPanel({ roots }: { roots: RootChoice[] }) {
         </Banner>
       )}
       {state?.server && (
-        <McpCatalog key={mcp.connection} scope={mcp.connection} state={state} send={mcp.send} cancel={mcp.cancel} />
+        <McpCatalog
+          views={mcp.views}
+          target={mcp.target}
+          key={mcp.connection}
+          scope={mcp.connection}
+          state={state}
+          send={mcp.send}
+          cancel={mcp.cancel}
+        />
       )}
       <ConfirmDialog
         open={confirm !== null}

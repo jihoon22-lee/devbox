@@ -4,16 +4,18 @@ use super::ExternalFault;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 
-struct Strict(Value);
-struct One;
+// The general inspector accepts the original byte-bounded MCP response.
+// A2A/AG-UI and the nested application payload still use smaller item limits.
+struct Strict<const MCP: bool>(Value);
+struct One<const MCP: bool>;
 
-impl<'de> Deserialize<'de> for Strict {
+impl<'de, const MCP: bool> Deserialize<'de> for Strict<MCP> {
     fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
-        de.deserialize_any(One).map(Strict)
+        de.deserialize_any(One::<MCP>).map(Strict)
     }
 }
 
-impl<'de> Visitor<'de> for One {
+impl<'de, const MCP: bool> Visitor<'de> for One<MCP> {
     type Value = Value;
     fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("a JSON value")
@@ -40,8 +42,8 @@ impl<'de> Visitor<'de> for One {
     }
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
         let mut list = Vec::new();
-        while let Some(Strict(item)) = seq.next_element()? {
-            if list.len() >= 16_384 {
+        while let Some(Strict(item)) = seq.next_element::<Strict<MCP>>()? {
+            if !MCP && list.len() >= 16_384 {
                 return Err(de::Error::custom("large array"));
             }
             list.push(item);
@@ -50,8 +52,8 @@ impl<'de> Visitor<'de> for One {
     }
     fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Value, M::Error> {
         let mut obj = serde_json::Map::new();
-        while let Some((key, Strict(value))) = map.next_entry::<String, Strict>()? {
-            if obj.len() >= 4096 || obj.insert(key, value).is_some() {
+        while let Some((key, Strict(value))) = map.next_entry::<String, Strict<MCP>>()? {
+            if (!MCP && obj.len() >= 4096) || obj.insert(key, value).is_some() {
                 return Err(de::Error::custom("large or ambiguous object"));
             }
         }
@@ -59,11 +61,18 @@ impl<'de> Visitor<'de> for One {
     }
 }
 
-pub(super) fn parse_json(bytes: &[u8]) -> Result<Value, ExternalFault> {
-    if bytes.len() > 1024 * 1024 {
+pub(crate) fn parse_json(bytes: &[u8]) -> Result<Value, ExternalFault> {
+    bounded_json::<false>(bytes, 1024 * 1024)
+}
+pub(crate) fn parse_mcp_json(bytes: &[u8]) -> Result<Value, ExternalFault> {
+    bounded_json::<true>(bytes, crate::mcp::MAX_MESSAGE_BYTES)
+}
+
+fn bounded_json<const MCP: bool>(bytes: &[u8], maximum: usize) -> Result<Value, ExternalFault> {
+    if bytes.len() > maximum {
         return Err(ExternalFault::TooLarge);
     }
-    serde_json::from_slice::<Strict>(bytes)
+    serde_json::from_slice::<Strict<MCP>>(bytes)
         .map(|s| s.0)
         .map_err(|_| ExternalFault::Protocol)
 }

@@ -15,7 +15,7 @@ mod transport;
 use devbox_core::{Db, Hub};
 use devbox_protocol::{Done, Exporter, Fail, Internal, method, topic};
 use devbox_secrets::SecretsService;
-use json::parse_json;
+pub(crate) use json::{parse_json, parse_mcp_json};
 pub use model::*;
 use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};

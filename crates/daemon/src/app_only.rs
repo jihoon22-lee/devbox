@@ -3,6 +3,7 @@ use devbox_core::Instance;
 use devbox_protocol::message::ClientKind;
 
 pub(crate) const APP_ONLY: &[&str] = &[
+    "api.mcp_apps_connect",
     "connections.list",
     "connections.save",
     "connections.remove",
@@ -181,6 +182,37 @@ mod tests {
     ];
 
     #[test]
+    fn mcp_app_approvals_require_the_private_app_channel() {
+        let instance = Instance::parse("prod").expect("instance");
+        for kind in [
+            ClientKind::Cli,
+            ClientKind::Mcp,
+            ClientKind::Test,
+            ClientKind::Dev,
+        ] {
+            assert!(!allowed("api.mcp_apps_connect", 1, Some(kind), &instance));
+        }
+        assert!(!allowed(
+            "api.mcp_apps_connect",
+            0,
+            Some(ClientKind::App),
+            &instance
+        ));
+        assert!(allowed(
+            "api.mcp_apps_connect",
+            1,
+            Some(ClientKind::App),
+            &instance
+        ));
+        assert!(allowed(
+            "api.mcp_connect",
+            1,
+            Some(ClientKind::Cli),
+            &instance
+        ));
+    }
+
+    #[test]
     fn bundles_and_task_links_stay_on_the_app_channel() {
         let names = [
             "agents.bundles",
@@ -234,7 +266,8 @@ mod tests {
             "connections.",
         ];
         let decided = declared.iter().filter(|method| {
-            **method == "secrets.mask" || areas.iter().any(|area| method.starts_with(area))
+            matches!(**method, "api.mcp_apps_connect" | "secrets.mask")
+                || areas.iter().any(|area| method.starts_with(area))
         });
         for method in decided {
             let listed = APP_ONLY.iter().chain(SHARED).filter(|m| *m == method);

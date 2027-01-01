@@ -3,7 +3,7 @@
  * 데몬 MCP 이벤트 → 화면 상태. 파일 형식 `{ version: 1, kind: "mcp", name, transport }`의 `transport`는 데몬
  * `profile::matches`가 찾는 모양과 같다(stdio `command`·`args`·`cwd`·`env`, HTTP `url`·`headers`).
  */
-import type { McpEvent, McpList, McpTransport, TlsOptions } from "../../../../rpc/gen/rpc";
+import type { McpEvent, McpInput, McpList, McpTransport, TlsOptions } from "../../../../rpc/gen/rpc";
 
 export const MCP_FILE_SUFFIX = ".mcp.json";
 
@@ -110,11 +110,13 @@ export function effectiveCwd(t: FileTransport, project: { label: string } | null
 }
 
 export interface McpItem {
+  viewUri?: string;
   /** 도구·프롬프트 이름 또는 리소스 URI. */
   name: string;
   description: string;
 }
 export interface McpResult {
+  viewUri?: string;
   id: string;
   label: string;
   json?: string;
@@ -122,7 +124,10 @@ export interface McpResult {
   cancelled?: boolean;
   uncertain?: boolean;
 }
-export type Pending = ({ kind: "list"; what: McpList; append?: boolean } | { kind: "call"; label: string }) & {
+export type Pending = (
+  | { kind: "list"; what: McpList; append?: boolean }
+  | { kind: "call"; label: string; viewUri?: string; view?: string }
+) & {
   cancelling?: boolean;
 };
 export interface McpState {
@@ -169,6 +174,29 @@ export function initialMcp(previous?: McpState | null): McpState {
   };
 }
 
+function view(item: Record<string, unknown>) {
+  const meta = item._meta;
+  if (!isObject(meta)) return {};
+  const legacy = meta["ui/resourceUri"];
+  const modern = isObject(meta.ui) ? meta.ui.resourceUri : undefined;
+  if (modern !== undefined && legacy !== undefined && modern !== legacy) return {};
+  const uri = modern ?? legacy;
+  return typeof uri === "string" && uri.length <= 2048 && /^ui:\/\/[^\s]+$/.test(uri) ? { viewUri: uri } : {};
+}
+function successful(json: string) {
+  try {
+    const result: unknown = JSON.parse(json);
+    return (
+      isObject(result) &&
+      (result.isError === undefined || result.isError === false) &&
+      Array.isArray(result.content) &&
+      result.content.every(isObject)
+    );
+  } catch {
+    return false;
+  }
+}
+
 function items(json: string, what: McpList): { items: McpItem[]; next?: string } {
   let value: unknown;
   try {
@@ -181,7 +209,13 @@ function items(json: string, what: McpList): { items: McpItem[]; next?: string }
   const key = what === "resources" ? "uri" : "name";
   const out = list.flatMap((item) =>
     isObject(item) && typeof item[key] === "string"
-      ? [{ name: item[key], description: typeof item.description === "string" ? item.description : "" }]
+      ? [
+          {
+            ...(what === "tools" ? view(item) : {}),
+            name: item[key],
+            description: typeof item.description === "string" ? item.description : "",
+          },
+        ]
       : [],
   );
   return { items: out, ...(typeof value.nextCursor === "string" ? { next: value.nextCursor } : {}) };
@@ -221,9 +255,29 @@ export function leaveMcp(state: McpState): McpState {
   };
 }
 
+// Record only the tool name and the immutable local IDs. The webview never
+// sees an approval token again, and the pane never retains its arguments.
+export function noteViewCall(state: McpState, input: McpInput): McpState | null {
+  if (input.type === "cancel") {
+    const pending = state.pending[input.id];
+    return pending?.kind === "call" && pending.view ? applyMcp(state, { type: "cancelled", id: input.id }) : state;
+  }
+  if (input.type !== "view" || input.action.type !== "approve") return state;
+  const call: Pending = { kind: "call", label: "MCP 앱 · " + input.action.name, view: input.action.view };
+  if (state.status !== "ready" || busy(state, call) || state.pending[input.id]) return null;
+  return { ...state, pending: { ...state.pending, [input.id]: call } };
+}
+
 export function applyMcp(state: McpState, event: McpEvent): McpState {
   if (state.status === "closed" || state.status === "failed") return state;
   switch (event.type) {
+    case "view": {
+      const pending = state.pending[event.id];
+      if (pending?.kind !== "call" || !pending.view) return state;
+      if (pending.view !== event.event.view || event.event.type !== "result")
+        return applyMcp(state, { id: event.id, type: "cancelled" });
+      return applyMcp(state, { id: event.id, type: "result", json: event.event.json });
+    }
     case "authorize":
       return state.status === "connecting" ? { ...state, authorizeUrl: event.url } : state;
     case "ready":
@@ -260,7 +314,12 @@ export function applyMcp(state: McpState, event: McpEvent): McpState {
           next: page.next ? { ...cursors, [pending.what]: page.next } : cursors,
         };
       }
-      return pushResult(next, { id: event.id, label, json: event.json });
+      return pushResult(next, {
+        id: event.id,
+        label,
+        json: event.json,
+        ...(pending.viewUri && successful(event.json) ? { viewUri: pending.viewUri } : {}),
+      });
     }
     case "failed":
       return { ...leaveMcp(state), status: "failed", failure: { code: event.error.code, detail: event.error.detail } };

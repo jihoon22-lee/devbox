@@ -3,15 +3,27 @@
  * 그 요청에 묶는다. 새 연결·[연결 끊기]·화면 떠남은 이전 연결을 닫고 늦게 온 이벤트를 버린다.
  * 받은 목록과 결과는 화면을 떠나도 남는다.
  */
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { McpConnect, McpInput } from "../../../../rpc/gen/rpc";
 import { useKept, useKeptRef } from "../../../../workbench/kept";
 import { type McpSession, SendFailure, useApiBackend } from "../backend";
-import { applyMcp, busy, initialMcp, leaveMcp, type McpState, type Pending } from "./session";
+import { applyMcp, busy, initialMcp, leaveMcp, type McpState, noteViewCall, type Pending } from "./session";
+import { supportsViews, ViewLink } from "./views/link";
 
 type Without<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never;
-export type McpRequest = Without<Exclude<McpInput, { type: "cancel" }>, "id">;
+export type McpRequest = Without<Exclude<McpInput, { type: "cancel" | "view" }>, "id">;
 
+function targetOf(connection: McpConnect) {
+  const t = connection.transport;
+  if (t.kind === "stdio") return "stdio · " + t.command;
+  try {
+    const url = new URL(t.url);
+    if (url.protocol === "https:" || url.protocol === "http:") return "HTTP · " + url.origin;
+  } catch {
+    /* A template can be resolved on the daemon. */
+  }
+  return "HTTP · 연결한 서버";
+}
 export function useMcpSession() {
   const backend = useApiBackend();
   const [state, setState] = useKept<McpState | null>("mcp.state", null);
@@ -22,10 +34,15 @@ export function useMcpSession() {
   const generation = useRef(0);
   const seq = useKeptRef("mcp.seq", 0);
   const listed = useRef(false);
+  const [target, setTarget] = useState("");
+  const [views, present] = useState<ViewLink | null>(null);
+  const live = useRef<ViewLink | null>(null);
 
   useEffect(
     () => () => {
       generation.current += 1;
+      live.current?.end();
+      live.current = null;
       session.current?.close();
       session.current = null;
       let cut = false;
@@ -86,6 +103,9 @@ export function useMcpSession() {
 
   function close() {
     generation.current += 1;
+    live.current?.end();
+    live.current = null;
+    present(null);
     session.current?.close();
     session.current = null;
     setLeft(false);
@@ -95,19 +115,61 @@ export function useMcpSession() {
   async function connect(params: McpConnect) {
     close();
     const gen = generation.current;
+    setTarget(targetOf(params));
     listed.current = false;
     setConnection((n) => n + 1);
     setState((st) => initialMcp(st));
+    const link = supportsViews()
+      ? new ViewLink(
+          () => "m" + ++seq.current,
+          (input) => {
+            if (gen !== generation.current || !session.current) throw new Error("view_session");
+            let accepted = false;
+            setState((st) => {
+              if (!st || st.status !== "ready") return st;
+              const next = noteViewCall(st, input);
+              accepted = !!next;
+              return next ?? st;
+            });
+            if (!accepted) throw new Error("view_busy");
+            try {
+              session.current.send(input);
+            } catch {
+              setState((st) => st && noteViewCall(st, { type: "cancel", id: input.id }));
+              throw new Error("view_session");
+            }
+          },
+        )
+      : null;
+    live.current = link;
     try {
       const opened = await backend.openMcp(params, {
-        onEvent: (event) => gen === generation.current && setState((st) => st && applyMcp(st, event)),
-        onEnd: () => gen === generation.current && setState((st) => st && applyMcp(st, { type: "closed" })),
+        onEvent: (event) => {
+          if (gen !== generation.current) return;
+          const consumed = link?.consume(event);
+          setState((st) => {
+            if (!st) return st;
+            if (consumed) {
+              if (!("id" in event)) return st;
+              const pending = st.pending[event.id];
+              if (pending?.kind !== "call" || !pending.view) return st;
+              if (event.type === "result") return applyMcp(st, { type: "cancelled", id: event.id });
+            }
+            return applyMcp(st, event);
+          });
+        },
+        onEnd: () => {
+          link?.end();
+          if (gen === generation.current) setState((st) => st && applyMcp(st, { type: "closed" }));
+        },
       });
       if (gen !== generation.current) return opened.close();
       session.current = opened;
+      present(link);
       // 준비 이벤트가 열림보다 먼저 왔을 수 있다: 상태를 다시 그려 목록 요청 효과를 돌린다.
       setState((st) => st && { ...st });
     } catch (error) {
+      link?.end();
       if (gen !== generation.current) return;
       const failure =
         error instanceof SendFailure
@@ -117,5 +179,5 @@ export function useMcpSession() {
     }
   }
 
-  return { state, left, connection, connect, send, cancel, close };
+  return { state, left, connection, connect, send, cancel, close, views, target };
 }

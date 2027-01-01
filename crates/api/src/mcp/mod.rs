@@ -1,6 +1,7 @@
 //! MCP 클라이언트(`api.mcp_connect`): stdio(자식 프로세스) 또는 streamable HTTP(+OAuth 2.1)로 연결해
 //! 서버 세대 확인 뒤 화면 입력(NDJSON McpInput)을 JSON-RPC 요청으로 보내고 결과를 이벤트로 돌려준다.
 //! 저장소 파일이 정의한 stdio 명령은 데몬이 그 파일의 digest·검토·명령 일치를 확인한 뒤에만 실행한다(07b 34행).
+mod apps;
 mod http;
 mod mirror;
 mod oauth;
@@ -83,6 +84,78 @@ pub enum McpList {
     Prompts,
 }
 
+/// Only the dedicated, application-authorized stream accepts view operations.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum McpViewInput {
+    Open {
+        result_id: String,
+        uri: String,
+    },
+    List {
+        view: String,
+        what: McpList,
+    },
+    Read {
+        view: String,
+        uri: String,
+    },
+    Prepare {
+        view: String,
+        name: String,
+        arguments_json: String,
+    },
+    Approve {
+        view: String,
+        expect: String,
+        name: String,
+        arguments_json: String,
+    },
+    Dismiss {
+        view: String,
+        expect: String,
+    },
+    Close {
+        view: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum McpViewEvent {
+    Opened {
+        view: String,
+        tool: String,
+        uri: String,
+        html: String,
+        input_json: String,
+        result_json: String,
+    },
+    Approval {
+        view: String,
+        expect: String,
+        name: String,
+        arguments_json: String,
+    },
+    Result {
+        view: String,
+        json: String,
+    },
+    Closed {
+        view: String,
+    },
+}
+
 /// 화면 → 데몬 입력(NDJSON 한 줄씩). `id`는 화면이 정하고 결과 이벤트가 같은 `id`를 단다.
 /// `argumentsJson`은 JSON 객체 텍스트이며 치환하지 않고 그대로 보낸다.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -93,6 +166,10 @@ pub enum McpList {
     deny_unknown_fields
 )]
 pub enum McpInput {
+    View {
+        id: String,
+        action: McpViewInput,
+    },
     /// The id of the pending display request, never a server-supplied id.
     Cancel {
         id: String,
@@ -126,6 +203,10 @@ pub enum McpInput {
     rename_all_fields = "camelCase"
 )]
 pub enum McpEvent {
+    View {
+        id: String,
+        event: McpViewEvent,
+    },
     /// Delivery stopped. The remote operation may already have taken effect.
     Cancelled {
         id: String,
@@ -196,6 +277,25 @@ impl ApiService {
         p: McpConnect,
         collections: &CollectionsService,
     ) -> R<StreamOpened> {
+        self.open_mcp(ctx, p, collections, false).await
+    }
+
+    pub async fn mcp_apps_connect(
+        &self,
+        ctx: Ctx,
+        p: McpConnect,
+        collections: &CollectionsService,
+    ) -> R<StreamOpened> {
+        self.open_mcp(ctx, p, collections, true).await
+    }
+
+    async fn open_mcp(
+        &self,
+        ctx: Ctx,
+        p: McpConnect,
+        collections: &CollectionsService,
+        apps: bool,
+    ) -> R<StreamOpened> {
         if let McpSource::File { root, path, digest } = &p.source {
             let bytes = collections.verified(root, path, digest).await?;
             if !profile::matches(&bytes, &p.transport) {
@@ -209,6 +309,26 @@ impl ApiService {
             stdio::check(command, args, env)?;
         }
         let (filled, values) = self.resolve(&snapshot(&p.transport), &p.env).await?;
+        let mut values = zeroize::Zeroizing::new(values);
+        if apps && matches!(&p.transport, McpTransport::Stdio { .. }) {
+            // Stdio environment variables do not pass through HTTP's credential header seed.
+            values.extend(
+                filled
+                    .headers
+                    .iter()
+                    .filter(|row| {
+                        let key = row.name.to_ascii_uppercase();
+                        matches!(
+                            key.as_str(),
+                            "TOKEN" | "SECRET" | "PASSWORD" | "AUTHORIZATION" | "COOKIE"
+                        ) || ["_TOKEN", "_API_KEY", "_SECRET", "_PASSWORD", "_PRIVATE_KEY"]
+                            .iter()
+                            .any(|s| key.ends_with(s))
+                            || key == "API_KEY"
+                    })
+                    .map(|row| row.value.clone()),
+            );
+        }
         let transport = match &p.transport {
             McpTransport::Stdio {
                 command, args, cwd, ..
@@ -249,7 +369,7 @@ impl ApiService {
                 session::Prepared::Http(http::prepare(&filled, self.inner.resolver.as_ref())?)
             }
         };
-        let mut redaction = crate::redact::Redaction::new(&values)?;
+        let mut redaction = crate::redact::Redaction::new(values.iter())?;
         if let session::Prepared::Http(plan) = &transport {
             plan.seed(&mut redaction)?;
         }
@@ -257,6 +377,7 @@ impl ApiService {
         let ends = ctx.open_stream().map_err(|_| ApiError::StreamUnsupported)?;
         let stream_id = ends.id;
         tokio::spawn(session::run(session::Session {
+            apps,
             transport,
             tx: ends.tx,
             input: ends.input,

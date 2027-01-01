@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>Devbox · 격리</title>
+<style>body{margin:0}iframe{display:block;width:100vw;height:100vh;border:0}</style></head>
+<body><script>
+(() => {
+  "use strict";
+  const origin = "https://host.devbox.invalid";
+  const prefix = "ui/notifications/sandbox-";
+  let view = null;
+  function frame(data) {
+    try {
+      if (!data || Array.isArray(data) || typeof data !== "object" || data.jsonrpc !== "2.0") return false;
+      if (typeof data.method !== "string" && !Object.hasOwn(data, "id")) return false;
+      return new TextEncoder().encode(JSON.stringify(data)).byteLength <= 1048576;
+    } catch { return false; }
+  }
+  // Additional restrictions run before the first byte of the resource.
+  // The outer frame and the native WebView both enforce their own boundaries.
+  function restrict() {
+    "use strict";
+    const block = (target, key) => {
+      if (!(key in target)) return;
+      Object.defineProperty(target, key, {value:undefined, writable:false, configurable:false});
+    };
+    try {
+      for (const key of ["RTCPeerConnection","webkitRTCPeerConnection","RTCIceGatherer","WebTransport",
+        "WebSocket","EventSource","SharedWorker","Worker","BroadcastChannel","Notification",
+        "showOpenFilePicker","showSaveFilePicker","showDirectoryPicker","open","print",
+        "queryLocalFonts","EyeDropper","PaymentRequest","PresentationRequest","MediaRecorder"]) {
+        block(window, key);
+      }
+      for (const key of ["usb","clipboard","hid","serial","bluetooth","mediaDevices","geolocation",
+        "sendBeacon","credentials","serviceWorker","share","contacts","xr","presentation"]) {
+        block(Navigator.prototype, key);
+      }
+      block(HTMLInputElement.prototype, "showPicker");
+      block(Document.prototype,"execCommand");
+      const listen = EventTarget.prototype.addEventListener;
+      const prevent = Event.prototype.preventDefault;
+      const stop = Event.prototype.stopImmediatePropagation;
+      const path = Event.prototype.composedPath;
+      const input = HTMLInputElement;
+      const type = Object.getOwnPropertyDescriptor(input.prototype,"type").get;
+      const suppress = event => { prevent.call(event); stop.call(event); };
+      function guard(root) {
+        listen.call(root,"click",event=>{
+          const element=path.call(event)[0];
+          if (element instanceof input && type.call(element)==="file") suppress(event);
+        },true);
+        for (const name of ["drop","paste","dragstart","dragover","submit","copy","cut","auxclick"]) {
+          listen.call(root,name,suppress,true);
+        }
+      }
+      guard(window);
+      const attach=Element.prototype.attachShadow;
+      Object.defineProperty(Element.prototype,"attachShadow",{configurable:false,writable:false,
+        value:function(settings){const root=attach.call(this,settings);guard(root);return root;}
+      });
+    } catch {
+      document.open();
+      document.write("<p>격리 기능을 준비할 수 없습니다. 원래 결과를 확인하세요.</p>");
+      document.close();
+      window.stop();
+    }
+  }
+  function openView(html) {
+    view = document.createElement("iframe");
+    view.setAttribute("sandbox", "allow-scripts");
+    view.setAttribute("allow","camera 'none'; microphone 'none'; geolocation 'none'; fullscreen 'none'; clipboard-read 'none'; clipboard-write 'none'; display-capture 'none'");
+    view.referrerPolicy = "no-referrer";
+    view.title = "외부 MCP 화면";
+    const csp = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+      "img-src data: blob:; font-src data:; connect-src 'none'; worker-src 'none'; " +
+      "object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none';";
+    const start = '<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">' +
+      '<meta http-equiv="Content-Security-Policy" content="' + csp + '">' +
+      '<script>(' + restrict.toString() + ')();<\/script>';
+    view.srcdoc = start + html;
+    document.body.replaceChildren(view);
+  }
+  window.addEventListener("message", e => {
+    const fromHost = e.source === window.parent && e.origin === origin;
+    const fromView = view && e.source === view.contentWindow && e.origin === "null";
+    if ((!fromHost && !fromView) || !frame(e.data)) return;
+    const method = e.data.method;
+    if (typeof method === "string" && method.startsWith(prefix)) {
+      if (fromHost && !view && method === prefix+"resource-ready") {
+        const html = e.data.params?.html;
+        if (typeof html === "string" && html && new TextEncoder().encode(html).length <= 393216) openView(html);
+      }
+      return;
+    }
+    if (!view) return;
+    // srcdoc with allow-scripts alone has an opaque origin. Never use "*" for the outer frame.
+    if (fromHost) view.contentWindow.postMessage(e.data,"*");
+    else window.parent.postMessage(e.data,origin);
+  });
+  window.parent.postMessage({jsonrpc:"2.0",method:prefix+"proxy-ready",params:{}},origin);
+})();
+</script></body></html>

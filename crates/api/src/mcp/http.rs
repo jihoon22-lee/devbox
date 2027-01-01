@@ -424,6 +424,7 @@ impl Http {
     pub(super) async fn recv(
         &mut self,
         redaction: &mut Redaction,
+        apps: bool,
     ) -> Result<Option<Packet>, ApiError> {
         while let Some((rpc, chunk)) = self.rx.recv().await {
             if !self.active.contains_key(&rpc) {
@@ -443,7 +444,7 @@ impl Http {
                     }),
                 ),
                 Chunk::Message { body, single } => {
-                    let packet = wire::decode(&body)?;
+                    let packet = wire::decode_for(&body, apps)?;
                     if single && !matches!(packet, Packet::Reply(..)) {
                         return Err(ApiError::mcp("protocol"));
                     }

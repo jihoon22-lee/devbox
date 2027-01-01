@@ -2,13 +2,18 @@
  * 준비된 MCP 연결의 목록(도구·리소스·프롬프트)과 호출. 인자 JSON은 입력한 글자 그대로 보낸다(데몬이 객체·크기를
  * 검사한다). 결과는 데몬이 비밀 값을 가린 JSON이며 최근 것이 위다.
  */
+import { useCallback, useState } from "react";
 import type { McpList } from "../../../../rpc/gen/rpc";
 import { Button } from "../../../../ui";
+import { deferredLoad } from "../../../../ui/deferredScreen";
 import { useKept } from "../../../../workbench/kept";
 import s from "../Api.module.css";
 import { busy, type McpState, type Pending } from "./session";
 import type { McpRequest } from "./useMcpSession";
+import type { ViewSession } from "./views/link";
+import type { Source } from "./views/protocol";
 
+const useView = deferredLoad(() => import("./views/AppDialog"));
 const LISTS: { what: McpList; label: string }[] = [
   { what: "tools", label: "도구" },
   { what: "resources", label: "리소스" },
@@ -25,12 +30,16 @@ const pretty = (json: string) => {
 
 export function McpCatalog({
   scope = 0,
+  views,
+  target,
   state,
   send,
   cancel,
 }: {
   /** The connection the choices belong to. */
   scope?: number;
+  views?: ViewSession | null;
+  target?: string;
   state: McpState;
   send: (input: McpRequest, pending: Pending) => void;
   cancel: (id: string) => void;
@@ -38,6 +47,9 @@ export function McpCatalog({
   const [what, setWhat] = useKept<McpList>(`mcp.what:${scope}`, "tools");
   const [selected, setSelected] = useKept<string | null>(`mcp.selected:${scope}`, null);
   const [args, setArgs] = useKept(`mcp.args:${scope}`, "{}");
+  const [source, select] = useState<Source>();
+  const dismiss = useCallback(() => select(undefined), []);
+  const { value, retry } = useView(!!source);
   const offline = state.status !== "ready";
   const listing = busy(state, { kind: "list", what });
   const items = state[what];
@@ -54,7 +66,10 @@ export function McpCatalog({
   function run() {
     if (!item) return;
     if (what === "tools")
-      send({ type: "call", name: item.name, argumentsJson: args }, { kind: "call", label: item.name });
+      send(
+        { type: "call", name: item.name, argumentsJson: args },
+        { kind: "call", label: item.name, ...(item.viewUri ? { viewUri: item.viewUri } : {}) },
+      );
     else if (what === "prompts")
       send({ type: "getPrompt", name: item.name, argumentsJson: args }, { kind: "call", label: item.name });
     else send({ type: "read", uri: item.name }, { kind: "call", label: item.name });
@@ -148,6 +163,24 @@ export function McpCatalog({
           {state.results.map((r) => (
             <div key={r.id}>
               <h4>{r.label}</h4>
+              {r.viewUri && r.json && (
+                <div className={s.bar}>
+                  {views && !offline && state.server ? (
+                    <Button
+                      size="sm"
+                      disabled={!!source || !!state.next.tools || busy(state, { kind: "list", what: "tools" })}
+                      onClick={() => {
+                        if (r.viewUri && !source) select({ resultId: r.id, uri: r.viewUri, tool: r.label });
+                      }}
+                    >
+                      격리된 앱 열기
+                    </Button>
+                  ) : (
+                    <span>격리된 화면은 Windows 앱에서 연결 중일 때 열 수 있습니다.</span>
+                  )}
+                  {state.next.tools && <span>도구 목록을 끝까지 읽고 다시 호출하세요.</span>}
+                </div>
+              )}
               {r.cancelled ? (
                 <p className={s.muted}>
                   취소 요청으로 응답 대기 중단{r.uncertain && " · 서버에서 이미 실행했을 수 있습니다."}
@@ -164,6 +197,26 @@ export function McpCatalog({
             </div>
           ))}
         </section>
+      )}
+      {source && views && state.server && value && (
+        <value.default
+          source={source}
+          link={views}
+          server={state.server.name}
+          target={target ?? "MCP"}
+          dismiss={dismiss}
+        />
+      )}
+      {source && (!value || !views || !state.server) && (
+        <div className={s.bar}>
+          <span role="status">
+            {retry || !views || !state.server
+              ? "격리된 화면을 열 수 없습니다. 원래 결과를 확인하세요."
+              : "화면 여는 중…"}
+          </span>
+          {retry && <Button onClick={retry}>다시 시도</Button>}
+          <Button onClick={dismiss}>원래 결과로 돌아가기</Button>
+        </div>
       )}
     </div>
   );

@@ -12,34 +12,44 @@ fn client() -> Value {
     json!({"name":"devbox","version":env!("CARGO_PKG_VERSION")})
 }
 
-pub(super) fn request(id: i64, method: &str, mut params: Value, modern: bool) -> Value {
+fn capabilities(apps: bool) -> Value {
+    if apps {
+        json!({"extensions":{"io.modelcontextprotocol/ui":{"mimeTypes":[super::apps::MIME]}}})
+    } else {
+        json!({})
+    }
+}
+
+pub(super) fn request(id: i64, method: &str, mut params: Value, modern: bool, apps: bool) -> Value {
     if modern {
         params["_meta"] = json!({
             "io.modelcontextprotocol/protocolVersion":PROTOCOL_VERSION,
-            "io.modelcontextprotocol/clientCapabilities":{},
+            "io.modelcontextprotocol/clientCapabilities":capabilities(apps),
             "io.modelcontextprotocol/clientInfo":client(),
         });
     }
     json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})
 }
 
-pub(super) fn initialize() -> Value {
+pub(super) fn initialize(apps: bool) -> Value {
     request(
         INIT,
         "initialize",
         json!({
-            "protocolVersion":LEGACY_VERSIONS[0],"capabilities":{},"clientInfo":client(),
+            "protocolVersion":LEGACY_VERSIONS[0],"capabilities":capabilities(apps),"clientInfo":client(),
         }),
         false,
+        apps,
     )
 }
 
-pub(super) fn cancelled(id: i64, modern: bool) -> Value {
+pub(super) fn cancelled(id: i64, modern: bool, apps: bool) -> Value {
     let mut value = request(
         id,
         "notifications/cancelled",
         json!({"requestId":id}),
         modern,
+        apps,
     );
     value.as_object_mut().expect("envelope").remove("id");
     value
@@ -55,6 +65,7 @@ pub(super) type Reply = Result<Value, Error>;
 pub(super) enum Packet {
     Reply(i64, Reply),
     Request(Value, String),
+    CatalogChanged,
     Notification,
 }
 
@@ -79,8 +90,19 @@ struct Envelope {
 }
 
 pub(super) fn decode(bytes: &[u8]) -> Result<Packet, ApiError> {
+    decode_for(bytes, false)
+}
+
+pub(super) fn decode_for(bytes: &[u8], apps: bool) -> Result<Packet, ApiError> {
     let bad = || ApiError::mcp("protocol");
-    let message: Envelope = serde_json::from_slice(bytes).map_err(|_| bad())?;
+    // The descriptor and resource used for a grant must not have duplicate
+    // keys, even if the second spelling uses JSON escapes.
+    let message: Envelope = if apps {
+        let v = crate::connections::parse_mcp_json(bytes).map_err(|_| bad())?;
+        serde_json::from_value(v).map_err(|_| bad())?
+    } else {
+        serde_json::from_slice(bytes).map_err(|_| bad())?
+    };
     if message.jsonrpc != "2.0" {
         return Err(bad());
     }
@@ -93,6 +115,13 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Packet, ApiError> {
             return Err(bad());
         }
         return match message.id {
+            None if matches!(
+                method.as_str(),
+                "notifications/tools/list_changed" | "notifications/resources/list_changed"
+            ) =>
+            {
+                Ok(Packet::CatalogChanged)
+            }
             None => Ok(Packet::Notification),
             Some(id) if id.is_string() || id.is_i64() => Ok(Packet::Request(id, method)),
             _ => Err(bad()),

@@ -1,5 +1,7 @@
 //! MCP stdio(S5-5): 소유 python3 fixture 서버로 initialize·목록·호출, 환경 허용 목록·비밀 가림,
 //! 실행 전 검사(표지 파일이 생기지 않음), 스트림 닫기 → 프로세스 그룹 종료, 저장소 파일 출처의 검토·명령 일치.
+#[path = "support/mcp_window_stdio.rs"]
+mod app_view;
 #[path = "support/mcp_modern_stdio.rs"]
 mod modern;
 mod support;
@@ -52,6 +54,7 @@ async fn ask(lines: &mut Lines, input: McpInput) -> Value {
         | McpInput::Call { id, .. }
         | McpInput::Read { id, .. }
         | McpInput::GetPrompt { id, .. }
+        | McpInput::View { id, .. }
         | McpInput::Cancel { id } => id.clone(),
     };
     lines
