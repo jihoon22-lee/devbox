@@ -331,6 +331,7 @@ fn every_event_comes_in_as_a_line() {
         ),
         (
             Event::Work(Some(vec![ChatWork {
+                can_cancel: None,
                 subagent: false,
                 id: s("w"),
                 command: s("c"),
@@ -344,6 +345,7 @@ fn every_event_comes_in_as_a_line() {
         ),
         (
             Event::Work(Some(vec![ChatWork {
+                can_cancel: None,
                 subagent: false,
                 id: s("w"),
                 command: s("c"),

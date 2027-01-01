@@ -148,7 +148,10 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
             s.runs.summary(p).await
         })
         .register::<devbox_runtime::RuntimeRuns, _, _>(|s, _, p| async move {
-            if crate::older_client::OLDER.try_with(|v| *v).unwrap_or(false) {
+            if crate::older_client::VIEWER
+                .try_with(|v| v.older)
+                .unwrap_or(false)
+            {
                 s.runs.project_runs(p).await
             } else {
                 s.runs.runs(p).await
@@ -223,6 +226,15 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
             s.folders.patch(p).await
         });
     let router = router
+        .register::<devbox_agents::TaskAttention, _, _>(|s, _, p| async move {
+            s.agents.attention(p).await
+        })
+        .register::<devbox_agents::AgentsSnooze, _, _>(
+            |s, _, p| async move { s.agents.snooze(p).await },
+        )
+        .register::<devbox_agents::AgentsMarkRead, _, _>(|s, _, p| async move {
+            s.agents.mark_read(p).await
+        })
         .register::<devbox_agents::AgentsPresets, _, _>(|s, _, p| async move {
             s.agents.presets(p).await
         })
@@ -287,7 +299,14 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
             |s, _, p| async move { s.agents.start(p).await },
         )
         .register::<devbox_agents::AgentsListMethod, _, _>(|s, _, p| async move {
-            s.agents.list(p).await
+            if crate::older_client::VIEWER
+                .try_with(|v| v.app)
+                .unwrap_or(false)
+            {
+                s.agents.list_with_inbox(p).await
+            } else {
+                s.agents.list(p).await
+            }
         })
         .register::<devbox_agents::AgentsGet, _, _>(
             |s, _, p| async move { s.agents.get(&p.id).await },
@@ -486,6 +505,56 @@ mod tests {
             .expect_err("no query targets");
         assert_eq!(err.error.code, "invalid_params");
         assert_eq!(services.db.rev(), revision);
+    }
+
+    #[tokio::test]
+    async fn inbox_metadata_is_joined_only_for_the_renderers_list() {
+        use crate::older_client::{VIEWER, Viewer};
+        let temp = tempfile::tempdir().expect("owned home");
+        let services = crate::build_services_for_test(temp.path());
+        let router = super::router(services);
+        let read = || async {
+            let answer = router
+                .dispatch(
+                    "agents.list",
+                    devbox_protocol::Ctx {
+                        channel: 1,
+                        cancel: tokio_util::sync::CancellationToken::new(),
+                        streams: None,
+                    },
+                    serde_json::value::RawValue::from_string("{}".into()).expect("params"),
+                )
+                .await
+                .expect("list");
+            serde_json::from_str::<devbox_agents::AgentsList>(answer.get())
+                .expect("typed result")
+                .inbox
+        };
+        let (renderer, cli, older) = tokio::join!(
+            VIEWER.scope(
+                Viewer {
+                    older: false,
+                    app: true
+                },
+                read()
+            ),
+            VIEWER.scope(
+                Viewer {
+                    older: false,
+                    app: false
+                },
+                read()
+            ),
+            VIEWER.scope(
+                Viewer {
+                    older: true,
+                    app: false
+                },
+                read()
+            )
+        );
+        assert_eq!(renderer, Some(vec![]));
+        assert!(cli.is_none() && older.is_none() && read().await.is_none());
     }
 
     #[test]

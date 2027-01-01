@@ -79,6 +79,14 @@ pub fn parse_plugin_event(source: HookSource, payload: &str) -> Vec<AgentEvent> 
         .collect();
     events.push(match report.event {
         PluginEventKind::Working => AgentEvent::PromptSubmitted,
+        PluginEventKind::Idle
+            if report
+                .message
+                .as_deref()
+                .is_none_or(|m| m.trim().is_empty()) =>
+        {
+            AgentEvent::Standby
+        }
         PluginEventKind::Idle => AgentEvent::TurnComplete {
             message: report.message,
         },
@@ -135,10 +143,7 @@ mod tests {
             opencode(r#"{"v":1,"event":"working"}"#),
             [E::PromptSubmitted]
         );
-        assert_eq!(
-            opencode(r#"{"v":1,"event":"idle"}"#),
-            [E::TurnComplete { message: None }]
-        );
+        assert_eq!(opencode(r#"{"v":1,"event":"idle"}"#), [E::Standby]);
         assert_eq!(
             opencode(r#"{"v":1,"event":"needsInput","message":"bash"}"#),
             [E::NeedsInput {
@@ -171,7 +176,7 @@ mod tests {
         );
         assert_eq!(
             parse_plugin_event(HookSource::Pi, r#"{"v":1,"event":"idle"}"#),
-            [E::TurnComplete { message: None }]
+            [E::Standby]
         );
         // Only the plugin sources report this way.
         for source in [

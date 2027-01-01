@@ -15,6 +15,7 @@ import s from "./AgentGrid.module.css";
 import { AgentStateMark } from "./AgentStateMark";
 import { QueryError } from "./detail/QueryError";
 import { useAgentsData } from "./hooks";
+import { displayedState, inboxLabel } from "./inbox";
 import { type AgentTask, attentionNote, filterTasks, isAgentFilterActive, isChat, taskPlace, toolLabel } from "./model";
 import { useAgentsUi } from "./ui";
 
@@ -49,7 +50,7 @@ function Tile({
     resize.observe(el);
     return () => resize.disconnect();
   }, []);
-  const note = attentionNote(task);
+  const note = [inboxLabel(task), attentionNote(task)].filter(Boolean).join(" · ");
   const statParts: string[] = [];
   if (stat && stat.ahead > 0) statParts.push(`커밋 ${stat.ahead}`);
   if (stat && (stat.added > 0 || stat.removed > 0)) statParts.push(`+${stat.added} −${stat.removed}`);
@@ -76,7 +77,7 @@ function Tile({
         <span className={s.caption}>
           <span className={s.heading}>
             <strong>{task.title}</strong>
-            <AgentStateMark id={`${id}-state`} state={task.state} firstInstruction={task.firstInstruction} />
+            <AgentStateMark id={`${id}-state`} state={displayedState(task)} firstInstruction={task.firstInstruction} />
           </span>
           {note && (
             <span id={`${id}-note`} className={s.note} title={note}>

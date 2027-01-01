@@ -76,6 +76,8 @@ pub(super) enum Message {
 
 /// What one `session/update` says, as far as it is acted on.
 pub(super) enum Update {
+    Subagent(Fields),
+    SessionMessage(Fields),
     Chunk {
         voice: Voice,
         message: Option<String>,
@@ -198,6 +200,8 @@ fn update(mut fields: Fields) -> Option<Update> {
         })
     };
     match kind.as_str() {
+        "subagent_update" => Some(Update::Subagent(fields)),
+        "session_message" | "session_message_chunk" => Some(Update::SessionMessage(fields)),
         "agent_message_chunk" => chunk(Voice::Answer),
         "agent_thought_chunk" => chunk(Voice::Thinking),
         "tool_call" => Some(Update::Call(Box::new(call(&fields, true)?))),

@@ -310,6 +310,7 @@ impl Session {
     fn card(&mut self, step: &mut Step, key: String, id: String, turn: Option<String>, card: Card) {
         let mut body = ChatItemBody::Request(ChatRequest {
             id: key.clone(),
+            requester: None,
             about: card.about,
             ask: card.ask,
             answers: card.answers,

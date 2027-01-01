@@ -25,7 +25,11 @@ pub(crate) fn compatible(
 
 // Queries run directly in the connection task. Limit the compatibility
 // selection to that request, including when other clients share this daemon.
-tokio::task_local!(pub(crate) static OLDER: bool);
+pub(crate) struct Viewer {
+    pub older: bool,
+    pub app: bool,
+}
+tokio::task_local!(pub(crate) static VIEWER: Viewer);
 
 /// Differs from the daemon's version and precedes 1.1. An unreadable version counts as older.
 pub(crate) fn is_older(version: &str, daemon: &str) -> bool {

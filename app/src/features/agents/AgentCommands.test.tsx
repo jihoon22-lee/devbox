@@ -11,6 +11,7 @@ import { resetWorkbench, useWorkbench } from "../../workbench/store";
 import { ProjectWire } from "../projects/test-wire";
 import { AgentCommands } from "./AgentCommands";
 import { feedOf } from "./chat/feed";
+import { useRequested } from "./chat/requested";
 import { StatusLine } from "./chat/StatusLine";
 import { offerStop } from "./chat/stop";
 import type { AgentTask, ToolProfile } from "./model";
@@ -100,7 +101,7 @@ test("commands_are_the_same_in_three_places", () => {
   render(commands());
   const stop = receiveMainNavigation(vi.fn(), vi.fn());
   try {
-    expect(labels()).toEqual(["새 에이전트 작업", "다음 입력 대기"]);
+    expect(labels()).toEqual(["새 에이전트 작업", "다음 요청이나 새 결과"]);
     expect(inPopout).toEqual(labels());
     named.forEach((id, index) => {
       const sent = requests.slice(index * 2, index * 2 + 2);
@@ -545,4 +546,26 @@ describe("[중단] by its key and from the palette", () => {
     expect(key(shell)).toBe(true);
     expect(stop).not.toHaveBeenCalled();
   });
+});
+
+test("the shortcut targets the live request position even when another sibling was notified", () => {
+  data.tasks = [
+    {
+      ...chatTask("a", "waiting"),
+      attention: { kind: "input", atMs: 4, seq: 1, request: 21, message: "새 권한 확인" },
+    },
+  ];
+  function Position() {
+    const row = useRequested("a");
+    return <output>{row?.position}</output>;
+  }
+  render(
+    <>
+      {commands()}
+      <Position />
+    </>,
+  );
+  fireEvent.keyDown(window, { code: "KeyJ", ctrlKey: true, shiftKey: true });
+  expect(screen.getByText("21")).toBeInTheDocument();
+  act(() => resetWorkbench());
 });

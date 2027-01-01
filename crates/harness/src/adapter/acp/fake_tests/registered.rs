@@ -72,6 +72,7 @@ fn a_conversation_needs_nothing_but_the_protocol() {
         run.wrote[0]["params"]["clientCapabilities"],
         json!({
             "elicitation": {"form": {}},
+            "subagents": {},
             "fs": {"readTextFile": false, "writeTextFile": false},
             "terminal": false,
         })

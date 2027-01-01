@@ -10,7 +10,7 @@ import {
 } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { usePageVisible } from "../shell/visibility";
-import { readAgentList } from "./agentPages";
+import { readAgentList, readAttention } from "./agentPages";
 import { type RpcClient, RpcError } from "./client";
 import { METHOD_INFO, type Methods, type Topics } from "./gen/rpc";
 import { type MutationAttempt, mutationOptions, newAttempt, resultUncertain } from "./mutationAttempt";
@@ -105,23 +105,27 @@ export function useRpcQuery<M extends QueryMethod>(
     queryFn: ({ signal }) =>
       method === "agents.list"
         ? (readAgentList(client, params as Methods["agents.list"]["params"], signal) as Promise<Methods[M]["result"]>)
-        : method === "terminal.list"
-          ? (readTerminalList(client, params as Methods["terminal.list"]["params"], signal) as Promise<
+        : method === "agents.attention"
+          ? (readAttention(client, params as Methods["agents.attention"]["params"], signal) as Promise<
               Methods[M]["result"]
             >)
-          : method === "runtime.list"
-            ? (readRuntimeList(client, params as Methods["runtime.list"]["params"], signal) as Promise<
+          : method === "terminal.list"
+            ? (readTerminalList(client, params as Methods["terminal.list"]["params"], signal) as Promise<
                 Methods[M]["result"]
               >)
-            : method === "runtime.overview"
-              ? (readOverview(client, params as Methods["runtime.overview"]["params"], signal) as Promise<
+            : method === "runtime.list"
+              ? (readRuntimeList(client, params as Methods["runtime.list"]["params"], signal) as Promise<
                   Methods[M]["result"]
                 >)
-              : method === "observe.problems"
-                ? (readProblemPages(client, params as Methods["observe.problems"]["params"], signal) as Promise<
+              : method === "runtime.overview"
+                ? (readOverview(client, params as Methods["runtime.overview"]["params"], signal) as Promise<
                     Methods[M]["result"]
                   >)
-                : client.call(method, params, { signal }),
+                : method === "observe.problems"
+                  ? (readProblemPages(client, params as Methods["observe.problems"]["params"], signal) as Promise<
+                      Methods[M]["result"]
+                    >)
+                  : client.call(method, params, { signal }),
   });
 }
 export type MutationIntent = {

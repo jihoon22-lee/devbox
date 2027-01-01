@@ -19,7 +19,8 @@ export function repeatDraft(task: AgentTask): AgentDraft {
   };
 }
 /** The waiting task after the one in the active pane, set while the main window's commands are mounted. */
-export const agentCursor: { next?: () => string | undefined } = {};
+export const agentCursor: { next?: () => string | undefined; position?: (id: string) => number | null | undefined } =
+  {};
 
 export const useAgentsUi = create<{
   creating: boolean;

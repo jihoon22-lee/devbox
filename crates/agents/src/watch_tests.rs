@@ -392,7 +392,7 @@ async fn codex_resumed_ready_screen_sets_idle_once_quiet() {
     let shown = idle.attention.clone().expect("attention");
     assert_eq!(
         (shown.kind.as_str(), shown.message.as_str()),
-        ("idle", "다음 지시를 기다립니다")
+        ("estimatedIdle", "다음 지시를 기다립니다")
     );
     assert!(!watched.binding().await.resumed_session, "judged once");
     // The same screen later changes nothing more.

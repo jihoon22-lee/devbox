@@ -96,6 +96,7 @@ fn a_command_is_asked_and_answered() {
         assert!(step.writes.is_empty());
         let request = ChatRequest {
             id: format!("g1-{at}"),
+            requester: None,
             about: Some("u/c".into()),
             ask: ChatAsk::Permission {
                 action: PermissionAction::Command,

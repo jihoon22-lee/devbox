@@ -500,7 +500,11 @@ async fn handle(
             let older = state.older;
             let receipt_errors = state.receipt_errors;
             let tracker = d.dedupe.tracker.clone();
-            tracker.spawn(crate::older_client::OLDER.scope(older, async move {
+            let viewer = crate::older_client::Viewer {
+                older,
+                app: crate::app_only::is_app(ch, state.client, &d.services.paths.instance),
+            };
+            tracker.spawn(crate::older_client::VIEWER.scope(viewer, async move {
                 let result = d
                     .dedupe
                     .dispatch(

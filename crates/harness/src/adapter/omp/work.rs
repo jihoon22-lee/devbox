@@ -138,6 +138,7 @@ impl Job {
             command,
             turn: self.call.turn.clone(),
             process,
+            can_cancel: None,
             subagent: self.call.name == "task",
         }
     }

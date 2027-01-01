@@ -8,7 +8,7 @@ use crate::{
 };
 use devbox_harness::adapter::TurnEnd;
 use devbox_protocol::{Done, Internal};
-use rusqlite::{Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -55,7 +55,7 @@ impl Outcome<'_> {
         mark: &str,
         at_ms: i64,
     ) -> rusqlite::Result<bool> {
-        Ok(tx.execute(
+        let inserted = tx.execute(
             "INSERT INTO agents_news(parent,number,task,generation,turn,answer,what,mark,at_ms)
              SELECT parent,number,task,?3,?4,?5,?6,?7,?8 FROM agents_children
              WHERE parent=?1 AND task=?2 AND state='bound'
@@ -70,7 +70,17 @@ impl Outcome<'_> {
                 format!("{}:{mark}", self.generation),
                 at_ms
             ],
-        )? == 1)
+        )? == 1;
+        if inserted && matches!(what, "finished" | "failed") {
+            let receipt = format!("news:{}", tx.last_insert_rowid());
+            let outcome = if what == "failed" {
+                "failed"
+            } else {
+                "pending"
+            };
+            crate::inbox::remember_result(tx, self.task, &receipt, at_ms, outcome)?;
+        }
+        Ok(inserted)
     }
 }
 
@@ -133,12 +143,31 @@ pub(crate) fn recovered(
             return Ok(());
         }
     }
+    let current_receipt = tx
+        .prepare_cached(
+            "SELECT id FROM agents_news n JOIN agents_attention a ON a.task=n.task
+        WHERE n.task=?1 AND n.generation=?2 AND n.turn=?3 AND a.result_mark=('news:'||n.id)",
+        )?
+        .query_row(params![chat.id, generation, turn], |row| {
+            row.get::<_, i64>(0)
+        })
+        .optional()?;
     let changed = tx.execute(
         "INSERT OR REPLACE INTO agents_news(parent,number,task,generation,turn,answer,what,mark,at_ms)
          SELECT parent,number,task,generation,turn,?4,what,mark,at_ms FROM agents_news
          WHERE task=?1 AND generation=?2 AND turn=?3",
         params![chat.id, generation, turn, key],
     )?;
+    if changed > 0
+        && let Some(previous) = current_receipt
+    {
+        tx.execute(
+            "UPDATE agents_attention SET result_mark=('news:' || ?2),
+            outcome=CASE WHEN outcome='pending' THEN 'result' ELSE outcome END
+            WHERE task=?1 AND result_mark=('news:' || ?3)",
+            params![chat.id, tx.last_insert_rowid(), previous],
+        )?;
+    }
     chat.record.new_child_news |= changed > 0;
     Ok(())
 }

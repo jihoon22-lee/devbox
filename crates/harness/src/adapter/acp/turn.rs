@@ -98,6 +98,7 @@ impl Session {
             return;
         }
         self.stop_lost(id);
+        self.child_cancel_lost(step, id);
         let sent = &self.state.turns.sent;
         let at = sent.iter().position(|sent| sent.write == id);
         let answered = self.answer_lost(id);
@@ -242,6 +243,8 @@ impl Session {
 
     pub(super) fn update(&mut self, step: &mut Step, update: Update) {
         match update {
+            // Handled on the live connection only. A history import has no child sessions.
+            Update::Subagent(_) | Update::SessionMessage(_) => {}
             Update::Chunk {
                 voice,
                 message,

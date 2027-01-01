@@ -10,6 +10,7 @@ mod error;
 mod history;
 pub mod hooks;
 mod import;
+mod inbox;
 pub mod model;
 pub mod opencode_config;
 mod past;
@@ -103,6 +104,9 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("agents_9.sql"),
     },
 ];
+method!(pub TaskAttention = "agents.attention", query, ListAgents => task_info::TaskInbox, AgentsError);
+method!(pub AgentsSnooze = "agents.snooze", mutation, task_info::SnoozeTask => devbox_protocol::Done, AgentsError);
+method!(pub AgentsMarkRead = "agents.mark_read", mutation, task_info::MarkRead => devbox_protocol::Done, AgentsError);
 method!(pub AgentsPresets = "agents.presets", query, NoParams => AgentPresets, AgentsError);
 method!(pub AgentsPresetSave = "agents.preset_save", mutation, SavePreset => AgentPreset, AgentsError);
 method!(pub AgentsPresetDelete = "agents.preset_delete", mutation(reversible), DeletePreset => devbox_protocol::Done, AgentsError);
@@ -172,6 +176,9 @@ topic!(pub AgentsHistoryDeletedTopic = "agents.history_deleted", DeletedIds);
 topic!(pub AgentsChangedTopic = "agents.changed", AgentsChanged);
 topic!(pub AgentsAttentionTopic = "agents.attention", AgentsAttention);
 pub fn export<X: Exporter>(e: &mut X) {
+    e.method::<TaskAttention>();
+    e.method::<AgentsSnooze>();
+    e.method::<AgentsMarkRead>();
     e.method::<AgentsPresets>();
     e.method::<AgentsPresetSave>();
     e.method::<AgentsPresetDelete>();

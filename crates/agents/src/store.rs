@@ -130,6 +130,7 @@ pub fn put(tx: &Transaction<'_>, task: &AgentTask) -> rusqlite::Result<()> {
     let state = serde_json::to_string(&task.state)
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
     tx.execute("INSERT INTO agents_tasks(id,project_id,state,updated_ms,closed_ms,body) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id,state=excluded.state,updated_ms=excluded.updated_ms,closed_ms=excluded.closed_ms,body=excluded.body", params![task.id,task.project_id,state.trim_matches('"'),task.updated_ms,task.closed_ms,body])?;
+    crate::inbox::wake(tx, task)?;
     Ok(())
 }
 

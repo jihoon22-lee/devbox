@@ -143,3 +143,40 @@ test("failed group offers sequential bulk resume for session_lost tasks with par
   );
   expect(await screen.findByRole("alert")).toHaveTextContent("끊긴 작업 2개 중 1개를 재개하지 못했습니다.");
 });
+
+test("the task menu defers the exact occurrence and offers reading only for results", async () => {
+  const wire = await setup(projects, [task("b", "idle"), task("ask", "waiting")]);
+  await waitFor(() => expect(wire.requests("agents.attention")).toHaveLength(1));
+  const shared = {
+    atMs: 10,
+    request: null,
+    requester: null,
+    parentId: null,
+    newsId: null,
+    untilMs: null,
+    unread: true,
+  };
+  await act(async () =>
+    wire.reply("agents.attention", {
+      rev: "1",
+      items: [
+        { ...shared, id: "b", kind: "result", mark: "only-b" },
+        { ...shared, id: "ask", kind: "request", mark: "only-ask" },
+      ],
+    }),
+  );
+  await screen.findByRole("region", { name: "새 결과" });
+  await userEvent.click(screen.getByRole("button", { name: "작업 ask 메뉴" }));
+  expect(screen.queryByRole("menuitem", { name: "결과 읽음" })).toBeNull();
+  const before = Date.now();
+  await userEvent.click(await screen.findByRole("menuitem", { name: "30분 미루기" }));
+  await waitFor(() => expect(wire.requests("agents.snooze")).toHaveLength(1));
+  const params = wire.requests("agents.snooze")[0]!.params as { id: string; mark: string; untilMs: number };
+  expect(params).toMatchObject({ id: "ask", mark: "only-ask" });
+  expect(params.untilMs).toBeGreaterThanOrEqual(before + 1800000);
+  expect(params.untilMs).toBeLessThanOrEqual(Date.now() + 1800000);
+  await act(async () => wire.reply("agents.snooze", { rev: "2" }));
+  await userEvent.click(screen.getByRole("button", { name: "작업 b 메뉴" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "결과 읽음" }));
+  await waitFor(() => expect(wire.requests("agents.mark_read")[0]?.params).toEqual({ id: "b", mark: "only-b" }));
+});

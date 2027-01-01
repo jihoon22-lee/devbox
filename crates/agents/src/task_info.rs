@@ -20,11 +20,29 @@ pub struct AttentionItem {
     pub mark: String,
     pub kind: AttentionKind,
     pub at_ms: i64,
+    pub seq: Option<u64>,
     pub request: Option<u64>,
     pub requester: Option<String>,
     pub until_ms: Option<i64>,
     pub unread: bool,
     pub news_id: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+pub struct AgentsList {
+    /// Same transaction as the task page. Missing on older daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub inbox: Option<Vec<AttentionItem>>,
+    pub rev: String,
+    pub items: Vec<crate::AgentTask>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "nextAfterId"
+    )]
+    #[ts(optional)]
+    pub next_after_id: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, TS)]

@@ -63,6 +63,7 @@ pub(super) fn option(value: &str) -> FieldOption {
 pub(super) fn permission(files: Vec<ChatFile>) -> ChatRequest {
     ChatRequest {
         id: "r1".into(),
+        requester: None,
         about: Some("i1".into()),
         ask: ChatAsk::Permission {
             action: PermissionAction::Files,

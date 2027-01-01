@@ -256,7 +256,7 @@ fn claude_resume_without_prompt_becomes_idle_on_session_start() {
             let shown = idle.attention.clone().expect("attention");
             assert_eq!(
                 (shown.kind.as_str(), shown.message.as_str()),
-                ("idle", "다음 지시를 기다립니다")
+                ("standby", "다음 지시를 기다립니다")
             );
             assert!(!f.binding().await.resumed_session);
             // Judged once: a later start of the session changes nothing.
@@ -393,7 +393,7 @@ fn unsent_send_after_resume_restores_the_ready_marker() {
             let shown = idle.attention.clone().expect("attention");
             assert_eq!(
                 (shown.kind.as_str(), shown.message.as_str()),
-                ("idle", "다음 지시를 기다립니다")
+                ("estimatedIdle", "다음 지시를 기다립니다")
             );
             assert!(!f.binding().await.resumed_session);
             f.ready().await;

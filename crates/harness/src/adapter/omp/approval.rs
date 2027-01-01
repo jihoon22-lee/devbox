@@ -253,6 +253,7 @@ fn scope(tool: &str, tier: Option<Tier>) -> &'static str {
 fn cut(ask: &ChatAsk) -> bool {
     let mut body = ChatItemBody::Request(ChatRequest {
         id: String::new(),
+        requester: None,
         about: None,
         ask: ask.clone(),
         answers: Vec::new(),

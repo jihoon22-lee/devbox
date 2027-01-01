@@ -527,6 +527,7 @@ async fn old_features_keep_current_static_rules_for_new_work() {
             command: "task".into(),
             turn: None,
             process: !subagent,
+            can_cancel: None,
             subagent,
         };
         f.apply("a", vec![event(Event::Work(Some(vec![work])))])

@@ -49,6 +49,19 @@ async fn a_quiet_prompt_ends_a_turn_whose_report_proved_nothing() {
         let task = watched.task().await;
         assert_eq!(task.state, AgentState::Idle);
         assert_eq!(
+            task.attention.as_ref().expect("screen").kind,
+            "estimatedIdle"
+        );
+        assert!(
+            watched
+                .svc
+                .attention(crate::ListAgents::default())
+                .await
+                .expect("inbox")
+                .items
+                .is_empty()
+        );
+        assert_eq!(
             task.attention.expect("notice").message,
             "다음 지시를 기다립니다"
         );

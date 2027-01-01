@@ -21,7 +21,7 @@ const FOLD = "work";
 const PRESSED = "work:";
 
 /** One piece of work, and the way to end it. */
-function Work({ feed, work: { id, command } }: { feed: Feed; work: ChatWork }) {
+function Work({ feed, work: { id, command, canCancel } }: { feed: Feed; work: ChatWork }) {
   const generation = useConversation(feed, (now) => now.generation);
   const interrupt = useRpcMutation("agents.interrupt");
   const { state } = useRpcSession();
@@ -44,7 +44,7 @@ function Work({ feed, work: { id, command } }: { feed: Feed; work: ChatWork }) {
         el.closest("section")?.querySelector<HTMLElement>("[aria-expanded]")?.focus();
     };
   }, []);
-  const off = ending || state !== "ready" || generation === undefined;
+  const off = canCancel === false || ending || state !== "ready" || generation === undefined;
   const end = () => {
     if (off) return;
     const at = Date.now();
@@ -60,9 +60,13 @@ function Work({ feed, work: { id, command } }: { feed: Feed; work: ChatWork }) {
           {firstLine(commandLine(command))}
         </span>
         {/* Not `disabled`, which takes the focus away. */}
-        <Button size="sm" aria-disabled={off || undefined} onClick={end}>
-          {ending ? "끝내는 중…" : "끝내기"}
-        </Button>
+        {canCancel === false ? (
+          <small>개별 중단 미지원</small>
+        ) : (
+          <Button size="sm" aria-disabled={off || undefined} onClick={end}>
+            {ending ? "끝내는 중…" : canCancel ? "하위 작업 중단" : "끝내기"}
+          </Button>
+        )}
       </div>
       {pressed?.failure && (
         <p role="alert">{messageText(pressed.failure.code, pressed.failure.detail, pressed.failure.diagnosticId)}</p>

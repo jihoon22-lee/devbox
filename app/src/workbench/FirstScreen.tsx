@@ -1,8 +1,10 @@
 import { Bot, SquareTerminal } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef } from "react";
 import { useAgentData } from "../features/agents/AgentData";
+import { askForRequest } from "../features/agents/chat/requested";
 import { QueryError } from "../features/agents/detail/QueryError";
 import { inOneLine } from "../features/agents/history/historyText";
+import { displayedState, inboxLabel } from "../features/agents/inbox";
 import { stateLabel } from "../features/agents/model";
 import { useAgentsUi } from "../features/agents/ui";
 import { createNote } from "../features/notes/actions";
@@ -50,13 +52,20 @@ function Items({
           const Icon = target.kind === "agent" ? Bot : SquareTerminal;
           return (
             <li key={targetKey(target)}>
-              <button type="button" className={s.row} onClick={() => openTarget(target)}>
+              <button
+                type="button"
+                className={s.row}
+                onClick={() => {
+                  const position = task?.inbox?.request ?? task?.attention?.request;
+                  if (openTarget(target) && task && position != null) askForRequest(task.id, position);
+                }}
+              >
                 <span className={s.icon} aria-hidden="true">
                   <Icon size={14} />
                 </span>
                 <span className={s.title}>{name}</span> {project && <span>{project}</span>}{" "}
-                {task && <span>{stateLabel(task.state, task.firstInstruction)}</span>}{" "}
-                <span>{relativeTime(atMs, now)}</span>
+                {task && <span>{inboxLabel(task) ?? stateLabel(displayedState(task), task.firstInstruction)}</span>}{" "}
+                {!task?.inbox?.untilMs && <span>{relativeTime(atMs, now)}</span>}
               </button>
             </li>
           );
@@ -79,7 +88,7 @@ export function FirstScreen({ id }: { id?: string }) {
   const client = useRpc();
   const agents = useAgentData();
   const shells = useSessions({ poll: false });
-  const { waiting, recent } = firstItems(agents.tasks, shells.items);
+  const { waiting, results, failed, snoozed, recent } = firstItems(agents.tasks, shells.items);
   const shown = waiting.slice(0, WAITING_SHOWN);
   const shared = useOptionalProjectData();
   const own = useProjectList(!shared && recent.some((item) => !!item.session));
@@ -100,12 +109,48 @@ export function FirstScreen({ id }: { id?: string }) {
       <QueryError query={agents.list} />
       <Items
         {...rows}
-        title="입력 대기"
+        title="답할 일"
         items={shown}
         more={
           waiting.length > WAITING_SHOWN && (
             <Button size="sm" variant="ghost" onClick={() => goSection("/agents")}>
               에이전트 목록 보기
+            </Button>
+          )
+        }
+      />
+      <Items
+        {...rows}
+        title="새 결과"
+        items={results.slice(0, WAITING_SHOWN)}
+        more={
+          results.length > WAITING_SHOWN && (
+            <Button size="sm" variant="ghost" onClick={() => goSection("/agents")}>
+              결과 더 보기
+            </Button>
+          )
+        }
+      />
+      <Items
+        {...rows}
+        title="실패"
+        items={failed.slice(0, WAITING_SHOWN)}
+        more={
+          failed.length > WAITING_SHOWN && (
+            <Button size="sm" variant="ghost" onClick={() => goSection("/agents")}>
+              실패 더 보기
+            </Button>
+          )
+        }
+      />
+      <Items
+        {...rows}
+        title="미룬 작업"
+        items={snoozed.slice(0, WAITING_SHOWN)}
+        more={
+          snoozed.length > WAITING_SHOWN && (
+            <Button size="sm" variant="ghost" onClick={() => goSection("/agents")}>
+              미룬 작업 더 보기
             </Button>
           )
         }

@@ -10,6 +10,7 @@ import { useWorkbench } from "../../workbench/store";
 import { useAgentData } from "./AgentData";
 import { askForRequest } from "./chat/requested";
 import { canStop, stopHere } from "./chat/stop";
+import { displayedState } from "./inbox";
 import { IMPORT } from "./limits";
 import { nextWaiting, stateLabel, type ToolProfile, toolLabel } from "./model";
 import { NewTaskDialog } from "./NewTaskDialog";
@@ -50,7 +51,12 @@ export function AgentCommands({
       const active = activePane(useWorkbench.getState().layout);
       return nextWaiting(groups.current, active?.kind === "agent" ? active.id : undefined);
     };
+    agentCursor.position = (id) => {
+      const row = groups.current.find((g) => g.key === "attention")?.items.find((t) => t.id === id);
+      return row ? (row.inbox?.request ?? row.attention?.request) : null;
+    };
     return () => {
+      agentCursor.position = undefined;
       agentCursor.next = undefined;
     };
   }, [forward]);
@@ -72,13 +78,14 @@ export function AgentCommands({
         ctrl: true,
         shift: true,
         scope: "app",
-        label: "다음 입력 대기",
+        label: "다음 요청이나 새 결과",
         run: () => {
           if (forward) return forward("agents.nextWaiting");
           const id = agentCursor.next?.();
           if (!id) return;
           look(id);
-          askForRequest(id);
+          const request = agentCursor.position?.(id);
+          if (request !== null) askForRequest(id, request);
         },
       },
       {
@@ -135,7 +142,7 @@ export function AgentCommands({
     for (const task of forward ? [] : data.tasks) {
       if (task.state === "closed") continue;
       const { id: taskId, title, profile } = task;
-      const state = stateLabel(task.state, task.firstInstruction);
+      const state = stateLabel(displayedState(task), task.firstInstruction);
       const cached = cache.current[index];
       if (
         cached?.taskId === taskId &&

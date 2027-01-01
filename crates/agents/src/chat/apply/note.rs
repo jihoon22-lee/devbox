@@ -208,14 +208,18 @@ impl Applying<'_, '_> {
         };
         Ok(match &over.end {
             // A quiet turn that already runs does not hide how the one before it ended.
-            TurnEnd::Completed | TurnEnd::Quiet
+            TurnEnd::Completed
                 if state == AgentState::Idle
                     || (state == AgentState::Running && self.runs_quietly()) =>
             {
-                let answer = chats::last_answer(self.tx, &self.chat.id, &over.turn)?;
+                let answer = chats::last_answer_in(
+                    self.tx,
+                    &self.chat.id,
+                    &over.turn,
+                    Some(self.chat.generation),
+                )?;
                 let line = answer.as_deref().and_then(first_line);
-                let message = line.unwrap_or("다음 지시를 기다립니다");
-                Some(Note::new("idle", message, over.at_ms))
+                line.map(|message| Note::new("idle", message, over.at_ms))
             }
             TurnEnd::Failed { reason, message } => {
                 let why = match reason {

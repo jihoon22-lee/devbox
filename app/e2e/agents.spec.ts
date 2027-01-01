@@ -41,7 +41,7 @@ test("new task → approval in terminal → idle → instruct → diff → squas
   const arrival = await page.evaluateHandle(() => ({
     at: window
       .seen(() => {
-        const task = [...document.querySelectorAll('section[aria-label="입력·지시 대기"] button')].find(
+        const task = [...document.querySelectorAll('section[aria-label="답할 일"] button')].find(
           (node) => node.querySelector("strong")?.textContent === "Fix login",
         );
         return task && { root: task, text: "needs Bash", control: task };
@@ -50,7 +50,7 @@ test("new task → approval in terminal → idle → instruct → diff → squas
   }));
   const createdAt = Date.now();
   await page.getByRole("button", { name: "시작", exact: true }).click();
-  const group = page.getByRole("region", { name: "입력·지시 대기", exact: true });
+  const group = page.getByRole("region", { name: "답할 일", exact: true });
   const taskButton = group.getByRole("button").filter({ has: page.getByText("Fix login", { exact: true }) });
   await expect(taskButton).toBeVisible({ timeout: 10_000 });
   await expect(group.getByText("needs Bash", { exact: true })).toBeVisible({ timeout: 2000 });
@@ -155,4 +155,24 @@ test("grid previews select detail and the independent popout grid streams read-o
   await expect(page.locator('[data-pane-target^="agent:"][data-active]')).toContainText("Waiting one");
   expect(page.url()).toContain("gateway=");
   expect(page.url()).toContain("renderer=dom");
+});
+
+test("snooze survives reload without accepting the pending request", async ({ page, stack }) => {
+  const id = await stack.waitingAgent();
+  await page.goto(`/agents?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom`);
+  const menu = page.getByRole("button", { name: "Waiting one 메뉴", exact: true });
+  await menu.click();
+  await page.getByRole("menuitem", { name: "30분 미루기", exact: true }).click();
+  const deferred = page.locator('section[aria-label="미룬 작업"]').getByRole("button", { name: "Waiting one 메뉴" });
+  await expect(deferred).toBeVisible();
+  await page.reload();
+  await expect(deferred).toBeVisible();
+  expect((await stack.rpc("agents.get", { id })).state).toBe("waiting");
+  await deferred.click();
+  await page.getByRole("menuitem", { name: "미루기 해제", exact: true }).click();
+  await expect(
+    page.locator('section[aria-label="답할 일"]').getByRole("button", { name: "Waiting one 메뉴" }),
+  ).toBeVisible();
+  await page.keyboard.press("Control+Shift+J");
+  await expect(page.locator(`[data-pane-target="agent:${id}"][data-active]`)).toBeVisible();
 });

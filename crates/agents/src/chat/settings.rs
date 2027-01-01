@@ -119,7 +119,7 @@ pub(super) fn held(record: &ChatRecord) -> bool {
 }
 
 /// Whether a change waits for the user's answer about the folder.
-pub(super) fn asks_trust(record: &ChatRecord) -> bool {
+pub(crate) fn asks_trust(record: &ChatRecord) -> bool {
     record.pending.iter().any(|row| row.asks_trust)
 }
 

@@ -17,7 +17,7 @@ import {
 } from "./model";
 import { chatTask, profiles, task } from "./test-fixtures";
 
-test("urgency sorts waiting ahead of idle (oldest first), others newest and excludes closed after 24 hours", () => {
+test("urgency keeps requests separate from idle tasks, others newest and excludes closed after 24 hours", () => {
   const now = 100 * 3600_000;
   const groups = groupByUrgency(
     [
@@ -34,15 +34,16 @@ test("urgency sorts waiting ahead of idle (oldest first), others newest and excl
     now,
   );
   expect(groups.map((g) => [g.key, g.items.map((t) => t.id)])).toEqual([
-    ["attention", ["w", "i"]],
+    ["attention", ["w"]],
     ["failed", ["f"]],
     ["review", ["v"]],
     ["running", ["r2", "r"]],
     ["preparing", ["p"]],
+    ["idle", ["i"]],
     ["closed", ["c"]],
   ]);
   expect(nextWaiting(groups)).toBe("w");
-  expect(nextWaiting(groups, "w")).toBe("i");
+  expect(nextWaiting(groups, "w")).toBe("w");
   expect(nextWaiting(groups, "i")).toBe("w");
   expect(nextWaiting(groupByUrgency([task("r", "running", 1)], now))).toBeUndefined();
 });
@@ -75,10 +76,7 @@ test("filterTasks filters by project, profile, and state buckets", () => {
   expect(ids(unlinked)).toEqual(["free"]);
   expect(ids(all)).toHaveLength(mixed.length);
   expect(filterTasks(items, { ...DEFAULT_AGENT_FILTER, profile: "codex" }, all).map((t) => t.id)).toEqual(["a2", "b2"]);
-  expect(filterTasks(items, { ...DEFAULT_AGENT_FILTER, state: "attention" }, all).map((t) => t.id)).toEqual([
-    "a1",
-    "a2",
-  ]);
+  expect(filterTasks(items, { ...DEFAULT_AGENT_FILTER, state: "attention" }, all).map((t) => t.id)).toEqual(["a1"]);
   expect(filterTasks(items, { ...DEFAULT_AGENT_FILTER, state: "running" }, all).map((t) => t.id)).toEqual(["b1"]);
   expect(filterTasks(items, { ...DEFAULT_AGENT_FILTER, state: "failed" }, all).map((t) => t.id)).toEqual(["b3"]);
 });
@@ -97,10 +95,10 @@ test("chats_and_terminals_share_one_list", () => {
   expect(order(items)).toEqual([
     ["attention", "cli-wait"],
     ["attention", "chat-wait"],
-    ["attention", "chat-idle"],
     ["failed", "cli-fail"],
     ["running", "cli-run"],
     ["running", "chat-run"],
+    ["idle", "chat-idle"],
   ]);
   // The way it runs is no part of the order: with the two swapped every task keeps its place.
   const swapped = items.map((item) => ({ ...item, mode: item.mode === "chat" ? ("cli" as const) : ("chat" as const) }));
@@ -131,7 +129,7 @@ test("three_filters_meet", () => {
 test("counts attention and detects missing hooks of every hooked profile after 90 seconds", () => {
   expect(
     attentionCount([task("w", "waiting", 1), task("i", "idle", 1), task("f", "failed", 1), task("r", "running", 1)]),
-  ).toBe(3);
+  ).toBe(2);
   const missing = { ...task("r", "running", 0), sessionId: null, prompt: "fix it" };
   expect(hookMissing([missing], profiles, 90_000)).toBe(false);
   expect(hookMissing([missing], profiles, 90_001)).toBe(true);

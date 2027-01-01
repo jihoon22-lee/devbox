@@ -95,6 +95,7 @@ async fn batching_changes_neither_the_state_nor_the_alerts() {
     let quiet = || {
         vec![
             started("t"),
+            said("k", "t", false, "done"),
             completed("t"),
             tool_turn("q", true),
             completed("q"),
@@ -238,8 +239,7 @@ async fn the_actors_notices_say_what_happened() {
             N::EndedQuietly
         ]
     );
-    let note = f.task("a").await.attention.expect("note");
-    assert_eq!(note.kind, "idle");
+    assert!(f.task("a").await.attention.is_none());
 }
 
 #[tokio::test]

@@ -3,6 +3,9 @@ use devbox_core::Instance;
 use devbox_protocol::message::ClientKind;
 
 pub(crate) const APP_ONLY: &[&str] = &[
+    "agents.attention",
+    "agents.snooze",
+    "agents.mark_read",
     "agents.attach",
     "agents.attachment",
     "agents.attachments",
@@ -88,7 +91,7 @@ pub(crate) fn subscribes(
     !APP_ONLY_TOPICS.contains(&topic) || is_app(channel, client, instance)
 }
 
-fn is_app(channel: u32, client: Option<ClientKind>, instance: &Instance) -> bool {
+pub(crate) fn is_app(channel: u32, client: Option<ClientKind>, instance: &Instance) -> bool {
     match client {
         Some(ClientKind::App) => channel != 0,
         Some(ClientKind::Dev) => instance.as_str() == "dev" || instance.is_test(),

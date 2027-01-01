@@ -18,7 +18,11 @@ import { useAgentsUi } from "./ui";
 
 const STATE_OPTIONS: readonly { value: AgentStateFilter; label: string; closed?: boolean }[] = [
   { value: "all", label: "모든 상태" },
-  { value: "attention", label: "입력·지시 대기" },
+  { value: "attention", label: "답할 일" },
+  { value: "result", label: "새 결과" },
+  { value: "estimated", label: "입력 대기 추정" },
+  { value: "idle", label: "다음 지시 대기" },
+  { value: "snoozed", label: "미룬 작업" },
   { value: "running", label: "실행·준비 중" },
   { value: "review", label: "검토 대기" },
   { value: "failed", label: "실패" },

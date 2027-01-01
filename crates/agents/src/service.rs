@@ -1,11 +1,11 @@
 pub(crate) use crate::events::{apply_event, changed};
-use crate::tracker::Binding;
 use crate::{
     first_instruction,
     model::*,
     profile::ToolProfile,
     state::{AgentEvent, AgentState},
     store,
+    tracker::Binding,
 };
 use devbox_core::{Db, Hub, Paths};
 use devbox_projects::ProjectsService;
@@ -50,8 +50,7 @@ pub struct AgentsService {
     pub(crate) approvals: Arc<crate::approvals::Approvals>,
     /// opencode usage already exported, per task.
     pub(crate) exports: Arc<crate::usage_plugins::ExportCache>,
-    /// Compiled waiting patterns by profile id, published once by the output watcher so a send
-    /// reads the pane with the same patterns. Unset while no watcher runs.
+    /// Shared by the output watcher and sends. Unset while no watcher runs.
     pub(crate) waiting_patterns: OnceLock<Arc<HashMap<String, crate::watch::WaitingPatterns>>>,
     /// What this daemon has seen of each task's latest pi launch (see `ready`).
     pub(crate) launches: Arc<crate::ready::Launches>,
@@ -252,6 +251,7 @@ impl AgentsService {
                         approvals.forget(&task.id);
                     }
                     store::put(tx, &task)?;
+                    crate::inbox::terminal_result(tx, &task)?;
                     let entered_recovery = task.reason.as_deref()
                         == Some(crate::claude_recovery::REASON)
                         && !was_recovering;
@@ -434,7 +434,7 @@ impl AgentsService {
             crate::hooks::HookSource::Opencode | crate::hooks::HookSource::Pi
         ) && events
             .iter()
-            .any(|event| matches!(event, AgentEvent::TurnComplete { .. }));
+            .any(|event| matches!(event, AgentEvent::TurnComplete { .. } | AgentEvent::Standby));
         let exports = turn_done.then(|| self.exports.clone());
         // pi asks about trust even in a folder whose trust is decided, and goes on at once.
         let trust = p.source == crate::hooks::HookSource::Pi
@@ -551,16 +551,13 @@ impl AgentsService {
                                 return Ok(Err(None));
                             }
                             store::put_binding(tx, &id, &binding)?;
-                            if !apply_event(
-                                &mut task,
-                                &AgentEvent::TurnComplete { message: None },
-                                now_ms(),
-                            ) {
+                            if !apply_event(&mut task, &AgentEvent::ScreenIdle, now_ms()) {
                                 return Ok(Err(None));
                             }
                         }
                     }
                     store::put(tx, &task)?;
+                    crate::inbox::terminal_result(tx, &task)?;
                     Ok(Ok(Some(task)))
                 },
                 move |task, rev| {

@@ -536,7 +536,7 @@ async fn an_opening_of_the_daemon_that_needs_an_answer_is_told_once() {
         let told = alert.map(|alert| (alert.kind, alert.message, alert.at_ms));
         let expected = (after == Trust).then(|| {
             let message = "폴더의 도구 설정을 확인해야 이어 갑니다";
-            ("idle".to_owned(), message.to_owned(), 5)
+            ("input".to_owned(), message.to_owned(), 5)
         });
         assert_eq!((told, seq), (expected, u64::from(after == Trust)));
     }

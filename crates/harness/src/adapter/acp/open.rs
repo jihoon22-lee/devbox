@@ -24,7 +24,7 @@ pub(in crate::adapter) fn recall(open: &mut Open) {
 
 /// What `initialize` says of us.
 pub(super) fn handshake(part: &dyn Part, client: &str) -> Value {
-    let mut capabilities = json!({"elicitation": {"form": {}}});
+    let mut capabilities = json!({"elicitation": {"form": {}}, "subagents": {}});
     for (name, value) in part.announce() {
         capabilities[name] = value;
     }
@@ -126,7 +126,7 @@ impl Session {
     }
 
     /// The conversation to resume. Only asked for when there is one.
-    fn saved_id(&self) -> &str {
+    pub(super) fn saved_id(&self) -> &str {
         let conversation = self.state.open.conversation.as_ref();
         conversation.map_or("", |conversation| &conversation.id)
     }
@@ -216,6 +216,7 @@ impl Session {
     }
 
     fn not_resumed(&mut self, step: &mut Step, error: &ErrorReply) {
+        self.closed_subagents(step);
         if self.replace(step) {
             return;
         }
@@ -258,5 +259,8 @@ impl Session {
             replaced: self.state.replaced,
         });
         self.report(step);
+        if !self.state.work.sessions.is_empty() {
+            self.tell_work(step);
+        }
     }
 }

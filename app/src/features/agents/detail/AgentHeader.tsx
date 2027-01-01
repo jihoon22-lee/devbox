@@ -2,9 +2,12 @@ import { useLayoutEffect, useRef, useState } from "react";
 import type { Methods } from "../../../rpc/gen/rpc";
 import { useRpcQuery } from "../../../rpc/query";
 import { useVisibleClock } from "../../../shell/visibility";
-import { Button } from "../../../ui";
+import { Button, Menu } from "../../../ui";
+import { useAgentSummary } from "../AgentData";
 import { AgentStateMark } from "../AgentStateMark";
 import { DeleteMenu } from "../history/DeleteHistory";
+import { useInboxMenu } from "../InboxMenu";
+import { displayedState, inboxLabel } from "../inbox";
 import type { AgentTask } from "../model";
 import { attentionNote, elapsed, failureLabel, isChat, ownerProject } from "../model";
 import { TokenMetrics } from "../TokenMetrics";
@@ -57,6 +60,9 @@ export function AgentHeader({
   /** Shown in a popout window, where [같은 지시로 새 작업] is left out. */
   popout?: boolean;
 }) {
+  const listed = useAgentSummary()?.tasks.find((row) => row.id === task.id);
+  const shown = listed ?? task;
+  const menu = useInboxMenu(shown.inbox);
   const usage = useRpcQuery("agents.usage", { id: task.id });
   const tokens = usage.data ? usage.data.tokens : task.tokens;
   // A failed conversation's attention says the same as why it failed.
@@ -80,7 +86,19 @@ export function AgentHeader({
         )}
       </div>
       <div className={s.identity}>
-        <AgentStateMark state={task.state} firstInstruction={task.firstInstruction} />
+        <AgentStateMark state={displayedState(shown)} firstInstruction={task.firstInstruction} />
+        {shown.inbox && (
+          <Menu
+            trigger={
+              <Button size="sm" aria-label="작업 알림 메뉴">
+                {inboxLabel(shown) ?? "작업 알림"}
+              </Button>
+            }
+            items={menu.items}
+            onOpenChange={menu.onOpenChange}
+          />
+        )}
+        {menu.dialog}
         <span title={task.workdir}>{place}</span>
         {folder && folder !== place && <span title={task.workdir}>{folder}</span>}
         {(task.branch ?? task.baseBranch) && <span>{task.branch ?? task.baseBranch}</span>}

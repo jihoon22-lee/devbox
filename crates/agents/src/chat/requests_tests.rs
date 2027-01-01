@@ -285,6 +285,7 @@ async fn background_work_is_replaced_bounded_and_ended_by_name() {
     let work = |count: usize| {
         let all = (0..count)
             .map(|n| ChatWork {
+                can_cancel: None,
                 subagent: false,
                 id: format!("w{n}"),
                 command: "sleep".into(),
@@ -327,6 +328,7 @@ async fn background_work_keeps_bounded_names_and_commands() {
     let f = Fixture::new();
     f.running("a").await;
     let work = |id: String, command: String| ChatWork {
+        can_cancel: None,
         subagent: false,
         id,
         command,

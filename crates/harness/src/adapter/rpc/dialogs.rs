@@ -362,6 +362,7 @@ impl Dialogs {
         let mut reply = card.reply;
         let mut body = ChatItemBody::Request(ChatRequest {
             id: request.clone(),
+            requester: None,
             about: card.about,
             ask: card.ask,
             answers: card.answers,

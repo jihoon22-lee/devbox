@@ -26,6 +26,7 @@ pub(crate) fn announce(hub: &Hub, task: &AgentTask, rev: u64) {
     hub.publish::<AgentsAttentionTopic>(
         rev,
         &AgentsAttention {
+            kind: task.attention.as_ref().map(|a| a.kind.clone()),
             id: task.id.clone(),
             state: task.state,
             at_ms: task.attention.as_ref().map(|a| a.at_ms),
@@ -43,6 +44,12 @@ pub(crate) fn announce(hub: &Hub, task: &AgentTask, rev: u64) {
     );
 }
 pub(crate) fn apply_event(t: &mut AgentTask, event: &AgentEvent, now: i64) -> bool {
+    if matches!(event, AgentEvent::Standby | AgentEvent::ScreenIdle)
+        && t.state == AgentState::Waiting
+        && t.attention.as_ref().is_some_and(|a| a.kind == "input")
+    {
+        return false;
+    }
     if matches!(event, AgentEvent::OutputWaiting { .. })
         && !matches!(t.state, AgentState::Running | AgentState::Idle)
     {
@@ -154,6 +161,8 @@ pub(crate) fn apply_event(t: &mut AgentTask, event: &AgentEvent, now: i64) -> bo
         let kind = match t.state {
             AgentState::Waiting if matches!(event, AgentEvent::OutputWaiting { .. }) => "output",
             AgentState::Waiting => "input",
+            AgentState::Idle if matches!(event, AgentEvent::ScreenIdle) => "estimatedIdle",
+            AgentState::Idle if matches!(event, AgentEvent::Standby) => "standby",
             AgentState::Idle => "idle",
             _ => "failed",
         };

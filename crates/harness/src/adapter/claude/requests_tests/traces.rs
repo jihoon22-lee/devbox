@@ -63,6 +63,7 @@ fn a_refused_command() {
     assert_eq!(card.turn.as_deref(), Some("g1-t1"));
     let wanted = ChatRequest {
         id: card.key.clone(),
+        requester: None,
         about: Some("g1-t1/toolu_1_0".into()),
         ask: ChatAsk::Permission {
             action: PermissionAction::Command,

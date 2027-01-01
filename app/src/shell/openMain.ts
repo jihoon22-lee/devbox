@@ -118,12 +118,12 @@ const unkeptInput = () =>
 const liveWork = () => !!document.querySelector("[data-live]");
 
 /** `look`: as asked for in the main window itself. The next one may take its tab, and it leads to the request. */
-function agentRequest(id: string, label: string, look = false, position?: number): Action | undefined {
+function agentRequest(id: string, label: string, look = false, position?: number | null): Action | undefined {
   const link = readLink("/agents", { id });
   if (!link) return;
   const open = (outside: boolean) => {
     applyLink(link, { outside });
-    if (look) askForRequest(id, position);
+    if (look && position !== null) askForRequest(id, position);
   };
   return {
     label,
@@ -144,7 +144,7 @@ function navigation(value: unknown, showAgents: () => void, listEdited: () => bo
     // It opens a task, so it is treated as a request for that task.
     if (value === "agents.nextWaiting") {
       const id = agentCursor.next?.();
-      return id ? agentRequest(id, command.label, true) : undefined;
+      return id ? agentRequest(id, command.label, true, agentCursor.position?.(id)) : undefined;
     }
     const opensTab = value === "agents.history" || value.startsWith("settings.tab.");
     // The other views only put a window over the screen.

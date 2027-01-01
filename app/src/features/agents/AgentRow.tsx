@@ -14,39 +14,47 @@ import { agentTaskKeys } from "./AgentData";
 import { AgentStateMark } from "./AgentStateMark";
 import s from "./Agents.module.css";
 import { ConversationRecovery } from "./ConversationRecovery";
+import { useInboxMenu } from "./InboxMenu";
+import { displayedState, inboxLabel } from "./inbox";
 import { type AgentTask, attentionNote, failureLabel, isChat, ownerProject } from "./model";
 import { useTerminalResume } from "./past/ResumeTerminal";
 import { TokenMetrics } from "./TokenMetrics";
 
 /** The row's own menu: where to open the task, and its folder while it is open. */
 function RowMenu({ task }: { task: AgentTask }) {
+  const inbox = useInboxMenu(task.inbox);
   return (
-    <Menu
-      trigger={
-        <Button size="sm" variant="ghost" aria-label={`${task.title} 메뉴`}>
-          <Ellipsis size={14} aria-hidden="true" />
-        </Button>
-      }
-      items={[
-        ...openItems({ kind: "agent", id: task.id }),
-        {
-          label: "새 창으로",
-          onSelect: () =>
-            void openPopout("agent", task.id).catch(() =>
-              useToasts.getState().push({ tone: "danger", title: "새 창을 열지 못했습니다" }),
-            ),
-        },
-        ...(task.state !== "closed"
-          ? [
-              {
-                label: "이 폴더 보기",
-                afterClose: true,
-                onSelect: () => void openTarget({ kind: "folder", task: task.id }),
-              },
-            ]
-          : []),
-      ]}
-    />
+    <>
+      <Menu
+        onOpenChange={inbox.onOpenChange}
+        trigger={
+          <Button size="sm" variant="ghost" aria-label={`${task.title} 메뉴`}>
+            <Ellipsis size={14} aria-hidden="true" />
+          </Button>
+        }
+        items={[
+          ...inbox.items,
+          ...openItems({ kind: "agent", id: task.id }),
+          {
+            label: "새 창으로",
+            onSelect: () =>
+              void openPopout("agent", task.id).catch(() =>
+                useToasts.getState().push({ tone: "danger", title: "새 창을 열지 못했습니다" }),
+              ),
+          },
+          ...(task.state !== "closed"
+            ? [
+                {
+                  label: "이 폴더 보기",
+                  afterClose: true,
+                  onSelect: () => void openTarget({ kind: "folder", task: task.id }),
+                },
+              ]
+            : []),
+        ]}
+      />
+      {inbox.dialog}
+    </>
   );
 }
 
@@ -161,10 +169,14 @@ export function AgentRow({
   const error = resume.error && messageText(resume.error.code, resume.error.detail, resume.error.diagnosticId);
   // What the task waits on (unless that only restates the state), or why it failed. It sits next to the state
   // name, never in its place, on one line; the title keeps the whole text for when the line cuts it short.
-  const note =
+  const note = [
+    inboxLabel(task),
     task.state === "failed" || task.reason === "claude_conversation_missing"
       ? failureLabel(task.reason, chat)
-      : attentionNote(task);
+      : attentionNote(task),
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <div ref={row} className={s.row} data-selected={selected || undefined} data-state={task.state}>
       {resume.dialog}
@@ -191,7 +203,7 @@ export function AgentRow({
             )}
           </span>
           <span className={s.status}>
-            <AgentStateMark state={task.state} firstInstruction={task.firstInstruction} />
+            <AgentStateMark state={displayedState(task)} firstInstruction={task.firstInstruction} />
             {note && (
               <span className={s.message} title={note}>
                 {note}

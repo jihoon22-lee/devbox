@@ -112,6 +112,7 @@ fn every_request_gives_this_card() {
         let step = drive.line(&asks("r", row.name, row.input, more));
         let wanted = ChatRequest {
             id: "g1-r".into(),
+            requester: None,
             about: Some("g1-t1/t".into()),
             ask: ChatAsk::Permission {
                 action: row.action,

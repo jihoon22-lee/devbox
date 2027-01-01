@@ -1,7 +1,7 @@
 -- An old task has no new result until Devbox records one.
 CREATE TABLE agents_attention (
   task TEXT NOT NULL PRIMARY KEY REFERENCES agents_tasks(id) ON DELETE CASCADE,
-  seen TEXT, snooze_mark TEXT, until_ms INTEGER, result_mark TEXT, result_ms INTEGER, outcome TEXT
+  seen TEXT, failure_seen TEXT, snooze_mark TEXT, until_ms INTEGER, result_mark TEXT, result_ms INTEGER, outcome TEXT
 );
 CREATE TABLE agents_plans (
   task TEXT NOT NULL REFERENCES agents_tasks(id) ON DELETE CASCADE,

@@ -146,6 +146,11 @@ function Card({ item, body, children }: { item: TimelineItem; body: Request; chi
   const elsewhere = failure?.code === "agents.request_closed" && (type === "answering" || type === "answered");
   return (
     <div className={c.card} data-request={body.id}>
+      {body.requester && (
+        <p>
+          요청한 하위 작업 · <bdi>{body.requester}</bdi>
+        </p>
+      )}
       {chat && type === "open" ? (
         <Answerable item={item} chat={chat} failure={failure} onFailure={setFailure}>
           {children}

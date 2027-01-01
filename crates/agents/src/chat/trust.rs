@@ -33,9 +33,9 @@ use std::{
 };
 use tokio::time::Instant;
 
-const QUESTION: &str = "폴더의 도구 설정을 확인해야 이어 갑니다";
+pub(crate) const QUESTION: &str = "폴더의 도구 설정을 확인해야 이어 갑니다";
 /// The same of a tool the user registered: nobody knows what it reads in a folder.
-const WHETHER: &str = "이 폴더에서 이 도구를 쓸지 확인해야 이어 갑니다";
+pub(crate) const WHETHER: &str = "이 폴더에서 이 도구를 쓸지 확인해야 이어 갑니다";
 /// How many files a question names.
 const NAMED: usize = 50;
 
@@ -274,7 +274,7 @@ pub(super) fn tell_question(chat: &ChatRow, task: &mut AgentTask, at_ms: i64) {
     } else {
         QUESTION
     };
-    alert(task, "idle", words, at_ms);
+    alert(task, "input", words, at_ms);
 }
 
 /// The user has answered, or nothing waits for the answer any more. Another alert stays.

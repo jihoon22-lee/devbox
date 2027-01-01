@@ -1,5 +1,5 @@
 import type { QueryKey } from "@tanstack/react-query";
-import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { useRpc } from "../../rpc/RpcProvider";
 import { usePageVisible } from "../../shell/visibility";
@@ -7,6 +7,7 @@ import { watchChatActivation } from "./chat/chatActivation";
 import { forgetEnded } from "./chat/forgetEnded";
 import { useDeleted } from "./history/deleted";
 import { useForget } from "./history/useForget";
+import { bucket, withInbox } from "./inbox";
 import {
   type AgentTask,
   attentionCount,
@@ -19,6 +20,7 @@ import {
 
 export const AGENT_KEYS = [
   ["agents.list", { includeClosedHours: 24 }],
+  ["agents.attention"],
   ["agents.git_stats", {}],
   ["agents.get"],
   ["agents.changes"],
@@ -35,6 +37,7 @@ export const AGENT_KEYS = [
 export function agentTaskKeys(id: string): QueryKey[] {
   return [
     ["agents.list", { includeClosedHours: 24 }],
+    ["agents.attention"],
     ["agents.git_stats", {}],
     ["agents.get", { id }],
     ["agents.changes", { id }],
@@ -53,6 +56,8 @@ function nextDeadlineMs(tasks: AgentTask[], profiles: ToolProfile[], nowMs: numb
   const hooks = new Map(profiles.map((p) => [p.id, p.hooks]));
   let earliest = Number.POSITIVE_INFINITY;
   for (const t of tasks) {
+    const until = t.inbox?.untilMs;
+    if (until && until > nowMs && until < earliest) earliest = until;
     if (t.state === "closed") {
       const expires = (t.closedMs ?? t.updatedMs) + CLOSED_WINDOW_MS;
       if (expires > nowMs && expires < earliest) earliest = expires;
@@ -82,40 +87,59 @@ function nextDeadlineMs(tasks: AgentTask[], profiles: ToolProfile[], nowMs: numb
 const Context = createContext<ReturnType<typeof useSharedAgents> | null>(null);
 function useSharedAgents(startOnReady: boolean) {
   const list = useRpcQuery("agents.list", { includeClosedHours: 24 }, { startOnReady });
+  const inbox = useRpcQuery(
+    "agents.attention",
+    { includeClosedHours: null },
+    { enabled: !!list.data?.items.length && !list.data.inbox },
+  );
   const profiles = useRpcQuery("agents.profiles", {});
   useTopicInvalidation("agents.changed", AGENT_KEYS);
   useForget();
   const forgotten = useDeleted();
-  const rows = list.data?.items ?? [];
-  const tasks = forgotten.size ? rows.filter((task) => !forgotten.has(task.id)) : rows;
+  const [now, setNow] = useState(Date.now);
+  const tasks = useMemo(() => {
+    const rows = list.data?.items ?? [];
+    const visibleTasks = forgotten.size ? rows.filter((task) => !forgotten.has(task.id)) : rows;
+    return withInbox(visibleTasks, list.data?.inbox ?? inbox.data?.items ?? [], now);
+  }, [list.data, inbox.data, forgotten, now]);
   const profileItems = profiles.data?.items ?? [];
   const ended = JSON.stringify(tasks.filter((task) => task.state === "closed").map((task) => task.id));
   useEffect(() => {
     for (const id of JSON.parse(ended) as string[]) forgetEnded(id);
   }, [ended]);
-  const [now, setNow] = useState(Date.now);
   const deadline = nextDeadlineMs(tasks, profileItems, now);
   const visible = usePageVisible(deadline !== null);
+  // Deferred requests still change the badge while the main window lives in the tray.
+  const deferred = tasks.some((task) => !!task.inbox?.untilMs);
   useEffect(() => {
-    if (!visible || deadline === null) return;
+    if ((!visible && !deferred) || deadline === null) return;
     const current = Date.now();
     if (current >= deadline) {
       setNow(current);
       return;
     }
-    const wait = Math.min(deadline - current, 2_147_483_647);
-    const timer = setTimeout(() => setNow(Date.now()), Math.max(50, wait));
+    let timer: ReturnType<typeof setTimeout>;
+    const wait = () => {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        setNow(Date.now());
+        return;
+      }
+      timer = setTimeout(wait, Math.min(Math.max(50, remaining), 2_147_483_647));
+    };
+    wait();
     return () => clearTimeout(timer);
-  }, [visible, deadline]);
+  }, [visible, deadline, deferred]);
   return {
     list,
+    inbox,
     profiles,
     tasks,
     now,
     groups: groupByUrgency(tasks, now),
     attention: attentionCount(tasks),
-    waiting: tasks.filter((t) => t.state === "waiting").length,
-    failed: tasks.some((t) => t.state === "failed"),
+    waiting: tasks.filter((t) => bucket(t) === "attention").length,
+    failed: tasks.some((t) => bucket(t) === "failed"),
     hookMissing: hookMissing(tasks, profileItems, now),
   };
 }

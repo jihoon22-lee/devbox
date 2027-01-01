@@ -281,8 +281,8 @@ impl Applying<'_, '_> {
             return Ok(());
         };
         calls::end_turn(self.tx, self.chat, calls::Why::NoTurn)?;
-        if !open.quiet && self.task.delegated_by.is_some() {
-            crate::delegation::news::ended(self.tx, self.task, self.chat, &id, &end, at_ms)?;
+        if !open.quiet {
+            crate::inbox::finish(self.tx, self.task, self.chat, &id, &end, at_ms)?;
         }
         self.compacted(&open);
         for row in chats::open_requests(self.tx, &self.chat.id)? {

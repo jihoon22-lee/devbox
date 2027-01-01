@@ -154,7 +154,7 @@ pub fn parse(source: HookSource, payload: &str, code: Option<i32>) -> Vec<AgentE
                 // (see `approval`). Tool input, output and errors are never read here.
                 event if ends_tool_call(event) => vec![AgentEvent::OutputResumed],
                 "Notification" => match p.notification_type.as_deref() {
-                    Some("idle_prompt") => vec![AgentEvent::TurnComplete { message: None }],
+                    Some("idle_prompt") => vec![AgentEvent::Standby],
                     Some(kind) if asks_user(kind) => vec![AgentEvent::NeedsInput {
                         message: p.message.unwrap_or_default(),
                     }],
@@ -325,7 +325,7 @@ mod tests {
                 r#"{"hook_event_name":"Notification","notification_type":"idle_prompt"}"#,
                 None
             ),
-            vec![E::TurnComplete { message: None }]
+            vec![E::Standby]
         );
         assert!(
             parse(
