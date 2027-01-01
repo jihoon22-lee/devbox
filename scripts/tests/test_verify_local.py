@@ -40,11 +40,59 @@ class LocalVerification(unittest.TestCase):
         return result
 
     def test_reentered_shared_lock_fails_before_the_long_wait(self):
-        self.env.update(DEVBOX_VERIFY_PARENT_LOCK=str(self.state / "lock"), DEVBOX_VERIFY_WAIT_SECONDS="0.2")
-        with (self.state / "lock").open("a+") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            result = self.invoke("--wait", expected=75)
-        self.assertIn("nested", result.stderr)
+        for parent in ("lock", "windows-acceptance.lock"):
+            self.env.update(DEVBOX_VERIFY_PARENT_LOCK=str(self.state / parent), DEVBOX_VERIFY_WAIT_SECONDS="0.2")
+            with self.subTest(parent=parent), (self.state / "lock").open("a+") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                for flags in [(), ("--lock", "windows-acceptance")]:
+                    self.assertIn("nested", self.invoke("--wait", *flags, expected=75).stderr)
+
+    def test_local_build_and_windows_acceptance_exclude_each_other(self):
+        # Make an accidental launch deterministic even on a busy host. The contender must
+        # defer for the lock before taking pressure samples or replacing a peer's report.
+        self.mem.write_text("MemAvailable: 3145728 kB\n")
+        for key, flags in [("lock", ("--lock", "windows-acceptance")), ("windows-acceptance.lock", ())]:
+            with self.subTest(held=key), (self.state / key).open("a+") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                original = self.state / "latest.json"
+                original.write_text("{}")
+                result = self.invoke(*flags, expected=75)
+                self.assertIn("deferred: lock", result.stderr)
+                self.assertEqual(original.read_text(), "{}")
+                with (self.state / ("lock" if flags == () else "windows-acceptance.lock")).open("a+") as other:
+                    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_local_wait_drops_partial_locks_then_holds_both_before_pressure_sampling(self):
+        supervise = self.runner["supervise"]
+        exclusive = fcntl.LOCK_EX | fcntl.LOCK_NB
+        names = ("lock", "windows-acceptance.lock")
+
+        def pressure(_budget):
+            for name in names:
+                with (self.state / name).open("a+") as peer:
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(peer, exclusive)
+            return ["mem_available_mb"]  # Stop before launching a child, independent of host PSI.
+
+        for requested in names:
+            with self.subTest(requested=requested), (self.state / names[1]).open("a+") as held:
+                fcntl.flock(held, exclusive)
+
+                def release(_delay):
+                    with (self.state / names[0]).open("a+") as peer:
+                        fcntl.flock(peer, exclusive)
+                    fcntl.flock(held, fcntl.LOCK_UN)
+
+                with (patch.dict(os.environ, self.env, clear=True),
+                      patch("subprocess.check_output", return_value=str(self.state.parent)),
+                      patch("time.sleep", side_effect=release) as sleep,
+                      patch.dict(supervise.__globals__, pressure_gate=pressure)):
+                    self.assertEqual(supervise([], wait=True, lock_name=requested, local=True), 75)
+                sleep.assert_called_once()
+                self.assertIn("mem_available_mb", json.loads((self.state / "deferrals.json").read_text()))
+                for name in names:
+                    with (self.state / name).open("a+") as peer:
+                        fcntl.flock(peer, exclusive)
 
     def test_light_local_limits_override_inherited_ci_budget(self):
         for name in ("BUILD_JOBS", "TEST_THREADS", "WORKERS", "PACKAGES", "CPUS"):

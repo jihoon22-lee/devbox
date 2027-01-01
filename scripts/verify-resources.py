@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 import uuid
-from contextlib import nullcontext, suppress
+from contextlib import ExitStack, suppress
 from pathlib import Path
 
 
@@ -200,14 +200,21 @@ def supervise(command: list[str], wait=False, lock_name="lock", no_lock=False, l
     timeout = float(os.environ.get('DEVBOX_VERIFY_WAIT_SECONDS', '3600'))
     if not 0 < timeout <= 3600:
         raise ValueError('wait deadline must be positive and at most 3600 seconds')
-    with nullcontext() if no_lock else (state / lock_name).open('a+') as lock:
+    pair = ('lock', 'windows-acceptance.lock')
+    # A local parent holds both locks, even if a nested command requests only one.
+    group = pair if lock_name in pair else (lock_name,)
+    names = group if local else (lock_name,)
+    with ExitStack() as locks:
         deadline = time.monotonic() + timeout
-        while lock is not None:
+        while not no_lock:
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                for name in names:
+                    lock = locks.enter_context((state / name).open('a+'))
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
-                if os.environ.get("DEVBOX_VERIFY_PARENT_LOCK") == str(state / lock_name):
+                locks.close()  # Never hold a partial set while waiting or reporting contention.
+                if any(os.environ.get('DEVBOX_VERIFY_PARENT_LOCK') == str(state / name) for name in group):
                     print("Refusing a nested verification lock", file=sys.stderr)
                     return 75
                 if not wait or time.monotonic() >= deadline:
