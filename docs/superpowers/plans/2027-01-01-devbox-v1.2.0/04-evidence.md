@@ -10,3 +10,5 @@
 | A2 | 미룬 시각은 다시 열어도 남는다. 같은 요청을 반복해도 유지하고 새로운 질문·승인·실패는 즉시 표시한다. | `agents/inbox_tests.rs`, `features/agents/AgentList.test.tsx`, `features/notifications/AttentionBridge.reconnect.test.tsx`, `app/e2e/agents.spec.ts` |
 | A7 | 위임한 자식의 요청으로 이동한다. 도구 안의 하위 세션은 같은 부모의 다른 자식과 섞이지 않는다. 개별 취소 지원과 요청 ID를 확인한다. | `harness/adapter/acp/subagent_tests.rs`, `harness/adapter/acp/work_tests.rs`, `features/agents/chat/RequestCard.test.tsx`, `features/agents/chat/StillRunning.test.tsx` |
 | B2 | 위임 결과는 수신 번호로 확인한다. 두 창의 읽음 처리와 늦게 복원된 새 답변을 구별한다. 선택한 결과는 부모 초안에만 들어간다. | `agents/delegation/news_tests.rs`, `agents/delegation/outcome_tests.rs`, `features/agents/delegation/NewsLine.test.tsx`, `daemon/routes.rs` |
+| A3 | 목록을 조작하는 동안 값은 갱신하고 행을 유지한다. 사라진 프로세스의 PID가 재사용돼도 원래 대상을 바꾸지 않는다. | `features/rowOrder.tsx`, `features/agents/AgentsRoute.test.tsx`, `features/runs/ObservationTables.test.tsx`, `app/e2e/agents.spec.ts` |
+| B7 | 반환 시각과 마지막 기준을 비교한다. 다른 창에서 이미 확인한 기록, 바뀐 파일, 끊긴 연결, 변경된 보관함을 구분한다. | `agents/pins/tests.rs`, `features/pins/Interests.test.tsx`, `workbench/FirstScreen.test.tsx` |

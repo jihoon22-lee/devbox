@@ -73,6 +73,7 @@ pub struct AgentsService {
     /// change of the clock moves a task to either side.
     pub(crate) created: std::sync::Mutex<std::collections::HashSet<String>>,
     /// The index of past tasks. Unset while it is not open: they are listed but not searched.
+    pub(crate) pin_index: OnceLock<crate::pins::PinIndex>,
     pub(crate) history: OnceLock<crate::history::HistoryIndex>,
 }
 pub(crate) fn now_ms() -> i64 {
@@ -162,6 +163,7 @@ impl AgentsService {
             unobserved: Default::default(),
             created: Default::default(),
             history: OnceLock::new(),
+            pin_index: OnceLock::new(),
         }
     }
     pub fn profiles(&self) -> AgentProfiles {

@@ -8,3 +8,8 @@ CREATE TABLE runtime_lineage (
   previous TEXT, body TEXT NOT NULL
 );
 CREATE INDEX runtime_lineage_previous ON runtime_lineage(previous);
+-- Pin summaries look up the recent checks of just the selected task.
+CREATE INDEX runtime_runs_agent ON runtime_runs(
+  CASE WHEN json_valid(body) THEN CASE WHEN json_extract(body,'$.run.kind')='agentTest' THEN COALESCE(json_extract(body,'$.run.agentId'),json_extract(body,'$.worktree')) END END,
+  started_ms DESC,id
+);

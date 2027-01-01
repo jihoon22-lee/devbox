@@ -8,6 +8,7 @@ import { displayedState, inboxLabel } from "../features/agents/inbox";
 import { stateLabel } from "../features/agents/model";
 import { useAgentsUi } from "../features/agents/ui";
 import { createNote } from "../features/notes/actions";
+import { Interests } from "../features/pins/Interests";
 import { useOptionalProjectData, useProjectList } from "../features/projects/ProjectData";
 import { linkName } from "../features/terminal/linkName";
 import { openNewTerminal } from "../features/terminal/newTerminal";
@@ -155,6 +156,7 @@ export function FirstScreen({ id }: { id?: string }) {
           )
         }
       />
+      <Interests />
       <QueryError query={shells} />
       <Items {...rows} title="최근 작업" items={recent} />
       <p className={s.hint}>왼쪽 목록에서 고른 것도 여기에 열립니다.</p>

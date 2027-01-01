@@ -293,6 +293,12 @@ fn build_services_with_runtime(
             Ok((knowledge, api))
         },
     )?;
+    if let Some(settings) = notes.as_ref() {
+        let vault = settings.vault.clone();
+        agents.use_pin_index(index.clone(), move || {
+            devbox_documents::vault_identity(&vault)
+        });
+    }
     let webhooks = Arc::new(devbox_webhooks::WebhooksService::new(
         db.clone(),
         hub.clone(),

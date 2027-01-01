@@ -7,6 +7,7 @@ domain_error! {
         PresetNameTaken {} = "agents.preset_name_taken",
         // The start profile was changed or removed since the window read it.
         PresetChanged {} = "agents.preset_changed",
+        PinLimit { limit:u32 } = "agents.pin_limit",
         PresetLimit { limit: u32 } = "agents.preset_limit",
         TitleInvalid = "agents.title_invalid",
         // A rename started from another title. `title` is the current one.

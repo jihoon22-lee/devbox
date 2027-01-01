@@ -97,6 +97,9 @@ export class RpcClient {
     private transport: Transport,
     private opts: { version: string; instance: string; client: "app" | "dev" | "test" },
   ) {}
+  get instance() {
+    return this.opts.instance;
+  }
   start(): void {
     if (this.running || this.state === "versionMismatch") return;
     this.running = true;

@@ -14,6 +14,7 @@ mod inbox;
 pub mod model;
 pub mod opencode_config;
 mod past;
+pub mod pins;
 pub mod plan;
 pub mod plugin_event;
 mod presets;
@@ -104,6 +105,9 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("agents_9.sql"),
     },
 ];
+method!(pub AgentsPins = "agents.pins", query, NoParams => pins::PinsPage, AgentsError);
+method!(pub AgentsPinDetail = "agents.pin_detail", query, pins::PinTarget => pins::PinRow, AgentsError);
+method!(pub AgentsChangePin = "agents.change_pin", mutation, pins::ChangePin => devbox_protocol::Done, AgentsError);
 method!(pub TaskAttention = "agents.attention", query, ListAgents => task_info::TaskInbox, AgentsError);
 method!(pub AgentsSnooze = "agents.snooze", mutation, task_info::SnoozeTask => devbox_protocol::Done, AgentsError);
 method!(pub AgentsMarkRead = "agents.mark_read", mutation, task_info::MarkRead => devbox_protocol::Done, AgentsError);
@@ -171,11 +175,16 @@ method!(pub AgentsAttach = "agents.attach", mutation, AttachPiece => AttachState
 method!(pub AgentsAttachment = "agents.attachment", query, GetAttachment => AttachmentData, AgentsError);
 method!(pub AgentsAttachments = "agents.attachments", query, GetAgent => WaitingImages, AgentsError);
 method!(pub AgentsAttachmentRemove = "agents.attachment_remove", mutation, GetAttachment => devbox_protocol::Done, AgentsError);
+topic!(pub PinsChangedTopic = "agents.pins_changed", devbox_protocol::Done);
 topic!(pub AgentsTimelineChangedTopic = "agents.timeline_changed", TimelineChanged);
 topic!(pub AgentsHistoryDeletedTopic = "agents.history_deleted", DeletedIds);
 topic!(pub AgentsChangedTopic = "agents.changed", AgentsChanged);
 topic!(pub AgentsAttentionTopic = "agents.attention", AgentsAttention);
 pub fn export<X: Exporter>(e: &mut X) {
+    e.method::<AgentsPins>();
+    e.method::<AgentsPinDetail>();
+    e.method::<AgentsChangePin>();
+    e.topic::<PinsChangedTopic>();
     e.method::<TaskAttention>();
     e.method::<AgentsSnooze>();
     e.method::<AgentsMarkRead>();

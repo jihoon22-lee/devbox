@@ -106,7 +106,11 @@ function closeTab(keys: string[]): void {
   });
 }
 
-export function tabMenu(tabId: string, kinds: PaneKinds = KINDS): MenuItem[] {
+export function tabMenu(
+  tabId: string,
+  kinds: PaneKinds = KINDS,
+  interest?: (target: Target) => MenuItem[],
+): MenuItem[] {
   const layout = now();
   const index = layout.tabs.findIndex((tab) => tab.id === tabId);
   const tab = layout.tabs[index];
@@ -115,6 +119,7 @@ export function tabMenu(tabId: string, kinds: PaneKinds = KINDS): MenuItem[] {
   const shift = (by: number) => () => moveTo({ tab: tabId }, { index: index + by });
   return [
     pinItem(tab),
+    ...(targets.length === 1 ? (interest?.(targets[0]!) ?? []) : []),
     item("왼쪽으로 옮기기", shift(-1), moveTab(layout, tabId, index - 1) === layout),
     item("오른쪽으로 옮기기", shift(1), moveTab(layout, tabId, index + 1) === layout),
     item("다른 탭에 합치기…", () => openMoveDialog({ tab: tabId }), layout.tabs.length < 2),
@@ -124,13 +129,14 @@ export function tabMenu(tabId: string, kinds: PaneKinds = KINDS): MenuItem[] {
   ];
 }
 
-export function paneMenu(key: string, kinds: PaneKinds = KINDS): MenuItem[] {
+export function paneMenu(key: string, kinds: PaneKinds = KINDS, interest?: (target: Target) => MenuItem[]): MenuItem[] {
   const layout = now();
   const pane = findPane(layout, key);
   if (!pane) return [];
   const alone = pane.tab.root.kind === "leaf";
   return [
     pinItem(pane.tab),
+    ...(interest?.(pane.target) ?? []),
     item("칸 옮기기…", () => openMoveDialog({ pane: key }), alone && layout.tabs.length < 2),
     ...splitItems(key, kinds),
     item(

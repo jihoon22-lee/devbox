@@ -3,6 +3,9 @@ use devbox_core::Instance;
 use devbox_protocol::message::ClientKind;
 
 pub(crate) const APP_ONLY: &[&str] = &[
+    "agents.pins",
+    "agents.pin_detail",
+    "agents.change_pin",
     "agents.attention",
     "agents.snooze",
     "agents.mark_read",
@@ -68,7 +71,11 @@ pub(crate) const APP_ONLY: &[&str] = &[
 ];
 
 /// Topics whose events carry the text of a conversation or say which past tasks were deleted.
-pub(crate) const APP_ONLY_TOPICS: &[&str] = &["agents.history_deleted", "agents.timeline_changed"];
+pub(crate) const APP_ONLY_TOPICS: &[&str] = &[
+    "agents.history_deleted",
+    "agents.timeline_changed",
+    "agents.pins_changed",
+];
 
 /// Every method outside `APP_ONLY` is true. A listed one needs the app: its renderer (channel 0 is
 /// the native side), the browser development screen, or a test client.

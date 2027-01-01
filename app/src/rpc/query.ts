@@ -97,7 +97,7 @@ export function useRpcQuery<M extends QueryMethod>(
     structuralSharing:
       method === "terminal.list"
         ? shareTerminalLive
-        : method === "runtime.list" || method === "runtime.overview"
+        : method === "runtime.list" || method === "runtime.overview" || method === "agents.pins"
           ? shareRuntimeList
           : method === "agents.delegation"
             ? shareDelegation

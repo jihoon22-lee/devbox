@@ -330,6 +330,10 @@ export const AGENT_MESSAGES: Messages<Domain> = {
   },
   "agents.preset_name_taken": { title: "같은 이름의 시작 프로필이 있습니다", action: "다른 이름을 쓰세요." },
   "agents.preset_changed": { title: "다른 창에서 이 시작 프로필을 바꿨습니다", action: "다시 열어 확인하세요." },
+  "agents.pin_limit": {
+    title: "관심 대상은 32개까지 고정할 수 있습니다.",
+    action: "더 이상 보지 않는 대상의 고정을 해제하세요.",
+  },
   "agents.preset_limit": {
     title: "시작 프로필은 50개까지 저장할 수 있습니다",
     action: "쓰지 않는 것을 지우세요.",

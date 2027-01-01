@@ -5,6 +5,7 @@ import { Banner, Button, EmptyState, useToasts } from "../../ui";
 import { openTarget } from "../../workbench/open";
 import { useOptionalProjectData } from "../projects/ProjectData";
 import { scopeOf, useCurrentProject } from "../projects/store";
+import { useRowOrder } from "../rowOrder";
 import { TerminalView } from "../terminal/deferredTerminal";
 import { openPopout } from "../terminal/popout";
 import { usePopoutTitle } from "../terminal/usePopoutTitle";
@@ -113,7 +114,9 @@ export function AgentGrid({
   const resetFilter = useAgentsUi((state) => state.resetFilter);
   const openTasks = tasks.filter((task) => task.state !== "closed");
   const filterActive = isAgentFilterActive(filter, scope);
-  const visibleTasks = filterActive ? filterTasks(openTasks, filter, scope) : openTasks;
+  const matches = filterActive ? filterTasks(openTasks, filter, scope) : openTasks;
+  const order = useRowOrder(matches, (task) => task.id, JSON.stringify([filter, filter.place === "current" && scope]));
+  const visibleTasks = order.rows;
   const previews = visibleTasks.some((task) => !isChat(task) && !!task.terminalId);
   const { View: Preview, retry } = TerminalView.useScreen(previews);
   const columns = visibleTasks.length < 5 ? 2 : visibleTasks.length < 10 ? 3 : 4;
@@ -150,7 +153,7 @@ export function AgentGrid({
       {!openTasks.length ? (
         // It reads the shared lists, so only an empty grid needs them.
         <AgentEmpty />
-      ) : !visibleTasks.length ? (
+      ) : !matches.length ? (
         <EmptyState
           title="조건에 맞는 에이전트 작업이 없습니다"
           action={
@@ -161,6 +164,7 @@ export function AgentGrid({
         />
       ) : (
         <section
+          {...order.handlers}
           aria-label="에이전트 터미널 격자"
           className={s.grid}
           style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
@@ -178,6 +182,7 @@ export function AgentGrid({
           ))}
         </section>
       )}
+      {order.controls}
     </div>
   );
 }

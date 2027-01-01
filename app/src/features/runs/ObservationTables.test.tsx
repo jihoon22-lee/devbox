@@ -1,7 +1,7 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { PortInfo } from "../../rpc/gen/rpc";
-import { PortsTable, portBrowserUrl } from "./ObservationTables";
+import type { PortInfo, ProcessInfo } from "../../rpc/gen/rpc";
+import { PortsTable, ProcessesTable, portBrowserUrl } from "./ObservationTables";
 
 const port = (number: number, projectId: string | null, containerId: string | null = null): PortInfo => ({
   port: number,
@@ -15,6 +15,70 @@ const port = (number: number, projectId: string | null, containerId: string | nu
   projectId,
 });
 const actions = { busy: false, request: () => {} };
+const process = (pid: number, startTimeMs: number, cpuPercent = 0): ProcessInfo => ({
+  pid,
+  startTimeMs,
+  cpuPercent,
+  name: `worker-${pid}-${startTimeMs}`,
+  rssBytes: 1048576,
+  uid: 1000,
+  cwd: null,
+  unit: null,
+  runId: null,
+  projectId: null,
+});
+
+test("keyboard focus holds process order with live metrics and never inherits a reused PID", async () => {
+  const user = userEvent.setup();
+  const request = vi.fn();
+  const page = (processes: ProcessInfo[]) => <ProcessesTable processes={processes} actions={{ ...actions, request }} />;
+  const a = process(42, 1);
+  const b = process(43, 2);
+  const c = process(44, 3);
+  const view = render(page([a, b]));
+  await user.tab();
+  const target = screen.getByRole("button", { name: "PID 42 종료" });
+  expect(target).toHaveFocus();
+  view.rerender(page([c, b, { ...a, cpuPercent: 33.5, rssBytes: 2097152 }]));
+  expect(screen.getAllByRole("row")[1]).toContainElement(target);
+  expect(target).toHaveFocus();
+  expect(screen.getByText("33.5%")).toBeVisible();
+  expect(screen.getByText("2.0 MiB")).toBeVisible();
+  expect(screen.getByText("새 항목 1개")).toBeVisible();
+
+  const reused = process(42, 4);
+  view.rerender(page([reused, c, b]));
+  expect(target).not.toBeInTheDocument();
+  expect(screen.getByRole("table")).toHaveFocus();
+  expect(screen.queryByRole("button", { name: "PID 42 종료" })).toBeNull();
+  expect(screen.getByText("새 항목 2개")).toBeVisible();
+  await user.keyboard("{Enter}");
+  expect(request).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "정렬 재개" }));
+  expect(screen.getAllByRole("row")[1]).toHaveTextContent(reused.name);
+  expect(screen.queryByText("새 항목 2개")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "PID 42 종료" }));
+  expect(request).toHaveBeenCalledWith(reused);
+});
+test("a process owner menu holds the order and a removed identity must rejoin as a new arrival", async () => {
+  const a = { ...process(51, 1), runId: "first" };
+  const b = process(52, 2);
+  const page = (processes: ProcessInfo[]) => <ProcessesTable processes={processes} actions={actions} />;
+  const view = render(page([a, b]));
+  fireEvent.contextMenu(screen.getByText("first"));
+  await screen.findByRole("menu");
+  view.rerender(page([b, a]));
+  await userEvent.keyboard("{Escape}");
+  expect(screen.getAllByRole("row")[1]).toHaveTextContent(a.name);
+  view.rerender(page([b]));
+  expect(screen.queryByText(a.name)).toBeNull();
+  view.rerender(page([a, b]));
+  expect(screen.queryByText(a.name)).toBeNull();
+  expect(screen.getByText("새 항목 1개")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "정렬 재개" }));
+  expect(screen.getAllByRole("row")[1]).toHaveTextContent(a.name);
+});
+
 const shownPorts = () =>
   screen
     .getAllByRole("row")

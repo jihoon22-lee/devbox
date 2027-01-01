@@ -1,5 +1,6 @@
 import { Columns2, Plus, Rows2, SquareDashed, X } from "lucide-react";
 import { type MouseEvent, memo, useEffect, useRef, useState } from "react";
+import { useInterestItems } from "../features/pins/Interests";
 import { IconButton, Tooltip } from "../ui";
 import { useContextMenu } from "./ContextMenu";
 import { beginDrag } from "./drag";
@@ -25,11 +26,12 @@ export interface TabSet {
 
 /** The buttons and their menu keep the same data while the user moves between tabs. */
 function useTabs({ tabs, kinds, labels, ids }: TabSet) {
+  const interest = useInterestItems();
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   const targets = tabs.map((tab) => targetsIn(tab.root));
   const names = tabTitles(tabs, labels);
   const menu = useContextMenu(
-    (id) => tabMenu(id, kinds),
+    (id) => tabMenu(id, kinds, interest),
     (id) => buttons.current.get(id),
   );
   const close = (index: number, byKey = false) => {

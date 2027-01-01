@@ -8,6 +8,7 @@ import { usePageVisible } from "../../shell/visibility";
 import { Button, Menu, useToasts } from "../../ui";
 import { openItems, rowOpener } from "../../workbench/menus";
 import { openTarget } from "../../workbench/open";
+import { useInterestItems } from "../pins/Interests";
 import { failedRun, liveRun } from "../runs/runPresentation";
 import { openPopout } from "../terminal/popout";
 import { agentTaskKeys } from "./AgentData";
@@ -22,6 +23,7 @@ import { TokenMetrics } from "./TokenMetrics";
 
 /** The row's own menu: where to open the task, and its folder while it is open. */
 function RowMenu({ task }: { task: AgentTask }) {
+  const interest = useInterestItems();
   const inbox = useInboxMenu(task.inbox);
   return (
     <>
@@ -34,6 +36,7 @@ function RowMenu({ task }: { task: AgentTask }) {
         }
         items={[
           ...inbox.items,
+          ...interest({ kind: "agent", id: task.id }),
           ...openItems({ kind: "agent", id: task.id }),
           {
             label: "새 창으로",

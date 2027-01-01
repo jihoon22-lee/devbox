@@ -8,6 +8,7 @@ import { AgentDataProvider } from "../features/agents/AgentData";
 import { NotesCommands } from "../features/notes/NotesCommands";
 import { AttentionBridge } from "../features/notifications/AttentionBridge";
 import { subscribeNativeNavigation } from "../features/notifications/native";
+import { InterestProvider } from "../features/pins/Interests";
 import { ProjectDataProvider } from "../features/projects/ProjectData";
 import { ProjectSwitcher } from "../features/projects/ProjectSwitcher";
 import { ProjectTitle } from "../features/projects/ProjectTitle";
@@ -143,9 +144,11 @@ export function Shell() {
       <AgentDataProvider startOnReady={ownsAttention && "__TAURI_INTERNALS__" in window}>
         {ownsAttention && <AttentionBridge />}
         <ActivityUplink />
-        <WorkspaceOwner value={ownsAttention}>
-          {ownsAttention ? <ToolsSession>{screens}</ToolsSession> : screens}
-        </WorkspaceOwner>
+        <InterestProvider>
+          <WorkspaceOwner value={ownsAttention}>
+            {ownsAttention ? <ToolsSession>{screens}</ToolsSession> : screens}
+          </WorkspaceOwner>
+        </InterestProvider>
         <AgentCommands forward={forward} />
         <NotesCommands navigate={() => goSection("/notes")} />
         <SourceSession restore={ownsAttention} />

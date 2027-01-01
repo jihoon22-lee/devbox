@@ -25,3 +25,4 @@ CREATE TABLE agents_pins (
   kind TEXT NOT NULL, target TEXT NOT NULL, seen_ms INTEGER NOT NULL, body TEXT NOT NULL,
   PRIMARY KEY (kind, target)
 );
+CREATE INDEX agents_tasks_project_latest ON agents_tasks(project_id,updated_ms DESC,id);

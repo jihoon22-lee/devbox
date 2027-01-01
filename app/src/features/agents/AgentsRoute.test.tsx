@@ -178,14 +178,20 @@ test("the_chosen_task_stays_chosen", async () => {
     await act(async () => wire.deliver({ type: "event", subId, rev: now, payload: {} }));
   };
   const [one, two] = twins();
-  within(list())
-    .getAllByRole("button", { name: /^같은 제목(?! 메뉴)/ })[0]!
-    .focus();
+  act(() =>
+    within(list())
+      .getAllByRole("button", { name: /^같은 제목(?! 메뉴)/ })[0]!
+      .focus(),
+  );
   await change([
     { ...one!, state: "waiting", updatedMs: 3 },
     { ...two!, title: "바꾼 제목" },
   ]);
-  await waitFor(() => expect(rowTools()).toEqual(["Claude Code", "[Codex]"]));
+  await waitFor(() => expect(document.activeElement).toHaveTextContent("바꾼 제목"));
+  expect(rowTools()).toEqual(["[Codex]", "Claude Code"]);
+  expect(within(list()).getByRole("region", { name: "고정 당시 실행 중" })).toHaveTextContent("입력 대기");
+  await userEvent.click(within(list()).getByRole("button", { name: "정렬 재개" }));
+  expect(rowTools()).toEqual(["Claude Code", "[Codex]"]);
   expect(document.activeElement).toHaveTextContent("바꾼 제목");
   // Its own state changes: the row moves to another group, and the focus goes along.
   await change([
@@ -207,6 +213,30 @@ test("the focus of a row that a filter hides is not given to it again later", as
   act(() => useAgentsUi.getState().resetFilter());
   expect(rowTools()).toHaveLength(2);
   expect(document.activeElement).toBe(document.body);
+});
+
+test("a new task selection and Ctrl+Shift+J reveal only the chosen arrivals in a held list", async () => {
+  const old = task("old");
+  const items = [old, task("new", "running", 3), task("ask", "waiting"), task("later", "review")];
+  const { wire } = await renderAgents([old], { gets: items });
+  await userEvent.click(await row("old"));
+  // Creating a task can open its detail before the new list arrives.
+  act(() => void openTarget({ kind: "agent", id: "new" }));
+  wire.handlers["agents.list"] = () => ({ rev: "2", items });
+  const { id: subId } = wire.sent.findLast((message) => message.topic === "agents.changed")!;
+  await act(async () => wire.deliver({ type: "event", subId, rev: "2", payload: {} }));
+  expect(await row("new")).toHaveAttribute("aria-current", "true");
+  expect(within(list()).getByText("새 항목 2개")).toBeVisible();
+  expect(within(list()).queryByText("작업 ask")).toBeNull();
+  await userEvent.keyboard("{Control>}{Shift>}J{/Shift}{/Control}");
+  expect(await row("ask")).toHaveAttribute("aria-current", "true");
+  expect(within(list()).getByText("새 항목 1개")).toBeVisible();
+  expect(within(list()).queryByText("작업 later")).toBeNull();
+  expect(
+    within(list())
+      .getAllByText(/^작업 (old|new|ask)$/)
+      .map((title) => title.textContent),
+  ).toEqual(["작업 old", "작업 new", "작업 ask"]);
 });
 
 test("the_next_waiting_ignores_the_filter", async () => {

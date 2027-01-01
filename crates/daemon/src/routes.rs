@@ -226,6 +226,13 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
             s.folders.patch(p).await
         });
     let router = router
+        .register::<devbox_agents::AgentsPins, _, _>(|s, _, _| async move { s.agents.pins().await })
+        .register::<devbox_agents::AgentsPinDetail, _, _>(|s, _, p| async move {
+            s.agents.pin_detail(p).await
+        })
+        .register::<devbox_agents::AgentsChangePin, _, _>(|s, _, p| async move {
+            s.agents.change_pin(p).await
+        })
         .register::<devbox_agents::TaskAttention, _, _>(|s, _, p| async move {
             s.agents.attention(p).await
         })
