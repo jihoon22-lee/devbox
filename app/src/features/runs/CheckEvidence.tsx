@@ -1,9 +1,11 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import type { CodeSnapshot, RecheckRun, Run, RunOrigin, VerificationEvidence } from "../../rpc/gen/rpc";
+import type { QueryClient } from "@tanstack/react-query";
+import { useLayoutEffect, useRef, useState } from "react";
+import type { RpcClient } from "../../rpc/client";
+import type { CodeSnapshot, RecheckRun, Run, RunLineage, RunOrigin, VerificationEvidence } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
+import { isInvalidationPending } from "../../rpc/revisions";
 import { mainWindow } from "../../shell/mainWindow";
 import { openMain } from "../../shell/openMain";
 import { Button, ConfirmDialog } from "../../ui";
@@ -14,7 +16,7 @@ import { capture } from "../agents/context/sources";
 import s from "./CheckEvidence.module.css";
 import { FailureLog } from "./FailureLog";
 import { checkLabel, liveRun } from "./runPresentation";
-import { useRecheck } from "./useRecheck";
+import { attemptKey, useRecheck } from "./useRecheck";
 
 const originLabel: Record<RunOrigin, string> = {
   direct: "직접 실행",
@@ -84,59 +86,116 @@ export function CheckEvidence(props: Props) {
       <Button size="sm" aria-expanded={open} onClick={() => setOpen(!open)}>
         {run.kind === "service" ? "실행 경로" : "검사 근거와 실행 경로"}
       </Button>
-      {open && <Panel {...props} key={`${run.id}:${run.startedMs}:${run.attemptId}:${run.state}`} />}
+      {open && <Panel {...props} key={`${attemptKey(run)}:${run.state}:${!!props.readOnly}`} />}
     </div>
   );
 }
 
+// Bind a decision to both reads, including updates with identical data or timestamps.
+// Check the live cache again at the click, before React has necessarily rendered a change.
+function observations(qc: QueryClient, client: RpcClient, runId: string) {
+  const proofKey = ["runtime.evidence", { runId }];
+  const historyKey = ["runtime.lineage", { runId }];
+  const evidence = qc.getQueryState<VerificationEvidence>(proofKey);
+  const history = qc.getQueryState<RunLineage>(historyKey);
+  const welcome = client.welcomeCount;
+  const idle = () =>
+    client.state === "ready" &&
+    client.welcomeCount === welcome &&
+    !isInvalidationPending(qc, proofKey) &&
+    !isInvalidationPending(qc, historyKey) &&
+    !qc.isFetching({ queryKey: proofKey }) &&
+    !qc.isFetching({ queryKey: historyKey });
+  const current = () =>
+    idle() &&
+    evidence?.status === "success" &&
+    history?.status === "success" &&
+    !evidence.isInvalidated &&
+    !history.isInvalidated &&
+    qc.getQueryState(proofKey) === evidence &&
+    qc.getQueryState(historyKey) === history;
+  return { evidence, history, welcome, idle, current };
+}
+
 function Panel({ run, cwd, readOnly, onRetry }: Props) {
-  const { client, state, generation } = useRpcSession();
-  const qc = useQueryClient();
-  const [review, setReview] = useState<{ token: RecheckRun; session: number; welcome: number; current: string }>();
-  const [changedAt, setChangedAt] = useState(0);
+  const { client, qc, state } = useRpcSession();
+  const [review, setReview] = useState<{ token: RecheckRun; current(): boolean }>();
+  const [outdated, setOutdated] = useState(false);
+  const changes = useRef(0);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const params = { runId: run.id };
   const opts = { refetchOnMount: "always", refetchOnWindowFocus: "always" } as const;
   const check = run.kind !== "service";
   const evidence = useRpcQuery("runtime.evidence", params, { ...opts, enabled: check });
   const history = useRpcQuery("runtime.lineage", params, opts);
-  const retry = useRecheck(run.id);
+  const retry = useRecheck(run, readOnly);
+  const [fresh, setFresh] = useState<{ receipt: NonNullable<typeof retry.receipt>; current(): boolean }>();
   useTopicInvalidation("runtime.changed", [["runtime.lineage", params]], (event) => {
     if (event.projectId !== run.projectId) return false;
-    setChangedAt(Date.now());
+    changes.current++;
+    setFresh(undefined);
+    setOutdated(check);
     return true;
   });
-  const refresh = () => {
-    void history.refetch();
-    if (check) void evidence.refetch();
+  const refresh = async () => {
+    if (!check) return void history.refetch();
+    const before = observations(qc, client, run.id);
+    if (!before.idle()) return;
+    const change = changes.current;
+    const receipt = retry.forReview();
+    setFresh(undefined);
+    try {
+      const options = { throwOnError: true };
+      await Promise.all([evidence.refetch(options), history.refetch(options)]);
+    } catch {
+      // A cancelled or failed half cannot be completed by a later background refresh.
+      return;
+    }
+    const after = observations(qc, client, run.id);
+    if (
+      change !== changes.current ||
+      before.welcome !== after.welcome ||
+      !after.current() ||
+      after.evidence?.dataUpdateCount !== (before.evidence?.dataUpdateCount ?? 0) + 1 ||
+      after.history?.dataUpdateCount !== (before.history?.dataUpdateCount ?? 0) + 1
+    )
+      return;
+    setOutdated(false);
+    if (receipt) setFresh({ receipt, current: after.current });
   };
   const observed = evidence.data?.run;
-  const matching =
-    observed?.id === run.id &&
-    observed.startedMs === run.startedMs &&
-    observed.attemptId === run.attemptId &&
-    observed.state === run.state;
+  const matching = observed && attemptKey(observed) === attemptKey(run) && observed.state === run.state;
   const proof = check && matching ? evidence.data : undefined;
   const line = history.data?.runId === run.id && history.data.startedMs === run.startedMs ? history.data : undefined;
-  const outdated = check && changedAt > evidence.dataUpdatedAt;
   const stale =
     outdated || state !== "ready" || evidence.isFetching || history.isFetching || !!history.error || !!evidence.error;
   const token = proof?.recheck;
-  const enabled = !readOnly && !stale && !!line && !!token && token.runId === run.id && !retry.busy && !retry.unknown;
-  const current =
-    enabled &&
-    review?.session === generation &&
-    review?.token.expect === token?.expect &&
-    review?.welcome === client.welcomeCount &&
-    review?.current === JSON.stringify(proof?.current);
+  const valid = !readOnly && !stale && !!line && !!token && token.runId === run.id && !retry.busy;
+  const enabled = valid && !retry.blocked;
+  const current = enabled && review?.token === token && !!review?.current();
+  const canSetAside = valid && retry.unavailable && fresh?.receipt === retry.receipt && !!fresh?.current();
+  const choose = () => {
+    const seen = observations(qc, client, run.id);
+    if (enabled && token && seen.current() && seen.evidence?.data === proof && seen.history?.data === line)
+      setReview({ token, current: seen.current });
+  };
   const submit = async (lookup = false) => {
-    const selected = lookup ? retry.unknown?.token : current ? review?.token : undefined;
+    const selected = lookup ? retry.receipt?.token : current && review?.current() ? review.token : undefined;
     if (!selected) return;
+    const welcome = client.welcomeCount;
     setReview(undefined);
     try {
       const next = await retry.submit(selected, lookup);
       if (!next) return;
       void qc.invalidateQueries({ queryKey: ["runtime.runs"] });
       void qc.invalidateQueries({ queryKey: ["runtime.evidence", params] });
+      if (!mounted.current || client.state !== "ready" || client.welcomeCount !== welcome) return;
       if (onRetry) onRetry(next);
       else openTarget({ kind: "run", id: next.id });
     } catch {
@@ -147,7 +206,11 @@ function Panel({ run, cwd, readOnly, onRetry }: Props) {
     <section className={s.panel} aria-label="실행 근거">
       <div className={s.row}>
         <strong>{line ? originLabel[line.origin] : "실행 경로 확인 중"}</strong>
-        <Button size="sm" disabled={state !== "ready" || history.isFetching || evidence.isFetching} onClick={refresh}>
+        <Button
+          size="sm"
+          disabled={state !== "ready" || history.isFetching || evidence.isFetching}
+          onClick={() => void refresh()}
+        >
           근거 새로고침
         </Button>
       </div>
@@ -185,18 +248,7 @@ function Panel({ run, cwd, readOnly, onRetry }: Props) {
             <strong>{checkLabel(run, proof.validity)}</strong>
             <span>{new Date(evidence.dataUpdatedAt).toLocaleTimeString("ko")} 조회 기준</span>
             {token && !readOnly && (
-              <Button
-                size="sm"
-                disabled={!enabled}
-                onClick={() =>
-                  setReview({
-                    token,
-                    session: generation,
-                    welcome: client.welcomeCount,
-                    current: JSON.stringify(proof?.current),
-                  })
-                }
-              >
+              <Button size="sm" disabled={!enabled} onClick={choose}>
                 이 실행 재검사
               </Button>
             )}
@@ -205,7 +257,13 @@ function Panel({ run, cwd, readOnly, onRetry }: Props) {
           <div>실행이 바뀌었습니다. 다시 확인하세요.</div>
         ))}
       {retry.busy && <p role="status">재검사 접수 중</p>}
-      {retry.unknown && (
+      {retry.other && (
+        <p role="status">
+          같은 실행의 다른 시도에 접수 여부를 모르는 재검사가 있습니다. 후속 재검사 이력을 먼저 확인하세요.
+          {!readOnly && " [이 실행 재검사]는 현재 시도에 대한 새 요청입니다."}
+        </p>
+      )}
+      {retry.receipt && !retry.unavailable && (
         <Button size="sm" disabled={retry.busy || state !== "ready"} onClick={() => void submit(true)}>
           이전 재검사 접수 확인
         </Button>
@@ -252,6 +310,27 @@ function Panel({ run, cwd, readOnly, onRetry }: Props) {
               }}
             />
           )}
+        </>
+      )}
+      {retry.receipt && retry.unavailable && (
+        <>
+          <p>
+            이전 재검사의 접수 여부를 더 이상 조회할 수 없습니다. [근거 새로고침]을 눌러 실행 이력과 후속 재검사를
+            확인하세요. 이미 접수됐다면 같은 검사가 두 번 실행될 수 있습니다.
+          </p>
+          <Button
+            size="sm"
+            disabled={!canSetAside}
+            onClick={() => {
+              if (!canSetAside || !fresh?.current()) return;
+              setReview(undefined);
+              setFresh(undefined);
+              retry.setAside(fresh.receipt);
+            }}
+          >
+            새 요청으로 전환
+          </Button>
+          <span>전환만으로 실행되지 않습니다. 필요하면 [이 실행 재검사]를 다시 선택하세요.</span>
         </>
       )}
       {review && (
