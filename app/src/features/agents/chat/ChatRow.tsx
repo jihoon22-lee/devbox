@@ -4,6 +4,7 @@ import { Button, useToasts } from "../../../ui";
 import { answerParcel, sendToNote } from "../../notes/sendToNote";
 import { CollectButton } from "../context/ContextButton";
 import { capture } from "../context/sources";
+import { SurfaceButton } from "../structured/SurfaceButton";
 import { AskedContext, askedBy } from "./CardButton";
 import s from "./Chat.module.css";
 import { pictureAdvice, rowName } from "./chatText";
@@ -46,6 +47,13 @@ function PictureWarning({ feed, turn, tool }: { feed: Feed; turn: string | null;
 const OURS: ReadonlySet<ChatItemBody["kind"]> = new Set(["compaction", "hidden", "notice"]);
 const copyFailed = () => useToasts.getState().push({ tone: "warn", title: "클립보드에 복사하지 못했습니다" });
 
+function completedResult(item: TimelineItem) {
+  if (item.open || item.afterPart !== undefined) return;
+  const { body } = item;
+  if (body.kind === "answer") return body.text;
+  if (body.kind === "tool" && body.status === "done" && !body.output.leftOut) return body.output.text;
+}
+
 /**
  * One row of the list. It reads its own row only and is drawn again only when that changes.
  * `height`: the one it had before, used while a long text is read for the first time.
@@ -59,6 +67,7 @@ export const ChatRow = memo(
     const { workdir, tool } = task;
     const id = useId();
     if (!item) return null;
+    const result = completedResult(item);
     const whole = () => rowText(item.body, true, feed.row(position - 1)?.body);
     return (
       // Takes the focus of a button that goes away, and of a jump to the row.
@@ -73,6 +82,16 @@ export const ChatRow = memo(
         aria-describedby={item.body.kind === "request" ? askedBy(id) : undefined}
         tabIndex={-1}
       >
+        {result && (
+          <SurfaceButton
+            text={result}
+            destination={() => {
+              const conversation = feed.conversation();
+              if (!conversation || conversation.id !== feed.id) return undefined;
+              return { id: feed.id, generation: conversation.generation, workdir };
+            }}
+          />
+        )}
         {/* What a selection takes from the row. */}
         <div data-row-text>
           <AskedContext.Provider value={id}>

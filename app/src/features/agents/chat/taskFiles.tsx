@@ -14,7 +14,7 @@ export interface TaskFiles {
   /** The path as seen from the work folder. `undefined`: outside of it, or a name that cannot be opened. */
   inside(path: string): string | undefined;
   /** Opens a path that `inside` gave. */
-  open(path: string, line?: number): void;
+  open(path: string, line?: number): boolean | void;
   /** Shows that file in [변경]. Only a task with a base branch has it. */
   review?(path: string): void;
   turn?(id: string): void;
@@ -99,7 +99,7 @@ export function TaskFilesProvider({
     const open = (path: string, line?: number) => {
       // A work folder of its own holds other files than the project of that name.
       if (location === "project" && projectId !== null && mainWindow())
-        openFile(
+        return openFile(
           { root: `project:${projectId}`, path },
           { place: "preview", show: "focus", location: line ? { line, column: 1 } : undefined },
         );

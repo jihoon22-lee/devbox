@@ -10,6 +10,7 @@ import { collect } from "../context/shelf";
 import { capture } from "../context/sources";
 import { QueryError } from "../detail/QueryError";
 import { type AgentTask, toolLabel } from "../model";
+import { SurfaceHost } from "../structured/SurfaceButton";
 import s from "./Chat.module.css";
 import { ChatRow, RowsContext } from "./ChatRow";
 import { EndButton, type Left } from "./EndButton";
@@ -154,7 +155,7 @@ export function ChatList({ feed, task, popout = false }: { feed: Feed; task: Age
     () => ({ id, title, workdir, tool, projectId: projectId ?? undefined }),
     [id, title, workdir, tool, projectId],
   );
-  return (
+  const list = (
     <SelectionMenu
       className={s.items}
       label="대화 선택 영역"
@@ -291,5 +292,10 @@ export function ChatList({ feed, task, popout = false }: { feed: Feed; task: Age
         />
       )}
     </SelectionMenu>
+  );
+  return (
+    <SurfaceHost key={id} writable={task.mode === "chat" && task.state !== "closed"}>
+      {list}
+    </SurfaceHost>
   );
 }
