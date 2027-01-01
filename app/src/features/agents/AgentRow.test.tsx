@@ -85,7 +85,7 @@ test("restated_attention_messages_leave_only_the_state", async () => {
   );
   await waitFor(() => expect(wire.client.state).toBe("ready"));
   for (const { id, message, shown, name } of cases) {
-    const row = screen.getByRole("button", { name: new RegExp(`작업 ${id}(?! 메뉴)`) });
+    const row = screen.getByRole("button", { name: new RegExp(`^작업 ${id} .*devbox`) });
     const header = screen.getByRole("heading", { name: `작업 ${id}` }).closest("header")!;
     for (const surface of [row, header]) {
       expect(within(surface).getByText(name, { exact: true })).toBeInTheDocument();

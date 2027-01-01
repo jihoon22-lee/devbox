@@ -8,6 +8,7 @@ import { capture } from "../context/sources";
 import { SurfaceButton } from "../structured/SurfaceButton";
 import { AskedContext, askedBy } from "./CardButton";
 import s from "./Chat.module.css";
+import actions from "./ChatRowActions.module.css";
 import { pictureAdvice, rowName } from "./chatText";
 import { rowText } from "./copy";
 import type { Feed } from "./feed";
@@ -109,9 +110,8 @@ export const ChatRow = memo(
             </RowBoundary>
           </AskedContext.Provider>
         </div>
-        <ReplayButton feed={feed} item={item} />
         {!OURS.has(item.body.kind) && (
-          <div className={s.copy}>
+          <div className={actions.copy}>
             <Copy text={whole} onFail={copyFailed} />
             {item.body.kind === "answer" && !item.open && (
               <CollectButton
@@ -136,6 +136,7 @@ export const ChatRow = memo(
                 노트로 보내기
               </Button>
             )}
+            <ReplayButton feed={feed} item={item} />
           </div>
         )}
       </article>

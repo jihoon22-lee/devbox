@@ -14,11 +14,14 @@ export function deferUntil(choice: "30m" | "2h" | "tomorrow" | "custom", now: nu
 
 /** A new question can arrive before its inbox snapshot. Never hide it behind an older timer. */
 export function withInbox(tasks: AgentTask[], items: AttentionItem[], now: number): AgentTask[] {
-  const byId = new Map(items.map((item) => [item.id, item]));
+  if (items.length === 0) return tasks.slice();
+  const byId = new Map<string, AttentionItem>();
+  for (const item of items) byId.set(item.id, item);
   return tasks.map((task) => {
     const entry = byId.get(task.id);
     if (!entry || task.state === "closed") return task;
     const live = task.attention;
+    if (live?.kind === "input" && entry.kind !== "request") return task;
     if (live?.kind === "failed" && entry.kind !== "failed") return task;
     if (task.state === "waiting" && entry.kind !== "request" && entry.kind !== "estimated") return task;
     if (task.state === "failed" && entry.kind !== "failed") return task;

@@ -82,6 +82,17 @@ test("tomorrow uses the local calendar and a past date cannot be submitted", () 
   expect(deferUntil("custom", today, "2027-01-01T23:30")).toBeUndefined();
 });
 
+test("a folder approval on an idle task interrupts a snoozed result from a previous snapshot", () => {
+  const row: AgentTask = {
+    ...task("trust", "idle", 40),
+    attention: { kind: "input", message: "Please approve", atMs: 40, seq: 2 },
+  };
+  const shown = withInbox([row], [notice(row.id, "result", { atMs: 20, seq: 1, untilMs: 90 })], 50);
+  expect(attentionCount(shown)).toBe(1);
+  expect(nextWaiting(groupByUrgency(shown, 50))).toBe(row.id);
+  expect(shown[0]?.inbox).toBeUndefined();
+});
+
 test("same millisecond events wake only for a different question or a failure even in idle", () => {
   const saved = notice("a", "request", { seq: 3, request: 8, untilMs: 100 });
   const repeat = { atMs: 40, state: "waiting" as const, kind: "input", seq: 3, request: 8 };

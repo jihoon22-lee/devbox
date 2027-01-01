@@ -211,7 +211,7 @@ export function Selection({ lib, canUseRecipe = true }: { lib: Library; canUseRe
           />
           <Material source={source} />
           {!key.includes(":") ? (
-            <Button size="sm" aria-label={nameOf(source) + " 담기 취소"} onClick={() => lib.drop(key)}>
+            <Button size="sm" aria-label={nameOf(source) + " 빼기"} onClick={() => lib.drop(key)}>
               빼기
             </Button>
           ) : (

@@ -194,10 +194,9 @@ export function AgentRow({
           {...rowOpener({ kind: "agent", id: task.id })}
         >
           <span className={s.title}>
-            <strong>{task.title}</strong>
-            {task.delegatedBy && <span>맡긴 작업</span>}
+            <strong>{task.title}</strong> {task.delegatedBy && <span>맡긴 작업 </span>}
             <TaskAge createdMs={task.createdMs} baseNow={now} />
-          </span>
+          </span>{" "}
           <span className={s.muted} title={task.workdir}>
             {place} · {toolName}
             {!chat && (
@@ -206,15 +205,15 @@ export function AgentRow({
                 <small className={s.mode}>터미널</small>
               </>
             )}
-          </span>
+          </span>{" "}
           <span className={s.status}>
-            <AgentStateMark state={displayedState(task)} firstInstruction={task.firstInstruction} />
+            <AgentStateMark state={displayedState(task)} firstInstruction={task.firstInstruction} />{" "}
             {note && (
               <span className={s.message} title={note}>
                 {note}
               </span>
             )}
-          </span>
+          </span>{" "}
           <span className={s.metrics}>
             {task.chat?.process === "off" && task.state !== "closed" && task.state !== "failed" && (
               <span>도구 꺼짐</span>

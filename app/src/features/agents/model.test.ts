@@ -48,6 +48,30 @@ test("urgency keeps requests separate from idle tasks, others newest and exclude
   expect(nextWaiting(groupByUrgency([task("r", "running", 1)], now))).toBeUndefined();
 });
 
+test("urgency reads each row's sort keys once even on timestamp ties and keeps the original tasks", () => {
+  let timeReads = 0;
+  let idReads = 0;
+  const row = (id: string, at: number) =>
+    Object.freeze({
+      ...task(id, "running"),
+      get updatedMs() {
+        timeReads += 1;
+        return at;
+      },
+      get id() {
+        idReads += 1;
+        return id;
+      },
+    });
+  const items = [row("d", 3), row("c", 2), row("b", 3), row("a", 3), row("e", 1)];
+  const original = items.slice();
+  Object.freeze(items);
+  const [group] = groupByUrgency(items, 10);
+  expect(timeReads).toBe(items.length);
+  expect(idReads).toBeLessThanOrEqual(items.length);
+  expect(group!.items.map((item) => original.indexOf(item))).toEqual([3, 2, 0, 1, 4]);
+});
+
 test("filterTasks filters by project, profile, and state buckets", () => {
   const items = [
     { ...task("a1", "waiting"), projectId: "a", profile: "claude" },

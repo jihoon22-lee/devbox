@@ -10,7 +10,7 @@ import { chatTask, conversation, profiles, task } from "../test-fixtures";
 import { useAgentsUi } from "../ui";
 import { ContextHost } from "./ContextHost";
 import { draftFrom, plainInstruction } from "./model";
-import { showContext } from "./shelf";
+import { shelf, showContext } from "./shelf";
 
 vi.mock("../../../workbench/open", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../workbench/open")>()),
@@ -76,6 +76,27 @@ async function setup(damaged = false) {
   fireEvent.click(selected);
   return wire;
 }
+test("temporary sources survive hiding the main window and can be cleared without altering a saved bundle", async () => {
+  const wire = await setup();
+  const store = shelf(wire.client);
+  const visibility = vi.spyOn(document, "visibilityState", "get");
+  try {
+    act(() => store.setState({ items: [{ key: "temp", source: ref }] }));
+    const drop = await screen.findByRole("button", { name: "로그 · unit 빼기" });
+    visibility.mockReturnValue("hidden");
+    fireEvent(document, new Event("visibilitychange"));
+    visibility.mockReturnValue("visible");
+    fireEvent(document, new Event("visibilitychange"));
+    expect(store.getState().items).toHaveLength(1);
+    expect(screen.getByText(/트레이로 숨겨도/)).toHaveTextContent("빼기");
+    fireEvent.click(drop);
+    expect(store.getState().items).toHaveLength(0);
+    expect(screen.getByRole("checkbox", { name: "로그 · unit" })).toBeInTheDocument();
+  } finally {
+    visibility.mockRestore();
+  }
+});
+
 test("only selected sources enter a side question, preserving both original drafts", async () => {
   const wire = await setup();
   press("보조 질문");

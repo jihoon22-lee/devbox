@@ -64,24 +64,25 @@ const GROUPS = [
 ] as const;
 type GroupKey = (typeof GROUPS)[number]["key"];
 export function groupByUrgency(tasks: AgentTask[], nowMs: number) {
-  const groups = new Map<GroupKey, AgentTask[]>();
+  // Read each sort key once. Comparisons touch only these small records, never the RPC rows.
+  const groups = new Map<GroupKey, { task: AgentTask; id: string; at: number }[]>();
   for (const task of tasks) {
-    if (task.state === "closed" && nowMs - (task.closedMs ?? task.updatedMs) >= 24 * 3600_000) continue;
+    const updated = task.updatedMs;
+    if (task.state === "closed" && nowMs - (task.closedMs ?? updated) >= 24 * 3600_000) continue;
     const key = bucket(task);
-    const items = groups.get(key) ?? [];
-    items.push(task);
-    groups.set(key, items);
+    const at = key === "snoozed" ? (task.inbox?.untilMs ?? 0) : (task.inbox?.atMs ?? task.attention?.atMs ?? updated);
+    const row = { task, id: task.id, at };
+    const rows = groups.get(key);
+    if (rows) rows.push(row);
+    else groups.set(key, [row]);
   }
-  return GROUPS.map((group) => {
-    const at = (task: AgentTask) =>
-      group.key === "snoozed"
-        ? (task.inbox?.untilMs ?? 0)
-        : (task.inbox?.atMs ?? task.attention?.atMs ?? task.updatedMs);
+  return GROUPS.flatMap((group) => {
+    const rows = groups.get(group.key);
+    if (!rows) return [];
     const order = group.key === "attention" || group.key === "snoozed" ? 1 : -1;
-    const items = groups.get(group.key) ?? [];
-    items.sort((a, b) => order * (at(a) - at(b)) || a.id.localeCompare(b.id));
-    return { ...group, items };
-  }).filter((g) => g.items.length > 0);
+    rows.sort((a, b) => order * (a.at - b.at) || a.id.localeCompare(b.id));
+    return [{ ...group, items: rows.map((row) => row.task) }];
+  });
 }
 export type AgentStateFilter = "all" | Exclude<GroupKey, "preparing">;
 /** "": everywhere. "current": the scope of the lists, whatever it is now. */

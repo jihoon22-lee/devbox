@@ -150,6 +150,22 @@ test("a closed row in an active turn is not a replayable result", async () => {
   expect(replay()).toHaveLength(0);
 });
 
+test("replay shares the copy controls outside selectable text without adding a line to each message", async () => {
+  await setup();
+  for (const action of replay()) {
+    const article = action.closest<HTMLElement>("article[data-row]")!;
+    const copy = within(article).getByRole("button", { name: "복사" });
+    const controls = copy.parentElement!;
+    expect(controls).toContainElement(action);
+    expect(controls.closest("[data-row-text]")).toBeNull();
+    expect(action.closest("[data-row-text]")).toBeNull();
+    if (article.dataset.row === "2") {
+      expect(within(controls).getByRole("button", { name: "참고 자료에 담기" })).toBeEnabled();
+      expect(within(controls).getByRole("button", { name: "노트로 보내기" })).toBeEnabled();
+    }
+  }
+});
+
 test("the replay action retains the keyboard row without adding its text to copied content", async () => {
   await setup();
   const action = replay()[1]!;

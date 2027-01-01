@@ -138,7 +138,7 @@ test("agent_state_mark_matches_across_list_header_and_grid", async () => {
   } as const;
   for (const [id, want] of Object.entries(expected)) {
     const surfaces = {
-      row: screen.getByRole("button", { name: new RegExp(`작업 ${id}(?! 터미널 미리보기| 메뉴)`) }),
+      row: screen.getByRole("button", { name: new RegExp(`^작업 ${id} .*devbox`) }),
       header: screen.getByRole("heading", { name: `작업 ${id}` }).closest("header")!,
       grid: screen.getByRole("button", { name: `작업 ${id} 터미널 미리보기` }),
     };

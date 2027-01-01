@@ -7,7 +7,7 @@ import { watchChatActivation } from "./chat/chatActivation";
 import { forgetEnded } from "./chat/forgetEnded";
 import { useDeleted } from "./history/deleted";
 import { useForget } from "./history/useForget";
-import { bucket, withInbox } from "./inbox";
+import { withInbox } from "./inbox";
 import {
   type AgentTask,
   attentionCount,
@@ -97,22 +97,41 @@ function useSharedAgents(startOnReady: boolean) {
   useForget();
   const forgotten = useDeleted();
   const [now, setNow] = useState(Date.now);
+  const items = list.data?.items;
+  const marks = list.data?.inbox ?? inbox.data?.items;
   const tasks = useMemo(() => {
-    const rows = list.data?.items ?? [];
+    const rows = items ?? [];
     const visibleTasks = forgotten.size ? rows.filter((task) => !forgotten.has(task.id)) : rows;
-    return withInbox(visibleTasks, list.data?.inbox ?? inbox.data?.items ?? [], now);
-  }, [list.data, inbox.data, forgotten, now]);
-  const profileItems = profiles.data?.items ?? [];
-  const ended = JSON.stringify(tasks.filter((task) => task.state === "closed").map((task) => task.id));
+    return withInbox(visibleTasks, marks ?? [], now);
+  }, [items, marks, forgotten, now]);
+  const summary = useMemo(() => {
+    const groups = groupByUrgency(tasks, now);
+    const waiting = groups.find((group) => group.key === "attention")?.items.length ?? 0;
+    const results = groups.find((group) => group.key === "result")?.items.length ?? 0;
+    const failures = groups.find((group) => group.key === "failed")?.items ?? [];
+    return { groups, waiting, failed: failures.length > 0, attention: waiting + results + attentionCount(failures) };
+  }, [tasks, now]);
+  // Include closed tasks that have already aged out of the visible groups.
+  const ended = useMemo(
+    () => JSON.stringify(tasks.filter((task) => task.state === "closed").map((task) => task.id)),
+    [tasks],
+  );
   useEffect(() => {
     for (const id of JSON.parse(ended) as string[]) forgetEnded(id);
   }, [ended]);
-  const deadline = nextDeadlineMs(tasks, profileItems, now);
-  const visible = usePageVisible(deadline !== null);
-  // Deferred requests still change the badge while the main window lives in the tray.
-  const deferred = tasks.some((task) => !!task.inbox?.untilMs);
+  const profileItems = profiles.data?.items;
+  const { deadline: visibleDeadline, missing } = useMemo(() => {
+    const available = profileItems ?? [];
+    return { deadline: nextDeadlineMs(tasks, available, now), missing: hookMissing(tasks, available, now) };
+  }, [tasks, profileItems, now]);
+  const visible = usePageVisible(visibleDeadline !== null);
+  // The earliest snooze still changes the tray badge. Other row deadlines can
+  // wait until this window is visible again.
+  const snoozed = summary.groups.find((group) => group.key === "snoozed")?.items[0]?.inbox?.untilMs ?? null;
   useEffect(() => {
-    if ((!visible && !deferred) || deadline === null) return;
+    // A suspended host can miss the timeout even if both deadlines were equal.
+    const deadline = visible ? visibleDeadline : snoozed;
+    if (deadline === null) return;
     const current = Date.now();
     if (current >= deadline) {
       setNow(current);
@@ -129,18 +148,15 @@ function useSharedAgents(startOnReady: boolean) {
     };
     wait();
     return () => clearTimeout(timer);
-  }, [visible, deadline, deferred]);
+  }, [visible, visibleDeadline, snoozed]);
   return {
     list,
     inbox,
     profiles,
     tasks,
     now,
-    groups: groupByUrgency(tasks, now),
-    attention: attentionCount(tasks),
-    waiting: tasks.filter((t) => bucket(t) === "attention").length,
-    failed: tasks.some((t) => bucket(t) === "failed"),
-    hookMissing: hookMissing(tasks, profileItems, now),
+    ...summary,
+    hookMissing: missing,
   };
 }
 /** Shell owns this once; badges, status and navigation share its live list and subscription. */

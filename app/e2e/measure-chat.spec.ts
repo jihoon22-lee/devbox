@@ -29,6 +29,7 @@ import {
   row,
   SHAPES,
   show,
+  showIncoming,
   submit,
 } from "./measure-chat-fixtures";
 import { fillFolder, listenForList } from "./measureList";
@@ -154,7 +155,7 @@ test("streamed text reaches the screen", async ({ page, stack }, info) => {
         const tail = [...lead(bytes), ...marked, ...TRAIL];
         writeFileSync(join(folder, `${name}.json`), JSON.stringify({ head: first, tail, every: 20 }));
         await idle(stack, id);
-        await show(page, id, title, "echo: hello");
+        await showIncoming(page, id, title, "echo: hello");
         await page.evaluate(
           ({ headRows, id }) => {
             window.marks.log = `[data-pane-target="agent:${id}"] [role="log"]`;

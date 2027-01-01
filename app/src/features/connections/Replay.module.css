@@ -1,9 +1,3 @@
-.entry {
-  display: flex;
-  justify-content: flex-end;
-  padding-block: var(--space-1);
-  user-select: none;
-}
 .stack {
   display: grid;
   min-width: 0;

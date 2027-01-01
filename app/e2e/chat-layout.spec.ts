@@ -54,6 +54,42 @@ async function openNoteBeside(page: Page, { note }: Parts) {
   await expect(note.getByRole("textbox", { name: "노트 편집기" })).toBeVisible();
 }
 
+test("a narrow conversation keeps the first instruction readable and all replay actions reachable", async ({
+  page,
+  stack,
+}) => {
+  test.slow();
+  useWords(stack);
+  const prompt = "분리 창에서도 읽을 수 있는 첫 번째 지시입니다";
+  const id = await startChat(stack, join(stack.home, "actions"), "One turn", prompt);
+  writeNote(stack);
+  const parts = partsOf(page, id);
+  const { list } = parts;
+  await showScale(page, at(`/agents?id=${id}&renderer=dom`, stack.gatewayUrl), 1);
+  await expect(list.getByText(`echo: ${prompt}`, { exact: true })).toBeVisible();
+  await openNoteBeside(page, parts);
+  const first = list.locator("article[data-user]").first();
+  const action = (name: string) => list.getByRole("button", { name, exact: true }).last();
+  const replay = first.getByRole("button", { name: "AG-UI 재생", exact: true });
+  await replay.focus();
+  await expectHit(replay, "first replay");
+  const text = first.getByText(prompt, { exact: true });
+  await expectHit(text, "first message");
+  const content = await box(first.locator("[data-row-text]"));
+  const controls = await box(replay);
+  expect(content.y).toBeGreaterThanOrEqual(controls.y + controls.height);
+  await action("복사").focus();
+  for (const label of ["복사", "참고 자료에 담기", "노트로 보내기", "AG-UI 재생"]) {
+    const button = action(label);
+    await expect(button).toBeFocused();
+    await expectHit(button, label);
+    if (label !== "AG-UI 재생") await page.keyboard.press("Tab");
+  }
+  expect(await list.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog", { name: "AG-UI 재생" })).toBeVisible();
+});
+
 test("a conversation keeps its parts in the smallest window and in half a pane", async ({ page, stack }) => {
   test.slow();
   useWords(stack);

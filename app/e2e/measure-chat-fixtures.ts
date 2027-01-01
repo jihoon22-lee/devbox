@@ -29,6 +29,16 @@ async function show(page: Page, id: string, title: string, text: string) {
   await expect(log(page, id).getByText(text, { exact: true })).toBeVisible({ timeout: WAIT_MS });
 }
 
+/** An RPC start after a selection can be held. The first task and older builds appear directly. */
+export async function showIncoming(page: Page, id: string, title: string, text: string) {
+  const pending = list(page)
+    .getByRole("status")
+    .filter({ hasText: /^새 항목 1개$/ });
+  await expect(row(page, title).or(pending)).toBeVisible({ timeout: WAIT_MS });
+  if (await pending.isVisible()) await list(page).getByRole("button", { name: "정렬 재개", exact: true }).click();
+  await show(page, id, title, text);
+}
+
 async function submit(stack: Stack, id: string, text: string) {
   const generation = (await stack.rpc("agents.conversation", { id })).generation;
   const content = { type: "text" as const, text };

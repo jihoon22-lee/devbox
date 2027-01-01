@@ -1,6 +1,6 @@
 # 설정 파일
 
-Devbox 1.1.1의 설정 파일은 아래 네 가지다. 경로는 prod 채널 기준이다. accept 채널은 `~/.config/devbox-accept`와 `%LOCALAPPDATA%\io.github.jihoon22lee.devbox.accept`를 쓴다.
+Devbox 1.2.0의 설정 파일은 아래 네 가지다. 경로는 prod 채널 기준이다. accept 채널은 `~/.config/devbox-accept`와 `%LOCALAPPDATA%\io.github.jihoon22lee.devbox.accept`를 쓴다.
 
 | 파일 | 위치 | 담는 것 |
 |---|---|---|
@@ -14,6 +14,8 @@ Devbox 1.1.1의 설정 파일은 아래 네 가지다. 경로는 prod 채널 기
 앱을 끄기 전에 설정 → 정보 → 데몬 정보에서 ‘데이터’ 경로를 확인한다. 기본값은 WSL의 `~/.local/share/devbox/prod`다. PC마다 표시된 경로를 쓴다. 개인 작업·서비스·예약은 그 폴더의 `devbox.db`에 있어 설정 파일만 복사하면 옮겨지지 않는다.
 
 아래 `toml` 예시의 첫 줄은 그 예시가 들어갈 파일 이름이다. 저장소의 `crates/cli/tests/docs_config_examples.rs`가 이 문서의 `toml` 예시를 모두 devbox가 쓰는 읽기 함수로 읽어 문제가 없는지 확인한다.
+
+1.1.1의 설정 파일은 그대로 쓴다. 공동 작업 공간, 연결, 워크플로와 자동 실행 허용은 데몬에서 관리한다. 프로젝트 설정을 복사해도 이 항목의 권한은 생기지 않는다. [이전 버전으로 복원](rollback.md)할 때는 데이터베이스 사본과 별도로 자동 실행 영수증을 보관한다.
 
 ## 읽는 때
 

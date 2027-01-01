@@ -107,8 +107,8 @@ function ContextDialog({ opening, close }: { opening: Opening; close: () => void
       >
         <div className={s.stack}>
           <p className={s.hint}>
-            이 창에 담은 자료는 앱 창을 닫으면 사라집니다. 다음에도 쓰려면 묶음으로 저장하세요. 체크한 내용만
-            전달합니다.
+            체크한 내용만 전달합니다. 주 창을 트레이로 숨겨도 담은 자료는 남습니다. 지우려면 [빼기]를 누르고, 다음에도
+            쓰려면 묶음으로 저장하세요. 앱을 종료하거나 분리 창을 닫으면 그 창의 임시 자료가 사라집니다.
           </p>
           <Selection lib={lib} />
           <div className={s.group}>

@@ -5,7 +5,6 @@ import { Button, Dialog } from "../../ui";
 import { composing } from "../../workbench/input";
 import type { Feed } from "../agents/chat/feed";
 import { useConversation, useOpenRows, useRow } from "../agents/chat/useFeed";
-import s from "./Replay.module.css";
 
 type Choice = { query: ReplayTurn; source: TimelineItem; session: number };
 const Presenter = createContext<((choice: Choice) => void) | undefined>(undefined);
@@ -91,17 +90,15 @@ function Entry({ feed, item, turn }: { feed: Feed; item: TimelineItem; turn: str
     if (!composing() && client.state === "ready" && current(feed, choice)) choose(choice);
   };
   return (
-    <div className={s.entry}>
-      <Button
-        size="sm"
-        disabled={state !== "ready"}
-        onClick={play}
-        aria-haspopup="dialog"
-        title={item.body.kind === "user" ? "이 지시가 속한 회차 재생" : "이 답변이 속한 회차 재생"}
-      >
-        AG-UI 재생
-      </Button>
-    </div>
+    <Button
+      size="sm"
+      disabled={state !== "ready"}
+      onClick={play}
+      aria-haspopup="dialog"
+      title={item.body.kind === "user" ? "이 지시가 속한 회차 재생" : "이 답변이 속한 회차 재생"}
+    >
+      AG-UI 재생
+    </Button>
   );
 }
 
