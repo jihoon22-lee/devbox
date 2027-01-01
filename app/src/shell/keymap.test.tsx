@@ -1,6 +1,6 @@
 import { fireEvent, render } from "@testing-library/react";
 import { McpCatalog } from "../features/tools/api/mcp/McpCatalog";
-import type { McpState } from "../features/tools/api/mcp/session";
+import { initialMcp } from "../features/tools/api/mcp/session";
 import { PaneCommands } from "../workbench/PaneCommands";
 import { allowedWhileFocused, type Binding, matches, popupOpen, useKeymap } from "./keymap";
 import { useShellKeys } from "./useShellKeys";
@@ -113,8 +113,8 @@ function pressSection(children: React.ReactNode) {
   return run;
 }
 test("the permanent MCP item list does not stop app shortcuts", () => {
-  const state = { tools: [], resources: [], prompts: [], next: {}, results: [] } as unknown as McpState;
-  expect(pressSection(<McpCatalog state={state} send={vi.fn()} />)).toHaveBeenCalledOnce();
+  const state = initialMcp();
+  expect(pressSection(<McpCatalog state={state} send={vi.fn()} cancel={vi.fn()} />)).toHaveBeenCalledOnce();
 });
 test.each([
   ["open select", <div key="select" role="listbox" data-state="open" />],

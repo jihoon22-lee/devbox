@@ -1,6 +1,7 @@
 //! Private MCP server for a single host. No daemon connection or Devbox configuration.
 use crate::mcp::{
     input::{Input, Line, Overflow},
+    negotiation::{Action, Session, Target},
     protocol::*,
     tool,
 };
@@ -10,7 +11,6 @@ use devbox_harness::{
     delegate::{INSTRUCTIONS, TOOLS},
     wire::{read_frame, write_frame},
 };
-use serde_json::value::RawValue;
 use std::{io, path::Path, process::ExitCode, time::Duration};
 use tokio::{
     net::{UnixStream, unix::OwnedWriteHalf},
@@ -96,6 +96,7 @@ async fn serve(path: &Path) -> anyhow::Result<()> {
         write,
         calls: Vec::new(),
         next: 1,
+        session: Session::default(),
     };
     loop {
         // read_frame may already have consumed part of a frame when stdin wins.
@@ -132,73 +133,46 @@ async fn serve(path: &Path) -> anyhow::Result<()> {
 
 struct Call {
     number: u64,
-    request: Box<RawValue>,
+    target: Target,
 }
 
 struct Server {
     write: Option<OwnedWriteHalf>,
     calls: Vec<Call>,
     next: u64,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Cancelled {
-    request_id: Box<RawValue>,
-}
-
-fn same_id(left: &RawValue, right: &RawValue) -> bool {
-    // Keep integer IDs exact and compare string IDs after decoding JSON escapes.
-    left.get() == right.get()
-        || matches!((left.get(), right.get()), ("0", "-0") | ("-0", "0"))
-        || matches!(
-            (serde_json::from_str::<String>(left.get()), serde_json::from_str::<String>(right.get())),
-            (Ok(a), Ok(b)) if a == b
-        )
+    session: Session,
 }
 
 impl Server {
     async fn handle(&mut self, line: &[u8]) -> anyhow::Result<()> {
-        let request = match Request::parse(line) {
-            Ok(request) => request,
-            Err(error) => return Ok(Reply::error(None, error.into()).write().await?),
-        };
-        let raw = request.params.as_deref();
-        let RequestId::Present(id) = request.id else {
-            if request.method == "notifications/cancelled"
-                && let Ok(cancel) = params::<Cancelled>(raw)
-                && let Some(index) = self
+        let accepted = self.write.is_some();
+        let action = self.session.receive(
+            line,
+            |id| self.calls.iter().any(|call| call.target.matches(id)),
+            accepted.then_some(INSTRUCTIONS),
+            || list(accepted),
+        );
+        match action {
+            Action::Ignore => {}
+            Action::Send(reply) => reply.write().await?,
+            Action::Call(target, call) => self.call(target, call).await?,
+            Action::Cancel(request) => {
+                if let Some(index) = self
                     .calls
                     .iter()
-                    .position(|call| same_id(&call.request, &cancel.request_id))
-                && let Some(host) = &mut self.write
-            {
-                let id = self.calls.swap_remove(index).number;
-                write_frame(host, &FromServer::Cancel { id }, &[]).await?;
+                    .position(|call| call.target.matches(&request))
+                    && let Some(host) = &mut self.write
+                {
+                    let id = self.calls.swap_remove(index).number;
+                    write_frame(host, &FromServer::Cancel { id }, &[]).await?;
+                }
             }
-            return Ok(());
-        };
-        // A second reply, even a refusal for a different method, could be
-        // mistaken for the outcome of a start that is still pending.
-        if self.calls.iter().any(|call| same_id(&call.request, &id)) {
-            return Ok(());
         }
-        let accepted = self.write.is_some();
-        let result = match request.method.as_str() {
-            "initialize" => initialize(raw, accepted.then_some(INSTRUCTIONS)),
-            "tools/list" => list(raw, accepted),
-            "tools/call" => match params::<CallParams>(raw) {
-                Ok(call) => return self.call(id, call).await,
-                Err(error) => Err(error),
-            },
-            _ => Err(ErrorKind::MethodNotFound.into()),
-        };
-        Reply::result(id, result).write().await?;
         Ok(())
     }
 
-    async fn call(&mut self, request: Box<RawValue>, call: CallParams) -> anyhow::Result<()> {
-        let arguments = call.arguments.as_deref().map_or("{}", RawValue::get);
+    async fn call(&mut self, target: Target, call: CallParams) -> anyhow::Result<()> {
+        let arguments = call.arguments.as_deref().map_or("{}", |raw| raw.get());
         let refusal = if self.write.is_none() {
             "Delegation is switched off for this conversation. Do not try again; tell the user."
         } else if !TOOLS.iter().any(|tool| tool.name == call.name) {
@@ -216,14 +190,12 @@ impl Server {
             };
             if let Some(host) = &mut self.write {
                 write_frame(host, &header, arguments.as_bytes()).await?;
-                self.calls.push(Call {
-                    number: id,
-                    request,
-                });
+                self.calls.push(Call { number: id, target });
             }
             return Ok(());
         };
-        Reply::result(request, encode(ToolResult::error(refusal)))
+        target
+            .answer(Ok(ToolResult::error(refusal)))
             .write()
             .await?;
         Ok(())
@@ -235,7 +207,7 @@ impl Server {
         };
         let call = self.calls.swap_remove(index);
         let result = ToolResult::text(String::from_utf8(body)?, error);
-        Reply::result(call.request, encode(result)).write().await?;
+        call.target.answer(Ok(result)).write().await?;
         if let Some(host) = &mut self.write {
             write_frame(host, &FromServer::Told { id }, &[]).await?;
         }
@@ -243,17 +215,13 @@ impl Server {
     }
 }
 
-fn list(raw: Option<&RawValue>, accepted: bool) -> Result<Box<RawValue>, RpcError> {
-    if raw.is_some() {
-        let _: ListParams = params(raw)?;
-    }
-    let tools = if accepted {
+fn list(accepted: bool) -> Vec<Tool> {
+    if accepted {
         TOOLS
             .iter()
             .map(|t| tool(t.name, t.description, t.fields))
             .collect()
     } else {
         Vec::new()
-    };
-    encode(ToolList { tools })
+    }
 }

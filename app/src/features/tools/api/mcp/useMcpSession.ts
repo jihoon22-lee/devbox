@@ -7,10 +7,10 @@ import { useEffect, useRef } from "react";
 import type { McpConnect, McpInput } from "../../../../rpc/gen/rpc";
 import { useKept, useKeptRef } from "../../../../workbench/kept";
 import { type McpSession, SendFailure, useApiBackend } from "../backend";
-import { applyMcp, initialMcp, leaveMcp, type McpState, type Pending } from "./session";
+import { applyMcp, busy, initialMcp, leaveMcp, type McpState, type Pending } from "./session";
 
 type Without<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never;
-export type McpRequest = Without<McpInput, "id">;
+export type McpRequest = Without<Exclude<McpInput, { type: "cancel" }>, "id">;
 
 export function useMcpSession() {
   const backend = useApiBackend();
@@ -39,16 +39,45 @@ export function useMcpSession() {
     [setState, setLeft],
   );
 
-  function send(input: McpRequest, pending: Pending) {
+  function write(input: McpInput, reserve: (state: McpState) => McpState | null) {
     const open = session.current;
     if (!open) return;
+    let accepted = false;
+    // useKept updates the pane's cell synchronously, including consecutive clicks before a render.
+    setState((st) => {
+      // A delayed action from the previous catalog cannot send to its replacement, even at the same address.
+      if (st?.status !== "ready" || !st.server || st.server !== state?.server) return st;
+      const next = reserve(st);
+      accepted = next !== null;
+      return next ?? st;
+    });
+    if (!accepted || open !== session.current) return;
+    try {
+      open.send(input);
+      return input.id;
+    } catch {
+      close();
+      return undefined;
+    }
+  }
+
+  function send(input: McpRequest, pending: Pending) {
     const id = `m${++seq.current}`;
-    setState((st) => st && { ...st, pending: { ...st.pending, [id]: pending } });
-    open.send({ ...input, id } as McpInput);
+    return write({ ...input, id }, (st) =>
+      busy(st, pending) ? null : { ...st, pending: { ...st.pending, [id]: pending } },
+    );
+  }
+
+  function cancel(id: string) {
+    write({ type: "cancel", id }, (st) => {
+      const target = st.pending[id];
+      if (!Object.hasOwn(st.pending, id) || !target || target.cancelling) return null;
+      return { ...st, pending: { ...st.pending, [id]: { ...target, cancelling: true } } };
+    });
   }
 
   // 준비되고 스트림이 붙은 뒤 도구 목록을 한 번 묻는다(상태가 바뀔 때마다 보지만 `listed`로 한 번만).
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `send`는 ref만 쓴다.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: send checks the ready server saved in state and stable refs.
   useEffect(() => {
     if (state?.status !== "ready" || listed.current || !session.current) return;
     listed.current = true;
@@ -60,7 +89,7 @@ export function useMcpSession() {
     session.current?.close();
     session.current = null;
     setLeft(false);
-    setState((st) => (st && st.status !== "failed" ? { ...st, status: "closed" } : st));
+    setState((st) => st && leaveMcp(st));
   }
 
   async function connect(params: McpConnect) {
@@ -68,7 +97,7 @@ export function useMcpSession() {
     const gen = generation.current;
     listed.current = false;
     setConnection((n) => n + 1);
-    setState(initialMcp());
+    setState((st) => initialMcp(st));
     try {
       const opened = await backend.openMcp(params, {
         onEvent: (event) => gen === generation.current && setState((st) => st && applyMcp(st, event)),
@@ -84,9 +113,9 @@ export function useMcpSession() {
         error instanceof SendFailure
           ? { code: error.code, detail: error.detail, diagnosticId: error.diagnosticId }
           : { code: "internal" as const };
-      setState((st) => ({ ...(st ?? initialMcp()), status: "failed", failure }));
+      setState((st) => ({ ...leaveMcp(st ?? initialMcp()), status: "failed", failure }));
     }
   }
 
-  return { state, left, connection, connect, send, close };
+  return { state, left, connection, connect, send, cancel, close };
 }

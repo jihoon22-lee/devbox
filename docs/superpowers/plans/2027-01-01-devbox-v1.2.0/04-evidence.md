@@ -38,3 +38,4 @@
 | 요구 | 사용자가 확인할 동작 | 연결 코드와 재현 시험 |
 | --- | --- | --- |
 | C1 | 멤버별로 승인한 폴더와 커밋에 작업을 시작한다. 일부 거절·접수 불명·재시작·도구 설정 변경·폴더 교체와 미등록 멤버를 구별한다. 연결과 공간을 지워도 실제 작업은 남는다. | `projects/workspaces/tests.rs`, `agents/start_bound_tests.rs`, `daemon/workspaces/tests.rs`, `features/workspaces/WorkspaceDialog.test.tsx`, `features/workspaces/WorkspaceComparison.test.tsx`, `app/e2e/workspaces.spec.ts` |
+| A10 | 공개·위임 서버와 검사기가 2025-06-18·11-25 초기화와 2026-07-28 요청별 협상을 구분한다. 지원 밖 버전, 로그인, 중복 ID, 쓰기 권한, 취소와 불완전한 응답을 확인한다. | `cli/tests/mcp_cases/{modern,delegated,paging}.rs`, `cli/tests/api_mcp.rs`, `api/tests/support/mcp_modern_stdio.rs`, `api/tests/mcp_http/mcp_modern.rs`, `features/tools/api/mcp/{session.test.ts,McpPanel.test.tsx}` |

@@ -13,14 +13,16 @@ fn request_id<'de, D: Deserializer<'de>>(de: D) -> Result<RequestId, D::Error> {
     let raw = Box::<RawValue>::deserialize(de)?;
     let text = raw.get().trim();
     let integer = text.strip_prefix('-').unwrap_or(text);
-    if !text.starts_with('"')
-        && (integer.is_empty() || !integer.bytes().all(|c| c.is_ascii_digit()))
+    if !(integer.bytes().all(|c| c.is_ascii_digit()) && !integer.is_empty()
+        || text.starts_with('"') && serde_json::from_str::<String>(text).is_ok())
     {
         return Err(serde::de::Error::custom("id must be an integer or string"));
     }
     Ok(RequestId::Present(raw))
 }
-fn present_raw<'de, D: Deserializer<'de>>(de: D) -> Result<Option<Box<RawValue>>, D::Error> {
+pub(super) fn present_raw<'de, D: Deserializer<'de>>(
+    de: D,
+) -> Result<Option<Box<RawValue>>, D::Error> {
     Box::<RawValue>::deserialize(de).map(Some)
 }
 #[derive(Deserialize)]
@@ -31,6 +33,9 @@ pub struct Request {
     pub method: String,
     #[serde(default, deserialize_with = "present_raw")]
     pub params: Option<Box<RawValue>>,
+    // Per-request metadata belongs inside params, not alongside method.
+    #[serde(rename = "_meta", default, deserialize_with = "present_raw")]
+    pub misplaced_meta: Option<Box<RawValue>>,
 }
 
 impl Request {
@@ -61,6 +66,25 @@ pub enum ErrorKind {
 pub struct RpcError {
     code: i32,
     message: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data: Option<VersionError>,
+}
+#[derive(Serialize)]
+struct VersionError {
+    requested: String,
+    supported: &'static [&'static str],
+}
+impl RpcError {
+    pub(super) fn unsupported(requested: String) -> Self {
+        Self {
+            code: -32022,
+            message: "지원하지 않는 MCP 버전입니다.",
+            data: Some(VersionError {
+                requested,
+                supported: &SUPPORTED,
+            }),
+        }
+    }
 }
 impl From<ErrorKind> for RpcError {
     fn from(kind: ErrorKind) -> Self {
@@ -71,7 +95,11 @@ impl From<ErrorKind> for RpcError {
             ErrorKind::InvalidParams => (-32602, "요청의 입력값이 올바르지 않습니다."),
             ErrorKind::Internal => (-32603, "예상하지 못한 문제가 생겼습니다."),
         };
-        Self { code, message }
+        Self {
+            code,
+            message,
+            data: None,
+        }
     }
 }
 #[derive(Serialize)]
@@ -89,12 +117,15 @@ pub enum Reply {
     },
 }
 impl Reply {
+    pub(super) fn bytes(&self) -> std::io::Result<Vec<u8>> {
+        let mut bytes = serde_json::to_vec(self)?;
+        bytes.push(b'\n');
+        Ok(bytes)
+    }
     pub async fn write(&self) -> std::io::Result<()> {
         use tokio::io::AsyncWriteExt;
         let mut stdout = tokio::io::stdout();
-        let mut bytes = serde_json::to_vec(self)?;
-        bytes.push(b'\n');
-        stdout.write_all(&bytes).await?;
+        stdout.write_all(&self.bytes()?).await?;
         stdout.flush().await
     }
 
@@ -162,7 +193,7 @@ pub struct Empty {}
 #[serde(deny_unknown_fields)]
 pub struct ListParams {
     #[serde(rename = "_meta", default)]
-    pub _meta: Option<Object>,
+    pub _meta: Option<serde::de::IgnoredAny>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -171,7 +202,7 @@ pub struct CallParams {
     #[serde(default, deserialize_with = "present_raw")]
     pub arguments: Option<Box<RawValue>>,
     #[serde(rename = "_meta", default)]
-    pub _meta: Option<Object>,
+    pub _meta: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(Serialize)]
@@ -244,6 +275,11 @@ pub fn encode(result: impl Serialize) -> Result<Box<RawValue>, RpcError> {
     serde_json::value::to_raw_value(&result).map_err(|_| ErrorKind::Internal.into())
 }
 
+pub(super) const MODERN: &str = "2026-07-28";
+const LEGACY: &str = "2025-11-25";
+const PRIOR: &str = "2025-06-18";
+pub(super) const SUPPORTED: [&str; 3] = [MODERN, LEGACY, PRIOR];
+
 pub fn initialize(
     raw: Option<&RawValue>,
     instructions: Option<&'static str>,
@@ -258,7 +294,14 @@ pub fn initialize(
         version: _version,
     } = client_info;
     encode(Initialized {
-        protocol_version,
+        // initialize always selects a legacy protocol, even if a caller proposes
+        // an unknown version or one that uses per-request discovery instead.
+        protocol_version: if protocol_version == PRIOR {
+            PRIOR
+        } else {
+            LEGACY
+        }
+        .to_owned(),
         instructions,
         capabilities: Capabilities { tools: Empty {} },
         server_info: ServerInfo {

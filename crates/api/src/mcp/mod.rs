@@ -1,11 +1,13 @@
 //! MCP 클라이언트(`api.mcp_connect`): stdio(자식 프로세스) 또는 streamable HTTP(+OAuth 2.1)로 연결해
-//! `initialize` 뒤 화면 입력(NDJSON `McpInput`)을 JSON-RPC 요청으로 보내고 결과를 이벤트로 돌려준다.
+//! 서버 세대 확인 뒤 화면 입력(NDJSON McpInput)을 JSON-RPC 요청으로 보내고 결과를 이벤트로 돌려준다.
 //! 저장소 파일이 정의한 stdio 명령은 데몬이 그 파일의 digest·검토·명령 일치를 확인한 뒤에만 실행한다(07b 34행).
 mod http;
+mod mirror;
 mod oauth;
 mod profile;
 mod session;
 mod stdio;
+mod wire;
 
 use crate::service::ApiService;
 use crate::{ApiError, Auth, Body, CollectionRoot, CollectionsService, EnvSnapshot, HeaderRow};
@@ -21,10 +23,9 @@ pub(crate) const MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
 pub(crate) const MAX_PENDING: usize = 64;
 /// `initialize`와 요청 하나의 응답 시한.
 pub(crate) const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
-pub(crate) const PROTOCOL_VERSION: &str = "2025-06-18";
-/// 서버가 고른 버전이 이 목록에 없으면 연결하지 않는다(MCP 수명 주기: 버전 협상 실패면 끊음).
-/// v0.9.0은 2026-07-28(+2025-11-25)을 썼다. v1은 S1 devbox MCP 서버와 같은 2025-06-18만 구현한다.
-pub(crate) const SUPPORTED_VERSIONS: [&str; 1] = [PROTOCOL_VERSION];
+pub(crate) const PROTOCOL_VERSION: &str = "2026-07-28";
+// These two revisions and the modern transport do not require JSON-RPC batch support.
+pub(crate) const LEGACY_VERSIONS: [&str; 2] = ["2025-11-25", "2025-06-18"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(
@@ -92,6 +93,10 @@ pub enum McpList {
     deny_unknown_fields
 )]
 pub enum McpInput {
+    /// The id of the pending display request, never a server-supplied id.
+    Cancel {
+        id: String,
+    },
     List {
         id: String,
         what: McpList,
@@ -121,6 +126,10 @@ pub enum McpInput {
     rename_all_fields = "camelCase"
 )]
 pub enum McpEvent {
+    /// Delivery stopped. The remote operation may already have taken effect.
+    Cancelled {
+        id: String,
+    },
     /// OAuth 2.1: 이 URL을 브라우저로 연다(콜백은 127.0.0.1, 인증 중에만).
     Authorize {
         url: String,

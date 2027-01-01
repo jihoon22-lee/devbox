@@ -68,6 +68,59 @@ async fn reply(peer: &mut Peer, id: u32, result: Value) {
 fn cursor(offset: u64) -> Value {
     json!({"sources":[{"source":{"kind":"run","runId":"owned"},"identity":"owned", "stream":"stdout","offset":offset}]})
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pending_and_queued_writes_cancel_without_replies_replays_or_id_collisions() {
+    let d = TestDaemon::fixture();
+    d.write_config("[mcp]\nwrite=true\n");
+    let listener = tokio::net::UnixListener::bind(&d.socket).expect("owned socket");
+    let mut m = Mcp::start(&d);
+    let meta = json!({"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}});
+    let start = |id: Value| {
+        json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{
+            "_meta":meta,"name":"devbox_run_task","arguments":{"id":"owned","projectId":"p"}
+        }})
+    };
+    let cancel = |id: Value| json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":id}});
+    m.send(start(json!("active")));
+    let mut peer = tokio::time::timeout(Duration::from_secs(4), accept(&listener))
+        .await
+        .expect("hello");
+    tokio::time::timeout(Duration::from_secs(4), request(&mut peer, "runtime.start"))
+        .await
+        .expect("start");
+    m.raw(r#"{"jsonrpc":"2.0","id":"a\u0063tive","method":"tools/list"}"#);
+    m.send(start(json!("active")));
+    m.send(cancel(json!("elsewhere")));
+    for n in 1..8 {
+        m.send(start(json!(n)));
+    }
+    m.raw(r#"{"jsonrpc":"2.0","id":-0,"method":"notifications/cancelled","params":{"requestId":"active","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}"#);
+    assert_eq!(m.read()["error"]["code"], -32601);
+    let full = m.call(start(json!(8)));
+    assert_eq!(full["id"], 8);
+    assert_eq!(full["result"]["isError"], true);
+    for n in 1..8 {
+        m.send(cancel(json!(n)));
+    }
+    m.raw(r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"a\u0063tive"}}"#);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(3), peer.next())
+            .await
+            .expect("cancellation")
+            .is_none()
+    );
+    let next = m
+        .call(json!({"jsonrpc":"2.0","id":"active","method":"tools/list","params":{"_meta":meta}}));
+    assert_eq!(next["id"], "active");
+    assert!(next["result"]["tools"].is_array());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(150), listener.accept())
+            .await
+            .is_err()
+    );
+    m.finish();
+}
 fn line(index: u32) -> Value {
     json!({"src":{"kind":"run","runId":"owned"},"ts":"2026-10-20T01:02:03.004Z","stream":"stdout","text":format!("line-{index:03}")})
 }

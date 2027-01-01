@@ -5,6 +5,8 @@ use std::time::Duration;
 use support::TestDaemon;
 #[path = "mcp_cases/support.rs"]
 mod mcp_support;
+#[path = "mcp_cases/modern.rs"]
+mod modern;
 use mcp_support::{Mcp, body, names};
 #[test]
 fn offline_initialize_notifications_and_eof_keep_stdout_protocol_only() {
@@ -12,7 +14,7 @@ fn offline_initialize_notifications_and_eof_keep_stdout_protocol_only() {
     let mut m = Mcp::start(&d);
     let init = m.call(json!({"jsonrpc":"2.0","id":"client-id","method":"initialize","params":{"protocolVersion":"custom-client-version","capabilities":{},"clientInfo":{"name":"owned-test","version":"1"}}}));
     assert_eq!(init["id"], "client-id");
-    assert_eq!(init["result"]["protocolVersion"], "custom-client-version");
+    assert_eq!(init["result"]["protocolVersion"], "2025-11-25");
     assert_eq!(init["result"]["capabilities"]["tools"], json!({}));
     assert_eq!(init["result"]["serverInfo"]["name"], "devbox");
     assert_eq!(init["result"]["serverInfo"]["version"], devbox_cli::VERSION);

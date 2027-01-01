@@ -167,6 +167,27 @@ async fn mcp_http_oauth_registers_and_uses_pkce() {
     assert_eq!(get(&form, "redirect_uri"), redirect);
     // 이후 요청은 Bearer·세션 id·프로토콜 버전을 보낸다.
     let requests = server.seen.lock().expect("seen").requests.clone();
+    let methods = requests
+        .iter()
+        .filter(|r| r.0 == "POST" && r.1 == "/mcp")
+        .map(|r| {
+            serde_json::from_str::<Value>(&r.5).expect("rpc")["method"]
+                .as_str()
+                .expect("method")
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        methods,
+        [
+            "server/discover",
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "tools/call"
+        ]
+    );
     let list = requests
         .iter()
         .rev()
@@ -298,6 +319,9 @@ async fn mcp_http_invalid_headers_are_rejected_before_connecting() {
         (header(0, "X Bad", "1"), "invalid_token"),
         (header(1, "Mcp-Session-Id", "forged"), "reserved"),
         (header(2, "X-A", "a\nb"), "control_character"),
+        (header(3, "Mcp-mEtHoD", "forged"), "reserved"),
+        (header(4, "Mcp-NAME", "forged"), "reserved"),
+        (header(5, "mcp-param-Abc", "forged"), "reserved"),
     ] {
         let mut p = http(&server.url());
         if let McpTransport::Http { headers, .. } = &mut p.transport {
@@ -309,3 +333,6 @@ async fn mcp_http_invalid_headers_are_rejected_before_connecting() {
     }
     assert!(server.seen.lock().expect("seen").requests.is_empty());
 }
+
+#[path = "mcp_modern.rs"]
+mod modern;

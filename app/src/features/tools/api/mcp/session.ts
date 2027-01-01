@@ -120,8 +120,11 @@ export interface McpResult {
   json?: string;
   error?: string;
   cancelled?: boolean;
+  uncertain?: boolean;
 }
-export type Pending = { kind: "list"; what: McpList; append?: boolean } | { kind: "call"; label: string };
+export type Pending = ({ kind: "list"; what: McpList; append?: boolean } | { kind: "call"; label: string }) & {
+  cancelling?: boolean;
+};
 export interface McpState {
   status: "connecting" | "ready" | "failed" | "closed";
   server: { name: string; version: string; protocol: string } | null;
@@ -134,13 +137,16 @@ export interface McpState {
   pending: Record<string, Pending>;
   /** 최근 것이 앞. */
   results: McpResult[];
+  /** Earlier connections' interrupted calls. Do not carry payloads, login URLs or catalog selections across. */
+  interrupted: string[];
   failure: { code: string; detail?: unknown; diagnosticId?: string } | null;
 }
 
-const MAX_RESULTS = 50;
+// At least the full set of in-flight requests must fit after a disconnect.
+const MAX_RESULTS = 64;
 const MAX_ITEMS = 1_000;
 
-export function initialMcp(): McpState {
+export function initialMcp(previous?: McpState | null): McpState {
   return {
     status: "connecting",
     server: null,
@@ -151,6 +157,14 @@ export function initialMcp(): McpState {
     next: {},
     pending: {},
     results: [],
+    interrupted: previous
+      ? [
+          ...previous.results
+            .filter((r) => r.uncertain)
+            .map((r) => [previous.server?.name, r.id, r.label].filter(Boolean).join(" · ")),
+          ...previous.interrupted,
+        ].slice(0, MAX_RESULTS)
+      : [],
     failure: null,
   };
 }
@@ -173,9 +187,16 @@ function items(json: string, what: McpList): { items: McpItem[]; next?: string }
   return { items: out, ...(typeof value.nextCursor === "string" ? { next: value.nextCursor } : {}) };
 }
 
-function settle(state: McpState, id: string): [McpState, Pending | undefined] {
-  const { [id]: pending, ...rest } = state.pending;
-  return [{ ...state, pending: rest }, pending];
+export function busy(state: McpState, pending: Pending) {
+  const entries = Object.values(state.pending);
+  return (
+    entries.length >= MAX_RESULTS ||
+    entries.some((p) =>
+      p.kind === "list"
+        ? pending.kind === "list" && pending.what === p.what
+        : pending.kind === "call" && pending.label === p.label,
+    )
+  );
 }
 
 const pushResult = (state: McpState, result: McpResult) => ({
@@ -184,37 +205,53 @@ const pushResult = (state: McpState, result: McpResult) => ({
 });
 
 /**
- * The connection ends because the screen leaves: a waiting call is recorded as cancelled and a login
- * that cannot be continued is no longer asked for. A failed connection stays as it is.
+ * Closing the local stream stops waiting. The remote server may already have executed the call.
  */
 export function leaveMcp(state: McpState): McpState {
   if (state.status === "failed" || state.status === "closed") return state;
-  const cancelled = Object.entries(state.pending).flatMap(([id, pending]) =>
-    pending.kind === "call" ? [{ id, label: pending.label, cancelled: true }] : [],
+  const interrupted = Object.entries(state.pending).flatMap(([id, pending]) =>
+    pending.kind === "call" ? [{ id, label: pending.label, uncertain: true }] : [],
   );
   return {
     ...state,
     status: "closed",
     authorizeUrl: null,
     pending: {},
-    results: [...cancelled.reverse(), ...state.results].slice(0, MAX_RESULTS),
+    results: [...interrupted.reverse(), ...state.results].slice(0, MAX_RESULTS),
   };
 }
 
 export function applyMcp(state: McpState, event: McpEvent): McpState {
+  if (state.status === "closed" || state.status === "failed") return state;
   switch (event.type) {
     case "authorize":
-      return { ...state, authorizeUrl: event.url };
+      return state.status === "connecting" ? { ...state, authorizeUrl: event.url } : state;
     case "ready":
+      if (state.status !== "connecting") return state;
       return {
         ...state,
         status: "ready",
         authorizeUrl: null,
         server: { name: event.serverName, version: event.serverVersion, protocol: event.protocolVersion },
       };
+    case "cancelled":
+    case "error":
     case "result": {
-      const [next, pending] = settle(state, event.id);
-      if (pending?.kind === "list") {
+      if (!Object.hasOwn(state.pending, event.id)) return state;
+      const { [event.id]: pending, ...rest } = state.pending;
+      if (!pending) return state;
+      const next = { ...state, pending: rest };
+      const label = pending.kind === "call" ? pending.label : `${pending.what} 목록`;
+      if (event.type === "cancelled")
+        return pushResult(next, { id: event.id, label, cancelled: true, uncertain: pending.kind === "call" });
+      if (event.type === "error")
+        return pushResult(next, {
+          id: event.id,
+          label,
+          error: `${event.code} ${event.message}`,
+          uncertain: pending.kind === "call" && event.code === -32001,
+        });
+      if (pending.kind === "list") {
         const page = items(event.json, pending.what);
         const { [pending.what]: _, ...cursors } = next.next;
         return {
@@ -223,16 +260,11 @@ export function applyMcp(state: McpState, event: McpEvent): McpState {
           next: page.next ? { ...cursors, [pending.what]: page.next } : cursors,
         };
       }
-      return pushResult(next, { id: event.id, label: pending?.label ?? event.id, json: event.json });
-    }
-    case "error": {
-      const [next, pending] = settle(state, event.id);
-      const label = pending?.kind === "call" ? pending.label : pending ? `${pending.what} 목록` : event.id;
-      return pushResult(next, { id: event.id, label, error: `${event.code} ${event.message}` });
+      return pushResult(next, { id: event.id, label, json: event.json });
     }
     case "failed":
-      return { ...state, status: "failed", failure: { code: event.error.code, detail: event.error.detail } };
+      return { ...leaveMcp(state), status: "failed", failure: { code: event.error.code, detail: event.error.detail } };
     case "closed":
-      return state.status === "failed" ? state : { ...state, status: "closed" };
+      return leaveMcp(state);
   }
 }

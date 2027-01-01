@@ -6,7 +6,7 @@ import type { McpList } from "../../../../rpc/gen/rpc";
 import { Button } from "../../../../ui";
 import { useKept } from "../../../../workbench/kept";
 import s from "../Api.module.css";
-import type { McpState, Pending } from "./session";
+import { busy, type McpState, type Pending } from "./session";
 import type { McpRequest } from "./useMcpSession";
 
 const LISTS: { what: McpList; label: string }[] = [
@@ -27,16 +27,19 @@ export function McpCatalog({
   scope = 0,
   state,
   send,
+  cancel,
 }: {
   /** The connection the choices belong to. */
   scope?: number;
   state: McpState;
   send: (input: McpRequest, pending: Pending) => void;
+  cancel: (id: string) => void;
 }) {
   const [what, setWhat] = useKept<McpList>(`mcp.what:${scope}`, "tools");
   const [selected, setSelected] = useKept<string | null>(`mcp.selected:${scope}`, null);
   const [args, setArgs] = useKept(`mcp.args:${scope}`, "{}");
   const offline = state.status !== "ready";
+  const listing = busy(state, { kind: "list", what });
   const items = state[what];
   const item = items.find((i) => i.name === selected) ?? null;
   const list = (next: McpList, cursor: string | null) =>
@@ -72,7 +75,7 @@ export function McpCatalog({
             {l.label}
           </Button>
         ))}
-        <Button size="sm" variant="ghost" disabled={offline} onClick={() => list(what, null)}>
+        <Button size="sm" variant="ghost" disabled={offline || listing} onClick={() => list(what, null)}>
           새로고침
         </Button>
       </div>
@@ -98,7 +101,12 @@ export function McpCatalog({
         ))}
       </div>
       {state.next[what] && (
-        <Button size="sm" variant="ghost" disabled={offline} onClick={() => list(what, state.next[what] ?? null)}>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={offline || listing}
+          onClick={() => list(what, state.next[what] ?? null)}
+        >
           더 보기
         </Button>
       )}
@@ -111,17 +119,43 @@ export function McpCatalog({
         />
       )}
       {item && (
-        <Button variant="primary" disabled={offline} onClick={run}>
+        <Button variant="primary" disabled={offline || busy(state, { kind: "call", label: item.name })} onClick={run}>
           {action}
         </Button>
       )}
+      {Object.entries(state.pending).map(([id, pending]) => {
+        const label =
+          pending.kind === "call" ? pending.label : `${LISTS.find((l) => l.what === pending.what)?.label} 목록`;
+        return (
+          <div key={id} className={s.bar}>
+            <span>
+              {label} · {pending.cancelling ? "취소 요청 중" : "응답 대기 중"}
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={`${label} 요청 취소`}
+              disabled={offline || pending.cancelling}
+              onClick={() => cancel(id)}
+            >
+              요청 취소
+            </Button>
+          </div>
+        );
+      })}
       {state.results.length > 0 && (
         <section role="region" aria-label="MCP 결과">
           {state.results.map((r) => (
             <div key={r.id}>
               <h4>{r.label}</h4>
               {r.cancelled ? (
-                <p className={s.muted}>취소</p>
+                <p className={s.muted}>
+                  취소 요청으로 응답 대기 중단{r.uncertain && " · 서버에서 이미 실행했을 수 있습니다."}
+                </p>
+              ) : r.uncertain ? (
+                <p className={s.muted}>
+                  응답 대기 취소 · 실행 여부 확인 필요 {r.error}. 자동으로 다시 보내지 않습니다.
+                </p>
               ) : r.error ? (
                 <p className={s.muted}>오류 {r.error}</p>
               ) : (

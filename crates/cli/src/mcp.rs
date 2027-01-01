@@ -1,13 +1,18 @@
 //! Minimal newline-framed MCP stdio server, with write access disabled by default.
 pub(crate) mod input;
+pub(crate) mod negotiation;
 mod notes;
+mod output;
 pub(crate) mod protocol;
 mod runs;
 mod tools;
 use crate::client::Client;
 use devbox_core::Paths;
 use input::{Input, Line};
+use negotiation::{Action, Session, Target};
+use output::Output;
 use protocol::*;
+use std::{collections::VecDeque, io};
 pub(crate) use tools::tool;
 
 pub async fn run() -> anyhow::Result<()> {
@@ -19,60 +24,112 @@ pub async fn run() -> anyhow::Result<()> {
         write: config.mcp.write,
         client: None,
     };
-    let mut input = Input::stdin(input::MAX_LINE, input::Overflow::Drain)?;
-    while let Some(line) = input.next().await? {
-        let reply = match line {
-            Line::Oversized => Some(Reply::error(None, ErrorKind::Parse.into())),
-            Line::Message(line) => server.handle(&line).await,
-        };
-        if let Some(reply) = reply {
-            reply.write().await?;
-        }
+    let mut channel = Channel {
+        input: Input::stdin(input::MAX_LINE, input::Overflow::Drain)?,
+        output: Output::stdout()?,
+        session: Session::default(),
+        queue: VecDeque::new(),
+        write: server.write,
+    };
+    match channel.serve(&mut server).await {
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        result => Ok(result?),
     }
-    Ok(())
 }
 struct Server {
     paths: Paths,
     write: bool,
     client: Option<Client>,
 }
-impl Server {
-    async fn handle(&mut self, line: &[u8]) -> Option<Reply> {
-        let request = match Request::parse(line) {
-            Ok(request) => request,
-            Err(error) => return Some(Reply::error(None, error.into())),
-        };
-        // MCP tool calls are requests, never notifications. Ignore ID-less
-        // messages before dispatch so they cannot trigger a mutation.
-        let RequestId::Present(id) = request.id else {
-            return None;
-        };
-        let result = self
-            .dispatch(&request.method, request.params.as_deref())
-            .await;
-        Some(Reply::result(id, result))
-    }
-    async fn dispatch(
-        &mut self,
-        method: &str,
-        raw: Option<&serde_json::value::RawValue>,
-    ) -> Result<Box<serde_json::value::RawValue>, RpcError> {
-        match method {
-            "initialize" => initialize(raw, None),
-            "tools/list" => {
-                if raw.is_some() {
-                    let _: ListParams = params(raw)?;
+const MAX_CALLS: usize = 8;
+
+struct Channel {
+    input: Input,
+    output: Output,
+    session: Session,
+    queue: VecDeque<(Target, CallParams)>,
+    write: bool,
+}
+
+impl Channel {
+    // Keep the daemon client and mutation order serial, but read stdio cancellation,
+    // discovery and duplicate IDs even while a daemon request is in flight.
+    async fn serve(&mut self, server: &mut Server) -> io::Result<()> {
+        let mut eof = false;
+        loop {
+            let Some((target, call)) = self.queue.pop_front() else {
+                if eof {
+                    return Ok(());
                 }
-                encode(ToolList {
-                    tools: tools::list(self.write),
-                })
+                let Some(line) = self.input.next().await? else {
+                    return Ok(());
+                };
+                self.receive(line, None).await?;
+                continue;
+            };
+            let result = {
+                let operation = server.call_tool(call);
+                tokio::pin!(operation);
+                loop {
+                    tokio::select! {
+                        result = &mut operation => break Some(result),
+                        line = self.input.next(), if !eof => {
+                            let Some(line) = line? else {
+                                eof = true;
+                                continue;
+                            };
+                            if self.receive(line, Some(&target)).await? {
+                                break None;
+                            }
+                        }
+                    }
+                }
+            };
+            if let Some(result) = result {
+                self.output.send(target.answer(result)).await?;
+            } else {
+                // Closing this one active exchange can stop pending reads. A daemon
+                // mutation might already have committed. Never replay it or send a reply.
+                server.client = None;
             }
-            "tools/call" => {
-                let call: CallParams = params(raw)?;
-                let result = self.call_tool(call).await?;
-                encode(result)
-            }
-            _ => Err(ErrorKind::MethodNotFound.into()),
         }
+    }
+
+    /// True only for cancellation of the active operation.
+    async fn receive(&mut self, line: Line, active: Option<&Target>) -> io::Result<bool> {
+        let action = match line {
+            Line::Oversized => Action::Send(Reply::error(None, ErrorKind::Parse.into())),
+            Line::Message(line) => self.session.receive(
+                &line,
+                |id| {
+                    active.is_some_and(|t| t.matches(id))
+                        || self.queue.iter().any(|(t, _)| t.matches(id))
+                },
+                None,
+                || tools::list(self.write),
+            ),
+        };
+        match action {
+            Action::Ignore => {}
+            Action::Send(reply) => self.output.send(reply).await?,
+            Action::Cancel(id) => {
+                if active.is_some_and(|target| target.matches(&id)) {
+                    return Ok(true);
+                }
+                self.queue.retain(|(target, _)| !target.matches(&id));
+            }
+            Action::Call(target, call) => {
+                if self.queue.len() + usize::from(active.is_some()) >= MAX_CALLS {
+                    self.output
+                        .send(target.answer(Ok(ToolResult::error(
+                            "처리를 기다리는 요청이 많습니다. 이전 요청의 결과를 기다려 주세요.",
+                        ))))
+                        .await?;
+                } else {
+                    self.queue.push_back((target, call));
+                }
+            }
+        }
+        Ok(false)
     }
 }

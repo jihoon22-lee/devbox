@@ -1,4 +1,4 @@
-//! 실제 데몬 `api.mcp_connect`(S5-5): `devbox mcp` 자신을 stdio 대상으로 initialize → tools/list,
+//! 실제 데몬 `api.mcp_connect`와 `devbox mcp`를 stdio로 연결해 새 협상, 목록, 쓰기 거부를 확인한다.
 //! 스트림을 닫으면 자식이 끝난다. 자식은 데몬의 임시 HOME과 고유 `DEVBOX_INSTANCE`만 보므로 사용자 데몬에 닿지 않는다.
 mod support;
 use std::time::Duration;
@@ -56,18 +56,34 @@ async fn mcp_stdio_lists_devbox_tools() {
     ))
     .await
     .expect("open api.mcp_connect");
-    let ready = String::from_utf8_lossy(&stream.read_until(b"\"ready\"", T).await).into_owned();
-    assert!(ready.contains("\"ready\""), "{ready}");
+    let ready = String::from_utf8_lossy(&stream.read_until(b"\n", T).await).into_owned();
+    let ready: serde_json::Value = serde_json::from_str(ready.trim()).expect("ready event");
+    assert_eq!(ready["type"], "ready");
+    assert_eq!(ready["protocolVersion"], "2026-07-28");
     assert_eq!(children(&instance).len(), 1, "one devbox mcp child");
     stream
         .write(b"{\"type\":\"list\",\"id\":\"t\",\"what\":\"tools\",\"cursor\":null}\n")
         .await
         .expect("stream input");
-    let got = String::from_utf8_lossy(&stream.read_until(b"devbox_projects", T).await).into_owned();
-    assert!(
-        got.contains("\"result\"") && got.contains("devbox_projects"),
-        "{got}"
-    );
+    let got = String::from_utf8_lossy(&stream.read_until(b"\n", T).await).into_owned();
+    let result = |line: &str| -> serde_json::Value {
+        let event: serde_json::Value = serde_json::from_str(line.trim()).expect("single event");
+        assert_eq!(event["type"], "result");
+        let payload: serde_json::Value =
+            serde_json::from_str(event["json"].as_str().expect("payload")).expect("JSON");
+        assert_eq!(payload["resultType"], "complete");
+        payload
+    };
+    let list = result(&got);
+    let tools = list["tools"].as_array().expect("tools");
+    assert!(tools.iter().any(|tool| tool["name"] == "devbox_projects"));
+    assert!(!tools.iter().any(|tool| tool["name"] == "devbox_note_add"));
+    stream
+        .write(b"{\"type\":\"call\",\"id\":\"denied\",\"name\":\"devbox_note_add\",\"argumentsJson\":\"{}\"}\n")
+        .await
+        .expect("send disabled tool");
+    let denied = stream.read_until(b"\n", T).await;
+    assert_eq!(result(&String::from_utf8_lossy(&denied))["isError"], true);
     stream.close().await.expect("close stream");
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     while !children(&instance).is_empty() && tokio::time::Instant::now() < deadline {

@@ -275,6 +275,8 @@ acp = ["goose", "acp"]
 
 ### MCP
 
+`devbox mcp`와 위임 전용 서버는 `initialize`로 시작하는 2025-06-18·2025-11-25 연결과, 각 요청의 `params._meta`에서 버전과 클라이언트 기능을 확인하는 2026-07-28 연결을 받는다. 후자는 `server/discover`로 지원 버전을 먼저 확인할 수 있다. 버전과 기능 선언으로 쓰기 도구나 앱 전용 동작을 허용할 수 없다. [두 방식으로 연결하기](guide-work.md#mcp-연결과-응답-확인)
+
 `devbox mcp`의 읽기 도구(`devbox_projects`·`devbox_agents`·`devbox_runs`·`devbox_logs`·`devbox_problems`·`devbox_notes_search`·`devbox_note_read`)는 늘 켜져 있다. 쓰기 도구(`devbox_agent_send`·`devbox_run_task`·`devbox_note_add`)는 `[mcp] write = true`일 때만 목록에 나오고 실행된다. 이 값 말고 쓰기 도구를 켜는 방법은 없다.
 
 `devbox_agent_send`는 각 줄의 앞 공백을 빼고 `!`나 `/`로 시작하는 줄이 하나라도 있으면 도구가 셸 명령이나 도구 명령으로 실행할 수 있어 보내지 않는다. 해당 줄 앞에 설명을 붙여 다시 보낸다. 앱에서 이어서 보내는 지시에는 이 제한이 없다. opencode 작업에서는 앱과 MCP 모두 `exit`·`quit`·`:q` 중 하나만 적힌 줄이 있으면 보내지 않는다.
