@@ -34,11 +34,11 @@ fn digest(value: &impl serde::Serialize) -> rusqlite::Result<String> {
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
-fn ready(chat: &ChatRow, task: &AgentTask) -> bool {
+/// Both the active source and its eventual outcome must belong to this live chat.
+pub(super) fn online(chat: &ChatRow, task: &AgentTask) -> bool {
     let r = &chat.record;
     eligible(task)
         && task.id == chat.id
-        && task.state == AgentState::Idle
         && !task.tool_exited
         && task.closed_ms.is_none()
         && chat.generation > 0
@@ -46,7 +46,6 @@ fn ready(chat: &ChatRow, task: &AgentTask) -> bool {
         && r.started
         && r.sent_write == r.written
         && r.failure.is_none()
-        && r.turn.is_none()
         && r.awaiting_turn.is_none()
         && !r.lost_turn
         && r.direct.is_none()
@@ -65,7 +64,6 @@ fn ready(chat: &ChatRow, task: &AgentTask) -> bool {
         && r.pending.is_empty()
         && r.asked.is_none()
         && settings::setting(r).is_none()
-        && r.work.as_ref().is_none_or(Vec::is_empty)
         && !matches!(r.grant, Some(Grant::Waiting(_)))
         && r.generation_trust.is_none()
         && !r.not_found
@@ -74,6 +72,13 @@ fn ready(chat: &ChatRow, task: &AgentTask) -> bool {
         && r.open.as_ref().is_some_and(|open| {
             open.generation == chat.generation && open.folder == Path::new(&r.folder)
         })
+}
+
+fn ready(chat: &ChatRow, task: &AgentTask) -> bool {
+    task.state == AgentState::Idle
+        && chat.record.turn.is_none()
+        && chat.record.work.as_ref().is_none_or(Vec::is_empty)
+        && online(chat, task)
 }
 
 pub(super) fn available(

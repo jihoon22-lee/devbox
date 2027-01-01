@@ -59,7 +59,7 @@ pub(in crate::workflows) async fn verified_outcome(s: &Services, value: &Run) ->
     Ok((result.run == *value && result.validity == EvidenceValidity::Current).then_some(success))
 }
 
-async fn prerequisite(s: &Services, id: &str, project: &str) -> R<(String, WorkStatus)> {
+async fn check_owner(s: &Services, id: &str, project: &str) -> R<()> {
     let other = s
         .agents
         .get(id)
@@ -71,10 +71,7 @@ async fn prerequisite(s: &Services, id: &str, project: &str) -> R<(String, WorkS
     {
         return Err(WorkflowError::Changed.into());
     }
-    s.agents
-        .workflow_wait(id)
-        .await
-        .map_err(|_| WorkflowError::NotReady.into())
+    Ok(())
 }
 
 async fn news(s: &Services, parent: &str, child: &str) -> R<Option<(i64, i64)>> {
@@ -152,7 +149,12 @@ pub(super) async fn inspect(
             )
         }
         T::Prerequisite { task } => {
-            let (key, status) = prerequisite(s, task, owner).await?;
+            check_owner(s, task, owner).await?;
+            let (key, status) = s
+                .agents
+                .workflow_prerequisite(task)
+                .await
+                .map_err(|_| WorkflowError::NotReady)?;
             if status != WorkStatus::Running {
                 return Err(WorkflowError::NotReady.into());
             }
@@ -230,7 +232,12 @@ pub(super) async fn task_signal(
             }
         }
         T::Prerequisite { task: other } => {
-            let (identity, status) = prerequisite(s, other, owner).await?;
+            check_owner(s, other, owner).await?;
+            let (identity, status) = s
+                .agents
+                .workflow_wait(other)
+                .await
+                .map_err(|_| WorkflowError::NotReady)?;
             if identity != marker.key {
                 return Ok(Signal::Hold(Reason::TargetChanged));
             }

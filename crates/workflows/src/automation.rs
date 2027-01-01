@@ -133,6 +133,23 @@ pub struct AutomationGrant {
     pub reason: Option<AutomationReason>,
     pub deliveries: Vec<AutomationDelivery>,
 }
+
+impl AutomationGrant {
+    /// A future delivery already needs its chat. The not-before time and
+    /// reset boundary apply separately to the actual claim.
+    pub fn active_in(&self, daemon: &str, now: i64) -> Result<(), AutomationReason> {
+        if self.phase != AutomationPhase::Armed || self.daemon_id != daemon {
+            return Err(AutomationReason::Restarted);
+        }
+        if now < self.updated_ms || now < self.accepted_ms {
+            return Err(AutomationReason::Missed);
+        }
+        if now >= self.request.expires_ms {
+            return Err(AutomationReason::Expired);
+        }
+        Ok(())
+    }
+}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AutomationQuery {

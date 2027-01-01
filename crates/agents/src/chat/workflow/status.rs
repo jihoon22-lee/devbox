@@ -294,6 +294,15 @@ pub(super) fn wait(
     task: &AgentTask,
     chat: &ChatRow,
 ) -> rusqlite::Result<Option<(String, WorkStatus)>> {
+    select(tx, task, chat, false)
+}
+
+fn select(
+    tx: &Transaction<'_>,
+    task: &AgentTask,
+    chat: &ChatRow,
+    prerequisite: bool,
+) -> rusqlite::Result<Option<(String, WorkStatus)>> {
     let Some(request) = latest(tx, &task.id)? else {
         return Ok(None);
     };
@@ -301,6 +310,29 @@ pub(super) fn wait(
         return Ok(None);
     };
     if owner != task.id || row.stored.as_ref().is_none_or(|s| s.by_parent) {
+        return Ok(None);
+    }
+    // A Wait may track a reservation. Approval of a current turn cannot move
+    // to that reservation later, even if it is already the latest row.
+    if prerequisite
+        && (task.state != AgentState::Running
+            || !super::guard::online(chat, task)
+            || !chat
+                .record
+                .turn
+                .as_ref()
+                .is_some_and(|t| t.by == TurnBy::User && !t.quiet && !t.id.is_empty())
+            || row.version != 1
+            || row.state != InstructionState::Accepted
+            || row
+                .stored
+                .as_ref()
+                .and_then(|s| s.sent_with.as_ref())
+                .map(|(g, _)| *g)
+                != Some(chat.generation)
+            || !chats::unfinished(tx, &task.id)?.is_empty()
+            || !chats::open_requests(tx, &task.id)?.is_empty())
+    {
         return Ok(None);
     }
     let identity = serde_json::to_vec(&(
@@ -314,6 +346,11 @@ pub(super) fn wait(
     .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
     let marker = format!("{:x}", Sha256::digest(identity));
     let result = receipt(tx, task, chat, row, Source::Observed)?;
+    // With Accepted and no awaiting_turn, Running proves the timeline item
+    // actually points to this generation's open turn and its replay row.
+    if prerequisite && result != Running {
+        return Ok(None);
+    }
     Ok(Some((marker, result)))
 }
 
@@ -339,6 +376,20 @@ impl AgentsService {
     /// Progress, acceptance, and opening or ending its turn do not change the
     /// selection. A user edit, another request, or a new generation does.
     pub async fn workflow_wait(&self, task_id: &str) -> Result<(String, WorkStatus)> {
+        self.workflow_selection(task_id, false).await
+    }
+
+    /// Initial preview and approval require a running user turn. Later reads
+    /// use the same marker through completion, without selecting a new turn.
+    pub async fn workflow_prerequisite(&self, task_id: &str) -> Result<(String, WorkStatus)> {
+        self.workflow_selection(task_id, true).await
+    }
+
+    async fn workflow_selection(
+        &self,
+        task_id: &str,
+        prerequisite: bool,
+    ) -> Result<(String, WorkStatus)> {
         crate::limits::identity(task_id)?;
         let id = task_id.to_owned();
         let selected = self
@@ -350,7 +401,7 @@ impl AgentsService {
                 let ReadChat::Found(chat) = chats::read(tx, &id)? else {
                     return Ok(None);
                 };
-                wait(tx, &task, &chat)
+                select(tx, &task, &chat, prerequisite)
             })
             .await
             .internal("read selected workflow instruction")?;

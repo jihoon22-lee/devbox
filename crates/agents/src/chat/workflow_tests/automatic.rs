@@ -273,6 +273,77 @@ async fn allowed(f: &Fixture, marker: &str) -> bool {
 }
 
 #[tokio::test]
+async fn a_queued_instruction_cannot_supply_the_current_turn_for_automatic_approval() {
+    use crate::chat::queue_tests::{asked, send_next};
+    let f = active().await;
+    let first = f.svc.workflow_prerequisite("a").await.expect("live turn");
+    assert_eq!(first.1, WorkStatus::Running);
+    asked(&f, "a", "queued", crate::SubmitHow::Queue).await;
+    let inspected = f.svc.workflow_prerequisite("a").await;
+    assert!(inspected.is_err());
+    // Ordinary workflow waits can still follow the most recent reservation.
+    let queued = f.svc.workflow_wait("a").await.expect("ordinary wait");
+    assert_ne!(queued.0, first.0);
+    assert_eq!(queued.1, WorkStatus::Running);
+    f.apply("a", vec![completed("one")]).await;
+    assert_eq!(send_next(&f, "a").await.as_deref(), Some("queued"));
+    f.write("a", |tx, chat, _| {
+        let (_, mut row) = chats::instruction(tx, "queued")?.expect("sending");
+        row.stored.as_mut().expect("body").sent_with = Some((chat.generation, Default::default()));
+        chats::put_instruction(tx, chat, &row)
+    })
+    .await;
+    f.apply(
+        "a",
+        vec![
+            event(Event::Accepted {
+                instruction: "queued".into(),
+            }),
+            started("two"),
+            completed("two"),
+        ],
+    )
+    .await;
+    assert_eq!(
+        f.svc.workflow_wait("a").await.expect("completed"),
+        (queued.0.clone(), WorkStatus::Success)
+    );
+    assert!(allowed(&f, &queued.0).await, "the later turn did succeed");
+    assert!(!allowed(&f, &first.0).await);
+}
+
+#[tokio::test]
+async fn automatic_approval_needs_the_accepted_instruction_of_the_current_user_turn() {
+    let f = active().await;
+    let original = f.row("a").await.record;
+    for mode in [
+        "paused",
+        "quiet",
+        "tool",
+        "unrelated",
+        "unconfirmed",
+        "pending",
+    ] {
+        let saved = original.clone();
+        f.write("a", move |_, chat, _| {
+            chat.record = saved;
+            let turn = chat.record.turn.as_mut().expect("active");
+            match mode {
+                "paused" => chat.record.paused = Some(PauseReason::User),
+                "quiet" => turn.quiet = true,
+                "tool" => turn.by = devbox_harness::adapter::TurnBy::Tool,
+                "unrelated" => turn.id = "another".into(),
+                "unconfirmed" => chat.record.lost_turn = true,
+                _ => chat.record.awaiting_turn = Some("request".into()),
+            }
+            Ok(())
+        })
+        .await;
+        assert!(f.svc.workflow_prerequisite("a").await.is_err(), "{mode}");
+    }
+}
+
+#[tokio::test]
 async fn workflow_automatic_rechecks_the_prerequisite_in_the_delivery_transaction() {
     let f = active().await;
     let (marker, status) = f.svc.workflow_wait("a").await.expect("pending");

@@ -2,7 +2,7 @@
 //! run and the delivery rows, so losing a receipt cannot restore a budget.
 use super::*;
 
-const MAX_GRANT: usize = 128 * 1024;
+pub(super) const MAX_GRANT: usize = 128 * 1024;
 
 fn phase(v: Phase) -> &'static str {
     match v {

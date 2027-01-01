@@ -10,7 +10,7 @@ use crate::{
         store::{self as chats, ReadChat},
         work::StillRunning,
     },
-    service::Result,
+    service::{Result, now_ms},
 };
 use devbox_harness::{adapter::rpc::dialogs::only_draws, client::Received, wire::Entry};
 use devbox_protocol::Internal;
@@ -165,7 +165,8 @@ impl Actor {
             return Ok(false);
         }
         let id = self.id.clone();
-        let (rows, requests, partner) = self
+        let daemon = self.svc.chats.workflow_daemon.get().cloned();
+        let (rows, requests, partner, approved) = self
             .svc
             .db
             .read(move |tx| {
@@ -173,6 +174,15 @@ impl Actor {
                     chats::unfinished(tx, &id)?,
                     chats::open_requests(tx, &id)?,
                     crate::delegation::again::partner(tx, &id)?,
+                    match daemon {
+                        Some(daemon) => devbox_workflows::WorkflowStore::keeps_chat_open(
+                            tx,
+                            &daemon,
+                            &id,
+                            now_ms(),
+                        )?,
+                        None => false,
+                    },
                 ))
             })
             .await
@@ -184,7 +194,7 @@ impl Actor {
         let quiet = self.rest.used.elapsed();
         let mut facts = IdleFacts::of(&chat.record, &rows, requests.len(), running, quiet, proven);
         facts.partner = partner;
-        Ok(may_stop(&facts, limit))
+        Ok(!approved && may_stop(&facts, limit))
     }
 
     /// While the tool ends an instruction is stored and answered, and goes to the tool that is

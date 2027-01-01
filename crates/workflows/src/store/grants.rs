@@ -10,6 +10,7 @@ use crate::{
 };
 use rusqlite::OptionalExtension;
 
+mod idle;
 mod ledger;
 mod queries;
 mod transition;

@@ -2,6 +2,7 @@ use super::*;
 use crate::{AutomationPhase as Phase, AutomationReason as Reason, StepState as S};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod idle;
 mod recovery;
 
 fn now() -> i64 {

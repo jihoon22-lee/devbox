@@ -34,6 +34,11 @@ pub(in crate::workflows) async fn recover(s: &Services) -> R<()> {
             .finish_grant(&g.id, g.version, phase, reason, crate::now_ms())
             .await?;
     }
+    // No new grant is admitted before recovery. The actor may already be
+    // attached to an old host, but it must not retain it for an old grant.
+    if !s.agents.connect_workflow_daemon(&s.daemon_id) {
+        return Err(WorkflowError::NotReady.into());
+    }
     Ok(())
 }
 
@@ -52,19 +57,6 @@ fn deadline(g: &AutomationGrant) -> i64 {
         .chain(reset)
         .max()
         .unwrap_or(g.accepted_ms)
-}
-
-fn in_time(s: &Services, g: &AutomationGrant, now: i64) -> Result<(), Reason> {
-    if g.phase != Phase::Armed || g.daemon_id != s.daemon_id {
-        return Err(Reason::Restarted);
-    }
-    if now < g.updated_ms || now < g.accepted_ms {
-        return Err(Reason::Missed);
-    }
-    if now >= g.request.expires_ms {
-        return Err(Reason::Expired);
-    }
-    Ok(())
 }
 
 pub(super) fn slot(g: &AutomationGrant, run: &WorkflowRun) -> Option<usize> {
@@ -123,7 +115,7 @@ async fn ready(
 
 async fn consider(s: &Arc<Services>, g: &AutomationGrant) -> R<Duration> {
     let now = crate::now_ms();
-    if let Err(cause) = in_time(s, g, now) {
+    if let Err(cause) = g.active_in(&s.daemon_id, now) {
         let state = if cause == Reason::Expired {
             Phase::Expired
         } else {
@@ -206,7 +198,8 @@ pub(in crate::workflows) async fn admit(
         .await?
         .ok_or(WorkflowError::Changed)?;
     let now = crate::now_ms();
-    in_time(s, &g, now).map_err(|_| WorkflowError::NotReady)?;
+    g.active_in(&s.daemon_id, now)
+        .map_err(|_| WorkflowError::NotReady)?;
     if deadline(&g) > now {
         return Err(WorkflowError::NotReady.into());
     }

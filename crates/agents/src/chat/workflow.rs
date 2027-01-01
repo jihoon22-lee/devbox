@@ -70,6 +70,12 @@ fn plain_text(text: &str) -> bool {
 }
 
 impl AgentsService {
+    /// Only the current daemon's recovered scheduler may defer idle stops.
+    /// This identity cannot issue or restore a grant.
+    pub fn connect_workflow_daemon(&self, daemon: &str) -> bool {
+        !daemon.is_empty() && self.chats.workflow_daemon.get_or_init(|| daemon.to_owned()) == daemon
+    }
+
     async fn workflow_request(&self, id: &str, delivery: Option<Delivery>) -> Result<WorkTarget> {
         limits::identity(id)?;
         let (reply, received) = oneshot::channel();

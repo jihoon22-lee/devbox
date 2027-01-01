@@ -81,6 +81,7 @@ impl Hosts {
 #[derive(Default)]
 pub(crate) struct Chats {
     service: OnceLock<Weak<AgentsService>>,
+    workflow_daemon: OnceLock<String>,
     actors: Mutex<HashMap<String, mpsc::UnboundedSender<ActorMessage>>>,
     hosts: Hosts,
     calls: Arc<Mutex<HashMap<String, Weak<tokio::sync::Notify>>>>,

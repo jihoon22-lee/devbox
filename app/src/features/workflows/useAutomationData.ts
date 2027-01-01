@@ -68,6 +68,7 @@ export function useAutomationData(
       !t.toolExited &&
       t.closedMs === null &&
       t.chat?.process === "on" &&
+      t.chat.waiting === 0 &&
       !t.chat.unknown
     );
   });

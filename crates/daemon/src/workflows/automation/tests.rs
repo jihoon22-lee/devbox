@@ -110,6 +110,8 @@ async fn a_lost_grant_response_is_looked_up_and_a_restart_never_reissues_it() {
     other.request.max_calls = 1;
     assert!(approve(&s, other).await.is_err());
     background::recover(&s).await.expect("recovery");
+    assert!(!s.agents.connect_workflow_daemon("another"));
+    assert!(s.agents.connect_workflow_daemon(&s.daemon_id));
     let seen = approve(&s, approval).await.expect("replay");
     assert_eq!(seen.phase, Phase::Held);
     assert_eq!(seen.reason, Some(Reason::Restarted));
@@ -280,6 +282,23 @@ async fn a_refusal_before_handoff_does_not_leave_an_unresolved_delivery_slot() {
             .expect("no retries")
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn failed_grant_recovery_does_not_connect_the_idle_guard() {
+    let home = tempfile::tempdir().expect("owned home");
+    let (s, _, p) = prepared(home.path()).await;
+    approve(&s, review(&s, &p).await).await.expect("granted");
+    s.db.write(|tx| {
+        tx.execute_batch(
+            "CREATE TRIGGER unavailable BEFORE UPDATE ON workflow_grants
+       BEGIN SELECT RAISE(ABORT, 'fixture'); END;",
+        )
+    })
+    .await
+    .expect("fail writes");
+    assert!(background::recover(&s).await.is_err());
+    assert!(s.agents.connect_workflow_daemon("later"));
 }
 
 async fn claimed_by_user(s: &Services, mut run: WorkflowRun) -> (WorkflowRun, Uuid) {

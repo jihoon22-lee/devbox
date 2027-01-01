@@ -411,7 +411,9 @@ test("only live checks with matching project, attempt and evidence can become tr
 
 test("prerequisites are other active project conversations and delegation is scoped to the recipient", async () => {
   const wire = new Wire();
+  const queued = chatTask("queued-next", "running");
   wire.tasks.push(
+    { ...queued, chat: { ...queued.chat!, waiting: 1 } },
     { ...chatTask("elsewhere", "running"), projectId: "b" },
     { ...chatTask("mine", "running"), delegatedBy: "owned" },
   );
