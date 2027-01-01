@@ -169,7 +169,7 @@ def main():
     run(BEFORE)
     # Vitest's explicit fixture update writes review-contract.json, included by Rust.
     limited = os.environ.get('DEVBOX_VERIFY_MEMORY_ENFORCED') == '1'
-    if limited and os.environ.get('UPDATE_REVIEW_CONTRACT') != '1':
+    if limited and os.environ.get('DEVBOX_VERIFY_LOCAL') != '1' and os.environ.get('UPDATE_REVIEW_CONTRACT') != '1':
         run(RUST, FRONTEND)
     else:
         run(RUST + FRONTEND)

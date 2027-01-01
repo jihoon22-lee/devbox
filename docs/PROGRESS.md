@@ -15,7 +15,8 @@ devbox의 진행 상태를 적는 **유일한 원장**이다. 계획 문서의 �
 ### [v1.2.0 개발](superpowers/plans/2027-01-01-devbox-v1.2.0/00-roadmap.md) · release/1.2.0
 
 - 2027-01-01 사용자가 A·B·C 전체 29개, 로컬 영향 검사와 GitHub Actions 분담, 등록한 외부 연결, 격리 양방향 화면과 제한된 자동 실행을 승인했다. 기준 main `30e20712f`. 공개와 운영 업데이트는 별도 승인이다.
-- 개발 위치 · S01 저부하 검증. 검증 근거는 Git common-dir의 `devbox-verification/v120/`에 둔다. 로컬 전체 검사 NOT_RUN(필수 CI 분담), Windows 수용·PR 미실행.
+- 개발 위치 · S02 통합 시험 링크 수 축소. 검증 근거는 Git common-dir의 `devbox-verification/v120/`에 둔다. 로컬 전체 검사 NOT_RUN(필수 CI 분담), Windows 수용·PR 미실행.
+- S01 · 저부하 진입점과 Cargo 산출물 집계, 잠금·압력 보류를 추가했다. 영향 검사 39건 후 독립 검토의 출력 대기·중첩 잠금·워커 별칭과 전체 Vitest 분기를 보강해 관련 20건 PASS. 실제 metadata에서 CPU 2개, 워커·스레드·Cargo 각 1, cgroup과 PSI 표본을 확인했다.
 - S00 · 계획 21단계·29개와 실제 GitHub Actions 명령·분할 대응 시험 8건을 확인했다. 과제 검토에서 E2E 분할 중복과 S15·20 수용 경계를 보완했다. 첫 Python 검사 cgroup 미적용, 현재 사용자 버스를 지정한 뒤 계획 검사와 Biome에 적용했다.
 
 ### [Devbox v1.1.1 정식 공개](https://github.com/jihoon22-lee/devbox/releases/tag/v1.1.1) · 2027-01-01

@@ -33,6 +33,17 @@ tracing 로그·TanStack 등 v1 설계가 승인한 스택은 해당 단계에�
 
 **로컬 자원 제한**
 
+```sh
+source ~/.cargo/env
+pnpm verify:local -- cargo test --locked -p devbox-agents --lib -- schema_tests
+pnpm verify:local -- pnpm --filter app exec vitest run src/features/agents/model.test.ts
+pnpm verify:local -- pnpm gen
+pnpm verify:local -- pnpm exec biome ci .
+```
+
+- 명령을 하나씩 지정한다. 위 예제를 매번 모두 실행할 필요는 없다. `pnpm check`나 `pnpm --filter app e2e`를 명시하면 검증 잠금은 한 번만 잡는다. 다른 검증 래퍼를 중첩하지 않는다.
+- Git common-dir의 `devbox-verification/`에 자원 기록을 남긴다. `cargo.jsonl`에서 Cargo가 보고한 재컴파일(`compiled`)·모든 산출물 재사용(`fresh`)·판정 불가(`unknown`)를 구분한다. 직접 지정한 test·check·build·run·clippy와 위 gen 명령이 대상이다. 별도로 출력 형식을 지정한 경우와 다른 스크립트 안의 Cargo 호출은 집계하지 않는다.
+
 - 저부하 모드에서는 Rust와 화면 검사를 직렬로 실행한다. Cargo jobs·Rust test threads·Vitest 및 Playwright workers를 각각 1로, CPU를 2개로 제한하고 nice +10을 적용한다. 지원하는 cgroup에서는 memory high 6GiB/max 8GiB·swap max 1GiB를 유지한다. 이 예산은 로컬 검증 명령에만 적용한다. 다른 프로젝트와 전역 설정, GitHub 호스팅 러너의 예산은 바꾸지 않는다.
 - 무거운 검사를 시작하기 전에 가용 메모리와 PSI를 확인한다. `MemAvailable` 4GiB 미만, 메모리 `full avg10` 2% 이상, 입출력 `full avg10` 10% 이상 중 한 조건이 두 번 연속 관측되면 시작을 미룬다. cgroup을 적용하지 못하면 그 사실을 기록하고 가용 메모리가 2GiB 미만이면 즉시 무거운 빌드를 멈춘다(사용자 결정 2026-10-22).
 - 무거운 검증은 `python3 scripts/verify-resources.py [--wait] [--lock <이름>] -- <명령>`의 자원 제한과 Git common-dir 공유 잠금 안에서 worktree 전체에 하나만 실행한다. 비차단 잠금 경합 시 exit 75로 종료한다. 별도로 전체 검사·E2E를 실행할 때는 진입점에 내장된 `--wait`(최대 60분)를 쓰고 잠금을 중첩하지 않는다. 기한 초과 exit 75는 검사 대기 초과로 보고하고 재시도한다. 작업별 좁은 검사는 잠금 없이 위 자원 제한을 지킨다.
