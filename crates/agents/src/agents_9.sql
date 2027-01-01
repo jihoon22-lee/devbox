@@ -1,0 +1,27 @@
+-- An old task has no new result until Devbox records one.
+CREATE TABLE agents_attention (
+  task TEXT NOT NULL PRIMARY KEY REFERENCES agents_tasks(id) ON DELETE CASCADE,
+  seen TEXT, snooze_mark TEXT, until_ms INTEGER, result_mark TEXT, result_ms INTEGER, outcome TEXT
+);
+CREATE TABLE agents_plans (
+  task TEXT NOT NULL REFERENCES agents_tasks(id) ON DELETE CASCADE,
+  source TEXT NOT NULL, version INTEGER NOT NULL, at_ms INTEGER NOT NULL, body TEXT NOT NULL,
+  PRIMARY KEY (task, source, version)
+);
+CREATE TABLE agents_criteria (
+  task TEXT NOT NULL PRIMARY KEY REFERENCES agents_tasks(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL, body TEXT NOT NULL
+);
+CREATE TABLE agents_bundles (
+  id TEXT NOT NULL PRIMARY KEY, project_id TEXT, version INTEGER NOT NULL,
+  name TEXT NOT NULL, body TEXT NOT NULL, updated_ms INTEGER NOT NULL
+);
+CREATE TABLE agents_links (
+  task TEXT NOT NULL PRIMARY KEY REFERENCES agents_tasks(id) ON DELETE CASCADE,
+  origin TEXT NOT NULL REFERENCES agents_tasks(id) ON DELETE CASCADE, kind TEXT NOT NULL
+);
+CREATE INDEX agents_links_origin ON agents_links(origin);
+CREATE TABLE agents_pins (
+  kind TEXT NOT NULL, target TEXT NOT NULL, seen_ms INTEGER NOT NULL, body TEXT NOT NULL,
+  PRIMARY KEY (kind, target)
+);

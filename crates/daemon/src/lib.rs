@@ -40,6 +40,8 @@ mod support_bundle;
 mod system;
 mod tools_routes;
 mod trust;
+#[cfg(test)]
+mod upgrade_tests;
 mod vault_real;
 mod windows_broker;
 pub mod windows_observation;

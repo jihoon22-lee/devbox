@@ -39,9 +39,14 @@ pub(crate) fn migrations(runtime: &[Migration]) -> Vec<Migration> {
     [devbox_projects::MIGRATIONS, runtime].concat()
 }
 
+/// The 1.0.5 and 1.1.0 restore fixtures predate workspaces and workflows.
+pub(crate) fn legacy_schema(runtime: usize) -> Vec<Migration> {
+    [&devbox_projects::MIGRATIONS[..3], &MIGRATIONS[..runtime]].concat()
+}
+
 /// Schema 6, then `sql` in place of migration 7.
 fn with_seven(sql: String) -> Vec<Migration> {
-    let mut all = migrations(&MIGRATIONS[..6]);
+    let mut all = legacy_schema(6);
     all.push(Migration {
         domain: "runtime",
         version: 7,
@@ -102,7 +107,7 @@ impl Records {
             let toml = records["files"][id].as_str().expect("devbox.toml");
             std::fs::write(folder.join("devbox.toml"), toml).expect("owned devbox.toml");
         }
-        let old = open(dir.path(), &migrations(&MIGRATIONS[..5])).expect("schema 5");
+        let old = open(dir.path(), &legacy_schema(5)).expect("schema 5");
         let rows = records.clone();
         old.write(move |tx| {
             for table in TABLES {
@@ -184,7 +189,7 @@ async fn schema_seven_keeps_every_record_of_1_0_5() {
     let records = Records::load().await;
     let before = records.rows();
     assert!(before.iter().all(|rows| !rows.is_empty()));
-    open(records.dir.path(), &migrations(MIGRATIONS)).expect("upgrade");
+    open(records.dir.path(), &legacy_schema(7)).expect("upgrade");
     assert_eq!(records.rows(), before);
     let db = Connection::open(records.dir.path().join("db")).expect("database");
     assert_eq!(number(&db, VERSION), 7);
@@ -274,7 +279,7 @@ fn assert_stopped_at_six(records: &Records, before: &[Rows]) {
 fn assert_resumes(records: &Records, before: &[Rows]) {
     let backup = records.dir.path().join("backups/devbox-pre-1.1.0.db");
     let bytes = std::fs::read(&backup).expect("backup");
-    open(records.dir.path(), &migrations(MIGRATIONS)).expect("resumed upgrade");
+    open(records.dir.path(), &legacy_schema(7)).expect("resumed upgrade");
     let db = Connection::open(records.dir.path().join("db")).expect("database");
     assert_eq!(number(&db, VERSION), 7);
     assert_eq!(records.rows(), before);
@@ -361,7 +366,7 @@ async fn a_failed_upgrade_leaves_schema_six_and_resumes() {
 #[tokio::test]
 async fn an_older_daemon_refuses_schema_seven() {
     let records = Records::load().await;
-    drop(open(records.dir.path(), &migrations(MIGRATIONS)).expect("upgrade"));
+    drop(open(records.dir.path(), &legacy_schema(7)).expect("upgrade"));
     let file = records.dir.path().join("db");
     // The writer closes after the drop returns, so settle the file first.
     let db = Connection::open(&file).expect("database");
@@ -370,7 +375,7 @@ async fn an_older_daemon_refuses_schema_seven() {
     drop(db);
     let bytes = std::fs::read(&file).expect("database bytes");
     for older in [5, 6] {
-        let error = match open(records.dir.path(), &migrations(&MIGRATIONS[..older])) {
+        let error = match open(records.dir.path(), &legacy_schema(older)) {
             Ok(_) => panic!("schema {older} opened it"),
             Err(error) => error.to_string(),
         };
@@ -494,7 +499,7 @@ async fn measure_schema_seven() {
         return;
     }
     let dir = tempfile::tempdir().expect("owned fixture");
-    let old = open(dir.path(), &migrations(&MIGRATIONS[..5])).expect("schema 5");
+    let old = open(dir.path(), &legacy_schema(5)).expect("schema 5");
     old.write(|tx| {
         tx.execute_batch(
             "INSERT INTO projects_projects(id,name,path,added_ms) VALUES('p','p','/p',0)",
@@ -527,7 +532,7 @@ async fn measure_schema_seven() {
     let size = |path: PathBuf| std::fs::metadata(path).map_or(0, |m| m.len() / 1024 / 1024);
     println!("schema 5 file: {} MiB", size(file.clone()));
     let started = Instant::now();
-    let db = open(dir.path(), &migrations(MIGRATIONS)).expect("upgrade");
+    let db = open(dir.path(), &legacy_schema(7)).expect("upgrade");
     println!("Db::open, backup and 5 to 7: {:?}", started.elapsed());
     println!(
         "file {} MiB, WAL {} MiB, backup {} MiB",

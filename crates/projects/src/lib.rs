@@ -43,6 +43,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 3,
         sql: store::MIGRATION_3,
     },
+    Migration {
+        domain: "projects",
+        version: 4,
+        sql: include_str!("projects_4.sql"),
+    },
 ];
 
 method!(pub ProjectsList = "projects.list", query, ListProjects => ProjectList, ProjectsError);

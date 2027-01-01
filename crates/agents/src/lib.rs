@@ -23,6 +23,7 @@ pub mod start;
 mod start_task;
 pub mod state;
 pub mod store;
+pub mod task_info;
 mod title;
 pub mod tracker;
 pub use actions::AgentTestSpec;
@@ -95,6 +96,11 @@ pub const MIGRATIONS: &[Migration] = &[
         domain: "agents",
         version: 8,
         sql: store::MIGRATION_8,
+    },
+    Migration {
+        domain: "agents",
+        version: 9,
+        sql: include_str!("agents_9.sql"),
     },
 ];
 method!(pub AgentsPresets = "agents.presets", query, NoParams => AgentPresets, AgentsError);

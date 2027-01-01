@@ -31,7 +31,7 @@ fn queue_upgrade_keeps_a_restorable_copy_and_refuses_older_writers() {
     let before = rows(&owned.connect());
     for _ in 0..2 {
         let db = owned.upgrade();
-        assert_eq!(count(&db, AGENTS_VERSION), 8);
+        assert_eq!(count(&db, AGENTS_VERSION), CURRENT_VERSION);
         assert_eq!(rows(&db), before);
         let plan = db
             .query_row(

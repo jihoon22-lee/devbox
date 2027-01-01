@@ -13,6 +13,7 @@ mod dependency_tests;
 pub mod detect;
 pub use detect::{DefinitionKind, DetectRuns, Suggestion, SuggestionSource};
 mod agent_test;
+pub mod evidence_model;
 mod execution;
 mod windows_copy;
 mod windows_copy_service;
@@ -120,6 +121,16 @@ pub const MIGRATIONS: &[Migration] = &[
         domain: "runtime",
         version: 7,
         sql: owner_schema::MIGRATION_7,
+    },
+    Migration {
+        domain: "runtime",
+        version: 8,
+        sql: include_str!("runtime_8.sql"),
+    },
+    Migration {
+        domain: "workflows",
+        version: 1,
+        sql: include_str!("workflows_1.sql"),
     },
 ];
 

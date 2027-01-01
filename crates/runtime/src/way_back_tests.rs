@@ -1,8 +1,5 @@
 //! The way back to 1.0.5, as README.md and docs/guide.md tell a person to do it.
-use crate::{
-    MIGRATIONS,
-    owner_schema_tests::{Records, Rows, VERSION, migrations, number, open},
-};
+use crate::owner_schema_tests::{Records, Rows, VERSION, legacy_schema, number, open};
 use rusqlite::Connection;
 use std::{
     fs,
@@ -50,17 +47,17 @@ impl Install {
     }
     /// 1.1.0 starts and stops.
     fn run_new(&self) {
-        drop(open(self.dir(), &migrations(MIGRATIONS)).expect("1.1.0 opens it"));
+        drop(open(self.dir(), &legacy_schema(7)).expect("1.1.0 opens it"));
         self.closed();
     }
     /// 1.0.5 starts and stops.
     fn run_old(&self) {
-        drop(open(self.dir(), &migrations(&MIGRATIONS[..5])).expect("1.0.5 opens it"));
+        drop(open(self.dir(), &legacy_schema(5)).expect("1.0.5 opens it"));
         self.closed();
     }
     /// 1.0.5 opens no updated file, and says so.
     fn refused_by_old(&self) {
-        let error = open(self.dir(), &migrations(&MIGRATIONS[..5]))
+        let error = open(self.dir(), &legacy_schema(5))
             .err()
             .expect("1.0.5 refuses it")
             .to_string();
@@ -130,7 +127,7 @@ async fn a_backup_left_in_its_place_is_refreshed() {
 #[tokio::test]
 async fn a_log_left_behind_is_read_into_the_restored_file() {
     let it = Install::load().await;
-    let running = open(it.dir(), &migrations(MIGRATIONS)).expect("1.1.0 runs");
+    let running = open(it.dir(), &legacy_schema(7)).expect("1.1.0 runs");
     // Writes every page into the log. One that has only some of them gives a mixture with the
     // pages of the restored file, and what 1.0.5 then says depends on which ones they are.
     let database = Connection::open(it.file("db")).expect("database");
