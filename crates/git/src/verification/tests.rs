@@ -158,17 +158,146 @@ async fn missing_hidden_or_oversized_inputs_are_never_accepted_as_clean() {
     git(&root, &["update-index", "--assume-unchanged", "main file"]);
     fs::write(root.join("main file"), b"hidden").expect("hidden edit");
     assert!(capture(&root).await.is_none());
+    fs::remove_file(root.join("main file")).expect("hidden removal");
+    assert!(capture(&root).await.is_none());
     git(
         &root,
         &["update-index", "--no-assume-unchanged", "main file"],
     );
-    fs::remove_file(root.join("main file")).expect("removed");
-    assert!(capture(&root).await.is_none());
+    let removed = snapshot(&root).await;
+    git(&root, &["restore", "main file"]);
+    assert_ne!(snapshot(&root).await.changes, removed.changes);
     fs::File::create(root.join("main file"))
         .expect("large file")
         .set_len(MAX_FILE + 1)
         .expect("sparse");
     assert!(capture(&root).await.is_none());
+}
+
+#[tokio::test]
+async fn tracked_removals_and_moves_are_observed_without_guessing_about_missing_files() {
+    let owned = repo();
+    let root = owned.path().join("source");
+    let tracked = root.join("main file");
+    let original = snapshot(&root).await;
+    fs::remove_file(&tracked).expect("working copy deletion");
+    let removed = snapshot(&root).await;
+    assert_eq!(original.index, removed.index);
+    assert_ne!(original.changes, removed.changes);
+    assert_eq!(removed, snapshot(&root).await);
+    git(&root, &["add", "-u"]);
+    let staged = snapshot(&root).await;
+    assert_ne!(removed.index, staged.index);
+    assert_ne!(removed.changes, staged.changes);
+    assert!(
+        capture_between(&root, || fs::write(&tracked, b"one").expect("recreated"))
+            .await
+            .is_none()
+    );
+    assert_ne!(capture(&root).await.as_ref(), Some(&staged));
+    fs::rename(&tracked, root.join("new path")).expect("move");
+    git(&root, &["add", "new path"]);
+    assert_eq!(
+        git(&root, &["diff", "--cached", "--name-status", "-M"]),
+        "R100\tmain file\tnew path"
+    );
+    let moved = snapshot(&root).await;
+    assert_ne!(staged.index, moved.index);
+    assert_ne!(staged.changes, moved.changes);
+    fs::write(root.join("new path"), b"NEW").expect("edit moved file");
+    assert_ne!(snapshot(&root).await.changes, moved.changes);
+    symlink("absent", &tracked).expect("dangling symlink");
+    assert!(capture(&root).await.is_none());
+}
+
+#[tokio::test]
+async fn observed_binary_assets_are_compared_as_bytes() {
+    let owned = repo();
+    let root = owned.path().join("source");
+    let asset = root.join("asset.png");
+    fs::write(&asset, [0x89, 0x50, 0x4e, 0x47, 0x00, 0xfe]).expect("binary file");
+    let first = snapshot(&root).await;
+    assert_eq!(first, snapshot(&root).await);
+    fs::write(&asset, [0x89, 0x50, 0x4e, 0x47, 0x00, 0xff]).expect("binary edit");
+    assert_ne!(snapshot(&root).await.changes, first.changes);
+    git(&root, &["add", "asset.png"]);
+    let staged = snapshot(&root).await;
+    assert_ne!(staged.index, first.index);
+    fs::remove_file(asset).expect("remove staged addition");
+    let deleted = snapshot(&root).await;
+    assert_eq!(staged.index, deleted.index);
+    assert_ne!(staged.changes, deleted.changes);
+}
+
+#[tokio::test]
+async fn a_deleted_file_must_still_be_absent_even_if_git_ignores_its_replacement() {
+    let owned = repo();
+    let root = owned.path().join("source");
+    let name = root.join("main file");
+    git(&root, &["rm", "-q", "main file"]);
+    fs::create_dir_all(root.join(".git/info")).expect("private excludes");
+    fs::write(root.join(".git/info/exclude"), b"/main file\n").expect("ignored replacement");
+    let removed = snapshot(&root).await;
+    let before = git(&root, &["status", "--porcelain=v2", "--no-renames"]);
+    let changed = capture_between(&root, || {
+        fs::write(&name, b"restored").expect("replacement")
+    })
+    .await;
+    assert!(changed.is_none());
+    assert_eq!(
+        before,
+        git(&root, &["status", "--porcelain=v2", "--no-renames"])
+    );
+    assert!(capture(&root).await.is_none());
+    fs::remove_file(&name).expect("remove replacement");
+    assert_eq!(snapshot(&root).await, removed);
+    symlink("does-not-exist", name).expect("ignored dangling link");
+    assert!(capture(&root).await.is_none());
+}
+
+#[tokio::test]
+async fn deleted_paths_cannot_cross_links_or_claim_a_non_regular_original() {
+    let owned = repo();
+    let root = owned.path().join("source");
+    let nested = root.join("src/nested");
+    fs::remove_dir_all(&nested).expect("delete owned subfolder");
+    let _removed = snapshot(&root).await;
+    symlink("absent", &nested).expect("dangling parent");
+    let dir = directory(&root).expect("open worktree");
+    assert!(stamp_at(&dir, "src/nested/file").is_none());
+    assert!(capture(&root).await.is_none());
+    fs::remove_file(&nested).expect("remove parent link");
+    git(&root, &["restore", "src"]);
+    symlink("main file", root.join("alias")).expect("link");
+    git(&root, &["add", "alias"]);
+    git(&root, &["commit", "-qm", "tracked link"]);
+    git(&root, &["rm", "-q", "alias"]);
+    assert!(capture(&root).await.is_none());
+}
+
+#[test]
+fn a_missing_name_needs_both_git_deletion_evidence_and_the_expected_index_state() {
+    let owned = repo();
+    let root = owned.path().join("source");
+    let dir = directory(&root).expect("worktree");
+    let until = Instant::now() + DEADLINE;
+    let absent = "absent".to_owned();
+    let index = format!("H 100644 {} 0\tabsent\0", "a".repeat(40));
+    assert!(tracked(&dir, index.as_bytes(), &[], until).is_none());
+    let paths = [(absent.clone(), ".D".into())];
+    assert!(tracked(&dir, b"", &paths, until).is_none());
+    assert!(tracked(&dir, index.as_bytes(), &paths, until).is_some());
+    let staged = [(absent.clone(), "D.".into())];
+    assert!(tracked(&dir, index.as_bytes(), &staged, until).is_none());
+    for status in ["?", ".M", "A."] {
+        let paths = [(absent.clone(), status.into())];
+        assert!(hash_files(&dir, &paths, [0; 32], until).is_none());
+    }
+    assert!(!valid_modes("D.", "160000", "000000", "000000"));
+    assert!(!valid_modes(".D", "100644", "120000", "000000"));
+    assert!(!valid_modes(".D", "100644", "100644", "100644"));
+    assert!(!valid_modes(".M", "100644", "100644", "000000"));
+    assert!(valid_modes("MD", "100644", "100755", "000000"));
 }
 
 #[tokio::test]

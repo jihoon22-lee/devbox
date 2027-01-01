@@ -7,7 +7,7 @@ use rustix::fs::{self, AtFlags, CWD, FileType, Mode, OFlags, ResolveFlags};
 use rustix::io::Errno;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     fs::{File, Metadata},
     io::Read,
     os::unix::fs::MetadataExt,
@@ -114,7 +114,8 @@ async fn capture_between(cwd: &Path, between: impl FnOnce()) -> Option<WorktreeS
             .await?;
         between();
         // Status alone cannot distinguish two edits of the same dirty file. Verify that
-        // each name still denotes the file version that supplied its bytes.
+        // each name still denotes the file version that supplied its bytes, or is
+        // still absent for a deletion (even when Git ignores a replacement).
         if Listing::read(&lease, &root.dir).await? != before {
             return None;
         }
@@ -278,7 +279,14 @@ fn tracked(
     paths: &[(String, String)],
     until: Instant,
 ) -> Option<[u8; 32]> {
-    let dirty: HashSet<_> = paths.iter().map(|(path, _)| path.as_str()).collect();
+    let mut dirty: HashMap<_, _> = paths
+        .iter()
+        .map(|(path, xy)| (path.as_str(), xy.as_str()))
+        .collect();
+    // A staged removal plus an untracked replacement is not an absent file.
+    if dirty.len() != paths.len() {
+        return None;
+    }
     let mut hash = Sha256::new();
     for (at, row) in std::str::from_utf8(bytes)
         .ok()?
@@ -301,24 +309,47 @@ fn tracked(
         {
             return None;
         }
-        if !dirty.contains(path) {
-            let stamp = stamp_at(dir, path)?;
-            field(&mut hash, path.as_bytes());
-            hash.update(stamp.mode.to_le_bytes());
-            for number in [stamp.dev, stamp.inode, stamp.size] {
-                hash.update(number.to_le_bytes());
-            }
-            for time in [stamp.modified, stamp.changed] {
-                hash.update(time.0.to_le_bytes());
-                hash.update(time.1.to_le_bytes());
-            }
+        match dirty.remove(path) {
+            Some("D." | "?") => return None,
+            Some(_) => continue,
+            None => {}
         }
+        let Entry::Regular(stamp) = stamp_at(dir, path)? else {
+            return None;
+        };
+        field(&mut hash, path.as_bytes());
+        hash.update(stamp.mode.to_le_bytes());
+        for number in [stamp.dev, stamp.inode, stamp.size] {
+            hash.update(number.to_le_bytes());
+        }
+        for time in [stamp.modified, stamp.changed] {
+            hash.update(time.0.to_le_bytes());
+            hash.update(time.1.to_le_bytes());
+        }
+    }
+    // An unstaged deletion still has to be present in the index.
+    if dirty.values().any(|&xy| !matches!(xy, "D." | "?")) {
+        return None;
     }
     Some(hash.finalize().into())
 }
 
 fn oid(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+// Porcelain v2 gives modes for HEAD, index and working tree respectively.
+// A staged removal deletes the HEAD file. An unstaged one deletes the index
+// file, which may itself be a staged edit or addition.
+fn valid_modes(xy: &str, head: &str, index: &str, work: &str) -> bool {
+    let regular = |mode: &str| matches!(mode, "100644" | "100755");
+    match xy {
+        "D." => regular(head) && index == "000000" && work == "000000",
+        ".D" => regular(head) && index == head && work == "000000",
+        "MD" => regular(head) && regular(index) && work == "000000",
+        "AD" => head == "000000" && regular(index) && work == "000000",
+        _ => !xy.contains('D') && regular(work),
+    }
 }
 
 /// The ordinary change preview coalesces index edits, intent-to-add and replacements.
@@ -376,11 +407,13 @@ fn changed(expected_head: &str, bytes: &[u8], until: Instant) -> Option<Vec<(Str
             if xy.len() != 2 || fields.next()? != "N..." {
                 return None;
             }
-            let mode = fields.nth(2)?;
-            if !matches!(mode, "100644" | "100755") {
+            if !valid_modes(xy, fields.next()?, fields.next()?, fields.next()?)
+                || !oid(fields.next()?)
+                || !oid(fields.next()?)
+            {
                 return None;
             }
-            (xy, fields.nth(2)?)
+            (xy, fields.next()?)
         };
         if paths.len() >= MAX_CHANGED || !plain(path) {
             return None;
@@ -422,18 +455,24 @@ fn stamp_of(file: &File) -> Option<Stamp> {
     Stamp::of(file.metadata().ok()?)
 }
 
-fn stamp_at(dir: &File, path: &str) -> Option<Stamp> {
-    stamp_of(&file_at(dir, path, OFlags::PATH)?)
+#[derive(PartialEq, Eq)]
+enum Entry {
+    Regular(Stamp),
+    Missing,
 }
 
-fn file_at(dir: &File, path: &str, access: OFlags) -> Option<File> {
+fn stamp_at(dir: &File, path: &str) -> Option<Entry> {
+    match file_at(dir, path, OFlags::PATH) {
+        Ok(file) => stamp_of(&file).map(Entry::Regular),
+        Err(Errno::NOENT) => Some(Entry::Missing),
+        Err(_) => None,
+    }
+}
+
+fn file_at(dir: &File, path: &str, access: OFlags) -> Result<File, Errno> {
     let flags = access | OFlags::CLOEXEC | OFlags::NOFOLLOW;
     let resolve = no_links() | ResolveFlags::BENEATH | ResolveFlags::NO_XDEV;
-    Some(
-        fs::openat2(dir, path, flags, Mode::empty(), resolve)
-            .ok()?
-            .into(),
-    )
+    Ok(fs::openat2(dir, path, flags, Mode::empty(), resolve)?.into())
 }
 
 fn field(hash: &mut Sha256, bytes: &[u8]) {
@@ -441,7 +480,7 @@ fn field(hash: &mut Sha256, bytes: &[u8]) {
     hash.update(bytes);
 }
 
-type Observed = Vec<(String, Stamp)>;
+type Observed = Vec<(String, Entry)>;
 
 fn hash_files(
     dir: &File,
@@ -457,12 +496,24 @@ fn hash_files(
     let mut buf = [0u8; 32 * 1024];
     for (path, status) in paths {
         in_time(until)?;
-        let stamp = stamp_at(dir, path)?;
+        let entry = stamp_at(dir, path)?;
+        field(&mut hash, path.as_bytes());
+        field(&mut hash, status.as_bytes());
+        if status.contains('D') {
+            if entry != Entry::Missing {
+                return None;
+            }
+            observed.push((path.clone(), entry));
+            continue;
+        }
+        let Entry::Regular(stamp) = entry else {
+            return None;
+        };
         if stamp.size > MAX_FILE {
             return None;
         }
         budget = budget.checked_sub(stamp.size)?;
-        let file = file_at(dir, path, OFlags::RDONLY | OFlags::NONBLOCK)?;
+        let file = file_at(dir, path, OFlags::RDONLY | OFlags::NONBLOCK).ok()?;
         if stamp_of(&file)? != stamp {
             return None;
         }
@@ -479,12 +530,9 @@ fn hash_files(
         if bytes.len() as u64 != stamp.size || stamp_of(&file)? != stamp {
             return None;
         }
-        std::str::from_utf8(&bytes).ok()?;
-        field(&mut hash, path.as_bytes());
-        field(&mut hash, status.as_bytes());
         hash.update(stamp.mode.to_le_bytes());
         field(&mut hash, &bytes);
-        observed.push((path.clone(), stamp));
+        observed.push((path.clone(), Entry::Regular(stamp)));
     }
     Some((format!("{:x}", hash.finalize()), observed))
 }
