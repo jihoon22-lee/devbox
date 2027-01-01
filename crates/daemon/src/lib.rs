@@ -48,6 +48,7 @@ mod windows_broker;
 pub mod windows_observation;
 mod windows_observe;
 mod windows_routes;
+mod work_routes;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

@@ -251,7 +251,7 @@ impl Session {
                 content,
             } => self.chunk(step, voice, message.as_deref(), content),
             Update::Call(call) => self.call(step, *call),
-            Update::Plan(steps) => self.plan(step, &steps),
+            Update::Plan(steps, intact) => self.plan(step, &steps, intact),
             Update::Compaction { status, error } => {
                 if self.content(step) {
                     self.past_trouble(step);

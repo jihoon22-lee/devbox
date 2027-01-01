@@ -11,6 +11,7 @@ import { useInboxMenu } from "../InboxMenu";
 import { displayedState, inboxLabel } from "../inbox";
 import type { AgentTask } from "../model";
 import { attentionNote, elapsed, failureLabel, isChat, ownerProject } from "../model";
+import { PlanButton } from "../plans/WorkPlan";
 import { TokenMetrics } from "../TokenMetrics";
 import { repeatDraft, useAgentsUi } from "../ui";
 import { CleanupNotice } from "./CleanupNotice";
@@ -88,6 +89,7 @@ export function AgentHeader({
       </div>
       <div className={s.identity}>
         <AgentStateMark state={displayedState(shown)} firstInstruction={task.firstInstruction} />
+        {!isChat(task) && <PlanButton key={`plan-${task.id}`} id={task.id} closed={shown.state === "closed"} />}
         <CriteriaButton key={task.id} id={task.id} closed={shown.state === "closed"} projectId={ownerProject(task)} />
         {shown.inbox && (
           <Menu

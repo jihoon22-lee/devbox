@@ -110,7 +110,14 @@ pub(super) fn put(
         part: earlier.map_or(0, |earlier| earlier.part),
         item,
     };
-    chats::put_item(tx, chat, key, open, &stored)?;
+    let position = chats::put_item(tx, chat, key, open, &stored)?;
+    if !open
+        && let ChatItemBody::Plan {
+            steps: Some(steps), ..
+        } = &stored.item
+    {
+        crate::plans::reported(tx, &chat.id, chat.generation, position, at_ms, steps)?;
+    }
     Ok(())
 }
 

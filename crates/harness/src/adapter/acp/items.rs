@@ -189,6 +189,13 @@ impl Session {
             self.forget_refusal(held.child.as_deref(), &held.id);
         }
         let plan = matches!(body, ChatItemBody::Plan { .. });
+        // A proposed plan may still fail. Retain the steps in Held for completion, but
+        // neither a proposal nor a child session can replace the parent's current plan.
+        if (!completed || held.child.is_some())
+            && let ChatItemBody::Plan { steps, .. } = &mut body
+        {
+            *steps = None;
+        }
         body.end(status);
         if over || changed {
             body.bound();
@@ -368,9 +375,7 @@ impl Session {
                     status,
                 }
             }
-            Call::Plan(steps) => ChatItemBody::Plan {
-                text: plan_text(&steps),
-            },
+            Call::Plan(steps) => plan_body(&steps, true),
         }
     }
 
@@ -446,16 +451,13 @@ impl Session {
     }
 
     /// The plan of the protocol, one for each turn.
-    pub(super) fn plan(&mut self, step: &mut Step, steps: &[(String, StepState)]) {
+    pub(super) fn plan(&mut self, step: &mut Step, steps: &[(String, StepState)], intact: bool) {
         if !self.content(step) {
             return;
         }
         self.past_trouble(step);
         let turn = self.state.turns.turn.clone();
-        let mut body = ChatItemBody::Plan {
-            text: plan_text(steps),
-        };
-        body.bound();
+        let body = plan_body(steps, intact);
         step.events.push(Event::Item(ItemUpdate {
             key: format!("{}/plan", turn.as_deref().unwrap_or_default()),
             turn,
@@ -535,14 +537,9 @@ fn files(diffs: &[ToolDiff], sides: fn(&str, &str) -> Sides) -> Call {
     Call::Files(changes.collect())
 }
 
-fn plan_text(steps: &[(String, StepState)]) -> String {
-    let lines = steps.iter().map(|(text, state)| {
-        let mark = match state {
-            StepState::Open => "[ ]",
-            StepState::Running => "[~]",
-            StepState::Done => "[x]",
-        };
-        format!("{mark} {text}")
-    });
-    clean(&lines.collect::<Vec<_>>().join("\n"))
+fn plan_body(steps: &[(String, StepState)], intact: bool) -> ChatItemBody {
+    ChatItemBody::from_plan(
+        steps.iter().map(|(text, state)| (text.as_str(), state.0)),
+        intact,
+    )
 }

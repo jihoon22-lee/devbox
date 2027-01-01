@@ -8,8 +8,8 @@ use crate::adapter::importing::{over, placeholder};
 use crate::adapter::{Event, ItemUpdate, Step};
 use crate::model::text::{Cleaner, clean, patch, short_id, visible};
 use crate::model::{
-    ChatField, ChatFile, ChatFileChange, ChatItemBody, ChatOutput, FieldKind, FieldOption,
-    ItemStatus,
+    ChatField, ChatFile, ChatFileChange, ChatItemBody, ChatOutput, ChatPlanProgress, FieldKind,
+    FieldOption, ItemStatus,
 };
 use serde_json::Value;
 use serde_json::value::RawValue;
@@ -143,6 +143,7 @@ fn body(kind: &str, item: &RawValue, completed: bool) -> Option<(ChatItemBody, C
             let plan: wire::Plan = wire::read(item)?;
             ChatItemBody::Plan {
                 text: cleaner.push(&plan.text),
+                steps: None,
             }
         }
         "commandExecution" => {
@@ -374,26 +375,23 @@ impl Session {
         let Some(update) = wire::read::<wire::PlanUpdate>(params) else {
             return;
         };
-        let lines: Vec<String> = update
-            .plan
-            .iter()
-            .map(|step| {
-                let mark = match step.status.as_str() {
-                    "completed" => "[x]",
-                    "inProgress" => "[~]",
-                    _ => "[ ]",
-                };
-                format!("{mark} {}", step.step)
-            })
-            .collect();
+        let entries = update.plan.iter().map(|step| {
+            let progress = match step.status.as_str() {
+                "pending" => Some(ChatPlanProgress::Pending),
+                "inProgress" => Some(ChatPlanProgress::InProgress),
+                "completed" => Some(ChatPlanProgress::Completed),
+                "failed" => Some(ChatPlanProgress::Failed),
+                "skipped" => Some(ChatPlanProgress::Skipped),
+                _ => None,
+            };
+            (step.step.as_str(), progress)
+        });
         let turn = short_id(&update.turn_id);
         step.events.push(Event::Item(ItemUpdate {
             key: format!("{turn}/plan"),
             turn: Some(turn),
             open: false,
-            body: ChatItemBody::Plan {
-                text: clean(&lines.join("\n")),
-            },
+            body: ChatItemBody::from_plan(entries, true),
         }));
     }
 }

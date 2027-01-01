@@ -39,7 +39,7 @@ pub(crate) struct TextTail {
 fn plain(body: &mut ChatItemBody) -> Option<&mut String> {
     match body {
         ChatItemBody::Answer { text, .. }
-        | ChatItemBody::Plan { text }
+        | ChatItemBody::Plan { text, steps: None }
         | ChatItemBody::Thinking { text } => Some(text),
         _ => None,
     }
@@ -133,7 +133,7 @@ pub(super) struct Stream<'a> {
 pub(super) fn origin(row: &ItemRow) -> Option<u64> {
     let text = match &row.stored.item {
         ChatItemBody::Answer { text, .. }
-        | ChatItemBody::Plan { text }
+        | ChatItemBody::Plan { text, steps: None }
         | ChatItemBody::Thinking { text } => text,
         _ => return None,
     };

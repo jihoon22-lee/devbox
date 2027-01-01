@@ -14,7 +14,7 @@ fn text_over_its_limit_loses_the_middle() {
             },
             1024 * KIB,
         ),
-        (|text| ChatItemBody::Plan { text }, 1024 * KIB),
+        (|text| ChatItemBody::Plan { text, steps: None }, 1024 * KIB),
         (
             |text| ChatItemBody::User {
                 text,
@@ -138,9 +138,18 @@ fn end_changes_only_the_status() {
             status: ItemStatus::Stopped
         }
     );
-    let mut body = ChatItemBody::Plan { text: "p".into() };
+    let mut body = ChatItemBody::Plan {
+        text: "p".into(),
+        steps: None,
+    };
     body.end(ItemStatus::Failed);
-    assert_eq!(body, ChatItemBody::Plan { text: "p".into() });
+    assert_eq!(
+        body,
+        ChatItemBody::Plan {
+            text: "p".into(),
+            steps: None
+        }
+    );
 }
 
 #[test]

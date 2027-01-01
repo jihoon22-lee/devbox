@@ -292,7 +292,9 @@ test("a_closed_conversation_only_shows", async () => {
   const state = { chosen: { model: "b" }, carried: { model: "a" }, reported: { model: "a", ...uses("ask") } };
   await mount(state, { state: "closed" });
   expect(head()).toHaveTextContent("모델: A추론: 도구 설정대로권한: 실행 전에 묻기");
-  expect(screen.queryByRole("button")).toBeNull();
+  expect(within(head()).queryByRole("button")).toBeNull();
+  expect(screen.getByRole("button", { name: "대화 목차" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "진행 계획" })).toBeEnabled();
 
   cleanup();
   await mount({ ...state, process: "unknown" });

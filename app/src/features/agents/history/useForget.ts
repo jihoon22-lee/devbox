@@ -27,6 +27,25 @@ let session: { client: RpcClient; qc: QueryClient; gone: Set<string> } | undefin
 const readAgain = (qc: QueryClient) =>
   void invalidateIfNewer(qc, [...AGENT_KEYS, ["agents.deleted"], ["agents.cleanup_candidates"]], null);
 
+const taskDetails = ["agents.plan", "agents.outline", "agents.criteria"];
+function detailTasks(qc: QueryClient) {
+  return qc
+    .getQueryCache()
+    .getAll()
+    .flatMap(({ queryKey: [method, params] }) => {
+      if (
+        typeof method !== "string" ||
+        !params ||
+        typeof params !== "object" ||
+        !("id" in params) ||
+        typeof params.id !== "string"
+      )
+        return [];
+      const pin = method === "agents.pin_detail" && "kind" in params && params.kind === "task";
+      return pin || taskDetails.includes(method) ? [params.id] : [];
+    });
+}
+
 /** Takes away all this window and its storage keep of deleted tasks, and reads the lists again. */
 export function forget(ids: string[]): void {
   const tasks = new Set(ids);
@@ -56,6 +75,11 @@ export function forget(ids: string[]): void {
   );
   for (const id of tasks) qc.removeQueries({ queryKey: ["agents.get", { id }], type: "inactive" });
   for (const id of tasks) qc.removeQueries({ queryKey: ["agents.conversation", { id }], exact: true });
+  for (const id of tasks) {
+    // Partial keys cover all pages, tool/user sources and historic versions.
+    for (const method of taskDetails) qc.removeQueries({ queryKey: [method, { id }] });
+    qc.removeQueries({ queryKey: ["agents.pin_detail", { kind: "task", id }] });
+  }
   // The window that deletes hears it twice: from the answer and from the notice.
   if (ids.every((id) => gone.has(id))) return;
   for (const id of ids) gone.add(id);
@@ -76,6 +100,7 @@ async function askDeleted(own: NonNullable<typeof session>): Promise<void> {
   const kept = [
     ...new Set([
       ...starts,
+      ...detailTasks(own.qc),
       ...noticeTasks(),
       ...draftTasks(),
       ...partTasks(),

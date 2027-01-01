@@ -3,7 +3,7 @@ import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { useRpcQuery } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { usePageVisible } from "../../../shell/visibility";
-import { useToasts } from "../../../ui";
+import { Button, useToasts } from "../../../ui";
 import { answerParcel, sendToNote } from "../../notes/sendToNote";
 import { SelectionMenu } from "../../tools/transforms/SelectionMenu";
 import { QueryError } from "../detail/QueryError";
@@ -20,6 +20,7 @@ import { readPlace, savePlace } from "./places";
 import { positionOf } from "./rowPlace";
 import { useEdges, useFeedStatus, useOpenRows, usePositions } from "./useFeed";
 import { endsDrag, selectsRow, useCopiedRows, useSelectedRows } from "./useSelectedRows";
+import { ToolHeading, useToolGroups } from "./useToolGroups";
 
 export { type ListHandle, useList } from "./listHandle";
 
@@ -47,9 +48,9 @@ const zoom = () => document.documentElement.style.zoom;
  * reader is there, waits at a request that wants an answer, and otherwise keeps the line being read.
  */
 export function ChatList({ feed, task, popout = false }: { feed: Feed; task: AgentTask; popout?: boolean }): ReactNode {
-  const positions = usePositions(feed);
+  const held = usePositions(feed);
   const open = useOpenRows(feed);
-  const { older } = useEdges(feed);
+  const { older, newer } = useEdges(feed);
   const { loading, error } = useFeedStatus(feed);
   const { client, state } = useRpcSession();
   const visible = usePageVisible();
@@ -57,7 +58,7 @@ export function ChatList({ feed, task, popout = false }: { feed: Feed; task: Age
   const [, redraw] = useReducer((count: number) => count + 1, 0);
   const box = useRef<HTMLDivElement>(null);
   const selected = useSelectedRows(box);
-  const picked = useCopiedRows(box, feed, openedOf(task.id));
+  const opened = openedOf(task.id);
   const [place] = useState(() => readPlace(task.id, popout));
   const [scroll] = useState(
     () =>
@@ -71,6 +72,11 @@ export function ChatList({ feed, task, popout = false }: { feed: Feed; task: Age
       ),
   );
   scroll.feed = feed;
+  const tools = useToolGroups(feed, held, open, opened, scroll, box, selected);
+  const positions = tools.positions;
+  scroll.displayed = positions;
+  scroll.manual = tools.manual;
+  const picked = useCopiedRows(box, feed, opened, tools.folded);
   const [sizes] = useState(() => ({ kept: openedOf(task.id).get("sizes") as Sizes | undefined }));
 
   const virtual = useVirtualizer<HTMLDivElement, HTMLDivElement>({
@@ -204,22 +210,49 @@ export function ChatList({ feed, task, popout = false }: { feed: Feed; task: Age
         >
           <ReadingPlace.Provider value={place}>
             <RowsContext.Provider value={rows}>
-              {virtual.getVirtualItems().map((item) => (
-                <div
-                  key={item.key}
-                  ref={virtual.measureElement}
-                  data-index={item.index}
-                  style={{ transform: `translateY(${item.start}px)` }}
-                >
-                  <ChatRow feed={feed} position={item.key as number} height={item.size} />
-                </div>
-              ))}
+              {virtual.getVirtualItems().map((item) => {
+                const position = item.key as number;
+                const group = tools.groups.get(position);
+                const folded = group && !group.expanded;
+                return (
+                  <div
+                    key={item.key}
+                    ref={virtual.measureElement}
+                    data-index={item.index}
+                    style={{ transform: `translateY(${item.start}px)` }}
+                  >
+                    {tools.manual && older && item.index === 0 && (
+                      <Button size="sm" onClick={() => void scroll.jump(held[0]! - 1, "box")}>
+                        이전 내용 보기
+                      </Button>
+                    )}
+                    {group && (
+                      <div
+                        key="summary"
+                        className={s.row}
+                        data-row={folded ? position : undefined}
+                        tabIndex={folded ? -1 : undefined}
+                      >
+                        <div data-row-text>
+                          <ToolHeading group={group} toggle={tools.toggle} />
+                        </div>
+                      </div>
+                    )}
+                    {!folded && <ChatRow key="row" feed={feed} position={position} height={item.size} />}
+                    {tools.manual && newer && item.index === positions.length - 1 && (
+                      <Button size="sm" onClick={() => void scroll.jump(held.at(-1)! + 1, "box")}>
+                        다음 내용 보기
+                      </Button>
+                    )}
+                  </div>
+                );
+              })}
             </RowsContext.Provider>
           </ReadingPlace.Provider>
         </div>
       </div>
       {/* Over the rows: none of them is pushed away. */}
-      {(error || (older && scroll.asked === positions[0])) && (
+      {(error || (older && !tools.manual && scroll.asked === positions[0])) && (
         <div className={s.over}>
           <QueryError query={{ error, refetch: async () => feed.retry() }} />
           {!error && <p className={s.note}>앞 내용을 불러오는 중…</p>}

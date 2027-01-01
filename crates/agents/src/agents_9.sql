@@ -26,3 +26,6 @@ CREATE TABLE agents_pins (
   PRIMARY KEY (kind, target)
 );
 CREATE INDEX agents_tasks_project_latest ON agents_tasks(project_id,updated_ms DESC,id);
+-- Read a bounded page of landmarks without walking every command in a long session.
+CREATE INDEX agents_items_outline ON agents_items(chat,position)
+ WHERE kind IN ('user','answer','plan','files','request');

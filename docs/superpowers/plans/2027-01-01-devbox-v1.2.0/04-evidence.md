@@ -16,3 +16,5 @@
 | A5 | 원래 정의와 실제 작업 폴더를 대조한다. 성공한 재검사가 다른 실패나 같은 ID의 새 시도를 해결 처리하지 않는다. | `runtime/evidence/retry.rs`, `runtime/evidence/tests.rs`, `features/runs/RunFailureTaskAction.test.tsx`, `features/agents/detail/RunTab.test.tsx` |
 | A8 | 요청한 작업이 시작되지 않았어도 실제 선행 실패의 시도와 로그를 확인한다. 구버전 서비스 재사용은 현재 통과를 보류한다. | `runtime/execution/start.rs`, `runtime/evidence/tests.rs`, `features/runs/RunsRoute.personal.test.tsx` |
 | B1 | 수동·검토·결과·검사 조건을 구분한다. 다른 폴더의 성공, 새 실패 뒤의 과거 답변, 손상된 근거와 종료 후 상태를 다룬다. | `agents/criteria/tests.rs`, `daemon/check_routes.rs`, `features/agents/criteria/Criteria.test.tsx`, `features/agents/criteria/StartCriteria.test.tsx` |
+| A6 | 끝난 도구만 접고 실패·질문·본문을 유지한다. 선택 복사·개별 위치 복귀와 새 답변 도착 시 부분 이어받기, 목차의 앞쪽·최신 전환을 확인한다. | `features/agents/chat/ChatToolGroups.test.tsx`, `features/agents/plans/WorkPlan.test.tsx`, `agents/plans/tests.rs`, `agents/chat/timeline_tests.rs` |
+| B4 | 구조화된 도구 계획과 사용자 편집을 따로 버전 관리한다. 중복 이벤트, 초기화, 오래된 편집, 형식 손실, 과거 버전과 변경 상태를 확인한다. | `harness/adapter/acp/items_tests/plan_progress.rs`, `harness/adapter/codex/turn_tests/items.rs`, `agents/plans/tests.rs`, `features/agents/plans/WorkPlan.test.tsx` |

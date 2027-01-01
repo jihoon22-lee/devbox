@@ -441,6 +441,7 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
             s.agents.commits(&p.id).await
         });
     let router = super::check_routes::register(router);
+    let router = super::work_routes::register(router);
     let router = super::secret_routes::register(router);
     let router = super::tools_routes::register(router);
     let router = super::knowledge_routes::register(router);

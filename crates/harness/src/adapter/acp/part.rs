@@ -2,7 +2,7 @@
 
 use super::wire::{AvailableCommand, ErrorReply, Initialized, SIGN_IN, SessionReply};
 use crate::adapter::{FailReason, Open, Tool};
-use crate::model::{ChatFileChange, ChatModel, ReportedPermission, SettingKey};
+use crate::model::{ChatFileChange, ChatModel, ChatPlanProgress, ReportedPermission, SettingKey};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use std::time::Duration;
@@ -39,20 +39,19 @@ pub(in crate::adapter) struct Change {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(in crate::adapter) enum StepState {
-    Open,
-    Running,
-    Done,
-}
+pub(in crate::adapter) struct StepState(pub(super) Option<ChatPlanProgress>);
 
 impl StepState {
     /// From the word the protocol and both tools use.
     pub(in crate::adapter) fn of(status: Option<&str>) -> Self {
-        match status {
-            Some("completed") => Self::Done,
-            Some("in_progress") => Self::Running,
-            _ => Self::Open,
-        }
+        Self(match status {
+            Some("pending") => Some(ChatPlanProgress::Pending),
+            Some("in_progress") => Some(ChatPlanProgress::InProgress),
+            Some("completed") => Some(ChatPlanProgress::Completed),
+            Some("failed") => Some(ChatPlanProgress::Failed),
+            Some("skipped") => Some(ChatPlanProgress::Skipped),
+            _ => None,
+        })
     }
 }
 

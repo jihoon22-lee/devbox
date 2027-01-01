@@ -1,0 +1,73 @@
+.row {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  align-items: center;
+  margin-block: var(--space-2);
+}
+.list {
+  list-style: none;
+  margin: var(--space-3) 0;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+.step,
+.link {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: none;
+  border-block-start: 1px solid var(--border);
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  background: none;
+}
+.link:hover,
+.link:focus-visible {
+  background: var(--selection);
+}
+.link time {
+  flex: none;
+  margin-left: auto;
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+.link span:first-child,
+.step [data-status] {
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+  flex: none;
+  min-inline-size: 4em;
+}
+.step [data-status="inProgress"] {
+  color: var(--accent);
+  font-weight: 600;
+}
+.row [aria-pressed="true"] {
+  background: var(--selection);
+  border-color: var(--accent);
+}
+.edit {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.edit textarea,
+.edit select {
+  font: inherit;
+  padding: var(--space-2);
+  min-width: 0;
+  background: var(--bg-0);
+  color: var(--fg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+.edit textarea {
+  flex: 1 1 16em;
+  resize: vertical;
+}

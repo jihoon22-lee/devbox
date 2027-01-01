@@ -2,6 +2,7 @@
 
 mod answers;
 mod limits;
+mod plan_progress;
 mod text;
 
 use crate::model::*;
@@ -225,7 +226,10 @@ fn every_item_body_has_its_kind_and_comes_back() {
             json!({"kind": "tool", "name": "n", "server": "s", "input": "i", "output": out, "status": "done"}),
         ),
         (
-            ChatItemBody::Plan { text: "p".into() },
+            ChatItemBody::Plan {
+                text: "p".into(),
+                steps: None,
+            },
             json!({"kind": "plan", "text": "p"}),
         ),
         (

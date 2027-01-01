@@ -17,6 +17,7 @@ pub mod opencode_config;
 mod past;
 pub mod pins;
 pub mod plan;
+pub mod plans;
 pub mod plugin_event;
 mod presets;
 pub mod profile;
@@ -106,6 +107,9 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("agents_9.sql"),
     },
 ];
+method!(pub AgentsPlan = "agents.plan", query, plans::GetPlan => plans::PlanView, AgentsError);
+method!(pub AgentsSetPlan = "agents.set_plan", mutation, plans::EditPlan => devbox_protocol::Done, AgentsError);
+method!(pub AgentsOutline = "agents.outline", query, plans::GetOutline => plans::Outline, AgentsError);
 method!(pub AgentsCriteria = "agents.criteria", query, GetAgent => criteria::CriteriaView, AgentsError);
 method!(pub AgentsSetCriteria = "agents.set_criteria", mutation, task_info::TaskCriteria => devbox_protocol::Done, AgentsError);
 method!(pub AgentsPins = "agents.pins", query, NoParams => pins::PinsPage, AgentsError);
@@ -184,6 +188,9 @@ topic!(pub AgentsHistoryDeletedTopic = "agents.history_deleted", DeletedIds);
 topic!(pub AgentsChangedTopic = "agents.changed", AgentsChanged);
 topic!(pub AgentsAttentionTopic = "agents.attention", AgentsAttention);
 pub fn export<X: Exporter>(e: &mut X) {
+    e.method::<AgentsPlan>();
+    e.method::<AgentsSetPlan>();
+    e.method::<AgentsOutline>();
     e.method::<AgentsCriteria>();
     e.method::<AgentsSetCriteria>();
     e.method::<AgentsPins>();

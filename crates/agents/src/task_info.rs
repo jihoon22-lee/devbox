@@ -96,6 +96,8 @@ pub enum PlanSource {
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskPlan {
+    pub position: Option<u64>,
+    pub generation: Option<u32>,
     pub id: String,
     pub source: PlanSource,
     pub version: u32,

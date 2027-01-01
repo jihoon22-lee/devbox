@@ -8,6 +8,7 @@ import { supportsDelegation } from "../delegation/pairs";
 import { HANDOVER } from "../limits";
 import { type AgentTask, isChat } from "../model";
 import { ToTerminal } from "../past/ToTerminal";
+import { OutlineButton, PlanButton } from "../plans/WorkPlan";
 import s from "./Chat.module.css";
 import { ContextMeter } from "./ContextMeter";
 import { FolderLine } from "./FolderLine";
@@ -79,6 +80,8 @@ export function ChatHeader({
         {task.state !== "closed" && (
           <ToTerminal handover={handover && isChat(task)} feed={feed} task={task} onMoved={onMoved} />
         )}
+        <OutlineButton key={`outline-${task.id}`} id={task.id} />
+        <PlanButton key={`plan-${task.id}`} id={task.id} closed={task.state === "closed"} conversation />
         <ContextMeter feed={feed} task={task} />
         <FolderLine feed={feed} task={task} popout={popout} />
         {task.state !== "closed" && !task.delegatedBy && !task.imported && <DelegationButton feed={feed} task={task} />}

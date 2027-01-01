@@ -437,7 +437,10 @@ fn the_recorded_questions_and_plan() {
         key: "g1-t1/toolu_2_0".into(),
         turn: Some("g1-t1".into()),
         open: false,
-        body: ChatItemBody::Plan { text: shown.into() },
+        body: ChatItemBody::Plan {
+            text: shown.into(),
+            steps: None,
+        },
     });
     assert!(plan.at(21).contains(&item), "{:?}", plan.at(21));
     let card = card_of(plan.at(22));
