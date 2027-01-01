@@ -1,9 +1,7 @@
 //! Idle tools, with real conversations bound to the same delegation line.
-mod support;
-
+use crate::support::{self, chat::*, settings::*};
 use serde_json::json;
 use std::{path::PathBuf, time::Duration};
-use support::{chat::*, settings::*};
 
 fn resting() -> (Chat, PathBuf) {
     let mut chat = Chat::new();

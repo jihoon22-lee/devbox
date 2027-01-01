@@ -1,12 +1,10 @@
 //! `agents.capabilities` for OpenCode and Antigravity, with a real daemon and `fake-acp.py`: what
 //! they can do is asked without a conversation, which either tool would keep.
 
-mod support;
-
+use crate::support::{acp::*, chat::*, settings::*};
 use devbox_cli::client::Client;
 use serde_json::{Value, json};
 use std::time::Duration;
-use support::{acp::*, chat::*, settings::*};
 
 async fn ask(client: &Client, profile: &str) -> Value {
     let params = json!({"profile":profile,"fresh":true});

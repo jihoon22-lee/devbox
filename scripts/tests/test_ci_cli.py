@@ -72,6 +72,25 @@ class CliChecks(unittest.TestCase):
     def test_each_cargo_target_once_with_fixture_and_doctests(self):
         self.check_coverage(self.manifest)
 
+    def test_conversation_cases_share_their_suite_targets(self):
+        roots = {item["name"]: Path(item["src_path"]) for item in targets(self.manifest)
+                 if item["kind"] == ["test"]}
+        # Floors from the standalone suites. A new test need not update a snapshot.
+        for suite, cases in (("chat_acp", {"walk": 1, "capabilities": 12}),
+                             ("chat_delegation", {"again": 4, "pairs": 1})):
+            root = roots[suite]
+            body = root.read_text()
+            self.assertIn("mod support;", body)
+            modules = {name: root.parent / path for path, name in
+                       re.findall(r'(?m)^#\[path\s*=\s*"([^"]+)"\]\s*mod\s+(\w+);', body)}
+            for name, minimum in cases.items():
+                with self.subTest(suite=suite, module=name):
+                    self.assertIsNone(roots.get(f"{suite}_{name}"))
+                    self.assertIn(name, modules)
+                    source = modules[name].read_text()
+                    self.assertNotIn("mod support;", source)
+                    self.assertGreaterEqual(len(re.findall(r'(?m)^#\[tokio::test\b', source)), minimum)
+
     def test_new_targets_rebalance_without_an_allowlist_or_metadata_order_dependency(self):
         data = deepcopy(self.manifest)
         items = targets(data)

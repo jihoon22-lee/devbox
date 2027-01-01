@@ -1,7 +1,6 @@
 //! Each built-in conversation delegates to each other one and to its own kind.
 //! Real daemon, hosts and delegation servers. Only the six tools are scripted.
-mod support;
-
+use crate::support::{chat::*, settings::conversation_when};
 use devbox_cli::client::{Client, ClientError};
 use devbox_protocol::{
     message::ClientKind,
@@ -10,7 +9,6 @@ use devbox_protocol::{
 use devbox_secrets::crypto::Key;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
-use support::{chat::*, settings::conversation_when};
 
 const CHILDREN: [(&str, &str, &str); 6] = [
     ("codex", "read-only", "reads"),
@@ -126,7 +124,7 @@ async fn result(client: &Client, id: &str, ready: &Path, approval: Option<&str>)
     fs::write(ready, "").expect("release call");
     // In always-ask mode omp shows a card when the title includes arguments.
     if let Some(name) = approval {
-        use support::shown::{card, response};
+        use crate::support::shown::{card, response};
         let shown = card(client, id).await;
         assert!(shown["body"]["ask"].to_string().contains(name), "{shown}");
         call(client, "agents.respond", response(id, &shown, "allowOnce")).await;

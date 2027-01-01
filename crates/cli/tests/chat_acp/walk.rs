@@ -1,8 +1,7 @@
 //! The whole way of a conversation with OpenCode and with Antigravity, once each. What was said and
 //! answered on it, and the values of variables, are in no log and not in the report for support.
 
-mod support;
-
+use crate::support::{acp::*, chat::*, settings::*, shown::*, trust::*};
 use devbox_cli::client::Client;
 use devbox_protocol::message::ClientKind;
 use devbox_secrets::crypto::Key;
@@ -11,7 +10,6 @@ use nix::{
     unistd::Pid,
 };
 use serde_json::{Value, json};
-use support::{acp::*, chat::*, settings::*, shown::*, trust::*};
 
 /// Every text of the way has it, and so have the two variables.
 const PRIVATE: &str = "PRIVATE";
