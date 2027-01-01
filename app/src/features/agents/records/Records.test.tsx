@@ -28,6 +28,9 @@ class Wire extends ProjectWire {
   locked = false;
   evidenceOwner = "one";
   origin = "a";
+  workflowVersion = 2;
+  pages = false;
+  linkedTask = "one";
   override send(frame: Uint8Array) {
     super.send(frame);
     const { method, id, params } = this.sent.at(-1)!;
@@ -36,6 +39,41 @@ class Wire extends ProjectWire {
       case "agents.get":
         result = this.item;
         break;
+      case "workflows.run":
+        result = {
+          id: (params as { id: string }).id,
+          definition: {
+            id: "236dab39-ccef-47bd-b254-daacc249fe05",
+            version: this.workflowVersion,
+            name: "고친 뒤 검토",
+            steps: [],
+          },
+          steps: [{ task: this.linkedTask }],
+        };
+        break;
+      case "workflows.list": {
+        const older = (params as { before: string | null }).before;
+        result = {
+          definitions: [],
+          runs: [
+            {
+              id: older ? "earlier-run" : "owned-run",
+              definition: {
+                id: "236dab39-ccef-47bd-b254-daacc249fe05",
+                version: this.workflowVersion,
+                name: "고친 뒤 검토",
+              },
+              change: 7,
+              awaiting: 0,
+              state: "completed",
+              updatedMs: 1,
+            },
+          ],
+          next: !older && this.pages ? "owned-run" : null,
+          rev: "8",
+        };
+        break;
+      }
       case "agents.outline":
         result = {
           rows: [
@@ -121,6 +159,45 @@ async function setup(terminal = false) {
   await waitFor(() => expect(wire.client.state).toBe("ready"));
   return wire;
 }
+
+test("an older workflow is verified by its own id and cannot lose its task link before saving", async () => {
+  const wire = await setup(true);
+  wire.pages = true;
+  press("작업 구성 저장");
+  fireEvent.click(await screen.findByRole("button", { name: "이전 워크플로 보기" }));
+  await waitFor(() =>
+    expect(screen.getByLabelText("워크플로 구성").querySelector('option[value="earlier-run"]')).not.toBeNull(),
+  );
+  fireEvent.change(screen.getByLabelText("워크플로 구성"), { target: { value: "earlier-run" } });
+  fireEvent.change(screen.getByLabelText("구성 이름"), { target: { value: "이전 작업" } });
+  fireEvent.change(screen.getByLabelText("지시"), { target: { value: "prompt" } });
+  press("미리보기");
+  await screen.findByLabelText("구성 미리보기");
+  expect(wire.request("workflows.run").params).toEqual({ id: "earlier-run" });
+  wire.linkedTask = "not-this-task";
+  press("구성 저장");
+  await screen.findByText("작업과 연결된 워크플로를 다시 확인하세요.");
+  expect(wire.requests("agents.save_bundle")).toHaveLength(0);
+});
+test("reusing a workflow saves only the selected immutable revision without preauthorizing another run", async () => {
+  const wire = await setup(true);
+  press("작업 구성 저장");
+  const workflow = await screen.findByLabelText("워크플로 구성");
+  expect(workflow).toHaveValue("");
+  fireEvent.change(workflow, { target: { value: "owned-run" } });
+  fireEvent.change(screen.getByLabelText("구성 이름"), { target: { value: "검토 구성" } });
+  fireEvent.change(screen.getByLabelText("지시"), { target: { value: "prompt" } });
+  press("미리보기");
+  expect(await screen.findByLabelText("구성 미리보기")).toHaveTextContent("고친 뒤 검토 · 버전 2");
+  press("구성 저장");
+  await waitFor(() => expect(wire.requests("agents.save_bundle")).toHaveLength(1));
+  expect(wire.request("agents.save_bundle").params).toMatchObject({
+    recipe: { workflowId: "236dab39-ccef-47bd-b254-daacc249fe05#2" },
+  });
+  expect(JSON.stringify(wire.request("agents.save_bundle").params)).not.toContain("owned-run");
+  expect(wire.requests("workflows.start")).toHaveLength(0);
+  expect(wire.requests("workflows.confirm")).toHaveLength(0);
+});
 
 test("a closed task reads only the selected answer, checks it again and opens the existing note handoff", async () => {
   const wire = await setup();

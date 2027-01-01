@@ -158,8 +158,12 @@ test("switching to a popout removes task commands atomically and returning resto
     view.rerender(commands(forward));
     expect(published).toEqual([globals]);
     view.rerender(commands());
-    expect(published).toEqual([globals, [...globals, "agents.workspaces", "agents.connections", "agents.open.a"]]);
+    expect(published).toEqual([
+      globals,
+      [...globals, "agents.workspaces", "agents.workflows", "agents.connections", "agents.open.a"],
+    ]);
     expect(items().get("agents.workspaces")?.label).toBe("공동 작업 공간");
+    expect(items().get("agents.workflows")?.label).toBe("워크플로");
     expect(items().get("agents.connections")?.label).toBe("외부 에이전트");
     expect(items().get("agents.open.a")?.label).toBe("작업으로 이동: 변경 · Codex · 입력 대기");
     items().get("agents.open.a")!.run();
@@ -186,7 +190,7 @@ test.each([500, 1000])("one task change publishes one complete list of %i and re
     data.tasks = [task("0", "running", 2), ...data.tasks.slice(1)];
     view.rerender(commands());
     expect(published).toHaveLength(1);
-    expect(published[0]).toBe(count + 37);
+    expect(published[0]).toBe(count + 38);
     expect(before.get("agents.open.0")?.label).toContain("다음 지시 대기");
     expect(items().get("agents.open.0")?.label).toContain("실행 중");
     for (const [id, command] of before) {
@@ -197,7 +201,7 @@ test.each([500, 1000])("one task change publishes one complete list of %i and re
     items().get("agents.open.1")?.run();
     expect(opened()).toBe("1");
     view.unmount();
-    expect(published).toEqual([count + 37, 30]);
+    expect(published).toEqual([count + 38, 30]);
   } finally {
     off();
   }
@@ -252,6 +256,7 @@ test("task order drives keyboard selection, keeping unrelated commands on either
     "agents.history",
     "agents.import",
     "agents.workspaces",
+    "agents.workflows",
     "agents.connections",
     "agents.open.c",
     "agents.open.a",
@@ -277,6 +282,7 @@ test("StrictMode keeps the last duplicate and never replaces or removes a newer 
     "agents.history",
     "agents.import",
     "agents.workspaces",
+    "agents.workflows",
     "agents.connections",
     "agents.open.a",
     "agents.open.b",

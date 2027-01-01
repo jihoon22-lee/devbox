@@ -84,13 +84,13 @@ function RecordDialog({ task, mode, close }: { task: AgentTask; mode: Mode; clos
     if (!ready) return;
     const current = new AbortController();
     request.current = current;
-    void menuFor(client, original, current.signal).then((data) => {
+    void menuFor(client, original, current.signal, recipe).then((data) => {
       if (current.signal.aborted) return;
       setMenu(data);
       setChoices(({ name, memo }) => ({ ...initial(), name, memo }));
     });
     return () => current.abort();
-  }, [client, original, ready, generation, refresh]);
+  }, [client, original, ready, generation, refresh, recipe]);
 
   const proceed = async () => {
     const signal = request.current?.signal;

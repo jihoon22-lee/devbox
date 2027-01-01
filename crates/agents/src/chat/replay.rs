@@ -39,11 +39,11 @@ pub(super) fn opened_turn(
         return Ok(());
     }
     tx.prepare_cached(
-        "INSERT INTO agents_replay_turns(chat,generation,turn,opened_change)
-        VALUES(?1,?2,?3,?4) ON CONFLICT(chat,generation,turn) DO UPDATE SET
-        opened_change=excluded.opened_change,through_change=NULL,row_count=NULL",
+        "INSERT INTO agents_replay_turns(chat,generation,turn,opened_change,outcome)
+        VALUES(?1,?2,?3,?4,?5) ON CONFLICT(chat,generation,turn) DO UPDATE SET
+        opened_change=excluded.opened_change,through_change=NULL,row_count=NULL,outcome=excluded.outcome",
     )?
-    .execute(params![chat.id, chat.generation, turn, chat.change])?;
+    .execute(params![chat.id, chat.generation, turn, chat.change, chat.record.lost_turn.then_some("unconfirmed")])?;
     Ok(())
 }
 

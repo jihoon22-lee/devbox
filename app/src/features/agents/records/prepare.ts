@@ -142,15 +142,40 @@ export async function prepare(
   }
   const problem = criteriaProblem(criteria);
   if (problem) throw new RecordProblem(problem);
+  let workflowId: string | null = null;
+  const selectedFlow = chosen.workflow;
+  if (selectedFlow) {
+    const origin = await client.call("workflows.run", { id: selectedFlow.id }, { signal });
+    const source = origin.definition;
+    const related =
+      origin.steps.some((row) => row.task === task.id) ||
+      source.steps.some(
+        ({ action }) =>
+          (action.type === "followUp" && action.task === task.id) ||
+          (action.type === "wait" && action.target.type === "task" && action.target.id === task.id),
+      );
+    if (
+      !related ||
+      origin.id !== selectedFlow.id ||
+      source.id !== selectedFlow.definition.id ||
+      source.version !== selectedFlow.definition.version ||
+      source.name !== selectedFlow.definition.name
+    ) {
+      throw new RecordProblem("작업과 연결된 워크플로를 다시 확인하세요.");
+    }
+    workflowId = `${source.id}#${source.version}`;
+  }
   const bundle: ContextBundle = {
     id,
     projectId: task.projectId,
     version: 0,
     name,
     sources: refs.map(({ source }) => source),
-    recipe: { instruction, profile, criteria, workflowId: null },
+    recipe: { instruction, profile, criteria, workflowId },
   };
   const lines = [`구성 · ${name}`, `지시\n${instruction}`, `도구 · ${profile ?? "새 작업에서 선택"}`];
+  if (selectedFlow)
+    lines.push(`워크플로 · ${selectedFlow.definition.name} · 버전 ${selectedFlow.definition.version} · ${workflowId}`);
   for (const { label, source } of criteria) {
     lines.push(`- ${label} · ${sources[source.kind]}${source.kind === "check" ? ` · ${source.definition}` : ""}`);
   }

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/protocol", "crates/mux", "crates/core", "crates/projects", "crates/daemon", "crates/cli", "crates/terminal", "crates/git", "crates/agents", "crates/win", "crates/runtime", "crates/observe", "crates/secrets", "crates/documents", "crates/folders", "crates/notes", "crates/search", "crates/activity", "crates/lsp", "crates/deps", "xtask", "crates/api", "crates/webhooks", "crates/tools", "crates/test-support", "crates/harness"]
+members = ["crates/protocol", "crates/mux", "crates/core", "crates/projects", "crates/daemon", "crates/cli", "crates/terminal", "crates/git", "crates/agents", "crates/win", "crates/runtime", "crates/observe", "crates/secrets", "crates/documents", "crates/folders", "crates/notes", "crates/search", "crates/activity", "crates/lsp", "crates/deps", "xtask", "crates/api", "crates/webhooks", "crates/tools", "crates/test-support", "crates/harness", "crates/workflows"]
 exclude = ["app/src-tauri"]
 
 [workspace.package]
@@ -23,6 +23,7 @@ devbox-terminal = { path = "crates/terminal" }
 devbox-git = { path = "crates/git" }
 devbox-agents = { path = "crates/agents" }
 devbox-runtime = { path = "crates/runtime" }
+devbox-workflows = { path = "crates/workflows" }
 devbox-observe = { path = "crates/observe" }
 devbox-secrets = { path = "crates/secrets" }
 devbox-api = { path = "crates/api" }

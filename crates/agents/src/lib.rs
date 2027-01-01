@@ -41,6 +41,7 @@ pub use chat::model::*;
 pub use chat::to_terminal::{MovedToTerminal, TerminalPlan, ToTerminal};
 pub use chat::turn_changes::{GetTurnChanges, TurnChanges, TurnFile, TurnStep};
 pub use chat::wire::*;
+pub use chat::workflow;
 pub use close::CloseAgent;
 use devbox_core::Migration;
 pub use devbox_harness::model::ItemStatus;

@@ -44,6 +44,7 @@ pub(crate) mod trust;
 pub mod turn_changes;
 pub mod wire;
 pub(crate) mod work;
+pub mod workflow;
 mod write;
 
 pub(crate) use submit::reads_as_command;
@@ -392,3 +393,5 @@ mod view_tests;
 mod wire_tests;
 #[cfg(test)]
 mod work_tests;
+#[cfg(test)]
+pub(crate) mod workflow_tests;

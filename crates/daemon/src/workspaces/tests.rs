@@ -1,7 +1,8 @@
 use super::*;
+use crate::test_repo::git;
 use devbox_core::Instance;
 use devbox_protocol::message::ClientKind;
-use std::{path::Path, sync::Arc};
+use std::sync::Arc;
 
 #[test]
 fn only_an_app_can_inspect_register_and_prepare_related_repositories() {
@@ -31,27 +32,6 @@ fn only_an_app_can_inspect_register_and_prepare_related_repositories() {
     }
 }
 
-fn git(folder: &Path, args: &[&str]) {
-    let command = std::process::Command::new("git")
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").expect("PATH"))
-        .env("HOME", folder.parent().expect("owned home"))
-        .current_dir(folder)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .args([
-            "-c",
-            "user.name=Fixture",
-            "-c",
-            "user.email=fixture@example.invalid",
-            "-c",
-            "core.hooksPath=/dev/null",
-        ])
-        .args(args)
-        .output()
-        .expect("git");
-    assert!(command.status.success(), "{args:?}");
-}
 struct Sample {
     home: tempfile::TempDir,
     s: Arc<Services>,

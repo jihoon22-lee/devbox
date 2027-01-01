@@ -266,6 +266,10 @@ impl AgentsService {
         let hub = self.hub.clone();
         let handle = tokio::runtime::Handle::current();
         let branched = project.as_ref().map(|(project, _)| project.clone());
+        let delivery = guard
+            .as_ref()
+            .and_then(crate::StartBinding::delivery)
+            .cloned();
         let committed_reservation = self.background.token();
         let committed = self
             .db
@@ -279,6 +283,14 @@ impl AgentsService {
                             Ok(Some(task)) => return Ok(Ok(Reserved::Earlier(Box::new(task)))),
                             Err(e) => return Ok(Err(Refused::Task(e))),
                         }
+                    }
+                    // Check the coordinator claim on the same side of the
+                    // transaction boundary as task and first-instruction creation.
+                    if let Some(permit) = &delivery
+                        && (cli || request.as_ref().is_none_or(|(key, _)| *key != permit.request().to_string())
+                            || !permit.permits(tx)?)
+                    {
+                        return Ok(Err(Refused::Task(AgentsError::UnsafeWorktree)));
                     }
                     if let (Some(from), Some(record)) = (&carried, &mut record) {
                         match from.take_over(tx)? {

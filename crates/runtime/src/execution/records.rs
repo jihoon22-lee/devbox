@@ -79,6 +79,11 @@ impl RuntimeService {
             .db
             .write_checked_with_commit(
                 move |tx| {
+                    if let Some(permit) = observation.as_ref().and_then(|obs| obs.delivery.as_ref())
+                        && !permit.permits(tx)?
+                    {
+                        return Ok(Err(RuntimeError::StateChanged));
+                    }
                     if value.run.state == RunState::Starting
                         && value.schedule.is_none()
                         && let Some(displaced) =

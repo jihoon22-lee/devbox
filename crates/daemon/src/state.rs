@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 const VAULT_REAL_WAIT: Duration = Duration::from_secs(1);
 
 pub struct Services {
+    pub(super) workflows: super::workflows::Coordinator,
     pub(super) windows: Arc<super::windows_broker::WindowsBroker>,
     pub(super) doctor: Arc<super::doctor::gate::DoctorGate>,
     pub(super) startup: super::startup::Startup,

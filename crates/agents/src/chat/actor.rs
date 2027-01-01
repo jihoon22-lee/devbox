@@ -34,6 +34,9 @@ mod wake;
 #[cfg(test)]
 mod wake_tests;
 mod watch;
+mod workflow;
+#[cfg(test)]
+mod workflow_tests;
 
 pub(super) use attach::runs;
 pub(super) use end_host::gone;
@@ -83,6 +86,7 @@ const OPEN_WAITING: Duration = Duration::from_secs(180);
 const END: Duration = Duration::from_secs(10);
 
 pub(crate) enum ActorMessage {
+    Workflow(Box<super::workflow::Request>),
     Grant(u32),
     Tell {
         call: String,
@@ -318,7 +322,11 @@ impl Actor {
     }
 
     async fn handle(&mut self, message: ActorMessage) {
-        self.rest.used = Instant::now();
+        if !matches!(message, ActorMessage::Workflow(_)) {
+            self.rest.used = Instant::now();
+        } else if self.unstopped {
+            return refuse(message, AgentsError::ChatOff {}.into());
+        }
         if self.unstopped {
             let found = match self.watch.take() {
                 Some(Watch::Arrive(_, found)) => found,
@@ -340,6 +348,7 @@ impl Actor {
     fn for_message(&mut self, message: ActorMessage) -> futures::future::BoxFuture<'_, ()> {
         match message {
             ActorMessage::Grant(version) => Box::pin(self.refresh_grant(version)),
+            ActorMessage::Workflow(request) => Box::pin(self.workflow(*request)),
             ActorMessage::Tell { call } => Box::pin(self.tell_calls(Some(call))),
             ActorMessage::Delegate { ask, reply } => Box::pin(self.ask_to_send(*ask, reply)),
             ActorMessage::Launch { reply, once, tool } => Box::pin(async move {

@@ -27,6 +27,7 @@ fn gen_ts(check: bool) -> Result<()> {
     devbox_terminal::export(&mut exporter);
     devbox_agents::export(&mut exporter);
     devbox_runtime::export(&mut exporter);
+    devbox_workflows::export(&mut exporter);
     devbox_observe::export(&mut exporter);
     devbox_secrets::export(&mut exporter);
     devbox_api::export(&mut exporter);

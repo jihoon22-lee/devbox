@@ -42,6 +42,8 @@ mod summary_sources;
 mod support_bundle;
 mod system;
 mod task_resources;
+#[cfg(test)]
+mod test_repo;
 mod tools_routes;
 mod trust;
 #[cfg(test)]
@@ -52,6 +54,7 @@ pub mod windows_observation;
 mod windows_observe;
 mod windows_routes;
 mod work_routes;
+mod workflows;
 mod workspaces;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -74,6 +77,7 @@ fn migrations() -> Vec<devbox_core::Migration> {
         devbox_terminal::MIGRATIONS,
         devbox_agents::MIGRATIONS,
         devbox_runtime::MIGRATIONS,
+        devbox_workflows::MIGRATIONS,
         devbox_secrets::MIGRATIONS,
         devbox_api::MIGRATIONS,
         devbox_webhooks::MIGRATIONS,
@@ -337,6 +341,7 @@ fn build_services_with_runtime(
         secret_routes::mask_plain,
     ));
     Ok(Arc::new(Services {
+        workflows: workflows::Coordinator::new(db.clone(), hub.clone()),
         connections,
         windows,
         doctor,

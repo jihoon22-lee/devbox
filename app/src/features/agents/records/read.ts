@@ -22,18 +22,21 @@ async function latest(client: RpcClient, task: AgentTask, signal: AbortSignal): 
 }
 
 /** No transcript, excerpts or run output in the chooser. Discard even the outline's short labels. */
-export async function menuFor(client: RpcClient, task: AgentTask, signal: AbortSignal) {
-  const [outline, runs, bundles] = await Promise.all([
+export async function menuFor(client: RpcClient, task: AgentTask, signal: AbortSignal, recipe: boolean) {
+  const [outline, runs, bundles, workflows] = await Promise.all([
     latest(client, task, signal).catch(() => null),
     recentRuns(client, task, signal).catch(() => null),
     client.call("agents.bundles", {}, { signal }).catch(() => null),
+    recipe ? client.call("workflows.list", { task: task.id, before: null }, { signal }).catch(() => null) : null,
   ]);
   return {
     answer: outline?.answer,
     user: outline?.user,
     runs: runs ?? [],
     bundles: (bundles?.items ?? []).filter((item) => item.projectId === task.projectId && item.count > 0),
-    missing: !outline || !runs || !bundles,
+    workflows: workflows?.runs ?? [],
+    nextWorkflow: workflows?.next ?? null,
+    missing: !outline || !runs || !bundles || (recipe && !workflows),
   };
 }
 export type Menu = Awaited<ReturnType<typeof menuFor>>;

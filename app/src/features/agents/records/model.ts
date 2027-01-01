@@ -1,4 +1,10 @@
-import type { BundleHeader, CompletionCriterion, Run, VerificationEvidence } from "../../../rpc/gen/rpc";
+import type {
+  BundleHeader,
+  CompletionCriterion,
+  Run,
+  VerificationEvidence,
+  WorkflowRunHeader,
+} from "../../../rpc/gen/rpc";
 import { checkLabel, failedRun } from "../../runs/runPresentation";
 import { forNewTask } from "../criteria/model";
 import { type AgentTask, ownerProject } from "../model";
@@ -19,6 +25,7 @@ export interface Choices {
   profile: boolean;
   criteria: boolean;
   bundle?: BundleHeader;
+  workflow?: WorkflowRunHeader;
 }
 
 export function project(task: AgentTask) {

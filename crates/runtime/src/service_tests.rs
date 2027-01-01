@@ -20,7 +20,12 @@ impl Fixture {
             &root.path().join("index.db"),
             &root.path().join("backups"),
             "1.0.0",
-            &[devbox_projects::MIGRATIONS, MIGRATIONS].concat(),
+            &[
+                devbox_projects::MIGRATIONS,
+                MIGRATIONS,
+                devbox_workflows::MIGRATIONS,
+            ]
+            .concat(),
         )
         .expect("owned db");
         let hub = Arc::new(Hub::new());

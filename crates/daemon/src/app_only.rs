@@ -3,6 +3,17 @@ use devbox_core::Instance;
 use devbox_protocol::message::ClientKind;
 
 pub(crate) const APP_ONLY: &[&str] = &[
+    "workflows.list",
+    "workflows.save",
+    "workflows.definition",
+    "workflows.revision",
+    "workflows.preview",
+    "workflows.start",
+    "workflows.run",
+    "workflows.pause",
+    "workflows.resume",
+    "workflows.cancel",
+    "workflows.confirm",
     "api.mcp_apps_connect",
     "connections.list",
     "connections.save",
@@ -108,6 +119,7 @@ pub(crate) const APP_ONLY: &[&str] = &[
 
 /// Topics whose events carry the text of a conversation or say which past tasks were deleted.
 pub(crate) const APP_ONLY_TOPICS: &[&str] = &[
+    "workflows.changed",
     "connections.changed",
     "agents.bundles_changed",
     "agents.history_deleted",
@@ -263,6 +275,7 @@ mod tests {
             "folders.",
             "runtime.schedule_",
             "workspaces.",
+            "workflows.",
             "connections.",
         ];
         let decided = declared.iter().filter(|method| {
@@ -289,6 +302,7 @@ mod tests {
             .filter(|topic| {
                 topic.starts_with("agents.")
                     || topic.starts_with("workspaces.")
+                    || topic.starts_with("workflows.")
                     || topic.starts_with("connections.")
             })
             .collect();

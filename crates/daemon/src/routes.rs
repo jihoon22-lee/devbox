@@ -448,6 +448,7 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         });
     let router = super::check_routes::register(router);
     let router = super::work_routes::register(router);
+    let router = super::workflows::register(router);
     let router = super::connections::register(router);
     let router = super::secret_routes::register(router);
     let router = super::tools_routes::register(router);
@@ -471,6 +472,7 @@ pub fn declared() -> NameCollector {
     devbox_terminal::export(&mut n);
     devbox_agents::export(&mut n);
     devbox_runtime::export(&mut n);
+    devbox_workflows::export(&mut n);
     devbox_observe::export(&mut n);
     devbox_secrets::export(&mut n);
     devbox_api::export(&mut n);

@@ -73,6 +73,7 @@ fn read_proof(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<Option<Proof>>
 }
 
 pub(crate) struct Observation {
+    pub(crate) delivery: Option<devbox_workflows::DeliveryPermit>,
     first: Option<RunLineage>,
     proof: Option<Proof>,
 }
@@ -125,6 +126,7 @@ impl RuntimeService {
             })
         };
         Observation {
+            delivery: graph.workflow_request.clone(),
             first: Some(first),
             proof,
         }
@@ -153,6 +155,7 @@ impl RuntimeService {
             proof.after = inputs::capture(value, source.as_deref()).await;
         }
         Some(Observation {
+            delivery: None,
             first: None,
             proof: Some(proof),
         })

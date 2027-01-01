@@ -34,6 +34,14 @@ CREATE INDEX agents_items_outline ON agents_items(chat,position)
 CREATE TABLE agents_replay_turns (
   chat TEXT NOT NULL REFERENCES agents_chats(id) ON DELETE CASCADE,
   generation INTEGER NOT NULL, turn TEXT NOT NULL,
-  opened_change INTEGER NOT NULL, through_change INTEGER, row_count INTEGER,
+  opened_change INTEGER NOT NULL, through_change INTEGER, row_count INTEGER, outcome TEXT,
   PRIMARY KEY (chat, generation, turn)
+) WITHOUT ROWID;
+-- A queue position is mutable, so look up the last request by insertion order.
+CREATE INDEX agents_instructions_by_chat ON agents_instructions(chat) WHERE id IS NOT NULL;
+-- A workflow send is admitted once. Returning it to an ordinary queue after
+-- reconnect would detach it from the state the user approved.
+CREATE TABLE agents_workflow_receipts (
+  instruction TEXT PRIMARY KEY REFERENCES agents_instructions(id) ON DELETE CASCADE,
+  generation INTEGER NOT NULL, content_hash TEXT NOT NULL
 ) WITHOUT ROWID;

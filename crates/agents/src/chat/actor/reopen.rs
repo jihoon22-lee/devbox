@@ -444,7 +444,7 @@ impl Actor {
             .filter(|why| !lifted(why))
             .or(record.capacity_pause);
         match sends {
-            Sends::Nothing => return false,
+            Sends::Nothing | Sends::Workflow => return false,
             Sends::Now => direct = Some(String::new()),
             Sends::Reserved => queue.push(QueuedInstruction {
                 id: String::new(),

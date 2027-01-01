@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 pub struct PreparedGraph {
     pub(crate) sources: std::collections::BTreeMap<String, String>,
     pub(crate) origin: crate::evidence_model::RunOrigin,
+    pub(crate) workflow_request: Option<devbox_workflows::DeliveryPermit>,
+    pub(crate) workflow_branches: std::collections::BTreeMap<String, Option<(String, String)>>,
     pub(crate) previous: Option<crate::evidence_model::RecheckRun>,
     pub(crate) folder_ids: crate::folder_identity::FolderIds,
     pub(crate) agent_test: bool,
@@ -544,6 +546,8 @@ pub(crate) async fn prepare_with_folders(
     Ok(PreparedGraph {
         sources,
         origin: crate::evidence_model::RunOrigin::Direct,
+        workflow_request: None,
+        workflow_branches: Default::default(),
         previous: None,
         folder_ids,
         agent_test: false,

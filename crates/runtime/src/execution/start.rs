@@ -28,7 +28,8 @@ impl RuntimeService {
         let mut last = None;
         let mut parents = Parents::default();
         let count = prepared.nodes.len();
-        let mut folders = if prepared.previous.is_some() {
+        let bound = prepared.previous.is_some() || prepared.workflow_request.is_some();
+        let mut folders = if bound {
             prepared.folder_ids.clone()
         } else if prepared
             .nodes
@@ -64,6 +65,13 @@ impl RuntimeService {
             let existing = replacement.as_ref().filter(|_| final_node);
             let id = existing
                 .map(|v| v.run.id.clone())
+                .or_else(|| {
+                    prepared
+                        .workflow_request
+                        .as_ref()
+                        .filter(|_| final_node)
+                        .map(|v| v.request().simple().to_string())
+                })
                 .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
             let guard = self.run_lock(&id).await;
             if undoing && self.stored(&id).await?.run != existing.expect("reserved restart").run {
@@ -71,7 +79,7 @@ impl RuntimeService {
             }
             // An earlier step had time to replace the folder, and a unit follows links.
             // This stands before the old run of a restart is stopped.
-            if prepared.owner == RunOwner::Personal || prepared.previous.is_some() {
+            if prepared.owner == RunOwner::Personal || bound {
                 let stored = crate::personal::stored_folder(def);
                 self.folders
                     .unchanged(
@@ -85,7 +93,7 @@ impl RuntimeService {
             // A prerequisite can replace the next task's directory. An
             // unverified folder must not produce a future retry capability.
             let actual = crate::personal::stored_folder(def);
-            if prepared.previous.is_none()
+            if !bound
                 && let Some(expected) = folders.get(actual)
                 && self
                     .folders
@@ -213,6 +221,7 @@ impl RuntimeService {
             };
             let proof = self.begin_proof(&value, &prepared, &folders, lineage).await;
             self.check_starting()?;
+            workflow::validate_step(&prepared, actual).await?;
             self.save_start_with_proof(&value, Some(proof)).await?;
             *current = Some(id.clone());
             if let Some(permit) = &copy_permit {

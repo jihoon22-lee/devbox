@@ -12,6 +12,7 @@ import { Material } from "./material";
 import { bytes, nameOf } from "./model";
 import { type Entry, shelf } from "./shelf";
 import { verifySelection } from "./sources";
+import { WorkflowReference } from "./WorkflowReference";
 
 export function useLibrary(preselect?: string) {
   const { client, state } = useRpcSession();
@@ -177,7 +178,7 @@ export function Selection({ lib, canUseRecipe = true }: { lib: Library; canUseRe
               {shown(saved.recipe.profile ?? "직접 선택")} · 조건 {saved.recipe.criteria.length}개
             </div>
             <pre>{saved.recipe.instruction}</pre>
-            {saved.recipe.workflowId && <p>워크플로 · {shown(saved.recipe.workflowId)}</p>}
+            {saved.recipe.workflowId && <WorkflowReference value={saved.recipe.workflowId} />}
             <p>과거 권한과 완료 표시는 가져오지 않습니다.</p>
           </details>
         </div>

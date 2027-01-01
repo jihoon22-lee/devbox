@@ -9,6 +9,7 @@ import { activePane } from "../../workbench/layout";
 import { openTarget } from "../../workbench/open";
 import { useWorkbench } from "../../workbench/store";
 import { ConnectionsHost, connectionsCommand } from "../connections/ConnectionsHost";
+import { WorkflowHost, workflowCommand } from "../workflows/WorkflowHost";
 import { WorkspaceHost, workspaceCommand } from "../workspaces/WorkspaceHost";
 import { useAgentData } from "./AgentData";
 import { askForRequest } from "./chat/requested";
@@ -141,7 +142,7 @@ export function AgentCommands({
     }));
     commands.push(past);
     if (allowImport) commands.push(bring);
-    if (!forward && mainWindow()) commands.push(workspaceCommand, connectionsCommand);
+    if (!forward && mainWindow()) commands.push(workspaceCommand, workflowCommand, connectionsCommand);
     let index = 0;
     for (const task of forward ? [] : data.tasks) {
       if (task.state === "closed") continue;
@@ -176,6 +177,7 @@ export function AgentCommands({
     <>
       <MoveNotices />
       {!forward && mainWindow() && <WorkspaceHost />}
+      {!forward && mainWindow() && <WorkflowHost />}
       {!forward && mainWindow() && <ConnectionsHost />}
       {allowImport && importing && <ImportDialog onClose={() => setImporting(false)} onOpen={started} />}
       <NewTaskDialog open={creating} onOpenChange={setCreating} onCreated={started} />

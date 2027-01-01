@@ -274,6 +274,7 @@ pub(super) fn move_instruction(
         return Ok(None);
     }
     let before = row.state;
+    let state = crate::chat::workflow::delivery_state(tx, id, state)?;
     row.state = state;
     if let Some(stored) = &mut row.stored {
         // One given back is in no line of the tool any more.

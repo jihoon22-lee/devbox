@@ -39,6 +39,9 @@ pub(super) fn refuse(message: ActorMessage, error: Fail<AgentsError>) {
             let _ = reply.send(Err(error));
         }
         ActorMessage::Grant(_) | ActorMessage::Tell { .. } => {}
+        ActorMessage::Workflow(request) => {
+            let _ = request.reply.send(Err(error));
+        }
         ActorMessage::Delegate { reply, .. } | ActorMessage::Submit { reply, .. } => {
             let _ = reply.send(Err(error));
         }
@@ -80,6 +83,10 @@ impl Inbox {
         }
     }
 
+    pub(super) fn pending(&self) -> bool {
+        !self.messages.is_empty() || !self.waiting.is_empty()
+    }
+
     pub(super) fn held(&self) -> bool {
         self.hold.is_some()
     }
@@ -109,6 +116,7 @@ impl Inbox {
                     | ActorMessage::Configure { held: true, .. }) => {
                         return Some(Taken::Message(message));
                     }
+                    message @ ActorMessage::Workflow(_) => refuse(message, AgentsError::ChatOff {}.into()),
                     message => self.waiting.push_back(message),
                 },
                 _ = hold => {

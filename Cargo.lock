@@ -723,6 +723,7 @@ dependencies = [
  "devbox-secrets",
  "devbox-terminal",
  "devbox-test-support",
+ "devbox-workflows",
  "futures",
  "nix 0.30.1",
  "regex",
@@ -880,6 +881,7 @@ dependencies = [
  "devbox-test-support",
  "devbox-tools",
  "devbox-webhooks",
+ "devbox-workflows",
  "futures",
  "libc",
  "nix 0.30.1",
@@ -1122,6 +1124,7 @@ dependencies = [
  "devbox-protocol",
  "devbox-secrets",
  "devbox-test-support",
+ "devbox-workflows",
  "nix 0.30.1",
  "notify",
  "rusqlite",
@@ -1280,6 +1283,22 @@ dependencies = [
  "sha2",
  "windows",
  "zeroize",
+]
+
+[[package]]
+name = "devbox-workflows"
+version = "1.1.1"
+dependencies = [
+ "devbox-core",
+ "devbox-protocol",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "ts-rs",
+ "uuid",
 ]
 
 [[package]]
@@ -4661,6 +4680,7 @@ dependencies = [
  "devbox-terminal",
  "devbox-tools",
  "devbox-webhooks",
+ "devbox-workflows",
  "serde",
  "serde_json",
  "sha2",

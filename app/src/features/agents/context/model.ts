@@ -132,7 +132,7 @@ const header =
 const sideIntro = "보조 질문입니다. 파일을 수정하거나 도구를 실행하지 말고 질문에 답해 주세요.";
 // A reference can itself quote a previous instruction. Choose a deterministic
 // boundary outside the excerpts so recovery can compare identical requests.
-function referenceBlock(refs: string[]) {
+export function referenceBlock(refs: string[]) {
   const body = refs.join("\n\n");
   const used = new Set(Array.from(body.matchAll(/\[참고 자료 (\d+) 끝\]/g), (m) => m[1]));
   let n = 1;

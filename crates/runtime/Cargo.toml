@@ -15,6 +15,7 @@ sha2.workspace = true
 zeroize.workspace = true
 devbox-secrets.workspace = true
 devbox-core.workspace = true
+devbox-workflows.workspace = true
 devbox-projects.workspace = true
 devbox-git.workspace = true
 devbox-protocol.workspace = true

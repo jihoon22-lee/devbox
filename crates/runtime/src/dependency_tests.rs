@@ -56,6 +56,8 @@ fn graph(f: &Fixture, worktree: Option<&str>, def: &RunDef) -> PreparedGraph {
     PreparedGraph {
         sources: Default::default(),
         origin: crate::evidence_model::RunOrigin::Direct,
+        workflow_request: None,
+        workflow_branches: Default::default(),
         previous: None,
         folder_ids: Default::default(),
         agent_test: false,

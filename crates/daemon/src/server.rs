@@ -103,6 +103,7 @@ pub async fn serve(
             }
         })
     };
+    let workflows = super::workflows::launch(services.clone(), shutdown.clone());
     let daemon = Arc::new(Daemon {
         router: routes::router(services.clone()),
         topics: routes::declared().topics.into_iter().collect(),
@@ -134,10 +135,13 @@ pub async fn serve(
         }
     };
     shutdown.cancel();
+    daemon.services.workflows.stop();
     daemon.services.runs.begin_shutdown();
     while connections.join_next().await.is_some() {}
     daemon.dedupe.tracker.close();
     daemon.dedupe.tracker.wait().await;
+    let _ = workflows.await;
+    daemon.services.workflows.finish().await;
     let _ = runs_init.await;
     if let Some(retry) = agents_retry {
         let _ = retry.await;

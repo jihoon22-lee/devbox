@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { useRpcQuery } from "../../../rpc/query";
 import { Button, TextArea } from "../../../ui";
 import { shown } from "../chat/unseen";
 import type { AgentTask } from "../model";
@@ -58,6 +60,7 @@ export function Fields({ task, mode, choices, menu, disabled, change, reload }: 
             />{" "}
             완료 조건 포함
           </label>
+          {!!menu.workflows.length && <WorkflowField menu={menu} task={task} choices={choices} change={change} />}
           <p>
             완료 표시는 초기화하고 다른 작업의 결과를 받는 조건은 직접 확인으로 바꿉니다. 이전 권한과 승인은 저장하지
             않습니다.
@@ -150,5 +153,51 @@ export function Fields({ task, mode, choices, menu, disabled, change, reload }: 
         </Button>
       </div>
     </fieldset>
+  );
+}
+
+function WorkflowField({ menu, task, choices, change }: Pick<Props, "menu" | "task" | "choices" | "change">) {
+  const [before, page] = useState<string | null>(null);
+  const list = useRpcQuery("workflows.list", { task: task.id, before }, { enabled: !!before, staleTime: 0 });
+  const items = before ? (list.data?.runs ?? []) : menu.workflows;
+  const next = before ? list.data?.next : menu.nextWorkflow;
+  const selected = choices.workflow;
+  const options = selected && !items.some((v) => v.id === selected.id) ? [selected, ...items] : items;
+  return (
+    <>
+      <label>
+        워크플로 구성
+        <select
+          aria-label="워크플로 구성"
+          disabled={!!before && (list.isFetching || list.isError)}
+          value={selected?.id ?? ""}
+          onChange={(event) => change({ workflow: options.find((v) => v.id === event.target.value) })}
+        >
+          <option value="">넣지 않음</option>
+          {options.map((item) => (
+            <option key={item.id} value={item.id}>
+              {shown(item.definition.name)} · 버전 {item.definition.version} ·{" "}
+              {new Date(item.updatedMs).toLocaleString("ko")}
+            </option>
+          ))}
+        </select>
+      </label>
+      {before && list.isError && (
+        <p role="alert">이전 워크플로를 읽을 수 없습니다. 최근 실행으로 돌아가 다시 확인하세요.</p>
+      )}
+      {before && (
+        <Button size="sm" onClick={() => page(null)}>
+          최근 워크플로 보기
+        </Button>
+      )}
+      {next && next !== before && (
+        <Button size="sm" onClick={() => page(next)}>
+          이전 워크플로 보기
+        </Button>
+      )}
+      {selected && (
+        <p>이 작업과 연결된 정의의 해당 버전만 참조합니다. 실행 이력과 자동 실행 허용은 복사하지 않습니다.</p>
+      )}
+    </>
   );
 }

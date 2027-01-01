@@ -111,3 +111,46 @@ async fn same_git_root_cannot_hide_a_replaced_registered_subdirectory() {
     assert_eq!(counts(&f).await, (0, 0));
     f.drain().await;
 }
+
+#[tokio::test]
+async fn workflow_start_requires_the_matching_claim_at_reservation_even_after_resume() {
+    let f = Fixture::new().await;
+    let permit = crate::chat::workflow_tests::claim(
+        &f.svc,
+        devbox_workflows::WorkflowAction::Agent {
+            project_id: f.project.clone(),
+            base_branch: Some("main".into()),
+            profile: "claude".into(),
+            instruction: "fixed".into(),
+            share: vec![],
+        },
+    )
+    .await;
+    let mut input = start(&permit.request().to_string(), worktree(&f.project));
+    input.mode = crate::AgentMode::Chat;
+    input.prompt = "fixed".into();
+    let initial = f.svc.bind_start(&input).await.expect("review");
+    let bound = initial.clone().with_delivery(permit);
+    assert!(bound.agrees(&f.svc, &input).await);
+    assert_eq!(
+        bound.marker().expect("bound"),
+        initial.marker().expect("initial")
+    );
+    let mut other = input.clone();
+    other.request_id = uuid::Uuid::new_v4().to_string();
+    assert!(f.svc.start_bound(other, bound.clone()).await.is_err());
+    f.svc
+        .db
+        .write(|tx| {
+            tx.execute_batch(
+                "UPDATE workflow_runs SET state='paused',epoch=epoch+1;
+        UPDATE workflow_runs SET state='active';",
+            )
+        })
+        .await
+        .expect("pause and resume");
+    assert!(f.svc.start_bound(input.clone(), bound).await.is_err());
+    f.drain().await;
+    assert!(f.svc.started(input).await.expect("lookup").is_none());
+    assert_eq!(counts(&f).await, (0, 0));
+}

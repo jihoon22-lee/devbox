@@ -91,6 +91,8 @@ pub(crate) enum Sends {
     Now,
     /// As a new reservation.
     Reserved,
+    /// Every workflow reservation must be dispatched in the same write.
+    Workflow,
     /// What waits.
     Waiting,
     /// What waits behind an instruction the user decides about. Nobody asks for it to be sent.
@@ -333,6 +335,22 @@ impl Actor {
                     {
                         return Ok((link, Err(Fail::Domain(error)), None));
                     }
+                    // A new question or a setting report can have arrived
+                    // while this workflow was waiting for the writer.
+                    if sends == Sends::Workflow
+                        && (held
+                            || !send
+                            || !link.as_ref().is_some_and(|l| {
+                                l.generation == ask.generation
+                                    && l.generation == chat.generation
+                                    && l.takes_instructions()
+                                    && l.replay.is_none()
+                                    && (l.client.connected())()
+                                    && l.client.queued() == Some(0)
+                            }))
+                    {
+                        return Ok((link, Err(Fail::Domain(AgentsError::ChatOff {})), None));
+                    }
                     match (ask.act)(tx, chat, task, linked) {
                         Ok(steer) => command = steer,
                         Err(Refusal::Domain(error)) => {
@@ -404,6 +422,9 @@ impl Actor {
                         // It waits for the change that comes before it.
                         Decided::Nothing | Decided::Set | Decided::Reopen => {}
                     }
+                }
+                if sends == Sends::Workflow && !went.sent {
+                    return Err(AgentsError::ChatOff {}.into());
                 }
                 if !held && let Some(wake) = Wake::retry(tx, &svc, chat, task, sends, &runtime)? {
                     went.open = chat.record.process == ChatProcess::Off;

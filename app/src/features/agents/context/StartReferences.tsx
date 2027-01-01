@@ -5,6 +5,7 @@ import s from "./Context.module.css";
 import { Selection, useLibrary } from "./Library";
 import { Material } from "./material";
 import { bytes, draftFrom, formatInstruction } from "./model";
+import { WorkflowReference } from "./WorkflowReference";
 
 type Props = { draft: StartDraft; disabled: boolean; change: (patch: Partial<StartDraft>) => void };
 export function StartReferences({ draft, disabled, change }: Props) {
@@ -25,7 +26,7 @@ export function StartReferences({ draft, disabled, change }: Props) {
           <summary>
             {label} · {info.sources.length}개 · 지시와 합쳐 {size.toLocaleString("ko")}바이트
           </summary>
-          {info.workflowId && <p>참조할 워크플로 · {info.workflowId}</p>}
+          {info.workflowId && <WorkflowReference value={info.workflowId} disabled={disabled} />}
           {info.sources.map((source, i) => (
             <Material key={i} source={source} />
           ))}

@@ -29,6 +29,7 @@ pub struct StartBinding {
     copy: u32,
     project_target: bool,
     chat: Option<Option<String>>,
+    delivery: Option<devbox_workflows::DeliveryPermit>,
 }
 
 fn fingerprint(value: &impl serde::Serialize) -> Result<String> {
@@ -58,8 +59,24 @@ impl StartBinding {
         Ok(())
     }
 
+    /// Only the coordinator can attach a live claim to an inspected target.
+    pub fn with_delivery(mut self, permit: devbox_workflows::DeliveryPermit) -> Self {
+        self.delivery = Some(permit);
+        self
+    }
+
+    pub(crate) fn delivery(&self) -> Option<&devbox_workflows::DeliveryPermit> {
+        self.delivery.as_ref()
+    }
+
     pub fn marker(&self) -> Result<String> {
         fingerprint(&(&self.input, &self.environment))
+    }
+    pub fn same_environment(&self, other: &Self) -> bool {
+        self.environment == other.environment
+    }
+    pub fn branch(&self) -> &str {
+        &self.branch
     }
     pub fn config_digest(&self) -> &str {
         &self.config_digest
@@ -82,7 +99,10 @@ impl StartBinding {
 
     /// A new request id is generated at claim time. All input and permissions are fixed.
     pub async fn agrees(&self, svc: &AgentsService, p: &StartAgentTask) -> bool {
-        svc.bind_start(p).await.is_ok_and(|fresh| fresh == *self)
+        svc.bind_start(p).await.is_ok_and(|mut fresh| {
+            fresh.delivery = self.delivery.clone();
+            fresh == *self
+        })
     }
 
     pub(crate) async fn validate(
@@ -306,6 +326,7 @@ impl AgentsService {
             base,
             environment,
             input: fingerprint(&fixed)?,
+            delivery: None,
             project_target,
             chat,
             path: snapshot.canonical_path().into(),
@@ -320,7 +341,10 @@ impl AgentsService {
         p: StartAgentTask,
         expected: StartBinding,
     ) -> Result<crate::AgentTask> {
-        if !expected.agrees(self, &p).await {
+        if expected.delivery().is_some_and(|permit| {
+            p.mode != AgentMode::Chat || p.request_id != permit.request().to_string()
+        }) || !expected.agrees(self, &p).await
+        {
             return Err(Fail::Domain(AgentsError::UnsafeWorktree));
         }
         self.start_inner(p, Some(expected)).await

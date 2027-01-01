@@ -75,7 +75,7 @@ pub use devbox_projects::run_config::*;
 use devbox_protocol::{Exporter, method, topic};
 pub use execution::{
     ExecutionConfig, Readiness, ReadyCheck, StartedRun, WindowsObservation, WindowsPaths,
-    WorktreeLocation,
+    WorkflowCheck, WorktreeLocation,
 };
 pub use graph::PreparedGraph;
 pub use model::*;
@@ -128,11 +128,6 @@ pub const MIGRATIONS: &[Migration] = &[
         domain: "runtime",
         version: 8,
         sql: include_str!("runtime_8.sql"),
-    },
-    Migration {
-        domain: "workflows",
-        version: 1,
-        sql: include_str!("workflows_1.sql"),
     },
 ];
 
