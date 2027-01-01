@@ -175,6 +175,33 @@ fn agent_and_followup_use_line_feeds_only_while_questions_keep_their_layout() {
 }
 
 #[test]
+fn only_a_step_that_starts_a_task_must_also_fit_the_task_title() {
+    let mut draft = graph(vec![step(
+        "first",
+        &[],
+        A::Agent {
+            project_id: "p".into(),
+            base_branch: None,
+            profile: "p".into(),
+            instruction: "do the work".into(),
+            share: vec![],
+        },
+    )]);
+    draft.steps[0].label = "a".repeat(120);
+    validate(&draft).expect("at the task title limit");
+    draft.steps[0].label.push('b');
+    assert!(validate(&draft).is_err());
+    draft.steps[0].label = "a".repeat(119) + "🧰";
+    validate(&draft).expect("one supplementary character");
+    draft.steps[0].label.push('b');
+    assert!(validate(&draft).is_err());
+    draft.steps[0].action = ask();
+    validate(&draft).expect("no task title");
+    draft.steps[0].label = "가".repeat(67);
+    assert!(validate(&draft).is_err());
+}
+
+#[test]
 fn instructions_are_fixed_text_and_followups_cannot_repeat_a_destination() {
     let action = |text: &str| A::FollowUp {
         task: "task-id".into(),

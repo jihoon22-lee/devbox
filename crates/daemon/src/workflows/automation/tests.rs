@@ -282,6 +282,180 @@ async fn a_refusal_before_handoff_does_not_leave_an_unresolved_delivery_slot() {
     );
 }
 
+async fn claimed_by_user(s: &Services, mut run: WorkflowRun) -> (WorkflowRun, Uuid) {
+    let request = Uuid::new_v4();
+    let row = &mut run.steps[0];
+    row.state = S::Dispatching;
+    row.request_id = Some(request.to_string());
+    row.cause = Some("user".into());
+    let saved = s
+        .workflows
+        .store
+        .update(run, crate::now_ms())
+        .await
+        .expect("user claim");
+    (saved, request)
+}
+
+async fn replacement(s: &Services, run: &WorkflowRun, request: Uuid) {
+    use serde_json::json;
+    let id = request.simple().to_string();
+    let project = run.bindings[0].project_id.clone().expect("project");
+    let body = json!({
+        "restart": devbox_runtime::RestartPolicy::No, "start_limit_notified": false,
+        "run":{"id": id, "projectId": project, "defId":"check","kind":"task","state":"running",
+            "startedMs":42,"restarts":1,"unit":"owned","ready":false,"attemptId":"another"}
+    })
+    .to_string();
+    let cause =
+        json!({"runId":id, "origin":"direct","startedMs":42,"blocked":[],"dependencies":[]})
+            .to_string();
+    s.db.write(move |tx| {
+        tx.execute(
+            "INSERT INTO runtime_runs(id,owner,project_id,started_ms,body)
+            VALUES(?1,'project:'||?2,?2,42,?3)",
+            (&id, project, body),
+        )?;
+        tx.execute(
+            "INSERT INTO runtime_lineage(run_id,body) VALUES(?1,?2)",
+            (id, cause),
+        )
+    })
+    .await
+    .expect("synthetic replacement");
+}
+
+#[tokio::test]
+async fn a_manual_restart_of_an_acknowledged_check_cannot_hold_a_delivery_slot_or_supply_a_result()
+{
+    use devbox_runtime::{RunId, evidence_model::RunOrigin};
+    for (automatic, acknowledged, cancelled) in [
+        (true, false, false),
+        (true, true, false),
+        (true, true, true),
+        (false, true, false),
+        (false, true, true),
+    ] {
+        let home = tempfile::tempdir().expect("owned");
+        let (s, run, p) = prepared(home.path()).await;
+        let (mut run, request) = if automatic {
+            let (run, request) = claimed(&s, run, &p).await;
+            schedule::admit(&s, &run, 0, request)
+                .await
+                .expect("admission");
+            (run, request)
+        } else {
+            claimed_by_user(&s, run).await
+        };
+        let id = request.simple().to_string();
+        let row = &mut run.steps[0];
+        if acknowledged {
+            row.state = S::Running;
+            row.run_id = Some(id.clone());
+            row.attempt_id = Some("original".into());
+        } else {
+            dispatch::uncertain(row);
+            run.state = State::Unconfirmed;
+        }
+        let run = s
+            .workflows
+            .store
+            .update(run, crate::now_ms())
+            .await
+            .expect("record");
+        if cancelled {
+            control_run(
+                &s,
+                ControlWorkflow {
+                    id: run.id.clone(),
+                    expect: run.change,
+                },
+                Control::Cancel,
+            )
+            .await
+            .expect("cancel before observation");
+        }
+        replacement(&s, &run, request).await;
+        let replacement = condition::execution(&s, &id).await.expect("replacement");
+        assert_eq!(replacement.attempt_id.as_deref(), Some("another"));
+        let lineage = s.runs.lineage(RunId { run_id: id }).await.expect("manual");
+        assert_eq!(lineage.origin, RunOrigin::Direct);
+        background::tick(&s).await.expect("reconcile");
+        let updated = s.workflows.store.get(&run.id).await.expect("snapshot");
+        let row = &updated.steps[0];
+        assert_eq!(row.request_id, run.steps[0].request_id);
+        assert_eq!(row.run_id, run.steps[0].run_id);
+        assert_eq!(row.attempt_id, run.steps[0].attempt_id);
+        if cancelled {
+            assert_eq!(updated.state, State::Cancelled);
+            assert_eq!(updated.steps[1].state, S::Skipped);
+        }
+        if automatic {
+            let grant = s.workflows.store.grant(&p.id).await.expect("grant");
+            assert_eq!(grant.deliveries.len(), 1);
+            assert_eq!(grant.deliveries[0].state, row.state);
+            assert_ne!(grant.phase, Phase::Armed);
+        }
+        assert_eq!(
+            row.state,
+            if acknowledged {
+                S::Unknown
+            } else {
+                S::Unconfirmed
+            }
+        );
+        assert_eq!(
+            s.workflows.store.in_flight().await.expect("flight"),
+            if acknowledged { 0 } else { 1 }
+        );
+        background::tick(&s).await.expect("no redelivery");
+        assert_eq!(s.workflows.store.get(&run.id).await.expect("same"), updated);
+    }
+}
+
+#[tokio::test]
+async fn a_different_definition_or_an_unproven_replacement_cannot_retire_the_original() {
+    let home = tempfile::tempdir().expect("owned");
+    let (s, run, _) = prepared(home.path()).await;
+    let (mut run, request) = claimed_by_user(&s, run).await;
+    let id = request.simple().to_string();
+    let row = &mut run.steps[0];
+    row.state = S::Running;
+    row.run_id = Some(id.clone());
+    row.attempt_id = Some("original".into());
+    let run = s
+        .workflows
+        .store
+        .update(run, crate::now_ms())
+        .await
+        .expect("receipt");
+    replacement(&s, &run, request).await;
+    for (definition, attempt, origin) in [
+        ("other", Some("another"), "direct"),
+        ("check", Some("original"), "direct"),
+        ("check", None, "direct"),
+        ("check", Some("another"), "recheck"),
+        ("check", Some("another"), "workflow"),
+    ] {
+        let key = id.clone();
+        s.db.write(move |tx| {
+            tx.execute(
+                "UPDATE runtime_runs SET body=json_set(body,'$.run.defId',?2,'$.run.attemptId',?3) WHERE id=?1",
+                (&key, definition, attempt),
+            )?;
+            tx.execute(
+                "UPDATE runtime_lineage SET body=json_set(body,'$.origin',?2) WHERE run_id=?1",
+                (key, origin),
+            )
+        }).await.expect("inconclusive history");
+        background::tick(&s).await.expect("observe");
+        let held = s.workflows.store.get(&run.id).await.expect("held");
+        assert_eq!(held.steps[0].state, S::Unconfirmed);
+        assert_eq!(held.steps[0].attempt_id, run.steps[0].attempt_id);
+        assert_eq!(s.workflows.store.in_flight().await.expect("held"), 1);
+    }
+}
+
 #[tokio::test]
 async fn the_next_independent_step_waits_until_the_first_request_has_been_admitted() {
     let home = tempfile::tempdir().expect("owned");

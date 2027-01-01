@@ -165,6 +165,16 @@ async fn send(
     Ok(())
 }
 
+#[test]
+fn a_known_windows_copy_refusal_is_not_an_unresolved_submission() {
+    let mut row = WorkflowProgress::pending("check".into());
+    check_result(&mut row, Err(Fail::Domain(RuntimeError::WindowsCopyBusy)));
+    assert_eq!(row.state, S::Failure);
+    assert!(row.run_id.is_none());
+    check_result(&mut row, Err(Fail::Domain(RuntimeError::OutcomeUnknown)));
+    assert_eq!(row.state, S::Unconfirmed);
+}
+
 fn check_result(row: &mut WorkflowProgress, answer: Result<Run, Fail<RuntimeError>>) {
     match answer {
         Ok(run) => {
@@ -184,6 +194,10 @@ fn check_result(row: &mut WorkflowProgress, answer: Result<Run, Fail<RuntimeErro
             row.attempt_id = attempt_id;
             failed(row, "선행 실행이 실패했거나 준비되지 않았습니다.");
         }
+        Err(Fail::Domain(RuntimeError::WindowsCopyBusy)) => failed(
+            row,
+            "Windows 작업 사본을 사용 중이라 검사를 시작하지 못했습니다.",
+        ),
         Err(Fail::Domain(
             RuntimeError::StateChanged
             | RuntimeError::FolderChanged { .. }

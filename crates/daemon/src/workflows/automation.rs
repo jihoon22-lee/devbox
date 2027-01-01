@@ -14,6 +14,7 @@ use devbox_workflows::{
 };
 use std::time::Duration;
 
+pub(super) use condition::verified_outcome;
 pub(super) use schedule::{admit, recover, tick};
 
 pub(super) fn register(r: Router<Services>) -> Router<Services> {

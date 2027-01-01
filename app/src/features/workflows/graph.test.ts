@@ -24,6 +24,22 @@ test("the four starting points create independent, fillable graphs without start
   expect(ids.size).toBe(4);
 });
 
+test("only task creation labels must also fit the actual agent title", () => {
+  const draft = filled(newDraft("projects"));
+  const agent = draft.steps.find((step) => step.action.type === "agent");
+  const check = draft.steps.find((step) => step.action.type === "check");
+  if (!agent || !check) throw new Error("expected project template");
+  check.label = "c".repeat(150);
+  agent.label = "a".repeat(120);
+  expect(checkDraft(draft)).toBeNull();
+  agent.label += "b";
+  expect(checkDraft(draft)).toContain("120");
+  agent.label = "a".repeat(119) + "🧰";
+  expect(checkDraft(draft)).toBeNull();
+  agent.label += "b";
+  expect(checkDraft(draft)).toContain("120");
+});
+
 test("integration review follows checks for both owned project checkouts", () => {
   const graph = filled(newDraft("projects"));
   const checks = graph.steps.filter((step) => step.action.type === "check");

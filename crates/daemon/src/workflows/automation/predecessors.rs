@@ -120,7 +120,7 @@ async fn execution(
         if !waiting || !success || value.state != RunState::Running || !value.ready {
             return Err(WorkflowError::NotReady.into());
         }
-    } else if !condition::verified(s, &value, success).await? {
+    } else if verified_outcome(s, &value).await? != Some(success) {
         return Err(WorkflowError::NotReady.into());
     }
     cause(&(

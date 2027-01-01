@@ -32,6 +32,7 @@ fn outcome(value: &Run) -> Option<bool> {
     if !matches!(value.state, RunState::Exited | RunState::Failed)
         || exit.signal.is_some()
         || exit.by != ExitSource::Wrapper
+        || exit.attempt_id.is_empty()
         || value.attempt_id.as_ref() != Some(&exit.attempt_id)
         || value.ended_ms != Some(exit.ended_ms)
     {
@@ -44,10 +45,10 @@ fn outcome(value: &Run) -> Option<bool> {
     (1..=255).contains(&code).then_some(false)
 }
 
-pub(super) async fn verified(s: &Services, value: &Run, success: bool) -> R<bool> {
-    if outcome(value) != Some(success) {
-        return Ok(false);
-    }
+pub(in crate::workflows) async fn verified_outcome(s: &Services, value: &Run) -> R<Option<bool>> {
+    let Some(success) = outcome(value) else {
+        return Ok(None);
+    };
     let result = s
         .runs
         .evidence(RunId {
@@ -55,7 +56,7 @@ pub(super) async fn verified(s: &Services, value: &Run, success: bool) -> R<bool
         })
         .await
         .map_err(|_| WorkflowError::NotReady)?;
-    Ok(result.run == *value && result.validity == EvidenceValidity::Current)
+    Ok((result.run == *value && result.validity == EvidenceValidity::Current).then_some(success))
 }
 
 async fn prerequisite(s: &Services, id: &str, project: &str) -> R<(String, WorkStatus)> {
@@ -251,7 +252,7 @@ pub(super) async fn task_signal(
             if value.state.is_live() {
                 return Ok(Signal::Waiting);
             }
-            if !verified(s, &value, *success).await? {
+            if verified_outcome(s, &value).await? != Some(*success) {
                 return Ok(Signal::Hold(Reason::Condition));
             }
             0
@@ -317,6 +318,17 @@ mod tests {
         let key = check_identity(&value, "proj").expect("bound");
         assert!(check_identity(&value, "other").is_err());
         assert_eq!(outcome(&value), Some(false));
+        value.state = RunState::Failed;
+        assert_eq!(outcome(&value), Some(false));
+        value.ended_ms = Some(101);
+        assert_eq!(outcome(&value), None);
+        value.ended_ms = Some(100);
+        value.exit.as_mut().expect("exit").by = ExitSource::Systemd;
+        assert_eq!(outcome(&value), None);
+        value.exit.as_mut().expect("exit").by = ExitSource::Wrapper;
+        value.exit.as_mut().expect("exit").signal = Some("TERM".into());
+        assert_eq!(outcome(&value), None);
+        value.exit.as_mut().expect("exit").signal = None;
         value.state = RunState::Stopped;
         assert_eq!(outcome(&value), None);
         value.state = RunState::Exited;

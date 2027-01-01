@@ -171,6 +171,9 @@ fn action<'a>(
             instruction: input,
             share,
         } => {
+            if s.label.chars().count() > 120 {
+                return Err(Error::Limit);
+            }
             text(project_id, 256, false)?;
             text(profile, 256, false)?;
             if let Some(value) = base_branch {

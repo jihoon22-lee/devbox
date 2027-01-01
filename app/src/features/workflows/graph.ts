@@ -289,6 +289,7 @@ function checkAction(steps: WorkflowStep[], step: WorkflowStep, path: Map<string
     return "앞 단계에서 전달할 결과를 8개까지 선택하세요.";
   switch (a.type) {
     case "agent":
+      if ([...step.label].length > 120) return "새 작업의 제목으로 쓸 단계 이름을 120자까지 입력하세요.";
       if (!valid(a.profile, 256)) return "대화로 쓸 도구를 선택하세요.";
       if (a.baseBranch !== null && !branch(a.baseBranch)) return "기준 브랜치 이름을 확인하세요.";
       break;

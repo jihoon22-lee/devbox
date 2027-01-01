@@ -2,10 +2,7 @@
 //! operation in this loop. An unresolved delivery leaves its graph suspended.
 use super::*;
 use devbox_agents::workflow::WorkStatus;
-use devbox_runtime::{
-    Run, RunId, RunKind, RunState,
-    evidence_model::{EvidenceValidity, RunOrigin},
-};
+use devbox_runtime::{Run, RunId, RunKind, RunState, evidence_model::RunOrigin};
 use std::time::Duration;
 
 pub(crate) fn launch(s: Arc<Services>, stop: CancellationToken) -> tokio::task::JoinHandle<()> {
@@ -173,18 +170,39 @@ async fn observe(
                 None if value.kind == RunKind::Task => None,
                 None => return Err(WorkflowError::Unconfirmed.into()),
             };
-            if value.def_id != *definition
+            if value.id != id
+                || value.def_id != *definition
                 || value.agent_id.as_ref() != task
                 || row.task.as_ref().is_some_and(|id| Some(id) != task)
                 || value.project_id.as_ref() != Some(project_id)
                 || row.run_id.as_ref().is_some_and(|seen| *seen != id)
-                || s.runs
-                    .lineage(RunId { run_id: id.clone() })
-                    .await
-                    .map_err(|_| WorkflowError::Unconfirmed)?
-                    .origin
-                    != RunOrigin::Workflow
             {
+                return Err(WorkflowError::Unconfirmed.into());
+            }
+            let lineage = s
+                .runs
+                .lineage(RunId { run_id: id.clone() })
+                .await
+                .map_err(|_| WorkflowError::Unconfirmed)?;
+            if lineage.run_id != id || lineage.started_ms != value.started_ms {
+                return Err(WorkflowError::Unconfirmed.into());
+            }
+            // A manual restart replaces both the attempt and its lineage. Only
+            // an already acknowledged check can retire its original receipt.
+            if lineage.origin == RunOrigin::Direct
+                && row.run_id.as_ref() == Some(&id)
+                && row.task.as_ref() == task
+                && let (Some(old), Some(new)) = (&row.attempt_id, &value.attempt_id)
+                && !old.is_empty()
+                && !new.is_empty()
+                && old != new
+            {
+                row.state = S::Unknown;
+                row.detail =
+                    Some("검사가 다시 시작되어 원래 시도의 결과를 확인할 수 없습니다.".into());
+                return Ok(());
+            }
+            if lineage.origin != RunOrigin::Workflow {
                 return Err(WorkflowError::Unconfirmed.into());
             }
             row.run_id = Some(id);
@@ -274,12 +292,74 @@ async fn execution(s: &Services, id: &str) -> R<Run> {
         .map_err(|_| WorkflowError::Unconfirmed.into())
 }
 
+#[tokio::test]
+async fn an_unverified_failure_does_not_select_the_fix_branch_of_a_check() {
+    use devbox_runtime::exit_record::{ExitRecord, ExitSource};
+    let home = tempfile::tempdir().expect("fixture");
+    let s = crate::build_services_for_test(home.path());
+    let mut value = Run {
+        id: "test-run".into(),
+        project_id: Some("proj".into()),
+        def_id: "check".into(),
+        kind: RunKind::Task,
+        state: RunState::Failed,
+        exit: None,
+        started_ms: 1,
+        ended_ms: Some(100),
+        restarts: 0,
+        unit: "owned".into(),
+        ready: false,
+        pid: None,
+        port: None,
+        attempt_id: Some("one".into()),
+        graph_fingerprint: None,
+        agent_id: None,
+        windows: None,
+    };
+    let mut row = WorkflowProgress::pending("wait".into());
+    observe_run(&s, &mut row, &value, false)
+        .await
+        .expect("ordinary wait");
+    assert_eq!(row.state, S::Failure);
+    observe_run(&s, &mut row, &value, true)
+        .await
+        .expect("check");
+    assert_eq!(row.state, S::Unknown);
+    for (state, code) in [(RunState::Failed, 1), (RunState::Exited, 0)] {
+        value.state = state;
+        value.exit = Some(ExitRecord {
+            attempt_id: "one".into(),
+            code: Some(code),
+            signal: None,
+            ended_ms: 100,
+            by: ExitSource::Wrapper,
+            service_result: None,
+        });
+        observe_run(&s, &mut row, &value, true)
+            .await
+            .expect("no proof");
+        assert_eq!(row.state, S::Unknown);
+    }
+}
+
 async fn observe_run(s: &Services, row: &mut WorkflowProgress, value: &Run, check: bool) -> R<()> {
     if row.attempt_id.is_some() && row.attempt_id != value.attempt_id {
         return Err(WorkflowError::Unconfirmed.into());
     }
     row.attempt_id = value.attempt_id.clone();
     row.detail = None;
+    if check && !value.state.is_live() {
+        row.state = match automation::verified_outcome(s, value).await {
+            Ok(Some(true)) => S::Success,
+            Ok(Some(false)) => S::Failure,
+            Ok(None) | Err(_) => {
+                row.detail =
+                    Some("실행은 종료했지만 현재 코드의 검사 결과를 확인할 수 없습니다.".into());
+                S::Unknown
+            }
+        };
+        return Ok(());
+    }
     row.state = match value.state {
         RunState::Stopped => S::Unknown,
         RunState::Failed => S::Failure,
@@ -293,22 +373,6 @@ async fn observe_run(s: &Services, row: &mut WorkflowProgress, value: &Run, chec
             };
             if exit.code != Some(0) || exit.signal.is_some() {
                 S::Failure
-            } else if check {
-                let evidence = s
-                    .runs
-                    .evidence(RunId {
-                        run_id: value.id.clone(),
-                    })
-                    .await
-                    .map_err(|_| WorkflowError::Unconfirmed)?;
-                if evidence.run == *value && evidence.validity == EvidenceValidity::Current {
-                    S::Success
-                } else {
-                    row.detail = Some(
-                        "실행은 정상 종료했지만 현재 코드의 통과 여부를 확인할 수 없습니다.".into(),
-                    );
-                    S::Unknown
-                }
             } else {
                 S::Success
             }
