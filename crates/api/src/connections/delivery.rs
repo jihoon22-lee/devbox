@@ -47,17 +47,19 @@ fn marker(
 // that question across windows, independent of the local receipt and UI nonce.
 fn cause(c: &AgentConnection, prior: &ExternalTask) -> Result<String, ExternalFault> {
     let s = &prior.snapshot;
-    // Only the current status message describes this question. History can
-    // be abbreviated, and its last text might predate a data-only request.
-    let question = (s.state == ExternalState::InputRequired).then_some(&s.status_id);
+    // A settings edit revokes previews, but must not release a claim at the
+    // same destination. Do not rely on history, which can be abbreviated.
+    // A question without a message ID is still distinct from a running task.
+    let question = s.state == ExternalState::InputRequired;
     let subject = serde_json::to_vec(&(
-        c.version,
+        c.config.protocol,
         &c.config.endpoint,
         &s.remote_id,
         &s.context_id,
         &s.thread_id,
         &s.run_id,
         question,
+        s.status_id.as_deref().filter(|_| question),
     ))
     .map_err(|_| ExternalFault::Invalid)?;
     Ok(format!("{:x}", Sha256::digest(subject)))

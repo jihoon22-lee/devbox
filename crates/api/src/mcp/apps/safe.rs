@@ -54,6 +54,30 @@ fn binary_secret(key: &str, value: &Value, redactor: &Redactor) -> bool {
         .is_ok_and(|bytes| redactor.contains(&String::from_utf8_lossy(&bytes)))
 }
 
+// A build progress line such as "[1/2] compile [OK]" is not an array.
+// Limit the exception to plain labels. JSON punctuation stays on the
+// strict path, and known secrets are still checked on the entire text.
+fn progress_line(body: &str) -> bool {
+    let Some((counter, rest)) = body.split_once("] ") else {
+        return false;
+    };
+    let Some((step, total)) = counter.split_once('/') else {
+        return false;
+    };
+    let Some((label, status)) = rest.strip_suffix(']').and_then(|s| s.rsplit_once(" [")) else {
+        return false;
+    };
+    [step, total]
+        .iter()
+        .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        && !label.trim().is_empty()
+        && label
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'))
+        && !status.is_empty()
+        && status.bytes().all(|b| b.is_ascii_uppercase())
+}
+
 // Only a document-shaped string is treated as nested JSON. This avoids
 // mistaking bracketed log labels and ordinary snippets for data documents.
 fn embedded(text: &str, redactor: &Redactor, nested: u8) -> bool {
@@ -62,6 +86,9 @@ fn embedded(text: &str, redactor: &Redactor, nested: u8) -> bool {
         Some(b'{') if raw.ends_with('}') => raw[1..].trim_start().starts_with(['"', '}']),
         Some(b'[') if raw.ends_with(']') => {
             let body = raw[1..].trim_start();
+            if progress_line(body) {
+                return false;
+            }
             matches!(
                 body.as_bytes().first(),
                 Some(b'{' | b'[' | b']' | b'"' | b'-' | b'0'..=b'9')

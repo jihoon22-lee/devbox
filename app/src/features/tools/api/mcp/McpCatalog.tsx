@@ -11,7 +11,7 @@ import s from "../Api.module.css";
 import { busy, type McpState, type Pending } from "./session";
 import type { McpRequest } from "./useMcpSession";
 import type { ViewSession } from "./views/link";
-import type { Source } from "./views/protocol";
+import { parseDisplayJson, type Source } from "./views/protocol";
 
 const useView = deferredLoad(() => import("./views/AppDialog"));
 const LISTS: { what: McpList; label: string }[] = [
@@ -22,7 +22,7 @@ const LISTS: { what: McpList; label: string }[] = [
 
 const pretty = (json: string) => {
   try {
-    return JSON.stringify(JSON.parse(json), null, 2);
+    return JSON.stringify(parseDisplayJson(json), null, 2);
   } catch {
     return json;
   }

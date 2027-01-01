@@ -164,6 +164,21 @@ pub(super) struct Job {
     pub params: Value,
     pub ticket: Ticket,
 }
+impl Job {
+    // Reserve the approved tool while re-reading every page of its catalog.
+    // This name stays local and never becomes a parameter of tools/list.
+    pub fn tool_name(&self) -> Option<&str> {
+        if let Ticket::View(work) = &self.ticket
+            && let Step::Refresh { grant, .. } = &work.0
+        {
+            return Some(&grant.name);
+        }
+        if self.method == "tools/call" {
+            return self.params["name"].as_str();
+        }
+        None
+    }
+}
 pub(super) enum Flow {
     Reply(Event),
     Send(Job),

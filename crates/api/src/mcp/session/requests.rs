@@ -11,13 +11,33 @@ fn error(id: String, code: i64, message: &str) -> McpEvent {
     }
 }
 impl Driver<'_> {
-    async fn cancel_request(&mut self, conn: &mut Conn, rpc: i64) -> Result<(), ApiError> {
+    // Distinct inspector requests may run concurrently. A view cannot race
+    // a manual call to the same tool, in either direction.
+    fn overlap(&self, name: &str, view: bool) -> bool {
+        self.pending
+            .values()
+            .any(|p| p.ticket.view() != view && p.tool.as_deref() == Some(name))
+    }
+
+    async fn cancel_request(
+        &mut self,
+        conn: &mut Conn,
+        rpc: i64,
+        invalidated: bool,
+    ) -> Result<(), ApiError> {
         let Some(pending) = self.pending.remove(&rpc) else {
             return Ok(());
         };
         let stopped = self.cancel(conn, rpc).await;
         if pending.ticket.sent_call() {
             self.emit(error(pending.id, -32001, "view_unavailable"))
+                .await?;
+            return stopped;
+        }
+        if invalidated && pending.ticket.view() && pending.method == "tools/list" {
+            // The catalog read was still pending. Settle the approval before
+            // notifying the host of closure, even if the transport failed.
+            self.emit(error(pending.id, -32602, "tool_list_changed"))
                 .await?;
             return stopped;
         }
@@ -34,7 +54,7 @@ impl Driver<'_> {
             .iter()
             .find_map(|(&k, v)| v.ticket.view().then_some(k));
         let cancelled = if let Some(rpc) = rpc {
-            self.cancel_request(conn, rpc).await
+            self.cancel_request(conn, rpc, id.is_empty()).await
         } else {
             Ok(())
         };
@@ -111,7 +131,7 @@ impl Driver<'_> {
         if let Some((&rpc, _)) = self.pending.iter().find(|(_, pending)| pending.id == id) {
             // An error carrying a duplicate ID would incorrectly settle the first request.
             if matches!(input, McpInput::Cancel { .. }) {
-                self.cancel_request(conn, rpc).await?;
+                self.cancel_request(conn, rpc, false).await?;
             }
             return Ok(());
         }
@@ -134,17 +154,29 @@ impl Driver<'_> {
             }
             return self.close_view(conn, id).await;
         }
-        if self.pending.len() >= MAX_PENDING {
+        if self.pending.len() >= MAX_PENDING
+            && !matches!(
+                input,
+                McpInput::View {
+                    action: McpViewInput::Approve { .. } | McpViewInput::Dismiss { .. },
+                    ..
+                }
+            )
+        {
             return self.emit(error(id, -32000, "too_many_pending")).await;
         }
         let deadline = Instant::now() + REQUEST_TIMEOUT;
         if let McpInput::View { action, .. } = input {
+            let duplicate =
+                matches!(&action, McpViewInput::Prepare { name, .. } if self.overlap(name, true));
             let flow = if let Some(apps) = &mut self.apps {
                 if !self.view_capable {
                     Err("view_unsupported")
-                } else if self.pending.values().any(|pending| pending.ticket.view()) {
+                } else if duplicate || self.pending.values().any(|pending| pending.ticket.view()) {
                     Err("view_busy")
                 } else {
+                    // Approve consumes its one-time grant before submit can
+                    // reject a competing manual call or exhausted capacity.
                     apps.command(action, &self.redaction.redactor)
                 }
             } else {
@@ -211,6 +243,13 @@ impl Driver<'_> {
         deadline: Instant,
         job: Job,
     ) -> Result<(), ApiError> {
+        let tool = self.apps.as_ref().and_then(|_| job.tool_name());
+        if (job.ticket.view() && self.pending.len() >= MAX_PENDING)
+            || tool.is_some_and(|name| self.overlap(name, job.ticket.view()))
+        {
+            return self.emit(error(id, -32602, "view_busy")).await;
+        }
+        let tool = tool.map(str::to_owned);
         let Job {
             method,
             params,
@@ -242,6 +281,7 @@ impl Driver<'_> {
                 id,
                 deadline,
                 method,
+                tool,
                 epoch: self.catalog.epoch,
                 ticket,
             },
@@ -267,6 +307,7 @@ impl Driver<'_> {
             epoch,
             ticket,
             deadline,
+            ..
         }) = self.pending.remove(&rpc)
         else {
             // A cancelled or timed-out request can still receive a late response on stdio.
@@ -278,6 +319,15 @@ impl Driver<'_> {
         let http = matches!(conn, Conn::Http(_));
         let dispatched = ticket.sent_call();
         let rejection = if dispatched { -32001 } else { -32602 };
+        // A remote error code during catalog revalidation says nothing
+        // about delivery. Only the later tools/call may have taken effect.
+        let response_code = |other| {
+            if dispatched || (ticket.view() && method == "tools/list") {
+                rejection
+            } else {
+                other
+            }
+        };
         let mut result = match reply {
             Ok(value) => value,
             Err(remote) => {
@@ -299,12 +349,8 @@ impl Driver<'_> {
                         .redactor
                         .text(value.as_str().unwrap_or_default())
                 };
-                self.emit(error(
-                    id,
-                    if dispatched { -32001 } else { remote.code },
-                    &message,
-                ))
-                .await?;
+                self.emit(error(id, response_code(remote.code), &message))
+                    .await?;
                 if changed {
                     self.invalidate(conn).await?;
                 }
@@ -316,11 +362,7 @@ impl Driver<'_> {
         {
             if reason == "input_required" {
                 return self
-                    .emit(error(
-                        id,
-                        if dispatched { -32001 } else { -32000 },
-                        "input_required",
-                    ))
+                    .emit(error(id, response_code(-32000), "input_required"))
                     .await;
             }
             if ticket.view() {

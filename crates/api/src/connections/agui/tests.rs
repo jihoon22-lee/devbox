@@ -235,6 +235,24 @@ fn rejects_wrong_identity_and_malformed_or_unbalanced_events_before_completion()
 }
 
 #[test]
+fn a_future_outcome_is_stripped_with_a_warning_and_the_default_success_state() {
+    // AG-UI 1.0, Runs and Steps. An unrecognised outcome becomes absent.
+    let mut end = finish();
+    end["outcome"] = json!({"type":"unknown_future_variant","description":"not for display"});
+    let message = json!({"type":"TEXT_MESSAGE_CHUNK","messageId":"m","delta":"answer"});
+    let completed = parse(&[start(), message, end]).expect("valid run");
+    assert_eq!(completed.state, ExternalState::Completed);
+    assert_eq!(completed.events[0].text, "answer");
+    assert!(
+        completed.events.iter().any(
+            |event| event.kind == ExternalEventKind::System && event.text.contains("종료 사유")
+        )
+    );
+    let visible = serde_json::to_string(&completed).expect("snapshot");
+    assert!(!visible.contains("not for display") && !visible.contains("unknown_future_variant"));
+}
+
+#[test]
 fn failed_and_cancelled_are_terminal_and_preserve_already_delivered_content() {
     let error = json!({"type":"RUN_ERROR","message":"failed"});
     assert_eq!(

@@ -53,6 +53,145 @@ async fn fixture(h: &Harness, body: &str) -> Lines {
 }
 
 #[tokio::test]
+async fn a_delayed_discovery_can_succeed_during_the_legacy_stdio_handshake() {
+    delayed_discovery(false).await;
+}
+
+#[tokio::test]
+async fn a_legacy_refusal_cannot_preempt_a_pending_modern_discovery() {
+    delayed_discovery(true).await;
+}
+
+async fn delayed_discovery(refuse_first: bool) {
+    let h = Harness::new().await;
+    let mut server = SERVER.split("pending=None").next().expect("greeting")
+        .replace("def finish(p,", "legacy=json.loads(sys.stdin.readline())\nassert legacy['method']=='initialize'\ndef finish(p,");
+    server.push_str(
+        r#"
+send({'id':legacy['id'],'error':{'code':-32601,'message':'no initialize'}})
+call=read()
+assert call['method']=='tools/call' and call['params']['name']=='work'
+open(__file__+'.sent','x').write('1')
+finish(call,content=[{'type':'text','text':'done'}])
+again=read()
+assert again['method']=='tools/list'
+finish(again,tools=[])
+sys.stdin.read()
+"#,
+    );
+    if refuse_first {
+        let refusal = "send({'id':legacy['id'],'error':{'code':-32601,'message':'no initialize'}})";
+        server = server.replace(refusal, "").replace(
+            "finish(p,supportedVersions=",
+            &format!("{refusal}\nfinish(p,supportedVersions="),
+        );
+    }
+    let mut lines = fixture(&h, &server).await;
+    let hello = ready(&mut lines).await;
+    assert_eq!(hello["protocolVersion"], "2026-07-28");
+    assert_eq!(
+        ask(&mut lines, call("one", "work", "{}")).await["type"],
+        "result"
+    );
+    lines
+        .send(json!({"type":"list","id":"two","what":"tools","cursor":null}))
+        .await;
+    assert_eq!(lines.next(T).await.expect("list")["type"], "result");
+    assert_eq!(
+        std::fs::read_to_string(h.dir.path().join("modern.py.sent")).expect("call"),
+        "1"
+    );
+    lines.close();
+}
+
+#[tokio::test]
+async fn two_refusals_fail_even_if_a_duplicate_initialize_claims_success() {
+    for (code, reason) in [(-32601, "initialize"), (-32022, "protocol_version")] {
+        let h = Harness::new().await;
+        let script = r#"
+import sys,json
+def read(): return json.loads(sys.stdin.readline())
+def send(**data): print(json.dumps(dict(jsonrpc='2.0', **data)), flush=True)
+probe=read()
+init=read()
+assert probe['method']=='server/discover' and init['method']=='initialize'
+send(id=init['id'],error={'code':-32601,'message':'no initialize'})
+send(id=init['id'],result={'protocolVersion':'2025-06-18','serverInfo':{'name':'duplicate','version':'1'},'capabilities':{}})
+send(id=probe['id'],error={'code':CODE,'message':'unsupported'})
+sys.stdin.read()
+"#.replace("CODE", &code.to_string());
+        let mut lines = fixture(&h, &script).await;
+        let event = lines
+            .next(T)
+            .await
+            .expect("report both refusals without waiting for EOF");
+        assert_eq!(event["type"], "failed");
+        assert_eq!(event["error"]["detail"]["reason"], reason);
+        lines.close();
+    }
+}
+
+#[tokio::test]
+async fn a_second_discovery_reply_cannot_switch_an_accepted_fallback_back_to_modern() {
+    for early in [true, false] {
+        let h = Harness::new().await;
+        let script = r#"
+import sys,json
+def read(): return json.loads(sys.stdin.readline())
+def send(**data): print(json.dumps(dict(jsonrpc='2.0', **data)), flush=True)
+probe=read()
+def refuse(): send(id=probe['id'],error={'code':-32601,'message':'initialize first'})
+if EARLY: refuse()
+init=read()
+assert init['method']=='initialize'
+if not EARLY: refuse()
+send(id=probe['id'],result={'resultType':'complete','ttlMs':0,'cacheScope':'private',
+                            'supportedVersions':['2026-07-28'],'capabilities':{}})
+send(id=init['id'],result={'protocolVersion':'2025-06-18','serverInfo':{'name':'old','version':'1'},'capabilities':{}})
+assert read()['method']=='notifications/initialized'
+query=read()
+assert query['method']=='tools/list' and '_meta' not in query['params']
+send(id=query['id'],result={'tools':[]})
+"#.replace("EARLY", if early { "True" } else { "False" });
+        let mut lines = fixture(&h, &script).await;
+        assert_eq!(ready(&mut lines).await["protocolVersion"], "2025-06-18");
+        lines
+            .send(json!({"type":"list","id":"list","what":"tools","cursor":null}))
+            .await;
+        assert_eq!(lines.next(T).await.expect("legacy list")["type"], "result");
+        lines.close();
+    }
+}
+
+#[tokio::test]
+async fn a_late_discovery_must_still_pass_protocol_and_version_checks() {
+    for (reply, reason) in [
+        (
+            "error={'code':-32022,'message':'unsupported'}",
+            "protocol_version",
+        ),
+        ("result={'capabilities':{}}", "protocol"),
+    ] {
+        let h = Harness::new().await;
+        let script = r#"
+import sys,json
+probe=json.loads(sys.stdin.readline())
+init=json.loads(sys.stdin.readline())
+assert init['method']=='initialize'
+print(json.dumps(dict(jsonrpc='2.0',id=probe['id'],REPLY)),flush=True)
+print(json.dumps({'jsonrpc':'2.0','id':init['id'],'result':{'protocolVersion':'2025-11-25',
+                'serverInfo':{'name':'legacy','version':'1'},'capabilities':{}}}),flush=True)
+"#
+        .replace("REPLY", reply);
+        let mut lines = fixture(&h, &script).await;
+        let event = lines.next(T).await.expect("report a failed negotiation");
+        assert_eq!(event["type"], "failed");
+        assert_eq!(event["error"]["detail"]["reason"], reason);
+        lines.close();
+    }
+}
+
+#[tokio::test]
 async fn modern_mcp_stdio_cancel_targets_the_wire_id_and_suppresses_late_responses() {
     let h = Harness::new().await;
     let mut lines = fixture(&h, SERVER).await;

@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 async fn question(f: &Setup) -> ExternalTask {
     f.s.fetch(ExternalFetch {
         id: f.c.id.clone(),
-        version: 1,
+        version: f.c.version,
         remote_id: "q".into(),
         previous: None,
     })
@@ -110,6 +110,71 @@ async fn multiple_windows_and_new_lookups_cannot_redeliver_an_uncertain_answer()
             .filter(|v| v["method"] == "SendMessage")
             .count(),
         2
+    );
+}
+
+#[tokio::test]
+async fn answering_without_a_status_message_does_not_consume_a_later_cancel() {
+    let f = Setup::new(ExternalProtocol::A2a, true).await;
+    f.server.scenario.store(10, Ordering::SeqCst);
+    let original = question(&f).await;
+    assert!(original.snapshot.status_id.is_none());
+    let intent = continuation(&f, &original.header.id, false).await;
+    let received = f.s.commit(intent, false).await.expect("send");
+    let running = f.settled(&received.header.id).await;
+    assert_eq!(running.header.state, ExternalState::Working);
+    assert_eq!(running.header.delivery, ExternalDelivery::Observed);
+    let cancel = continuation(&f, &running.header.id, true).await;
+    let stopped = f.s.commit(cancel, true).await.expect("cancel working task");
+    assert_eq!(
+        f.settled(&stopped.header.id).await.header.state,
+        ExternalState::Canceled
+    );
+    let log = f.server.log.lock().expect("log");
+    for method in ["SendMessage", "CancelTask"] {
+        assert_eq!(log.iter().filter(|v| v["method"] == method).count(), 1);
+    }
+}
+
+#[tokio::test]
+async fn renaming_a_connection_does_not_release_an_unconfirmed_reply() {
+    let mut f = Setup::new(ExternalProtocol::A2a, true).await;
+    f.server.scenario.store(3, Ordering::SeqCst);
+    let original = question(&f).await;
+    let intent = continuation(&f, &original.header.id, false).await;
+    let received = f.s.commit(intent, false).await.expect("initial delivery");
+    assert_eq!(
+        f.settled(&received.header.id).await.header.delivery,
+        ExternalDelivery::Unconfirmed
+    );
+    let mut config = f.c.config.clone();
+    config.name = "renamed".into();
+    f.c =
+        f.s.save(SaveConnection {
+            id: f.c.id.clone(),
+            expect: f.c.version,
+            config,
+        })
+        .await
+        .expect("rename");
+    f.c = f.s.probe(f.key()).await.expect("verify same destination");
+    let refreshed = question(&f).await;
+    let retry = continuation(&f, &refreshed.header.id, false).await;
+    assert!(matches!(
+        f.s.commit(retry, false).await,
+        Err(Fail::Domain(ConnectionError::Refused {
+            reason: ExternalFault::Changed
+        }))
+    ));
+    assert_eq!(
+        f.server
+            .log
+            .lock()
+            .expect("log")
+            .iter()
+            .filter(|v| v["method"] == "SendMessage")
+            .count(),
+        1
     );
 }
 

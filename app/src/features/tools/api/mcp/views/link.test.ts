@@ -95,6 +95,37 @@ test("cancellation and disconnect settle once and never repeat a possibly accept
   expect(sent).toHaveLength(3);
 });
 
+test("an inspector and a view share pending tool identities, not their display labels", async () => {
+  const { noteViewCall, busy } = await import("../session");
+  const ready = { ...initialMcp(), status: "ready" as const };
+  const pending = { kind: "call" as const, label: "save" };
+  const approve: McpInput = {
+    type: "view",
+    id: "m9",
+    action: { type: "approve", view, name: "save", expect: "valid-once", argumentsJson: "{}" },
+  };
+  expect(noteViewCall({ ...ready, pending: { m1: pending } }, approve)).toBeNull();
+  const active = noteViewCall(ready, approve)!;
+  expect(busy(active, pending)).toBe(true);
+  expect(busy(active, { ...pending, label: "other" })).toBe(false);
+  const done = applyMcp(active, { type: "view", id: "m9", event: { type: "result", view, json: "{}" } });
+  expect(busy(done, pending)).toBe(false);
+});
+
+test("a local busy refusal discards only its request and leaves the connection available", async () => {
+  let index = 0;
+  const link = new ViewLink(
+    () => String(++index),
+    (input) => {
+      if (input.id === "1") throw new Error("view_busy");
+    },
+  );
+  await expect(link.ask({ type: "prepare", view, name: "save", argumentsJson: "{}" })).rejects.toThrow("view_busy");
+  const next = link.ask({ type: "read", view, uri: source.uri });
+  expect(link.consume({ type: "view", id: "2", event: { type: "result", view, json: "{}" } })).toBe(true);
+  await expect(next).resolves.toMatchObject({ type: "result", view, json: "{}" });
+});
+
 test("only an approved app call leaves a bounded non-sensitive pending record on disconnect", async () => {
   const { noteViewCall, leaveMcp } = await import("../session");
   const ready = {

@@ -27,9 +27,22 @@ export const isId = (id: unknown): id is RequestId =>
 export function resource(uri: unknown): uri is string {
   return typeof uri === "string" && /^ui:\/\/[^\s]+$/u.test(uri) && !/[\p{C}\\]/u.test(uri) && bytes(uri) <= 2048;
 }
+// Tool results can contain 64-bit identifiers. Keep the original JSON available
+// instead of forwarding or pretty-printing a different identifier.
+export function parseDisplayJson(raw: string): unknown {
+  return JSON.parse(raw, (_key, value: unknown) => {
+    if (
+      typeof value === "number" &&
+      (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value)))
+    ) {
+      throw new Error("view_number");
+    }
+    return value;
+  });
+}
 export function parseObject(raw: string, limit = 262144) {
   if (bytes(raw) > limit) throw new Error("view_too_large");
-  const value: unknown = JSON.parse(raw);
+  const value = parseDisplayJson(raw);
   if (!fields(value)) throw new Error("view_protocol");
   return value;
 }
@@ -104,7 +117,8 @@ const reasons: Record<string, string> = {
   view_stale: "연결이나 원래 도구 결과가 바뀌었습니다. 목록을 끝까지 읽고 결과를 확인하세요.",
   tool_list_changed: "서버의 도구 목록이 바뀌었습니다. 새 목록에서 다시 확인하세요.",
   view_tool: "앱에 공개되지 않았거나 지원하지 않는 도구입니다.",
-  view_busy: "이 연결은 이미 다른 앱 요청을 처리하고 있습니다.",
+  view_busy: "이 연결에서 처리 중인 요청이 있습니다. 완료한 뒤 다시 시도하세요.",
+  view_number: "정확하게 표시할 수 없는 숫자가 있습니다. 원래 JSON 결과를 확인하세요.",
   view_approval: "도구나 인자가 변경되어 승인이 무효입니다.",
   view_session: "MCP 연결이 종료됐습니다.",
   view_unavailable: "격리된 화면을 열거나 유지할 수 없습니다. WebView2 버전과 브라우저 설정을 확인하세요.",

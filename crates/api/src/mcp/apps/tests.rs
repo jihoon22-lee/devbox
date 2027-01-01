@@ -353,6 +353,8 @@ fn ambiguous_or_unbounded_embedded_documents_are_hidden_without_losing_prose_and
     let large = json!({"numbers":vec![0;16_385],"token":"private"}).to_string();
     for text in [
         large,
+        r#"[1/2] {"token":"private"} [OK]"#.into(),
+        r#"[1,{"token":"private"}]"#.into(),
         r#"{"token":"private","\u0074oken":"duplicate"}"#.into(),
     ] {
         let mut result = json!({"content":[{"type":"text","text":text}]});
@@ -362,6 +364,7 @@ fn ambiguous_or_unbounded_embedded_documents_are_hidden_without_losing_prose_and
     }
     for text in [
         "[INFO] finished",
+        "[1/2] compile [OK]",
         "{ return true; }",
         "{some code} followed by prose",
         "[status]",
@@ -371,6 +374,10 @@ fn ambiguous_or_unbounded_embedded_documents_are_hidden_without_losing_prose_and
         Apps::mask(&mut raw, &mask);
         assert_eq!(raw, text);
     }
+    let secret = Redactor::new(["compile"]).expect("mask progress text");
+    let line = json!("[1/2] compile [OK]");
+    assert_eq!(safe::json_text(&line, &secret), Err("view_sensitive"));
+    assert!(!secret.text(&line.to_string()).contains("compile"));
 }
 
 #[test]

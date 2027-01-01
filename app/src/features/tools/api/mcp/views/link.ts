@@ -7,11 +7,12 @@ export function supportsViews() {
 type Listener = (closed?: string) => void;
 interface Active {
   action: McpViewInput;
+  settled?: () => void;
   resolve: (event: McpViewEvent) => void;
   reject: (reason: string) => void;
 }
 export interface ViewSession {
-  ask(action: McpViewInput, signal?: AbortSignal): Promise<McpViewEvent>;
+  ask(action: McpViewInput, signal?: AbortSignal, settled?: () => void): Promise<McpViewEvent>;
   listen(listener: Listener): () => void;
 }
 
@@ -59,16 +60,28 @@ export class ViewLink implements ViewSession {
         void this.ask({ type: "close", view: event.event.view }).catch(() => {});
       return event.type === "view";
     }
+    // A catalog change may synchronously close the window in this same batch,
+    // before the rejected promise runs. Record a proven outcome first.
+    if (
+      pending.action.type === "approve" &&
+      ((event.type === "error" && event.code === -32602) ||
+        (event.type === "view" && event.event.type === "result" && event.event.view === pending.action.view))
+    ) {
+      pending.settled?.();
+    }
     if (event.type === "view") {
       if (pending.action.type !== "open" && event.event.view !== pending.action.view) pending.reject("view_stale");
       else pending.resolve(event.event);
+    } else if (event.type === "error" && event.code === -32001) {
+      // Message text alone cannot be proof that a call was refused before dispatch.
+      pending.reject("view_remote");
     } else
       pending.reject(
         event.type === "error" ? event.message : event.type === "cancelled" ? "cancelled" : "view_protocol",
       );
     return true;
   }
-  ask(action: McpViewInput, signal?: AbortSignal): Promise<McpViewEvent> {
+  ask(action: McpViewInput, signal?: AbortSignal, settled?: () => void): Promise<McpViewEvent> {
     if (this.ended) return Promise.reject(new Error("view_session"));
     if (signal?.aborted) return Promise.reject(new Error("cancelled"));
     if (this.active.size >= 8) return Promise.reject(new Error("view_busy"));
@@ -94,6 +107,7 @@ export class ViewLink implements ViewSession {
       signal?.addEventListener("abort", abort, { once: true });
       this.active.set(id, {
         action,
+        settled,
         resolve: (event) => {
           finish();
           resolve(event);
@@ -105,8 +119,9 @@ export class ViewLink implements ViewSession {
       });
       try {
         this.send({ type: "view", id, action });
-      } catch {
-        this.end();
+      } catch (e) {
+        if (e instanceof Error && e.message === "view_busy") this.active.get(id)?.reject("view_busy");
+        else this.end();
       }
     });
   }

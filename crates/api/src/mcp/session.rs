@@ -175,6 +175,7 @@ fn ui_id(input: &McpInput) -> &str {
 
 struct Pending {
     ticket: Ticket,
+    tool: Option<String>,
     id: String,
     deadline: Instant,
     method: &'static str,
@@ -251,15 +252,16 @@ impl Driver<'_> {
         }
     }
 
-    async fn wait(&mut self, conn: &mut Conn, id: i64) -> Result<Option<Reply>, ApiError> {
-        let may_timeout = id == PROBE && matches!(conn, Conn::Stdio(_));
-        let deadline = Instant::now()
-            + if may_timeout {
-                Duration::from_secs(3)
-            } else {
-                super::REQUEST_TIMEOUT
-            };
+    async fn wait(
+        &mut self,
+        conn: &mut Conn,
+        deadline: Instant,
+    ) -> Result<Option<(i64, Reply)>, ApiError> {
         loop {
+            // Continuously ready notifications or duplicates must not defer the deadline.
+            if Instant::now() >= deadline {
+                return Ok(None);
+            }
             let packet = match tokio::time::timeout_at(
                 deadline,
                 conn.recv(&mut self.redaction, self.apps.is_some()),
@@ -267,21 +269,15 @@ impl Driver<'_> {
             .await
             {
                 Ok(packet) => packet?.ok_or_else(|| ApiError::mcp("closed"))?,
-                Err(_) if may_timeout => return Ok(None),
-                Err(_) => return Err(ApiError::network("timeout")),
+                Err(_) => return Ok(None),
             };
-            if let Some((rpc, reply)) = self.dispatch(conn, packet).await? {
-                if rpc == id {
-                    return Ok(Some(reply));
-                }
-                if id != INIT || rpc != PROBE {
-                    return Err(ApiError::mcp("protocol"));
-                }
+            if let Some(reply) = self.dispatch(conn, packet).await? {
+                return Ok(Some(reply));
             }
         }
     }
 
-    async fn initialize(&mut self, conn: &mut Conn) -> Result<(), ApiError> {
+    async fn negotiate(&mut self, conn: &mut Conn) -> Result<Value, ApiError> {
         self.send(
             conn,
             &wire::request(
@@ -293,25 +289,63 @@ impl Driver<'_> {
             ),
         )
         .await?;
-        let mut result = match self.wait(conn, PROBE).await? {
-            Some(Ok(result)) => result,
-            Some(Err(error)) if wire::modern_error(error.code) => {
-                return Err(ApiError::mcp(if error.code == -32022 {
-                    "protocol_version"
-                } else {
-                    "protocol"
-                }));
+        let stdio = matches!(conn, Conn::Stdio(_));
+        let mut deadline = Instant::now()
+            + if stdio {
+                Duration::from_secs(3)
+            } else {
+                super::REQUEST_TIMEOUT
+            };
+        let mut probe_pending = true;
+        let mut init_refused = false;
+        loop {
+            match self.wait(conn, deadline).await? {
+                // Only a silent stdio probe remains eligible during initialize.
+                // A second reply to an already answered probe cannot change the mode.
+                Some((PROBE, _)) if !probe_pending => continue,
+                Some((PROBE, Ok(result))) => {
+                    self.modern = true;
+                    return Ok(result);
+                }
+                Some((PROBE, Err(error))) => {
+                    probe_pending = false;
+                    if wire::modern_error(error.code) {
+                        return Err(ApiError::mcp(if error.code == -32022 {
+                            "protocol_version"
+                        } else {
+                            "protocol"
+                        }));
+                    }
+                    if init_refused {
+                        return Err(ApiError::mcp("initialize"));
+                    }
+                    if !self.modern {
+                        continue;
+                    }
+                }
+                Some((INIT, _)) if init_refused => continue,
+                Some((INIT, Err(_))) if !self.modern && probe_pending => {
+                    // The legacy request raced a delayed stdio probe. Wait
+                    // for that probe once, using the same absolute deadline.
+                    init_refused = true;
+                    continue;
+                }
+                Some((INIT, reply)) if !self.modern => {
+                    return reply.map_err(|_| ApiError::mcp("initialize"));
+                }
+                Some(_) => return Err(ApiError::mcp("protocol")),
+                None if stdio && self.modern => {}
+                None => return Err(ApiError::network("timeout")),
             }
-            _ => {
-                self.modern = false;
-                self.send(conn, &wire::initialize(self.apps.is_some()))
-                    .await?;
-                self.wait(conn, INIT)
-                    .await?
-                    .and_then(Result::ok)
-                    .ok_or_else(|| ApiError::mcp("initialize"))?
-            }
-        };
+            self.modern = false;
+            self.send(conn, &wire::initialize(self.apps.is_some()))
+                .await?;
+            deadline = Instant::now() + super::REQUEST_TIMEOUT;
+        }
+    }
+
+    async fn initialize(&mut self, conn: &mut Conn) -> Result<(), ApiError> {
+        let mut result = self.negotiate(conn).await?;
         if self.apps.is_some() {
             Apps::mask(&mut result, &self.redaction.redactor);
         }

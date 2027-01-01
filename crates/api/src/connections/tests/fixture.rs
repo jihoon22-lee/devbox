@@ -101,6 +101,9 @@ impl Peer {
                                                 out["status"]["message"]=json!({"messageId":"later","role":"ROLE_AGENT","parts":[{"text":"new-sensitive-value-1"}]});
                                             }
                                             if scenario==2{out["contextId"]=json!("another-thread");}
+                                            if scenario==10 && sent.is_some() {
+                                                out["status"]["state"]=json!("TASK_STATE_WORKING");
+                                            }
                                             if let Some(sent)=sent && scenario==0{
                                                 let id=&sent["params"]["message"]["messageId"];
                                                 out["status"]["state"]=json!("TASK_STATE_COMPLETED");
@@ -109,6 +112,8 @@ impl Peer {
                                             }
                                             json!({"jsonrpc":"2.0","id":payload["id"],"result":out}).to_string()
                                         }
+                                        Some("SendMessage") if scenario==10=>json!({"jsonrpc":"2.0","id":payload["id"],"result":{"task":{"id":"q","contextId":"thread","status":{"state":"TASK_STATE_WORKING"}}}}).to_string(),
+                                        Some("CancelTask") if scenario==10=>json!({"jsonrpc":"2.0","id":payload["id"],"result":{"id":"q","contextId":"thread","status":{"state":"TASK_STATE_CANCELED"}}}).to_string(),
                                         // A valid POST was received but its response was lost.
                                         Some("SendMessage")=>String::new(),
                                         _=>json!({"jsonrpc":"2.0","id":payload["id"],"error":{"code":-32601,"message":"unsupported"}}).to_string(),

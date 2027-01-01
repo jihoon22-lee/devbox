@@ -179,8 +179,15 @@ it("tool_calls_wait_for_ready_and_send_arguments_verbatim", async () => {
   await user.click(screen.getByRole("button", { name: "도구 호출" }));
   const call = session.sent[1] as Extract<McpInput, { type: "call" }>;
   expect(call).toMatchObject({ type: "call", name: "echo", argumentsJson: '{"text":  "hi",  "n":1}' });
-  act(() => session.emit({ type: "result", id: call.id, json: '{"content":[{"type":"text","text":"echoed"}]}' }));
+  act(() =>
+    session.emit({
+      type: "result",
+      id: call.id,
+      json: '{"content":[{"type":"text","text":"echoed"}],"structuredContent":{"ticketId":9007199254740993}}',
+    }),
+  );
   expect(await screen.findByRole("region", { name: "MCP 결과" })).toHaveTextContent("echoed");
+  expect(screen.getByRole("region", { name: "MCP 결과" })).toHaveTextContent("9007199254740993");
   await user.click(screen.getByRole("button", { name: "연결 닫기" }));
   expect(session.closed).toBe(true);
   expect(document.querySelector("[data-live]")).toBeNull();

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { McpViewEvent, McpViewInput } from "../../../../../rpc/gen/rpc";
 import { ViewHost, type ViewState } from "./host";
-import type { ViewSession } from "./link";
+import { ViewLink, type ViewSession } from "./link";
 import type { NativeEvent, WindowAction } from "./native";
 
 const uri = "ui://page";
@@ -26,7 +26,7 @@ const flush = async () => {
   await vi.advanceTimersByTimeAsync(1);
 };
 
-function setup() {
+function setup(wire?: ViewSession) {
   const actions: WindowAction[] = [];
   const messages: Record<string, unknown>[] = [];
   let receive = (e: NativeEvent) => {
@@ -71,7 +71,7 @@ function setup() {
     },
   };
   const states: ViewState[] = [];
-  const host = new ViewHost(link, { open, action }, payload, (s) => states.push(s));
+  const host = new ViewHost(wire ?? link, { open, action }, payload, (s) => states.push(s));
   const send = async (data: unknown) => {
     receive({ type: "message", json: JSON.stringify(data) });
     await flush();
@@ -109,6 +109,86 @@ function setup() {
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
+
+it("declines a view that would change an integer in the original input or structured result", async () => {
+  for (const field of ["inputJson", "resultJson"]) {
+    const f = setup();
+    f.ask.mockResolvedValueOnce({ ...app, [field]: '{"body":[{"ticketId":9007199254740993}]}' });
+    f.start();
+    await flush();
+    expect(f.open).not.toHaveBeenCalled();
+    expect(f.state.phase).toBe("failed");
+    expect(f.commands().filter((a) => a.type === "close")).toHaveLength(1);
+  }
+  const supported = setup();
+  supported.ask.mockResolvedValueOnce({ ...app, inputJson: '{"upper":9007199254740991,"id":"9007199254740993"}' });
+  await supported.ready();
+  expect(supported.messages[2]).toMatchObject({
+    method: "ui/notifications/tool-input",
+    params: { arguments: { upper: Number.MAX_SAFE_INTEGER, id: "9007199254740993" } },
+  });
+});
+
+it("a large number in an acknowledged follow-up closes the view without reporting a lost delivery", async () => {
+  const f = setup();
+  await f.ready();
+  await f.send(call);
+  f.ask.mockResolvedValueOnce({
+    type: "result",
+    view: key,
+    json: '{"structuredContent":{"ticketId":9007199254740993}}',
+  });
+  f.host.decide(f.state.prompt!, true);
+  await flush();
+  expect(f.state.phase).toBe("failed");
+  expect(f.state.notice).toContain("JSON");
+  expect(f.state.uncertain).toBe(false);
+  expect(f.messages.some((m) => m.id === 21)).toBe(false);
+  expect(f.commands().filter((a) => a.type === "approve")).toHaveLength(1);
+  expect(f.actions.at(-1)).toEqual({ type: "close" });
+});
+
+it.each([
+  [-32602, false],
+  [-32001, true],
+] as const)(
+  "a refusal and view closure in the same batch preserve the wire outcome for code %i",
+  async (code, uncertain) => {
+    let n = 0;
+    const link: ViewLink = new ViewLink(
+      () => String(++n),
+      (input) => {
+        if (input.type !== "view") throw new Error("unexpected cancellation");
+        const { id, action } = input;
+        if (action.type === "open") link.consume({ type: "view", id, event: app });
+        if (action.type === "prepare")
+          link.consume({
+            type: "view",
+            id,
+            event: {
+              type: "approval",
+              name: action.name,
+              argumentsJson: action.argumentsJson,
+              view: key,
+              expect: "once",
+            },
+          });
+        if (action.type === "approve") {
+          link.consume({ type: "error", id, code, message: "tool_list_changed" });
+          link.consume({ type: "view", id: "", event: { type: "closed", view: key } });
+        }
+      },
+    );
+    const f = setup(link);
+    await f.ready();
+    await f.send(call);
+    f.host.decide(f.state.prompt!, true);
+    await vi.advanceTimersByTimeAsync(1250);
+    expect(f.state.phase).toBe("failed");
+    expect(f.state.uncertain).toBe(uncertain);
+    expect(f.actions.at(-1)).toEqual({ type: "close" });
+  },
+);
 
 it("initializes only a bound resource; no tool input before initialized", async () => {
   const f = setup();
@@ -185,6 +265,23 @@ it("does not offer an approval if arguments or label changed in transit", async 
   expect(f.state.prompt).toBeUndefined();
   expect(f.commands().some((a) => a.type === "approve")).toBe(false);
   expect(f.state.phase).toBe("failed");
+});
+it("discards a grant refused as busy before dispatch and needs a new confirmation", async () => {
+  const f = setup();
+  await f.ready();
+  await f.send(call);
+  const original = f.state.prompt!;
+  f.ask.mockRejectedValueOnce(new Error("view_busy"));
+  f.host.decide(original, true);
+  await flush();
+  expect(f.state.phase).toBe("ready");
+  expect(f.state.uncertain).toBe(false);
+  expect(f.commands().at(-1)).toEqual({ type: "dismiss", view: key, expect: "review-only" });
+  expect(f.actions.at(-1)).toEqual({ type: "visible", show: true });
+  f.host.decide(original, true);
+  expect(f.commands().filter((c) => c.type === "approve")).toHaveLength(1);
+  await f.send({ ...call, id: 22 });
+  expect(f.state.prompt).toMatchObject({ kind: "tool", name: "mark" });
 });
 
 it("supports same-connection reads, bounded resizing, and draft consent without forwarding unknown methods", async () => {

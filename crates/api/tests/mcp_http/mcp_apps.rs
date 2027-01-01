@@ -30,6 +30,8 @@ enum Mode {
     Notification,
     RejectedSibling,
     Nested,
+    HoldNext,
+    RefuseList(Option<i64>),
 }
 
 #[derive(Default)]
@@ -85,6 +87,11 @@ impl Peer {
             .push(msg.clone());
         let mut reply = json!({"jsonrpc":"2.0","id":msg["id"]});
         let mode = *self.mode.lock().expect("read the fixture response mode");
+        if let Mode::RefuseList(code) = mode
+            && msg["method"] == "tools/list"
+        {
+            return review::refuse_list(reply, code);
+        }
         let mut caps = json!({"tools":{"listChanged":true},"resources":{}});
         if mode == Mode::Nested {
             caps["extra"] = json!({"token":"fixture-secret"});
@@ -137,6 +144,12 @@ impl Peer {
                 Some(data)
             }
             "tools/call" => match mode {
+                Mode::HoldNext if msg["params"]["name"] == "next" => {
+                    *self.mode.lock().expect("hold just one call") = Mode::Normal;
+                    self.checking.notify_one();
+                    self.resume.notified().await;
+                    Some(json!({"content":[]}))
+                }
                 Mode::Large => Some(
                     json!({"content":[{"type":"text","text":"a".repeat(1_200_000)}],
                         "structuredContent":{"samples":vec![1;16_385]}}),

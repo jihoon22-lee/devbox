@@ -126,7 +126,7 @@ export interface McpResult {
 }
 export type Pending = (
   | { kind: "list"; what: McpList; append?: boolean }
-  | { kind: "call"; label: string; viewUri?: string; view?: string }
+  | { kind: "call"; label: string; viewUri?: string; view?: string; toolName?: string }
 ) & {
   cancelling?: boolean;
 };
@@ -228,7 +228,7 @@ export function busy(state: McpState, pending: Pending) {
     entries.some((p) =>
       p.kind === "list"
         ? pending.kind === "list" && pending.what === p.what
-        : pending.kind === "call" && pending.label === p.label,
+        : pending.kind === "call" && (pending.toolName ?? pending.label) === (p.toolName ?? p.label),
     )
   );
 }
@@ -262,9 +262,11 @@ export function noteViewCall(state: McpState, input: McpInput): McpState | null 
     const pending = state.pending[input.id];
     return pending?.kind === "call" && pending.view ? applyMcp(state, { type: "cancelled", id: input.id }) : state;
   }
-  if (input.type !== "view" || input.action.type !== "approve") return state;
-  const call: Pending = { kind: "call", label: "MCP 앱 · " + input.action.name, view: input.action.view };
+  if (input.type !== "view" || (input.action.type !== "approve" && input.action.type !== "prepare")) return state;
+  const { name, view } = input.action;
+  const call: Pending = { kind: "call", label: "MCP 앱 · " + name, toolName: name, view };
   if (state.status !== "ready" || busy(state, call) || state.pending[input.id]) return null;
+  if (input.action.type === "prepare") return state;
   return { ...state, pending: { ...state.pending, [input.id]: call } };
 }
 

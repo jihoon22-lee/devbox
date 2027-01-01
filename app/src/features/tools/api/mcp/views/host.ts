@@ -271,7 +271,9 @@ export class ViewHost {
   }
   private async execute(job: Job, action: McpViewInput) {
     try {
-      const reply = await this.link.ask(action, job.abort.signal);
+      const reply = await this.link.ask(action, job.abort.signal, () => {
+        job.dispatched = false;
+      });
       if (!this.current(job)) return;
       if (reply.view !== this.binding?.view) return this.finish(new Error("view_stale"));
       if (action.type === "prepare") {
@@ -286,13 +288,21 @@ export class ViewHost {
         return void this.confirm(job, { kind: "tool", name: action.name, argumentsJson: action.argumentsJson });
       }
       if (reply.type !== "result") throw new Error("view_protocol");
+      job.dispatched = false;
       const result = parseObject(reply.json);
       this.complete(job, action.type === "dismiss" ? error(job.id, -32000, "Declined") : ok(job.id, result));
     } catch (e) {
       if (!this.current(job)) return;
+      if (action.type === "approve" && e instanceof Error && e.message === "view_busy") {
+        // Only a pre-dispatch refusal can return view_busy. A local refusal
+        // did not reach the daemon, so explicitly discard the unused grant.
+        job.dispatched = false;
+        const { view, expect } = action;
+        void this.link.ask({ type: "dismiss", view, expect }).catch(() => {});
+      }
       if (
         e instanceof Error &&
-        ["view_stale", "view_session", "tool_list_changed", "view_approval"].includes(e.message)
+        ["view_stale", "view_session", "tool_list_changed", "view_approval", "view_number"].includes(e.message)
       ) {
         if (e.message === "view_approval") job.dispatched = false;
         return this.finish(e);
