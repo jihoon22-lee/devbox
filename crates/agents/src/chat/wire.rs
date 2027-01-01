@@ -58,6 +58,10 @@ pub struct ChatConversation {
     pub requests: Vec<u64>,
     pub queue: ChatQueue,
     pub failure: Option<ChatFailure>,
+    /// Review the target in a new task before starting the tool again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub needs_new_task: bool,
     pub chosen: ChosenSettings,
     /// What the tool says it uses. This, not `chosen`, is the present value on the screen.
     pub reported: ReportedSettings,

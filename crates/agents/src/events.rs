@@ -1,9 +1,45 @@
 use crate::{
     AgentsAttentionTopic, AgentsChangedTopic,
+    hooks::HookSource,
     model::{AgentTask, AgentsAttention, AgentsChanged, Attention, PreviousIdleAttention},
     state::{self, AgentEvent, AgentState},
 };
 use devbox_core::Hub;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Announcement {
+    Normal,
+    Claude,
+    Deferred,
+}
+impl Announcement {
+    pub(crate) fn for_hook(source: HookSource, events: &[AgentEvent]) -> Self {
+        match source {
+            HookSource::Claude => Self::Claude,
+            // pi can ask about trust even in an already trusted folder and go on at once.
+            HookSource::Pi
+                if events.iter().any(|event| {
+                    matches!(event, AgentEvent::NeedsInput { message }
+                    if message == crate::plugin_event::PI_TRUST_COPY)
+                }) =>
+            {
+                Self::Deferred
+            }
+            _ => Self::Normal,
+        }
+    }
+
+    /// Claude can replace a live approval with another approval or a teammate's
+    /// question. Only approvals have a tool ending to track in memory.
+    pub(crate) fn renewed(self, task: &AgentTask, previous: u64) -> bool {
+        self == Self::Claude
+            && task.state == AgentState::Waiting
+            && task
+                .attention
+                .as_ref()
+                .is_some_and(|a| a.kind == "input" && a.seq.is_some_and(|seq| seq != previous))
+    }
+}
 
 pub(crate) fn changed_id(hub: &Hub, id: &str, rev: u64) {
     hub.publish::<AgentsChangedTopic>(
@@ -96,6 +132,12 @@ pub(crate) fn apply_event(t: &mut AgentTask, event: &AgentEvent, now: i64) -> bo
     if let AgentEvent::SessionStarted { session_id } = event
         && t.session_id.as_ref() != Some(session_id)
     {
+        // A late session id advances activity, but the old wait still owns its snooze.
+        if t.state == AgentState::Waiting
+            && let Some(note) = &mut t.attention
+        {
+            note.seq.get_or_insert(t.activity_seq);
+        }
         t.session_id = Some(session_id.clone());
         updated = true;
     }
@@ -111,6 +153,19 @@ pub(crate) fn apply_event(t: &mut AgentTask, event: &AgentEvent, now: i64) -> bo
         t.reason = Some(crate::claude_recovery::REASON.into());
         updated = true;
     }
+    // A Stop settles even a live request. Only an actual reply is a result.
+    let answer = match event {
+        AgentEvent::TurnComplete { message } => message.as_deref().filter(|s| !s.trim().is_empty()),
+        _ => None,
+    };
+    // A repeated empty Stop is not another turn and must not hide the last answer.
+    if previous_state == AgentState::Idle
+        && matches!(event, AgentEvent::TurnComplete { .. })
+        && answer.is_none()
+        && t.attention.as_ref().is_some_and(|a| a.kind == "idle")
+    {
+        return false;
+    }
     let message = match event {
         AgentEvent::ClaudeConversationMissing { .. } => {
             Some(crate::claude_recovery::MESSAGE.into())
@@ -118,11 +173,9 @@ pub(crate) fn apply_event(t: &mut AgentTask, event: &AgentEvent, now: i64) -> bo
         AgentEvent::NeedsInput { message } if t.state == AgentState::Waiting => {
             Some(crate::limits::attention_message(message))
         }
-        AgentEvent::TurnComplete { message } if t.state == AgentState::Idle => {
-            Some(crate::limits::attention_message(
-                message.as_deref().unwrap_or("다음 지시를 기다립니다"),
-            ))
-        }
+        AgentEvent::TurnComplete { .. } if t.state == AgentState::Idle => Some(
+            crate::limits::attention_message(answer.unwrap_or("다음 지시를 기다립니다")),
+        ),
         AgentEvent::OutputWaiting { reason } if t.state == AgentState::Waiting => Some(
             reason
                 .as_deref()
@@ -142,9 +195,15 @@ pub(crate) fn apply_event(t: &mut AgentTask, event: &AgentEvent, now: i64) -> bo
             PreviousIdleAttention::Notice {
                 message,
                 at_ms,
+                kind,
                 seq,
             } => Some(Attention {
-                kind: "idle".into(),
+                kind: match kind.as_deref() {
+                    None | Some("idle") => "idle",
+                    Some(k @ ("estimatedIdle" | "standby")) => k,
+                    _ => return None,
+                }
+                .into(),
                 message,
                 at_ms,
                 seq,
@@ -162,7 +221,7 @@ pub(crate) fn apply_event(t: &mut AgentTask, event: &AgentEvent, now: i64) -> bo
             AgentState::Waiting if matches!(event, AgentEvent::OutputWaiting { .. }) => "output",
             AgentState::Waiting => "input",
             AgentState::Idle if matches!(event, AgentEvent::ScreenIdle) => "estimatedIdle",
-            AgentState::Idle if matches!(event, AgentEvent::Standby) => "standby",
+            AgentState::Idle if answer.is_none() => "standby",
             AgentState::Idle => "idle",
             _ => "failed",
         };
@@ -180,6 +239,7 @@ pub(crate) fn apply_event(t: &mut AgentTask, event: &AgentEvent, now: i64) -> bo
                 Some(a) => PreviousIdleAttention::Notice {
                     message: a.message,
                     at_ms: a.at_ms,
+                    kind: (a.kind != "idle").then_some(a.kind),
                     seq: a.seq,
                 },
                 None => PreviousIdleAttention::Absent,

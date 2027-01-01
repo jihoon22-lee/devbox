@@ -429,10 +429,8 @@ fn only_an_unsent_followup_releases_a_held_first_report() {
                 let mut rx = f.svc.hub.subscribe(crate::AgentsAttentionTopic::NAME);
                 fail_tmux(Some(operation));
                 let result = while_pending(&f, operation, async {
-                    f.svc
-                        .event(report(&f, "primary", "previous"))
-                        .await
-                        .expect("previous");
+                    let previous = report(&f, "primary", "previous");
+                    f.svc.event(previous).await.expect("previous");
                     assert_eq!(f.task().await.state, AgentState::Running);
                 })
                 .await;
@@ -443,6 +441,9 @@ fn only_an_unsent_followup_releases_a_held_first_report() {
                     assert!(after.follow_ups.is_empty());
                     assert_eq!((after.state, notices(&mut rx)), (AgentState::Idle, 1));
                     assert_eq!(after.attention.expect("notice").message, "previous");
+                    let inbox = f.svc.attention(Default::default()).await.expect("inbox");
+                    use crate::task_info::AttentionKind::Result;
+                    assert!(matches!(&inbox.items[..], [a] if a.kind == Result && a.unread));
                 } else {
                     assert!(matches!(
                         result,

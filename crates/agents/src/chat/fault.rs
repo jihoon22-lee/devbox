@@ -37,6 +37,8 @@ pub enum Fault {
     ChildPrepare,
     #[cfg(test)]
     BoundCheckout,
+    #[cfg(test)]
+    BoundChatLaunch,
     StopStored,
     BeforeLaunch,
     StartStored,
@@ -83,6 +85,8 @@ impl Fault {
             Self::ChildPrepare => "child.prepare",
             #[cfg(test)]
             Self::BoundCheckout => "start.bound_checkout",
+            #[cfg(test)]
+            Self::BoundChatLaunch => "start.bound_chat_launch",
             Self::StopStored => "stop.stored",
             Self::BeforeLaunch => "before.launch",
             Self::StartStored => "start.stored",

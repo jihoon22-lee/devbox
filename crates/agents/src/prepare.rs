@@ -185,14 +185,17 @@ impl AgentsService {
         once: Option<crate::chat::wire::TrustAnswer>,
         (launch_id, scope_generation, handover, guard): LaunchContext<'_>,
     ) -> PreparationResult {
-        let verify = async || {
+        let verify = async |checkout: Option<&str>| {
             if let Some(guard) = guard {
                 let (_, config) = project.ok_or(Fail::Domain(AgentsError::UnsafeWorktree))?;
                 guard.validate(self, profile, config).await?;
+                if let Some(id) = checkout {
+                    guard.confirm_folder(self, task, id).await?;
+                }
             }
             Ok::<(), Fail<AgentsError>>(())
         };
-        verify().await?;
+        verify(None).await?;
         let mut checkout = None;
         let approved_base = guard.map(crate::StartBinding::base);
         if let (Some((project, config)), Some(path), Some(branch)) =
@@ -244,8 +247,7 @@ impl AgentsService {
                 checkout = Some(crate::StartBinding::checkout(task)?);
                 #[cfg(test)]
                 self.at(crate::chat::fault::Fault::BoundCheckout).await;
-                verify().await?;
-                crate::StartBinding::confirm_folder(task, checkout.as_deref())?;
+                verify(checkout.as_deref()).await?;
             }
             self.check_bound_project(task, repo).await?;
             devbox_projects::config::copy_files(repo, Path::new(path), config.copy())
@@ -258,11 +260,24 @@ impl AgentsService {
         std::fs::create_dir(&data).map_err(|e| internal("reserve agent data", e))?;
         private_dir(&data).map_err(|e| internal("agent data permissions", e))?;
         if task.mode == AgentMode::Chat {
-            verify().await?;
-            crate::StartBinding::confirm_folder(task, checkout.as_deref())?;
+            verify(checkout.as_deref()).await?;
+            let bound = if let Some(guard) = guard {
+                let (_, setup) = project.ok_or(Fail::Domain(AgentsError::UnsafeWorktree))?;
+                Some(Box::new(crate::chat::launch::BoundOpening {
+                    guard: guard.clone(),
+                    setup: setup.clone(),
+                    checkout,
+                }))
+            } else {
+                None
+            };
+            let admitted = crate::chat::launch::Admission {
+                tool: tool.cloned(),
+                bound,
+            };
             // The actor starts the host, which runs the preparation commands.
             return self
-                .launch_prepared(&task.id, once, tool.cloned())
+                .launch_prepared(&task.id, once, admitted)
                 .await
                 .map_err(Into::into);
         }
@@ -325,8 +340,7 @@ impl AgentsService {
         // Keep the exact fresh identity even if tmux replies ambiguously or DB publication fails.
         let terminal_uuid = uuid::Uuid::new_v4();
         let terminal_id = format!("t{}", terminal_uuid.simple());
-        verify().await?;
-        crate::StartBinding::confirm_folder(task, checkout.as_deref())?;
+        verify(checkout.as_deref()).await?;
         let launched = self
             .terminal
             .create_internal_with_id(

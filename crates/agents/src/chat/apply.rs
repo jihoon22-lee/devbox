@@ -357,6 +357,7 @@ impl<'a, 't> Applying<'a, 't> {
                 Change::ConnectExpired => super::asker::expired(&mut self.chat.record),
                 Change::Entry(entry) => self.entry(entry)?,
                 Change::Tool { process } => {
+                    self.chat.record.bound_start_pending = false;
                     self.chat.record.started = true;
                     self.chat.record.tool_process = process;
                 }

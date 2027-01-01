@@ -12,6 +12,23 @@ const STOP_MS: i64 = 10_000;
 /// The same for an instruction that is neither confirmed nor answered with a turn.
 const SENDING_MS: i64 = 30_000;
 
+impl ChatRecord {
+    pub(super) fn needs_new_task(&self) -> bool {
+        self.bound_start_pending
+            && (self.failure.is_some()
+                || matches!(self.process, ChatProcess::Off | ChatProcess::Unknown))
+    }
+
+    /// The pending approval belongs to the first host alone. Attaching to it
+    /// can still recover its Started record after a daemon restart.
+    pub(super) fn check_reopen(&self) -> Result<()> {
+        if self.bound_start_pending {
+            return Err(AgentsError::ResumeUnavailable.into());
+        }
+        Ok(())
+    }
+}
+
 /// Once a turn has opened, elapsed time alone cannot tell us the work stopped.
 pub(super) fn timed_out_without_turn(since: i64, turn: bool, now_ms: i64) -> bool {
     !turn && now_ms.saturating_sub(since) > SENDING_MS

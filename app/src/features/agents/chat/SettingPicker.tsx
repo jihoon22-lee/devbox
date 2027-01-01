@@ -115,13 +115,13 @@ export function SettingPicker({
   setting: SettingKey;
 }): ReactNode {
   const view = useSettingView(feed, setting);
-  const unknown = useConversation(feed, (now) => now.process === "unknown");
+  const process = useConversation(feed, (now) => (now.needsNewTask ? "readOnly" : now.process));
   if (!view) return null;
-  // No instruction comes any more.
-  if (task.state === "closed") return <span>{`${SETTING[setting]}: ${view.now}`}</span>;
+  // Unmount Choices, including an open menu or permission question.
+  if (task.state === "closed" || process === "readOnly") return <span>{`${SETTING[setting]}: ${view.now}`}</span>;
   return (
     <>
-      {unknown ? (
+      {process === "unknown" ? (
         <span>{`${SETTING[setting]}: ${settingText(view)}`}</span>
       ) : (
         <Choices feed={feed} task={task} setting={setting} view={view} />

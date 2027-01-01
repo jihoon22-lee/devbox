@@ -50,6 +50,21 @@ test.each<[string, StatusInput, ChatStatus]>([
     { row: 4, actions: ["newTask"], compose: locked, primary: "status" },
   ],
   [
+    "a declined workspace launch cannot be reopened using its old setup",
+    at({ generation: 1, process: "off", needsNewTask: true }, { failed: true }),
+    { row: 4, actions: ["newTask"], compose: locked, primary: "status" },
+  ],
+  [
+    "the conversation can require a fresh approval before the task list catches up",
+    at({ process: "unknown", needsNewTask: true }),
+    { row: 4, actions: ["newTask"], compose: locked, primary: "status" },
+  ],
+  [
+    "a normal failed opening can still be reopened",
+    at({ process: "unknown", needsNewTask: false }, { failed: true }),
+    { row: 5, actions: ["reopen"], compose: locked, primary: "status" },
+  ],
+  [
     "failed",
     at({ failure: { type: "lost" } }, { failed: true }),
     { row: 5, actions: ["reopen"], compose: locked, primary: "status" },
@@ -238,6 +253,7 @@ test("a queue goes on only when nothing else has to be settled first", () => {
   expect(alone).toEqual(["trust"]);
   const first = { queue: { paused: "user" as const, direct: "q", items: [reserved] } };
   expect(resumable(conversation("c", first), false)).toBe(false);
+  expect(resumable(conversation("c", { ...paused("trust"), needsNewTask: true }), false)).toBe(false);
 });
 
 test.each(["on", "off"] as const)("a blocked opening has Continue with an empty queue while %s", (process) => {

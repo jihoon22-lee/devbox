@@ -323,7 +323,11 @@ compacting: number | null,
 /**
  * The positions of the open requests, oldest first.
  */
-requests: Array<number>, queue: ChatQueue, failure: ChatFailure | null, chosen: ChosenSettings, 
+requests: Array<number>, queue: ChatQueue, failure: ChatFailure | null, 
+/**
+ * Review the target in a new task before starting the tool again.
+ */
+needsNewTask?: boolean, chosen: ChosenSettings, 
 /**
  * What the tool says it uses. This, not `chosen`, is the present value on the screen.
  */
@@ -1597,7 +1601,7 @@ export type PressureLine = { avg10: number, avg60: number, avg300: number, total
 export type PreviewFile = { key: DocKey, text?: string, };
 export type PreviewInsert = { place: InsertPlace, text: string, sources: Array<InsertSource>, };
 export type PreviewRow = { path: string, database: ShownDatabase | null, };
-export type PreviousIdleAttention = "absent" | { "notice": { message: string, atMs: number, seq?: number, } };
+export type PreviousIdleAttention = "absent" | { "notice": { message: string, atMs: number, kind?: string, seq?: number, } };
 export type PrivacyRules = { 
 /**
  * Exact process names (case-insensitive). A match drops the session.

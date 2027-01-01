@@ -220,15 +220,22 @@ fn a_wait_with_more_approvals_than_the_cap_fails_closed() {
         .collect();
     // Up to the cap, every approval is recorded and the last ending resumes the wait.
     let mut h = Hooks::new();
-    for input in &inputs[..CAP] {
+    h.send(call("PermissionRequest", None, "Bash", &inputs[0]));
+    h.send(notification());
+    let mut original = h.task.attention.clone().expect("first request");
+    for input in &inputs[1..CAP] {
         h.send(call("PermissionRequest", None, "Bash", input));
     }
-    for input in &inputs[1..CAP] {
+    for input in &inputs[1..CAP - 1] {
         assert!(!h.send(call("PostToolUse", None, "Bash", input)));
     }
+    assert!(h.send(call("PostToolUse", None, "Bash", &inputs[CAP - 1])));
+    original.seq = Some(h.task.activity_seq);
+    assert_eq!(h.task.attention, Some(original));
+    assert_eq!(h.state(), AgentState::Waiting);
     assert!(h.send(call("PostToolUse", None, "Bash", &inputs[0])));
     assert_eq!(h.state(), AgentState::Running);
-    // One distinct approval more drops the record, and no ending resumes the wait.
+    // Losing even one key to the cap makes the wait non-resumable.
     let mut h = Hooks::new();
     for input in &inputs {
         h.send(call("PermissionRequest", None, "Bash", input));

@@ -12,7 +12,7 @@
 //! when another requester waits for the user, or when more than [`MAX_KEYS`] distinct
 //! approvals are pending.
 use crate::{
-    model::AgentTask,
+    model::{AgentTask, Attention},
     service::{apply_event, now_ms},
     state::{AgentEvent, AgentState},
 };
@@ -94,13 +94,73 @@ fn write_json(value: &impl serde::Serialize, out: &mut Vec<u8>) {
     serde_json::to_writer(out, value).expect("JSON values serialize into memory");
 }
 
+struct Request {
+    key: ApprovalKey,
+    // Identical concurrent calls each need their own ending.
+    count: u32,
+    notice: Attention,
+}
+
 struct Pending {
     launch: String,
     /// The activity sequence the hook path last saw. Another launch, or any other
     /// change to the task, makes this record stale.
     seq: u64,
-    /// A count, so identical concurrent requests each need their own ending.
-    keys: HashMap<ApprovalKey, u32>,
+    /// A restart or an untracked request can leave older dialogs open. Later
+    /// keys still distinguish notifications, but cannot prove the wait is over.
+    complete: bool,
+    /// At most MAX_KEYS distinct calls, in the order first seen. The last is shown.
+    requests: Vec<Request>,
+}
+
+impl Pending {
+    fn repeat(&mut self, key: ApprovalKey) -> bool {
+        let Some(request) = self.requests.iter_mut().find(|r| r.key == key) else {
+            return false;
+        };
+        if let Some(count) = request.count.checked_add(1) {
+            request.count = count;
+        } else {
+            self.complete = false;
+        }
+        true
+    }
+
+    fn remember(&mut self, key: ApprovalKey, notice: Attention) {
+        if self.requests.len() == MAX_KEYS {
+            self.complete = false;
+            self.requests.clear();
+        }
+        self.requests.push(Request {
+            key,
+            count: 1,
+            notice,
+        });
+    }
+
+    fn finish(&mut self, key: ApprovalKey, task: &mut AgentTask) -> bool {
+        let Some(index) = self.requests.iter().position(|r| r.key == key) else {
+            return false;
+        };
+        let request = &mut self.requests[index];
+        request.count -= 1;
+        if request.count > 0 {
+            return false;
+        }
+        self.requests.remove(index);
+        if index != self.requests.len() {
+            return false;
+        }
+        if let Some(remaining) = self.requests.last_mut() {
+            // Reannounce in order while preserving the original request time and text.
+            task.activity_seq = task.activity_seq.wrapping_add(1);
+            remaining.notice.seq = Some(task.activity_seq);
+            task.attention = Some(remaining.notice.clone());
+            task.updated_ms = now_ms();
+            return true;
+        }
+        self.complete && apply_event(task, &AgentEvent::OutputResumed, now_ms())
+    }
 }
 
 /// Per-task pending approvals, held by the agents service.
@@ -119,52 +179,83 @@ impl Approvals {
         events: Vec<AgentEvent>,
     ) -> bool {
         let mut pending = self.pending();
-        if pending.get(&task.id).is_some_and(|wait| {
-            wait.launch != launch
-                || wait.seq != task.activity_seq
-                || task.state != AgentState::Waiting
-        }) {
+        if matches!(approval, Some(Approval::Untracked))
+            || matches!(approval, Some(Approval::Requested(_))) && events.is_empty()
+            || pending.get(&task.id).is_some_and(|wait| {
+                wait.launch != launch
+                    || wait.seq != task.activity_seq
+                    || task.state != AgentState::Waiting
+            })
+        {
             pending.remove(&task.id);
         }
-        // A request records its approval only if it begins the wait or joins a wait
-        // whose approvals are all recorded.
-        let tracked = task.state != AgentState::Waiting || pending.contains_key(&task.id);
         let mut changed = false;
         for event in events {
-            // A finished tool call resumes only a wait whose last approval it was.
-            if event == AgentEvent::OutputResumed {
-                let Some(Approval::Finished(key)) = approval else {
-                    continue;
-                };
-                if !finish(&mut pending, &task.id, &key) {
-                    continue;
+            if let AgentEvent::NeedsInput { message } = &event {
+                match approval {
+                    Some(Approval::Requested(key)) => {
+                        let complete = task.state != AgentState::Waiting;
+                        if let Some(wait) = pending.get_mut(&task.id) {
+                            if wait.repeat(key) {
+                                continue;
+                            }
+                            // Only a known different key always interrupts a snooze.
+                            task.attention = None;
+                        }
+                        changed |= apply_event(task, &event, now_ms());
+                        if task.state == AgentState::Waiting
+                            && let Some(note) = &task.attention
+                        {
+                            let wait = pending.entry(task.id.clone()).or_insert_with(|| Pending {
+                                launch: launch.into(),
+                                seq: task.activity_seq,
+                                complete,
+                                requests: Vec::new(),
+                            });
+                            wait.remember(key, note.clone());
+                        }
+                        continue;
+                    }
+                    // Claude's permission_prompt can refine the text of an
+                    // already recorded dialog. Keep its original identity.
+                    None if task.state == AgentState::Waiting => {
+                        let Some(note) = task.attention.as_mut().filter(|n| n.kind == "input")
+                        else {
+                            changed |= apply_event(task, &event, now_ms());
+                            continue;
+                        };
+                        let copy = crate::limits::attention_message(message);
+                        if note.message != copy {
+                            note.seq.get_or_insert(task.activity_seq);
+                            note.message = copy;
+                            if let Some(request) = pending
+                                .get_mut(&task.id)
+                                .and_then(|wait| wait.requests.last_mut())
+                            {
+                                request.notice = note.clone();
+                            }
+                            task.updated_ms = now_ms();
+                            task.activity_seq = task.activity_seq.wrapping_add(1);
+                            changed = true;
+                        }
+                        continue;
+                    }
+                    _ => {}
                 }
+            }
+            if event == AgentEvent::OutputResumed {
+                if let Some(Approval::Finished(key)) = approval
+                    && let Some(wait) = pending.get_mut(&task.id)
+                {
+                    changed |= wait.finish(key, task);
+                }
+                continue;
             }
             changed |= apply_event(task, &event, now_ms());
         }
         if task.state != AgentState::Waiting {
             pending.remove(&task.id);
             return changed;
-        }
-        match approval {
-            Some(Approval::Requested(key)) if tracked => {
-                let wait = pending.entry(task.id.clone()).or_insert_with(|| Pending {
-                    launch: launch.into(),
-                    seq: task.activity_seq,
-                    keys: HashMap::new(),
-                });
-                if wait.keys.len() >= MAX_KEYS && !wait.keys.contains_key(&key) {
-                    pending.remove(&task.id);
-                    return changed;
-                }
-                let count = wait.keys.entry(key).or_default();
-                *count = count.saturating_add(1);
-            }
-            Some(Approval::Untracked) => {
-                pending.remove(&task.id);
-                return changed;
-            }
-            _ => {}
         }
         if let Some(wait) = pending.get_mut(&task.id) {
             wait.seq = task.activity_seq;
@@ -177,26 +268,10 @@ impl Approvals {
     }
     /// Whether the task has a record, possibly stale. Without one no ending can resume.
     pub(crate) fn has_pending(&self, id: &str) -> bool {
-        self.pending().contains_key(id)
+        self.pending()
+            .get(id)
+            .is_some_and(|wait| !wait.requests.is_empty())
     }
-}
-
-fn finish(pending: &mut HashMap<String, Pending>, id: &str, key: &ApprovalKey) -> bool {
-    let Some(wait) = pending.get_mut(id) else {
-        return false;
-    };
-    let Some(count) = wait.keys.get_mut(key) else {
-        return false;
-    };
-    *count -= 1;
-    if *count == 0 {
-        wait.keys.remove(key);
-    }
-    let last = wait.keys.is_empty();
-    if last {
-        pending.remove(id);
-    }
-    last
 }
 
 #[cfg(test)]

@@ -74,7 +74,10 @@ function useActions(feed: Feed, task: AgentTask, popout: boolean | undefined, ac
     attempt(`reopen:${generation}`, async () => {
       const reopened = await ask.run(
         "재연결",
-        (answers) => reopen.mutateAsync({ id, generation, ...answers }),
+        async (answers) => {
+          if (feed.conversation()?.needsNewTask) return;
+          return reopen.mutateAsync({ id, generation, ...answers });
+        },
         ownWorktree(task),
       );
       if (!reopened) return;
@@ -155,14 +158,18 @@ function useActions(feed: Feed, task: AgentTask, popout: boolean | undefined, ac
   };
 }
 
-/**
- * What the tool of an open conversation is doing or why it cannot go on, and what can be done about it. Nothing
- * while it rests.
- */
-export function StatusLine({ task, feed, popout }: { task: AgentTask; feed: Feed; popout?: boolean }): ReactNode {
+type Props = { task: AgentTask; feed: Feed; popout?: boolean };
+
+/** Cancel open reconnect questions if the daemon requires a fresh approval. */
+export function StatusLine(props: Props): ReactNode {
+  const chat = useConversation(props.feed);
+  return <Line key={chat?.needsNewTask ? "newTask" : "current"} {...props} chat={chat} />;
+}
+
+/** What the tool is doing or why it cannot go on, and what can be done about it. */
+function Line({ task, feed, popout, chat }: Props & { chat: ReturnType<Feed["conversation"]> }): ReactNode {
   const status = useChatStatus(feed, task);
   const { row, actions, primary } = status;
-  const chat = useConversation(feed);
   const preparing = usePreparing(feed);
   const children = useChildren(task.id, !!chat?.delegates && actions.includes("stop"));
   const profiles = useRpcQuery("agents.profiles", {}).data?.items;

@@ -250,6 +250,7 @@ impl AgentsService {
                 .map(|family| tool_name(family, &profile.id))
                 .unwrap_or_default(),
             process: ChatProcess::Starting,
+            bound_start_pending: guard.is_some(),
             chosen,
             prepare: project
                 .as_ref()

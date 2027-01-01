@@ -305,6 +305,10 @@ pub struct ChatRecord {
     pub tokens: Option<TokenCount>,
     pub version: Option<String>,
     pub failure: Option<ChatFailure>,
+    /// An approved first start cannot be repeated without its in-memory approval.
+    /// Only the host's Started record releases this restriction.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) bound_start_pending: bool,
     /// Preparation commands that have not finished successfully yet.
     pub prepare: Vec<String>,
     /// The real path this generation opened.

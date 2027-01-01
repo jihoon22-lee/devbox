@@ -389,6 +389,11 @@ impl AgentsService {
                         store::put_binding(tx, &id, &binding)?;
                     }
                     store::put(tx, &task)?;
+                    // A failed load may have released a verified earlier turn.
+                    // A restored notice alone has no new receipt.
+                    if codex == Some(true) {
+                        crate::inbox::terminal_result(tx, &task)?;
+                    }
                     let announce = codex.unwrap_or(task.state != previous);
                     Ok(Ok((task, announce, codex == Some(true))))
                 },
@@ -438,10 +443,11 @@ fn finish_row(
                 true => first_instruction::LEFT_IN_BOX,
                 false => first_instruction::NOT_SEEN,
             };
-            let left = AgentEvent::TurnComplete {
-                message: Some(notice.into()),
-            };
-            apply_event(task, &left, now_ms());
+            if apply_event(task, &AgentEvent::Standby, now_ms())
+                && let Some(ready) = &mut task.attention
+            {
+                ready.message = notice.into();
+            }
         }
         task.updated_ms = now_ms();
         return true;

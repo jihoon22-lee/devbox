@@ -65,9 +65,23 @@ impl StartBinding {
         Ok(id)
     }
 
-    pub(crate) fn confirm_folder(task: &AgentTask, id: Option<&str>) -> Result<()> {
-        if let Some(id) = id
-            && !same_folder(Path::new(&task.workdir), id)
+    pub(crate) async fn confirm_folder(
+        &self,
+        svc: &AgentsService,
+        task: &AgentTask,
+        id: &str,
+    ) -> Result<()> {
+        if !same_folder(Path::new(&task.workdir), id) {
+            return Err(AgentsError::UnsafeWorktree.into());
+        }
+        let (project, folder, branch) = svc.owned_worktree(task).await?;
+        if project.path != self.path || !same_folder(&folder, id) {
+            return Err(AgentsError::UnsafeWorktree.into());
+        }
+        let (active, head) = checkout_head(&folder).await?;
+        if active.as_deref() != Some(branch.as_str())
+            || head != self.base
+            || !same_folder(&folder, id)
         {
             return Err(AgentsError::UnsafeWorktree.into());
         }
@@ -148,6 +162,17 @@ impl StartBinding {
     }
 }
 
+/// A worktree's base branch can differ from the checkout supplying its local files.
+async fn checkout_head(dir: &Path) -> Result<(Option<String>, String)> {
+    let branch = devbox_git::current_branch(dir)
+        .await
+        .map_err(|_| AgentsError::UnsafeWorktree)?;
+    let head = devbox_git::run::resolve(dir, "HEAD")
+        .await
+        .map_err(|_| AgentsError::UnsafeWorktree)?;
+    Ok((branch, head))
+}
+
 async fn environment(
     svc: &AgentsService,
     setup: &SetupSnapshot,
@@ -173,15 +198,6 @@ async fn environment(
     let checkout = devbox_git::verification::root_identity(dir)
         .await
         .ok_or(AgentsError::UnsafeWorktree)?;
-    if project_target
-        && devbox_git::current_branch(dir)
-            .await
-            .map_err(|_| AgentsError::NoBaseBranch)?
-            .as_deref()
-            != Some(branch)
-    {
-        return Err(AgentsError::NoBaseBranch.into());
-    }
     if !project_target {
         crate::create::agent_slugs(dir, true).await?;
     }
@@ -226,6 +242,10 @@ async fn environment(
     } else {
         None
     };
+    let (active, head) = checkout_head(dir).await?;
+    if project_target && (active.as_deref() != Some(branch) || base != head) {
+        return Err(AgentsError::NoBaseBranch.into());
+    }
     if !same_folder(dir, &directory_id) {
         return Err(AgentsError::UnsafeWorktree.into());
     }
@@ -234,7 +254,7 @@ async fn environment(
         permission,
         &current.id,
         &current.path,
-        checkout,
+        (checkout, active, head),
         branch,
         &base,
         profile,

@@ -140,6 +140,26 @@ test("a cancelled question sends nothing more", async () => {
   expect(screen.getByRole("status")).toBeEmptyDOMElement();
 });
 
+test.each(["use", "without", "notAsked"] as const)("new tasks cannot reuse %s settings", async (folderSettings) => {
+  const chat = await mount({ folderSettings, process: "off", needsNewTask: true }, task({ state: "failed" }));
+  expect(screen.getByTitle("/home/me/work").parentElement).toHaveTextContent("devbox/fix");
+  if (folderSettings !== "notAsked") expect(chat.view.container).toHaveTextContent("이 폴더의 도구 설정을");
+  expect(buttons()).toEqual(["여기서 터미널 열기"]);
+  expect(chat.sent()).toHaveLength(0);
+});
+
+test("a failed first launch withdraws the folder question before an old answer can be sent", async () => {
+  const chat = await mount({ folderSettings: "use", needsNewTask: false });
+  await press("바꾸기");
+  await chat.asked(1);
+  await refuse(chat.wire, "agents.folder_trust", trust);
+  expect(screen.getByRole("dialog")).toBeVisible();
+  chat.become({ head: 2, folderSettings: "use", needsNewTask: true, process: "unknown" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(buttons()).toEqual(["여기서 터미널 열기"]);
+  expect(chat.sent()).toHaveLength(1);
+});
+
 test("a refusal of the answer is told under the line", async () => {
   const chat = await mount({ folderSettings: "use" });
   await press("바꾸기");

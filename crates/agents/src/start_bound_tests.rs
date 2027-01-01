@@ -90,6 +90,83 @@ async fn a_configuration_change_after_checkout_stops_before_copy_or_terminal_and
 }
 
 #[tokio::test]
+async fn another_branch_or_revision_in_the_new_checkout_cannot_inherit_the_launch() {
+    use crate::chat::fault::Fault;
+    for args in [
+        &["switch", "-c", "other"][..],
+        &["switch", "--detach", "HEAD"][..],
+        &["commit", "--allow-empty", "-m", "unexpected"][..],
+    ] {
+        let f = Fixture::new().await;
+        let conf = f.repo.join(".devbox");
+        std::fs::create_dir_all(&conf).expect("config folder");
+        std::fs::write(conf.join("devbox.toml"), "[agent]\ncopy=['local.txt']\n")
+            .expect("copy list");
+        std::fs::write(f.repo.join("local.txt"), "project input").expect("input");
+        let input = start("edited-copy", worktree(&f.project));
+        let guard = f.svc.bind_start(&input).await.expect("preview");
+        let hold = f.svc.gate.stop(Fault::BoundCheckout);
+        let task = f.svc.start_bound(input, guard).await.expect("reserved");
+        hold.reached().await;
+        let path = Path::new(&task.workdir);
+        git(path, args);
+        std::fs::write(path.join("keep"), "kept").expect("user change");
+        hold.release();
+        f.drain().await;
+        assert_eq!(
+            f.svc.get(&task.id).await.expect("task").state,
+            crate::state::AgentState::Failed
+        );
+        assert_eq!(counts(&f).await, (1, 0));
+        assert!(!path.join("local.txt").exists());
+        assert_eq!(
+            std::fs::read_to_string(path.join("keep")).expect("owned file"),
+            "kept"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_registered_checkout_is_bound_even_when_the_requested_base_is_another_branch() {
+    use crate::chat::fault::Fault;
+    for args in [
+        &["switch", "-c", "other"][..],
+        &["commit", "--allow-empty", "-m", "local files changed"][..],
+    ] {
+        let f = Fixture::new().await;
+        git(&f.repo, &["switch", "-c", "local"]);
+        std::fs::create_dir_all(f.repo.join(".devbox")).expect("config");
+        std::fs::write(
+            f.repo.join(".devbox/devbox.toml"),
+            "[agent]\ncopy=['local.txt']\n",
+        )
+        .expect("copy list");
+        std::fs::write(f.repo.join("local.txt"), "owned").expect("local file");
+        let input = start("source-changed", worktree(&f.project));
+        let guard = f
+            .svc
+            .bind_start(&input)
+            .await
+            .expect("main as base, local as source");
+        let hold = f.svc.gate.stop(Fault::BoundCheckout);
+        let task = f
+            .svc
+            .start_bound(input.clone(), guard.clone())
+            .await
+            .expect("reserved");
+        hold.reached().await;
+        git(&f.repo, args);
+        assert!(!guard.agrees(&f.svc, &input).await);
+        hold.release();
+        f.drain().await;
+        let failed = f.svc.get(&task.id).await.expect("task");
+        assert_eq!(failed.state, crate::state::AgentState::Failed);
+        assert_eq!(counts(&f).await, (1, 0));
+        assert!(!Path::new(&task.workdir).join("local.txt").exists());
+    }
+}
+
+#[tokio::test]
 async fn same_git_root_cannot_hide_a_replaced_registered_subdirectory() {
     let f = Fixture::new().await;
     let inner = f.repo.join("package");
@@ -166,6 +243,257 @@ fn synthetic(f: &mut Fixture, command: String) {
         prompt_arg: None,
         acp: None,
     }];
+}
+
+async fn approve_setup(f: &Fixture, worktree: bool) {
+    let folder = f.repo.join(".devbox");
+    std::fs::create_dir_all(&folder).expect("config folder");
+    std::fs::write(folder.join("devbox.toml"), "[agent]\nsetup=['true']\n").expect("setup");
+    let preview = f
+        .svc
+        .projects
+        .trust_preview(
+            devbox_projects::TrustPreviewParams {
+                id: f.project.clone(),
+                operation: devbox_projects::TrustOperation::Create,
+                agent_id: None,
+                worktrees: vec![],
+                worktree: Some(worktree),
+            },
+            true,
+            vec![],
+        )
+        .await
+        .expect("review setup");
+    f.svc
+        .projects
+        .trust_approve(devbox_projects::TrustApprove {
+            id: f.project.clone(),
+            expected_canonical_path: preview.canonical_path,
+            expected_digest: preview.digest.expect("digest"),
+            expected_scope_version: preview.scope_version,
+        })
+        .await
+        .expect("approve setup");
+}
+
+async fn pending_first_start(f: &Fixture, id: &str, failed: bool) -> crate::ChatRecord {
+    use crate::chat::store::{ReadChat, read};
+    let chat = f
+        .svc
+        .conversation(crate::GetAgent { id: id.into() })
+        .await
+        .expect("conversation");
+    assert_eq!(chat.generation, 1);
+    assert_eq!(chat.needs_new_task, failed);
+    let id = id.to_owned();
+    let ReadChat::Found(saved) = f
+        .svc
+        .db
+        .read(move |tx| read(tx, &id))
+        .await
+        .expect("persisted")
+    else {
+        panic!("missing chat");
+    };
+    assert_eq!(saved.generation, 1);
+    assert!(saved.record.bound_start_pending);
+    assert_eq!(saved.record.prepare, ["true"]);
+    saved.record
+}
+
+fn owned_host(f: &mut Fixture) {
+    // The owned host leaves only a marker and exits immediately. It never
+    // starts a real tool or needs a socket, even on the failing path.
+    let host = f.root.path().join("owned-host");
+    devbox_test_support::write_executable(
+        &host,
+        "#!/bin/sh\n[ \"$3\" = agent-host ] && : > host-started\nexit 1\n",
+    );
+    std::sync::Arc::get_mut(&mut f.svc)
+        .expect("owned")
+        .devbox_bin = host.display().to_string();
+    f.svc.chats.connect(&f.svc);
+}
+
+async fn host_off(f: &Fixture, id: &str) -> crate::AgentTask {
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        loop {
+            let current = f.svc.get(id).await.expect("task");
+            if current
+                .chat
+                .as_ref()
+                .is_some_and(|c| c.process == crate::ChatProcess::Off)
+            {
+                break current;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("host ended")
+}
+
+#[tokio::test]
+async fn a_bound_chat_uses_the_permission_chosen_before_omp_recalls_its_profile_mode() {
+    let mut f = Fixture::new().await;
+    let mut profile = crate::profile::resolve(&[], "omp").expect("omp profile");
+    profile.command = "omp --approval-mode always-ask-cached".into();
+    std::sync::Arc::get_mut(&mut f.svc).expect("owned").profiles = vec![profile];
+    approve_setup(&f, true).await;
+    owned_host(&mut f);
+    let mut input = start("bound-omp", worktree(&f.project));
+    input.mode = crate::AgentMode::Chat;
+    input.profile = "omp".into();
+    input.prompt = "review the fixture".into();
+    let guard = f.svc.bind_start(&input).await.expect("reviewed");
+    let hold = f.svc.gate.stop(crate::chat::fault::Fault::BoundChatLaunch);
+    let task = f.svc.start_bound(input, guard).await.expect("reserved");
+    hold.reached().await;
+    let record = pending_first_start(&f, &task.id, false).await;
+    hold.release();
+    host_off(&f, &task.id).await;
+    f.drain().await;
+    assert_eq!(record.opening.permission, None);
+    let open = record.open.expect("recalled profile");
+    assert_eq!(
+        open.settings.permission.as_deref(),
+        Some("always-ask-cached")
+    );
+    assert!(Path::new(&task.workdir).join("host-started").exists());
+    assert!(!f.root.path().join("fixture-bin/agent-cli.invoked").exists());
+    assert!(!f.svc.paths.host_start_file(&task.id, 1).exists());
+}
+
+#[tokio::test]
+async fn a_bound_chat_rechecks_the_checkout_after_opening_before_starting_its_host() {
+    use crate::chat::fault::Fault;
+    #[derive(Debug)]
+    enum Change {
+        None,
+        Branch,
+        Commit,
+        ReplaceFolder,
+        Configuration,
+        ToolSettings,
+    }
+    for (project, change) in [
+        (false, Change::None),
+        (false, Change::Branch),
+        (false, Change::Commit),
+        (false, Change::ReplaceFolder),
+        (false, Change::Configuration),
+        (false, Change::ToolSettings),
+        (true, Change::None),
+        (true, Change::Branch),
+        (true, Change::ReplaceFolder),
+    ] {
+        let mut f = Fixture::new().await;
+        synthetic(&mut f, "synthetic".into());
+        approve_setup(&f, !project).await;
+        owned_host(&mut f);
+        let target = if project {
+            crate::StartTarget::Project {
+                project_id: f.project.clone(),
+            }
+        } else {
+            worktree(&f.project)
+        };
+        let mut input = start("bound-chat-launch", target);
+        input.mode = crate::AgentMode::Chat;
+        input.profile = "chat".into();
+        input.prompt = "review the fixture".into();
+        let guard = f.svc.bind_start(&input).await.expect("reviewed");
+        let hold = f.svc.gate.stop(Fault::BoundChatLaunch);
+        let task = f.svc.start_bound(input, guard).await.expect("reserved");
+        hold.reached().await;
+        pending_first_start(&f, &task.id, false).await;
+        let path = Path::new(&task.workdir);
+        let start_file = f.svc.paths.host_start_file(&task.id, 1);
+        assert!(!start_file.exists());
+        match change {
+            Change::None => {}
+            Change::Branch => git(path, &["switch", "-c", "other"]),
+            Change::Commit => git(path, &["commit", "--allow-empty", "-m", "later"]),
+            Change::ToolSettings => {
+                let dir = path.join(".synthetic");
+                std::fs::create_dir_all(&dir).expect("local settings folder");
+                std::fs::write(dir.join("config.json"), "{}").expect("new worktree settings");
+            }
+            Change::ReplaceFolder => {
+                // Same path, Git data, worktree registration and HEAD, different folder.
+                let previous = f.root.path().join("previous-folder");
+                std::fs::rename(path, &previous).expect("hold the old folder");
+                std::fs::create_dir(path).expect("replacement");
+                for entry in std::fs::read_dir(&previous).expect("contents") {
+                    let entry = entry.expect("entry");
+                    std::fs::rename(entry.path(), path.join(entry.file_name()))
+                        .expect("restore files");
+                }
+            }
+            Change::Configuration => {
+                let conf = f.repo.join(".devbox");
+                std::fs::create_dir_all(&conf).expect("config");
+                std::fs::write(conf.join("devbox.toml"), "[agent]\nsetup=['false']\n")
+                    .expect("changed setup");
+            }
+        }
+        std::fs::write(path.join("keep"), "owned").expect("user file");
+        hold.release();
+        let settled = host_off(&f, &task.id).await;
+        // Even the control host exits before reporting that a tool started.
+        pending_first_start(&f, &task.id, true).await;
+        let mut blocked = true;
+        // A new generation must not silently inherit the rejected first launch's setup.
+        if !matches!(change, Change::None) {
+            for ask_again in [false, true] {
+                let response = f
+                    .svc
+                    .reopen(crate::ReopenChat {
+                        id: task.id.clone(),
+                        generation: 1,
+                        stop_running: false,
+                        confirmed: None,
+                        trust: None,
+                        ask_again,
+                    })
+                    .await;
+                blocked &= matches!(
+                    response,
+                    Err(devbox_protocol::Fail::Domain(
+                        crate::AgentsError::ResumeUnavailable
+                    ))
+                );
+                if !blocked {
+                    break;
+                }
+                pending_first_start(&f, &task.id, true).await;
+            }
+        }
+        f.drain().await;
+        assert!(
+            blocked,
+            "reopening an unapproved start must require a new task"
+        );
+        assert_eq!(
+            path.join("host-started").exists(),
+            matches!(change, Change::None),
+            "host launch, project={project}, {change:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(path.join("keep")).expect("kept"),
+            "owned"
+        );
+        if matches!(change, Change::ToolSettings) {
+            assert_eq!(
+                std::fs::read_to_string(path.join(".synthetic/config.json")).expect("settings"),
+                "{}"
+            );
+        }
+        assert!(!start_file.exists());
+        assert!(!f.svc.paths.host_start_file(&task.id, 2).exists());
+        assert_eq!(settled.state, crate::state::AgentState::Failed);
+    }
 }
 
 #[tokio::test]

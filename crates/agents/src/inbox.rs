@@ -104,6 +104,14 @@ pub(crate) fn terminal_result(tx: &Transaction<'_>, task: &AgentTask) -> rusqlit
     Ok(())
 }
 
+/// Older notices used the task's activity sequence until their first refinement.
+pub(crate) fn notice_seq(task: &AgentTask) -> u64 {
+    task.attention
+        .as_ref()
+        .and_then(|n| n.seq)
+        .unwrap_or(task.activity_seq)
+}
+
 /// Identity never depends on the changing preview of a question.
 fn urgent(
     task: &AgentTask,
@@ -119,7 +127,7 @@ fn urgent(
         _ if task.state == AgentState::Failed => AttentionKind::Failed,
         _ => return None,
     };
-    let seq = notice.and_then(|n| n.seq).unwrap_or(task.activity_seq);
+    let seq = notice_seq(task);
     let at = notice.map_or(task.updated_ms, |n| n.at_ms);
     let request = notice.and_then(|n| n.request);
     let generation = task.chat.as_ref().map_or(0, |c| c.generation);

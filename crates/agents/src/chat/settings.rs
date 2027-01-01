@@ -432,6 +432,9 @@ pub(super) fn configure(
 ) -> std::result::Result<(), Refusal> {
     same_generation(chat, p.generation)?;
     let record = &mut chat.record;
+    if record.needs_new_task() {
+        return Err(AgentsError::ResumeUnavailable.into());
+    }
     if record.process == ChatProcess::Unknown {
         return Err(AgentsError::OldProcess {}.into());
     }

@@ -6,6 +6,7 @@ use super::{
     attach::runs,
     end_host::{Ended, gone},
     records::Answered,
+    trust::work_folder,
     wake::{Resume, Wake},
 };
 use crate::{
@@ -38,19 +39,6 @@ use tokio::{
     time::{Duration, Instant},
 };
 
-pub(super) async fn work_folder(task: &AgentTask) -> Result<String> {
-    tokio::fs::canonicalize(&task.workdir)
-        .await
-        .ok()
-        .and_then(|folder| folder.into_os_string().into_string().ok())
-        .ok_or_else(|| {
-            AgentsError::FolderInvalid {
-                path: task.workdir.clone(),
-            }
-            .into()
-        })
-}
-
 /// Whether the tool may be opened on the stored conversation: no other task that is open has it.
 fn unheld(tx: &Transaction<'_>, chat: &ChatRow) -> Result<()> {
     if let Some(conversation) = &chat.record.conversation {
@@ -70,6 +58,7 @@ impl Actor {
     ) -> Result<(ChatRow, AgentTask)> {
         let (chat, task) = self.row().await?;
         let folder = work_folder(&task).await?;
+        let admitted = why.is_none() && self.admitted.as_ref().is_some_and(|p| p.bound.is_some());
         let ticket = wake.and_then(|wake| wake.ticket.clone());
         let resume = wake.is_some_and(|wake| wake.resume.is_some());
         let fresh = uuid::Uuid::new_v4().hyphenated().to_string();
@@ -80,6 +69,9 @@ impl Actor {
         let raised = self
             .svc
             .chat_write(&self.id, chat.generation, move |tx, chat, task| {
+                if chat.generation != 0 || !admitted {
+                    chat.record.check_reopen()?;
+                }
                 // Another task may have come to it since the way was cleared.
                 unheld(tx, chat)?;
                 if let Some(ticket) = ticket {
@@ -250,6 +242,7 @@ impl Actor {
             let generation = chat.generation;
             return Err(AgentsError::ChatChanged { generation }.into());
         }
+        chat.record.check_reopen()?;
         self.svc.chat_profile(&task, &chat.record.tool)?;
         let standing = self.standing(&chat, &task).await?;
         may_open(why, &standing, now_ms())?;
@@ -318,6 +311,7 @@ impl Actor {
 
     pub(super) async fn clear_for(&mut self, why: ReopenFor, retry: Option<&Resume>) -> Result<()> {
         let (chat, task) = self.row().await?;
+        chat.record.check_reopen()?;
         work_folder(&task).await?;
         self.nobody_else(&chat).await?;
         // What was not read, or lost its connection, is taken up first, so that what its host

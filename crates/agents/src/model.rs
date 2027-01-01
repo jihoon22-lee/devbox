@@ -2,8 +2,7 @@ use crate::state::{AgentState, CloseHow};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub use crate::chat::model::ChatSummary;
-pub use crate::error::*;
+pub use crate::{chat::model::ChatSummary, error::*};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -32,6 +31,9 @@ pub enum PreviousIdleAttention {
     Notice {
         message: String,
         at_ms: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        kind: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         seq: Option<u64>,

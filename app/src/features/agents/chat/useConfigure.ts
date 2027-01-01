@@ -10,6 +10,7 @@ import { dropsEffort, widening } from "./settingView";
 import { asRpcError } from "./submission";
 import { toolText } from "./toolText";
 import { useAskFirst, type Widening } from "./useAskFirst";
+import { useConversation } from "./useFeed";
 
 /** One kind of change of one setting. */
 interface Doing {
@@ -51,23 +52,31 @@ export function useConfigure(
   const { state } = useRpcSession();
   const { mutateAsync } = useRpcMutation("agents.configure");
   const ask = useAskFirst();
+  const needsNewTask = useConversation(feed, (chat) => chat.needsNewTask);
 
   /** `from`: what the user saw. An answer to a question goes with the same numbers, so it is about that. */
   const send = async (from: ChatConversation, change: SettingChange, widen?: Widening) => {
     const { generation, settingsVersion: version } = from;
     const changed = await ask.run(
       "적용",
-      (answers) => mutateAsync({ id, generation, version, change, ...answers }),
+      async (answers) => {
+        // A confirmation or the second half of a model change can outlive the first opening.
+        if (from.needsNewTask || feed.conversation()?.needsNewTask) return;
+        return mutateAsync({ id, generation, version, change, ...answers });
+      },
       ownWorktree(task),
       widen,
     );
-    if (changed) feed.accept(changed);
+    // An older reply may have the same timeline head as the rejection.
+    if (!changed || feed.conversation()?.needsNewTask) return;
+    feed.accept(changed);
     return changed;
   };
   const attempt = async (doing: Doing, run: (from: ChatConversation, reset: () => void) => Promise<unknown>) => {
     const from = feed.conversation();
     // Two with one number: the second would be refused.
-    if (!from || state !== "ready" || useChanges.getState().byTask[id]?.doing) return;
+    if (!from || from.needsNewTask || task.state === "closed") return;
+    if (state !== "ready" || useChanges.getState().byTask[id]?.doing) return;
     put(id, { doing });
     let refused: string | undefined;
     try {
@@ -79,7 +88,7 @@ export function useConfigure(
       const { code, detail, diagnosticId } = asRpcError(failed);
       refused = [refused, messageText(code, detail, diagnosticId)].filter(Boolean).join(" ");
     } finally {
-      put(id, { refusal: refused });
+      put(id, { refusal: feed.conversation()?.needsNewTask ? undefined : refused });
     }
   };
   const set = (from: ChatConversation, key: SettingKey, value: string | null) =>
@@ -120,9 +129,9 @@ export function useConfigure(
         const row = from.pending.find((pending) => pending.key === key && pending.state === "confirm");
         if (row) await set(from, key, row.value);
       }),
-    busy: !!doing,
-    doing,
-    refusal,
+    busy: !needsNewTask && !!doing,
+    doing: needsNewTask ? undefined : doing,
+    refusal: needsNewTask ? undefined : refusal,
     dialogs: ask.dialogs,
   };
 }

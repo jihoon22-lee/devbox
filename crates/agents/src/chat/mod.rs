@@ -119,12 +119,12 @@ impl AgentsService {
         &self,
         id: &str,
         once: Option<wire::TrustAnswer>,
-        tool: Option<crate::command_path::ResolvedCommand>,
+        plan: launch::Admission,
     ) -> Result<()> {
         self.wait_before_launch().await;
         let launched = self
             .chats
-            .ask(id, |reply| ActorMessage::Launch { reply, once, tool })
+            .ask(id, |reply| ActorMessage::Launch { reply, once, plan })
             .await;
         // Closing while this message waited for the actor is an ordinary cancellation.
         if matches!(&launched, Err(Fail::Domain(AgentsError::BadState { state })) if state == "closed")

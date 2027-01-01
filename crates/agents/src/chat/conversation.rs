@@ -99,6 +99,7 @@ fn view(chat: ChatRow, around: Around) -> ChatConversation {
         generation: chat.generation,
         head: record.head,
         process: record.process,
+        needs_new_task: record.needs_new_task(),
         sending: around.sending,
         stopping: record.stopping,
         interrupting: record.interrupting,
