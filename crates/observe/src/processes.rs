@@ -3,10 +3,8 @@ use crate::{
     ports::unit_from_cgroup,
     *,
 };
-use nix::{
-    sys::signal::{Signal, kill},
-    unistd::{Pid, Uid},
-};
+use nix::unistd::Uid;
+use rustix::process::{Pid, Signal};
 use std::{collections::HashMap, fs, os::unix::fs::MetadataExt, path::Path};
 
 #[derive(Clone)]
@@ -158,7 +156,7 @@ pub(crate) fn identity(pid: u32) -> R<Identity> {
         uid,
     })
 }
-pub(crate) fn kill_process(p: KillProcess) -> R<()> {
+pub(crate) fn kill_process(p: KillProcess) -> R<KillResult> {
     if p.pid == 0 || p.pid > i32::MAX as u32 {
         return Err(ObserveError::InvalidInput.into());
     }
@@ -173,10 +171,16 @@ pub(crate) fn kill_process(p: KillProcess) -> R<()> {
     if before.start_time_ms != p.expect.start_time_ms {
         return Err(ObserveError::StateChanged.into());
     }
+    let pid = Pid::from_raw(p.pid as i32).ok_or(ObserveError::InvalidInput)?;
     let signal = match p.signal {
-        KillSignal::Term => Signal::SIGTERM,
-        KillSignal::Kill => Signal::SIGKILL,
+        KillSignal::Term => Signal::TERM,
+        KillSignal::Kill => Signal::KILL,
     };
+    // The checked Linux task remains the target even if its number is
+    // immediately reused. An unavailable handle is never retried by PID.
+    let target = process_handle(pid)?;
+    let receipt =
+        crate::termination::before_signal(&ProcFs::default(), p.pid, p.expect.listener.as_ref())?;
     // Re-read live proc immediately before signaling. Fixture roots cannot redirect this check.
     let current = identity(p.pid)?;
     if current.uid != Uid::effective().as_raw() {
@@ -186,10 +190,34 @@ pub(crate) fn kill_process(p: KillProcess) -> R<()> {
     {
         return Err(ObserveError::StateChanged.into());
     }
-    kill(Pid::from_raw(p.pid as i32), signal).map_err(|e| match e {
-        nix::errno::Errno::ESRCH => ObserveError::StateChanged,
-        nix::errno::Errno::EPERM => ObserveError::PermissionDenied,
+    send_signal(&target, signal)?;
+    Ok(receipt)
+}
+
+#[cfg(target_os = "linux")]
+fn signal_error(error: rustix::io::Errno) -> ObserveError {
+    match error {
+        rustix::io::Errno::SRCH => ObserveError::StateChanged,
+        rustix::io::Errno::PERM | rustix::io::Errno::ACCESS => ObserveError::PermissionDenied,
         _ => ObserveError::SourceUnavailable,
-    })?;
-    Ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn process_handle(pid: Pid) -> Result<std::os::fd::OwnedFd, ObserveError> {
+    rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::empty()).map_err(signal_error)
+}
+
+#[cfg(target_os = "linux")]
+fn send_signal(target: &std::os::fd::OwnedFd, signal: Signal) -> Result<(), ObserveError> {
+    rustix::process::pidfd_send_signal(target, signal).map_err(signal_error)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn process_handle(_pid: Pid) -> Result<std::os::fd::OwnedFd, ObserveError> {
+    Err(ObserveError::SourceUnavailable)
+}
+#[cfg(not(target_os = "linux"))]
+fn send_signal(_target: &std::os::fd::OwnedFd, _signal: Signal) -> Result<(), ObserveError> {
+    Err(ObserveError::SourceUnavailable)
 }

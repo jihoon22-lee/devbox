@@ -3,6 +3,7 @@ import type { Methods } from "../../../rpc/gen/rpc";
 import { useRpcQuery } from "../../../rpc/query";
 import { useVisibleClock } from "../../../shell/visibility";
 import { Button, Menu } from "../../../ui";
+import { ResourceButton } from "../../runs/TaskResources";
 import { useAgentSummary } from "../AgentData";
 import { AgentStateMark } from "../AgentStateMark";
 import { ContextButton } from "../context/ContextButton";
@@ -116,6 +117,7 @@ export function AgentHeader({
         {task.closedMs === null ? <OpenElapsed task={task} /> : <span>{elapsedText(task)}</span>}
         {resource?.cpuPercent != null && <span>CPU {resource.cpuPercent.toFixed(1)}%</span>}
         {resource?.memoryBytes != null && <span>메모리 {(resource.memoryBytes / 1048576).toFixed(0)} MB</span>}
+        {task.closedMs === null && <ResourceButton target={{ kind: "agent", id: task.id }} label={task.title} />}
         <TokenMetrics tokens={tokens} truncated={usage.data?.truncated ?? task.tokensTruncated} />
         {behind !== undefined && behind > 0 && <span>뒤처짐 {behind}</span>}
       </div>

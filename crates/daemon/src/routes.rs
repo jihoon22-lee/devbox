@@ -89,6 +89,12 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         .register::<devbox_observe::ObserveProcesses, _, _>(|s, _, p| async move {
             super::observe::processes(s, p).await
         })
+        .register::<devbox_observe::ObserveTerminationStatus, _, _>(|s, _, p| async move {
+            s.observe.termination_status(p).await
+        })
+        .register::<devbox_observe::ObserveTaskResources, _, _>(|s, _, p| async move {
+            super::task_resources::read(s, p).await
+        })
         .register::<devbox_observe::ObserveKill, _, _>(
             |s, _, p| async move { s.observe.kill(p).await },
         )

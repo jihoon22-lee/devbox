@@ -309,13 +309,18 @@ pub(crate) fn unavailable(reason: UnitsUnavailableReason) -> UnitsResult {
         truncated: false,
     }
 }
-enum Cli {
+pub(crate) enum Cli {
     Missing,
     Finished { success: bool, stdout: Vec<u8> },
 }
 /// One bounded query of the login session's user manager (the bus is reached the way
 /// `devbox_core::systemd` reaches it). The child is killed and reaped on every path.
-async fn run(program: &Path, args: &[&str], deadline: Instant, max_bytes: usize) -> R<Cli> {
+pub(crate) async fn run(
+    program: &Path,
+    args: &[&str],
+    deadline: Instant,
+    max_bytes: usize,
+) -> R<Cli> {
     if Instant::now() >= deadline {
         return Err(ObserveError::SourceUnavailable.into());
     }

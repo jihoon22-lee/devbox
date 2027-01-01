@@ -39,6 +39,7 @@ mod summary;
 mod summary_sources;
 mod support_bundle;
 mod system;
+mod task_resources;
 mod tools_routes;
 mod trust;
 #[cfg(test)]

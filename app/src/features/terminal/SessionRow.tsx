@@ -1,5 +1,7 @@
 import { MoreHorizontal } from "lucide-react";
+import { useState } from "react";
 import { Button, IconButton, Menu, type MenuItem, StatusDot } from "../../ui";
+import { ResourcePanel } from "../runs/TaskResources";
 import s from "./TerminalPage.module.css";
 import type { Session } from "./useSessions";
 
@@ -43,6 +45,7 @@ export function SessionRow({
   onViewFolder,
   onEnd,
 }: SessionRowProps) {
+  const [resources, showResources] = useState(false);
   const program = [projectName, session.command].filter(Boolean).join(" · ");
   // Agent terminals follow their task, and a start configuration's shells keep its project.
   const linkItems: MenuItem[] =
@@ -102,6 +105,13 @@ export function SessionRow({
           </span>
         </button>
       )}
+      {resources && (
+        <ResourcePanel
+          target={{ kind: "terminal", id: session.id }}
+          label={session.title}
+          close={() => showResources(false)}
+        />
+      )}
       <Menu
         trigger={<IconButton label={`${session.title} 메뉴`} onClick={() => {}} icon={<MoreHorizontal size={16} />} />}
         items={[
@@ -113,6 +123,9 @@ export function SessionRow({
           },
           ...linkItems,
           ...(session.alive ? [{ label: "이 폴더 보기", afterClose: true, onSelect: onViewFolder }] : []),
+          ...(session.alive && session.kind === "shell"
+            ? [{ label: "자원 상세", afterClose: true, onSelect: () => showResources(true) }]
+            : []),
           ...openItems.map((item) => ({ ...item, disabled: item.disabled || !session.alive })),
           { label: "새 창으로", disabled: !session.alive, onSelect: onPopout },
           {

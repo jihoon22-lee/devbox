@@ -329,6 +329,7 @@ mod listing;
 mod metrics;
 mod owner;
 mod resources;
+pub use resources::AgentResourceTarget;
 mod send;
 mod watch;
 

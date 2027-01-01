@@ -3,6 +3,8 @@ use devbox_core::Instance;
 use devbox_protocol::message::ClientKind;
 
 pub(crate) const APP_ONLY: &[&str] = &[
+    "observe.task_resources",
+    "observe.termination_status",
     "agents.bundles",
     "agents.bundle",
     "agents.save_bundle",
@@ -178,6 +180,13 @@ mod tests {
                 Some(client),
                 &instance
             ));
+        }
+    }
+
+    #[test]
+    fn observation_details_stay_in_the_app() {
+        for method in ["observe.task_resources", "observe.termination_status"] {
+            assert!(APP_ONLY.contains(&method));
         }
     }
 

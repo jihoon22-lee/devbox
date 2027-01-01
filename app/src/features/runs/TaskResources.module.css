@@ -1,0 +1,75 @@
+.content,
+.metric,
+.host {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.content p {
+  margin: 0;
+}
+.content small {
+  display: block;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.trends {
+  display: grid;
+  gap: var(--space-2);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+}
+.metric {
+  background: var(--bg-0);
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+}
+.metric strong {
+  font-size: 1.25rem;
+}
+.metric svg {
+  width: 100%;
+  height: auto;
+  max-height: 84px;
+  color: var(--accent);
+}
+.ports {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.ports code {
+  padding-inline: var(--space-1);
+  background: var(--bg-0);
+}
+.host {
+  border-top: 1px solid var(--border);
+  padding-top: var(--space-3);
+}
+.warning {
+  border-inline-start: 3px solid var(--warn);
+  padding-inline-start: var(--space-2);
+}
+.scroll {
+  max-height: min(35vh, 320px);
+  overflow: auto;
+}
+.scroll table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.scroll td,
+.scroll th {
+  padding: var(--space-1);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.scroll th {
+  text-align: left;
+  position: sticky;
+  top: 0;
+  background: var(--bg-0);
+}

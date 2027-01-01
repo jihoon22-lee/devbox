@@ -26,6 +26,11 @@ mod search;
 mod service;
 mod sources;
 mod system;
+mod task_resources;
+mod termination;
+pub use termination::{
+    PortBinding, PortResolution, PortState, ProcessResolution, TerminationQuery, TerminationStatus,
+};
 mod unit_model;
 mod units;
 use devbox_protocol::{Exporter, method, topic};
@@ -36,6 +41,7 @@ pub use performance::daemon_performance;
 pub use ports::{is_listening, is_listening_in, ports_listening_in, run_ports_listening_in};
 pub use service::ObserveService;
 pub use sources::{ResolvedSource, validate_sources};
+pub use task_resources::*;
 pub use unit_model::*;
 method!(pub ResolveLocation = "observe.resolve_location", query, ResolveFileLocation => FileLocation, ObserveError);
 method!(pub LogsOpen = "logs.open", stream, OpenLogs => devbox_protocol::StreamOpened, ObserveError);
@@ -43,6 +49,8 @@ method!(pub LogsSearch = "logs.search", query, SearchLogs => SearchResult, Obser
 method!(pub LogsQuote = "logs.quote", query, QuoteLogs => LogQuote, ObserveError);
 method!(pub ObservePortList = "observe.port_list", query, PortListQuery => PortList, ObserveError);
 method!(pub ObserveProcesses = "observe.processes", query, ProcessesQuery => Vec<ProcessInfo>, ObserveError);
+method!(pub ObserveTaskResources = "observe.task_resources", query, TaskResourcesQuery => TaskResources, ObserveError);
+method!(pub ObserveTerminationStatus = "observe.termination_status", query, TerminationQuery => TerminationStatus, ObserveError);
 method!(pub ObserveKill = "observe.kill", mutation(always), KillProcess => KillResult, ObserveError);
 method!(pub ObserveSystem = "observe.system", query, ObserveQuery => SystemInfo, ObserveError);
 method!(pub ObserveUnits = "observe.units", query, ObserveQuery => UnitsResult, ObserveError);
@@ -54,7 +62,9 @@ pub fn export<X: Exporter>(x: &mut X) {
     x.topic::<ObserveProblemsChanged>();
     x.method::<ObservePortList>();
     x.method::<ObserveProcesses>();
+    x.method::<ObserveTaskResources>();
     x.method::<ObserveKill>();
+    x.method::<ObserveTerminationStatus>();
     x.method::<ObserveSystem>();
     x.method::<ObserveUnits>();
     x.method::<LogsOpen>();

@@ -30,7 +30,10 @@ function setup(view: "ports" | "processes" = "ports") {
       <button
         type="button"
         onClick={() =>
-          qc.setQueryData(["observe.port_list", { containers: "now" }], list([{ ...port, startTimeMs: 150 }]))
+          qc.setQueryData(
+            ["observe.port_list", { containers: "now" }],
+            list([{ ...port, addr: "127.0.0.1", port: 9090, startTimeMs: 150 }]),
+          )
         }
       >
         테스트 갱신
@@ -58,9 +61,15 @@ test("ports open IPv6 loopback and require frozen identity confirmation even aft
   expect(dialog).toHaveTextContent("시작 시각");
   fireEvent.click(screen.getByRole("button", { name: "테스트 갱신", hidden: true }));
   expect(dialog).toHaveTextContent("100ms");
+  expect(dialog).toHaveTextContent("WSL TCP [::]:8080");
+  expect(dialog).not.toHaveTextContent("9090");
   fireEvent.click(within(dialog).getByRole("button", { name: "종료" }));
   await waitFor(() => expect(wire.requests("observe.kill")).toHaveLength(1));
-  expect(wire.request("observe.kill").params).toEqual({ pid: 123, signal: "term", expect: { startTimeMs: 100 } });
+  expect(wire.request("observe.kill").params).toEqual({
+    pid: 123,
+    signal: "term",
+    expect: { startTimeMs: 100, listener: { addr: "::", port: 8080 } },
+  });
   await act(async () =>
     wire.deliver({ type: "response", id: wire.request("observe.kill").id, error: { code: "observe.state_changed" } }),
   );
@@ -77,6 +86,28 @@ test("ports open IPv6 loopback and require frozen identity confirmation even aft
   expect(wire.request("observe.kill", -1).params).toMatchObject({ expect: { startTimeMs: 200 } });
   await act(async () => wire.reply("observe.kill", { pid: 123 }));
 });
+test("the confirmation and receipt escape misleading process and listener text, preserving the wire identity", async () => {
+  const wire = setup();
+  await waitFor(() => expect(wire.requests("observe.port_list")).toHaveLength(1));
+  const addr = "127.0.0.1\u2066";
+  const process = "worker\u202epid\n";
+  await act(async () => wire.reply("observe.port_list", list([{ ...port, addr, process }])));
+  fireEvent.click(await screen.findByRole("button", { name: "PID 123 종료" }));
+  const dialog = screen.getByRole("dialog");
+  expect(dialog).toHaveTextContent("worker\\u{202e}pid\\u{a}");
+  expect(dialog).toHaveTextContent("127.0.0.1\\u{2066}:8080");
+  expect(dialog).not.toHaveTextContent(/[\u202e\u2066]/);
+  fireEvent.click(within(dialog).getByRole("button", { name: "종료" }));
+  await waitFor(() => expect(wire.requests("observe.kill")).toHaveLength(1));
+  expect(wire.request("observe.kill").params).toMatchObject({
+    expect: { startTimeMs: 100, listener: { addr, port: 8080 } },
+  });
+  await act(async () => wire.reply("observe.kill", { pid: 123, ports: [8080] }));
+  const receipt = await screen.findByRole("region", { name: "PID 123 종료 상태 · 시작 100ms" });
+  expect(receipt).toHaveTextContent("worker\\u{202e}pid\\u{a}");
+  expect(receipt).toHaveTextContent("127.0.0.1\\u{2066}:8080");
+  expect(receipt).not.toHaveTextContent(/[\u202e\u2066]/);
+});
 test("unknown identities and container owners cannot be terminated and UDP cannot open browser", async () => {
   const wire = setup();
   await waitFor(() => expect(wire.requests("observe.port_list")).toHaveLength(1));
@@ -87,6 +118,7 @@ test("unknown identities and container owners cannot be terminated and UDP canno
         { ...port, startTimeMs: null },
         { ...port, port: 8081, containerId: "container", proto: "udp" },
         { ...port, port: 8082, pid: null, startTimeMs: null },
+        { ...port, port: 8083, proto: "udp" },
       ]),
     ),
   );

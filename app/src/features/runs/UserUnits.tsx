@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { RpcError } from "../../rpc/client";
 import type { UnitsResult, UnitsUnavailableReason, UserUnitInfo } from "../../rpc/gen/rpc";
 import { Badge, Banner } from "../../ui";
+import { ResourceButton } from "./TaskResources";
 
 type UnitState = Pick<UserUnitInfo, "loadState" | "activeState" | "subState">;
 
@@ -127,7 +128,12 @@ export function UserUnits({ result, projectId }: { result: UnitsResult; projectI
                   </td>
                   <td>{unitStateLabel(unit)}</td>
                   <td>{nextRun(unit)}</td>
-                  <td>{unit.description || "—"}</td>
+                  <td>
+                    <span>{unit.description || "—"}</span>
+                    {unit.kind === "service" && (
+                      <ResourceButton target={{ kind: "unit", id: unit.name }} label={unit.name} />
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
