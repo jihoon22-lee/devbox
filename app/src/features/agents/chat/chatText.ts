@@ -18,6 +18,10 @@ import type { ChatStatus } from "./chatStatus";
 import { towardValue } from "./settingView";
 import { toolText } from "./toolText";
 
+export function completeAnswer(body: Extract<ChatItemBody, { kind: "answer" }>) {
+  return [body.text, ...body.questions.map((asked) => asked.label || asked.name)].filter(Boolean).join("\n");
+}
+
 /** Code units of an open text that are drawn. */
 export const TAIL = 64 * 1024;
 

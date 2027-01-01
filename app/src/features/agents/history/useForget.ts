@@ -13,12 +13,13 @@ import { dropUploads, uploadTasks } from "../chat/parts/upload";
 import { dropPlaces, placeTasks } from "../chat/places";
 import { useQueueEdits } from "../chat/queueEditing";
 import { dropSubmits, submitTasks } from "../chat/submission";
+import { forgetSources, materialTaskIds } from "../context/shelf";
 import { draftTasks, dropDrafts } from "../detail/drafts";
 import { dropSeen, seenTasks } from "../detail/seen";
 import { omit } from "../detail/storage";
 import { writing } from "../detail/writing";
 import { ASKED_AT_ONCE } from "../limits";
-import { forgetStart, readStart, useStartDraft } from "../start/startDraft";
+import { detached, forgetStart, readStart, useStartDraft } from "../start/startDraft";
 import { useAgentsUi } from "../ui";
 
 /** Where this window asks. `gone`: the tasks its questions were already asked again for. */
@@ -52,6 +53,8 @@ export function forget(ids: string[]): void {
   forgetStart(tasks);
   const filled = useAgentsUi.getState().draft;
   if (filled?.past && tasks.has(filled.past.task)) useAgentsUi.setState({ draft: undefined });
+  if (!filled?.sent && filled?.context?.origin && tasks.has(filled.context.origin))
+    useAgentsUi.setState({ draft: detached({ ...filled, title: filled.title ?? "" }) });
   dropDrafts(tasks);
   dropUploads(ids);
   useParts.getState().forget(ids);
@@ -65,6 +68,7 @@ export function forget(ids: string[]): void {
   if (!session) return;
   const { client, qc, gone } = session;
   dropFeeds(client, tasks);
+  forgetSources(client, tasks);
   qc.setQueriesData<InfiniteData<AgentHistoryPage>>(
     { queryKey: ["agents.history"] },
     (data) =>
@@ -94,13 +98,14 @@ async function askDeleted(own: NonNullable<typeof session>): Promise<void> {
   const { client } = own;
   const connection = client.welcomeCount;
   const deleted: string[] = [];
-  const starts = [readStart(), useStartDraft.getState().draft, useAgentsUi.getState().draft].flatMap((d) =>
-    d?.past ? [d.past.task] : [],
+  const starts = [readStart(), useStartDraft.getState().draft, useAgentsUi.getState().draft].flatMap(
+    (d) => d?.past?.task ?? d?.context?.origin ?? [],
   );
   const kept = [
     ...new Set([
       ...starts,
       ...detailTasks(own.qc),
+      ...materialTaskIds(client),
       ...noticeTasks(),
       ...draftTasks(),
       ...partTasks(),

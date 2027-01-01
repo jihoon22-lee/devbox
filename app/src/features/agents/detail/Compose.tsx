@@ -5,6 +5,7 @@ import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Button, Kbd } from "../../../ui";
 import { useKept } from "../../../workbench/kept";
 import { usePreferences } from "../../settings/preferences";
+import { hasReferences } from "../context/model";
 import type { AgentTask } from "../model";
 import { ComposeBox } from "./ComposeBox";
 import { type CliAttempt, cliRefusals, prepareCli } from "./cliSubmission";
@@ -65,6 +66,19 @@ export function Compose({
           setProblem("전송 결과를 저장하지 못해 초안을 남겼습니다.");
       };
       try {
+        if (!checkOnly && hasReferences(value)) {
+          const generation = client.welcomeCount;
+          const checked = await client.call("secrets.mask", { text: value.trim() });
+          if (
+            checked.count ||
+            checked.text !== value.trim() ||
+            client.welcomeCount !== generation ||
+            client.state !== "ready"
+          ) {
+            setProblem("비밀 값이나 연결이 달라 전송하지 않았습니다. 자료를 다시 확인하세요.");
+            return;
+          }
+        }
         sent = await prepareCli(client, capturedId, value, checkOnly);
         if (!sent) {
           setProblem("초안의 저장 상태가 달라 보내지 않았습니다. 다른 창의 글과 저장 공간을 확인하세요.");

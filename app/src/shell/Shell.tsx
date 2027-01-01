@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { ActivityUplink } from "../features/activity/uplink";
 import { AgentCommands } from "../features/agents/AgentCommands";
 import { AgentDataProvider } from "../features/agents/AgentData";
+import { ContextHost } from "../features/agents/context/ContextHost";
 import { NotesCommands } from "../features/notes/NotesCommands";
 import { AttentionBridge } from "../features/notifications/AttentionBridge";
 import { subscribeNativeNavigation } from "../features/notifications/native";
@@ -150,6 +151,7 @@ export function Shell() {
           </WorkspaceOwner>
         </InterestProvider>
         <AgentCommands forward={forward} />
+        <ContextHost />
         <NotesCommands navigate={() => goSection("/notes")} />
         <SourceSession restore={ownsAttention} />
         <SourceCommands forward={forward} />

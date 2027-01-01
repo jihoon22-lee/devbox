@@ -6,6 +6,8 @@ import { usePageVisible } from "../../../shell/visibility";
 import { Button, useToasts } from "../../../ui";
 import { answerParcel, sendToNote } from "../../notes/sendToNote";
 import { SelectionMenu } from "../../tools/transforms/SelectionMenu";
+import { collect } from "../context/shelf";
+import { capture } from "../context/sources";
 import { QueryError } from "../detail/QueryError";
 import { type AgentTask, toolLabel } from "../model";
 import s from "./Chat.module.css";
@@ -147,8 +149,11 @@ export function ChatList({ feed, task, popout = false }: { feed: Feed; task: Age
   useAsList(scroll);
 
   const tool = toolLabel(profiles, task.profile);
-  const { id, title, workdir } = task;
-  const rows = useMemo(() => ({ id, title, workdir, tool }), [id, title, workdir, tool]);
+  const { id, title, workdir, projectId } = task;
+  const rows = useMemo(
+    () => ({ id, title, workdir, tool, projectId: projectId ?? undefined }),
+    [id, title, workdir, tool, projectId],
+  );
   return (
     <SelectionMenu
       className={s.items}
@@ -157,6 +162,22 @@ export function ChatList({ feed, task, popout = false }: { feed: Feed; task: Age
       getSelection={picked}
       items={[
         { label: "복사", onSelect: copySelection },
+        {
+          label: "참고 자료에 담기",
+          onSelect: (text) =>
+            void collect(client, () =>
+              capture(client, {
+                kind: "answer",
+                target: id,
+                task: id,
+                projectId: projectId ?? undefined,
+                excerpt: text,
+                start: 1,
+                end: text.split("\n").length,
+                revision: "unknown",
+              }),
+            ),
+        },
         { label: "노트로 보내기", onSelect: (text) => sendToNote(answerParcel(rows, text)) },
       ]}
     >

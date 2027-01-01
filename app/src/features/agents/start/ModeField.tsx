@@ -38,12 +38,16 @@ export function useStartMode(selected: ToolProfile | undefined, draft: StartDraf
   const tool = profile ?? "";
   const place = placeOf(draft);
   // Read once for a place and a tool: a start in another window changes nothing in an open form.
-  const last = useMemo(() => (draft.past ? {} : lastChoice(place, tool)), [place, tool, draft.past]);
+  const last = useMemo(
+    () => (draft.past || draft.context ? {} : lastChoice(place, tool)),
+    [place, tool, draft.past, draft.context],
+  );
   const kept = sent ? { ...draft.sentSettings, mode: sent } : choiceOf(draft, tool, support, last);
-  const wanted = draft.handover && !sent ? chosenMode(draft, tool) : kept.mode;
+  const wanted = (draft.handover || draft.context) && !sent ? chosenMode(draft, tool) : kept.mode;
   // Keep the terminal fallback visible while rechecking a failed lookup. A different answer needs a new press.
   const retrying = !support && query.isFetching && query.errorUpdatedAt > 0;
-  const first = draft.handover && support?.state === "ready" ? "chat" : firstMode(support, failed || retrying);
+  const first =
+    (draft.handover || draft.context) && support?.state === "ready" ? "chat" : firstMode(support, failed || retrying);
   const mode = draft.past ? "chat" : !sent && support?.state === "terminal" ? "cli" : (wanted ?? first);
   const choice: StartChoice = { ...kept, ...(mode && { mode }) };
   const settings = settingsOf(choice);

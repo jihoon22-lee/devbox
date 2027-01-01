@@ -48,6 +48,7 @@ function sourceOf(source: QuoteSource): QuoteSource {
     case "child":
       return { kind, title: source.title, number: source.number };
     case "terminal":
+    case "reference":
     case "log":
       return { kind, title: source.title };
   }
@@ -64,6 +65,7 @@ async function quoteOf(
   from: Picked,
   preview: boolean,
 ): Promise<Quote | "path" | "failed" | "tooLong"> {
+  if (from.source.kind === "reference") return "failed";
   const source = sourceOf(from.source);
   const fields = ["title" in source ? source.title : source.path];
   if (source.kind === "note") fields.push(source.root);

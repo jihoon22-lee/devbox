@@ -2,6 +2,8 @@ import { createContext, memo, type ReactNode, useContext, useId } from "react";
 import type { ChatItemBody, TimelineItem } from "../../../rpc/gen/rpc";
 import { Button, useToasts } from "../../../ui";
 import { answerParcel, sendToNote } from "../../notes/sendToNote";
+import { CollectButton } from "../context/ContextButton";
+import { capture } from "../context/sources";
 import { AskedContext, askedBy } from "./CardButton";
 import s from "./Chat.module.css";
 import { pictureAdvice, rowName } from "./chatText";
@@ -16,7 +18,13 @@ import { shown } from "./unseen";
 import { useAwaits, useConversation, useIsLastAnswer, usePictureTurn, useRow } from "./useFeed";
 
 /** What the rows of one list have in common. */
-export const RowsContext = createContext({ id: "", title: "", workdir: "", tool: "" });
+export const RowsContext = createContext<{
+  id: string;
+  title: string;
+  workdir: string;
+  tool: string;
+  projectId?: string;
+}>({ id: "", title: "", workdir: "", tool: "" });
 
 function below(item: TimelineItem): ReactNode {
   const { body } = item;
@@ -84,6 +92,24 @@ export const ChatRow = memo(
         {!OURS.has(item.body.kind) && (
           <div className={s.copy}>
             <Copy text={whole} onFail={copyFailed} />
+            {item.body.kind === "answer" && !item.open && (
+              <CollectButton
+                read={(client) => {
+                  const text = whole();
+                  return capture(client, {
+                    kind: "answer",
+                    target: feed.id,
+                    task: feed.id,
+                    projectId: task.projectId,
+                    position,
+                    turn: item.turn ?? undefined,
+                    start: 1,
+                    end: text.split("\n").length,
+                    excerpt: text,
+                  });
+                }}
+              />
+            )}
             {item.body.kind === "answer" && !item.open && (
               <Button size="sm" onClick={() => sendToNote(answerParcel(task, whole()))}>
                 노트로 보내기

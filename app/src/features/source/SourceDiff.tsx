@@ -1,9 +1,12 @@
+import { useState } from "react";
 import type { SourceTarget } from "../../rpc/gen/rpc";
 import { useRpcQuery } from "../../rpc/query";
 import { useRpc } from "../../rpc/RpcProvider";
 import { Banner, Button } from "../../ui";
 import { DiffView } from "../../ui/DiffView";
 import { type DiffRange, parseUnifiedDiff } from "../../ui/diff";
+import { CollectButton } from "../agents/context/ContextButton";
+import { capture } from "../agents/context/sources";
 import { gitError, requestGit, runGit, sourceTargetKey, useSourceGit } from "./gitState";
 import s from "./source.module.css";
 
@@ -32,6 +35,7 @@ export function SourceDiff(props: SourceDiffProps) {
 }
 function SelectedDiff({ target, path, staged, mode = "source", onSelectLines }: QueriedDiffProps) {
   const client = useRpc();
+  const [selection, pick] = useState<{ range: DiffRange; patch: string }>();
   const diff = useRpcQuery("git.diff", { target, path, staged }, { staleTime: 0 });
   const busy = useSourceGit(
     (state) => state.entries[sourceTargetKey(target)]?.busy || !!state.entries[sourceTargetKey(target)]?.uncertain,
@@ -77,7 +81,33 @@ function SelectedDiff({ target, path, staged, mode = "source", onSelectLines }: 
           {diff.data?.fileOnly && <p>이 변경은 파일 단위로 처리합니다.</p>}
         </div>
       )}
-      {diff.data && <DiffContents path={path} patch={diff.data.patch} onSelectLines={onSelectLines} />}
+      {selection && diff.data?.patch === selection.patch && !onSelectLines && (
+        <CollectButton
+          label="선택한 변경 담기"
+          disabled={disabled}
+          read={(client) => {
+            const { from, to, side, text } = selection.range;
+            return capture(client, {
+              kind: "diff",
+              target: path,
+              start: from,
+              end: to,
+              side,
+              projectId: target.projectId,
+              ...(target.worktreeId ? { task: target.worktreeId } : { root: `project:${target.projectId}` }),
+              excerpt: text,
+              ...(staged || side === "old" ? { revision: "unknown" } : {}),
+            });
+          }}
+        />
+      )}
+      {diff.data && (
+        <DiffContents
+          path={path}
+          patch={diff.data.patch}
+          onSelectLines={onSelectLines ?? ((range) => pick({ range, patch: diff.data!.patch }))}
+        />
+      )}
     </section>
   );
 }

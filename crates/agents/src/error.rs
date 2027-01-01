@@ -154,6 +154,7 @@ domain_error! {
         CloseUnavailable = "agents.close_unavailable",
         DiscardSnapshotUnavailable { reason: String } = "agents.discard_snapshot_unavailable",
         ListChanged = "agents.list_changed",
+        SecretsLocked = "agents.secrets_locked",
         ProjectTrustRequired { id: String } = "agents.project_trust_required",
         ToolUnavailable = "agents.tool_unavailable",
         ToolMissing { command: String } = "agents.tool_missing",

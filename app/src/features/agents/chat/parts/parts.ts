@@ -1,7 +1,8 @@
 // The images and the quotes beside each draft. Every window shares the storage, so each change starts from what is
 // stored now and leaves the other tasks as they are. The bytes of an image are never in here.
 import { create } from "zustand";
-import type { ChatImage } from "../../../../rpc/gen/rpc";
+import type { ChatImage, ContextSource } from "../../../../rpc/gen/rpc";
+import { validSource } from "../../context/model";
 import { draftSaved, writing, writingNow } from "../../detail/writing";
 import { markDeleted, wasDeleted } from "../../history/deleted";
 import type { Quote, QuoteSource } from "../../quotes/quote";
@@ -92,6 +93,7 @@ function isSource(value: unknown): value is QuoteSource {
     case "child":
       return texts(value, "title") && numbers(value, "number");
     case "terminal":
+    case "reference":
     case "log":
       return texts(value, "title");
     default:
@@ -103,7 +105,13 @@ const isQuote = (value: unknown): value is Quote =>
   texts(value, "id", "text", "note", ...given(value, "hash", "edit")) &&
   numbers(value, "masked", "atMs") &&
   [undefined, "changed", "gone", "unknown"].includes(value.changed as Quote["changed"]) &&
-  isSource(value.source);
+  isSource(value.source) &&
+  (value.source.kind === "reference"
+    ? isShape(value.reference) &&
+      !Object.hasOwn(value.reference, "excerpt") &&
+      validSource({ ...value.reference, excerpt: value.text } as ContextSource) &&
+      (value.reference.masked ?? 0) === value.masked
+    : value.reference === undefined);
 
 const listOf = <T>(value: unknown, is: (each: unknown) => each is T): T[] =>
   Array.isArray(value) ? value.filter(is) : [];

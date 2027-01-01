@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DocKey } from "../../../rpc/gen/rpc";
 import { useKept } from "../../../workbench/kept";
 import { usePane } from "../../../workbench/pane";
+import { CollectButton } from "../../agents/context/ContextButton";
+import { capture } from "../../agents/context/sources";
 import { EditorHost } from "../../documents/EditorHost";
 import { keyId } from "../../documents/offlineJournal";
 import { useDocuments } from "../../documents/store";
@@ -118,6 +120,37 @@ export function CodeEditor({
       <header className={s.editorHeader}>
         <span title={key.path}>{key.path}</span>
         <SaveStatus docKey={key} />
+        {hasSelection && (
+          <CollectButton
+            label="선택한 코드 담기"
+            read={async (client) => {
+              const view = viewRef.current;
+              if (
+                !view ||
+                view.composing ||
+                view.state.selection.ranges.length !== 1 ||
+                !key.root.startsWith("project:")
+              )
+                throw new Error("selection");
+              const { from, to, empty } = view.state.selection.main;
+              if (empty) throw new Error("selection");
+              const doc = view.state.doc,
+                first = doc.lineAt(from),
+                last = doc.lineAt(to - 1);
+              return capture(client, {
+                kind: "file",
+                target: key.path,
+                root: key.root,
+                projectId: key.root.slice(8),
+                start: first.number,
+                end: last.number,
+                startColumn: from - first.from,
+                endColumn: to - last.from,
+                excerpt: doc.sliceString(from, to, "\n"),
+              });
+            }}
+          />
+        )}
         <button
           type="button"
           disabled={!hasSelection}

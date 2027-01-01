@@ -114,10 +114,12 @@ export function useReceiver(
       : project?.path;
   const { mode, settings, support } = way;
   const folder = draft.kind === "directory" ? draft.path : draft.kind === "managed" ? "독립 폴더" : (projectPath ?? "");
-  const line = draft.handover && mode === "chat" ? settingsLine(settings ?? {}, support) : "";
+  const protectedInput = !!(draft.handover || draft.context);
+  const line = protectedInput && mode === "chat" ? settingsLine(settings ?? {}, support) : "";
   const key =
-    draft.handover &&
+    protectedInput &&
     JSON.stringify([
+      draft.context,
       receiverKey(draft, { mode, ...settings }, folder),
       draft.requestId,
       profile?.command,
@@ -237,7 +239,7 @@ export function useReceiver(
     failed,
     tooLong,
     summary,
-    files: draft.handover && profile?.hooks === "claude" ? claudeFiles(draft.prompt) : undefined,
+    files: protectedInput && profile?.hooks === "claude" ? claudeFiles(draft.prompt) : undefined,
     choose: (value: boolean) => setYes(value && key ? { key } : undefined),
   };
 }

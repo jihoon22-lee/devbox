@@ -5,6 +5,7 @@ import { useVisibleClock } from "../../../shell/visibility";
 import { Button, Menu } from "../../../ui";
 import { useAgentSummary } from "../AgentData";
 import { AgentStateMark } from "../AgentStateMark";
+import { ContextButton } from "../context/ContextButton";
 import { CriteriaButton } from "../criteria/Criteria";
 import { DeleteMenu } from "../history/DeleteHistory";
 import { useInboxMenu } from "../InboxMenu";
@@ -12,6 +13,7 @@ import { displayedState, inboxLabel } from "../inbox";
 import type { AgentTask } from "../model";
 import { attentionNote, elapsed, failureLabel, isChat, ownerProject } from "../model";
 import { PlanButton } from "../plans/WorkPlan";
+import { Records } from "../records/Records";
 import { TokenMetrics } from "../TokenMetrics";
 import { repeatDraft, useAgentsUi } from "../ui";
 import { CleanupNotice } from "./CleanupNotice";
@@ -91,6 +93,8 @@ export function AgentHeader({
         <AgentStateMark state={displayedState(shown)} firstInstruction={task.firstInstruction} />
         {!isChat(task) && <PlanButton key={`plan-${task.id}`} id={task.id} closed={shown.state === "closed"} />}
         <CriteriaButton key={task.id} id={task.id} closed={shown.state === "closed"} projectId={ownerProject(task)} />
+        <ContextButton key={`context-${task.id}`} task={task} />
+        <Records key={`records-${task.id}`} task={task} />
         {shown.inbox && (
           <Menu
             trigger={

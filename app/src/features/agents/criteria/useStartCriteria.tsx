@@ -9,6 +9,8 @@ import { forNewTask } from "./model";
 /** The task already exists. Retry only the version-zero write, never the start itself. */
 export function useStartCriteria(onStarted: (id: string) => void, clearSent: (sent: StartDraft) => void) {
   const save = useRpcMutation("agents.set_criteria");
+  const link = useRpcMutation("agents.link_task");
+  const [pendingLink, setPendingLink] = useState<{ id: string; sent: StartDraft }>();
   const [failed, setFailed] = useState<{ id: string; sent: StartDraft }>();
   const [other, setOther] = useState<{ id: string; sent: StartDraft }>();
   const [joining, setJoining] = useState(false);
@@ -16,7 +18,7 @@ export function useStartCriteria(onStarted: (id: string) => void, clearSent: (se
     clearSent(sent);
     onStarted(id);
   };
-  const complete = async (id: string, sent: StartDraft) => {
+  const saveCriteria = async (id: string, sent: StartDraft) => {
     const items = forNewTask(sent.criteria);
     if (items?.length) {
       try {
@@ -27,6 +29,19 @@ export function useStartCriteria(onStarted: (id: string) => void, clearSent: (se
       }
     }
     done(id, sent);
+  };
+  const complete = async (id: string, sent: StartDraft) => {
+    const context = sent.context;
+    if (context?.origin && context.kind !== "new" && !wasDeleted(context.origin)) {
+      try {
+        await link.mutateAsync({ id, origin: context.origin, kind: context.kind });
+      } catch {
+        setPendingLink({ id, sent });
+        return;
+      }
+    }
+    setPendingLink(undefined);
+    await saveCriteria(id, sent);
   };
   const movePrompt = async (id: string, sent: StartDraft) => {
     if (joining || wasDeleted(id)) return;
@@ -53,7 +68,31 @@ export function useStartCriteria(onStarted: (id: string) => void, clearSent: (se
     if (sent.criteria?.length) setOther({ id, sent });
     else await movePrompt(id, sent);
   };
-  const problem = other ? (
+  const problem = pendingLink ? (
+    <Dialog
+      open
+      title="작업은 시작했습니다"
+      onOpenChange={() => {}}
+      footer={
+        <>
+          <Button
+            disabled={link.isPending}
+            onClick={() => {
+              setPendingLink(undefined);
+              void saveCriteria(pendingLink.id, pendingLink.sent);
+            }}
+          >
+            연결 없이 계속
+          </Button>
+          <Button disabled={link.isPending} onClick={() => void complete(pendingLink.id, pendingLink.sent)}>
+            연결만 다시 저장
+          </Button>
+        </>
+      }
+    >
+      <p role="alert">원래 작업과의 연결을 확인하지 못했습니다. 연결을 다시 저장해도 작업을 새로 시작하지 않습니다.</p>
+    </Dialog>
+  ) : other ? (
     <Dialog
       open
       title="다른 창에서 먼저 이어서 하고 있습니다"
@@ -101,7 +140,7 @@ export function useStartCriteria(onStarted: (id: string) => void, clearSent: (se
             <Button disabled={save.isPending} onClick={() => done(failed.id, failed.sent)}>
               조건 저장을 건너뛰고 작업 열기
             </Button>
-            <Button disabled={save.isPending} onClick={() => void complete(failed.id, failed.sent)}>
+            <Button disabled={save.isPending} onClick={() => void saveCriteria(failed.id, failed.sent)}>
               조건만 다시 저장
             </Button>
           </>

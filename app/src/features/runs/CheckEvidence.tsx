@@ -1,13 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import type {
-  CodeSnapshot,
-  EvidenceValidity,
-  RecheckRun,
-  Run,
-  RunOrigin,
-  VerificationEvidence,
-} from "../../rpc/gen/rpc";
+import type { CodeSnapshot, RecheckRun, Run, RunOrigin, VerificationEvidence } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
@@ -15,9 +8,12 @@ import { mainWindow } from "../../shell/mainWindow";
 import { openMain } from "../../shell/openMain";
 import { Button, ConfirmDialog } from "../../ui";
 import { openTarget } from "../../workbench/open";
+import { CollectButton } from "../agents/context/ContextButton";
+import { runText } from "../agents/context/model";
+import { capture } from "../agents/context/sources";
 import s from "./CheckEvidence.module.css";
 import { FailureLog } from "./FailureLog";
-import { failedRun, liveRun } from "./runPresentation";
+import { checkLabel, liveRun } from "./runPresentation";
 import { useRecheck } from "./useRecheck";
 
 const originLabel: Record<RunOrigin, string> = {
@@ -29,27 +25,8 @@ const originLabel: Record<RunOrigin, string> = {
   recheck: "재검사",
   unknown: "이전 기록 · 출처 확인 불가",
 };
-const validityLabel: Record<EvidenceValidity, string> = {
-  current: "현재 코드에서 통과",
-  changedAfter: "검사 후 변경",
-  changedDuring: "검사 중 변경",
-  unknown: "확인 불가",
-};
 
-export function checkLabel(run: Run | undefined, validity: EvidenceValidity) {
-  if (!run) return "검사하지 않음";
-  if (liveRun(run)) return "검사 중";
-  if (failedRun(run)) return "실패";
-  if (
-    run.state !== "exited" ||
-    run.exit?.code !== 0 ||
-    run.exit.signal ||
-    !run.attemptId ||
-    run.attemptId !== run.exit.attemptId
-  )
-    return "확인 불가";
-  return validityLabel[validity];
-}
+export { checkLabel } from "./runPresentation";
 
 function RunLink({ id, label }: { id: string; label: string }) {
   return (
@@ -255,7 +232,28 @@ function Panel({ run, cwd, readOnly, onRetry }: Props) {
           </div>
         </div>
       ))}
-      {proof && !stale && <Details proof={proof} />}
+      {proof && !stale && (
+        <>
+          <Details proof={proof} />
+          {!liveRun(proof.run) && (
+            <CollectButton
+              label="검사 결과 담기"
+              read={(client) => {
+                const text = runText(proof);
+                return capture(client, {
+                  kind: "run",
+                  target: run.id,
+                  projectId: run.projectId ?? undefined,
+                  task: run.agentId,
+                  start: 1,
+                  end: text.split("\n").length,
+                  excerpt: text,
+                });
+              }}
+            />
+          )}
+        </>
+      )}
       {review && (
         <ConfirmDialog
           open

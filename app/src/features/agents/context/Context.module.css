@@ -1,0 +1,65 @@
+.stack {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+.line > label,
+.line > details {
+  min-width: 0;
+  flex: 1 1 13rem;
+}
+.stack select,
+.stack input:not([type="checkbox"]),
+.stack textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-md);
+  font: inherit;
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-0);
+  color: var(--fg);
+}
+.stack textarea {
+  resize: vertical;
+}
+.details {
+  padding-block: var(--space-1);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.details summary {
+  cursor: pointer;
+}
+.details pre {
+  max-height: 30vh;
+  padding: var(--space-2);
+  background: var(--bg-0);
+  font: var(--text-sm) var(--font-mono);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.stack p {
+  margin: 0;
+}
+.hint {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.group {
+  display: grid;
+  gap: var(--space-2);
+  padding-block: var(--space-2);
+  border-block-start: 1px solid var(--border);
+  min-width: 0;
+}

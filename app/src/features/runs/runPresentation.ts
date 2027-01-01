@@ -1,5 +1,6 @@
 import type {
   AgentTask,
+  EvidenceValidity,
   MissedPolicy,
   RestartPolicy,
   Run,
@@ -82,4 +83,26 @@ export function clockText(ms: number, cron?: string): string {
 export function dayText(ms: number, cron?: string): string {
   const date = new Date(ms);
   return `${date.getMonth() + 1}월 ${date.getDate()}일 ${clockText(ms, cron)}`;
+}
+
+const validityLabel: Record<EvidenceValidity, string> = {
+  current: "현재 코드에서 통과",
+  changedAfter: "검사 후 변경",
+  changedDuring: "검사 중 변경",
+  unknown: "확인 불가",
+};
+
+export function checkLabel(run: Run | undefined, validity: EvidenceValidity) {
+  if (!run) return "검사하지 않음";
+  if (liveRun(run)) return "검사 중";
+  if (failedRun(run)) return "실패";
+  if (
+    run.state !== "exited" ||
+    run.exit?.code !== 0 ||
+    run.exit.signal ||
+    !run.attemptId ||
+    run.attemptId !== run.exit.attemptId
+  )
+    return "확인 불가";
+  return validityLabel[validity];
 }

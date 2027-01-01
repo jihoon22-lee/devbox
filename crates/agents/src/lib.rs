@@ -1,3 +1,4 @@
+pub mod bundles;
 pub mod chat;
 mod close;
 pub mod command_path;
@@ -107,6 +108,12 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("agents_9.sql"),
     },
 ];
+method!(pub AgentsBundles = "agents.bundles", query, NoParams => bundles::BundleList, AgentsError);
+method!(pub AgentsBundle = "agents.bundle", query, GetAgent => task_info::ContextBundle, AgentsError);
+method!(pub AgentsSaveBundle = "agents.save_bundle", mutation, task_info::ContextBundle => bundles::BundleHeader, AgentsError);
+method!(pub AgentsDeleteBundle = "agents.delete_bundle", mutation(always), bundles::DeleteBundle => devbox_protocol::Done, AgentsError);
+method!(pub AgentsLinkTask = "agents.link_task", mutation, bundles::TaskLink => devbox_protocol::Done, AgentsError);
+method!(pub AgentsTaskLinks = "agents.task_links", query, GetAgent => bundles::TaskLinks, AgentsError);
 method!(pub AgentsPlan = "agents.plan", query, plans::GetPlan => plans::PlanView, AgentsError);
 method!(pub AgentsSetPlan = "agents.set_plan", mutation, plans::EditPlan => devbox_protocol::Done, AgentsError);
 method!(pub AgentsOutline = "agents.outline", query, plans::GetOutline => plans::Outline, AgentsError);
@@ -182,12 +189,20 @@ method!(pub AgentsAttach = "agents.attach", mutation, AttachPiece => AttachState
 method!(pub AgentsAttachment = "agents.attachment", query, GetAttachment => AttachmentData, AgentsError);
 method!(pub AgentsAttachments = "agents.attachments", query, GetAgent => WaitingImages, AgentsError);
 method!(pub AgentsAttachmentRemove = "agents.attachment_remove", mutation, GetAttachment => devbox_protocol::Done, AgentsError);
+topic!(pub BundlesChangedTopic = "agents.bundles_changed", devbox_protocol::Done);
 topic!(pub PinsChangedTopic = "agents.pins_changed", devbox_protocol::Done);
 topic!(pub AgentsTimelineChangedTopic = "agents.timeline_changed", TimelineChanged);
 topic!(pub AgentsHistoryDeletedTopic = "agents.history_deleted", DeletedIds);
 topic!(pub AgentsChangedTopic = "agents.changed", AgentsChanged);
 topic!(pub AgentsAttentionTopic = "agents.attention", AgentsAttention);
 pub fn export<X: Exporter>(e: &mut X) {
+    e.method::<AgentsBundles>();
+    e.method::<AgentsBundle>();
+    e.method::<AgentsSaveBundle>();
+    e.method::<AgentsDeleteBundle>();
+    e.method::<AgentsLinkTask>();
+    e.method::<AgentsTaskLinks>();
+    e.topic::<BundlesChangedTopic>();
     e.method::<AgentsPlan>();
     e.method::<AgentsSetPlan>();
     e.method::<AgentsOutline>();

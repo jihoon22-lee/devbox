@@ -8,10 +8,13 @@ import { isRegisteredProject, useProjectData } from "../../projects/ProjectData"
 import { useProjectTrust } from "../../projects/useProjectTrust";
 import { agentTaskKeys } from "../AgentData";
 import { useAskFirst } from "../chat/useAskFirst";
+import { bytes as contextBytes, formatInstruction, parseContext } from "../context/model";
+import { useReferenceReview } from "../context/useReferenceReview";
 import { criteriaProblem } from "../criteria/model";
 import { useStartCriteria } from "../criteria/useStartCriteria";
 import { choiceFor } from "../delegation/pairs";
 import { terminalTakesPrompt, useReceiver } from "../handover/ConfirmReceiver";
+import { wasDeleted } from "../history/deleted";
 import { rememberProfile } from "../lastProfile";
 import { AloneDialog } from "../past/AloneDialog";
 import { useEarlier } from "../past/CarryOn";
@@ -56,7 +59,8 @@ export function useStart(
   const project = projects.data?.items.find((p) => p.id === draft.projectId);
   // Only a list that was read can say so.
   const removed = !!projects.data && !projects.isError && !project;
-  const blocked = draft.handover ? profiles.data?.handoverBlocked : undefined;
+  const protect = !!(draft.handover || draft.context);
+  const blocked = protect ? profiles.data?.handoverBlocked : undefined;
   const tools = profiles.data?.items ?? [];
   const options = blocked ? tools.filter((tool) => !blocked.includes(tool.id)) : tools;
   const excluded = blocked ? tools.filter((tool) => blocked.includes(tool.id)) : [];
@@ -66,17 +70,26 @@ export function useStart(
   const target = `${kind}:${draft.projectId}`;
   const trust = useProjectTrust(target);
   const ask = useAskFirst();
-  const terminalUnavailable = !!(draft.handover && profile && !draft.sent && !terminalTakesPrompt(profile, draft.kind));
+  const reference = useReferenceReview();
+  const terminalUnavailable = !!(protect && profile && !draft.sent && !terminalTakesPrompt(profile, draft.kind));
   const way = useStartMode(profile, draft, terminalUnavailable);
   const projectId = !rules && !draft.sent && removed ? null : draft.projectId;
   const refreshing = session.restoring || profiles.isFetching;
   const warning = !!(
-    draft.handover &&
+    protect &&
     profile &&
     way.mode === "cli" &&
     profiles.data?.terminalFolderWarning?.includes(profile.id)
   );
-  const receiver = useReceiver({ ...draft, projectId }, profile, project, way, update, refreshing, warning);
+  const receiver = useReceiver(
+    { ...draft, projectId, profile: profile?.id ?? draft.profile },
+    profile,
+    project,
+    way,
+    update,
+    refreshing,
+    warning,
+  );
   const [lookupFailed, setLookupFailed] = useState(false);
   const [found, setFound] = useState<{ requestId: string; id: string }>();
   const previousStart = found?.requestId === draft.requestId ? found.id : undefined;
@@ -104,7 +117,12 @@ export function useStart(
     !previousStart &&
     !criteria.problem &&
     !criteriaProblem(draft.criteria) &&
-    (!draft.handover ||
+    !draft.invalidContext &&
+    (!draft.context ||
+      (!!parseContext(draft.context) &&
+        !!draft.prompt.trim() &&
+        contextBytes(formatInstruction(draft.prompt, draft.context)) <= 65536)) &&
+    (!protect ||
       (receiver.agreed &&
         (!receiver.warning || receiver.confirmed) &&
         !refreshing &&
@@ -135,6 +153,9 @@ export function useStart(
     draft.title,
     draft.prompt,
     draft.criteria,
+    draft.context,
+    draft.context && project?.path,
+    draft.context && session.client.welcomeCount,
     profile?.id,
     way.mode,
     way.settings,
@@ -146,7 +167,7 @@ export function useStart(
     if (inFlight.current || !ready || !profile) return;
     const { mode, settings } = way;
     if (way.asking || !mode) return waiting.hold();
-    if (((draft.past || draft.handover) && composing()) || !ownsDraft()) return;
+    if (((draft.past || draft.handover || draft.context) && composing()) || !ownsDraft()) return;
     if (draft.past && (draft.past.alone || source.data?.imported) && !alone) return setConfirm(draft.past.task);
     inFlight.current = true;
     setSubmitting(true);
@@ -165,9 +186,9 @@ export function useStart(
         target: targetOfStart,
         title: sent.title.trim() || null,
         profile: sent.profile,
-        prompt: sent.prompt,
+        prompt: formatInstruction(sent.prompt, sent.context),
         mode,
-        ...(sent.handover && { handover: true }),
+        ...(protect && { handover: true }),
         ...(warning && { confirmFolderSettings: true }),
         ...(settings && { settings }),
         ...(delegation.pairs && {
@@ -193,14 +214,18 @@ export function useStart(
           await criteria.complete(existing.id, sent);
           return;
         }
+        if (sent.context?.origin && wasDeleted(sent.context.origin)) {
+          record({ sent: undefined, sentSettings: undefined }, sent.requestId);
+          return;
+        }
         // A lookup needs no new consent. A miss is a new start, subject to current checks.
         if (delegation.pairs && (!reviewed || current.current !== intent)) {
           record({ sent: undefined, sentSettings: undefined }, sent.requestId);
           return;
         }
-        if (sent.handover && !receiver.matches()) return;
+        if (protect && !receiver.matches()) return;
         if (
-          sent.handover &&
+          protect &&
           (mode === "cli"
             ? !terminalTakesPrompt(profile, sent.kind)
             : way.support?.state !== "ready" || gone(way.choice, way.support))
@@ -210,7 +235,7 @@ export function useStart(
         }
       }
       const chosen = { profile: sent.profile, projectId: sent.projectId };
-      if (!sent.handover) record(chosen);
+      if (!protect) record(chosen);
       // Persist handover text only after the final mask, including after a trust question.
       if (rules && project) {
         const id = sent.projectId!;
@@ -218,7 +243,7 @@ export function useStart(
         if (
           !(await trust.ensure(
             { id, operation: "create", agentId: null, worktrees: [], worktree },
-            sent.handover ? receiver.acceptPath : undefined,
+            protect ? receiver.acceptPath : undefined,
           ))
         )
           return;
@@ -229,9 +254,40 @@ export function useStart(
         "시작",
         async (answers) => {
           if (!mounted.current || current.current !== intent) return;
-          if (sent.handover) {
+          if (protect) {
             if (!ownsDraft() || !(await receiver.check()) || !receiver.matches() || !ownsDraft()) return;
             record(chosen, sent.requestId);
+          }
+          if (sent.context) {
+            const place =
+              sent.kind === "worktree"
+                ? `별도 작업 폴더 · ${project?.path ?? sent.projectId}`
+                : sent.kind === "project"
+                  ? project?.path
+                  : sent.kind === "directory"
+                    ? sent.path
+                    : "Devbox 관리 폴더";
+            const agreed = await reference.check({
+              context: sent.context,
+              text: request.prompt,
+              target: {
+                tool: profile.label,
+                permission: settings?.permission ?? "도구 설정대로",
+                model: settings?.model,
+                projectId,
+                projectName: project?.name,
+                place: place ?? "확인 불가",
+              },
+            });
+            if (
+              !agreed ||
+              !mounted.current ||
+              current.current !== intent ||
+              !ownsDraft() ||
+              composing() ||
+              !receiver.matches()
+            )
+              return;
           }
           return sendAs(
             (patch) => record(patch, sent.requestId),
@@ -287,7 +343,15 @@ export function useStart(
         if (yes) void submit(true);
       },
     });
-  const dialogs: ReactNode = createElement(Fragment, null, trust.dialog, ask.dialogs, question, criteria.problem);
+  const dialogs: ReactNode = createElement(
+    Fragment,
+    null,
+    trust.dialog,
+    ask.dialogs,
+    question,
+    criteria.problem,
+    reference.dialog,
+  );
   return {
     start,
     previousStart,

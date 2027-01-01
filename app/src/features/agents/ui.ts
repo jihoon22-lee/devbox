@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { activeSource, type StartSource } from "../../shell/startSource";
+import { plainInstruction } from "./context/model";
 import { type AgentFilter, type AgentTask, DEFAULT_AGENT_FILTER, repeatKind } from "./model";
 import type { StartDraft } from "./start/startDraft";
 
@@ -10,7 +11,7 @@ export type AgentDraft = { prompt: string } & Partial<Omit<StartDraft, "requestI
 /** [같은 지시로 새 작업]: the task's first instruction, place, project and way of running. */
 export function repeatDraft(task: AgentTask): AgentDraft {
   return {
-    prompt: task.prompt,
+    prompt: plainInstruction(task.prompt),
     kind: repeatKind(task),
     projectId: task.projectId,
     mode: task.mode,

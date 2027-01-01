@@ -185,7 +185,7 @@ fn unformatted(mut input: &[Letter], mut keep: impl FnMut(char, &Range<usize>)) 
 
 /// Search the original, the text without terminal formatting (a value may itself contain a
 /// control), and one reading that also joins across controls, including escaped ones.
-fn mask_plain(known: &Known, text: &str) -> MaskedText {
+pub(super) fn mask_plain(known: &Known, text: &str) -> MaskedText {
     let mut found = known.find_in(text, Search::Stored);
     let mut visible = View::default();
     {

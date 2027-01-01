@@ -3,6 +3,12 @@ use devbox_core::Instance;
 use devbox_protocol::message::ClientKind;
 
 pub(crate) const APP_ONLY: &[&str] = &[
+    "agents.bundles",
+    "agents.bundle",
+    "agents.save_bundle",
+    "agents.delete_bundle",
+    "agents.link_task",
+    "agents.task_links",
     "agents.plan",
     "agents.set_plan",
     "agents.outline",
@@ -80,6 +86,7 @@ pub(crate) const APP_ONLY: &[&str] = &[
 
 /// Topics whose events carry the text of a conversation or say which past tasks were deleted.
 pub(crate) const APP_ONLY_TOPICS: &[&str] = &[
+    "agents.bundles_changed",
     "agents.history_deleted",
     "agents.timeline_changed",
     "agents.pins_changed",
@@ -149,6 +156,30 @@ mod tests {
         "agents.usage",
         "runtime.schedule_preview",
     ];
+
+    #[test]
+    fn bundles_and_task_links_stay_on_the_app_channel() {
+        let names = [
+            "agents.bundles",
+            "agents.bundle",
+            "agents.save_bundle",
+            "agents.delete_bundle",
+            "agents.link_task",
+            "agents.task_links",
+        ];
+        let instance = Instance::parse("prod").expect("instance");
+        for client in [ClientKind::Cli, ClientKind::Mcp] {
+            for name in names {
+                assert!(!allowed(name, 1, Some(client), &instance));
+            }
+            assert!(!subscribes(
+                "agents.bundles_changed",
+                1,
+                Some(client),
+                &instance
+            ));
+        }
+    }
 
     #[test]
     fn handover_queries_are_private() {

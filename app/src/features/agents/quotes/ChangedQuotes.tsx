@@ -8,9 +8,9 @@ import { useParts } from "../chat/parts/parts";
 import { useTaskFiles } from "../chat/taskFiles";
 import { shown } from "../chat/unseen";
 import type { AgentTask } from "../model";
-import type { Reviewed } from "./checkQuotes";
 import { QuoteBody, QuoteButton } from "./QuoteDialog";
 import { type QuoteSource, relativePath, sourceText } from "./quote";
+import type { Reviewed } from "./reviewQuotes";
 
 type Readable = Extract<QuoteSource, { kind: "note" | "file" | "diff" }>;
 
@@ -28,7 +28,7 @@ export function ChangedQuotes({
   const files = useTaskFiles();
   const [again, show] = useState<{ source: Readable; id: string }>();
   const changed = quotes.filter((q) => q.changed || q.redacted);
-  const first = changed.find((q) => q.changed);
+  const first = changed.find((q) => q.changed && !q.reference);
   const cancel = () => {
     if (!composing()) onCancel();
   };
@@ -83,7 +83,8 @@ export function ChangedQuotes({
         {changed.map((q) => (
           <li key={q.id} data-changed={q.changed}>
             {sourceText(q.source)}
-            {q.redacted && <QuoteBody quote={q} />}
+            {(q.redacted || q.reference) && <QuoteBody quote={q} />}
+            {q.reference && q.changed === "changed" && <span>원본이 바뀌었습니다. 저장된 인용을 보냅니다.</span>}
             {q.changed === "gone" && <span>지금 내용을 읽지 못했습니다</span>}
             {q.changed === "unknown" && <span>지금 내용과 견줄 수 없습니다</span>}
           </li>
