@@ -16,6 +16,7 @@ zeroize.workspace = true
 devbox-secrets.workspace = true
 devbox-core.workspace = true
 devbox-projects.workspace = true
+devbox-git.workspace = true
 devbox-protocol.workspace = true
 rusqlite.workspace = true
 serde.workspace = true

@@ -1,6 +1,8 @@
 import { type ReactNode, useId, useState } from "react";
 import s from "../Agents.module.css";
 import { BranchNameField, type useBranchName } from "../BranchName";
+import { CriteriaFields } from "../criteria/Fields";
+import { criteriaProblem } from "../criteria/model";
 import type { StartDraft } from "./startDraft";
 
 /** Why a title cannot be sent, or null. A blank one is left to the daemon. */
@@ -39,7 +41,7 @@ export function MoreFields({
   sending?: boolean;
 }) {
   const uid = useId();
-  const wrong = !!titleProblem || !!branch.problem || missing;
+  const wrong = !!titleProblem || !!branch.problem || missing || !!criteriaProblem(draft.criteria);
   const [open, setOpen] = useState(wrong || !!draft.past);
   if (wrong && !open) setOpen(true);
   // Opened once per refusal, so the user can close it again.
@@ -72,6 +74,12 @@ export function MoreFields({
         )}
       </div>
       {settings}
+      <CriteriaFields
+        creating
+        items={draft.criteria ?? []}
+        onChange={(criteria) => onChange({ criteria })}
+        disabled={sending}
+      />
       {draft.kind === "worktree" && (
         <>
           <div className={s.field}>

@@ -1,5 +1,6 @@
 import type { ContainerInfo, Run, RunOwner } from "../../rpc/gen/rpc";
 import { Banner } from "../../ui";
+import { CheckEvidence } from "./CheckEvidence";
 import type { LogEditorTarget } from "./openLogLocation";
 import { PastRunPicker } from "./PastRunPicker";
 import { RunChips } from "./RunChips";
@@ -58,6 +59,7 @@ export function RunDetailHeader({
             <RunFailureTaskAction key={`fix-${run.id}`} run={run} cwd={cwd} onOpenAgent={onOpenAgent} />
           )}
           <RunChips key={run.id} run={run} />
+          <CheckEvidence key={`proof-${run.id}`} run={run} cwd={cwd} />
           {run.windows && (
             <Banner tone="info">
               {run.windows.notice}

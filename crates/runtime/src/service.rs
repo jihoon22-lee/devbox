@@ -16,6 +16,7 @@ pub(crate) const PAGE_BYTES: usize = 768 * 1024;
 pub(crate) const PAGE_ROWS: usize = 256;
 
 pub struct RuntimeService {
+    pub(crate) evidence_session: String,
     pub(crate) db: Db,
     pub(crate) hub: Arc<Hub>,
     pub(crate) projects: Arc<ProjectsService>,
@@ -48,6 +49,7 @@ impl RuntimeService {
     /// Construction stays synchronous; the daemon explicitly starts and stops watching.
     pub fn new(db: Db, hub: Arc<Hub>, projects: Arc<ProjectsService>) -> Self {
         Self {
+            evidence_session: uuid::Uuid::new_v4().to_string(),
             db,
             hub,
             projects,

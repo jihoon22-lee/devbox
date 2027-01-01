@@ -46,6 +46,9 @@ pub struct VerificationEvidence {
     pub validity: EvidenceValidity,
     pub previous: Option<String>,
     pub rechecks: Vec<String>,
+    pub unresolved: Vec<FailedCheck>,
+    pub history_limited: bool,
+    pub recheck: Option<RecheckRun>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -73,11 +76,38 @@ pub struct RunDependency {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct RunLineage {
+    pub started_ms: u64,
+    pub blocked: Vec<BlockedStart>,
     pub run_id: String,
     pub origin: RunOrigin,
     pub previous: Option<String>,
     pub dependencies: Vec<RunDependency>,
     pub blocked_by: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RecheckRun {
+    pub run_id: String,
+    pub snapshot: Option<String>,
+    pub expect: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FailedCheck {
+    pub run_id: String,
+    pub definition: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockedStart {
+    pub requested: String,
+    pub origin: RunOrigin,
+    pub blocked_by: String,
+    pub attempt_id: Option<String>,
+    pub at_ms: u64,
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 mod agent_test;
 mod app_only;
+mod check_routes;
 mod debug;
 mod dedupe;
 mod distro;

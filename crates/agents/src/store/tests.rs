@@ -68,6 +68,8 @@ fn idle_cursor_wraps_after_removed_rows_and_defers_insertions_until_the_next_rou
     let tx = db.transaction().expect("transaction");
     tx.execute_batch(MIGRATION_1).expect("task table");
     tx.execute_batch(MIGRATION_5).expect("chat tables");
+    tx.execute_batch(include_str!("../agents_9.sql"))
+        .expect("task facts");
     let add = |id| {
         let mut row = task(id);
         row.state = AgentState::Idle;
@@ -102,6 +104,8 @@ fn an_unreadable_task_is_named_without_its_text() {
     let tx = db.transaction().expect("transaction");
     tx.execute_batch(MIGRATION_1).expect("task table");
     tx.execute_batch(MIGRATION_5).expect("chat tables");
+    tx.execute_batch(include_str!("../agents_9.sql"))
+        .expect("task facts");
     put(&tx, &task("broken-one")).expect("put");
     tx.execute(
         "UPDATE agents_tasks SET body=json_set(body,'$.port','PRIVATE-text')",
@@ -135,6 +139,8 @@ fn migration_roundtrip_upsert_columns_and_closed_boundary() {
     let tx = db.transaction().expect("transaction");
     tx.execute_batch(MIGRATION_1).expect("migration");
     tx.execute_batch(MIGRATION_5).expect("chat tables");
+    tx.execute_batch(include_str!("../agents_9.sql"))
+        .expect("task facts");
     let indexes: i64 = tx.query_row("SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN ('agents_tasks_project','agents_tasks_state')",[],|r|r.get(0)).expect("indexes");
     assert_eq!(indexes, 2);
     let mut original = task("live");

@@ -7,6 +7,8 @@
 pub mod checked_out;
 mod command;
 mod status;
+#[path = "verification.rs"]
+pub mod verification;
 
 use crate::{GitError, run::PATCH_DIFF};
 use command::View;

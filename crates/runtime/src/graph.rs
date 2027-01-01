@@ -5,6 +5,9 @@ use devbox_protocol::{Fail, Internal};
 use std::path::{Path, PathBuf};
 
 pub struct PreparedGraph {
+    pub(crate) sources: std::collections::BTreeMap<String, String>,
+    pub(crate) origin: crate::evidence_model::RunOrigin,
+    pub(crate) previous: Option<crate::evidence_model::RecheckRun>,
     pub(crate) folder_ids: crate::folder_identity::FolderIds,
     pub(crate) agent_test: bool,
     pub(crate) owner: RunOwner,
@@ -221,7 +224,8 @@ impl RuntimeService {
     }
 
     pub async fn start_with_snapshot(&self, p: StartRun, snapshot: &LaunchSnapshot) -> R<Run> {
-        let prepared = self.prepare_with_snapshot(&p, snapshot).await?;
+        let mut prepared = self.prepare_with_snapshot(&p, snapshot).await?;
+        prepared.origin = crate::evidence_model::RunOrigin::Launch;
         self.start_prepared_graph(prepared).await
     }
 }
@@ -306,6 +310,7 @@ pub(crate) async fn prepare_with_folders(
         crate::personal::unchanged_folders(service, &folder_ids, &merged, &ordered).await?;
     }
     let root = canonical_directory(&p.id, Path::new(project)).await?;
+    let sources = crate::evidence::sources(&merged, &ordered);
     let mut nodes = Vec::new();
     let mut windows = std::collections::HashMap::new();
     let mut automatic_ports = std::collections::HashSet::new();
@@ -537,6 +542,9 @@ pub(crate) async fn prepare_with_folders(
         .filter(|s| !s.chars().any(char::is_control))
         .ok_or_else(|| invalid(&p.id, "invalid execution binary path"))?;
     Ok(PreparedGraph {
+        sources,
+        origin: crate::evidence_model::RunOrigin::Direct,
+        previous: None,
         folder_ids,
         agent_test: false,
         schedule: None,

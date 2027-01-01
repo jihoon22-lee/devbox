@@ -78,6 +78,7 @@ async fn v120_recovers_a_partial_upgrade_and_does_not_replay_old_work() {
             tx.query_row(
                 "SELECT (SELECT count(*) FROM agents_attention)
              + (SELECT count(*) FROM runtime_evidence)
+             + (SELECT count(*) FROM runtime_blocked)
              + (SELECT count(*) FROM projects_workspaces)
              + (SELECT count(*) FROM api_external_tasks)
              + (SELECT count(*) FROM workflow_deliveries)

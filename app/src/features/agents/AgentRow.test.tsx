@@ -301,12 +301,13 @@ test("row renders diff counts and fetches its own latest test only when visible"
           kind: "agentTest",
           agentId: "m",
           state: "exited",
+          attemptId: "att-1",
           exit: { attemptId: "att-1", code: 0, endedMs: 2000, by: "wrapper" },
         },
       ],
     }),
   );
-  expect(await screen.findByText("테스트 통과")).toBeInTheDocument();
+  expect(await screen.findByText("지난 검사 성공 · 현재 코드 확인 필요")).toBeInTheDocument();
   expect(screen.getByText("+18 −4")).toBeInTheDocument();
   expect(screen.getByText("커밋 2")).toBeInTheDocument();
 });

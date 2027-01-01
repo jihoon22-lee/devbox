@@ -126,226 +126,21 @@ impl RuntimeService {
     }
     pub async fn start_prepared_graph_reporting(
         &self,
-        prepared: PreparedGraph,
+        mut prepared: PreparedGraph,
         started: &mut Vec<StartedRun>,
     ) -> R<Run> {
+        prepared.origin = crate::evidence_model::RunOrigin::Launch;
         self.start_graph(prepared, None, None, started, &mut None)
             .await
     }
     pub(crate) async fn start_scheduled(
         &self,
-        prepared: PreparedGraph,
+        mut prepared: PreparedGraph,
         current: &mut Option<String>,
     ) -> R<Run> {
+        prepared.origin = crate::evidence_model::RunOrigin::Schedule;
         self.start_graph(prepared, None, None, &mut Vec::new(), current)
             .await
-    }
-    async fn start_graph(
-        &self,
-        prepared: PreparedGraph,
-        replacement: Option<StoredRun>,
-        mut reserved: Option<OwnedMutexGuard<()>>,
-        started: &mut Vec<StartedRun>,
-        current: &mut Option<String>,
-    ) -> R<Run> {
-        let execution = self.execution()?;
-        // EnvironmentFile must exist before any DB row or unit is created.
-        if !execution.paths.instance_config_dir.join("env").is_file() {
-            return Err(RuntimeError::DefInvalid {
-                id: prepared
-                    .nodes
-                    .last()
-                    .expect("nonempty prepared graph")
-                    .id()
-                    .into(),
-                reason: "captured instance environment is missing; run setup".into(),
-            }
-            .into());
-        }
-        let mut last = None;
-        let count = prepared.nodes.len();
-        for (index, def) in prepared.nodes.iter().enumerate() {
-            // No step owns an error between a successful prerequisite and the next row.
-            *current = None;
-            self.check_starting()?;
-            let final_node = index + 1 == count;
-            let undoing = final_node && reserved.is_some();
-            let identity = if undoing {
-                reserved.take()
-            } else {
-                self.service_start_lock(&prepared, def).await
-            };
-            self.check_starting()?;
-            if !final_node && let Some(run) = self.running_dependency(&prepared, def).await? {
-                // Reused as it is, even from an older definition; `started` lists only launches.
-                drop(identity);
-                *current = Some(run.id.clone());
-                last = Some(self.settle(run, def, final_node).await?);
-                continue;
-            }
-            let existing = replacement.as_ref().filter(|_| final_node);
-            let id = existing
-                .map(|v| v.run.id.clone())
-                .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
-            let guard = self.run_lock(&id).await;
-            if undoing && self.stored(&id).await?.run != existing.expect("reserved restart").run {
-                return Err(RuntimeError::StateChanged.into());
-            }
-            // An earlier step had time to replace the folder, and a unit follows links.
-            // This stands before the old run of a restart is stopped.
-            if prepared.owner == RunOwner::Personal {
-                let stored = crate::personal::stored_folder(def);
-                self.folders
-                    .unchanged(
-                        &execution.paths,
-                        def.id(),
-                        stored,
-                        prepared.folder_ids.get(stored),
-                    )
-                    .await?;
-            }
-            // Checked after the folder, which may take seconds to answer.
-            self.check_starting()?;
-            let (kind, restart) = match def {
-                RunDef::Task(_) => (
-                    if prepared.agent_test {
-                        RunKind::AgentTest
-                    } else if final_node && prepared.schedule.is_some() {
-                        RunKind::Scheduled
-                    } else {
-                        RunKind::Task
-                    },
-                    RestartPolicy::No,
-                ),
-                RunDef::Service(d) => (RunKind::Service, d.restart),
-                RunDef::Schedule(_) => unreachable!("preflight rejects schedules"),
-            };
-            if let Some(existing) = existing {
-                if let Some(reference) = existing.windows.as_ref().and_then(|w| w.copy.as_ref()) {
-                    self.seal_windows_copy(&reference.launch_id).await?;
-                }
-                self.stop_unit(&existing.run.unit).await?;
-                let state = Systemd
-                    .show(&existing.run.unit)
-                    .await
-                    .internal("inspect execution before restart")?;
-                if state.load_state != "not-found" {
-                    Systemd
-                        .reset_failed(&existing.run.unit)
-                        .await
-                        .internal("reset execution start limit")?;
-                }
-            }
-            let copy_permit = if let Some(copy) = prepared.windows.get(def.id()) {
-                Some(
-                    self.reserve_windows_copy(
-                        copy.clone(),
-                        id.clone(),
-                        launch::unit_name(&id, &execution.paths),
-                    )
-                    .await?,
-                )
-            } else {
-                None
-            };
-            let mut value = StoredRun {
-                source_cwd: match def {
-                    RunDef::Task(d) => d.cwd.clone(),
-                    RunDef::Service(d) => d.cwd.clone(),
-                    _ => None,
-                },
-                secret_definition: crate::secret_input::requires(def).then(|| def.clone()),
-                windows: prepared.windows.get(def.id()).map(|w| {
-                    crate::windows::WindowsDefinition {
-                        cwd: w.cwd.clone(),
-                        def: def.clone(),
-                        copy: copy_permit.as_ref().map(|p| p.reference.clone()),
-                    }
-                }),
-                schedule: prepared.schedule.clone().filter(|_| final_node),
-                run: Run {
-                    id: id.clone(),
-                    project_id: prepared.owner.project_id().map(str::to_owned),
-                    def_id: def.id().into(),
-                    kind,
-                    state: RunState::Starting,
-                    exit: None,
-                    started_ms: now_ms(),
-                    ended_ms: None,
-                    restarts: 0,
-                    unit: launch::unit_name(&id, &execution.paths),
-                    ready: false,
-                    pid: None,
-                    port: match def {
-                        RunDef::Task(d) => d.env.get("DEVBOX_PORT"),
-                        RunDef::Service(d) => d.env.get("DEVBOX_PORT"),
-                        _ => None,
-                    }
-                    .and_then(|s| s.parse().ok()),
-                    attempt_id: None,
-                    graph_fingerprint: (kind == RunKind::Service)
-                        .then(|| undo::fingerprint(&prepared, def.id())),
-                    agent_id: prepared
-                        .agent_test
-                        .then(|| prepared.worktree.clone())
-                        .flatten(),
-                    windows: prepared.windows.get(def.id()).map(|w| WindowsRun {
-                        directory: w.cwd.clone(),
-                        notice: crate::windows::EXECUTION_NOTICE.into(),
-                    }),
-                },
-                restart,
-                start_limit: if let RunDef::Service(d) = def {
-                    Some(d.start_limit.clone())
-                } else {
-                    None
-                },
-                worktree: prepared.worktree.clone(),
-                start_limit_notified: false,
-            };
-            self.save_starting_run(&value).await?;
-            *current = Some(id.clone());
-            if let Some(permit) = &copy_permit {
-                permit.submitted().await?;
-            }
-            let mut args = launch::unit_args_with_executable(
-                def,
-                &id,
-                &execution.paths,
-                execution.slice.as_deref(),
-                &execution.executable,
-            );
-            if prepared.owner == RunOwner::Personal {
-                let path = crate::personal::stored_folder(def);
-                launch::keep_in_folder(&mut args, path, prepared.folder_ids.get(path));
-            }
-            let ambiguous = match Systemd.run_transient(&args).await {
-                Ok(()) => false,
-                Err(devbox_core::CoreError::CommandUnavailable { .. }) => {
-                    value.run.state = RunState::Failed;
-                    value.run.ended_ms = Some(now_ms());
-                    self.save_run(&value).await?;
-                    return Err(Fail::Internal("start transient execution failed".into()));
-                }
-                // Once the helper was spawned, only observation can settle a lost reply.
-                Err(_) => true,
-            };
-            if let Some(permit) = &copy_permit {
-                permit.launched().await?;
-            }
-            started.push(StartedRun {
-                id: id.clone(),
-                kind,
-            });
-            // Keep the run lock through the first observation. A late reply or a
-            // replacement must never reconcile a different submission.
-            let observed = self.observe_submission(&value, ambiguous).await;
-            drop(guard);
-            drop(identity);
-            let run = observed?;
-            last = Some(self.settle(run, def, final_node).await?);
-        }
-        Ok(last.expect("preflight requires requested definition"))
     }
     fn check_starting(&self) -> R<()> {
         if self.stopping.is_cancelled() {
@@ -378,6 +173,8 @@ impl RuntimeService {
             if tokio::time::Instant::now() >= until {
                 return Err(RuntimeError::NotReady {
                     id: service.id.clone(),
+                    run_id: run.id.clone(),
+                    attempt_id: run.attempt_id.clone(),
                 }
                 .into());
             }
@@ -395,12 +192,16 @@ impl RuntimeService {
                 .await?
                 .map_err(|_| RuntimeError::NotReady {
                     id: service.id.clone(),
+                    run_id: run.id.clone(),
+                    attempt_id: run.attempt_id.clone(),
                 })?
             };
             // timeout_at may poll an immediately-ready future before its expired timer.
             if tokio::time::Instant::now() >= until {
                 return Err(RuntimeError::NotReady {
                     id: service.id.clone(),
+                    run_id: run.id.clone(),
+                    attempt_id: run.attempt_id.clone(),
                 }
                 .into());
             }
@@ -426,6 +227,8 @@ impl RuntimeService {
             if tokio::time::Instant::now() >= until {
                 return Err(RuntimeError::NotReady {
                     id: service.id.clone(),
+                    run_id: run.id.clone(),
+                    attempt_id: run.attempt_id.clone(),
                 }
                 .into());
             }
@@ -435,6 +238,8 @@ impl RuntimeService {
             if tokio::time::Instant::now() >= until {
                 return Err(RuntimeError::NotReady {
                     id: service.id.clone(),
+                    run_id: run.id.clone(),
+                    attempt_id: run.attempt_id.clone(),
                 }
                 .into());
             }
@@ -573,4 +378,5 @@ impl RuntimeService {
 }
 
 mod records;
+mod start;
 mod undo;

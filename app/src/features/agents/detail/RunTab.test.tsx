@@ -97,7 +97,7 @@ test("closing an agent during log read prevents send and removes actions", async
   await act(async () => wire.reply("logs.search", { items: [], nextCursor: null }));
   expect(wire.requests("agents.send")).toHaveLength(0);
   expect(screen.queryByRole("button", { name: "에이전트에게 실패 로그 보내기" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "테스트 다시 실행" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "새 테스트 실행" })).toBeNull();
 });
 test("a cancelled log request shows the cancellation without an empty next action", async () => {
   const { wire } = await setup();
@@ -114,7 +114,7 @@ test("failed send shows feedback; rerun returns a new runtime ID after a trust c
   await waitFor(() => expect(wire.requests("logs.search")).toHaveLength(1));
   await act(async () => wire.fail("logs.search"));
   expect(await screen.findByRole("status")).not.toHaveTextContent("보냈습니다");
-  fireEvent.click(screen.getByRole("button", { name: "테스트 다시 실행" }));
+  fireEvent.click(screen.getByRole("button", { name: "새 테스트 실행" }));
   await waitFor(() => expect(wire.requests("agents.test")).toHaveLength(1));
   await act(async () => wire.reply("agents.test", { runId: "run-2" }));
   await waitFor(() => expect(wire.requests("runtime.get")).toHaveLength(2));

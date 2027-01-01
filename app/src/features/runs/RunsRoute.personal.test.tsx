@@ -184,7 +184,8 @@ test.each([
   await userEvent.click(start);
   await waitFor(() => expect(wire.requests("runtime.start")).toHaveLength(1));
   expect(wire.request("runtime.start").params).toEqual({ ...owner, id: "web", worktree: null });
-  await reject(wire, "runtime.start", "runtime.dependency_failed", { id: "web" });
+  await reject(wire, "runtime.start", "runtime.dependency_failed", { id: "web", run_id: "db-1", attempt_id: "a-1" });
+  expect(await screen.findByRole("button", { name: "실패 지점 로그 열기" })).toBeVisible();
 
   await pick(`${label} 더 보기`, "수정");
   expect(await screen.findByRole("textbox", { name: "명령" })).toHaveValue(command);

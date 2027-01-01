@@ -12,6 +12,22 @@ pub struct AgentTestRequest {
 }
 impl RuntimeService {
     pub async fn start_agent_test(&self, request: AgentTestRequest) -> R<Run> {
+        self.agent_test_graph(request, None).await
+    }
+
+    pub async fn recheck_agent_test(
+        &self,
+        request: AgentTestRequest,
+        review: crate::evidence_model::RecheckRun,
+    ) -> R<Run> {
+        self.agent_test_graph(request, Some(review)).await
+    }
+
+    async fn agent_test_graph(
+        &self,
+        request: AgentTestRequest,
+        review: Option<crate::evidence_model::RecheckRun>,
+    ) -> R<Run> {
         let owner = RunOwner::Project {
             id: request.project_id.clone(),
         };
@@ -56,6 +72,10 @@ impl RuntimeService {
         prepared.agent_test = true;
         // This stores the agent identity; it is never interpreted as a raw cwd.
         prepared.worktree = Some(request.agent_id);
-        self.start_prepared_graph(prepared).await
+        prepared.origin = crate::evidence_model::RunOrigin::Agent;
+        match review {
+            Some(p) => self.submit_recheck(p, prepared).await,
+            None => self.start_prepared_graph(prepared).await,
+        }
     }
 }

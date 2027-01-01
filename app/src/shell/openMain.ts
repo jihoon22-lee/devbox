@@ -43,6 +43,7 @@ type Request =
   | `go.${string}`
   | `settings.tab.${SettingsTab}`
   | { agent: string; request?: number }
+  | { run: string }
   | { newTerminal: StartSource | null }
   | { newAgent: StartSource | null }
   | { text: string; source: HandoffSource };
@@ -152,6 +153,17 @@ function navigation(value: unknown, showAgents: () => void, listEdited: () => bo
     return { label: command.label, loses, run: command.run };
   }
   if (!value || typeof value !== "object") return;
+  if ("run" in value && typeof value.run === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(value.run)) {
+    const link = readLink("/runs", { runId: value.run });
+    if (!link) return;
+    return {
+      label: "실행 로그 열기",
+      loses: unkeptInput,
+      run: () => applyLink(link, { outside: true }),
+      approved: () => applyLink(link),
+      addsBehind: true,
+    };
+  }
   if ("agent" in value && typeof value.agent === "string" && AGENT_ID.test(value.agent)) {
     const row = "request" in value ? value.request : undefined;
     const position = typeof row === "number" && Number.isSafeInteger(row) && row > 0 ? row : undefined;

@@ -161,10 +161,13 @@ test("main accepts only the selected text in memory, never a supplied tool or ex
     window.dispatchEvent(new CustomEvent("devbox://open-main", { detail, cancelable: true }));
   try {
     request({ agent: "../../invalid" });
+    request({ run: "../../not-a-run" });
     request({ source: "clipboard", text: "abc" });
     expect(agent).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
     expect(useWorkbench.getState().layout.tabs).toHaveLength(0);
+    request({ run: "run-1" });
+    expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "run", id: "run-1" });
     request({ agent: "created" });
     expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "agent", id: "created" });
     const text = '{"password":"fixture-private"}';

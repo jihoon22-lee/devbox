@@ -13,6 +13,8 @@ mod dependency_tests;
 pub mod detect;
 pub use detect::{DefinitionKind, DetectRuns, Suggestion, SuggestionSource};
 mod agent_test;
+mod evidence;
+pub use evidence::CriterionScope;
 pub mod evidence_model;
 mod execution;
 mod windows_copy;
@@ -147,6 +149,9 @@ method!(pub RuntimeStop = "runtime.stop", mutation(reversible), RunId => Run, Ru
 method!(pub RuntimeUndoStop = "runtime.undo_stop", mutation, UndoStop => Run, RuntimeError);
 method!(pub RuntimeRestart = "runtime.restart", mutation, RunId => Run, RuntimeError);
 method!(pub RuntimeExited = "runtime.exited", mutation(always), exit_record::Exited => devbox_protocol::Done, RuntimeError);
+method!(pub RuntimeEvidence = "runtime.evidence", query, RunId => evidence_model::VerificationEvidence, RuntimeError);
+method!(pub RuntimeLineage = "runtime.lineage", query, RunId => evidence_model::RunLineage, RuntimeError);
+method!(pub RuntimeRecheck = "runtime.recheck", mutation(always), evidence_model::RecheckRun => Run, RuntimeError);
 method!(pub RuntimeGet = "runtime.get", query, RunId => RunDetail, RuntimeError);
 method!(pub RuntimeSummary = "runtime.summary", query, RunSummaryQuery => RunSummary, RuntimeError);
 method!(pub RuntimeRuns = "runtime.runs", query, RunsQuery => RunsResult, RuntimeError);
@@ -171,6 +176,9 @@ pub fn export<X: Exporter>(x: &mut X) {
     x.method::<RuntimeExited>();
     x.method::<RuntimeRuns>();
     x.method::<RuntimeSummary>();
+    x.method::<RuntimeEvidence>();
+    x.method::<RuntimeLineage>();
+    x.method::<RuntimeRecheck>();
     x.method::<RuntimeGet>();
     x.method::<RuntimeList>();
     x.method::<RuntimeOverview>();

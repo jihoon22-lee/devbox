@@ -5,6 +5,7 @@ import { useVisibleClock } from "../../../shell/visibility";
 import { Button, Menu } from "../../../ui";
 import { useAgentSummary } from "../AgentData";
 import { AgentStateMark } from "../AgentStateMark";
+import { CriteriaButton } from "../criteria/Criteria";
 import { DeleteMenu } from "../history/DeleteHistory";
 import { useInboxMenu } from "../InboxMenu";
 import { displayedState, inboxLabel } from "../inbox";
@@ -87,6 +88,7 @@ export function AgentHeader({
       </div>
       <div className={s.identity}>
         <AgentStateMark state={displayedState(shown)} firstInstruction={task.firstInstruction} />
+        <CriteriaButton key={task.id} id={task.id} closed={shown.state === "closed"} projectId={ownerProject(task)} />
         {shown.inbox && (
           <Menu
             trigger={

@@ -4,6 +4,7 @@ import { useRpcSession } from "../../../rpc/RpcProvider";
 import type { StartSource } from "../../../shell/startSource";
 import { scopeOf, useCurrentProject } from "../../projects/store";
 import { useParts, wasDeleted } from "../chat/parts/parts";
+import { forNewTask } from "../criteria/model";
 import type { AgentDraft } from "../ui";
 import {
   acceptStoredStart,
@@ -41,6 +42,7 @@ function firstDraft({ stored, filled, source }: Opening) {
     branch: null,
     ...(filled?.kind ? { path: "", projectId: null } : {}),
     ...filled,
+    ...(filled?.criteria && { criteria: forNewTask(filled.criteria) }),
     ...(filled?.mode ? { modeFilled: true } : {}),
     prompt: filled?.prompt ?? "",
   };

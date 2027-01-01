@@ -2,8 +2,9 @@ import { hashKey } from "@tanstack/react-query";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { pairProblems } from "../../../rpc/agentMessages";
-import type { AgentMode, ChosenSettings } from "../../../rpc/gen/rpc";
+import type { AgentMode, ChosenSettings, CompletionCriterion } from "../../../rpc/gen/rpc";
 import type { NoteTaskInfo } from "../../notes/noteTask";
+import { forNewTask } from "../criteria/model";
 import type { PairDraft } from "../delegation/pairs";
 import { safeStorage } from "../detail/storage";
 import { choose, type KeptChoice, parseChoices, parseSettings } from "./choices";
@@ -28,6 +29,7 @@ export interface StartDraft {
   /** What was chosen by hand, by the profile of its tool. */
   chosen?: Record<string, KeptChoice>;
   delegation?: { tool: string; pairs: PairDraft[] };
+  criteria?: CompletionCriterion[];
   /** The way of the task that filled the form. It holds for the first tool and waits for its answer. */
   mode?: AgentMode;
   /** With `mode`. A draft of an earlier version also has a chosen one there. */
@@ -142,6 +144,7 @@ function parseStartDraft(value: unknown): StartDraft | undefined {
     read.path = "";
   }
   if (draft.delegation !== undefined) read.delegation = readDelegation(read.delegation);
+  if (draft.criteria !== undefined) read.criteria = forNewTask(draft.criteria);
   if (draft.chosen !== undefined) read.chosen = parseChoices(draft.chosen);
   if (draft.sentSettings !== undefined) read.sentSettings = parseSettings(draft.sentSettings);
   const { mode, modeFilled, profile } = read;
@@ -216,7 +219,7 @@ export function saveStart(draft: StartDraft | undefined, base: StartDraft | unde
 }
 
 /** Leave only what was written by hand. The next start needs a new folder and request. */
-export function detached(draft: Pick<StartDraft, "title" | "prompt">): StartDraft {
+export function detached(draft: Pick<StartDraft, "title" | "prompt" | "criteria">): StartDraft {
   return {
     requestId: crypto.randomUUID(),
     kind: "directory",
@@ -227,6 +230,7 @@ export function detached(draft: Pick<StartDraft, "title" | "prompt">): StartDraf
     branch: null,
     title: draft.title,
     prompt: draft.prompt,
+    ...(draft.criteria && { criteria: forNewTask(draft.criteria) }),
   };
 }
 

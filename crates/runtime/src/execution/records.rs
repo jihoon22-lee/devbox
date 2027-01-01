@@ -26,6 +26,15 @@ impl RuntimeService {
     }
     /// `outcome` is what a scheduled run's claim becomes.
     pub(crate) async fn save_run_as(&self, value: &StoredRun, outcome: ScheduleOutcome) -> R<u64> {
+        let observation = self.finish_proof(value).await;
+        self.save_run_observed(value, outcome, observation).await
+    }
+    async fn save_run_observed(
+        &self,
+        value: &StoredRun,
+        outcome: ScheduleOutcome,
+        observation: Option<crate::evidence::Observation>,
+    ) -> R<u64> {
         let outcome = if value
             .schedule
             .as_ref()
@@ -35,7 +44,7 @@ impl RuntimeService {
         } else {
             outcome
         };
-        let result = self.persist_run(value, outcome).await;
+        let result = self.persist_observed(value, outcome, observation).await;
         if result.is_err()
             && !value.run.state.is_live()
             && let Some(claim) = &value.schedule
@@ -49,6 +58,15 @@ impl RuntimeService {
     }
 
     pub(crate) async fn persist_run(&self, value: &StoredRun, outcome: ScheduleOutcome) -> R<u64> {
+        let observation = self.finish_proof(value).await;
+        self.persist_observed(value, outcome, observation).await
+    }
+    async fn persist_observed(
+        &self,
+        value: &StoredRun,
+        outcome: ScheduleOutcome,
+        observation: Option<crate::evidence::Observation>,
+    ) -> R<u64> {
         let value = value.clone();
         let owner = RunOwner::of(value.run.project_id.as_deref());
         let hub = self.hub.clone();
@@ -74,6 +92,9 @@ impl RuntimeService {
                         )?;
                     }
                     run_store::put(tx, &value)?;
+                    if let Some(observed) = observation {
+                        observed.store(tx, &value)?;
+                    }
                     let alert = if let Some(claim) = &value.schedule {
                         schedule_store::finish(tx, claim, outcome, Some(&value.run.id))?.1
                     } else {
@@ -98,7 +119,15 @@ impl RuntimeService {
             .internal("save execution state")??;
         Ok(rev)
     }
+    #[cfg(test)]
     pub(crate) async fn save_starting_run(&self, value: &StoredRun) -> R<u64> {
+        self.save_start_with_proof(value, None).await
+    }
+    pub(super) async fn save_start_with_proof(
+        &self,
+        value: &StoredRun,
+        observation: Option<crate::evidence::Observation>,
+    ) -> R<u64> {
         let dir = self.execution()?.paths.data_dir.join("runs");
         let store = crate::exit_record::ExitStore::new(&dir, &value.run.id)
             .internal("resolve starting run log")?;
@@ -140,7 +169,12 @@ impl RuntimeService {
             .await
             .internal("join run location publication")?
             .internal("publish run location")?;
-        self.save_run(value).await
+        self.save_run_observed(
+            value,
+            ScheduleOutcome::from_run_state(value.run.state),
+            observation,
+        )
+        .await
     }
     pub async fn get(&self, p: RunId) -> R<RunDetail> {
         let id = p.run_id.clone();

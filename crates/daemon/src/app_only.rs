@@ -3,6 +3,11 @@ use devbox_core::Instance;
 use devbox_protocol::message::ClientKind;
 
 pub(crate) const APP_ONLY: &[&str] = &[
+    "agents.criteria",
+    "agents.set_criteria",
+    "runtime.evidence",
+    "runtime.lineage",
+    "runtime.recheck",
     "agents.pins",
     "agents.pin_detail",
     "agents.change_pin",

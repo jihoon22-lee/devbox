@@ -12,3 +12,7 @@
 | B2 | 위임 결과는 수신 번호로 확인한다. 두 창의 읽음 처리와 늦게 복원된 새 답변을 구별한다. 선택한 결과는 부모 초안에만 들어간다. | `agents/delegation/news_tests.rs`, `agents/delegation/outcome_tests.rs`, `features/agents/delegation/NewsLine.test.tsx`, `daemon/routes.rs` |
 | A3 | 목록을 조작하는 동안 값은 갱신하고 행을 유지한다. 사라진 프로세스의 PID가 재사용돼도 원래 대상을 바꾸지 않는다. | `features/rowOrder.tsx`, `features/agents/AgentsRoute.test.tsx`, `features/runs/ObservationTables.test.tsx`, `app/e2e/agents.spec.ts` |
 | B7 | 반환 시각과 마지막 기준을 비교한다. 다른 창에서 이미 확인한 기록, 바뀐 파일, 끊긴 연결, 변경된 보관함을 구분한다. | `agents/pins/tests.rs`, `features/pins/Interests.test.tsx`, `workbench/FirstScreen.test.tsx` |
+| A4 | 같은 HEAD에서 바뀐 파일·인덱스·검사 정의와 검사 도중 변경, 읽기 한도 초과, 다른 시도의 종료를 구분한다. | `git/verification/tests.rs`, `runtime/evidence/tests.rs`, `features/runs/CheckEvidence.test.tsx` |
+| A5 | 원래 정의와 실제 작업 폴더를 대조한다. 성공한 재검사가 다른 실패나 같은 ID의 새 시도를 해결 처리하지 않는다. | `runtime/evidence/retry.rs`, `runtime/evidence/tests.rs`, `features/runs/RunFailureTaskAction.test.tsx`, `features/agents/detail/RunTab.test.tsx` |
+| A8 | 요청한 작업이 시작되지 않았어도 실제 선행 실패의 시도와 로그를 확인한다. 구버전 서비스 재사용은 현재 통과를 보류한다. | `runtime/execution/start.rs`, `runtime/evidence/tests.rs`, `features/runs/RunsRoute.personal.test.tsx` |
+| B1 | 수동·검토·결과·검사 조건을 구분한다. 다른 폴더의 성공, 새 실패 뒤의 과거 답변, 손상된 근거와 종료 후 상태를 다룬다. | `agents/criteria/tests.rs`, `daemon/check_routes.rs`, `features/agents/criteria/Criteria.test.tsx`, `features/agents/criteria/StartCriteria.test.tsx` |

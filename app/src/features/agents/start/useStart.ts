@@ -3,15 +3,14 @@ import { createElement, Fragment, type ReactNode, useEffect, useRef, useState } 
 import { RpcError } from "../../../rpc/client";
 import { useRpcMutation, useRpcQuery } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
-import { useToasts } from "../../../ui";
 import { composing } from "../../../workbench/input";
 import { isRegisteredProject, useProjectData } from "../../projects/ProjectData";
 import { useProjectTrust } from "../../projects/useProjectTrust";
 import { agentTaskKeys } from "../AgentData";
-import { wasDeleted } from "../chat/parts/parts";
 import { useAskFirst } from "../chat/useAskFirst";
+import { criteriaProblem } from "../criteria/model";
+import { useStartCriteria } from "../criteria/useStartCriteria";
 import { choiceFor } from "../delegation/pairs";
-import { continueInDraft } from "../detail/drafts";
 import { terminalTakesPrompt, useReceiver } from "../handover/ConfirmReceiver";
 import { rememberProfile } from "../lastProfile";
 import { AloneDialog } from "../past/AloneDialog";
@@ -51,6 +50,7 @@ export function useStart(
   const projects = useProjectData();
   const profiles = useRpcQuery("agents.profiles", {});
   const create = useRpcMutation("agents.start");
+  const criteria = useStartCriteria(onStarted, clearSent);
   const { kind } = draft;
   const rules = inProject(kind);
   const project = projects.data?.items.find((p) => p.id === draft.projectId);
@@ -102,6 +102,8 @@ export function useStart(
       : kind !== "directory" || draft.path !== "";
   const ready =
     !previousStart &&
+    !criteria.problem &&
+    !criteriaProblem(draft.criteria) &&
     (!draft.handover ||
       (receiver.agreed &&
         (!receiver.warning || receiver.confirmed) &&
@@ -132,6 +134,7 @@ export function useStart(
     draft.branch,
     draft.title,
     draft.prompt,
+    draft.criteria,
     profile?.id,
     way.mode,
     way.settings,
@@ -187,8 +190,7 @@ export function useStart(
             setFound({ requestId: sent.requestId, id: existing.id });
             return;
           }
-          clearSent(sent);
-          onStarted(existing.id);
+          await criteria.complete(existing.id, sent);
           return;
         }
         // A lookup needs no new consent. A miss is a new start, subject to current checks.
@@ -246,12 +248,11 @@ export function useStart(
         rememberProfile(placeOf(sent), sent.profile);
         rememberStart(sent, sent.profile, mode, settings);
       }
-      clearSent(sent);
       // A mutation result has no list revision. Cache only its own detail, then
       // refresh the authoritative list without treating refresh failure as create failure.
       qc.setQueryData(["agents.get", { id: task.id }], task);
       for (const queryKey of agentTaskKeys(task.id)) void qc.invalidateQueries({ queryKey }).catch(() => {});
-      onStarted(task.id);
+      await criteria.complete(task.id, sent);
     } catch (error) {
       if (sent.past && error instanceof RpcError) {
         if (error.code === "agents.confirm_alone") {
@@ -261,19 +262,7 @@ export function useStart(
         }
         if (error.code === "agents.conversation_held") {
           const { task } = error.detail as { task: string };
-          if (wasDeleted(task)) return;
-          if (sent.prompt && !(await continueInDraft(task, sent.prompt))) {
-            useToasts.getState().push({
-              tone: "danger",
-              title: "다른 창의 작업에 지시문을 저장하지 못했습니다.",
-              body: "이 창에 지시문을 보관했습니다. 입력 중인 글과 저장 공간을 확인하세요.",
-            });
-            return;
-          }
-          if (wasDeleted(task)) return;
-          clearSent(sent);
-          useToasts.getState().push({ tone: "info", title: "다른 창에서 먼저 이어서 하고 있어 그 작업을 열었습니다." });
-          onStarted(task);
+          await criteria.held(task, sent);
         }
       }
       if (error instanceof RpcError && error.code === "agents.pair_invalid" && delegation.pairs)
@@ -298,7 +287,7 @@ export function useStart(
         if (yes) void submit(true);
       },
     });
-  const dialogs: ReactNode = createElement(Fragment, null, trust.dialog, ask.dialogs, question);
+  const dialogs: ReactNode = createElement(Fragment, null, trust.dialog, ask.dialogs, question, criteria.problem);
   return {
     start,
     previousStart,
@@ -323,7 +312,7 @@ export function useStart(
     canDelegate,
     ready: ready && !submitting,
     /** The request is on its way: nothing in the form changes, and it stays open. */
-    sending: submitting || waiting.held || !!confirm,
+    sending: submitting || waiting.held || !!confirm || !!criteria.problem,
     /** A question before the start is open. */
     asking: trust.pending || ask.asking || !!confirm,
     notice: lookupFailed && draft.sent ? "시작한 작업을 확인하지 못했습니다. 다시 시도하세요." : trust.notice,

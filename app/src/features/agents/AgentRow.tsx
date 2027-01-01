@@ -65,7 +65,9 @@ function testBadge(run: Run) {
   if (liveRun(run)) return "테스트 실행 중";
   if (failedRun(run)) return "테스트 실패";
   if (run.state === "stopped") return "테스트 중지됨";
-  return "테스트 통과";
+  if (run.state === "exited" && run.exit?.code === 0 && !run.exit.signal && run.exit.attemptId === run.attemptId)
+    return "지난 검사 성공 · 현재 코드 확인 필요";
+  return "검사 결과 확인 불가";
 }
 
 const relative = new Intl.RelativeTimeFormat("ko", { numeric: "auto" });

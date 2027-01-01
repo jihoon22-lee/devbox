@@ -1,6 +1,7 @@
 pub mod chat;
 mod close;
 pub mod command_path;
+pub mod criteria;
 pub mod delegation;
 pub use delegation::news::{ChildNews, NewsKind, TakeNews};
 pub use delegation::result::ChildState;
@@ -105,6 +106,8 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("agents_9.sql"),
     },
 ];
+method!(pub AgentsCriteria = "agents.criteria", query, GetAgent => criteria::CriteriaView, AgentsError);
+method!(pub AgentsSetCriteria = "agents.set_criteria", mutation, task_info::TaskCriteria => devbox_protocol::Done, AgentsError);
 method!(pub AgentsPins = "agents.pins", query, NoParams => pins::PinsPage, AgentsError);
 method!(pub AgentsPinDetail = "agents.pin_detail", query, pins::PinTarget => pins::PinRow, AgentsError);
 method!(pub AgentsChangePin = "agents.change_pin", mutation, pins::ChangePin => devbox_protocol::Done, AgentsError);
@@ -181,6 +184,8 @@ topic!(pub AgentsHistoryDeletedTopic = "agents.history_deleted", DeletedIds);
 topic!(pub AgentsChangedTopic = "agents.changed", AgentsChanged);
 topic!(pub AgentsAttentionTopic = "agents.attention", AgentsAttention);
 pub fn export<X: Exporter>(e: &mut X) {
+    e.method::<AgentsCriteria>();
+    e.method::<AgentsSetCriteria>();
     e.method::<AgentsPins>();
     e.method::<AgentsPinDetail>();
     e.method::<AgentsChangePin>();
