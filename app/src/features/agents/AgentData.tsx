@@ -1,7 +1,9 @@
-import type { QueryKey } from "@tanstack/react-query";
+import { type Query, type QueryKey, queryOptions } from "@tanstack/react-query";
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
+import type { RpcError } from "../../rpc/client";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
-import { useRpc } from "../../rpc/RpcProvider";
+import { useRpc, type useRpcSession } from "../../rpc/RpcProvider";
+import { shareByRevision } from "../../rpc/revisions";
 import { usePageVisible } from "../../shell/visibility";
 import { watchChatActivation } from "./chat/chatActivation";
 import { forgetEnded } from "./chat/forgetEnded";
@@ -17,6 +19,27 @@ import {
   isChat,
   type ToolProfile,
 } from "./model";
+
+// The tab title and the detail can mount in either order. A late observer must not
+// erase a missing-task result. At fetch time the joining observer is already counted.
+function readTaskOnMount(query: Query<AgentTask, RpcError>) {
+  const code = query.state.error?.code;
+  return query.getObserversCount() <= 1 || (code !== "agents.not_found" && code !== "agents.task_deleted");
+}
+
+export function taskQuery({ client, state, generation }: ReturnType<typeof useRpcSession>, id: string) {
+  return queryOptions<AgentTask, RpcError>({
+    queryKey: ["agents.get", { id }],
+    queryFn: ({ signal }) => client.call("agents.get", { id }, { signal }),
+    enabled: state === "ready",
+    meta: { generation },
+    networkMode: "always",
+    structuralSharing: shareByRevision,
+    retry: false,
+    retryOnMount: readTaskOnMount,
+    refetchOnMount: readTaskOnMount,
+  });
+}
 
 export const AGENT_KEYS = [
   ["agents.list", { includeClosedHours: 24 }],

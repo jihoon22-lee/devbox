@@ -1,10 +1,9 @@
-import { useParams } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { useRpcQuery } from "../../../rpc/query";
-import { useStartSource } from "../../../shell/startSource";
+import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Button, EmptyState, Tabs, useToasts } from "../../../ui";
 import { deferredScreen } from "../../../ui/deferredScreen";
-import { watchInput } from "../../../workbench/input";
 import { useKept, useKeptScroll } from "../../../workbench/kept";
 import { usePane } from "../../../workbench/pane";
 import { FolderView } from "../../folders/FolderView";
@@ -14,12 +13,12 @@ import { openPopout } from "../../terminal/popout";
 import { takePane } from "../../terminal/shownPlaces";
 import { usePopoutTitle } from "../../terminal/usePopoutTitle";
 import { useSessions } from "../../terminal/useSessions";
+import { taskQuery } from "../AgentData";
 import { requestHandled, useDueRequest } from "../chat/requested";
 import { TaskFilesProvider } from "../chat/taskFiles";
 import { forgetJump, useJump } from "../chat/useJumpTo";
 import { DeleteMenu } from "../history/DeleteHistory";
-import { useDeleted } from "../history/deleted";
-import { useAgentsData } from "../hooks";
+import { type useAgentsData, useTaskSource } from "../hooks";
 import { type AgentTask, isChat, stateLabel, taskFolder, taskPlace, toolLabel } from "../model";
 import { RecoverQuotes } from "../past/MoveNotices";
 import { RecoverMove, RecoverWriting } from "../past/RecoverMove";
@@ -72,10 +71,8 @@ export function AgentDetail({
   /** Shown in its own popout window rather than a pane of the main window. */
   popout?: boolean;
 }) {
-  const detail = useRpcQuery("agents.get", { id });
-  const listed = data.tasks.find((task) => task.id === id);
-  const deleted = useDeleted((state) => state.has(id)) || detail.error?.code === "agents.task_deleted";
-  const task = deleted || detail.error?.code === "agents.not_found" ? undefined : (detail.data ?? listed);
+  const detail = useQuery(taskQuery(useRpcSession(), id));
+  const { deleted, task, folderGone } = useTaskSource(id, data.tasks, detail);
   const projects = useProjectData();
   const home = useRpcQuery("system.info", {}).data?.homeDir;
   const chat = !!task && isChat(task);
@@ -93,7 +90,7 @@ export function AgentDetail({
   // Asked for by the buttons that point to the terminal; a tab picked by hand carries no request.
   const [terminalFocus, setTerminalFocus] = useState<number>();
   // The pane's own request: the shell takes it if it is still wanted, and it outdates the buttons'.
-  const { id: paneId, key: paneKey, active, focusRequest: paneFocus, holdsFocus } = usePane();
+  const { id: paneId, key: paneKey, focusRequest: paneFocus, holdsFocus } = usePane();
   // Both counters start at one. Give pane requests a distinct sign so a change of source also refocuses xterm.
   const paneRequest = paneFocus === undefined ? undefined : -paneFocus;
   const [seenFocus, setSeenFocus] = useState(paneFocus);
@@ -119,10 +116,6 @@ export function AgentDetail({
   const contentScroll = useKeptScroll(`detail:${tab}`);
   const fold = useTaskFold();
   usePopoutTitle(task ? `${task.title} · ${stateLabel(task.state, task.firstInstruction)}` : "에이전트 작업", popout);
-  // Merging or discarding removes a work folder, so a closed one is no place to start from. A tidied
-  // task keeps its files.
-  const folderGone = task?.location === "worktree" && task.state === "closed" && task.closedHow !== "archived";
-  useStartSource("page", active && task && !folderGone ? { kind: "folder", path: task.workdir } : undefined);
   const sessionAlive =
     !!task?.terminalId && sessions.items.some((session) => session.id === task.terminalId && session.alive);
   // What was read before says nothing of a task that is not there any more.
@@ -322,16 +315,5 @@ export function AgentDetail({
         />
       )}
     </article>
-  );
-}
-export function PopoutAgent() {
-  // Shell watches the main window only. A late import must notice typing here even after the field loses focus.
-  useLayoutEffect(() => watchInput(window), []);
-  const data = useAgentsData();
-  const { id } = useParams({ strict: false }) as { id?: string };
-  return id ? (
-    <AgentDetail key={id} id={id} data={data} popout />
-  ) : (
-    <EmptyState title="에이전트 작업을 찾을 수 없습니다" />
   );
 }

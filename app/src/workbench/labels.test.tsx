@@ -1,9 +1,17 @@
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
-import { chatTask } from "../features/agents/test-fixtures";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { AgentDataProvider } from "../features/agents/AgentData";
+import { AgentPane } from "../features/agents/AgentPane";
+import { chatTask, task } from "../features/agents/test-fixtures";
 import { renderAgents, settle } from "../features/agents/test-panes";
+import { ProjectDataProvider } from "../features/projects/ProjectData";
+import { ProjectWire } from "../features/projects/test-wire";
+import { RpcProvider } from "../rpc/RpcProvider";
+import { TooltipProvider } from "../ui";
+import { useLabels } from "./labels";
 import { openTarget } from "./open";
 import { resetWorkbench } from "./store";
-import type { Target } from "./target";
+import { type Target, targetKey } from "./target";
 
 beforeEach(() => {
   resetWorkbench();
@@ -21,6 +29,89 @@ const behind = (...targets: Target[]) =>
   });
 const agent = (id: string): Target => ({ kind: "agent", id });
 const old = (id: string, title: string) => ({ ...chatTask(id, "closed"), title });
+
+const unlisted = agent("unlisted");
+function TabTitle() {
+  const labels = useLabels([unlisted]);
+  return <h2>{labels.get(targetKey(unlisted))?.title}</h2>;
+}
+
+async function staggered(first: "tab" | "pane") {
+  const wire = new ProjectWire();
+  const contents = (shown: "tab" | "pane" | "both" | "none") => (
+    <RpcProvider client={wire.client}>
+      <TooltipProvider>
+        <ProjectDataProvider>
+          <AgentDataProvider>
+            {(shown === "tab" || shown === "both") && <TabTitle />}
+            {(shown === "pane" || shown === "both") && <AgentPane id="unlisted" />}
+          </AgentDataProvider>
+        </ProjectDataProvider>
+      </TooltipProvider>
+    </RpcProvider>
+  );
+  const view = render(contents(first));
+  const show = (next: Parameters<typeof contents>[0]) => view.rerender(contents(next));
+  const reads = () => wire.requests("agents.get");
+  const fail = (code: string) =>
+    act(async () => {
+      const { id, params } = wire.request("agents.get", -1);
+      wire.deliver({ type: "response", id, error: { code, detail: params } });
+    });
+  await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(1));
+  await act(async () => wire.reply("agents.list", { rev: "1", items: [] }));
+  await waitFor(() => expect(reads()).toHaveLength(1));
+  return { wire, show, reads, fail };
+}
+
+test.each(["tab", "pane"] as const)(
+  "a missing task stays visible when the %s reads first, until retry",
+  async (first) => {
+    const { wire, show, reads, fail } = await staggered(first);
+    await fail("agents.not_found");
+    show("both");
+    expect(await screen.findByRole("alert")).toHaveTextContent("에이전트 작업을 찾을 수 없습니다");
+    expect(screen.getByRole("heading", { name: NAMELESS })).toBeVisible();
+    expect(reads()).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: "다시 확인" }));
+    await waitFor(() => expect(reads()).toHaveLength(2));
+    await act(async () => wire.reply("agents.get", { ...task("unlisted", "closed"), closedHow: "archived" }));
+    expect(await screen.findByText("목록에서 정리한 작업입니다")).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "작업 unlisted" })).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+  },
+);
+
+test("a missing closed task loses its old title and remains refreshable on invalidation and reopen", async () => {
+  const { wire, show, reads, fail } = await staggered("tab");
+  await act(async () => wire.reply("agents.get", old("unlisted", "지난 기록")));
+  expect(await screen.findByRole("heading", { name: "지난 기록" })).toBeVisible();
+  const change = (rev: string) =>
+    act(async () => {
+      const sub = wire.sent.find((m) => m.topic === "agents.changed")!;
+      wire.deliver({ type: "event", subId: sub.id, rev, payload: { id: "unlisted", rev } });
+    });
+  await change("2");
+  await waitFor(() => expect(reads()).toHaveLength(2));
+  await fail("agents.task_deleted");
+  expect(await screen.findByRole("heading", { name: NAMELESS })).toBeVisible();
+  show("both");
+  expect(await screen.findByText("기록을 지운 작업입니다.")).toBeVisible();
+  expect(reads()).toHaveLength(2);
+  await change("3");
+  await waitFor(() => expect(reads()).toHaveLength(3));
+  await fail("agents.task_deleted");
+  show("none");
+  show("tab");
+  await waitFor(() => expect(reads()).toHaveLength(4));
+});
+
+test("a temporary error can be retried by the incoming task pane", async () => {
+  const { show, reads, fail } = await staggered("tab");
+  await fail("internal");
+  show("both");
+  await waitFor(() => expect(reads()).toHaveLength(2));
+});
 
 test("a tab of a task that the list no longer has is named by the task", async () => {
   const listed = { ...chatTask("now"), title: "지금\u202e 하는 일" };

@@ -4,18 +4,26 @@ import userEvent from "@testing-library/user-event";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { buildRouter } from "../../../shell/router";
 import { TooltipProvider } from "../../../ui";
+import { composing } from "../../../workbench/input";
 import { ProjectDataProvider } from "../../projects/ProjectData";
 import { AgentDataProvider } from "../AgentData";
+import { PopoutAgent } from "../AgentPane";
 import { task } from "../test-fixtures";
 import { AutoWire, shell } from "../test-panes";
-import { PopoutAgent } from "./AgentDetail";
 
-const terminal = vi.hoisted(() => {
-  let release!: () => void;
-  const ready = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { ready, release };
+const { detail, terminal } = vi.hoisted(() => {
+  function pending() {
+    let release!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { ready, release };
+  }
+  return { detail: pending(), terminal: pending() };
+});
+vi.mock(import("./AgentDetail"), async (load) => {
+  await detail.ready;
+  return load();
 });
 vi.mock("../../terminal/TerminalView", async () => {
   await terminal.ready;
@@ -46,12 +54,21 @@ test("a popout keeps a late terminal from taking focus after typing and blurring
       <TooltipProvider>
         <AgentDataProvider>
           <ProjectDataProvider>
+            <input aria-label="다른 입력란" />
             <RouterProvider router={router} />
           </ProjectDataProvider>
         </AgentDataProvider>
       </TooltipProvider>
     </RpcProvider>,
   );
+  await screen.findByText("에이전트 작업 상세 화면을 여는 중…");
+  const other = screen.getByLabelText("다른 입력란");
+  fireEvent.compositionStart(other);
+  expect(composing()).toBe(true);
+  fireEvent.compositionEnd(other);
+  expect(composing()).toBe(false);
+  expect(wire.requests("agents.get")).toHaveLength(0);
+  detail.release();
   const respond = await screen.findByRole("button", { name: "터미널에서 응답" });
   await userEvent.click(respond);
   expect(screen.getByText("터미널 화면을 여는 중…")).toBeInTheDocument();

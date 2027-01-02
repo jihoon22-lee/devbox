@@ -1,9 +1,13 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { App } from "./App";
+import { AgentDataProvider } from "./features/agents/AgentData";
+import { ProjectDataProvider } from "./features/projects/ProjectData";
+import { ProjectWire } from "./features/projects/test-wire";
 import { ApiBackendProvider } from "./features/tools/api/backend";
 import { FakeBackend } from "./features/tools/api/test-backend";
 import { useToolsView } from "./features/tools/toolsView";
+import { RpcProvider } from "./rpc/RpcProvider";
 import { PAGES } from "./shell/pages";
 import { KINDS } from "./workbench/kinds";
 
@@ -17,6 +21,18 @@ const { evaluated, screenModule } = vi.hoisted(() => {
   return { evaluated, screenModule };
 });
 vi.mock("./features/terminal/TerminalView", () => screenModule("TerminalView"));
+vi.mock(import("./features/agents/detail/AgentDetail"), async (load) => {
+  evaluated.push("AgentDetail");
+  return load();
+});
+vi.mock(import("./features/agents/records/Records"), async (load) => {
+  evaluated.push("Records");
+  return load();
+});
+vi.mock(import("./features/runs/CheckEvidence"), async (load) => {
+  evaluated.push("CheckEvidence");
+  return load();
+});
 vi.mock("./features/agents/chat/ChatTab", () => screenModule("ChatTab"));
 vi.mock("./features/tools/api/ApiWorkspace", () => screenModule("ApiWorkspace"));
 vi.mock("./features/tools/api/realtime/WsPanel", () => screenModule("WsPanel"));
@@ -96,4 +112,23 @@ test("loading the application and its pane registry never evaluates inactive scr
   view.rerender(<Notes />);
   await screen.findByText("NotesList");
   expect(evaluated.slice(beforeNotes).sort()).toEqual(["NotesList", "RenameReport"]);
+
+  // Switch tasks while the first detail import is pending. Only the current task may start a read.
+  const wire = new ProjectWire();
+  const pane = (id?: string) => (
+    <RpcProvider client={wire.client}>
+      <ProjectDataProvider>
+        <AgentDataProvider>{id && KINDS.agent!.render({ kind: "agent", id })}</AgentDataProvider>
+      </ProjectDataProvider>
+    </RpcProvider>
+  );
+  view.rerender(pane());
+  await waitFor(() => expect(wire.client.state).toBe("ready"));
+  expect(evaluated).not.toContain("AgentDetail");
+  view.rerender(pane("previous"));
+  expect(screen.getByText("에이전트 작업 상세 화면을 여는 중…")).toBeVisible();
+  view.rerender(pane("current"));
+  await waitFor(() => expect(wire.requests("agents.get")).toHaveLength(1));
+  expect(wire.request("agents.get").params).toEqual({ id: "current" });
+  expect(evaluated.filter((name) => name === "AgentDetail")).toHaveLength(1);
 });
