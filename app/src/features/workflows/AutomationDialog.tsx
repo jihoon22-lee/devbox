@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { WorkflowRun } from "../../rpc/gen/rpc";
+import { EditorDialog, useEditorDraft } from "../../shell/editorQuit";
 import { Button, Dialog } from "../../ui";
 import { composing } from "../../workbench/input";
 import { FollowUpFields, ScopeFields, Timing } from "./AutomationFields";
@@ -21,7 +22,8 @@ export function AutomationDialog({ task, run, onClose }: Props) {
 
 function AutomationPage({ task, run: initialRun, onClose }: Props) {
   const [run, select] = useState(initialRun);
-  const [input, set] = useState(() => blankAutomation(task));
+  const [initial] = useState(() => blankAutomation(task));
+  const [input, set] = useState(initial);
   const [discard, ask] = useState(false);
   const [history, page] = useState<History>(start);
   const data = useAutomationData(run, input, history);
@@ -31,6 +33,18 @@ function AutomationPage({ task, run: initialRun, onClose }: Props) {
     finish(true);
     page(start);
   });
+  const modified =
+    !saved &&
+    !direct &&
+    (input.instruction ||
+      input.steps.length ||
+      input.notBefore ||
+      input.task !== initial.task ||
+      input.trigger.type !== initial.trigger.type ||
+      input.minutes !== initial.minutes ||
+      input.maxCalls !== initial.maxCalls ||
+      input.allowTransfer);
+  useEditorDraft("자동 실행", modified ? input : undefined);
   const blocked = !!action.pending;
   const patch = (value: Partial<AutomationDraft>) => {
     if (action.busy()) return;
@@ -48,14 +62,14 @@ function AutomationPage({ task, run: initialRun, onClose }: Props) {
   };
   const close = () => {
     if (action.busy() || composing()) return;
-    if (!saved && !direct && (input.instruction || input.steps.length || input.notBefore)) ask(true);
+    if (modified) ask(true);
     else onClose();
   };
   const { error } = automationRequest(input, run, Date.now());
   const { status, grant } = data;
   const editable = !direct && !saved && (!run || (!grant && !data.changed));
   return (
-    <Dialog
+    <EditorDialog
       open
       title="자동 실행 관리"
       width={840}
@@ -192,6 +206,6 @@ function AutomationPage({ task, run: initialRun, onClose }: Props) {
           <p>아직 허용하지 않은 설정을 버릴까요? 기존 허용과 진행 중인 작업은 그대로 남습니다.</p>
         </Dialog>
       )}
-    </Dialog>
+    </EditorDialog>
   );
 }

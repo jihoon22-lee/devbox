@@ -18,6 +18,7 @@ export function createQuitPreparation(
   ack: (round: number, safe: boolean) => Promise<unknown>,
   blocked: () => void,
   ask?: (signal: AbortSignal) => Promise<boolean> | undefined,
+  ready?: () => boolean,
 ) {
   let active: Preparation | undefined;
   let latest = 0;
@@ -87,7 +88,7 @@ export function createQuitPreparation(
           if (signal.aborted) release(own);
         }
         if (signal.aborted) return;
-        if (own.acquired && !cellsReady()) {
+        if (own.acquired && (!cellsReady() || (ready && !ready()))) {
           documents.cancelWindowClose(own.owner);
           own.acquired = false;
         }

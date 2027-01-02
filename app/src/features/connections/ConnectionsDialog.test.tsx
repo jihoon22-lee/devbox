@@ -1,6 +1,13 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { AgentConnection, ConnectionIntent, ExternalProtocol, ExternalTask } from "../../rpc/gen/rpc";
+import type {
+  AgentConnection,
+  ConnectionIntent,
+  ExternalProtocol,
+  ExternalTask,
+  SaveConnection,
+} from "../../rpc/gen/rpc";
 import { RpcProvider } from "../../rpc/RpcProvider";
+import { EditorQuitDialog, prepareEditorQuit } from "../../shell/editorQuit";
 import { ProjectWire } from "../projects/test-wire";
 import { ConnectionsDialog } from "./ConnectionsDialog";
 
@@ -67,6 +74,7 @@ class Wire extends ProjectWire {
   entry: ExternalTask | null = null;
   hold = false;
   previewDelay = false;
+  unavailable?: "error" | "missing";
   locked = false;
   rev = 1;
   change() {
@@ -81,7 +89,11 @@ class Wire extends ProjectWire {
     let result: unknown;
     switch (method) {
       case "connections.list":
-        result = { items: [this.c], next: null, rev: String(this.rev) };
+        if (this.unavailable === "error") {
+          queueMicrotask(() => this.deliver({ type: "response", id, error: { code: "internal" } }));
+          return;
+        }
+        result = { items: this.unavailable ? [] : [this.c], next: null, rev: String(this.rev) };
         break;
       case "connections.history":
         result = { items: this.entry ? [this.entry.header] : [], more: false, rev: String(this.rev) };
@@ -325,6 +337,211 @@ test("an acknowledgement loss keeps a masked copy and resolves by reading the or
   await click("접수 기록 확인");
   await screen.findByText("what next?");
   expect(wire.request("connections.task").params).toEqual({ connection: id, task: intent.nonce });
+  expect(wire.requests("connections.send")).toHaveLength(1);
+});
+
+function requestQuit() {
+  const owner = new AbortController();
+  const blocked = vi.fn();
+  let result: Promise<boolean> | undefined;
+  act(() => {
+    result = prepareEditorQuit(owner.signal, blocked);
+  });
+  return { result, blocked, cancel: () => act(() => owner.abort()) };
+}
+
+test.each(["error", "missing"] as const)(
+  "a connection list %s during quit must preserve the edited target and revoked permissions on rollback",
+  async (unavailable) => {
+    const wire = new Wire(link());
+    render(<EditorQuitDialog />);
+    await setup(wire);
+    await click("연결 편집");
+    fireEvent.change(screen.getByLabelText("연결 이름"), { target: { value: "변경한 연결" } });
+    fireEvent.change(screen.getByLabelText("요청 URL"), { target: { value: "https://new.invalid/rpc" } });
+    expect(screen.getByLabelText("쓰기 허용")).not.toBeChecked();
+    const first = requestQuit();
+    wire.unavailable = unavailable;
+    await act(async () => wire.change());
+    await screen.findByText("편집할 연결을 확인할 수 없습니다.");
+    fireEvent.click(button("취소"));
+    await expect(first.result).resolves.toBe(false);
+    first.cancel();
+    expect(screen.queryByRole("button", { name: "연결 저장" })).toBeNull();
+    expect(screen.queryByLabelText("요청 URL")).toBeNull();
+    expect(document.body.innerHTML).not.toContain("https://new.invalid/rpc");
+    expect(document.body.innerHTML).not.toContain(wire.c.config.endpoint);
+    const unavailableReview = requestQuit();
+    expect(button("입력 버리고 종료")).toBeEnabled();
+    unavailableReview.cancel();
+    wire.unavailable = undefined;
+    await act(async () => wire.change());
+    expect(await screen.findByLabelText("연결 이름")).toHaveValue("변경한 연결");
+    expect(screen.getByLabelText("요청 URL")).toHaveValue("https://new.invalid/rpc");
+    expect(screen.getByLabelText("쓰기 허용")).not.toBeChecked();
+    expect(screen.getByLabelText("인증에 사용할 비밀 이름")).toHaveValue("");
+    const second = requestQuit();
+    expect(button("입력 버리고 종료")).toBeEnabled();
+    second.cancel();
+    expect(wire.requests("connections.save")).toHaveLength(0);
+  },
+);
+
+test("discarding an unverified connection keeps cached addresses hidden until a successful reload", async () => {
+  const wire = new Wire(link());
+  await setup(wire);
+  await click("연결 편집");
+  fireEvent.change(screen.getByLabelText("연결 이름"), { target: { value: "담당자 연결" } });
+  wire.unavailable = "error";
+  await act(async () => wire.change());
+  await screen.findByText("편집할 연결을 확인할 수 없습니다.");
+  expect(document.body.innerHTML).not.toContain(wire.c.config.endpoint);
+  await click("편집 취소");
+  await click("내용 버리기");
+  expect(document.body.innerHTML).not.toContain(wire.c.config.endpoint);
+  expect(screen.queryByRole("button", { name: "연결 편집" })).toBeNull();
+  wire.unavailable = undefined;
+  await click("다시 읽기");
+  await screen.findByRole("button", { name: "연결 편집" });
+  expect(document.body.innerHTML).toContain(wire.c.config.endpoint);
+  expect(wire.requests("connections.save")).toHaveLength(0);
+});
+
+test.each(["닫기", "Escape", "편집 취소"])("a modified connection asks before local %s", async (action) => {
+  const wire = new Wire(link());
+  const close = vi.fn();
+  render(
+    <RpcProvider client={wire.client}>
+      <ConnectionsDialog close={close} origin={null} />
+    </RpcProvider>,
+  );
+  await click("연결1 열기");
+  await click("연결 편집");
+  await click("편집 취소");
+  expect(screen.queryByText("작성한 내용 버리기")).toBeNull();
+  await click("연결 편집");
+  const name = screen.getByLabelText("연결 이름");
+  fireEvent.change(name, { target: { value: "변경한 연결" } });
+  if (action === "Escape") fireEvent.keyDown(document, { key: "Escape" });
+  else await click(action);
+  expect(close).not.toHaveBeenCalled();
+  await click("계속 작성");
+  expect(name).toHaveValue("변경한 연결");
+  await click(action === "편집 취소" ? action : "닫기");
+  await click("내용 버리기");
+  if (action === "편집 취소") {
+    expect(close).not.toHaveBeenCalled();
+    expect(button("연결 편집")).toBeVisible();
+  } else expect(close).toHaveBeenCalledOnce();
+  expect(wire.requests("connections.save")).toHaveLength(0);
+});
+
+test.each(["new", "resume", "answers", "config"])(
+  "external %s input is reviewed without saving or sending",
+  async (kind) => {
+    const wire = new Wire(link(kind === "answers" ? "agUi" : "a2a"));
+    if (kind === "resume" || kind === "answers") wire.entry = task("prior");
+    if (kind === "answers" && wire.entry) {
+      wire.entry.header.remoteId = null;
+      wire.entry.snapshot = {
+        ...wire.entry.snapshot,
+        remoteId: null,
+        contextId: null,
+        threadId: "ta",
+        runId: "ra",
+        interrupts: [{ id: "y", reason: "질문", detail: "답변", expiresAt: null }],
+      };
+    }
+    render(<EditorQuitDialog />);
+    await setup(wire);
+    if (wire.entry) {
+      await click(/기록 열기/);
+      await click("이어서 답하기");
+    } else await click(kind === "new" ? "새 메시지" : "연결 편집");
+    const field = await screen.findByLabelText(
+      kind === "config" ? "연결 이름" : kind === "answers" ? "y 답변" : "보낼 메시지",
+    );
+    const clean = requestQuit();
+    expect(clean.result).toBeUndefined();
+    clean.cancel();
+    fireEvent.change(field, { target: { value: "보내지 않은 입력" } });
+    const first = requestQuit();
+    expect(screen.getByRole("dialog", { name: "저장하지 않은 입력이 있습니다" })).not.toHaveTextContent(
+      "보내지 않은 입력",
+    );
+    fireEvent.click(button("취소"));
+    await expect(first.result).resolves.toBe(false);
+    first.cancel();
+    expect(field).toHaveValue("보내지 않은 입력");
+    const second = requestQuit();
+    fireEvent.click(button("입력 버리고 종료"));
+    await expect(second.result).resolves.toBe(true);
+    expect(field.closest("[inert]")).not.toBeNull();
+    fireEvent.change(field, { target: { value: "승인 이후 입력" } });
+    second.cancel();
+    expect(field).toHaveValue("보내지 않은 입력");
+    expect(field.closest("[inert]")).toBeNull();
+    for (const method of ["send", "preview", "save"]) expect(wire.requests("connections." + method)).toHaveLength(0);
+  },
+);
+
+test("new connection registration survives quit cancellation and only the confirmed save clears the draft", async () => {
+  const wire = new Wire(link());
+  render(
+    <RpcProvider client={wire.client}>
+      <EditorQuitDialog />
+      <ConnectionsDialog close={vi.fn()} origin={null} />
+    </RpcProvider>,
+  );
+  await click("연결 등록");
+  const name = screen.getByLabelText("연결 이름");
+  fireEvent.change(name, { target: { value: "신규 연결" } });
+  fireEvent.change(screen.getByLabelText("요청 URL"), { target: { value: "https://owned.invalid/rpc" } });
+  const initial = requestQuit();
+  fireEvent.click(button("취소"));
+  await expect(initial.result).resolves.toBe(false);
+  initial.cancel();
+  expect(name).toHaveValue("신규 연결");
+  expect(wire.requests("connections.save")).toHaveLength(0);
+  await click("저장 내용 확인");
+  await click("연결 저장");
+  const saving = requestQuit();
+  await expect(saving.result).resolves.toBe(false);
+  expect(saving.blocked).toHaveBeenCalledOnce();
+  saving.cancel();
+  const input = wire.request("connections.save").params as SaveConnection;
+  wire.c = { ...link("a2a", false), id: input.id, config: input.config, info: null, checkedMs: null };
+  await act(async () => wire.reply("connections.save", wire.c));
+  await screen.findByRole("button", { name: "연결 편집" });
+  expect(screen.queryByText("작성한 내용 버리기")).toBeNull();
+  const saved = requestQuit();
+  expect(saved.result).toBeUndefined();
+  saved.cancel();
+  expect(wire.requests("connections.save")).toHaveLength(1);
+  expect(wire.requests("connections.probe")).toHaveLength(0);
+});
+
+test("a pending external delivery blocks quit even when its editor is showing only the masked preview", async () => {
+  const wire = new Wire(link());
+  wire.hold = true;
+  render(<EditorQuitDialog />);
+  await setup(wire);
+  await click("새 메시지");
+  fireEvent.change(screen.getByLabelText("보낼 메시지"), { target: { value: "hidden" } });
+  await click("전송 내용 확인");
+  const send = await screen.findByRole("button", { name: "한 번 전송" });
+  const approved = requestQuit();
+  fireEvent.click(button("입력 버리고 종료"));
+  await expect(approved.result).resolves.toBe(true);
+  fireEvent.click(send);
+  expect(wire.requests("connections.send")).toHaveLength(0);
+  approved.cancel();
+  await click("한 번 전송");
+  const pending = requestQuit();
+  await expect(pending.result).resolves.toBe(false);
+  expect(pending.blocked).toHaveBeenCalledOnce();
+  pending.cancel();
+  await act(async () => wire.close());
   expect(wire.requests("connections.send")).toHaveLength(1);
 });
 

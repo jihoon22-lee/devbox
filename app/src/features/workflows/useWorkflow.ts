@@ -6,6 +6,7 @@ import { mutationOptions, newAttempt, resultUncertain } from "../../rpc/mutation
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { isInvalidationPending } from "../../rpc/revisions";
+import { beginEditorOperation } from "../../shell/editorQuit";
 import { mainWindow } from "../../shell/mainWindow";
 import { composing } from "../../workbench/input";
 import { isDirect } from "./automation";
@@ -149,6 +150,8 @@ export function useWorkflow(definition?: string) {
   // No operation is queued: a lost write is reconciled using reads only.
   async function act<T>(job: () => Promise<T>, accept: (data: T) => void, lost?: () => void) {
     if (!valid() || writing.current) return;
+    const release = beginEditorOperation();
+    if (!release) return;
     writing.current = true;
     setBusy(true);
     say("");
@@ -166,6 +169,7 @@ export function useWorkflow(definition?: string) {
         lost?.();
       refresh();
     } finally {
+      release();
       writing.current = false;
       setBusy(false);
     }

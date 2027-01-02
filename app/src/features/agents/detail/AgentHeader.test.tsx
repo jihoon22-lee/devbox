@@ -154,8 +154,8 @@ test("cleanup_error_shows_cause_and_next_action", async () => {
   expect(screen.queryByText(raw)).not.toBeInTheDocument();
 });
 
-test("cleanup explains how to inspect index flags before retrying", () => {
-  header(JSON.stringify({ code: "agents.worktree_changes_hidden" }));
+test("cleanup explains how to inspect index flags before retrying", async () => {
+  await act(async () => header(JSON.stringify({ code: "agents.worktree_changes_hidden" })));
   const alert = screen.getByRole("alert");
   expect(alert).toHaveTextContent("git ls-files -v");
   expect(alert).toHaveTextContent("assume-unchanged");
@@ -165,7 +165,7 @@ test("cleanup explains how to inspect index flags before retrying", () => {
 
 test("a failed teardown's notice explains how to fix the command and get the work folder listed again", async () => {
   const raw = JSON.stringify({ code: "agents.teardown_failed", detail: { index: 2, exit_code: 3 } });
-  header(raw);
+  await act(async () => header(raw));
   const alert = screen.getByRole("alert");
   expect(alert).toHaveTextContent("정리하지 못한 항목이 있습니다. 정리 명령이 실패했습니다(종료 코드 3).");
   expect(alert).toHaveTextContent("필요한 변경을 작업 폴더 밖에 보관하세요.");
@@ -177,22 +177,26 @@ test("a failed teardown's notice explains how to fix the command and get the wor
   expect(alert).not.toHaveTextContent("남은 항목을 확인하세요");
 });
 
-test("a teardown stopped without an exit code says it hit the time limit or was killed", () => {
-  header(JSON.stringify({ code: "agents.teardown_failed", detail: { index: 1, exit_code: null } }));
+test("a teardown stopped without an exit code says it hit the time limit or was killed", async () => {
+  await act(async () =>
+    header(JSON.stringify({ code: "agents.teardown_failed", detail: { index: 1, exit_code: null } })),
+  );
   expect(screen.getByRole("alert")).toHaveTextContent(
     "정리하지 못한 항목이 있습니다. 정리 명령이 60초 제한 시간을 넘겨 중단됐거나 강제로 종료됐습니다.",
   );
 });
 
-test("a work folder kept for its submodules: the notice gives the command that removes it, then points to the cleanup list", () => {
-  header(JSON.stringify({ code: "agents.worktree_has_submodules", detail: { path: "/fixture/owned" } }));
+test("a work folder kept for its submodules: the notice gives the command that removes it, then points to the cleanup list", async () => {
+  await act(async () =>
+    header(JSON.stringify({ code: "agents.worktree_has_submodules", detail: { path: "/fixture/owned" } })),
+  );
   expect(screen.getByRole("alert")).toHaveTextContent(
     "정리하지 못한 항목이 있습니다. 하위 모듈이 있는 작업 폴더는 devbox가 지우지 않습니다. 작업 폴더를 지우면 Git이 무시하는 파일도 함께 삭제됩니다. 필요한 파일은 미리 작업 폴더 밖에 보관하세요. 하위 모듈의 변경은 커밋하고 커밋은 push한 뒤 프로젝트 폴더의 터미널에서 git worktree remove --force '/fixture/owned'로 직접 지우세요. 설정 → 에이전트 → 정리 후보에서 남은 항목을 확인하세요.",
   );
 });
 
-test("a work folder kept for an unfinished merge or rebase: the notice says to abort it, not finish it, then points to the cleanup list", () => {
-  header(JSON.stringify({ code: "agents.operation_in_progress" }));
+test("a work folder kept for an unfinished merge or rebase: the notice says to abort it, not finish it, then points to the cleanup list", async () => {
+  await act(async () => header(JSON.stringify({ code: "agents.operation_in_progress" })));
   const alert = screen.getByRole("alert");
   expect(alert).toHaveTextContent(
     "정리하지 못한 항목이 있습니다. 작업 폴더에 끝나지 않은 Git 작업(병합·cherry-pick 등)이 있습니다. 작업 폴더에서 그 작업을 마치지 말고 중단한 뒤(예: git merge --abort, git cherry-pick --abort) 설정 → 에이전트 → 정리 후보에서 다시 정리하세요. 마치면 커밋이 생겨 이 작업 폴더는 다시 정리 후보에 나오지 않습니다.",
@@ -242,13 +246,14 @@ test.each([
   },
 );
 
-test("no cleanup notice is shown when nothing was left behind", () => {
+test("no cleanup notice is shown when nothing was left behind", async () => {
   const wire = new ProjectWire();
   render(
     <RpcProvider client={wire.client}>
       <AgentHeader task={task("a", "closed", 1000)} place="fixture" toolName="Codex" />
     </RpcProvider>,
   );
+  await waitFor(() => expect(wire.client.state).toBe("ready"));
   expect(screen.queryByText(/정리하지 못한 항목/)).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "자세히" })).not.toBeInTheDocument();
 });
@@ -312,8 +317,8 @@ describe("the time in the head", () => {
       Object.defineProperty(document, "visibilityState", { configurable: true, value });
       document.dispatchEvent(new Event("visibilitychange"));
     });
-  test("uses days and hours for long tasks", () => {
-    show("idle", 1_000_000 - 26 * 3600_000);
+  test("uses days and hours for long tasks", async () => {
+    await act(async () => show("idle", 1_000_000 - 26 * 3600_000));
     expect(time()).toBe("경과 1일 2시간");
     expect(screen.queryByText("뒤처짐 0")).not.toBeInTheDocument();
   });
@@ -395,18 +400,18 @@ describe("the time in the head", () => {
     expect(clocks()).toBe(0);
   });
 
-  test("a fixed closing time needs neither a size observer nor a clock", () => {
+  test("a fixed closing time needs neither a size observer nor a clock", async () => {
     const { observe } = watchSize();
     const clocks = counted();
-    show("closed", 999_000);
+    await act(async () => show("closed", 999_000));
     expect(observe).not.toHaveBeenCalled();
     expect(clocks()).toBe(0);
   });
 
-  test("a task restarted while folded waits for a visible size", () => {
+  test("a task restarted while folded waits for a visible size", async () => {
     const { observe, resize } = watchSize();
     const clocks = counted();
-    const chat = show("idle", 1_000_000);
+    const chat = await act(async () => show("idle", 1_000_000));
     chat.become("preparing");
     expect(observe).toHaveBeenCalledWith(screen.getByText(/^경과/));
     resize(16);
@@ -468,16 +473,16 @@ describe("the time in the head", () => {
   });
 });
 
-test("a cleanup stopped by a used folder names the users and sends the user to the list", () => {
+test("a cleanup stopped by a used folder names the users and sends the user to the list", async () => {
   const detail = { users: [{ kind: "terminal", id: "t1", name: "zsh" }], total: 1 };
-  header(JSON.stringify({ code: "agents.folder_in_use", detail }));
+  await act(async () => header(JSON.stringify({ code: "agents.folder_in_use", detail })));
   expect(screen.getByRole("alert")).toHaveTextContent(
     '다른 곳에서 쓰고 있어 작업 폴더를 지우지 않았습니다. 터미널 "zsh"을(를) 끝내거나 다른 폴더로 옮긴 뒤 설정 → 에이전트 → 정리 후보에서 다시 정리하세요.',
   );
 });
 
-test("a cleanup stopped because the users could not be read sends the user to the list", () => {
-  header(JSON.stringify({ code: "agents.folder_use_unknown" }));
+test("a cleanup stopped because the users could not be read sends the user to the list", async () => {
+  await act(async () => header(JSON.stringify({ code: "agents.folder_use_unknown" })));
   expect(screen.getByRole("alert")).toHaveTextContent(
     "작업 폴더를 쓰는 곳이 있는지 확인하지 못해 지우지 않았습니다. 잠시 뒤 설정 → 에이전트 → 정리 후보에서 다시 정리하세요.",
   );
@@ -485,7 +490,7 @@ test("a cleanup stopped because the users could not be read sends the user to th
 
 test.each(["managed", "directory"] as const)(
   "a %s task linked to a project has no [정리 후보 보기]: it has no work folder to clean up",
-  (location) => {
+  async (location) => {
     const wire = new ProjectWire();
     render(
       <RpcProvider client={wire.client}>
@@ -496,6 +501,7 @@ test.each(["managed", "directory"] as const)(
         />
       </RpcProvider>,
     );
+    await waitFor(() => expect(wire.client.state).toBe("ready"));
     expect(screen.getByRole("alert")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "정리 후보 보기" })).toBeNull();
   },
@@ -515,7 +521,7 @@ test("ending a worktree task records the folder and branch left alone", async ()
 test.each([
   ["worktree", "폐기"],
   ["project", "끝냄"],
-] as const)("a discarded %s task reads %s", (location, word) => {
+] as const)("a discarded %s task reads %s", async (location, word) => {
   const wire = new ProjectWire();
   render(
     <RpcProvider client={wire.client}>
@@ -526,5 +532,6 @@ test.each([
       />
     </RpcProvider>,
   );
+  await waitFor(() => expect(wire.client.state).toBe("ready"));
   expect(screen.getByText(new RegExp(`닫힘 · ${word} ·`))).toBeInTheDocument();
 });

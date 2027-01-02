@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { AgentConnection, SaveConnection } from "../../rpc/gen/rpc";
 import { useTopicInvalidation } from "../../rpc/query";
+import { EditorDialog } from "../../shell/editorQuit";
 import { mainWindow } from "../../shell/mainWindow";
 import { Button, Dialog } from "../../ui";
 import { composing } from "../../workbench/input";
@@ -20,23 +21,34 @@ export function ConnectionsDialog({ origin, close }: { origin: string | null; cl
   const [compose, writing] = useState<{ form: Compose; c: AgentConnection }>();
   const [discard, ask] = useState<"dialog" | "editor">();
   const [editor, edit] = useState<AgentConnection | null>();
+  const [modified, mark] = useState(false);
   const list = useLocal("connections.list", { after });
-  const items = list.data?.items ?? [];
-  const next = list.data?.next;
+  // A failed refresh retains the previous result in the query cache. Its
+  // addresses must stay hidden even when the user discards the open form.
+  const verified = list.isError ? undefined : list.data;
+  const items = verified?.items ?? [];
+  const next = verified?.next;
   const active = items.find((c) => c.id === selected);
   useTopicInvalidation("connections.changed", [["connections.list"]], (payload) => payload.task === null);
   useTopicInvalidation("connections.changed", [["connections.history"], ["connections.task"]], { paced: true });
-  const disabled = !mainWindow() || !online || list.isFetching || !list.data || list.isError || busy;
+  const disabled = !mainWindow() || !online || list.isFetching || !verified || busy;
   function back() {
     edit(undefined);
     select("");
     setFocus("");
     writing(undefined);
   }
-  function leave() {
+  function dismiss(target: "dialog" | "editor") {
+    ask(undefined);
+    writing(undefined);
+    edit(undefined);
+    mark(false);
+    if (target === "dialog") close();
+  }
+  function leave(target: "dialog" | "editor") {
     if (action.locked() || composing()) return;
-    if (compose?.form.kind === "new" || compose?.form.kind === "resume") ask("dialog");
-    else close();
+    if (modified || compose?.form.kind === "new" || compose?.form.kind === "resume") ask(target);
+    else dismiss(target);
   }
   async function save(p: SaveConnection) {
     if (
@@ -60,15 +72,15 @@ export function ConnectionsDialog({ origin, close }: { origin: string | null; cl
     select(c.id);
   }
   return (
-    <Dialog
+    <EditorDialog
       open
       width={850}
       title="외부 에이전트"
       onOpenChange={(open) => {
-        if (!open) leave();
+        if (!open) leave("dialog");
       }}
       footer={
-        <Button disabled={busy} onClick={leave}>
+        <Button disabled={busy} onClick={() => leave("dialog")}>
           닫기
         </Button>
       }
@@ -97,11 +109,7 @@ export function ConnectionsDialog({ origin, close }: { origin: string | null; cl
                 <Button
                   variant="danger"
                   onClick={() => {
-                    if (!composing()) {
-                      ask(undefined);
-                      writing(undefined);
-                      if (discard === "dialog") close();
-                    }
+                    if (!composing() && !action.locked()) dismiss(discard);
                   }}
                 >
                   내용 버리기
@@ -120,12 +128,7 @@ export function ConnectionsDialog({ origin, close }: { origin: string | null; cl
             c={compose.c}
             current={active}
             blocked={disabled || !!discard}
-            close={() => {
-              if (!composing()) {
-                if (compose.form.kind === "cancel") writing(undefined);
-                else ask("editor");
-              }
-            }}
+            close={() => leave("editor")}
             done={(key) => {
               writing(undefined);
               setFocus(key);
@@ -133,19 +136,14 @@ export function ConnectionsDialog({ origin, close }: { origin: string | null; cl
             }}
           />
         ) : editor !== undefined ? (
-          editor && (!active || list.isError) ? (
-            <div className={s.card}>
-              <p role="alert">편집할 연결을 확인할 수 없습니다.</p>
-              <Button onClick={back}>연결 목록</Button>
-            </div>
-          ) : (
-            <ConnectionEditor
-              current={editor ? (active ?? null) : null}
-              disabled={disabled || (!!editor && editor.version !== active?.version)}
-              onSave={save}
-              onClose={() => edit(undefined)}
-            />
-          )
+          <ConnectionEditor
+            current={editor ? (active ?? editor) : null}
+            unverified={!!editor && !active}
+            disabled={disabled || !!discard || (!!editor && editor.version !== active?.version)}
+            onSave={save}
+            onModified={mark}
+            onClose={(saved) => (saved ? dismiss("editor") : leave("editor"))}
+          />
         ) : active ? (
           <ConnectionPage
             key={active.id + "-" + active.version}
@@ -188,7 +186,7 @@ export function ConnectionsDialog({ origin, close }: { origin: string | null; cl
               않습니다.
             </p>
             {list.isLoading && <p role="status">설정 읽는 중…</p>}
-            {list.data && !items.length && <p>등록한 연결이 없습니다.</p>}
+            {verified && !items.length && <p>등록한 연결이 없습니다.</p>}
             <div className={s.grid}>
               {items.map((c) => (
                 <section key={c.id} className={s.card}>
@@ -225,6 +223,6 @@ export function ConnectionsDialog({ origin, close }: { origin: string | null; cl
           </>
         )}
       </div>
-    </Dialog>
+    </EditorDialog>
   );
 }

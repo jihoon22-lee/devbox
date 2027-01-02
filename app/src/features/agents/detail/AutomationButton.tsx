@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { createContext, lazy, type ReactNode, Suspense, useContext, useState } from "react";
 import { mainWindow } from "../../../shell/mainWindow";
 import { Button } from "../../../ui";
 import { composing } from "../../../workbench/input";
@@ -6,8 +6,26 @@ import { type AgentTask, isChat } from "../model";
 
 const Dialog = lazy(async () => ({ default: (await import("../../workflows/AutomationDialog")).AutomationDialog }));
 
+const OpenAutomation = createContext<((id: string) => void) | null>(null);
+
+// Keep only the chosen ID here. The header can disappear on a daemon reset,
+// while the open editor validates the target again before any new approval.
+export function TaskAutomation({ children }: { children: ReactNode }) {
+  const [target, open] = useState<string>();
+  return (
+    <OpenAutomation.Provider value={open}>
+      {children}
+      {target && (
+        <Suspense fallback={<span role="status">자동 실행 열기…</span>}>
+          <Dialog task={target} onClose={() => open(undefined)} />
+        </Suspense>
+      )}
+    </OpenAutomation.Provider>
+  );
+}
+
 export function AutomationButton({ task }: { task: AgentTask }) {
-  const [open, setOpen] = useState(false);
+  const open = useContext(OpenAutomation);
   if (
     !mainWindow() ||
     !isChat(task) ||
@@ -19,20 +37,13 @@ export function AutomationButton({ task }: { task: AgentTask }) {
   )
     return null;
   return (
-    <>
-      <Button
-        size="sm"
-        onClick={() => {
-          if (!composing()) setOpen(true);
-        }}
-      >
-        자동 실행
-      </Button>
-      {open && (
-        <Suspense fallback={<span role="status">자동 실행 열기…</span>}>
-          <Dialog task={task.id} onClose={() => setOpen(false)} />
-        </Suspense>
-      )}
-    </>
+    <Button
+      size="sm"
+      onClick={() => {
+        if (!composing()) open?.(task.id);
+      }}
+    >
+      자동 실행
+    </Button>
   );
 }

@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { AutomationGrant, AutomationPreview, AutomationRequest, WorkflowRun } from "../../rpc/gen/rpc";
 import { RpcProvider } from "../../rpc/RpcProvider";
+import { EditorQuitDialog, prepareEditorQuit } from "../../shell/editorQuit";
 import { chatTask } from "../agents/test-fixtures";
 import { runFixture } from "../runs/test-wire";
 import { AutomationDialog } from "./AutomationDialog";
@@ -448,4 +449,42 @@ test("held history is read-only and older pages and global filters use the exact
     expect(wire.request("workflows.grants", -1).params).toEqual({ task: null, runId: null, before: null }),
   );
   expect(wire.requests("workflows.grant")).toHaveLength(0);
+});
+
+test("an edited workflow call limit alone needs confirmation on Escape", async () => {
+  const wire = new Wire();
+  wire.run.definition.steps[0]!.action = { type: "check", projectId: "a", definition: "check", agentStep: null };
+  display(wire, { run: wire.run });
+  const limit = await screen.findByLabelText("모델 호출 한도");
+  fireEvent.change(limit, { target: { value: "2" } });
+  fireEvent.keyDown(document, { key: "Escape" });
+  await click("계속 편집");
+  expect(limit).toHaveValue("2");
+  expect(wire.requests("workflows.grant")).toHaveLength(0);
+});
+
+test("native close cannot approve or discard a pending grant and keeps a refused instruction", async () => {
+  const wire = new Wire();
+  wire.hold.add("workflows.grant");
+  render(<EditorQuitDialog />);
+  await prepared(wire);
+  await click(approve);
+  const attempt = new AbortController();
+  const blocked = vi.fn();
+  await expect(prepareEditorQuit(attempt.signal, blocked)).resolves.toBe(false);
+  expect(blocked).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("button", { name: "입력 버리고 종료" })).toBeNull();
+  attempt.abort();
+  await act(async () => {
+    wire.deliver({ type: "response", id: wire.request("workflows.grant").id, error: { code: "workflows.changed" } });
+  });
+  await screen.findByText(/정의, 실행 상태 또는 대상이 달라졌습니다/);
+  const retry = new AbortController();
+  act(() => {
+    void prepareEditorQuit(retry.signal, blocked);
+  });
+  expect(button("입력 버리고 종료")).toBeEnabled();
+  act(() => retry.abort());
+  expect(screen.getByLabelText(instruction)).toHaveValue(prompt);
+  expect(wire.requests("workflows.grant")).toHaveLength(1);
 });

@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import type { AgentConnection, SaveConnection } from "../../rpc/gen/rpc";
 import { useRpcQuery } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
+import { useEditorDraft } from "../../shell/editorQuit";
 import { Button } from "../../ui";
 import { composing } from "../../workbench/input";
 import { shown } from "../agents/chat/unseen";
@@ -11,8 +12,10 @@ import { type Config, previewOf } from "./ConnectionEditorConfig";
 type Props = {
   current: AgentConnection | null;
   disabled: boolean;
+  unverified?: boolean;
   onSave: (p: SaveConnection) => Promise<boolean>;
-  onClose: () => void;
+  onModified?: (modified: boolean) => void;
+  onClose: (saved: boolean) => void;
 };
 
 const empty: Config = { name: "", protocol: "a2a", endpoint: "", cardUrl: null, secretRef: null, write: false };
@@ -66,12 +69,15 @@ function Summary({ config, version }: { config: Config; version: number }) {
   );
 }
 
-export function ConnectionEditor({ current, disabled, onSave, onClose }: Props) {
+export function ConnectionEditor({ current, disabled, unverified, onSave, onModified, onClose }: Props) {
   const { client, generation, state, restoring } = useRpcSession();
   const secrets = useRpcQuery("secrets.list", {}, { refetchOnMount: "always" });
   const [initial] = useState(current);
   const [id] = useState(() => current?.id ?? crypto.randomUUID());
   const [draft, setDraft] = useState<Config>(initial?.config ?? empty);
+  const modified = JSON.stringify(draft) !== JSON.stringify(initial?.config ?? empty);
+  useEditorDraft("외부 에이전트 연결", modified ? draft : undefined);
+  useLayoutEffect(() => onModified?.(modified), [modified, onModified]);
   const [cleared, setCleared] = useState(false);
   const [confirmation, confirm] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -89,7 +95,7 @@ export function ConnectionEditor({ current, disabled, onSave, onClose }: Props) 
     initial?.id !== current?.id ||
     initial?.version !== current?.version ||
     JSON.stringify(initial?.config) !== JSON.stringify(current?.config);
-  const unavailable = !!current && (current.archived || !current.config.endpoint);
+  const unavailable = unverified || (!!current && (current.archived || !current.config.endpoint));
   const blocked = disabled || unavailable || changed || state !== "ready" || restoring;
   const names = secrets.data ?? [];
   const registered = names.find((item) => item.name === draft.secretRef);
@@ -121,7 +127,7 @@ export function ConnectionEditor({ current, disabled, onSave, onClose }: Props) 
         setBusy(false);
         confirm(undefined);
         setFailed(!saved);
-        if (saved) onClose();
+        if (saved) onClose(true);
       }
     }
   }
@@ -129,8 +135,12 @@ export function ConnectionEditor({ current, disabled, onSave, onClose }: Props) 
   if (unavailable) {
     return (
       <div className={s.stack}>
-        <p role="alert">삭제되었거나 주소를 볼 수 없는 연결입니다. 비밀 저장소와 연결 목록을 확인하세요.</p>
-        <Button disabled={busy} onClick={onClose}>
+        <p role="alert">
+          {unverified
+            ? "편집할 연결을 확인할 수 없습니다."
+            : "삭제되었거나 주소를 볼 수 없는 연결입니다. 비밀 저장소와 연결 목록을 확인하세요."}
+        </p>
+        <Button disabled={busy} onClick={() => onClose(false)}>
           편집 취소
         </Button>
       </div>
@@ -234,7 +244,7 @@ export function ConnectionEditor({ current, disabled, onSave, onClose }: Props) 
         </>
       )}
       <div className={s.line}>
-        <Button disabled={busy} onClick={onClose}>
+        <Button disabled={busy} onClick={() => onClose(false)}>
           편집 취소
         </Button>
         {reviewing ? (

@@ -12,6 +12,7 @@ import type {
 } from "../../rpc/gen/rpc";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
+import { useEditorDraft } from "../../shell/editorQuit";
 import { Button, Dialog } from "../../ui";
 import { composing } from "../../workbench/input";
 import { useDeleted } from "../agents/history/deleted";
@@ -268,7 +269,10 @@ export function WorkspaceEditor({
   changed: boolean;
   save(draft: WorkspaceDraft): void;
 }) {
-  const [draft, set] = useState(() => draftOf(prior));
+  const [initial] = useState(() => draftOf(prior));
+  const [draft, set] = useState(initial);
+  const modified = draft !== initial && JSON.stringify(draft) !== JSON.stringify(initial);
+  useEditorDraft("공동 작업 공간", modified ? draft : undefined);
   const { client, generation } = useRpcSession();
   const [target, pick] = useState("");
   const [confirm, ask] = useState<string>();

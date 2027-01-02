@@ -1,8 +1,10 @@
 import { useState } from "react";
+import type { WorkflowRun } from "../../rpc/gen/rpc";
+import { EditorDialog, useEditorDraft } from "../../shell/editorQuit";
 import { Button, Dialog } from "../../ui";
 import { composing } from "../../workbench/input";
 import { AutomationDialog } from "./AutomationDialog";
-import { problem, show } from "./model";
+import { problem, sameDefinition, show } from "./model";
 import { Review } from "./Review";
 import { useWorkflow } from "./useWorkflow";
 import s from "./Workflow.module.css";
@@ -13,8 +15,12 @@ import { WorkflowProgressView } from "./WorkflowProgressView";
 export function WorkflowDialog({ definition, close }: { definition?: string; close(): void }) {
   const w = useWorkflow(definition);
   const [discard, ask] = useState<"list" | "close">();
-  const [automation, manage] = useState(false);
+  // A daemon reset can unmount the progress view before its replacement
+  // arrives. The editor keeps the originally selected run for a fresh review.
+  const [automation, manage] = useState<WorkflowRun | "global">();
   const { screen, input, online, busy, list } = w;
+  const unsaved = input && (input.copied || !sameDefinition(input.draft, input.base));
+  useEditorDraft("워크플로", unsaved ? input?.draft : undefined);
   const leave = (target: "close" | "list") => {
     if (busy || w.pending() || composing()) return;
     if (w.modified) ask(target);
@@ -28,7 +34,7 @@ export function WorkflowDialog({ definition, close }: { definition?: string; clo
     else w.back();
   };
   return (
-    <Dialog
+    <EditorDialog
       open
       title="워크플로"
       width={940}
@@ -79,7 +85,7 @@ export function WorkflowDialog({ definition, close }: { definition?: string; clo
               edit={w.open}
               inspect={w.progress}
               manage={() => {
-                if (!composing()) manage(true);
+                if (!composing()) manage("global");
               }}
             />
           </>
@@ -128,6 +134,7 @@ export function WorkflowDialog({ definition, close }: { definition?: string; clo
                 key={screen.id}
                 run={w.run}
                 grant={w.grant}
+                manage={manage}
                 ready={w.canControl}
                 reviewKey={
                   !online || w.runStale
@@ -145,7 +152,9 @@ export function WorkflowDialog({ definition, close }: { definition?: string; clo
           </>
         )}
       </div>
-      {automation && <AutomationDialog onClose={() => manage(false)} />}
+      {automation && (
+        <AutomationDialog run={automation === "global" ? undefined : automation} onClose={() => manage(undefined)} />
+      )}
       {discard && (
         <Dialog
           open
@@ -165,6 +174,6 @@ export function WorkflowDialog({ definition, close }: { definition?: string; clo
           <p>저장하지 않은 입력을 버리시겠어요? 저장한 버전과 진행 중인 실행은 그대로 남습니다.</p>
         </Dialog>
       )}
-    </Dialog>
+    </EditorDialog>
   );
 }

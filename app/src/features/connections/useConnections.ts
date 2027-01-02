@@ -4,6 +4,7 @@ import type { RpcClient } from "../../rpc/client";
 import type { Methods } from "../../rpc/gen/rpc";
 import { mutationOptions, newAttempt, resultUncertain } from "../../rpc/mutationAttempt";
 import { useRpcSession } from "../../rpc/RpcProvider";
+import { beginEditorOperation } from "../../shell/editorQuit";
 import { composing } from "../../workbench/input";
 import { problem } from "./model";
 
@@ -45,6 +46,8 @@ export function useAction() {
   }
   async function act<T>(request: () => Promise<T>, receive: (data: T) => void, uncertain?: () => void) {
     if (lock.current || !online || composing() || client.state !== "ready" || !mounted.current) return false;
+    const release = beginEditorOperation();
+    if (!release) return false;
     const welcome = client.welcomeCount;
     lock.current = true;
     setBusy(true);
@@ -70,6 +73,7 @@ export function useAction() {
       }
       return false;
     } finally {
+      release();
       lock.current = false;
       if (mounted.current) setBusy(false);
     }

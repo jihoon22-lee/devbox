@@ -4,6 +4,7 @@ import { RpcError } from "../../rpc/client";
 import type { AutomationGrant, AutomationRequest, WorkflowRun } from "../../rpc/gen/rpc";
 import { mutationOptions, newAttempt, resultUncertain } from "../../rpc/mutationAttempt";
 import { useRpcQuery } from "../../rpc/query";
+import { beginEditorOperation } from "../../shell/editorQuit";
 import { mainWindow } from "../../shell/mainWindow";
 import { composing } from "../../workbench/input";
 import type { Decision } from "./AutomationReview";
@@ -132,6 +133,8 @@ export function useAutomationApproval(
       say(error ?? "입력을 확인하세요.");
       return;
     }
+    const release = beginEditorOperation();
+    if (!release) return;
     lock.current = true;
     set("read");
     reset();
@@ -165,6 +168,7 @@ export function useAutomationApproval(
         say("사용량 초기화 시각을 확인할 수 없습니다. 도구의 응답과 대화 상태를 확인하세요.");
       else say(problem(e));
     } finally {
+      release();
       lock.current = false;
       set(undefined);
     }
@@ -187,6 +191,8 @@ export function useAutomationApproval(
       )
     )
       return;
+    const release = beginEditorOperation();
+    if (!release) return;
     lock.current = true;
     set("write");
     reset();
@@ -228,6 +234,7 @@ export function useAutomationApproval(
         });
       } else say(problem(e));
     } finally {
+      release();
       data.refresh();
       lock.current = false;
       set(undefined);

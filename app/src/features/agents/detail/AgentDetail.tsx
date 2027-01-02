@@ -25,6 +25,7 @@ import { RecoverMove, RecoverWriting } from "../past/RecoverMove";
 import { useAgentsUi } from "../ui";
 import { AgentActions } from "./AgentActions";
 import { AgentHeader } from "./AgentHeader";
+import { TaskAutomation } from "./AutomationButton";
 import { ChangesTab } from "./ChangesTab";
 import { CommitsTab } from "./CommitsTab";
 import { Compose } from "./Compose";
@@ -61,16 +62,22 @@ function tabsOf(task: AgentTask) {
     ...(chat ? [] : [{ id: "instructions", label: "지시" }]),
   ];
 }
-export function AgentDetail({
-  id,
-  data,
-  popout = false,
-}: {
+type Props = {
   id: string;
   data: ReturnType<typeof useAgentsData>;
   /** Shown in its own popout window rather than a pane of the main window. */
   popout?: boolean;
-}) {
+};
+
+export function AgentDetail(props: Props) {
+  return (
+    <TaskAutomation key={props.id}>
+      <Detail {...props} />
+    </TaskAutomation>
+  );
+}
+
+function Detail({ id, data, popout = false }: Props) {
   const detail = useQuery(taskQuery(useRpcSession(), id));
   const { deleted, task, folderGone } = useTaskSource(id, data.tasks, detail);
   const projects = useProjectData();

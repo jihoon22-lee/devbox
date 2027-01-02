@@ -5,17 +5,23 @@ import { useEffect, useState } from "react";
 import { chooseDocumentClose } from "../features/documents/closePrompt";
 import { useDocuments } from "../features/documents/store";
 import { prepareApiQuit } from "../features/tools/api/quitGuard";
+import { EditorQuitDialog, editorsReady, prepareEditorQuit } from "./editorQuit";
 import { createQuitPreparation } from "./quitPreparation";
 
 /** Also mounted before ConnectionGate: every note-bearing WebView must explicitly ACK. */
 export function NativeQuitPreparation() {
-  const [error, setError] = useState<"api" | "documents">();
+  const [error, setError] = useState<"api" | "documents" | "editors">();
   useEffect(() => {
     const label = getCurrentWindow().label;
     if (label !== "main" && !label.startsWith("popout-note-") && !label.startsWith("popout-code-")) return;
     let disposed = false;
     let lease: number | undefined;
     const offs: (() => void)[] = [];
+    const prepareMain = (signal: AbortSignal) => {
+      const api = () => prepareApiQuit(signal, () => setError("api"));
+      const editors = prepareEditorQuit(signal, () => setError("editors"));
+      return editors ? editors.then((ok) => ok && !signal.aborted && (api() ?? true)) : api();
+    };
     const preparation = createQuitPreparation(
       {
         prepareWindowClose: (_, owner) => useDocuments.getState().prepareWindowClose(chooseDocumentClose, owner),
@@ -29,8 +35,8 @@ export function NativeQuitPreparation() {
       () => {
         if (!disposed) setError("documents");
       },
-      // Only the main window has API request tabs and environment drafts.
-      label === "main" ? (signal) => prepareApiQuit(signal, () => setError("api")) : undefined,
+      label === "main" ? prepareMain : undefined,
+      label === "main" ? editorsReady : undefined,
     );
     void (async () => {
       try {
@@ -71,11 +77,18 @@ export function NativeQuitPreparation() {
       if (lease !== undefined) void invoke("quit_window_not_ready", { lease }).catch(() => {});
     };
   }, []);
-  return error ? (
-    <p role="alert">
-      {error === "api"
-        ? "API 변경을 확인하지 못해 종료를 취소했습니다. 입력과 저장을 마친 뒤 다시 시도하세요."
-        : "문서를 안전하게 닫지 못해 종료를 취소했습니다. 연결과 저장 상태를 확인하고 다시 시도하세요."}
-    </p>
-  ) : null;
+  return (
+    <>
+      <EditorQuitDialog />
+      {error && (
+        <p role="alert">
+          {error === "api"
+            ? "API 변경을 확인하지 못해 종료를 취소했습니다. 입력과 저장을 마친 뒤 다시 시도하세요."
+            : error === "editors"
+              ? "작성 중인 입력을 확인하지 못해 종료를 취소했습니다. 입력과 요청 처리를 마친 뒤 다시 시도하세요."
+              : "문서를 안전하게 닫지 못해 종료를 취소했습니다. 연결과 저장 상태를 확인하고 다시 시도하세요."}
+        </p>
+      )}
+    </>
+  );
 }

@@ -6,7 +6,6 @@ import { composing } from "../../workbench/input";
 import { openTarget } from "../../workbench/open";
 import { useDeleted, wasDeleted } from "../agents/history/deleted";
 import { sendToNote, useSendToNote } from "../notes/sendToNote";
-import { AutomationDialog } from "./AutomationDialog";
 import { isDirect, phaseLabels } from "./automation";
 import { kinds } from "./graph";
 import { resultText, show, stateLabels, stepLabels, stepName, time } from "./model";
@@ -131,6 +130,7 @@ export function WorkflowProgressView({
   grant,
   ready,
   reviewKey,
+  manage,
   busy,
   close,
   copy,
@@ -140,13 +140,13 @@ export function WorkflowProgressView({
   grant?: AutomationGrant;
   ready: boolean;
   reviewKey: string | null;
+  manage(run: WorkflowRun): void;
   busy: boolean;
   close(): void;
   copy(): void;
   submit(control: Control): void;
 }) {
   const [request, ask] = useState<{ key: string; choice: Control }>();
-  const [automation, manage] = useState(false);
   const direct = isDirect(run, grant);
   const scope = grant?.request.scope;
   const automated = (step: string) =>
@@ -176,7 +176,7 @@ export function WorkflowProgressView({
           <Button
             disabled={busy}
             onClick={() => {
-              if (!composing()) manage(true);
+              if (!composing()) manage(run);
             }}
           >
             자동 실행 관리
@@ -285,7 +285,6 @@ export function WorkflowProgressView({
         );
       })}
       <CompareResults run={run} ready={ready} close={close} />
-      {automation && <AutomationDialog run={run} onClose={() => manage(false)} />}
       {!direct && request && request.key === reviewKey && !busy && (
         <RunControl
           run={run}

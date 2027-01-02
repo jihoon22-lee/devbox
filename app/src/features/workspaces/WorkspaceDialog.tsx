@@ -2,6 +2,7 @@ import { lazy, Suspense, useRef, useState } from "react";
 import type { Workspace, WorkspaceAction, WorkspaceDelete, WorkspaceDraft } from "../../rpc/gen/rpc";
 import { useRpcMutation } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
+import { beginEditorOperation, EditorDialog } from "../../shell/editorQuit";
 import { mainWindow } from "../../shell/mainWindow";
 import { Button, Dialog } from "../../ui";
 import { composing } from "../../workbench/input";
@@ -45,6 +46,8 @@ export function WorkspaceDialog({ close }: { close(): void }) {
   };
   const write = async <T,>(run: () => Promise<T>, success: (data: T) => void) => {
     if (writing.current || composing() || !mainWindow() || client.state !== "ready") return;
+    const release = beginEditorOperation();
+    if (!release) return;
     writing.current = true;
     const welcome = client.welcomeCount;
     say("");
@@ -59,6 +62,7 @@ export function WorkspaceDialog({ close }: { close(): void }) {
       say(problem(error));
       refresh(id);
     } finally {
+      release();
       writing.current = false;
     }
   };
@@ -102,7 +106,7 @@ export function WorkspaceDialog({ close }: { close(): void }) {
     );
   }
   return (
-    <Dialog
+    <EditorDialog
       open
       title="공동 작업 공간"
       width={890}
@@ -255,6 +259,6 @@ export function WorkspaceDialog({ close }: { close(): void }) {
           <p>저장하지 않은 입력을 버리시겠어요? 기존 작업과 폴더는 그대로 남습니다.</p>
         </Dialog>
       )}
-    </Dialog>
+    </EditorDialog>
   );
 }

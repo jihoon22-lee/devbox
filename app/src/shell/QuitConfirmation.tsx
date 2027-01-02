@@ -20,7 +20,7 @@ function sentences({ tasks, capture, changed, failed, automation, automaticChang
   if (tasks === null) out.push("실행 중인 작업을 확인하지 못했습니다.");
   else if (tasks > 0) out.push(`에이전트 ${tasks}개가 실행 중입니다.`);
   out.push("앱을 끄면 에이전트 작업·서비스·터미널이 WSL과 함께 종료될 수 있습니다.");
-  if (failed) out.push("종료를 취소했습니다. 빠른 캡처와 열린 문서를 확인하고 다시 시도하세요.");
+  if (failed) out.push("종료를 취소했습니다. 작성 중인 입력과 빠른 캡처, 열린 문서를 확인하고 다시 시도하세요.");
   else if (!capture) out.push("빠른 캡처 초안을 확인하지 못했습니다. 잠시 후 다시 시도하세요.");
   if (changed) out.push("빠른 캡처 내용이 바뀌었습니다. 다시 확인하세요.");
   if (capture?.hasDraft) out.push("빠른 캡처에 저장하지 않은 초안이 있습니다. 종료하면 사라집니다.");

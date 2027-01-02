@@ -8,6 +8,7 @@ import type {
   ExternalInterrupt,
   ExternalTask,
 } from "../../rpc/gen/rpc";
+import { useEditorDraft } from "../../shell/editorQuit";
 import { Button } from "../../ui";
 import { visibleTrustNote } from "../projects/visibleTrustText";
 import s from "./Connections.module.css";
@@ -129,6 +130,8 @@ export function SendPanel({ c, compose, origin, action, done, blocked, close, cu
   const cancel = kind === "cancel";
   const resume = kind === "resume" && c.config.protocol === "agUi";
   const stop = cancel && c.config.protocol === "agUi";
+  const answers = [...items.values()].some((item) => item.text || item.json || item.cancelled);
+  useEditorDraft("외부 에이전트 메시지", cancel ? undefined : resume ? (answers ? items : undefined) : text);
   const prompts = previous?.snapshot?.interrupts ?? [];
   const incomplete = resume
     ? !prompts.length ||

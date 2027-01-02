@@ -473,7 +473,7 @@ test("a failed native prepare requires a new check and explicit decision", async
   });
   await requestQuit();
   await userEvent.click(await screen.findByRole("button", { name: "버리고 종료" }));
-  expect(screen.getByRole("dialog")).toHaveTextContent("종료를 취소했습니다");
+  expect(screen.getByRole("dialog")).toHaveTextContent("종료를 취소했습니다. 작성 중인 입력과 빠른 캡처, 열린 문서");
   await userEvent.click(screen.getByRole("button", { name: "다시 시도" }));
   expect(screen.getByRole("button", { name: "버리고 종료" })).toBeEnabled();
   expect(called("quit_app")).toHaveLength(1);
