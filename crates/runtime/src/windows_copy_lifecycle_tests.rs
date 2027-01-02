@@ -1,5 +1,5 @@
 use crate::{
-    RuntimeError, RuntimeService, windows_copy::CopyIdentity, windows_copy_store as store,
+    RuntimeError, windows_copy::CopyIdentity, windows_copy_store as store,
     windows_copy_test_support::*,
 };
 use devbox_protocol::{Fail, windows::ObservationState};
@@ -355,15 +355,7 @@ async fn daemon_reconstruction_retains_unknown_attempts_and_recovers_only_dead_r
         })
         .await
         .expect("persist unknown attempt");
-    let reopened = devbox_core::Db::open(
-        &o.f.root.path().join("index.db"),
-        &o.f.root.path().join("backups"),
-        "1.0.0",
-        &[devbox_projects::MIGRATIONS, crate::MIGRATIONS].concat(),
-    )
-    .expect("reopen durable DB");
-    let restored = RuntimeService::new(reopened.clone(), o.f.hub.clone(), o.f.projects.clone())
-        .with_execution(o.config.clone());
+    let (reopened, restored) = o.f.reopen_runtime(o.config.clone());
     restored
         .reconcile_windows_copies()
         .await

@@ -1,7 +1,6 @@
 //! I1: a vanished job name proves nothing while orphaned descendants may still run.
 //! Only Empty, or NotFound with this attempt's own holder receipt, releases the reader.
 use crate::{
-    RuntimeService,
     windows_copy_store::{self as store, Attempt, AttemptPhase},
     windows_copy_test_support::*,
 };
@@ -165,19 +164,7 @@ async fn receipt_decision_survives_a_daemon_restart() {
     first.reconcile_windows_copies().await.expect("no receipt");
     first.shutdown().await;
     // A fresh store and service over the same database and private control directory.
-    let restart = || {
-        let db = devbox_core::Db::open(
-            &o.f.root.path().join("index.db"),
-            &o.f.root.path().join("backups"),
-            "1.0.0",
-            &[devbox_projects::MIGRATIONS, crate::MIGRATIONS].concat(),
-        )
-        .expect("reopen durable DB");
-        let svc = RuntimeService::new(db.clone(), o.f.hub.clone(), o.f.projects.clone())
-            .with_execution(o.config.clone());
-        (db, svc)
-    };
-    let (db, second) = restart();
+    let (db, second) = o.f.reopen_runtime(o.config.clone());
     second
         .reconcile_windows_copies()
         .await
@@ -186,7 +173,7 @@ async fn receipt_decision_survives_a_daemon_restart() {
     assert!(held(&db).await);
     second.shutdown().await;
     write_receipt(&o, &a, &matching(&a));
-    let (db, third) = restart();
+    let (db, third) = o.f.reopen_runtime(o.config.clone());
     third
         .reconcile_windows_copies()
         .await
