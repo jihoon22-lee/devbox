@@ -93,6 +93,7 @@ test("the menu of a row puts its shell beside the active pane without an RPC cal
     "이름 바꾸기",
     "프로젝트 연결 바꾸기…",
     "이 폴더 보기",
+    "자원 상세",
     "새 탭에서 열기",
     "현재 칸 오른쪽으로",
     "현재 칸 아래로",
@@ -101,6 +102,24 @@ test("the menu of a row puts its shell beside the active pane without an RPC cal
   ]);
   await pick("현재 칸 오른쪽으로");
   expect(openShells()).toEqual([["s2", "s1"]]);
+  expect(wire.requests("terminal.create")).toHaveLength(0);
+  expect(wire.requests("terminal.close")).toHaveLength(0);
+});
+
+test("resource details read the selected shell without switching to its tab", async () => {
+  openShell("s2");
+  const wire = mount();
+  await replyList(wire, [session("s1"), session("s2")]);
+  await openMenu("s1");
+  expect(wire.requests("observe.task_resources")).toHaveLength(0);
+  await pick("자원 상세");
+  const dialog = await screen.findByRole("dialog", { name: "자원 상세" });
+  expect(dialog).toHaveTextContent("터미널 · s1");
+  await waitFor(() => expect(wire.requests("observe.task_resources")).toHaveLength(1));
+  expect(wire.request("observe.task_resources").params).toEqual({ kind: "terminal", id: "s1" });
+  await userEvent.click(screen.getByRole("button", { name: "자원 상세 닫기" }));
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  expect(openShells()).toEqual([["s2"]]);
   expect(wire.requests("terminal.create")).toHaveLength(0);
   expect(wire.requests("terminal.close")).toHaveLength(0);
 });

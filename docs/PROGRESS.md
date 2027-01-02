@@ -15,7 +15,8 @@ devbox의 진행 상태를 적는 **유일한 원장**이다. 계획 문서의 �
 ### [v1.2.0 개발](superpowers/plans/2027-01-01-devbox-v1.2.0/00-roadmap.md) · release/1.2.0
 
 - 2027-01-01 사용자가 A·B·C 전체 29개, 로컬 영향 검사와 GitHub Actions 분담, 등록한 외부 연결, 격리 양방향 화면과 제한된 자동 실행을 승인했다. 기준 main `30e20712f`. 공개와 운영 업데이트는 별도 승인이다.
-- 개발 위치 · S20 제품 구현 및 PR 전 브랜치 전체 별도 검토와 지적 수정, 설치본 확인 완료. Git common-dir의 `devbox-verification/v120/`에 근거를 둔다. 단일 PR의 필수 CI 4건·리뷰와 squash 후 main 실기 대기.
+- 개발 위치 · [PR #805](https://github.com/jihoon22-lee/devbox/pull/805)의 CI·독립 검토 결과를 반영하고 최종 소스 검증. 검증 근거는 Git common-dir의 `devbox-verification/v120/`에 둔다. 로컬 전체 검사 NOT_RUN(필수 CI 분담). 최신 **제품** 소스가 바뀌면 설치본 수용을 다시 한다.
+- S20u · [첫 PR CI](https://github.com/jihoon22-lee/devbox/actions/runs/53252971529)에서 앱 시험 4건, CLI 대화 알림 3건, Windows 사본 재시작 2건 FAIL. E2E 4묶음과 Clippy·생성물, [Windows](https://github.com/jihoon22-lee/devbox/actions/runs/53252971598) PASS. 앱 시험을 재현해 상세를 불러오는 동안 가상 시각을 유지하고 자원 메뉴의 조회 대상과 작업 입력란에 붙은 초안을 확인한다. 별도 검토 뒤 영향 시험 32건·관련 타입 8개 파일 PASS(s20u-green·types).
 - S20t · [제품 f5ebc15da](https://github.com/jihoon22-lee/devbox/commit/f5ebc15da7719e498c5c0fa860d06235ad6351c8) · [Windows 53244913856](https://github.com/jihoon22-lee/devbox/actions/runs/53244913856) musl 352건 PASS·5건 제외, Windows 274건 PASS. 압축 세 개와 영수증·실행 사본 대조. 수용 도구 646건 PASS 및 별도 실물 쌍 시험 PASS. 전용 `accept` 채널 여덟 회차 모두 설치·제거와 운영 대조 PASS. 남긴 시험 자원 0. 이하 회차 이름의 공통 접두사는 `f5ebc15d-`다.
 - 격리 MCP Apps(d0f0f275) PASS. 세 화면·프로필 각각 열기와 제거, 합성 요청 다섯 건과 거절, 허용한 호출 한 번, 대상 대화 초안만 변경 등 15항목을 확인했다. Windows 내부 단추 직접 클릭·실제 키보드와 한글 입력기·실계정·외부 서비스 쓰기는 NOT_RUN. Windows에서는 문서가 요청을 내고 Devbox 확인창을 조작했다. 내부 단추는 별도 Chromium에서 확인했다.
 - [1.1.1](https://github.com/jihoon22-lee/devbox/actions/runs/52974635727)에서 업데이트(06fea829) PASS. 새 앱과 데몬 교체, 연결 복귀 21.936초, tmux·소유 밖 파일 보존. 새 설치(a60426ff)에서 숨김·최소화 중 측정한 브리지 전송량은 0이었고 복원 뒤 갱신됐다. 합성 초안 보호 11항목(92b51aba), 대화와 트레이 복귀(20ec46ec) PASS. 재시작 후 대화 복구는 WSL 브라우저에서 확인했고 같은 대화의 Windows 재기동은 NOT_RUN.
