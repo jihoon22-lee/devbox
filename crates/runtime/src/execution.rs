@@ -380,5 +380,5 @@ impl RuntimeService {
 mod records;
 mod start;
 mod undo;
-mod workflow;
-pub use workflow::WorkflowCheck;
+pub(crate) mod workflow;
+pub use workflow::{WorkflowCheck, WorkflowReview};

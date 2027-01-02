@@ -1,5 +1,6 @@
 use super::*;
 use crate::evidence_model::{BlockedStart, RunDependency, RunLineage};
+use crate::secret_input::SecretDefinition;
 type Parents = std::collections::BTreeMap<String, RunDependency>;
 
 impl RuntimeService {
@@ -136,9 +137,15 @@ impl RuntimeService {
                 }
             }
             let copy_permit = if let Some(copy) = prepared.windows.get(def.id()) {
+                let mut copy = copy.clone();
+                if let Some(admission) = &prepared.workflow_request {
+                    let review = workflow::CopyReview::new(self, admission, &prepared, def)?;
+                    review.check(&self.db, execution).await?;
+                    copy.review = Some(Arc::new(review));
+                }
                 Some(
                     self.reserve_windows_copy(
-                        copy.clone(),
+                        copy,
                         id.clone(),
                         launch::unit_name(&id, &execution.paths),
                     )
@@ -147,13 +154,22 @@ impl RuntimeService {
             } else {
                 None
             };
+            let secret_definition = if !crate::secret_input::requires(def) {
+                None
+            } else if let Some(delivery) = &prepared.workflow_request {
+                Some(SecretDefinition::Workflow(
+                    delivery.node(&prepared, actual)?,
+                ))
+            } else {
+                Some(SecretDefinition::Direct(def.clone()))
+            };
             let mut value = StoredRun {
                 source_cwd: match def {
                     RunDef::Task(d) => d.cwd.clone(),
                     RunDef::Service(d) => d.cwd.clone(),
                     _ => None,
                 },
-                secret_definition: crate::secret_input::requires(def).then(|| def.clone()),
+                secret_definition,
                 windows: prepared.windows.get(def.id()).map(|w| {
                     crate::windows::WindowsDefinition {
                         cwd: w.cwd.clone(),

@@ -20,8 +20,12 @@ impl RuntimeService {
         request: AgentTestRequest,
         request_id: devbox_workflows::DeliveryPermit,
         expected_branch: String,
+        review: WorkflowReview,
     ) -> R<Run> {
-        self.agent_test_graph(request, None, Some((request_id, expected_branch)))
+        if !review.covers_test(&request.snapshot) {
+            return Err(RuntimeError::StateChanged.into());
+        }
+        self.agent_test_graph(request, None, Some((request_id, expected_branch, review)))
             .await
     }
 
@@ -37,7 +41,7 @@ impl RuntimeService {
         &self,
         request: AgentTestRequest,
         review: Option<crate::evidence_model::RecheckRun>,
-        workflow_request: Option<(devbox_workflows::DeliveryPermit, String)>,
+        workflow_request: Option<(devbox_workflows::DeliveryPermit, String, WorkflowReview)>,
     ) -> R<Run> {
         let owner = RunOwner::Project {
             id: request.project_id.clone(),
@@ -83,9 +87,9 @@ impl RuntimeService {
         prepared.agent_test = true;
         // This stores the agent identity; it is never interpreted as a raw cwd.
         prepared.worktree = Some(request.agent_id);
-        if let Some((request, branch)) = workflow_request {
+        if let Some((request, branch, review)) = workflow_request {
             return self
-                .submit_workflow_graph(prepared, request, Some(&branch))
+                .submit_workflow_graph(prepared, request, review, Some(&branch))
                 .await;
         }
         prepared.origin = crate::evidence_model::RunOrigin::Agent;

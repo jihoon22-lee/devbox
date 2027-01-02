@@ -6,6 +6,10 @@ use devbox_workflows::DeliveryPermit;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
+mod review;
+pub use review::WorkflowReview;
+pub(crate) use review::{Admission, CopyReview, NodeReview};
+
 #[cfg(test)]
 mod tests;
 
@@ -15,6 +19,7 @@ pub struct WorkflowCheck {
     project: String,
     definition: String,
     marker: String,
+    review: WorkflowReview,
     ids: Vec<String>,
     path: String,
     windows: bool,
@@ -22,6 +27,9 @@ pub struct WorkflowCheck {
 impl WorkflowCheck {
     pub fn marker(&self) -> &str {
         &self.marker
+    }
+    pub fn uses_credentials(&self, credentials: &[u8; 32]) -> bool {
+        self.review.sealed() == credentials
     }
     pub fn path(&self) -> &str {
         &self.path
@@ -116,11 +124,21 @@ impl RuntimeService {
         {
             return Err(RuntimeError::StateChanged.into());
         }
-        let trust = self
+        let (registration, trust) = self
             .projects
-            .run_config_status(project)
+            .reviewed_run_config(project)
             .await
             .map_err(project_error)?;
+        let sealed = self
+            .db
+            .read(devbox_secrets::sealed_revision)
+            .await
+            .internal("review workflow credentials")?;
+        let source = graph
+            .sources
+            .get(definition)
+            .ok_or(RuntimeError::StateChanged)?;
+        let review = WorkflowReview::graph(registration, sealed, definition, source);
         let bytes = serde_json::to_vec(&(
             project,
             definition,
@@ -128,15 +146,15 @@ impl RuntimeService {
             &graph.workflow_branches,
             &graph.sources,
             undo::fingerprint(&graph, definition),
-            trust.digest,
+            &review,
             trust.trust,
-            trust.approval_stamp,
         ))
         .internal("identify reviewed check")?;
         let preview = WorkflowCheck {
             project: project.into(),
             definition: definition.into(),
             marker: format!("{:x}", Sha256::digest(bytes)),
+            review,
             path,
             ids,
             windows: !graph.windows.is_empty(),
@@ -155,13 +173,15 @@ impl RuntimeService {
         if fresh.marker != check.marker {
             return Err(RuntimeError::StateChanged.into());
         }
-        self.submit_workflow_graph(graph, request, None).await
+        self.submit_workflow_graph(graph, request, check.review, None)
+            .await
     }
 
     pub(crate) async fn submit_workflow_graph(
         &self,
         mut graph: PreparedGraph,
         delivery: DeliveryPermit,
+        review: WorkflowReview,
         agent_branch: Option<&str>,
     ) -> R<Run> {
         let request = delivery.request();
@@ -194,7 +214,7 @@ impl RuntimeService {
             return Err(RuntimeError::StateChanged.into());
         }
         graph.origin = crate::evidence_model::RunOrigin::Workflow;
-        graph.workflow_request = Some(delivery);
+        graph.workflow_request = Some(Admission::new(self, &graph, delivery, review).await?);
         self.start_prepared_graph(graph).await
     }
 }

@@ -18,7 +18,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-fn digest(value: &impl Serialize) -> String {
+pub(crate) fn digest(value: &impl Serialize) -> String {
     format!(
         "{:x}",
         Sha256::digest(serde_json::to_vec(value).expect("serializable check inputs"))
@@ -73,7 +73,7 @@ fn read_proof(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<Option<Proof>>
 }
 
 pub(crate) struct Observation {
-    pub(crate) delivery: Option<devbox_workflows::DeliveryPermit>,
+    pub(crate) delivery: Option<crate::execution::workflow::Admission>,
     first: Option<RunLineage>,
     proof: Option<Proof>,
 }

@@ -5,6 +5,8 @@ use crate::{
 use devbox_workflows::{DeliveryPermit, WorkflowRun, WorkflowState, WorkflowStore};
 use uuid::Uuid;
 
+mod review;
+
 fn git(repo: &std::path::Path, args: &[&str]) {
     assert!(
         std::process::Command::new("git")
@@ -193,14 +195,16 @@ async fn a_branch_change_after_preparing_the_graph_blocks_the_next_node_in_the_s
     let repo = f.root.path().join("repo");
     f.define("check", "true", SaveTo::ThisPc).await;
     let (_, _, delivery) = claim(&f).await;
-    let (_, graph) = f
+    let (check, graph) = f
         .runs
         .workflow_graph(&f.project, "check")
         .await
         .expect("prepared");
     git(&repo, &["switch", "-qc", "other"]);
     assert!(matches!(
-        f.runs.submit_workflow_graph(graph, delivery, None).await,
+        f.runs
+            .submit_workflow_graph(graph, delivery, check.review, None)
+            .await,
         Err(devbox_protocol::Fail::Domain(RuntimeError::StateChanged))
     ));
 }

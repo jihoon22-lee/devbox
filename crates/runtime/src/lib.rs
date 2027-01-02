@@ -75,7 +75,7 @@ pub use devbox_projects::run_config::*;
 use devbox_protocol::{Exporter, method, topic};
 pub use execution::{
     ExecutionConfig, Readiness, ReadyCheck, StartedRun, WindowsObservation, WindowsPaths,
-    WorkflowCheck, WorktreeLocation,
+    WorkflowCheck, WorkflowReview, WorktreeLocation,
 };
 pub use graph::PreparedGraph;
 pub use model::*;

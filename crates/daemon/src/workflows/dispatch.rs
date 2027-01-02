@@ -142,7 +142,7 @@ async fn send(
                 agent_step: Some(source),
                 ..
             },
-            Permit::AgentTest(proof),
+            Permit::AgentTest(proof, review),
         ) => {
             let origin = run
                 .steps
@@ -155,7 +155,7 @@ async fn send(
                 .branch
                 .as_deref()
                 .ok_or(WorkflowError::NotReady)?;
-            let id = agent_check(s, project_id, &origin, branch, &proof, delivery).await?;
+            let id = agent_check(s, project_id, &origin, branch, &proof, delivery, review).await?;
             row.run_id = Some(id);
             row.task = Some(origin);
             row.state = S::Running;
@@ -216,6 +216,7 @@ async fn agent_check(
     reviewed_branch: &str,
     proof: &str,
     delivery: DeliveryPermit,
+    review: devbox_runtime::WorkflowReview,
 ) -> R<String> {
     let result = s
         .agents
@@ -244,7 +245,7 @@ async fn agent_check(
             };
             let run = s
                 .runs
-                .workflow_agent_test(test, delivery, branch)
+                .workflow_agent_test(test, delivery, branch, review)
                 .await
                 .map_err(|error| match error {
                     Fail::Domain(

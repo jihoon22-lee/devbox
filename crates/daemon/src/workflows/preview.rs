@@ -3,7 +3,7 @@
 mod preparation;
 use super::*;
 use devbox_agents::{AgentMode, StartAgentTask, StartBinding, StartTarget};
-use devbox_runtime::{Run, RunId, WorkflowCheck};
+use devbox_runtime::{Run, RunId, WorkflowCheck, WorkflowReview};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
@@ -91,7 +91,7 @@ pub(super) enum Permit {
     Agent(Box<StartBinding>),
     FollowUp(String),
     Check(WorkflowCheck),
-    AgentTest(String),
+    AgentTest(String, WorkflowReview),
     Read,
 }
 
@@ -283,25 +283,32 @@ async fn resolve(
                     .test
                     .as_ref()
                     .ok_or(WorkflowError::NotReady)?;
-                let trust = s
+                let (registration, _) = s
                     .projects
-                    .run_config_status(project_id)
+                    .reviewed_run_config(project_id)
                     .await
                     .map_err(|_| WorkflowError::NotReady)?;
+                if !registration.covers(&snapshot) {
+                    return Err(WorkflowError::Changed.into());
+                }
+                let review = WorkflowReview::agent(registration, *credentials);
                 let root = snapshot.canonical_path();
                 let (physical, branch) = checkout(root).await?;
                 binding.path = Some(root.into());
                 binding.branch = branch;
                 binding.detail = format!("{source} 단계가 만든 작업 폴더에서 [agent] test 실행");
                 let proof = digest(&(project_id, root, command))?;
-                let target = digest(&(&proof, physical, trust.digest, trust.approval_stamp))?;
-                (Permit::AgentTest(proof), target)
+                let target = digest(&(&proof, physical, &review))?;
+                (Permit::AgentTest(proof, review), target)
             } else {
                 let check = s
                     .runs
                     .prepare_workflow_check(project_id, definition)
                     .await
                     .map_err(|_| WorkflowError::NotReady)?;
+                if !check.uses_credentials(credentials) {
+                    return Err(WorkflowError::Changed.into());
+                }
                 let (physical, branch) = checkout(check.path()).await?;
                 binding.path = Some(check.path().into());
                 binding.branch = branch;

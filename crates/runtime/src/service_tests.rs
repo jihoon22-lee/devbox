@@ -19,6 +19,7 @@ impl Fixture {
             "1.0.0",
             &[
                 devbox_projects::MIGRATIONS,
+                devbox_secrets::MIGRATIONS,
                 MIGRATIONS,
                 devbox_workflows::MIGRATIONS,
             ]

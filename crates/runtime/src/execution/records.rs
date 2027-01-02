@@ -174,6 +174,9 @@ impl RuntimeService {
             .await
             .internal("join run location publication")?
             .internal("publish run location")?;
+        if let Some(delivery) = observation.as_ref().and_then(|obs| obs.delivery.as_ref()) {
+            delivery.check_file(self).await?;
+        }
         self.save_run_observed(
             value,
             ScheduleOutcome::from_run_state(value.run.state),

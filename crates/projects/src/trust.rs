@@ -28,6 +28,38 @@ pub struct RunSnapshotCheck {
     pub approval_stamp: Option<String>,
 }
 
+/// A change detector for a previously reviewed launch. It cannot authorize a command.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RunReview {
+    project: String,
+    path: String,
+    added_ms: i64,
+    digest: String,
+    approval: Option<String>,
+}
+
+impl RunReview {
+    pub fn project_id(&self) -> &str {
+        &self.project
+    }
+
+    pub fn covers(&self, test: &AuthorizedConfig) -> bool {
+        self.project == test.project_id
+            && self.path == test.canonical_path
+            && self.digest == test.digest
+    }
+
+    /// Only the database half. Check the file outside the writer.
+    pub fn current(&self, tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<bool> {
+        let Some(project) = store::get(tx, &self.project)? else {
+            return Ok(false);
+        };
+        Ok(project.path == self.path
+            && project.added_ms == self.added_ms
+            && store::approval_identity(tx, &self.project)?.map(|a| a.stamp()) == self.approval)
+    }
+}
+
 impl AuthorizedConfig {
     fn from_approved(s: Snapshot) -> Self {
         Self {
@@ -232,7 +264,30 @@ impl ProjectsService {
     }
 
     pub async fn run_config_status(&self, id: &str) -> R<crate::run_config::RunConfigState> {
+        self.run_status(self.trust_snapshot(id).await?).await
+    }
+
+    pub async fn reviewed_run_config(
+        &self,
+        id: &str,
+    ) -> R<(RunReview, crate::run_config::RunConfigState)> {
         let s = self.trust_snapshot(id).await?;
+        if s.registered_path != s.project.path {
+            return Err(ProjectsError::TrustRequired { id: id.into() }.into());
+        }
+        let mut review = RunReview {
+            project: id.into(),
+            path: s.registered_path.clone(),
+            added_ms: s.project.added_ms,
+            digest: s.digest.clone(),
+            approval: None,
+        };
+        let state = self.run_status(s).await?;
+        review.approval = state.approval_stamp.clone();
+        Ok((review, state))
+    }
+
+    async fn run_status(&self, s: Snapshot) -> R<crate::run_config::RunConfigState> {
         let (trust, approval) = self.run_approval(&s).await?;
         Ok(crate::run_config::RunConfigState {
             approved_ms: approval.as_ref().map(|record| record.at),

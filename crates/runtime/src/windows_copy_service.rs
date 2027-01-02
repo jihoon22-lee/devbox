@@ -122,6 +122,9 @@ async fn coordinate(
     }
     copy.identity.check_source().map_err(copy_failure)?;
     safe_paths(execution, copy.identity.metadata_paths()).await?;
+    if let Some(review) = &copy.review {
+        review.check(db, execution).await?;
+    }
     let owner = copy.identity.clone();
     tokio::task::spawn_blocking(move || owner.ensure_owned())
         .await
@@ -135,8 +138,16 @@ async fn coordinate(
     }
     let identity = copy.identity.clone();
     let reservation = reader.clone();
+    let review = copy.review.clone();
     let (admission, _) = db
-        .write_checked(move |tx| store::reserve(tx, &identity, &reservation))
+        .write_checked(move |tx| {
+            if let Some(review) = review
+                && !review.admission.permits(tx)?
+            {
+                return Ok(Err(RuntimeError::StateChanged));
+            }
+            store::reserve(tx, &identity, &reservation)
+        })
         .await
         .internal("reserve Windows copy consumer")??;
     if admission == Admission::Writer {
@@ -153,6 +164,9 @@ async fn coordinate(
             .chain(std::iter::once(copy.cwd.clone()))
             .collect();
         safe_paths(execution, paths).await?;
+        if let Some(review) = &copy.review {
+            review.check(db, execution).await?;
+        }
         #[cfg(test)]
         let hook = execution.windows_publish_hook.clone();
         #[cfg(not(test))]
