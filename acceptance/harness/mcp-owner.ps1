@@ -67,7 +67,7 @@ function Assert-McpApproval($review, $m, $HelperRoot, $Local) {
   }
   Assert-McpCases $binding.cases
   Assert-McpHash (Join-Path $HelperRoot 'source-binding.json') $binding.sourceBindingSha256
-  foreach ($name in @('native-mcp-app.ps1','mcp-owner.ps1','mcp-uia.ps1','mcp-steps.ps1','mcp-strings.json',
+  foreach ($name in @('native-mcp-app.ps1','mcp-owner.ps1','mcp-uia.ps1','mcp-msaa.ps1','mcp-steps.ps1','mcp-strings.json',
                        'mcp_app_probe.py','native-lifecycle.ps1','process-launch.ps1')) {
     Assert-McpHash (Join-Path $HelperRoot $name) $review.helperSha256.$name
   }

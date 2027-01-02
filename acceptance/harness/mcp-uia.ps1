@@ -3,6 +3,7 @@
 function Initialize-McpUia {
   Add-Type -AssemblyName UIAutomationClient
   Add-Type -AssemblyName UIAutomationTypes
+  Initialize-McpMsaa
 }
 
 function Assert-McpBudget {
@@ -138,6 +139,28 @@ function Confirm-McpAction([scriptblock]$Observe=$null) {
   $McpProgress.Phase=$priorPhase
 }
 
+function Invoke-McpMsaa($Node,[string]$Kind,[string]$Name,[bool]$App,[string]$Under,
+                        [scriptblock]$Before=$null,[string]$Value='',[scriptblock]$Observe=$null) {
+  Assert-McpBudget
+  Assert-McpOwner $McpOwner
+  $view=[long]0
+  if ($App) {
+    Assert-McpViewIdentity $McpActiveView
+    $view=$McpActiveView
+  }
+  try {
+    $target=[S7McpTarget]::new($Node,$Kind,$Name,$Under,$McpOwner.Pid,$McpOwner.Main,$view,
+                              $McpClock,$McpOwner.Input,[S7McpReader])
+    $target.Recheck()
+  } catch {Stop-McpMsaa $_}
+  # The approval and corresponding UIA element must still match after both
+  # native lookups. Never try another pattern if dispatch is uncertain.
+  if ($Before) {& $Before}
+  Confirm-McpElement $Node $Kind $Name $App $Under
+  try {$target.Dispatch($Value)} catch {Stop-McpMsaa $_}
+  Confirm-McpAction $Observe
+}
+
 function Get-McpActionNode([string]$Kind,[string]$Name,[bool]$App,[string]$Under) {
   $node=Wait-McpNode $Kind $Name $App $Under
   if ($node.Current.IsOffscreen) {
@@ -161,14 +184,14 @@ function Invoke-McpControl([string]$Name,[bool]$App=$false,[string]$Under='',[sc
     $toggle=Get-McpPattern $node ([System.Windows.Automation.TogglePattern]::Pattern)
   }
   if (!$action -and !$toggle) {throw 'unavailable'}
-  if ($Before) {& $Before}
-  Confirm-McpElement $node Button $Name $App $Under
-  # Never repeat an invoke, even on a transient UIA exception.
-  if ($action) {$action.Invoke()} else {$toggle.Toggle()}
-  Confirm-McpAction
+  Invoke-McpMsaa $node Button $Name $App $Under $Before
 }
 
 function Get-McpValue($Node) {
+  if (!$Node -or $Node.Current.IsPassword) {throw 'input'}
+  if ($Node.Current.ControlType -eq [System.Windows.Automation.ControlType]::ComboBox) {
+    return (Get-McpComboValue $Node)
+  }
   $field=Get-McpPattern $Node ([System.Windows.Automation.ValuePattern]::Pattern)
   if ($field) {return ($field.Current.Value -replace "\r\n?",([string][char]10))}
   $pick=Get-McpPattern $Node ([System.Windows.Automation.SelectionPattern]::Pattern)
@@ -188,9 +211,7 @@ function Set-McpField([string]$Name,[string]$Value) {
   if ($current -cne '') {throw 'input'}
   $field=Get-McpPattern $node ([System.Windows.Automation.ValuePattern]::Pattern)
   if (!$field -or $field.Current.IsReadOnly) {throw 'unavailable'}
-  Confirm-McpElement $node Edit $Name $false ''
-  $field.SetValue($Value)
-  Confirm-McpAction {
+  Invoke-McpMsaa $node Edit $Name $false '' -Value $Value -Observe {
     Wait-McpCondition {
       $again=Find-McpNode Edit $Name
       $again -and (Get-McpValue $again) -ceq $Value
@@ -204,12 +225,8 @@ function Select-McpItem([string]$Name,[string]$Kind='Option',[string]$Under='',[
   $selected=Get-McpPattern $node ([System.Windows.Automation.SelectionItemPattern]::Pattern)
   if ($selected -and $selected.Current.IsSelected) {return}
   $action=Get-McpPattern $node ([System.Windows.Automation.InvokePattern]::Pattern)
-  if ($Before) {& $Before}
-  Confirm-McpElement $node $Kind $Name $false $Under
-  if ($action) {$action.Invoke()}
-  elseif ($selected) {$selected.Select()}
-  else {throw 'unavailable'}
-  Confirm-McpAction
+  if (!$action -and !$selected) {throw 'unavailable'}
+  Invoke-McpMsaa $node $Kind $Name $false $Under $Before
 }
 
 function Test-McpRadio([string]$Name) {
@@ -220,19 +237,47 @@ function Test-McpRadio([string]$Name) {
   return $chosen.Current.IsSelected
 }
 
+function Get-McpComboValue($Node) {
+  # Select.tsx names the field with aria-label and puts the chosen label
+  # in the trigger's text and title. Its ValuePattern may be empty.
+  $values=New-Object 'System.Collections.Generic.List[string]'
+  $field=Get-McpPattern $Node ([System.Windows.Automation.ValuePattern]::Pattern)
+  if ($field) {$values.Add($field.Current.Value)}
+  $pick=Get-McpPattern $Node ([System.Windows.Automation.SelectionPattern]::Pattern)
+  if ($pick) {
+    $current=$pick.GetCurrentSelection()
+    if ($current.Count -gt 1) {throw 'ambiguous'}
+    if ($current.Count -eq 1) {$values.Add($current[0].Current.Name)}
+  }
+  $byRole=[System.Windows.Automation.PropertyCondition]::new(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Text)
+  $texts=$Node.FindAll([System.Windows.Automation.TreeScope]::Descendants,$byRole)
+  if ($texts.Count -gt 1) {throw 'ambiguous'}
+  if ($texts.Count -and !$texts[0].Current.IsOffscreen) {$values.Add($texts[0].Current.Name)}
+  $values.Add($Node.Current.HelpText)
+  $label=''
+  foreach ($text in $values) {
+    if ([string]::IsNullOrWhiteSpace($text) -or $text -ceq $Node.Current.Name) {continue}
+    if ($label -and ![string]::Equals($label,$text,[StringComparison]::Ordinal)) {throw 'selection'}
+    $label=$text
+  }
+  return $label
+}
+
 function Select-McpCombo([string]$Name,[string]$Label,[scriptblock]$Before=$null) {
   $combo=Get-McpActionNode Combo $Name $false ''
   if ((Get-McpValue $combo) -ceq $Label) {return}
   $expand=Get-McpPattern $combo ([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
   $action=Get-McpPattern $combo ([System.Windows.Automation.InvokePattern]::Pattern)
-  Confirm-McpElement $combo Combo $Name $false ''
-  if ($expand) {$expand.Expand()}
-  elseif ($action) {$action.Invoke()}
-  else {throw 'unavailable'}
-  Assert-McpOwner $McpOwner
+  if (!$expand -and !$action) {throw 'unavailable'}
+  if ($expand -and $expand.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Collapsed) {
+    throw 'selection'
+  }
+  if (Find-McpNode Option $Label) {throw 'ambiguous'}
+  Invoke-McpMsaa $combo Combo $Name $false '' $Before
   Select-McpItem $Label 'Option' '' $Before
   Wait-McpCondition {
     $again=Find-McpNode Combo $Name
-    $again -and (Get-McpValue $again) -ceq $Label
+    $again -and (Get-McpValue $again) -ceq $Label -and !(Find-McpNode Option $Label)
   }
 }

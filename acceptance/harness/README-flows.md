@@ -13,9 +13,19 @@ Review the helper hashes and the pinned copy of [the stdio fixture](../../crates
 The driver registers only P-TOOLS. The native helper matches the approved install, PID, start time,
 top-level window and owned window before interacting with either surface. It finds
 [UI Automation elements](https://learn.microsoft.com/en-us/dotnet/framework/ui-automation/obtaining-ui-automation-elements)
-under those windows and uses [control patterns](https://learn.microsoft.com/en-us/dotnet/framework/ui-automation/ui-automation-control-patterns-for-clients).
+under those windows. It uses [control patterns](https://learn.microsoft.com/en-us/dotnet/framework/ui-automation/ui-automation-control-patterns-for-clients)
+to read values, check the expected action and scroll a target into view. In the separate WebView2 fixture,
+invoking a button or toggling it through UI Automation completed the action but the input guard then stopped
+the probe.
+
+For an action, the helper looks up the [native accessible object](https://learn.microsoft.com/en-us/windows/win32/api/oleacc/nf-oleacc-accessibleobjectfromwindow)
+twice under the same owned rendering window. Both lookups must agree on the identity of that object.
+Its role, name, document and bounds must match the UI Automation target. The helper checks the original
+window and input time again before sending a single [default action](https://learn.microsoft.com/en-us/windows/win32/api/oleacc/nf-oleacc-iaccessible-accdodefaultaction)
+or [setting an empty field](https://learn.microsoft.com/en-us/windows/win32/api/oleacc/nf-oleacc-iaccessible-put_accvalue).
 It never clicks by screen position, changes the clipboard or sends keystrokes. A main UI approval must
-belong to its own document. A missing or ambiguous control stops the sequence.
+belong to its own document. A missing or ambiguous control stops the sequence. Never try a second
+action or another provider after dispatch.
 
 1. Call `show_demo` with an empty object. Check the original result and the isolated app's receipt of input
    and result. Read the declared UI resource. Decline the draft and the extra call. Verify absence of both markers.

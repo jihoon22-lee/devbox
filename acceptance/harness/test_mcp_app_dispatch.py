@@ -151,5 +151,5 @@ class McpAppDispatch(unittest.TestCase):
         self.assertIn("-HelperRoot 'C:\\reviewer''s helpers'", command)
         self.assertNotIn('foreign', command)
         self.assertEqual(command.count('-HelperRoot'), 1)
-        for name in ('mcp-uia.ps1', 'mcp-steps.ps1', 'native-observe.ps1'):
+        for name in ('mcp-uia.ps1', 'mcp-msaa.ps1', 'mcp-steps.ps1', 'native-observe.ps1'):
             self.assertNotIn('-HelperRoot', driver_support.native_command(windows, name, {}))

@@ -17,7 +17,7 @@ $McpProgress=@{Phase='prepare'}
 $McpProfiles=New-Object System.Collections.ArrayList
 
 function Read-McpHelper([string]$Name) {
-  if ($Name -cnotin 'native-mcp-app.ps1','mcp-owner.ps1','mcp-uia.ps1','mcp-steps.ps1','mcp-strings.json') {
+  if ($Name -cnotin 'native-mcp-app.ps1','mcp-owner.ps1','mcp-uia.ps1','mcp-msaa.ps1','mcp-steps.ps1','mcp-strings.json') {
     throw 'ownership'
   }
   $file=Join-Path $HelperRoot $Name
@@ -142,7 +142,7 @@ try {
   $McpWslShare=$share.Groups[1].Value
   $null=Read-McpHelper 'native-mcp-app.ps1'
   $McpNames=Read-McpHelper 'mcp-strings.json' | ConvertFrom-Json
-  foreach ($source in @('mcp-owner.ps1','mcp-uia.ps1','mcp-steps.ps1')) {
+  foreach ($source in @('mcp-owner.ps1','mcp-uia.ps1','mcp-msaa.ps1','mcp-steps.ps1')) {
     . ([ScriptBlock]::Create((Read-McpHelper $source)))
   }
   $McpOwner=Start-McpOwner -Ownership $Ownership -HelperRoot $HelperRoot

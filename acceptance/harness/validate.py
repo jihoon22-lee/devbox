@@ -57,6 +57,17 @@ WINDOW_CALL = re.compile(r'\[S7OwnedWindow\]::(Close|Minimize|Restore)\b', re.I)
 USER32_ALLOWED = {'EnumWindows', 'IsWindow', 'IsWindowVisible', 'IsIconic', 'GetWindowThreadProcessId', 'GetClassName', 'GetWindowText',
                   'GetWindowLong', 'GetWindow', 'GetLastInputInfo', 'PostMessage'}
 USER32_ENTRY_POINTS = {'GetWindowLongW'}
+# The MCP Apps helper can look up accessibility objects only below its
+# verified HWND. Keep these exact declarations out of every other helper.
+MCP_READER_LINES = (
+    '[DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr root, Visit handler, IntPtr context);',
+    '[DllImport("user32.dll")] static extern bool IsChild(IntPtr root,IntPtr node);',
+    '[DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr hwnd,uint id,ref Guid iid,[MarshalAs(UnmanagedType.Interface)]out Accessibility.IAccessible client);',
+    '[DllImport("oleacc.dll")] static extern int WindowFromAccessibleObject([MarshalAs(UnmanagedType.Interface)] Accessibility.IAccessible obj,out IntPtr handle);',
+    '[DllImport("oleacc.dll")] static extern int AccessibleChildren([MarshalAs(UnmanagedType.Interface)] Accessibility.IAccessible parent,int start,int count,[Out,MarshalAs(UnmanagedType.LPArray,SizeParamIndex=2)] object[] children,out int actual);',
+)
+OLEACC_ANY = re.compile(r'DllImport\s*\(\s*@?"oleacc(?:\.dll)?"', re.I)
+MCP_TARGET_SHA256 = '30572e04b8e67d3d07abd05384ea97ddc43bb8948b74e96ebf07ae012d30bdbc'
 USER32_IMPORT = re.compile(r'\[DllImport\("user32(?:\.dll)?"([^\]]*)\)\]\s*(?:(?:public|private|internal)\s+)?static\s+extern\s+[\w\[\]]+\s+(\w+)\s*\(', re.I)
 # Any import of user32, however it is spelt ("user32", "USER32.DLL", a line break before the name): each must be one
 # USER32_IMPORT reads.
@@ -119,6 +130,11 @@ def scan_forbidden(sources):
     for name, text in sources.items():
         powershell = name.endswith('.ps1')
         haystack = text.casefold() if powershell else text
+        if name == 'mcp-msaa.ps1':
+            if hashlib.sha256(text.encode('utf-8')).hexdigest() != MCP_TARGET_SHA256:
+                findings.append('%s: changed accessibility action or guard' % name)
+        elif re.search(r'\b(?:accdodefaultaction|set_accvalue)\b', text, re.I):
+            findings.append('%s: accessibility action outside the reviewed helper' % name)
         for needle in FORBIDDEN + [SCRATCH]:
             if (needle.casefold() if powershell else needle) in haystack:
                 findings.append('%s: %s' % (name, needle))
@@ -159,10 +175,17 @@ def scan_window_posts(sources):
 
 
 def scan_user32(sources):
-    """Every user32 import of a helper is one of USER32_ALLOWED, with no EntryPoint but USER32_ENTRY_POINTS, and the scan
-    reads every one of them."""
+    """Read every window import. Only the owned WebView helper gets the five extra lookups."""
     findings = []
     for name, text in sources.items():
+        if name == 'mcp-msaa.ps1':
+            lines = [line.strip() for line in text.splitlines()]
+            for line in MCP_READER_LINES:
+                if lines.count(line) != 1:
+                    findings.append('%s: changed or repeated accessibility import' % name)
+            text = '\n'.join(line for line in lines if line not in MCP_READER_LINES)
+        if OLEACC_ANY.search(text) or 'oleacc.dll' in text.lower():
+            findings.append('%s: unreviewed accessibility library' % name)
         imports = USER32_IMPORT.findall(text)
         findings += ['%s: user32 %s is not allowed' % (name, function) for _, function in imports if function not in USER32_ALLOWED]
         findings += ['%s: user32 EntryPoint %s is not allowed' % (name, entry) for attributes, _ in imports

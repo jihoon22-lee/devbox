@@ -34,7 +34,8 @@ class InstalledApps(unittest.TestCase):
         self.assertIn('Get-McpBrowser', identity)
         for field in ('Id', 'Started', 'Folder'):
             self.assertIn('$record.' + field, identity)
-        for name, act in (('Get-McpActionNode', '$scroll.ScrollIntoView()'), ('Invoke-McpControl', '$action.Invoke()')):
+        self.assertIn('Invoke-McpMsaa $node Button $Name $App $Under $Before', function(ui, 'Invoke-McpControl'))
+        for name, act in (('Get-McpActionNode', '$scroll.ScrollIntoView()'), ('Invoke-McpMsaa', '$target.Dispatch(')):
             body = function(ui, name)
             self.assertLess(body.index('Confirm-McpElement'), body.index(act))
         # Follow and Propose may intentionally hide the view after invocation.
@@ -90,8 +91,8 @@ class InstalledApps(unittest.TestCase):
     def test_runner_approves_both_the_native_guard_and_the_ui_operations(self):
         hashes = evidence.helper_hashes(Path(__file__).parent)
         self.assertTrue({"mcp_app_probe.py", "native-mcp-app.ps1", "mcp-uia.ps1", "mcp-steps.ps1",
-                         "mcp-owner.ps1", "mcp-strings.json"} <= hashes.keys())
-        for helper in ("native-mcp-app.ps1", "mcp-uia.ps1", "mcp-steps.ps1"):
+                         "mcp-owner.ps1", "mcp-msaa.ps1", "mcp-strings.json"} <= hashes.keys())
+        for helper in ("native-mcp-app.ps1", "mcp-uia.ps1", "mcp-msaa.ps1", "mcp-steps.ps1"):
             code = Path(__file__).with_name(helper).read_text(encoding="utf-8-sig")
             for word in ("--remote-debugging", "devtools", "setfocus(", "mouse_event(", "sendkeys", "invoke-command"):
                 self.assertNotIn(word, code.lower())

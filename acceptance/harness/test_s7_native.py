@@ -16,7 +16,7 @@ class V101Scripts(unittest.TestCase):
 
     def test_every_ps1_is_pure_ascii(self):
         names = sorted(path.name for path in BASE.glob('*.ps1'))
-        self.assertEqual(names, ['mcp-owner.ps1', 'mcp-steps.ps1', 'mcp-uia.ps1', 'native-cdp.ps1',
+        self.assertEqual(names, ['mcp-msaa.ps1', 'mcp-owner.ps1', 'mcp-steps.ps1', 'mcp-uia.ps1', 'native-cdp.ps1',
                                  'native-lifecycle.ps1', 'native-mcp-app.ps1', 'native-observe.ps1',
                                  'native-window.ps1', 'process-launch.ps1'])
         for name in names:

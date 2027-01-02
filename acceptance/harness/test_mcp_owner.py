@@ -8,6 +8,59 @@ import view_fixture
 
 
 class McpOwner(unittest.TestCase):
+    def test_uia_reads_only_and_the_one_native_action_helper_is_pinned(self):
+        root = Path(__file__).parent
+        uia = (root / 'mcp-uia.ps1').read_text(encoding='ascii')
+        for method in ('Invoke', 'Toggle', 'SetValue', 'Select', 'Expand'):
+            with self.subTest(method=method):
+                self.assertNotIn('.' + method + '(', uia)
+        self.assertIn('AutomationElement]::FromHandle', uia)
+        self.assertIn('Automation]::Compare', uia)
+        self.assertIn("'mcp-msaa.ps1'", self.function('Assert-McpApproval'))
+        native = (root / 'native-mcp-app.ps1').read_text(encoding='ascii')
+        self.assertIn("'mcp-msaa.ps1'", native.split('function Read-McpHelper', 1)[1].split('\n}', 1)[0])
+        self.assertIn("'mcp-msaa.ps1'", native.split('foreach ($source in @(', 1)[1].split(')', 1)[0])
+        msaa = (root / 'mcp-msaa.ps1').read_text(encoding='ascii')
+        self.assertEqual(msaa.count('.accDoDefaultAction('), 1)
+        self.assertEqual(msaa.count('.set_accValue('), 1)
+
+    def test_msaa_module_is_passive_and_confined_to_the_verified_render_child(self):
+        source = Path(__file__).with_name('mcp-msaa.ps1').read_text(encoding='ascii')
+        self.assertIn('current.ActionState!=original.ActionState', source)
+        self.assertIn('(state & ActionMask)!=match.ActionState', source)
+        clean = re.sub(r"@'\n.*?^'@", "''", source, flags=re.M | re.S)
+        clean = re.sub(r'^function [\w-]+\b.*?^\}$', '', clean, flags=re.M | re.S)
+        self.assertFalse([line for line in clean.splitlines() if line.strip() and not line.startswith('#')])
+        for scan in (validate.scan_forbidden, validate.scan_window_posts, validate.scan_user32):
+            self.assertEqual(scan({'mcp-msaa.ps1': source}), [])
+        self.assertNotRegex(source.lower(), r'frompoint|hittest|focus\(|referenceequals|sendkeys|clipboard|start-process')
+        for guard in ('mainHandle(pid)!=main', 'appHandle(pid,main,false)!=window.ToInt64()',
+                      'EnumChildWindows(window,', 'Chrome_RenderWidgetHostHWND', 'found!=IntPtr.Zero',
+                      'IsChild(window,frame)', 'FrameProcess()!=framePid', 'root.Current.ProcessId!=pid',
+                      'AccessibleObjectFromWindow(frame,', 'WindowFromAccessibleObject(node,out handle)',
+                      'handle!=frame', 'match.Visited>2048', 'depth>96', 'n>512', 'count!=n',
+                      'clock.ElapsedMilliseconds-started>12000', 'clock.ElapsedMilliseconds>230000'):
+            self.assertIn(guard, source)
+
+    def test_msaa_matches_documents_roles_and_bounds_and_claims_only_one_dispatch(self):
+        source = Path(__file__).with_name('mcp-msaa.ps1').read_text(encoding='ascii')
+        for guard in ('ElementFromIAccessible(node,0,out proxy)', 'proxy.GetRuntimeId(out id)',
+                      'SameId(original.Id,current.Id)', 'SameId(verified.Id,ProxyId(verified.Node))',
+                      'Automation.Compare(original.DocumentRoot,current.DocumentRoot)',
+                      'match.Node!=null', 'node.get_accName(0)==under', 'node.get_accName(0)!=name',
+                      'node.get_accRole(0)!=role', 'expected>(app ? 3 : 1)', 'expected==0 && document!=null',
+                      'Unavailable|Protected|Invisible|Offscreen', 'control.Current.IsPassword',
+                      'control.Current.IsOffscreen', 'Current.IsReadOnly', 'Current.Value!=""',
+                      'get_accValue(0)', 'x!=rect.X', 'y!=rect.Y', 'w!=rect.Width', 'h!=rect.Height',
+                      'rect!=match.Bounds', 'idle()!=epoch'):
+            self.assertIn(guard, source)
+        send = source.split('public void Dispatch(', 1)[1].split('\n  }', 1)[0]
+        self.assertNotRegex(send, r'\b(for|while|catch|do)\b')
+        self.assertLess(send.index('Interlocked.Exchange(ref consumed,1)'), send.index('Validate(verified)'))
+        self.assertLess(send.index('Validate(verified)'), send.index('CheckInput()'))
+        for call in ('set_accValue(0,value)', 'accDoDefaultAction(0)'):
+            self.assertLess(send.index('CheckInput()'), send.index(call))
+
     @classmethod
     def setUpClass(cls):
         cls.source = Path(__file__).with_name('mcp-owner.ps1').read_text(encoding='ascii')
@@ -99,7 +152,7 @@ class McpOwner(unittest.TestCase):
         native = Path(__file__).with_name('native-mcp-app.ps1').read_text(encoding='ascii')
         uia = Path(__file__).with_name('mcp-uia.ps1').read_text(encoding='ascii')
         steps = Path(__file__).with_name('mcp-steps.ps1').read_text(encoding='ascii')
-        scripts = self.source + native + uia + steps
+        scripts = self.source + native + uia + steps + Path(__file__).with_name('mcp-msaa.ps1').read_text(encoding='ascii')
         self.assertEqual(len(re.findall(r'\.\s*Input\s*=', scripts, re.I)), 1)
         self.assertEqual(native.count('Start-McpOwner '), 1)
         self.assertEqual(native.count('Invoke-McpSequence'), 1)
@@ -118,12 +171,28 @@ class McpOwner(unittest.TestCase):
         self.assertLess(check.index("+'-after'"), check.index('Assert-McpOwner'))
         self.assertLess(check.rindex('Assert-McpOwner'), check.rindex('$McpProgress.Phase=$priorPhase'))
         self.assertNotRegex(check, r'\bcatch\s*[\[{]')
-        for name, action in (('Invoke-McpControl', '$action.Invoke()'), ('Set-McpField', '$field.SetValue($Value)'),
-                             ('Select-McpItem', '$selected.Select()')):
+        for name in ('Invoke-McpControl', 'Set-McpField', 'Select-McpItem', 'Select-McpCombo'):
             fn = uia.split('function ' + name + '(', 1)[1].split('\n}', 1)[0]
-            self.assertEqual(fn.count(action), 1)
-            self.assertLess(fn.index('Confirm-McpElement'), fn.index(action))
-            self.assertGreater(fn.index('Confirm-McpAction'), fn.index(action))
+            self.assertEqual(fn.count('Invoke-McpMsaa '), 1)
+            self.assertLess(fn.index('Get-McpActionNode'), fn.index('Invoke-McpMsaa '))
+        action = uia.split('function Invoke-McpMsaa(', 1)[1].split('\n}', 1)[0]
+        self.assertEqual(action.count('$target.Dispatch('), 1)
+        ordered = ('Assert-McpOwner', 'Assert-McpViewIdentity', '[S7McpTarget]::new', '$target.Recheck()',
+                   '& $Before', 'Confirm-McpElement', '$target.Dispatch(', 'Confirm-McpAction')
+        positions = [action.index(part) for part in ordered]
+        self.assertEqual(positions, sorted(positions))
+
+    def test_radix_selection_confirms_the_chosen_label_without_trusting_the_field_name(self):
+        uia = Path(__file__).with_name('mcp-uia.ps1').read_text(encoding='ascii')
+        value = uia.split('function Get-McpComboValue(', 1)[1].split('\n}', 1)[0]
+        for field in ('Current.Value', 'GetCurrentSelection()', 'ControlType]::Text', 'Current.HelpText',
+                      'IsNullOrWhiteSpace', 'Current.Name', 'StringComparison]::Ordinal', "throw 'selection'"):
+            self.assertIn(field, value)
+        combo = uia.split('function Select-McpCombo(', 1)[1].split('\n}', 1)[0]
+        self.assertLess(combo.index('if (Find-McpNode Option $Label)'), combo.index('Invoke-McpMsaa '))
+        self.assertLess(combo.index('Invoke-McpMsaa '), combo.index("Select-McpItem $Label 'Option'"))
+        self.assertIn('(Get-McpValue $again) -ceq $Label', combo)
+        self.assertIn('!(Find-McpNode Option $Label)', combo)
 
     def test_public_errors_have_only_recognized_probe_reasons(self):
         for name in ('Start-McpOwner', 'Assert-McpOwner', 'Assert-McpProcess', 'Assert-McpPlainLaunch',
