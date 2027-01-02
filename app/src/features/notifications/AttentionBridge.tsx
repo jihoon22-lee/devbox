@@ -9,6 +9,7 @@ import { targetKey } from "../../workbench/target";
 import { useActivityHealth } from "../activity/useActivityStatus";
 import { useAgentData } from "../agents/AgentData";
 import { wasDeleted } from "../agents/history/deleted";
+import { deferredEvent } from "../agents/inbox";
 import { STATE_LABEL, taskFolder, toolLabel } from "../agents/model";
 import { useOptionalProjectData } from "../projects/ProjectData";
 import { ownerOf } from "../runs/owner";
@@ -260,6 +261,13 @@ export function AttentionBridge() {
         (_revision, event) => {
           const list = qc.getQueryData<Methods["agents.list"]["result"]>(["agents.list", { includeClosedHours: 24 }]);
           const task = list?.items.find((item) => item.id === event.id);
+          const deferred = (
+            list?.inbox ??
+            qc.getQueryData<Methods["agents.attention"]["result"]>(["agents.attention", { includeClosedHours: null }])
+              ?.items
+          )?.find((row) => row.id === event.id);
+          if (event.kind === "standby" || event.kind === "estimatedIdle" || deferredEvent(deferred, event, Date.now()))
+            return;
           const projectId = task?.projectId ?? event.projectId ?? undefined;
           const profileId = task?.profile ?? event.profile ?? undefined;
           const project = projectId
@@ -271,9 +279,11 @@ export function AttentionBridge() {
           const place = project ?? (task && taskFolder(task, homeDir));
           const profiles = qc.getQueryData<Methods["agents.profiles"]["result"]>(["agents.profiles", {}]);
           const body = `${bodyPrefix(profileId, event.message, place, profiles?.items)}${event.message}`;
-          const title = `${task?.title ?? event.title ?? "에이전트 작업"} · ${STATE_LABEL[event.state]}`;
+          const title = `${task?.title ?? event.title ?? "에이전트 작업"} · ${event.kind === "output" ? "입력 대기 추정" : event.kind === "failed" ? "실패" : event.kind === "input" ? "입력 대기" : STATE_LABEL[event.state]}`;
           if (!recordAttention(client, event.id, "live", event, title, body)) return;
-          const idleSnoozed = event.state === "idle" && useNotifications.getState().idleSnoozeUntilMs > Date.now();
+          const idleSnoozed =
+            (event.kind === "idle" || (!event.kind && event.state === "idle")) &&
+            useNotifications.getState().idleSnoozeUntilMs > Date.now();
           if (!idleSnoozed)
             void nativeAttention({
               id: event.id,
@@ -284,6 +294,7 @@ export function AttentionBridge() {
         },
         () => {
           void qc.invalidateQueries({ queryKey: ["agents.list", { includeClosedHours: 24 }] });
+          void qc.invalidateQueries({ queryKey: ["agents.attention"] });
         },
       ),
     [client, qc],
@@ -317,7 +328,13 @@ export function AttentionBridge() {
     // Compare the entire snapshot against the same read history. Input order is by task ID.
     const batch: NoticeInput[] = [];
     const waiting = data.tasks.flatMap((task) =>
-      (task.state === "waiting" || task.state === "idle" || task.state === "failed") && task.attention
+      task.attention?.kind !== "standby" &&
+      task.attention?.kind !== "estimatedIdle" &&
+      !task.inbox?.untilMs &&
+      task.inbox?.unread !== false &&
+      (task.state === "waiting" || task.state === "idle" || task.state === "failed") &&
+      task.attention &&
+      (!data.list.data?.inbox || task.attention.kind !== "idle" || task.inbox?.atMs === task.attention.atMs)
         ? [{ task, attention: task.attention }]
         : [],
     );
@@ -325,7 +342,7 @@ export function AttentionBridge() {
     for (const { task, attention } of waiting.slice(0, NOTICE_LIMIT)) {
       const place = projects?.items.find((item) => item.id === task.projectId)?.name ?? taskFolder(task, home);
       const prefix = bodyPrefix(task.profile, attention.message, place, profiles?.items);
-      const title = `${task.title} · ${STATE_LABEL[task.state]}`;
+      const title = `${task.title} · ${attention.kind === "output" ? "입력 대기 추정" : attention.kind === "failed" ? "실패" : attention.kind === "input" || task.inbox?.kind === "request" ? "입력 대기" : STATE_LABEL[task.state]}`;
       const index = batch.length;
       recordAttention(client, task.id, { batch }, attention, title, prefix + attention.message);
       const added = batch[index];
@@ -346,8 +363,9 @@ export function AttentionBridge() {
     for (const notice of missedChats(client.welcomeCount > 1, batch, data.tasks)) {
       const id = notice.id!;
       const snoozed =
-        data.tasks.find((task) => task.id === id)?.state === "idle" &&
-        useNotifications.getState().idleSnoozeUntilMs > Date.now();
+        data.tasks.some(
+          (task) => task.id === id && task.attention?.kind === "idle" && task.inbox?.kind !== "request",
+        ) && useNotifications.getState().idleSnoozeUntilMs > Date.now();
       if (!snoozed)
         void nativeAttention({
           id,

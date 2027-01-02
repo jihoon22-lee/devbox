@@ -27,6 +27,7 @@ mod probe;
 pub(crate) mod procs;
 mod queue;
 pub mod reopen;
+pub mod replay;
 mod requests;
 pub(crate) mod restore;
 mod send_images;
@@ -43,6 +44,7 @@ pub(crate) mod trust;
 pub mod turn_changes;
 pub mod wire;
 pub(crate) mod work;
+pub mod workflow;
 mod write;
 
 pub(crate) use submit::reads_as_command;
@@ -79,6 +81,7 @@ impl Hosts {
 #[derive(Default)]
 pub(crate) struct Chats {
     service: OnceLock<Weak<AgentsService>>,
+    workflow_daemon: OnceLock<String>,
     actors: Mutex<HashMap<String, mpsc::UnboundedSender<ActorMessage>>>,
     hosts: Hosts,
     calls: Arc<Mutex<HashMap<String, Weak<tokio::sync::Notify>>>>,
@@ -117,12 +120,12 @@ impl AgentsService {
         &self,
         id: &str,
         once: Option<wire::TrustAnswer>,
-        tool: Option<crate::command_path::ResolvedCommand>,
+        plan: launch::Admission,
     ) -> Result<()> {
         self.wait_before_launch().await;
         let launched = self
             .chats
-            .ask(id, |reply| ActorMessage::Launch { reply, once, tool })
+            .ask(id, |reply| ActorMessage::Launch { reply, once, plan })
             .await;
         // Closing while this message waited for the actor is an ordinary cancellation.
         if matches!(&launched, Err(Fail::Domain(AgentsError::BadState { state })) if state == "closed")
@@ -391,3 +394,5 @@ mod view_tests;
 mod wire_tests;
 #[cfg(test)]
 mod work_tests;
+#[cfg(test)]
+pub(crate) mod workflow_tests;

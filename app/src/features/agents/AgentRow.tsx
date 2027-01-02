@@ -8,45 +8,56 @@ import { usePageVisible } from "../../shell/visibility";
 import { Button, Menu, useToasts } from "../../ui";
 import { openItems, rowOpener } from "../../workbench/menus";
 import { openTarget } from "../../workbench/open";
+import { useInterestItems } from "../pins/Interests";
 import { failedRun, liveRun } from "../runs/runPresentation";
 import { openPopout } from "../terminal/popout";
 import { agentTaskKeys } from "./AgentData";
 import { AgentStateMark } from "./AgentStateMark";
 import s from "./Agents.module.css";
 import { ConversationRecovery } from "./ConversationRecovery";
+import { useInboxMenu } from "./InboxMenu";
+import { displayedState, inboxLabel } from "./inbox";
 import { type AgentTask, attentionNote, failureLabel, isChat, ownerProject } from "./model";
 import { useTerminalResume } from "./past/ResumeTerminal";
 import { TokenMetrics } from "./TokenMetrics";
 
 /** The row's own menu: where to open the task, and its folder while it is open. */
 function RowMenu({ task }: { task: AgentTask }) {
+  const interest = useInterestItems();
+  const inbox = useInboxMenu(task.inbox);
   return (
-    <Menu
-      trigger={
-        <Button size="sm" variant="ghost" aria-label={`${task.title} 메뉴`}>
-          <Ellipsis size={14} aria-hidden="true" />
-        </Button>
-      }
-      items={[
-        ...openItems({ kind: "agent", id: task.id }),
-        {
-          label: "새 창으로",
-          onSelect: () =>
-            void openPopout("agent", task.id).catch(() =>
-              useToasts.getState().push({ tone: "danger", title: "새 창을 열지 못했습니다" }),
-            ),
-        },
-        ...(task.state !== "closed"
-          ? [
-              {
-                label: "이 폴더 보기",
-                afterClose: true,
-                onSelect: () => void openTarget({ kind: "folder", task: task.id }),
-              },
-            ]
-          : []),
-      ]}
-    />
+    <>
+      <Menu
+        onOpenChange={inbox.onOpenChange}
+        trigger={
+          <Button size="sm" variant="ghost" aria-label={`${task.title} 메뉴`}>
+            <Ellipsis size={14} aria-hidden="true" />
+          </Button>
+        }
+        items={[
+          ...inbox.items,
+          ...interest({ kind: "agent", id: task.id }),
+          ...openItems({ kind: "agent", id: task.id }),
+          {
+            label: "새 창으로",
+            onSelect: () =>
+              void openPopout("agent", task.id).catch(() =>
+                useToasts.getState().push({ tone: "danger", title: "새 창을 열지 못했습니다" }),
+              ),
+          },
+          ...(task.state !== "closed"
+            ? [
+                {
+                  label: "이 폴더 보기",
+                  afterClose: true,
+                  onSelect: () => void openTarget({ kind: "folder", task: task.id }),
+                },
+              ]
+            : []),
+        ]}
+      />
+      {inbox.dialog}
+    </>
   );
 }
 
@@ -54,7 +65,9 @@ function testBadge(run: Run) {
   if (liveRun(run)) return "테스트 실행 중";
   if (failedRun(run)) return "테스트 실패";
   if (run.state === "stopped") return "테스트 중지됨";
-  return "테스트 통과";
+  if (run.state === "exited" && run.exit?.code === 0 && !run.exit.signal && run.exit.attemptId === run.attemptId)
+    return "지난 검사 성공 · 현재 코드 확인 필요";
+  return "검사 결과 확인 불가";
 }
 
 const relative = new Intl.RelativeTimeFormat("ko", { numeric: "auto" });
@@ -161,10 +174,14 @@ export function AgentRow({
   const error = resume.error && messageText(resume.error.code, resume.error.detail, resume.error.diagnosticId);
   // What the task waits on (unless that only restates the state), or why it failed. It sits next to the state
   // name, never in its place, on one line; the title keeps the whole text for when the line cuts it short.
-  const note =
+  const note = [
+    inboxLabel(task),
     task.state === "failed" || task.reason === "claude_conversation_missing"
       ? failureLabel(task.reason, chat)
-      : attentionNote(task);
+      : attentionNote(task),
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <div ref={row} className={s.row} data-selected={selected || undefined} data-state={task.state}>
       {resume.dialog}
@@ -177,10 +194,9 @@ export function AgentRow({
           {...rowOpener({ kind: "agent", id: task.id })}
         >
           <span className={s.title}>
-            <strong>{task.title}</strong>
-            {task.delegatedBy && <span>맡긴 작업</span>}
+            <strong>{task.title}</strong> {task.delegatedBy && <span>맡긴 작업 </span>}
             <TaskAge createdMs={task.createdMs} baseNow={now} />
-          </span>
+          </span>{" "}
           <span className={s.muted} title={task.workdir}>
             {place} · {toolName}
             {!chat && (
@@ -189,15 +205,15 @@ export function AgentRow({
                 <small className={s.mode}>터미널</small>
               </>
             )}
-          </span>
+          </span>{" "}
           <span className={s.status}>
-            <AgentStateMark state={task.state} firstInstruction={task.firstInstruction} />
+            <AgentStateMark state={displayedState(task)} firstInstruction={task.firstInstruction} />{" "}
             {note && (
               <span className={s.message} title={note}>
                 {note}
               </span>
             )}
-          </span>
+          </span>{" "}
           <span className={s.metrics}>
             {task.chat?.process === "off" && task.state !== "closed" && task.state !== "failed" && (
               <span>도구 꺼짐</span>

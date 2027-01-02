@@ -250,7 +250,10 @@ fn every_event_comes_in_as_a_line() {
                 key: s("k"),
                 turn: Some(s("t")),
                 open: true,
-                body: ChatItemBody::Plan { text: s("p") },
+                body: ChatItemBody::Plan {
+                    text: s("p"),
+                    steps: None,
+                },
             }),
             event(
                 "item",
@@ -331,6 +334,7 @@ fn every_event_comes_in_as_a_line() {
         ),
         (
             Event::Work(Some(vec![ChatWork {
+                can_cancel: None,
                 subagent: false,
                 id: s("w"),
                 command: s("c"),
@@ -344,6 +348,7 @@ fn every_event_comes_in_as_a_line() {
         ),
         (
             Event::Work(Some(vec![ChatWork {
+                can_cancel: None,
                 subagent: false,
                 id: s("w"),
                 command: s("c"),

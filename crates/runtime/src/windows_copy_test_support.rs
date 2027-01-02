@@ -62,6 +62,7 @@ pub(crate) async fn owned() -> Owned {
         .join(&f.project)
         .join("main");
     let copy = PreparedCopy {
+        review: None,
         source,
         target: identity.target().expect("mapped target"),
         cwd: identity.directory(),

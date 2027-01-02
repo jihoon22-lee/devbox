@@ -41,6 +41,10 @@ pub mod blame;
 pub mod branches;
 #[cfg(target_os = "linux")]
 pub use untrusted::checked_out;
+#[cfg(target_os = "linux")]
+pub use untrusted::compare;
+#[cfg(target_os = "linux")]
+pub use untrusted::verification;
 pub mod cleanup;
 pub mod model;
 pub mod remote;

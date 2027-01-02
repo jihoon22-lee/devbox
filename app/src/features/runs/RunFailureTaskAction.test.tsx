@@ -1,5 +1,6 @@
 import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import type { LogLine, Run } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
 import { activePane } from "../../workbench/layout";
@@ -11,9 +12,15 @@ import { NewTaskDialog } from "../agents/NewTaskDialog";
 import { useStartDraft } from "../agents/start/startDraft";
 import { profiles, task } from "../agents/test-fixtures";
 import { type AgentDraft, useAgentsUi } from "../agents/ui";
+import { ProjectDataProvider } from "../projects/ProjectData";
 import { useCurrentProject } from "../projects/store";
 import { RunsRoute } from "./RunsRoute";
 import { RunWire, runFixture, serviceDefinition } from "./test-wire";
+
+vi.mock("../terminal/TerminalView", () => import("../agents/detail/test-terminal"));
+
+// Like Shell, wrap both the runs list and the agent pane opened by the handoff.
+const around = (tree: ReactNode) => <ProjectDataProvider>{tree}</ProjectDataProvider>;
 
 const failed = (id: string, startedMs: number, code: number): Run => ({
   ...runFixture,
@@ -44,7 +51,7 @@ function show(wire: RunWire, run: Run) {
       <RunsRoute />
       <TaskForm />
     </>,
-    { client: wire.client },
+    { client: wire.client, around },
   );
 }
 /** Opens the run's pane from its row, once. */
@@ -114,6 +121,10 @@ test("a failed personal run without a known folder is only added to open tasks o
   await waitFor(() => expect(wire.requests("logs.search")).toHaveLength(1));
   await act(async () => wire.reply("logs.search", { items: [row("disk full", "mine")], nextCursor: null }));
   await waitFor(() => expect(useDrafts.getState().text["a-free"]).toContain("> disk full"));
+  expect(await screen.findByRole("textbox", { name: "에이전트에게 보낼 지시" })).toHaveValue(
+    useDrafts.getState().text["a-free"],
+  );
+  expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "agent", id: "a-free" });
   expect(wire.requests("agents.send")).toHaveLength(0);
   expect(screen.queryByRole("button", { name: "에이전트로 고치기" })).toBeNull();
 });
@@ -254,7 +265,7 @@ test("failed run appends masked log draft to an existing open agent task without
   const run = failed("run-9", 2_000, 1);
   wire.runs = [run];
   wire.selected = run;
-  const { router } = renderSection(<RunsRoute />, { client: wire.client });
+  const { router } = renderSection(<RunsRoute />, { client: wire.client, around });
   await userEvent.click(await screen.findByRole("button", { name: "web 로그" }));
   await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(1));
   await act(async () =>
@@ -281,5 +292,8 @@ test("failed run appends masked log draft to an existing open agent task without
   expect(router.state.location.pathname).toBe("/runs");
   expect(useDrafts.getState().text["a-open"]).toContain("실행 ID run-9");
   expect(useDrafts.getState().text["a-open"]).toContain("> failure detail");
+  expect(await screen.findByRole("textbox", { name: "에이전트에게 보낼 지시" })).toHaveValue(
+    useDrafts.getState().text["a-open"],
+  );
   expect(wire.requests("agents.send")).toHaveLength(0);
 });

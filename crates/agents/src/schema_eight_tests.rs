@@ -31,7 +31,7 @@ fn queue_upgrade_keeps_a_restorable_copy_and_refuses_older_writers() {
     let before = rows(&owned.connect());
     for _ in 0..2 {
         let db = owned.upgrade();
-        assert_eq!(count(&db, AGENTS_VERSION), 8);
+        assert_eq!(count(&db, AGENTS_VERSION), CURRENT_VERSION);
         assert_eq!(rows(&db), before);
         let plan = db
             .query_row(
@@ -115,4 +115,24 @@ fn failed_queue_upgrade_rolls_back_the_index_and_can_start_again() {
     assert_eq!(rows(&db), before);
     drop(db);
     assert_eq!(rows(&owned.upgrade()), before);
+}
+
+#[test]
+fn workflow_upgrade_keeps_the_queue_and_does_not_fabricate_v8_receipts() {
+    let owned = previous();
+    owned.open(&crate::MIGRATIONS[..8]).expect("schema 8");
+    let before = rows(&owned.connect());
+    for _ in 0..2 {
+        let db = owned.upgrade();
+        assert_eq!(rows(&db), before);
+        assert_eq!(
+            count(&db, "SELECT count(*) FROM agents_workflow_receipts"),
+            0
+        );
+        assert_eq!(count(&db, "SELECT count(*) FROM agents_replay_turns"), 0);
+        assert_eq!(
+            count(&db, "SELECT count(*) FROM pragma_foreign_key_check"),
+            0
+        );
+    }
 }

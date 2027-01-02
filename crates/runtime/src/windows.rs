@@ -55,6 +55,7 @@ pub async fn sync(source: &Path, target: &Path) -> Result<SyncReport, WindowsErr
 
 #[derive(Clone)]
 pub(crate) struct PreparedCopy {
+    pub review: Option<std::sync::Arc<crate::execution::workflow::CopyReview>>,
     pub identity: crate::windows_copy::CopyIdentity,
     pub source: PathBuf,
     pub target: PathBuf,

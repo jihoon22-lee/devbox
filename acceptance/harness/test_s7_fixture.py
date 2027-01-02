@@ -327,6 +327,40 @@ class TrustProbe(unittest.TestCase):
 
 
 class ConsoleWindows(unittest.TestCase):
+    def test_msaa_actions_are_exclusive_to_the_reviewed_source(self):
+        name = 'mcp-msaa.ps1'
+        original = (BASE / name).read_text(encoding='ascii')
+        self.assertEqual(validate.scan_forbidden({name: original}), [])
+        for action in ('.accDoDefaultAction(0)', '.set_accValue(0,value)'):
+            self.assertEqual(original.count(action), 1)
+            self.assertTrue(validate.scan_forbidden({name: original + '\n' + action}))
+            for script in ('extra.ps1', 'extra.py', 'draft-steps.js'):
+                self.assertTrue(validate.scan_forbidden({script: 'control' + action.upper()}), script)
+        self.assertTrue(validate.scan_forbidden({name: original.replace('CheckInput();', '')}))
+
+    def test_msaa_reader_is_bound_to_the_reviewed_helper(self):
+        helper = 'mcp-msaa.ps1'
+        unreviewed = '[DllImport("oleacc.dll")] static extern int AccessibleChildren();'
+        self.assertTrue(validate.scan_user32({'native-window.ps1': unreviewed}))
+        lines = validate.MCP_READER_LINES
+        self.assertEqual([re.search(r'extern \w+ (\w+)\(', line)[1] for line in lines],
+                         ['EnumChildWindows', 'IsChild', 'AccessibleObjectFromWindow',
+                          'WindowFromAccessibleObject', 'AccessibleChildren'])
+        code = '\n'.join(lines)
+        self.assertEqual(validate.scan_user32({helper: code}), [])
+        for name in ('other.ps1', 'mcp-owner.ps1', 'mcp-msaa.py'):
+            for line in lines:
+                self.assertTrue(validate.scan_user32({name: line}), (name, line))
+        for line in lines:
+            for altered in (code.replace(line, ''), code + '\n' + line,
+                            code.replace(line, line.replace(')]', ',EntryPoint="Other")]')),
+                            code.replace(line, line.replace('dll"', 'dll"\n'))):
+                self.assertTrue(validate.scan_user32({helper: altered}), altered)
+        for call in ('[DllImport("OLEACC")] static extern void Other();',
+                     '[DllImport(\n"oleacc.dll")] static extern int Other();',
+                     '[DllImport("user32.dll")] static extern void Write();'):
+            self.assertTrue(validate.scan_user32({helper: code + '\n' + call}), call)
+
     def test_only_read_only_user32(self):
         text = (BASE / 'native-observe.ps1').read_text()
         self.assertEqual(sorted(re.findall(r'\[DllImport\("user32\.dll"[^\]]*\)\]\s*static extern \w+ (\w+)\(', text)),
@@ -338,9 +372,16 @@ class ConsoleWindows(unittest.TestCase):
                           'IsIconic', 'IsWindow', 'IsWindowVisible', 'PostMessage'])
         self.assertEqual(window.count('DllImport'), 12)  # and kernel32 GetTickCount, for the input time
         self.assertIn('[DllImport("kernel32.dll")] static extern uint GetTickCount();', window)
+        reader = (BASE / 'mcp-owner.ps1').read_text()
+        self.assertEqual(sorted(re.findall(r'\[DllImport\("user32\.dll"[^\]]*\)\]\s*static extern \w+ (\w+)\(', reader)),
+                         ['EnumWindows', 'GetClassName', 'GetLastInputInfo', 'GetWindow', 'GetWindowLong', 'GetWindowText',
+                          'GetWindowThreadProcessId', 'IsIconic', 'IsWindow', 'IsWindowVisible'])
+        self.assertEqual(reader.count('DllImport'), 11)
+        self.assertIn('[DllImport("kernel32.dll")] static extern uint GetTickCount();', reader)
+        self.assertEqual(validate.scan_user32(validate.helpers()), [])
         for path in BASE.glob('*.ps1'):
             source = path.read_text()
-            if path.name not in ('native-observe.ps1', validate.WINDOW_POST_FILE):
+            if path.name not in ('native-observe.ps1', 'mcp-owner.ps1', 'mcp-msaa.ps1', validate.WINDOW_POST_FILE):
                 self.assertNotIn('user32', source, path.name)
             for name in ('SendMessage', 'PostMessage', 'SetForegroundWindow', 'SendInput', 'keybd_event', 'mouse_event'):
                 if name == 'PostMessage' and path.name == validate.WINDOW_POST_FILE:

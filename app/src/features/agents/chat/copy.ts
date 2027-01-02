@@ -1,7 +1,16 @@
 // The text of rows for the clipboard. A row that is not drawn has no text on the screen, so it is made from what is stored.
 import type { ChatFile, ChatItemBody, ChatOutput, ChatRequest, TimelineItem } from "../../../rpc/gen/rpc";
 import { cardTitle, isWhole } from "./cardRules";
-import { askerText, changeText, folderText, INCOMPLETE, leftOutText, noticeText, stateLine } from "./chatText";
+import {
+  askerText,
+  changeText,
+  completeAnswer,
+  folderText,
+  INCOMPLETE,
+  leftOutText,
+  noticeText,
+  stateLine,
+} from "./chatText";
 import { COMPACTION, isBlank } from "./ItemView";
 import { positionOf } from "./rowPlace";
 import { commandLine, firstLine, indented, startsOpen, toolName } from "./rows/summary";
@@ -40,7 +49,7 @@ export function rowText(body: ChatItemBody, whole: boolean, before?: ChatItemBod
     case "plan":
       return body.text;
     case "answer":
-      return whole ? lines(body.text, ...body.questions.map((asked) => asked.label || asked.name)) : body.text;
+      return whole ? completeAnswer(body) : body.text;
     case "thinking":
       return whole ? body.text : "생각";
     case "command": {

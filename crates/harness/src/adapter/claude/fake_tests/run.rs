@@ -324,7 +324,7 @@ impl Run {
                 turn,
                 body: ChatItemBody::Request(card),
                 ..
-            })) => (card.id.clone(), card.clone(), turn.clone()),
+            })) => (card.id.clone(), card.as_ref().clone(), turn.clone()),
             _ => unreachable!(),
         }
     }

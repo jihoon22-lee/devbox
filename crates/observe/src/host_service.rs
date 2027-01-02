@@ -68,7 +68,6 @@ impl ObserveService {
         .internal("read processes")?
     }
     pub async fn kill(&self, p: KillProcess) -> R<KillResult> {
-        let pid = p.pid;
         let permit = self
             .host_slots
             .clone()
@@ -80,8 +79,7 @@ impl ObserveService {
             crate::processes::kill_process(p)
         })
         .await
-        .internal("signal process")??;
-        Ok(KillResult { pid })
+        .internal("signal process")?
     }
     pub async fn system(&self, home: PathBuf) -> R<SystemInfo> {
         let permit = self

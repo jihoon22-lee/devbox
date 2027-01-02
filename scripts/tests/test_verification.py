@@ -269,6 +269,7 @@ class CheckSequence(unittest.TestCase):
         self.env = dict(os.environ, PATH=str(self.root), TMPDIR=str(self.root),
                         CHECK_PYTHON=sys.executable, DEVBOX_VERIFY_MEMORY_ENFORCED='1', RUST_TEST_THREADS='2')
         self.env.pop('UPDATE_REVIEW_CONTRACT', None)
+        self.env.pop('DEVBOX_VERIFY_LOCAL', None)
         for tool in ('dirname', 'git', 'head', 'seq', 'sleep', 'tr'):
             (self.root / tool).symlink_to(shutil.which(tool))
         for command in ['cargo', 'pnpm', 'python3', 'bash']:
@@ -376,6 +377,11 @@ esac
         self.assertEqual(failures, ['Failed: ' + command for command in self.rust])
         self.assertEqual((self.root / 'events').read_text().splitlines(),
                          self.sequence(self.before + self.frontend + (self.e2e,)))
+
+    def test_local_mode_never_overlaps_frontend_and_rust(self):
+        self.env.update(DEVBOX_VERIFY_LOCAL='1')
+        _, events = self.run_checks('serial', 0)
+        self.assertEqual(events, self.sequence(self.commands))
 
     def test_shared_review_fixture_update_must_wait_for_rust(self):
         self.env.update(UPDATE_REVIEW_CONTRACT='1')

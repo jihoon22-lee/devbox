@@ -292,13 +292,65 @@ test("a_closed_conversation_only_shows", async () => {
   const state = { chosen: { model: "b" }, carried: { model: "a" }, reported: { model: "a", ...uses("ask") } };
   await mount(state, { state: "closed" });
   expect(head()).toHaveTextContent("모델: A추론: 도구 설정대로권한: 실행 전에 묻기");
-  expect(screen.queryByRole("button")).toBeNull();
+  expect(within(head()).queryByRole("button")).toBeNull();
+  expect(screen.getByRole("button", { name: "대화 목차" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "진행 계획" })).toBeEnabled();
 
   cleanup();
   await mount({ ...state, process: "unknown" });
   expect(head()).toHaveTextContent("모델: 지금 A · 다음 지시부터 B");
   // A shell in the folder can still be opened.
   expect(within(head()).queryByRole("button")).toBeNull();
+});
+
+test("a rejected first opening needs a new task and dismisses the earlier setting picker", async () => {
+  const chat = await mount({ process: "off" }, { state: "failed" });
+  open("권한");
+  expect(screen.getByRole("menu", { name: "권한" })).toBeInTheDocument();
+  chat.become({ head: 2, process: "off", needsNewTask: true, chosen: { model: "b" } });
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(within(head()).queryAllByRole("button")).toHaveLength(0);
+  expect(head()).not.toHaveTextContent("다음 지시부터");
+  expect(chat.sent()).toHaveLength(0);
+});
+
+test("a rejected first opening cancels an open permission confirmation", async () => {
+  const chat = await mount({ reported: uses("ask") });
+  await pick("권한", "모두 허용");
+  await chat.asked(1);
+  await chat.refuse("agents.setting_widens");
+  expect(dialog("권한을 넓힐까요?")).toBeInTheDocument();
+  chat.become({ head: 2, process: "off", needsNewTask: true, reported: uses("ask") });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(head()).toHaveTextContent("권한: 실행 전에 묻기");
+  expect(within(head()).queryByRole("button")).toBeNull();
+  expect(chat.sent()).toHaveLength(1);
+});
+
+test.each([false, true])("a rejected opening hides a setting refusal, late answer %s", async (late) => {
+  const chat = await mount();
+  await pick("모델", "B");
+  await chat.asked(1);
+  if (!late) {
+    await chat.refuse("agents.settings_changed", { version: 4 });
+    expect(screen.getByRole("alert")).toHaveTextContent("그 사이 설정이 바뀌었습니다");
+  }
+  chat.become({ head: 2, process: "unknown", needsNewTask: true });
+  if (late) await chat.refuse("agents.settings_changed", { version: 4 });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(chat.sent()).toHaveLength(1);
+});
+
+test("a late effort reset cannot undo a rejected opening or send the model change", async () => {
+  const chat = await mount({ chosen: { effort: "high" } });
+  await pick("모델", "느린 모델 추론은 도구 설정대로");
+  await chat.asked(1);
+  expect(chat.sent()[0]).toEqual(chat.set("effort", null));
+  chat.become({ head: 2, process: "off", needsNewTask: true });
+  await chat.answer({ head: 2, process: "off", settingsVersion: 4 });
+  expect(chat.feed.conversation()?.needsNewTask).toBe(true);
+  expect(within(head()).queryByRole("button")).toBeNull();
+  expect(chat.sent()).toHaveLength(1);
 });
 
 test("a failed conversation and one that is off can be given other settings", async () => {

@@ -2,8 +2,10 @@ import { hashKey } from "@tanstack/react-query";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { pairProblems } from "../../../rpc/agentMessages";
-import type { AgentMode, ChosenSettings } from "../../../rpc/gen/rpc";
+import type { AgentMode, ChosenSettings, CompletionCriterion } from "../../../rpc/gen/rpc";
 import type { NoteTaskInfo } from "../../notes/noteTask";
+import { type ContextRequest, parseContext } from "../context/model";
+import { forNewTask } from "../criteria/model";
 import type { PairDraft } from "../delegation/pairs";
 import { safeStorage } from "../detail/storage";
 import { choose, type KeptChoice, parseChoices, parseSettings } from "./choices";
@@ -28,6 +30,9 @@ export interface StartDraft {
   /** What was chosen by hand, by the profile of its tool. */
   chosen?: Record<string, KeptChoice>;
   delegation?: { tool: string; pairs: PairDraft[] };
+  criteria?: CompletionCriterion[];
+  context?: ContextRequest;
+  invalidContext?: boolean;
   /** The way of the task that filled the form. It holds for the first tool and waits for its answer. */
   mode?: AgentMode;
   /** With `mode`. A draft of an earlier version also has a chosen one there. */
@@ -141,7 +146,19 @@ function parseStartDraft(value: unknown): StartDraft | undefined {
     read.past = { task: past.task, alone: past.alone };
     read.path = "";
   }
+  if (read.context !== undefined) {
+    const context = parseContext(read.context);
+    if (
+      !context ||
+      read.past ||
+      (context.kind === "handover" ? !read.handover || read.handover.from !== context.origin : !!read.handover)
+    ) {
+      read.invalidContext = true;
+      read.context = undefined;
+    } else read.context = context;
+  }
   if (draft.delegation !== undefined) read.delegation = readDelegation(read.delegation);
+  if (draft.criteria !== undefined) read.criteria = forNewTask(draft.criteria);
   if (draft.chosen !== undefined) read.chosen = parseChoices(draft.chosen);
   if (draft.sentSettings !== undefined) read.sentSettings = parseSettings(draft.sentSettings);
   const { mode, modeFilled, profile } = read;
@@ -216,7 +233,7 @@ export function saveStart(draft: StartDraft | undefined, base: StartDraft | unde
 }
 
 /** Leave only what was written by hand. The next start needs a new folder and request. */
-export function detached(draft: Pick<StartDraft, "title" | "prompt">): StartDraft {
+export function detached(draft: Pick<StartDraft, "title" | "prompt" | "criteria">): StartDraft {
   return {
     requestId: crypto.randomUUID(),
     kind: "directory",
@@ -227,6 +244,7 @@ export function detached(draft: Pick<StartDraft, "title" | "prompt">): StartDraf
     branch: null,
     title: draft.title,
     prompt: draft.prompt,
+    ...(draft.criteria && { criteria: forNewTask(draft.criteria) }),
   };
 }
 
@@ -240,11 +258,16 @@ export function onStartDetached(listener: Detachment) {
   };
 }
 
+// Deleting an origin cannot release a request id while a previous
+// acceptance might still be looked up. Only detach after a definite miss.
+export function startOrigin(draft?: Pick<StartDraft, "past" | "context" | "sent">) {
+  return draft?.past?.task ?? (draft?.sent ? undefined : draft?.context?.origin);
+}
 export function forgetStart(ids: ReadonlySet<string>) {
   const saved = readStart();
   const local = unsaved?.stored;
-  if (unsaved && local?.past && ids.has(local.past.task)) unsaved.stored = detached(local);
-  if (saved?.past && ids.has(saved.past.task)) {
+  if (unsaved && local && ids.has(startOrigin(local) ?? "")) unsaved.stored = detached(local);
+  if (saved && ids.has(startOrigin(saved) ?? "")) {
     if (!unsaved || sameStart(saved, unsaved.base)) {
       const next = unsaved ? unsaved.stored : detached(saved);
       if (saveStart(next, saved) && next) for (const listener of detachments) listener(saved, next);
@@ -253,8 +276,8 @@ export function forgetStart(ids: ReadonlySet<string>) {
     // Another window's draft must lose its own reference without replacing our local revision.
     void safeStorage!.setItem(STORAGE_KEY, { state: { draft: detached(saved) }, version: 0 });
   }
-  const past = useStartDraft.getState().draft?.past;
-  if (past && ids.has(past.task)) void useStartDraft.persist.rehydrate();
+  const origin = startOrigin(useStartDraft.getState().draft);
+  if (origin && ids.has(origin)) void useStartDraft.persist.rehydrate();
 }
 
 // Another window (a note popout) writes the same key. Only the next opening reads it: an open form

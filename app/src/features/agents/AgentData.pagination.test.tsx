@@ -36,3 +36,48 @@ test("list pagination restarts revision drift and publishes only a consistent sn
   expect(await screen.findByText("2:c,d")).toBeInTheDocument();
   expect(screen.queryByText("2:a,b")).not.toBeInTheDocument();
 });
+
+test("the task page carries inbox marks from the same snapshot without another query", async () => {
+  const wire = new ProjectWire();
+  function Count() {
+    const { tasks, attention } = useAgentData();
+    return (
+      <output>
+        {attention}개 {tasks.map((t) => t.inbox?.mark).join(",")}
+      </output>
+    );
+  }
+  render(
+    <RpcProvider client={wire.client}>
+      <AgentDataProvider>
+        <Count />
+      </AgentDataProvider>
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(1));
+  const common = {
+    atMs: 1,
+    kind: "result",
+    seq: 1,
+    parentId: null,
+    newsId: null,
+    request: null,
+    requester: null,
+    unread: true,
+    untilMs: null,
+  };
+  await act(async () =>
+    wire.reply("agents.list", {
+      rev: "1",
+      items: [task("a", "idle")],
+      inbox: [{ ...common, id: "a", mark: "first" }],
+      nextAfterId: "a",
+    }),
+  );
+  await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(2));
+  await act(async () =>
+    wire.reply("agents.list", { rev: "1", items: [task("b", "idle")], inbox: [{ ...common, id: "b", mark: "last" }] }),
+  );
+  expect(await screen.findByText("2개 first,last")).toBeInTheDocument();
+  expect(wire.requests("agents.attention")).toHaveLength(0);
+});

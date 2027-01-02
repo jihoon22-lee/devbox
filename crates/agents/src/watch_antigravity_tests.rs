@@ -261,7 +261,7 @@ async fn the_trust_screen_turns_a_launch_waiting_and_the_empty_prompt_after_it_i
     let shown = ready.attention.clone().expect("attention");
     assert_eq!(
         (shown.kind.as_str(), shown.message.as_str()),
-        ("idle", "다음 지시를 기다립니다")
+        ("estimatedIdle", "다음 지시를 기다립니다")
     );
     assert!(!watched.binding().await.resumed_session);
     assert_eq!(fixture::notices(&mut attention).len(), 2);

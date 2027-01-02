@@ -184,6 +184,9 @@ class Box:
         for folder, place in OPENCODE:
             args.extend(['--bind-try', home / folder, root / place / 'opencode'])
         args.extend(['--', sys.executable, '-B', Path(__file__).resolve(), binary, str(int(watch))])
+        if watch:
+            # The supervisor may be a separate run copy. Only Vite needs this working directory.
+            args.append(REPO / 'app')
         self.runner = sp.Popen(args, cwd=root, env=self.env, stdin=sp.DEVNULL, stdout=sp.PIPE,
                                stderr=sp.DEVNULL, start_new_session=True)
         require(select.select([self.runner.stdout], [], [], 30)[0], 'timeout')
@@ -236,8 +239,9 @@ class Box:
             self.owned = None
 
 
-def serve(binary, watch):
+def serve(binary, app):
     # Only this supervisor and its descendants run inside the mount namespace.
+    require(app is None or (app.is_absolute() and app.name == 'app'), 'folder')
     root = Path.cwd()
     box = Box(root)
 
@@ -261,12 +265,12 @@ def serve(binary, watch):
     daemon = launch(binary, 'daemon', '--foreground')
     until(lambda: ready(daemon, box.socket), timeout=10)
     services = [tmux, daemon]
-    if watch:
+    if app is not None:
         token = secrets.token_hex(24)
         services.append(launch(binary, 'dev-gateway', '--port', '1451', '--token', token,
                                '--origin', 'http://127.0.0.1:1450'))
         services.append(launch('node', 'node_modules/vite/bin/vite.js', '--config', 'e2e/vite.config.ts',
-                               '--configLoader', 'runner', '--host', '127.0.0.1', cwd=REPO / 'app',
+                               '--configLoader', 'runner', '--host', '127.0.0.1', cwd=app,
                                VITE_DEVBOX_INSTANCE=box.name, VITE_DEVBOX_WS='ws://127.0.0.1:1451/ws?token=' + token,
                                DEVBOX_E2E_VITE_CACHE=str(root / 'cache/vite')))
         def listening(port):
@@ -279,4 +283,5 @@ def serve(binary, watch):
 
 
 if __name__ == '__main__':
-    serve(sys.argv[1], int(sys.argv[2]))
+    require((len(sys.argv) == 3 and sys.argv[2] == '0') or (len(sys.argv) == 4 and sys.argv[2] == '1'), 'folder')
+    serve(sys.argv[1], Path(sys.argv[3]) if len(sys.argv) == 4 else None)

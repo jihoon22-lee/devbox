@@ -172,11 +172,12 @@ impl Session {
         if over {
             status = self.finish(&mut body, &call, status);
             let output = call.output.as_ref().and_then(Value::as_object);
-            self.state.quiet.hid |= output.is_some_and(|output| self.part.hides(output));
+            self.state.quiet.hid |=
+                held.child.is_none() && output.is_some_and(|output| self.part.hides(output));
         }
         if over && !completed {
             let ours = held.child.is_none();
-            if self.call_refused(&held.id) {
+            if self.call_refused(held.child.as_deref(), &held.id) {
                 status = ItemStatus::Refused;
             } else if ours && self.stopping()
                 || self.turn_refused() && self.state.turns.turn.as_deref() == Some(&held.turn)
@@ -185,9 +186,16 @@ impl Session {
             }
         }
         if over {
-            self.forget_refusal(&held.id);
+            self.forget_refusal(held.child.as_deref(), &held.id);
         }
         let plan = matches!(body, ChatItemBody::Plan { .. });
+        // A proposed plan may still fail. Retain the steps in Held for completion, but
+        // neither a proposal nor a child session can replace the parent's current plan.
+        if (!completed || held.child.is_some())
+            && let ChatItemBody::Plan { steps, .. } = &mut body
+        {
+            *steps = None;
+        }
         body.end(status);
         if over || changed {
             body.bound();
@@ -221,6 +229,14 @@ impl Session {
         self.state.turns.calls.iter().any(Held::is_command)
     }
 
+    pub(super) fn child_calling(&self, child: &str) -> bool {
+        self.state
+            .turns
+            .calls
+            .iter()
+            .any(|held| held.child.as_deref() == Some(child))
+    }
+
     /// Closes the calls of a subagent that is over.
     pub(super) fn close_child_calls(&mut self, step: &mut Step, child: &str) {
         self.state.turns.calls.retain(|held| {
@@ -247,9 +263,11 @@ impl Session {
     }
 
     /// The key of the item of the call `id`, when it has one.
-    pub(super) fn key_of(&self, id: &str) -> Option<String> {
+    pub(super) fn key_of(&self, child: Option<&str>, id: &str) -> Option<String> {
         let calls = &self.state.turns.calls;
-        let held = calls.iter().find(|held| held.id == id)?;
+        let held = calls
+            .iter()
+            .find(|held| held.id == id && held.child.as_deref() == child)?;
         held.body.is_some().then(|| held.key.clone())
     }
 
@@ -357,9 +375,7 @@ impl Session {
                     status,
                 }
             }
-            Call::Plan(steps) => ChatItemBody::Plan {
-                text: plan_text(&steps),
-            },
+            Call::Plan(steps) => plan_body(&steps, true),
         }
     }
 
@@ -392,7 +408,11 @@ impl Session {
         if path.starts_with('~') {
             return path;
         }
-        let joined = self.state.open.folder.join(&path);
+        let folder = self
+            .child_folder
+            .as_ref()
+            .unwrap_or(&self.state.open.folder);
+        let joined = folder.join(&path);
         joined.to_str().map(str::to_owned).unwrap_or(path)
     }
 
@@ -431,16 +451,13 @@ impl Session {
     }
 
     /// The plan of the protocol, one for each turn.
-    pub(super) fn plan(&mut self, step: &mut Step, steps: &[(String, StepState)]) {
+    pub(super) fn plan(&mut self, step: &mut Step, steps: &[(String, StepState)], intact: bool) {
         if !self.content(step) {
             return;
         }
         self.past_trouble(step);
         let turn = self.state.turns.turn.clone();
-        let mut body = ChatItemBody::Plan {
-            text: plan_text(steps),
-        };
-        body.bound();
+        let body = plan_body(steps, intact);
         step.events.push(Event::Item(ItemUpdate {
             key: format!("{}/plan", turn.as_deref().unwrap_or_default()),
             turn,
@@ -455,7 +472,7 @@ impl Session {
     pub(super) fn end_calls(&mut self, step: &mut Step, cancelled: bool) {
         let mut timers = Vec::new();
         for held in std::mem::take(&mut self.state.turns.calls) {
-            let refused = self.call_refused(&held.id);
+            let refused = self.call_refused(held.child.as_deref(), &held.id);
             let goes_on = !cancelled && !refused;
             if held.child.is_some() || goes_on && held.lasting.is_none() && held.is_command() {
                 self.state.turns.calls.push(held);
@@ -520,14 +537,9 @@ fn files(diffs: &[ToolDiff], sides: fn(&str, &str) -> Sides) -> Call {
     Call::Files(changes.collect())
 }
 
-fn plan_text(steps: &[(String, StepState)]) -> String {
-    let lines = steps.iter().map(|(text, state)| {
-        let mark = match state {
-            StepState::Open => "[ ]",
-            StepState::Running => "[~]",
-            StepState::Done => "[x]",
-        };
-        format!("{mark} {text}")
-    });
-    clean(&lines.collect::<Vec<_>>().join("\n"))
+fn plan_body(steps: &[(String, StepState)], intact: bool) -> ChatItemBody {
+    ChatItemBody::from_plan(
+        steps.iter().map(|(text, state)| (text.as_str(), state.0)),
+        intact,
+    )
 }

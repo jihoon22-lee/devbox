@@ -22,6 +22,10 @@ pub struct ChatRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub about: Option<String>,
+    /// The name of the child session at the time it made the request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub requester: Option<String>,
     pub ask: ChatAsk,
     pub answers: Vec<ChatChoice>,
     /// Of an approval that is answered in the tool's own words: these stand in for the choices
@@ -192,6 +196,9 @@ impl ChatRequest {
         if !self.options.is_empty() {
             shown.extend(serde_json::to_vec(&self.options).unwrap_or_default());
         }
+        if let Some(requester) = &self.requester {
+            shown.extend(serde_json::to_vec(requester).unwrap_or_default());
+        }
         sha256_hex(&shown)
     }
 
@@ -239,6 +246,11 @@ impl ChatRequest {
                 bound_fields(fields) | cut
             }
         };
+        let cut = self
+            .requester
+            .as_mut()
+            .is_some_and(|name| cut_end(name, MAX_NAME))
+            | cut;
         let own = self.options.iter_mut();
         let cut = own.fold(cut, |cut, own| cut_end(&mut own.label, MAX_NAME) | cut);
         self.complete &= !cut && self.options.len() <= MAX_OWN;

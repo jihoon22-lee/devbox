@@ -78,9 +78,9 @@ fn another_servers_call_is_still_asked() {
         }));
         assert!(step.writes.is_empty());
         assert!(step.events.iter().any(|event| matches!(event,
-            Event::Item(ItemUpdate { body: ChatItemBody::Request(ChatRequest {
-                ask: ChatAsk::Permission { subject, .. }, .. }), open: true, .. })
-                if subject.starts_with(&format!("{server} · start_child"))
+            Event::Item(ItemUpdate { body: ChatItemBody::Request(request), open: true, .. })
+                if matches!(&request.ask, ChatAsk::Permission { subject, .. }
+                    if subject.starts_with(&format!("{server} · start_child")))
         )));
     }
 }

@@ -129,6 +129,10 @@ fn a_first_instruction_left_without_enter_ends_the_wait_only_at_the_prompt_with_
         ));
         assert!(first_instruction::is(&task, InstructionDelivery::Unknown));
         assert_eq!(task.state, AgentState::Idle);
+        assert_eq!(
+            task.attention.as_ref().expect("delivery notice").kind,
+            "standby"
+        );
         let shown = task.attention.as_ref().map(|a| a.message.as_str());
         assert_eq!(shown, Some(notice));
         // A hook since, which every move of agy's is: its state stays, with no notice.

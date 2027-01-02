@@ -6,6 +6,57 @@ fn timestamp() -> String {
 }
 
 #[test]
+fn an_unsent_paste_cannot_replace_a_read_result_with_whitespace() {
+    with_fake_tmux(
+        "codex_order::boundary::reflow::evidence::an_unsent_paste_cannot_replace_a_read_result_with_whitespace",
+        || async {
+            let pane = Pane::new().await;
+            let f = &pane.f;
+            let seen = f
+                .svc
+                .attention(Default::default())
+                .await
+                .expect("first answer")
+                .items
+                .remove(0);
+            f.svc
+                .mark_read(crate::task_info::MarkRead {
+                    id: seen.id,
+                    mark: seen.mark.clone(),
+                })
+                .await
+                .expect("read");
+            let mut end = pane.verified().await;
+            let CodexTurnEnd::Reported { candidate, .. } = &mut end else {
+                panic!("verified report");
+            };
+            // The excerpt's truncation marker must not count as an answer.
+            candidate.message = Some(" ".repeat(crate::limits::ATTENTION_BYTES + 10));
+            fail_tmux(Some("load-buffer"));
+            let result = while_pending(f, "load-buffer", async {
+                f.svc.complete_codex("a", end).await.expect("held");
+                assert_eq!(f.task().await.state, AgentState::Running);
+            })
+            .await;
+            fail_tmux(None);
+            result.expect_err("not sent");
+            let after = f.task().await;
+            assert_eq!(after.state, AgentState::Idle);
+            assert_eq!(after.attention.expect("ready").kind, "standby");
+            assert!(after.follow_ups.is_empty());
+            let current = f
+                .svc
+                .attention(Default::default())
+                .await
+                .expect("inbox")
+                .items;
+            assert!(matches!(&current[..], [a] if a.mark == seen.mark && !a.unread));
+            f.close().await;
+        },
+    );
+}
+
+#[test]
 fn a_past_completion_never_ends_the_next_instruction() {
     with_fake_tmux(
         "codex_order::boundary::reflow::evidence::a_past_completion_never_ends_the_next_instruction",

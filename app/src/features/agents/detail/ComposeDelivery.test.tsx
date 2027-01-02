@@ -393,3 +393,21 @@ test("an unreadable attempt marker cannot be mistaken for a never submitted draf
   await submit();
   expect(requests()).toHaveLength(1);
 });
+
+test("a reference in a terminal draft is checked for newly registered secrets at delivery", async () => {
+  const { wire, requests } = await open();
+  const { formatInstruction } = await import("../context/model");
+  const attached = formatInstruction(words, {
+    kind: "new",
+    sources: [{ kind: "log", target: "test", revision: "unknown", start: 1, end: 1, excerpt: "sample" }],
+  });
+  edit(attached);
+  await submit();
+  await waitFor(() => expect(wire.requests("secrets.mask")).toHaveLength(1));
+  expect(requests()).toHaveLength(0);
+  await act(async () => wire.reply("secrets.mask", { text: "[REDACTED]", count: 1 }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("비밀");
+  expect(requests()).toHaveLength(0);
+  expect(field()).toHaveValue(attached);
+  expect(saved().cliAttempts?.[id]).toBeUndefined();
+});

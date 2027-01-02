@@ -170,7 +170,10 @@ pub(super) fn interrupt(
         }
         InterruptWhat::Work { work } => {
             let all = chat.record.work.as_deref().unwrap_or_default();
-            if !all.iter().any(|running| running.id == *work) {
+            if !all
+                .iter()
+                .any(|running| running.id == *work && running.can_cancel != Some(false))
+            {
                 return Ok(None);
             }
             if !linked {

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { AutomationStatus } from "../rpc/gen/rpc";
 import { OPEN_POPUP } from "./keymap";
 import { reportPalettePaint } from "./paintTrace";
 /** `traceId` is set only by the native global shortcut; `deferred` marks a wait behind another dialog. */
@@ -9,12 +10,14 @@ export type NativeIntent =
 export const useNativeRuntime = create<{
   openTasks: number | null;
   snapshotCurrent: boolean;
+  readAutomation: (() => Promise<AutomationStatus>) | null;
   intents: NativeIntent[];
   bottomFocus: number;
   push: (intent: NativeIntent) => void;
 }>((set) => ({
   openTasks: null,
   snapshotCurrent: false,
+  readAutomation: null,
   intents: [],
   bottomFocus: 0,
   push: (intent) => set((state) => ({ intents: [...state.intents, intent].slice(-16) })),

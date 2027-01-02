@@ -169,6 +169,7 @@ async fn kill_refuses_a_reused_pid_and_signals_only_owned_children() {
             pid,
             signal,
             expect: ProcessExpectation {
+                listener: None,
                 start_time_ms: current.start_time_ms + 1,
             },
         });
@@ -181,6 +182,7 @@ async fn kill_refuses_a_reused_pid_and_signals_only_owned_children() {
             pid,
             signal,
             expect: ProcessExpectation {
+                listener: None,
                 start_time_ms: current.start_time_ms,
             },
         })
@@ -194,7 +196,10 @@ fn kill_refuses_other_users_processes_and_invalid_pids() {
         let result = crate::processes::kill_process(KillProcess {
             pid,
             signal: KillSignal::Term,
-            expect: ProcessExpectation { start_time_ms: 0 },
+            expect: ProcessExpectation {
+                listener: None,
+                start_time_ms: 0,
+            },
         });
         assert!(matches!(
             (result, permission),

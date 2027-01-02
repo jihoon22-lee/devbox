@@ -1,7 +1,7 @@
 //! The question about the folder's settings files, where a conversation would open its tool again.
 //! What is asked and which answer counts is in `chat/trust.rs`.
 
-use super::{Actor, Ask, Sends, folder, reopen::work_folder};
+use super::{Actor, Ask, Sends, folder};
 use crate::{
     chat::{
         model::{PauseReason, UsedTrust},
@@ -11,11 +11,24 @@ use crate::{
         trust::{end_question, stop_for_trust},
         wire::TrustAnswer,
     },
-    model::AgentsError,
+    model::{AgentTask, AgentsError},
     service::{Result, now_ms},
 };
 use devbox_protocol::Fail;
 use std::path::Path;
+
+pub(super) async fn work_folder(task: &AgentTask) -> Result<String> {
+    tokio::fs::canonicalize(&task.workdir)
+        .await
+        .ok()
+        .and_then(|folder| folder.into_os_string().into_string().ok())
+        .ok_or_else(|| {
+            AgentsError::FolderInvalid {
+                path: task.workdir.clone(),
+            }
+            .into()
+        })
+}
 
 /// Whether [`Actor::trusted`] was refused with something that only the user can answer.
 pub(super) fn needs_answer(error: &Fail<AgentsError>) -> bool {
@@ -87,6 +100,9 @@ impl Actor {
             (chat.record, task.delegated_by.is_some())
         };
         let opens = self.off().await && self.opens(ask.sends).await;
+        if opens {
+            record.check_reopen()?;
+        }
         if ask.sends == Sends::Settled {
             if opens {
                 return Ok(self.by_itself(ask, child).await);

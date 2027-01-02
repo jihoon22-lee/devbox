@@ -191,7 +191,7 @@ impl Session {
             key,
             turn,
             open: false,
-            body: ChatItemBody::Plan { text },
+            body: ChatItemBody::Plan { text, steps: None },
         }));
     }
 

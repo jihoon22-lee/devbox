@@ -5,6 +5,7 @@ import type { GrpcEvent, McpEvent, McpInput, RealtimeEvent, WsInput } from "../.
 import { mutationOptions, newAttempt } from "../../../rpc/mutationAttempt";
 import type { ApiBackend, LineHandlers } from "./backend";
 import { SendFailure } from "./backend";
+import { supportsViews } from "./mcp/views/link";
 import { SendCollector } from "./sendEvents";
 
 const failure = (error: unknown) =>
@@ -102,7 +103,10 @@ export function rpcBackend(client: RpcClient): ApiBackend {
     grpcDescribe: (params) => rpc(() => client.call("api.grpc_describe", params)),
     openGrpc: (params, handlers) => realtime((h) => client.openStream("api.grpc_call", params, h), handlers),
     openMcp: (params, handlers) =>
-      realtime<McpEvent, McpInput>((h) => client.openStream("api.mcp_connect", params, h), handlers),
+      realtime<McpEvent, McpInput>(
+        (h) => client.openStream(supportsViews() ? "api.mcp_apps_connect" : "api.mcp_connect", params, h),
+        handlers,
+      ),
     send: (request, signal, onAuthorize) =>
       new Promise((resolve, reject) => {
         if (signal.aborted) {

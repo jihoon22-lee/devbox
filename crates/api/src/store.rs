@@ -2,13 +2,20 @@
 use devbox_core::Migration;
 use rusqlite::{OptionalExtension, Transaction, params};
 
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    domain: "api",
-    version: 1,
-    sql: "
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        domain: "api",
+        version: 1,
+        sql: "
 CREATE TABLE api_reviews(root TEXT NOT NULL,path TEXT NOT NULL,digest TEXT NOT NULL,reviewed_ms INTEGER NOT NULL,PRIMARY KEY(root,path));
 ",
-}];
+    },
+    Migration {
+        domain: "api",
+        version: 2,
+        sql: include_str!("api_2.sql"),
+    },
+];
 
 pub(crate) fn reviewed_digest(
     tx: &Transaction<'_>,

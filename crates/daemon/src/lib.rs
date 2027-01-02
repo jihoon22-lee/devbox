@@ -1,5 +1,7 @@
 mod agent_test;
 mod app_only;
+mod check_routes;
+mod connections;
 mod debug;
 mod dedupe;
 mod distro;
@@ -25,6 +27,7 @@ mod quote;
 mod response_note;
 pub mod routes;
 mod secret_routes;
+mod semantic;
 pub mod server;
 mod socket;
 mod source_deps;
@@ -38,13 +41,21 @@ mod summary;
 mod summary_sources;
 mod support_bundle;
 mod system;
+mod task_resources;
+#[cfg(test)]
+mod test_repo;
 mod tools_routes;
 mod trust;
+#[cfg(test)]
+mod upgrade_tests;
 mod vault_real;
 mod windows_broker;
 pub mod windows_observation;
 mod windows_observe;
 mod windows_routes;
+mod work_routes;
+mod workflows;
+mod workspaces;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -60,12 +71,15 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-fn migrations() -> Vec<devbox_core::Migration> {
+/// Ordered migrations for the daemon's main database. Callers reopening
+/// a daemon database, including integration fixtures, need every domain.
+pub fn migrations() -> Vec<devbox_core::Migration> {
     [
         devbox_projects::MIGRATIONS,
         devbox_terminal::MIGRATIONS,
         devbox_agents::MIGRATIONS,
         devbox_runtime::MIGRATIONS,
+        devbox_workflows::MIGRATIONS,
         devbox_secrets::MIGRATIONS,
         devbox_api::MIGRATIONS,
         devbox_webhooks::MIGRATIONS,
@@ -291,6 +305,12 @@ fn build_services_with_runtime(
             Ok((knowledge, api))
         },
     )?;
+    if let Some(settings) = notes.as_ref() {
+        let vault = settings.vault.clone();
+        agents.use_pin_index(index.clone(), move || {
+            devbox_documents::vault_identity(&vault)
+        });
+    }
     let webhooks = Arc::new(devbox_webhooks::WebhooksService::new(
         db.clone(),
         hub.clone(),
@@ -316,7 +336,15 @@ fn build_services_with_runtime(
         terminal.tmux(),
         &runtime,
     ));
+    let connections = Arc::new(devbox_api::connections::Connections::new(
+        db.clone(),
+        hub.clone(),
+        secrets.clone(),
+        secret_routes::mask_plain,
+    ));
     Ok(Arc::new(Services {
+        workflows: workflows::Coordinator::new(db.clone(), hub.clone()),
+        connections,
         windows,
         doctor,
         startup: startup::Startup::new(disabled, problems, activity_rules),
@@ -379,6 +407,12 @@ pub async fn run(paths: Paths, foreground: bool) -> anyhow::Result<()> {
     let runtime = system::Runtime::new(!foreground);
     let shutdown = runtime.shutdown.clone();
     let services = build_services_with_runtime(paths.clone(), runtime.clone())?;
+    let connections = services.connections.clone();
+    tokio::spawn(async move {
+        if connections.recover().await.is_err() {
+            tracing::warn!("external receipts require reconciliation");
+        }
+    });
     // Before the notes write their own index: this waits its turn behind them. It is filled in the
     // background, and without it only the search for past tasks fails.
     if let Err(error) = services.agents.start_history(services.index.clone()) {

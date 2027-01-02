@@ -46,6 +46,7 @@ impl Applying<'_, '_> {
                     input: tokens.input,
                     output: tokens.output,
                     cache_read: tokens.cache_read,
+                    reported_cost_nano_usd: None,
                     cache_write: tokens.cache_write,
                 });
             }
@@ -214,6 +215,7 @@ impl Applying<'_, '_> {
         if self.open_turn().as_ref() == Some(&id) {
             return Ok(());
         }
+        crate::chat::replay::opened_turn(self.tx, self.chat, &id)?;
         // A stop while sending belongs to the first turn that opens.
         if self.chat.record.turn.is_some() {
             calls::end_turn(self.tx, self.chat, calls::Why::NoTurn)?;
@@ -281,8 +283,9 @@ impl Applying<'_, '_> {
             return Ok(());
         };
         calls::end_turn(self.tx, self.chat, calls::Why::NoTurn)?;
-        if !open.quiet && self.task.delegated_by.is_some() {
-            crate::delegation::news::ended(self.tx, self.task, self.chat, &id, &end, at_ms)?;
+        if !open.quiet {
+            crate::inbox::finish(self.tx, self.task, self.chat, &id, &end, at_ms)?;
+            crate::chat::workflow::ended(self.tx, self.chat, &open, &end, at_ms)?;
         }
         self.compacted(&open);
         for row in chats::open_requests(self.tx, &self.chat.id)? {
@@ -313,6 +316,9 @@ impl Applying<'_, '_> {
             }
             TurnEnd::Interrupted => {}
             TurnEnd::Completed => {
+                if !open.quiet {
+                    crate::chat::replay::completed_turn(self.tx, self.chat, &id)?;
+                }
                 if let Some(version) = &self.chat.record.version {
                     chats::tool_worked(self.tx, &self.chat.record.tool, version, at_ms)?;
                 }
@@ -587,13 +593,6 @@ impl Applying<'_, '_> {
             update.turn,
             body,
         )?;
-        Ok(())
-    }
-
-    fn close(&mut self, key: &str, status: ItemStatus, answered: bool) -> rusqlite::Result<()> {
-        if let Some(row) = chats::item(self.tx, &self.chat.id, key)?.filter(|row| row.open) {
-            item::close(self.tx, self.chat, row, status, answered)?;
-        }
         Ok(())
     }
 }

@@ -229,6 +229,12 @@ impl AgentsService {
         // Other adapters ask for an idle interval. Codex waits on a held thread
         // regardless of unrelated input. The actor clears wake_at before Wake.
         link.wake_at = wake_deadline(link.wake_at.filter(|_| link.named == "codex"), wake);
+        // The typed terminal reason belongs to the still-open turn. Store
+        // it immediately before the matching TurnEnded in this very batch.
+        if let Some(signal) = step.quota {
+            link.changes.push(Change::Quota { at_ms, signal });
+            link.urgent = true;
+        }
         let recovering = unwritten && link.replay.is_some();
         for mut event in step.events {
             if matches!(

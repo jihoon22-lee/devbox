@@ -144,6 +144,24 @@ mod opencode {
     }
 
     #[test]
+    fn a_child_never_inherits_the_parents_automatic_delegation_grant() {
+        let mut talk = open_with(&OpenCode, opening());
+        update(
+            &mut talk,
+            json!({"sessionUpdate":"subagent_update","sessionId":"child","title":"Reviewer"}),
+        );
+        let step = talk.line(
+            &json!({"id":4,"method":"session/request_permission","params":{
+                "sessionId":"child","toolCall":call(SERVER,"start_child"),
+                "options":[{"optionId":"once","kind":"allow_once","name":"Allow"}]
+            }}),
+        );
+        assert!(step.writes.is_empty());
+        assert!(step.events.iter().any(|event| matches!(event, Event::Item(item)
+            if matches!(&item.body, ChatItemBody::Request(card) if card.requester.as_deref()==Some("Reviewer")))));
+    }
+
+    #[test]
     fn only_the_exact_name_is_answered() {
         for tool in TOOLS {
             replay_call(

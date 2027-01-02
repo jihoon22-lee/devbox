@@ -197,7 +197,13 @@ test("user units overview polls only its own read-only query and retries a failu
   expect(rows[2]).toHaveTextContent("app-backup.timer");
   for (const method of ["observe.system", "observe.port_list", "observe.processes"])
     expect(wire.requests(method)).toHaveLength(0);
-  expect(screen.queryByRole("button")).toBeNull(); // No action starts or stops a user unit.
+  // The only control inspects usage. It never starts or stops a unit.
+  const show = screen.getByRole("button", { name: "app-web.service 자원 상세" });
+  expect(screen.getAllByRole("button")).toEqual([show]);
+  expect(wire.requests("observe.task_resources")).toHaveLength(0);
+  fireEvent.click(show);
+  await waitFor(() => expect(wire.requests("observe.task_resources")).toHaveLength(1));
+  expect(wire.request("observe.task_resources").params).toEqual({ kind: "unit", id: "app-web.service" });
 });
 
 test("a user manager that does not answer in time is named as the cause, with the next step", async () => {

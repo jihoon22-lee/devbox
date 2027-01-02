@@ -463,23 +463,11 @@ async fn accumulated_history_limit_rejects_before_paste_and_preserves_the_full_h
         })
         .collect();
     let expected = serde_json::to_value(&task.follow_ups).expect("history");
-    let migrations = [
-        devbox_projects::MIGRATIONS,
-        devbox_terminal::MIGRATIONS,
-        devbox_agents::MIGRATIONS,
-        devbox_runtime::MIGRATIONS,
-        devbox_secrets::MIGRATIONS,
-        devbox_api::MIGRATIONS,
-        devbox_webhooks::MIGRATIONS,
-        devbox_search::MIGRATIONS,
-        devbox_activity::MIGRATIONS,
-    ]
-    .concat();
     let db = devbox_core::Db::open(
         &d.paths.db_path,
         &d.paths.backups_dir,
         devbox_cli::VERSION,
-        &migrations,
+        &devbox_daemon::migrations(),
     )
     .expect("owned DB");
     db.write(move |tx| devbox_agents::store::put(tx, &task))
@@ -503,23 +491,11 @@ async fn accumulated_history_limit_rejects_before_paste_and_preserves_the_full_h
 }
 
 fn send_persistence_db(d: &TestDaemon) -> devbox_core::Db {
-    let migrations = [
-        devbox_projects::MIGRATIONS,
-        devbox_terminal::MIGRATIONS,
-        devbox_agents::MIGRATIONS,
-        devbox_runtime::MIGRATIONS,
-        devbox_secrets::MIGRATIONS,
-        devbox_api::MIGRATIONS,
-        devbox_webhooks::MIGRATIONS,
-        devbox_search::MIGRATIONS,
-        devbox_activity::MIGRATIONS,
-    ]
-    .concat();
     devbox_core::Db::open(
         &d.paths.db_path,
         &d.paths.backups_dir,
         devbox_cli::VERSION,
-        &migrations,
+        &devbox_daemon::migrations(),
     )
     .expect("owned DB")
 }

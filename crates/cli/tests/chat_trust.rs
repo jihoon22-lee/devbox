@@ -250,6 +250,9 @@ async fn a_reservation_behind_an_unconfirmed_one_waits_for_the_answer() {
             assert_eq!(chat.told(), ["go", "a"]);
             continue;
         }
+        let before = get(&client, &id).await["activitySeq"]
+            .as_u64()
+            .expect("seq");
         put(&chat.folder, CONFIG);
         let queue = change(&client, &id, settle).await;
         assert_eq!(queue["paused"], "trust");
@@ -257,7 +260,9 @@ async fn a_reservation_behind_an_unconfirmed_one_waits_for_the_answer() {
         let task = get(&client, &id).await;
         assert_eq!(task["chat"]["generation"], 1);
         let alert = task["attention"].clone();
-        assert_eq!(alert["kind"], "idle");
+        assert_eq!(alert["kind"], "input");
+        assert_eq!(alert["seq"], before + 1);
+        assert_eq!(alert["seq"], task["activitySeq"]);
         let message = "폴더의 도구 설정을 확인해야 이어 갑니다";
         assert_eq!(alert["message"], message);
 
@@ -269,22 +274,33 @@ async fn a_reservation_behind_an_unconfirmed_one_waits_for_the_answer() {
             _ => ("agents.reopen", reopening(&id, 1)),
         };
         let question = asked(&client, method, request.clone()).await;
+        assert_eq!(question["files"], json!([CONFIG]));
         assert_eq!(chat.rows().await.len(), 2);
+        assert_eq!(chat.told(), ["go"]);
         assert_eq!(get(&client, &id).await["attention"], alert, "told once");
         call(&client, method, with(&request, &question, "without")).await;
         on_again(&client, &id, 2).await;
         assert_eq!(opens(&chat)[1]["trust"], "without");
+        let resumed = get(&client, &id).await;
+        assert_ne!(resumed["attention"]["kind"], "input");
+        assert_ne!(resumed["attention"]["message"], message);
         if goes_on == "reopen" {
             // The user's own reopening sends nothing.
             assert_eq!(chat.record().await["paused"], "ended");
             assert_eq!(chat.told(), ["go"]);
+            assert_eq!(resumed["attention"], Value::Null);
+            assert_eq!(resumed["activitySeq"], alert["seq"]);
             continue;
         }
         let last = if goes_on == "queue" { "b" } else { "a" };
         let done = format!("{last}:accepted");
         chat.rows_when(|rows| rows.contains(&done)).await;
         assert_eq!(chat.record().await["paused"], Value::Null);
-        assert_eq!(chat.told()[..2], ["go", "a"]);
+        if goes_on == "queue" {
+            assert_eq!(chat.told(), ["go", "a", "b"]);
+        } else {
+            assert_eq!(chat.told(), ["go", "a"]);
+        }
     }
 }
 

@@ -1,6 +1,7 @@
 //! Open a generation with its stored settings, launch file and host.
 
 mod guard;
+pub(crate) use guard::{Admission, BoundOpening};
 
 use super::{
     apart, capabilities,
@@ -270,7 +271,7 @@ impl AgentsService {
         chat: &ChatRow,
         task: &AgentTask,
         once: Option<super::wire::TrustAnswer>,
-        admitted: Option<ResolvedCommand>,
+        admitted: Option<Admission>,
     ) -> std::result::Result<HostTarget, LaunchError> {
         let target = HostTarget {
             socket: self.paths.agent_socket(&task.id, chat.generation),
@@ -283,9 +284,23 @@ impl AgentsService {
             return Err(LaunchError::SocketTooLong);
         }
         let until = Instant::now() + self.opening_limit();
-        let start = self
-            .opening(until, chat, task, &target, once, admitted)
-            .await?;
+        let Admission { tool, bound } = admitted.unwrap_or_default();
+        if chat.record.bound_start_pending && (chat.generation != 1 || bound.is_none()) {
+            return Err(LaunchError::Refused {
+                text: "첫 시작 승인을 확인할 수 없습니다. 작업 상태를 확인한 뒤 새 작업에서 다시 승인하세요.".into(),
+            });
+        }
+        let (start, trust) = self.opening(until, chat, task, &target, once, tool).await?;
+        if let Some(bound) = bound {
+            #[cfg(test)]
+            self.at(Fault::BoundChatLaunch).await;
+            let checked = Box::pin(bound.confirm(self, chat, task, &start, &trust));
+            if !matches!(timeout_at(until, checked).await, Ok(Ok(()))) {
+                return Err(LaunchError::Refused {
+                    text: "승인한 프로젝트 설정, 작업 폴더 또는 브랜치를 다시 확인할 수 없어 시작하지 않았습니다.".into(),
+                });
+            }
+        }
         let path = self.paths.host_start_file(&task.id, chat.generation);
         if let Err(error) = start::write(&path, &start) {
             tracing::error!(agent = %task.id, kind = ?error.kind(), "cannot write a start file");
@@ -326,7 +341,7 @@ impl AgentsService {
         target: &HostTarget,
         once: Option<super::wire::TrustAnswer>,
         admitted: Option<ResolvedCommand>,
-    ) -> std::result::Result<StartFile, LaunchError> {
+    ) -> std::result::Result<(StartFile, guard::OpeningTrust), LaunchError> {
         let (id, generation) = (task.id.as_str(), chat.generation);
         let (profile, family) = self
             .chat_profile(task, &chat.record.tool)
@@ -438,7 +453,7 @@ impl AgentsService {
             Some(guard) => guard.finish(until, profile, direct, chat).await?,
             None => None,
         };
-        Ok(StartFile {
+        let start = StartFile {
             ask: self.ask_start(id, &open, way, tool),
             check,
             protocol: PROTOCOL,
@@ -451,7 +466,8 @@ impl AgentsService {
                 .into_iter()
                 .map(|(name, value)| (name.to_owned(), value))
                 .collect(),
-        })
+        };
+        Ok((start, guard::OpeningTrust::of(chat, open)))
     }
 
     /// The host has started when its standard error closes while it lives.

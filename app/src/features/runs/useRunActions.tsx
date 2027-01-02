@@ -19,6 +19,7 @@ import { isProjectTrustError, useProjectTrust } from "../projects/useProjectTrus
 import { DefineDialog } from "./DefineDialog";
 import { dependentsOf, keptBy } from "./dependents";
 import { containerStateLabel } from "./dockerText";
+import { FailureLog } from "./FailureLog";
 import { ownerKey } from "./overview";
 import { ownedBy, ownerOf, projectOf } from "./owner";
 import { RunActionRecovery } from "./RunActionRecovery";
@@ -351,6 +352,7 @@ export function useRunActions(
           >
             {messageText(failed.error.code, failed.error.detail, failed.error.diagnosticId)}
             {stateNow(failed.error)}
+            <FailureLog error={failed.error} />
           </Banner>
         )}
         {notice && <Banner tone="warn">{notice}</Banner>}

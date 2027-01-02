@@ -421,7 +421,15 @@ async fn hooks_record_the_conversation_and_follow_the_turn() {
     let shown = idle.attention.clone().expect("attention");
     assert_eq!(
         (shown.kind.as_str(), shown.message.as_str()),
-        ("idle", "다음 지시를 기다립니다")
+        ("standby", "다음 지시를 기다립니다")
+    );
+    assert!(
+        f.svc
+            .attention(Default::default())
+            .await
+            .expect("no reported answer")
+            .items
+            .is_empty()
     );
     // The next turn: a model call, a tool call, another model call, the end.
     hook(&f, pre_invocation()).await;

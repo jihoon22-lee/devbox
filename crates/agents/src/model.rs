@@ -2,8 +2,7 @@ use crate::state::{AgentState, CloseHow};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub use crate::chat::model::ChatSummary;
-pub use crate::error::*;
+pub use crate::{chat::model::ChatSummary, error::*};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +33,9 @@ pub enum PreviousIdleAttention {
         at_ms: i64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
+        kind: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
         seq: Option<u64>,
     },
 }
@@ -45,6 +47,11 @@ pub struct Tokens {
     pub output: u64,
     pub cache_read: u64,
     pub cache_write: u64,
+    /// Total reported by the tool for this session, in billionths of a US dollar.
+    /// A tool can provide a catalog estimate. No local rate or billing assumption.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reported_cost_nano_usd: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -267,18 +274,7 @@ pub struct RecoverConversation {
     #[ts(optional)]
     pub plan: Option<String>,
 }
-#[derive(Debug, Serialize, Deserialize, TS)]
-pub struct AgentsList {
-    pub rev: String,
-    pub items: Vec<AgentTask>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        rename = "nextAfterId"
-    )]
-    #[ts(optional)]
-    pub next_after_id: Option<String>,
-}
+pub use crate::task_info::AgentsList;
 #[derive(Default, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentProfiles {
@@ -317,6 +313,10 @@ pub struct AgentsChanged {
 #[derive(Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentsAttention {
+    // An idle conversation can have a failed turn. Do not infer it from the text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kind: Option<String>,
     pub id: String,
     pub state: AgentState,
     pub message: String,

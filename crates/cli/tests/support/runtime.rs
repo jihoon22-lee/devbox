@@ -219,23 +219,11 @@ impl RuntimeFixture {
         );
     }
     pub async fn start_limit_notified(&self, id: &str) -> bool {
-        let migrations = devbox_projects::MIGRATIONS
-            .iter()
-            .chain(devbox_terminal::MIGRATIONS)
-            .chain(devbox_agents::MIGRATIONS)
-            .chain(devbox_runtime::MIGRATIONS)
-            .chain(devbox_secrets::MIGRATIONS)
-            .chain(devbox_api::MIGRATIONS)
-            .chain(devbox_webhooks::MIGRATIONS)
-            .chain(devbox_search::MIGRATIONS)
-            .chain(devbox_activity::MIGRATIONS)
-            .copied()
-            .collect::<Vec<_>>();
         let db = devbox_core::Db::open(
             &self.daemon.paths.db_path,
             &self.daemon.paths.backups_dir,
             env!("CARGO_PKG_VERSION"),
-            &migrations,
+            &devbox_daemon::migrations(),
         )
         .expect("owned DB");
         let id = id.to_owned();

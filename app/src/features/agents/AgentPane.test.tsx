@@ -213,7 +213,7 @@ test.each(["a terminal pane", "the bottom panel"] as const)(
 
 test("a task opened on another detail tab leaves the shell until its terminal tab is pressed", async () => {
   await shownElsewhere("a terminal pane");
-  useAgentsUi.getState().setDetailTab("a1", "instructions");
+  act(() => useAgentsUi.getState().setDetailTab("a1", "instructions"));
   await open("a1", { place: "right" });
   await detail();
   expect((await detail()).contains(screen.getByTestId("view-t"))).toBe(false);
@@ -244,7 +244,7 @@ const ended = {
 async function pressed(button: keyof typeof ended) {
   const { state, method } = ended[button];
   const { wire } = await renderAgents([state, task("b2", "idle")], { around: <Bottom /> });
-  useAgentsUi.getState().setDetailTab("a1", "instructions");
+  act(() => useAgentsUi.getState().setDetailTab("a1", "instructions"));
   await open("a1");
   const press = await within(await detail()).findByRole("button", { name: button });
   await waitFor(() => expect(press).toBeEnabled());

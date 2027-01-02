@@ -51,6 +51,16 @@ def _load_wsl_owned():
 wsl_owned = _load_wsl_owned()
 
 
+def seal_owned(session, action):
+    """Seal the verified manifest and keep even the partial unit seal a failed setup can write."""
+    manifest = session.load()
+    try:
+        return action(session.ownership, manifest)
+    finally:
+        if hasattr(session, 'mcp_stage'):
+            session.mcp_stage.written(session.ownership, manifest)
+
+
 def command(argv, timeout=60, check=True):
     """A harness child process. With check, a failure raises common.CommandFailed (bounded, redacted stderr)."""
     argv = list(map(str, argv))
@@ -66,12 +76,14 @@ def timed_out(error):
 def selected_cases(flow, value=None):
     """A unique, flow-ordered subset of the flow's case list whose NEEDS are selected too (changes §8.0)."""
     allowed = FLOWS[flow]
-    cases = [case for case in allowed if case not in ('SC10', 'DRAFT', *ev.PF_CASES)] if not value else value.split(',')
+    cases = [case for case in allowed if case not in ('SC10', 'DRAFT', 'MCPAPP', *ev.PF_CASES)] if not value else value.split(',')
     for case in ev.PF_CASES:
         if case in cases and (flow != 'fresh' or cases != ['A1', 'A2', case, 'A6', 'A7', 'M4']):
             raise ValueError(case + ' needs a dedicated fresh run with cleanup')
     if 'DRAFT' in cases and (flow != 'fresh' or tuple(cases) != ev.DRAFT_CASES):
         raise ValueError('DRAFT requires its own explicit fresh run with installation and cleanup')
+    if 'MCPAPP' in cases and (flow != 'fresh' or tuple(cases) != ev.MCP_APP_CASES):
+        raise ValueError('MCPAPP requires its own explicit fresh run with installation and cleanup')
     if 'SC10' in cases:
         import sc10
         if tuple(cases) != sc10.CASES:
@@ -310,7 +322,8 @@ def native_command(windows, script, params):
     execution policy is never set, overridden or bypassed by flag."""
     quote = lambda value: "'" + str(value).replace("'", "''") + "'"
     parts = ['& ([ScriptBlock]::Create([IO.File]::ReadAllText(' + quote(windows(BASE / script)) + ')))']
-    for key, value in {**params, **({'HelperRoot': windows(BASE)} if script in ('native-lifecycle.ps1', 'native-window.ps1', 'native-cdp.ps1') else {})}.items():
+    helpers = ('native-lifecycle.ps1', 'native-window.ps1', 'native-cdp.ps1', 'native-mcp-app.ps1')
+    for key, value in {**params, **({'HelperRoot': windows(BASE)} if script in helpers else {})}.items():
         if not re.fullmatch('[A-Za-z0-9]+', key):
             raise ValueError('Invalid helper parameter name')
         parts.append('-' + key + ' ' + quote(value))

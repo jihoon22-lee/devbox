@@ -114,9 +114,9 @@ test.each([
   expect(unitStateLabel({ activeState, subState, loadState })).toBe(label);
 });
 
-test("nothing can be done to a unit here, and the screen says how they are managed", () => {
+test("service resource details are read-only and the screen says how services are managed", () => {
   render(<UserUnits result={listed([unit("app-web.service")])} />);
-  expect(screen.queryAllByRole("button")).toHaveLength(0);
+  expect(screen.getAllByRole("button")).toEqual([screen.getByRole("button", { name: "app-web.service 자원 상세" })]);
   expect(screen.queryByRole("link")).not.toBeInTheDocument();
   expect(screen.getByRole("note")).toHaveTextContent(
     "Devbox가 시작하지 않은, ~/.config/systemd/user의 서비스와 타이머를 보여 주기만 합니다. 사용자 관리자가 불러온 것(실행 중이거나 실패한 것, 켜 둔 것, 타이머처럼 다른 unit이 시작하는 것)만 나오고, 켜 두지도 시작하지도 않은 unit 파일은 나오지 않습니다. 시작·중지·수정은 터미널에서 systemctl --user로 합니다.",

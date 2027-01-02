@@ -19,6 +19,10 @@ fn shown_follows_what_was_asked_and_not_the_state() {
     let changed = [
         other,
         ChatRequest {
+            requester: Some("review".into()),
+            ..request.clone()
+        },
+        ChatRequest {
             answers: vec![ChatChoice::Refuse],
             ..request.clone()
         },

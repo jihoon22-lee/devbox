@@ -148,7 +148,12 @@ pub(crate) async fn prepare_round(
     round: u64,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> Result<(), IpcError> {
-    prepare_windows(app, round, cancel, false).await
+    prepare_windows(app, round, cancel, false).await?;
+    // Both a normal exit and the update path use this final preparation.
+    if !super::mcp_window::shutdown_and_wait(app).await {
+        eprintln!("MCP view shutdown or profile removal could not be confirmed");
+    }
+    Ok(())
 }
 async fn prepare_windows(
     app: &AppHandle,

@@ -1,5 +1,7 @@
 //! What the tool asks of the user, and the one reply each request gets.
 
+mod children;
+
 use super::form::{self, Slot};
 use super::json::request_id;
 use super::options::{self, Own};
@@ -144,7 +146,7 @@ pub(super) struct Requests {
     /// The calls of the turn whose request was refused.
     refused_calls: Vec<String>,
     /// The same of subagents, until the call is over.
-    refused_child_calls: Vec<String>,
+    refused_child_calls: Vec<children::Refusal>,
 }
 
 impl Session {
@@ -156,6 +158,7 @@ impl Session {
         method: &str,
         params: Option<&RawValue>,
         mended: bool,
+        owner: Option<&str>,
     ) {
         let mut request = if method == wire::ELICITATION {
             let Some(form) = wire::form(params) else {
@@ -174,15 +177,30 @@ impl Session {
             UserRequest::Question(_) => Asked::Question,
         };
         let number = id.get();
-        let child = match &request {
+        let native = match &request {
             UserRequest::Approval(permission) => self.part.child_of(permission.meta.as_deref()),
             UserRequest::Question(_) => None,
         };
-        let child = child.map(|child| short_id(&child));
+        if let Some(native_id) = native.as_deref()
+            && (owner.is_some_and(|session| session != native_id)
+                || owner.is_none() && self.state.work.child(native_id).is_some())
+        {
+            self.refuse(step, id, method);
+            return;
+        }
+        let child = owner.or(native.as_deref()).map(short_id);
         // What a subagent asks is not stopped with our turn, but with closing the conversation.
         let stopped = match child {
             None => self.turn_refused() || self.stopping(),
-            Some(_) => self.reopening(),
+            Some(ref child) => {
+                self.reopening() && (owner.is_none() || !self.resuming_parent())
+                    || self.state.turns.closing
+                    || self
+                        .state
+                        .work
+                        .child(child)
+                        .is_some_and(|session| session.cancelling.is_some())
+            }
         };
         if stopped {
             self.cancel(step, number, asked);
@@ -208,7 +226,8 @@ impl Session {
                 None => self.call(step, permission.call.clone()),
             }
             let call = &permission.call;
-            if self.state.open.delegate.is_some()
+            if child.is_none()
+                && self.state.open.delegate.is_some()
                 && !permission.unreadable
                 && let Some(option) = self.part.delegation_option()
                 && let [Some(one)] = permission.options.allow.as_slice()
@@ -241,15 +260,18 @@ impl Session {
         self.state.requests.last += 1;
         let generation = self.state.open.generation;
         let request = format!("g{generation}-r{}", self.state.requests.last);
-        let mut body = ChatItemBody::Request(ChatRequest {
+        let mut body = ChatItemBody::Request(Box::new(ChatRequest {
             id: request.clone(),
-            about: self.key_of(&call),
+            about: self.key_of(child.as_deref(), &call),
+            requester: owner
+                .and_then(|id| self.state.work.child(id))
+                .map(|agent| agent.name()),
             ask,
             answers,
             options: own,
             complete: kind.whole(),
             state: RequestState::Open,
-        });
+        }));
         body.bound();
         let kept = matches!(&body, ChatItemBody::Request(card) if card.complete);
         let kind = if kept { kind } else { kind.refusable() };
@@ -394,25 +416,6 @@ impl Session {
         }
     }
 
-    /// Closes the cards and calls of a subagent that is over.
-    pub(super) fn close_child(&mut self, step: &mut Step, child: &str) {
-        let of_child = |requests: &Requests| {
-            let mut cards = requests.open.iter();
-            cards.position(|card| card.child.as_deref() == Some(child))
-        };
-        while let Some(at) = of_child(&self.state.requests) {
-            let card = self.close_card(step, at);
-            self.forget_refusal(&card.call);
-        }
-        self.close_child_calls(step, child);
-    }
-
-    /// The call of a subagent is over.
-    pub(super) fn forget_refusal(&mut self, call: &str) {
-        let refused = &mut self.state.requests.refused_child_calls;
-        refused.retain(|refused| refused != call);
-    }
-
     /// Closes a card, with `cancelled` as its reply unless one was written.
     fn drop_card(&mut self, step: &mut Step, at: usize) {
         let card = &self.state.requests.open[at];
@@ -476,8 +479,7 @@ impl Session {
         let card = self.state.requests.open.remove(at);
         // A written refusal counts, also before it is known to have arrived.
         if card.refused() && card.child.is_some() {
-            let refused = &mut self.state.requests.refused_child_calls;
-            refused.push(card.call.clone());
+            self.note_child_refusal(&card);
         } else if card.refused() {
             if card.asked() == Asked::Permission {
                 self.state.requests.refused_calls.push(card.call.clone());
@@ -505,19 +507,6 @@ impl Session {
         let mut written = own.filter(|card| card.refused());
         self.state.turns.turn.is_some()
             && (requests.refused || written.any(|card| self.part.refusal_ends(card.asked())))
-    }
-
-    /// An approval of the call was refused. A declined question refuses no call.
-    pub(super) fn call_refused(&self, call: &str) -> bool {
-        let requests = &self.state.requests;
-        let mut written = requests.open.iter().filter(|card| card.refused());
-        !call.is_empty()
-            && (requests.refused_calls.iter().any(|refused| refused == call)
-                || requests
-                    .refused_child_calls
-                    .iter()
-                    .any(|refused| refused == call)
-                || written.any(|card| card.call == call && card.asked() == Asked::Permission))
     }
 
     /// The end of a turn leaves none of its requests, and nothing is written for it.

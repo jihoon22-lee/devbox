@@ -39,3 +39,5 @@ pub mod update_runner;
 
 pub mod native_activity;
 pub mod paint_trace;
+
+pub mod mcp_window;

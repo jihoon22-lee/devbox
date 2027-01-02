@@ -203,6 +203,14 @@ impl AgentsService {
     }
 
     pub(crate) async fn reserve_task(self: &Arc<Self>, new: NewTask) -> Result<Reservation> {
+        self.reserve_bound(new, None).await
+    }
+
+    pub(crate) async fn reserve_bound(
+        self: &Arc<Self>,
+        new: NewTask,
+        guard: Option<crate::StartBinding>,
+    ) -> Result<Reservation> {
         let NewTask {
             handover,
             delegation,
@@ -242,6 +250,7 @@ impl AgentsService {
                 .map(|family| tool_name(family, &profile.id))
                 .unwrap_or_default(),
             process: ChatProcess::Starting,
+            bound_start_pending: guard.is_some(),
             chosen,
             prepare: project
                 .as_ref()
@@ -258,6 +267,10 @@ impl AgentsService {
         let hub = self.hub.clone();
         let handle = tokio::runtime::Handle::current();
         let branched = project.as_ref().map(|(project, _)| project.clone());
+        let delivery = guard
+            .as_ref()
+            .and_then(crate::StartBinding::delivery)
+            .cloned();
         let committed_reservation = self.background.token();
         let committed = self
             .db
@@ -271,6 +284,14 @@ impl AgentsService {
                             Ok(Some(task)) => return Ok(Ok(Reserved::Earlier(Box::new(task)))),
                             Err(e) => return Ok(Err(Refused::Task(e))),
                         }
+                    }
+                    // Check the coordinator claim on the same side of the
+                    // transaction boundary as task and first-instruction creation.
+                    if let Some(permit) = &delivery
+                        && (cli || request.as_ref().is_none_or(|(key, _)| *key != permit.request().to_string())
+                            || !permit.permits(tx)?)
+                    {
+                        return Ok(Err(Refused::Task(AgentsError::UnsafeWorktree)));
                     }
                     if let (Some(from), Some(record)) = (&carried, &mut record) {
                         match from.take_over(tx)? {
@@ -473,7 +494,7 @@ impl AgentsService {
                         }
                         let project = project.as_ref().map(|(project, config)| (project, config));
                         if let Err(error) = svc
-                            .prepare(&task, &profile, tool.as_ref(), project, once)
+                            .prepare(&task, &profile, tool.as_ref(), project, once,guard.as_ref())
                             .await
                         {
                             // A conversation's error can name the work folder: the code alone.

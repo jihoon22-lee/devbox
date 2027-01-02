@@ -239,6 +239,7 @@ function Ask({
                 </ul>
               </>
             )}
+            <p>따로 저장한 자료 묶음, 노트, 다른 작업 초안에 복사한 내용은 남습니다.</p>
             <p>{IN_BACKUPS}</p>
             {!busy && problem}
           </>

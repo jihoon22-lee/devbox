@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import textwrap
 import unittest
@@ -21,6 +22,65 @@ def shell_after(job, step):
 
 
 class CiGates(unittest.TestCase):
+    def test_local_full_check_has_a_pr_job_for_each_command(self):
+        # Compare real entry points. The shard and CLI target coverage tests
+        # below and in test_ci_cli.py check the parts of each split job.
+        full = runpy.run_path(str(ROOT / 'scripts/check-inner.py'))
+        ci = jobs("ci.yml")
+        lanes = {
+            "BEFORE": "rust", "RUST": "rust",
+            "FRONTEND": "frontend-checks", "E2E": "e2e",
+        }
+        split = {
+            "pnpm exec biome ci .": ("frontend-checks", "pnpm exec biome ci ."),
+            "cargo test --workspace --locked --no-fail-fast": (
+                "workspace-tests", "cargo test --workspace --locked --no-fail-fast --exclude devbox-agents "
+                "--exclude devbox-harness --exclude devbox-cli"),
+            "pnpm --filter app test": ("app-tests", "pnpm --filter app run test --shard=${{ matrix.shard }}/2"),
+            "pnpm --filter app exec playwright test": ("e2e", 'pnpm --filter app e2e --reporter=list "$@"'),
+        }
+        for lane, default in lanes.items():
+            for args in full[lane]:
+                # Hosted Linux and the local workstation have different thread budgets.
+                command = re.sub(r" -- --test-threads=\d+$", "", " ".join(args))
+                job, expected = split.get(command, (default, command))
+                with self.subTest(command=command, job=job):
+                    self.assertIn("if: needs.changes.outputs.code == 'true'", ci[job])
+                    self.assertNotIn("continue-on-error", ci[job])
+                    self.assertRegex(ci[job], r"(?m)^ +(?:(?:- )?run: )?(?:python3 scripts/verify-resources\.py -- )?"
+                                     + re.escape(expected) + r"(?: -- --test-threads=\d+)?$")
+        self.assertIn("matrix: { shard: [1, 2, 3, 4] }", ci["e2e"])
+        self.assertIn("name: Rust (Windows)\n", jobs("windows.yml")["windows"])
+
+    def test_e2e_filters_cover_each_spec_once(self):
+        # Exercise the same Bash case arms as Actions without launching a browser.
+        source = textwrap.dedent(jobs("ci.yml")["e2e"].split("- run: |\n", 1)[1].split("\n      - ", 1)[0])
+        filters = []
+        for shard in range(1, 5):
+            command = source.replace("${{ matrix.shard }}", str(shard))
+            args = subprocess.check_output(
+                ["bash", "-eu", "-c", 'pnpm() { printf "%s\\n" "$@"; }\n' + command], text=True
+            ).splitlines()
+            self.assertEqual(args[:4], ["--filter", "app", "e2e", "--reporter=list"])
+            self.assertEqual(args[5:], [f"--shard={shard}/2"] if shard < 3 else [])
+            filters.append(re.compile(args[4]))
+        self.assertEqual(filters[0].pattern, filters[1].pattern)
+        # The first two runners split one filter between them.
+        specs = [p.as_posix() for p in (ROOT / "app/e2e").rglob("*.spec.ts")]
+        for pattern in filters[1:]:
+            self.assertTrue(any(pattern.search(s) for s in specs), pattern)
+        for path in specs:
+            self.assertEqual(sum(bool(p.search(path)) for p in filters[1:]), 1, path)
+
+    def test_local_and_hosted_validation_are_documented_together(self):
+        for path, section in (("AGENTS.md", None), ("CONVENTIONS.md", "5"), ("docs/01-design.md", "11")):
+            with self.subTest(path=path):
+                policy = (ROOT / path).read_text()
+                if section:
+                    policy = policy.split(f"\n## {section}. ", 1)[1].split("\n## ", 1)[0]
+                for term in ("pnpm verify:local", "GitHub Actions", "pnpm exec biome ci .", "windows-acceptance"):
+                    self.assertTrue(term in policy, f"{path} must describe {term}")
+
     def test_changes_checkout_keeps_history_and_only_materializes_gate_inputs(self):
         for name, inputs in {
             "ci.yml": ["/.github/workflows/"],

@@ -60,6 +60,7 @@ beforeEach(() => {
   rpc.generation = 1;
   rpc.call.mockReset().mockImplementation(async (command) => {
     if (command === "agents.list") return agents;
+    if (command === "workflows.automation_status") return { rev: "8", active: 1, executing: 2, uncertain: 0 };
     if (command === "runtime.summary") return { rev: "8", active: 7, activeServices: 3 };
     throw new Error("unexpected daemon command");
   });
@@ -83,6 +84,7 @@ test("ready requires fresh summary and explicit confirmation before any install 
   const dialog = await screen.findByRole("dialog", { name: "업데이트 설치" });
   expect(await within(dialog).findByText("에이전트 작업: 실행 중 2개 · 열린 에이전트 작업 4개")).toBeVisible();
   expect(within(dialog).getByText("서비스: 실행 중 3개 · 작업·서비스 전체 7개")).toBeVisible();
+  expect(dialog).toHaveTextContent("자동 실행 허용 중 1건 · 실행 중 2건");
   expect(within(dialog).getByText(/최대 15분 동안 연결 유지를 시도합니다/)).toBeVisible();
   expect(native.invoke).toHaveBeenCalledWith("update_install_summary", { generation: 7 });
   expect(confirms()).toHaveLength(0);
@@ -105,7 +107,11 @@ test("canceling confirmation or unmounting never installs or stops any running w
   cleanup();
   expect(confirms()).toHaveLength(0);
   expect(native.invoke.mock.calls.some(([name]) => name === "update_cancel")).toBe(false);
-  expect(rpc.call.mock.calls.every(([name]) => ["agents.list", "runtime.summary"].includes(name))).toBe(true);
+  expect(
+    rpc.call.mock.calls.every(([name]) =>
+      ["agents.list", "runtime.summary", "workflows.automation_status"].includes(name),
+    ),
+  ).toBe(true);
 });
 
 test("duplicate confirm is latched and keeps cancellation disabled until the immediate acknowledgment", async () => {
@@ -116,7 +122,7 @@ test("duplicate confirm is latched and keeps cancellation disabled until the imm
   native.invoke.mockImplementationOnce(() => pending.promise);
   fireEvent.click(button);
   fireEvent.click(button);
-  expect(confirms()).toHaveLength(1);
+  await waitFor(() => expect(confirms()).toHaveLength(1));
   expect(within(dialog).getByRole("button", { name: "취소" })).toBeDisabled();
   await act(async () =>
     pending.resolve({ ...ready, phase: "installing", generation: 8, revision: 11, nextAction: "cancel" }),
@@ -140,7 +146,7 @@ test.each([
   expect(confirms()).toHaveLength(0);
 });
 
-test.each(["agents.list", "runtime.summary"])(
+test.each(["agents.list", "runtime.summary", "workflows.automation_status"])(
   "failed %s summary is unknown rather than zero and retry refreshes the ticket",
   async (failed) => {
     const original = rpc.call.getMockImplementation()!;
@@ -343,8 +349,42 @@ test("a conversation whose tool is off does not count as running", async () => {
   rpc.call.mockImplementation(async (command) =>
     command === "agents.list"
       ? { rev: "8", items: [chat("off"), chat("off"), chat("on")] }
-      : { rev: "8", active: 7, activeServices: 3 },
+      : command === "workflows.automation_status"
+        ? { rev: "8", active: 0, executing: 0, uncertain: 0 }
+        : { rev: "8", active: 7, activeServices: 3 },
   );
   const dialog = await open();
   expect(await within(dialog).findByText("에이전트 작업: 실행 중 1개 · 열린 에이전트 작업 3개")).toBeVisible();
+});
+
+test("changed automatic work refreshes the installation ticket before another decision", async () => {
+  const dialog = await open();
+  const button = within(dialog).getByRole("button", { name: "설치하고 다시 시작" });
+  await waitFor(() => expect(button).toBeEnabled());
+  const original = rpc.call.getMockImplementation()!;
+  rpc.call.mockImplementation(async (...args) =>
+    args[0] === "workflows.automation_status" ? { rev: "9", active: 0, executing: 1, uncertain: 1 } : original(...args),
+  );
+  native.invoke.mockResolvedValueOnce({ ...summary, confirmationId: 99 });
+  fireEvent.click(button);
+  await waitFor(() => expect(dialog).toHaveTextContent("실행 중 1건 · 결과 확인 필요 1건"));
+  expect(confirms()).toEqual([]);
+  fireEvent.click(button);
+  await waitFor(() => expect(confirms()[0]?.[1]).toEqual({ generation: 7, confirmationId: 99 }));
+});
+
+test("a delayed last count can be cancelled and a late response cannot install", async () => {
+  const dialog = await open();
+  const confirm = within(dialog).getByRole("button", { name: "설치하고 다시 시작" });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  const pending = deferred<unknown>();
+  rpc.call.mockImplementationOnce(() => pending.promise);
+  fireEvent.click(confirm);
+  expect(confirms()).toEqual([]);
+  const cancel = within(dialog).getByRole("button", { name: "취소" });
+  expect(cancel).toBeEnabled();
+  fireEvent.click(cancel);
+  await act(async () => pending.resolve({ active: 1, executing: 2, uncertain: 0, rev: "8" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(confirms()).toEqual([]);
 });

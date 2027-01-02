@@ -131,6 +131,7 @@ fn every_kind_of_item_becomes_a_common_one() {
             json!({"type": "plan", "text": "1. do"}),
             ChatItemBody::Plan {
                 text: "1. do".into(),
+                steps: None,
             },
         ),
         (
@@ -213,7 +214,63 @@ fn a_plan_of_a_turn_is_one_item() {
     let plan = update(&step.events[0]);
     assert_eq!(plan.key, "u-1/plan");
     let text = "[x] a\n[~] b\n[ ] c".into();
-    assert_eq!(plan.body, ChatItemBody::Plan { text });
+    assert_eq!(
+        plan.body,
+        ChatItemBody::Plan {
+            text,
+            steps: Some(vec![
+                ChatPlanStep {
+                    text: "a".into(),
+                    status: ChatPlanProgress::Completed
+                },
+                ChatPlanStep {
+                    text: "b".into(),
+                    status: ChatPlanProgress::InProgress
+                },
+                ChatPlanStep {
+                    text: "c".into(),
+                    status: ChatPlanProgress::Pending
+                },
+            ]),
+        }
+    );
+}
+
+#[test]
+fn plan_progress_can_be_explicitly_cleared() {
+    let mut drive = running();
+    let step = drive.line(&notice(
+        "turn/plan/updated",
+        json!({"turnId":"u-1","plan":[]}),
+    ));
+    let item = update(&step.events[0]);
+    assert_eq!(
+        serde_json::to_value(&item.body).expect("serialize"),
+        json!({"kind":"plan","text":"","steps":[]})
+    );
+}
+
+#[test]
+fn plan_progress_uses_only_the_structured_update() {
+    let mut drive = running();
+    let plan = |status: &str| {
+        notice(
+            "turn/plan/updated",
+            json!({"turnId":"u-1", "plan":[{"step":"one","status":status}]}),
+        )
+    };
+    let step = drive.line(&plan("inProgress"));
+    let item = update(&step.events[0]);
+    assert_eq!(
+        serde_json::to_value(&item.body).expect("serialize"),
+        json!({"kind":"plan","text":"[~] one","steps":[{"text":"one","status":"inProgress"}]})
+    );
+    let step = drive.line(&plan("future"));
+    let item = update(&step.events[0]);
+    assert_eq!(
+        serde_json::to_value(&item.body).expect("serialize"),
+        json!({"kind":"plan","text":"[ ] one"})
+    );
 }
 
 #[test]

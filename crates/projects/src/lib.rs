@@ -20,6 +20,7 @@ pub mod run_config;
 mod run_edit;
 mod store;
 pub mod trust;
+pub mod workspaces;
 
 use devbox_core::{Db, Hub, Migration, current_rev, expand_home};
 use devbox_protocol::{Done, Exporter, Fail, Internal, method, topic};
@@ -43,6 +44,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 3,
         sql: store::MIGRATION_3,
     },
+    Migration {
+        domain: "projects",
+        version: 4,
+        sql: include_str!("projects_4.sql"),
+    },
 ];
 
 method!(pub ProjectsList = "projects.list", query, ListProjects => ProjectList, ProjectsError);
@@ -63,6 +69,7 @@ topic!(pub ProjectsChangedTopic = "projects.changed", ProjectsChanged);
 
 pub fn export<X: Exporter>(x: &mut X) {
     files::export(x);
+    workspaces::export(x);
     x.method::<ProjectsList>();
     x.method::<ProjectsActivityProfiles>();
     x.method::<ProjectsSetActivityAliases>();
@@ -85,6 +92,7 @@ type R<T> = Result<T, Fail<ProjectsError>>;
 pub struct ProjectsService {
     db: Db,
     hub: Arc<Hub>,
+    workspace_writes: Arc<tokio::sync::Mutex<()>>,
     home: PathBuf,
     roots: Vec<String>,
     #[cfg(test)]
@@ -195,6 +203,7 @@ impl ProjectsService {
         Self {
             db,
             hub,
+            workspace_writes: Default::default(),
             home,
             roots,
             run_edits: Default::default(),

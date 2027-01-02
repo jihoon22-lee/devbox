@@ -119,39 +119,6 @@
   outline-offset: -2px;
   box-shadow: none;
 }
-/* On the line above the row, so that it covers no button and hardly any text. */
-.copy {
-  display: flex;
-  gap: var(--space-1);
-  position: absolute;
-  top: calc(var(--control-sm) / -2);
-  right: 0;
-  opacity: 0;
-  pointer-events: none;
-}
-.rows > [data-index="0"] .copy {
-  top: 0;
-}
-/* In the corner of a card, beside its title. */
-.rows .row[data-card] > .copy {
-  top: var(--space-1);
-  right: var(--space-2);
-}
-.rows .row[data-card="waiting"] > .copy {
-  top: var(--space-3);
-  right: var(--space-4);
-}
-.row:hover > .copy,
-.row:focus-within > .copy {
-  opacity: 1;
-  pointer-events: auto;
-}
-@media (hover: none) {
-  .row > .copy {
-    opacity: 1;
-    pointer-events: auto;
-  }
-}
 /* The user's own words. No Markdown of an answer can draw this, so an answer cannot pass for them. */
 .row[data-user] {
   margin: 0;

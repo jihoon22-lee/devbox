@@ -30,7 +30,7 @@ fn told(event: &Event) -> Option<String> {
                     }
                 },
                 ChatItemBody::Tool { status, name, .. } => format!("Tool {key} {status:?} {name}"),
-                ChatItemBody::Plan { text } => format!("Plan {text:?}"),
+                ChatItemBody::Plan { text, .. } => format!("Plan {text:?}"),
                 ChatItemBody::Notice { code, text, .. } => format!("{code:?} {key} {text}"),
                 ChatItemBody::Request(card) => format!(
                     "request {} {:?} about {} {}",

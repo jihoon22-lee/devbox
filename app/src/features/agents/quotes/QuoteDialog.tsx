@@ -9,6 +9,8 @@ import { usePane } from "../../../workbench/pane";
 import { useWorkbench } from "../../../workbench/store";
 import s from "../chat/parts/Parts.module.css";
 import { shown } from "../chat/unseen";
+import { CollectButton } from "../context/ContextButton";
+import { asReference, capture, fromQuote } from "../context/sources";
 import { holdUser } from "../detail/holdUser";
 import { useQuoteInsertion } from "../detail/quotes";
 import type { AgentTask } from "../model";
@@ -85,6 +87,9 @@ export function QuoteDialog(props: Picked & { onClose(): void }): ReactNode {
       footer={
         <>
           <Button onClick={close}>취소</Button>
+          {quote && (
+            <CollectButton disabled={busy} read={(client) => capture(client, fromQuote(quote))} after={close} />
+          )}
           <Button variant="primary" aria-disabled={busy || !!why || !quote} onClick={() => void add()}>
             초안에 넣기
           </Button>
@@ -201,6 +206,12 @@ export function QuoteButton({
               ? "지시에 인용"
               : "대화에 인용"}
       </Button>
+      {task && !replaceId && (
+        <CollectButton
+          disabled={!!stale || busy}
+          read={(client) => asReference(client, { source, raw }, task.projectId ?? undefined)}
+        />
+      )}
       {answer && answer !== "added" && <span role="alert">{refused(answer)}</span>}
       {answer === "added" && <span role="status">초안에 넣었습니다.</span>}
       {open && <QuoteDialog source={source} raw={raw} onClose={() => setOpen(false)} />}

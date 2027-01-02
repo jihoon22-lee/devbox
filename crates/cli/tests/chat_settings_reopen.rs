@@ -127,7 +127,7 @@ async fn a_change_that_reopens_names_what_ends() {
     let id = opened_with(&chat, &client, json!({"permission":"narrow"})).await;
     submit(&client, &id, "go", "send").await;
     accepted_as(&chat, "go").await;
-    state(&client, &id, "idle").await;
+    let completed = state(&client, &id, "idle").await;
     // Without what the user was shown, `stopRunning` confirms nothing.
     for more in [yes(), json!({"widen":true,"stopRunning":true})] {
         let (code, detail) = not_configured(&client, &id, wide(), more).await;
@@ -145,6 +145,12 @@ async fn a_change_that_reopens_names_what_ends() {
     assert_eq!(opened[1]["settings"]["permission"], "wide");
     assert_eq!(opened[1]["conversation"]["id"], opened[0]["fresh"]);
     ended(chat.spawned()[0]).await;
+    // An empty completion has no answer to announce, even after reopening.
+    assert!(of_kind(&items(&client, &id).await, "answer").is_empty());
+    for task in [completed, get(&client, &id).await] {
+        assert_eq!(task["attention"], Value::Null);
+        assert_eq!(task["activitySeq"], 0);
+    }
 }
 
 #[tokio::test]
@@ -184,11 +190,23 @@ async fn a_change_while_the_tool_opens_waits() {
     assert_eq!(chat.told(), ["go"]);
 }
 
-/// The number of the notice that says the tool waits for the user.
-async fn notice(client: &Client, id: &str) -> Value {
+/// The latest stored answer is the one announced once the tool waits for the user.
+async fn notice(client: &Client, id: &str, answers: &[&str], seq: u64) {
+    let ready = |rows: &[Value]| of_kind(rows, "answer").len() >= answers.len();
+    let rows = items_when(client, id, ready).await;
+    let stored: Vec<_> = of_kind(&rows, "answer")
+        .into_iter()
+        .map(|body| body["text"].as_str().expect("answer text"))
+        .collect();
+    assert_eq!(stored, answers);
     let task = state(client, id, "idle").await;
     assert_eq!(task["attention"]["kind"], "idle", "{task}");
-    task["attention"]["seq"].clone()
+    assert_eq!(
+        task["attention"]["message"],
+        *answers.last().expect("answer")
+    );
+    assert_eq!(task["attention"]["seq"], seq);
+    assert_eq!(task["activitySeq"], seq);
 }
 
 /// A turn over which the permission is changed. `reserved`: A waits behind it. `serves`: it leaves
@@ -198,6 +216,11 @@ async fn changed_in_a_turn(reserved: bool, serves: bool) -> (Chat, String) {
     let gate = chat.daemon.home.path().join("gate");
     let mut turn = held_turn(&gate);
     turn.extend(serves.then(sleeps));
+    let body = json!({"kind":"answer","text":"echo: $text","questions":[]});
+    turn.push(event(
+        "item",
+        json!({"key":"$turn-answer","turn":"$turn","open":false,"body":body}),
+    ));
     turn.push(turn_ended());
     chat.write_script(json!([rule("instruct", turn)]));
     let client = chat.daemon.client().await;
@@ -225,7 +248,7 @@ async fn a_change_during_a_turn_waits_for_its_end() {
     assert_eq!(opens(&chat)[1]["settings"]["permission"], "wide");
     assert_eq!(chat.told(), ["go", "A"]);
     // Nothing was told before A.
-    assert_eq!(notice(&client, &id).await, 1);
+    notice(&client, &id, &["echo: go", "echo: A"], 1).await;
 
     // What came up meanwhile was named to nobody.
     for takes_back in [false, true] {
@@ -239,7 +262,7 @@ async fn a_change_during_a_turn_waits_for_its_end() {
         );
         assert_eq!(read["queue"]["paused"], "setting");
         // A does not follow for now, so what was answered is told.
-        assert_eq!(notice(&client, &id).await, 1);
+        notice(&client, &id, &["echo: go"], 1).await;
         let (code, _) = not_configured(&client, &id, wide(), yes()).await;
         assert_eq!(code, "agents.work_running");
         assert_eq!(chat.told(), ["go"]);
@@ -253,8 +276,7 @@ async fn a_change_during_a_turn_waits_for_its_end() {
         let generation = if takes_back { 1 } else { 2 };
         assert_eq!(conversation(&client, &id).await["generation"], generation);
         assert_eq!(chat.told(), ["go", "A"]);
-        let twice = |task: &Value| task["attention"]["seq"] == 2;
-        task_when(&client, &id, twice).await;
+        notice(&client, &id, &["echo: go", "echo: A"], 2).await;
         if takes_back {
             assert!(runs(server));
             let pid = nix::unistd::Pid::from_raw(server);
@@ -271,10 +293,10 @@ async fn a_notice_outlives_the_opening_after_it() {
     let client = chat.daemon.client().await;
     let read = on_in(&client, &id, 2).await;
     assert!(settled(&read), "{read}");
-    assert_eq!(notice(&client, &id).await, 1);
+    notice(&client, &id, &["echo: go"], 1).await;
     submit_now(&client, &id, "B", "send").await;
     accepted_as(&chat, "B").await;
-    task_when(&client, &id, |task| task["attention"]["seq"] == 2).await;
+    notice(&client, &id, &["echo: go", "echo: B"], 2).await;
 }
 
 #[tokio::test]

@@ -48,13 +48,14 @@ function sourceOf(source: QuoteSource): QuoteSource {
     case "child":
       return { kind, title: source.title, number: source.number };
     case "terminal":
+    case "reference":
     case "log":
       return { kind, title: source.title };
   }
 }
 
 /** A fresh boundary outside token alphabets. If masking consumes a boundary the whole request fails. */
-function separator(): string {
+export function maskSeparator(): string {
   const random = crypto.getRandomValues(new Uint16Array(8));
   return String.fromCharCode(...random.map((n) => 0xe000 + (n % 0x1900)));
 }
@@ -64,6 +65,7 @@ async function quoteOf(
   from: Picked,
   preview: boolean,
 ): Promise<Quote | "path" | "failed" | "tooLong"> {
+  if (from.source.kind === "reference") return "failed";
   const source = sourceOf(from.source);
   const fields = ["title" in source ? source.title : source.path];
   if (source.kind === "note") fields.push(source.root);
@@ -71,7 +73,7 @@ async function quoteOf(
   const raw = "raw" in from ? from.raw : undefined;
   if (raw !== undefined) fields.push(raw);
   else if (preview && "masked" in from) fields.push(from.masked.text);
-  const boundary = separator();
+  const boundary = maskSeparator();
   const request = fields.join(boundary);
   if (bytes(request) > MASK_BYTES) return "tooLong";
   const answer = await client.call("secrets.mask", { text: request });
@@ -108,7 +110,7 @@ async function quoteOf(
 export async function maskStored(client: RpcClient, quote: Quote, signal: AbortSignal) {
   const source = sourceOf(quote.source);
   const label = "title" in source ? source.title : source.path;
-  const boundary = separator();
+  const boundary = maskSeparator();
   const result = await client.call("secrets.mask", { text: label + boundary + quote.text }, { signal });
   const fields = result.text.split(boundary);
   if (fields.length !== 2 || !fields[1]?.trim()) throw new Error("Invalid mask result");

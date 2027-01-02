@@ -12,10 +12,11 @@ import type { SendHow } from "../chat/useSend";
 import { composingDrafts, draftOf, useSending } from "../detail/drafts";
 import { INPUT_BYTES } from "../limits";
 import { QUOTE_REFUSED } from "./addQuote";
-import { type Reviewed, reviewQuotes } from "./checkQuotes";
 import { instructionOf } from "./quote";
+import { type Reviewed, reviewQuotes } from "./reviewQuotes";
 
 type Action = SendHow | { stop: string };
+type Check = { controller: AbortController; dismiss?: () => void };
 interface Review {
   task: string;
   quotes: Reviewed[];
@@ -27,7 +28,7 @@ export function useQuoteCheck(feed: Feed, uncertain: boolean) {
   const [reading, read] = useState(false);
   const [question, ask] = useState<Review>();
   const [error, tell] = useState<string>();
-  const active = useRef<{ dismiss?: () => void }>(undefined);
+  const active = useRef<Check>(undefined);
   const latest = useRef(uncertain);
   latest.current = uncertain;
   // biome-ignore lint/correctness/useExhaustiveDependencies: A new feed cancels the previous task’s press.
@@ -36,11 +37,13 @@ export function useQuoteCheck(feed: Feed, uncertain: boolean) {
     ask(undefined);
     tell(undefined);
     return () => {
+      active.current?.controller.abort();
       active.current?.dismiss?.();
       active.current = undefined;
     };
   }, [feed]);
   const cancel = () => {
+    active.current?.controller.abort();
     active.current?.dismiss?.();
     active.current = undefined;
     read(false);
@@ -76,7 +79,7 @@ export function useQuoteCheck(feed: Feed, uncertain: boolean) {
     if (!valid()) return;
     tell(undefined);
     if (!picked.quotes.length) return void submit(draft, generation);
-    const token: { dismiss?: () => void } = {};
+    const token: Check = { controller: new AbortController() };
     active.current = token;
     let approved: Reviewed[] | undefined;
     const current = () =>
@@ -92,7 +95,7 @@ export function useQuoteCheck(feed: Feed, uncertain: boolean) {
         read(true);
         let result: Awaited<ReturnType<typeof reviewQuotes>>;
         try {
-          result = await reviewQuotes(client, picked.quotes, approved);
+          result = await reviewQuotes(client, picked.quotes, approved, token.controller.signal);
         } catch (error) {
           if (active.current === token)
             tell(

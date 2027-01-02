@@ -103,10 +103,16 @@ function prepareCopy(box: HTMLElement) {
   requestAnimationFrame(() => delete box.dataset.copying);
 }
 
-function copiedText(box: HTMLElement, selection: Selection, feed: Feed, opened: ReadonlyMap<string, unknown>) {
+function copiedText(
+  box: HTMLElement,
+  selection: Selection,
+  feed: Feed,
+  opened: ReadonlyMap<string, unknown>,
+  folded?: ReadonlyMap<number, string>,
+) {
   const stored = (position: number) => {
     const item = feed.row(position);
-    return item && shownText(item, opened, feed.row(position - 1)?.body);
+    return item && (folded?.get(position) ?? shownText(item, opened, feed.row(position - 1)?.body));
   };
   const range = selection.getRangeAt(0);
   const row = range.startContainer;
@@ -134,6 +140,7 @@ export function useCopiedRows(
   list: RefObject<HTMLElement | null>,
   feed: Feed,
   opened: ReadonlyMap<string, unknown>,
+  folded?: ReadonlyMap<number, string>,
 ): () => string {
   useEffect(() => {
     /** Whether every row of a selection that goes beyond the list, at one side of it or at both, is drawn. */
@@ -141,7 +148,7 @@ export function useCopiedRows(
       const { older, newer } = feed.edges();
       if ((first === undefined && older) || (last === undefined && newer)) return false;
       const rows = feed.positions().filter((each) => each >= (first ?? each) && each <= (last ?? each));
-      return rows.every((each) => rowAt(box, each));
+      return rows.every((each) => folded?.get(each) === "" || rowAt(box, each));
     };
     const copy = (event: ClipboardEvent) => {
       const box = list.current;
@@ -156,7 +163,7 @@ export function useCopiedRows(
       prepareCopy(box);
       try {
         if ((first === undefined || last === undefined) && allDrawn(box, first, last)) return;
-        const text = copiedText(box, selection, feed, opened);
+        const text = copiedText(box, selection, feed, opened, folded);
         if (text === undefined && first !== undefined && first === last) return;
         event.preventDefault();
         if (text === undefined) throw new Error("Rows between the ends are not drawn");
@@ -169,7 +176,7 @@ export function useCopiedRows(
     };
     document.addEventListener("copy", copy);
     return () => document.removeEventListener("copy", copy);
-  }, [list, feed, opened]);
+  }, [list, feed, opened, folded]);
 
   // The menu needs the same text now, before focus moves. Both ends must belong to this conversation.
   return () => {
@@ -179,7 +186,7 @@ export function useCopiedRows(
     if (rowOf(box, selection.anchorNode) === undefined || rowOf(box, selection.focusNode) === undefined) return "";
     prepareCopy(box);
     try {
-      return copiedText(box, selection, feed, opened) ?? selection.toString();
+      return copiedText(box, selection, feed, opened, folded) ?? selection.toString();
     } catch {
       useToasts.getState().push({ tone: "warn", title: "고른 대화 내용을 모두 읽지 못했습니다" });
       return "";

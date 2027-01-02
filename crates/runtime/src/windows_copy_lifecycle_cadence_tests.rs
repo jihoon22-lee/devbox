@@ -4,6 +4,7 @@
 //! daemon does; the window lives in that service.
 use super::*;
 use crate::{
+    RuntimeService,
     windows_copy_store::ReaderState,
     windows_probe_cadence::{AttemptRun, HELD_PROBE_INTERVAL, ProbeCadence},
 };

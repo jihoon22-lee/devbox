@@ -99,7 +99,16 @@ pub enum KillSignal {
 }
 #[derive(Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExpectedListener {
+    pub addr: String,
+    pub port: u16,
+}
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProcessExpectation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub listener: Option<ExpectedListener>,
     pub start_time_ms: u64,
 }
 #[derive(Debug, Serialize, Deserialize, TS)]
@@ -112,6 +121,11 @@ pub struct KillProcess {
 #[derive(Debug, Serialize, Deserialize, TS)]
 pub struct KillResult {
     pub pid: u32,
+    /// Host TCP listeners verified before signaling. Null means that observation was incomplete.
+    pub ports: Option<Vec<u16>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub bindings: Option<Vec<crate::PortBinding>>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

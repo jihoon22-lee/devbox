@@ -13,12 +13,13 @@ import { dropUploads, uploadTasks } from "../chat/parts/upload";
 import { dropPlaces, placeTasks } from "../chat/places";
 import { useQueueEdits } from "../chat/queueEditing";
 import { dropSubmits, submitTasks } from "../chat/submission";
+import { forgetSources, materialTaskIds } from "../context/shelf";
 import { draftTasks, dropDrafts } from "../detail/drafts";
 import { dropSeen, seenTasks } from "../detail/seen";
 import { omit } from "../detail/storage";
 import { writing } from "../detail/writing";
 import { ASKED_AT_ONCE } from "../limits";
-import { forgetStart, readStart, useStartDraft } from "../start/startDraft";
+import { detached, forgetStart, readStart, useStartDraft } from "../start/startDraft";
 import { useAgentsUi } from "../ui";
 
 /** Where this window asks. `gone`: the tasks its questions were already asked again for. */
@@ -27,12 +28,33 @@ let session: { client: RpcClient; qc: QueryClient; gone: Set<string> } | undefin
 const readAgain = (qc: QueryClient) =>
   void invalidateIfNewer(qc, [...AGENT_KEYS, ["agents.deleted"], ["agents.cleanup_candidates"]], null);
 
+const taskDetails = ["agents.plan", "agents.outline", "agents.criteria"];
+function detailTasks(qc: QueryClient) {
+  return qc
+    .getQueryCache()
+    .getAll()
+    .flatMap(({ queryKey: [method, params] }) => {
+      if (
+        typeof method !== "string" ||
+        !params ||
+        typeof params !== "object" ||
+        !("id" in params) ||
+        typeof params.id !== "string"
+      )
+        return [];
+      const pin = method === "agents.pin_detail" && "kind" in params && params.kind === "task";
+      return pin || taskDetails.includes(method) ? [params.id] : [];
+    });
+}
+
 /** Takes away all this window and its storage keep of deleted tasks, and reads the lists again. */
 export function forget(ids: string[]): void {
   const tasks = new Set(ids);
   forgetStart(tasks);
   const filled = useAgentsUi.getState().draft;
   if (filled?.past && tasks.has(filled.past.task)) useAgentsUi.setState({ draft: undefined });
+  if (!filled?.sent && filled?.context?.origin && tasks.has(filled.context.origin))
+    useAgentsUi.setState({ draft: detached({ ...filled, title: filled.title ?? "" }) });
   dropDrafts(tasks);
   dropUploads(ids);
   useParts.getState().forget(ids);
@@ -46,6 +68,7 @@ export function forget(ids: string[]): void {
   if (!session) return;
   const { client, qc, gone } = session;
   dropFeeds(client, tasks);
+  forgetSources(client, tasks);
   qc.setQueriesData<InfiniteData<AgentHistoryPage>>(
     { queryKey: ["agents.history"] },
     (data) =>
@@ -56,6 +79,11 @@ export function forget(ids: string[]): void {
   );
   for (const id of tasks) qc.removeQueries({ queryKey: ["agents.get", { id }], type: "inactive" });
   for (const id of tasks) qc.removeQueries({ queryKey: ["agents.conversation", { id }], exact: true });
+  for (const id of tasks) {
+    // Partial keys cover all pages, tool/user sources and historic versions.
+    for (const method of taskDetails) qc.removeQueries({ queryKey: [method, { id }] });
+    qc.removeQueries({ queryKey: ["agents.pin_detail", { kind: "task", id }] });
+  }
   // The window that deletes hears it twice: from the answer and from the notice.
   if (ids.every((id) => gone.has(id))) return;
   for (const id of ids) gone.add(id);
@@ -70,12 +98,14 @@ async function askDeleted(own: NonNullable<typeof session>): Promise<void> {
   const { client } = own;
   const connection = client.welcomeCount;
   const deleted: string[] = [];
-  const starts = [readStart(), useStartDraft.getState().draft, useAgentsUi.getState().draft].flatMap((d) =>
-    d?.past ? [d.past.task] : [],
+  const starts = [readStart(), useStartDraft.getState().draft, useAgentsUi.getState().draft].flatMap(
+    (d) => d?.past?.task ?? d?.context?.origin ?? [],
   );
   const kept = [
     ...new Set([
       ...starts,
+      ...detailTasks(own.qc),
+      ...materialTaskIds(client),
       ...noticeTasks(),
       ...draftTasks(),
       ...partTasks(),

@@ -9,6 +9,7 @@ license.workspace = true
 workspace = true
 [dependencies]
 devbox-core.workspace = true
+devbox-workflows.workspace = true
 devbox-git.workspace = true
 devbox-harness.workspace = true
 devbox-protocol.workspace = true

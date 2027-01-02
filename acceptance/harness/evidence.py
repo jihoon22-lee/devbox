@@ -40,7 +40,7 @@ FLOWS = {
                   'H2X-FEEDBACK', 'H2X-SCREENS', 'H2X-SHELLMARK', 'P1X', 'SN2', 'CL1', 'CL2', 'CL3', 'C1', 'K1X-TMUXUP', 'M4'],
     'wsl-upgrade': ['U1', 'U1X', 'CS5'],
     # 1.0.1 (#678): A8 runs right after A2, on the window as A2 left it, and leaves it so.
-    'fresh': ['G1', 'G2', 'A1', 'A2', 'A8', 'SC10', 'DRAFT', *PF_CASES, 'W1-AB', 'W1-G', 'W1-F', 'W1-E', 'W1-H', 'W1-D', 'A4', 'N1-ACCEPT', 'CS3', 'CS10', 'C1',
+    'fresh': ['G1', 'G2', 'A1', 'A2', 'A8', 'SC10', 'DRAFT', 'MCPAPP', *PF_CASES, 'W1-AB', 'W1-G', 'W1-F', 'W1-E', 'W1-H', 'W1-D', 'A4', 'N1-ACCEPT', 'CS3', 'CS10', 'C1',
               'A6', 'A7', 'R-SC2', 'M4'],
     'upgrade': ['U1', 'U1X', 'CS5', 'R-SC2'],
     # 1.0.1 (D5): the app's own update from the baseline install to the candidate installer (UP1), the foreign files
@@ -57,7 +57,8 @@ CASES = list(dict.fromkeys(c for flow in FLOWS.values() for c in flow))
 # Case prerequisites inside one flow (changes §8.0). In the fresh flow every installed case needs the
 # install (A1) and the launch (A2); the WSL flows start their daemon before any case.
 DRAFT_CASES = ('A1', 'A2', 'DRAFT', 'A6', 'A7', 'M4')
-_INSTALLED = {*PF_CASES, 'DRAFT', 'SC10', 'A8', 'W1-AB', 'W1-G', 'W1-F', 'W1-E', 'W1-H', 'W1-D', 'A4', 'N1-ACCEPT', 'CS3', 'CS10', 'C1', 'R-SC2'}
+MCP_APP_CASES = ('A1', 'A2', 'MCPAPP', 'A6', 'A7', 'M4')
+_INSTALLED = {*PF_CASES, 'DRAFT', 'MCPAPP', 'SC10', 'A8', 'W1-AB', 'W1-G', 'W1-F', 'W1-E', 'W1-H', 'W1-D', 'A4', 'N1-ACCEPT', 'CS3', 'CS10', 'C1', 'R-SC2'}
 NEEDS = {
     'fresh': {'A2': {'A1'}, 'A6': {'A1'}, 'A7': {'A1'}, 'M4': {'A1'}, **{case: {'A1', 'A2'} for case in _INSTALLED}},
     'upgrade': {},
@@ -68,11 +69,12 @@ NEEDS = {
 }
 # Cases that PASS only on the installed Windows app (changes §2, evidence.py:58-69).
 REQUIRES_NATIVE = {'A1', 'A2', 'A4', 'A6', 'A7', 'A8', 'W1-AB', 'W1-G', 'W1-F', 'W1-E', 'W1-H', 'W1-D', 'CS10', 'SC10', 'N1-ACCEPT', 'R-SC2', 'UP1',
-                   'UP2', 'DRAFT', *PF_CASES}
-# The user answers a PASS needs (matrix Q1, Q2, Q5 and Q0 for DRAFT).
+                   'UP2', 'DRAFT', 'MCPAPP', *PF_CASES}
+# The user answers a PASS needs, including Q0 for dedicated Windows runs.
 TRUST_GATED = {'H1': ('Q1',), 'H1X-SHELL': ('Q1',), 'H1X-HELP': ('Q1',), 'P1': ('Q1',), 'H2': ('Q2',), 'H2X-RESUME': ('Q2',),
                'H2X-RESUME1S': ('Q2',), 'H2X-FEEDBACK': ('Q2',), 'H2X-SCREENS': ('Q2',), 'H2X-SHELLMARK': ('Q2',), 'P1X': ('Q2',),
-               'SN2': ('Q1', 'Q2'), 'U1': ('Q1', 'Q2'), 'U1X': ('Q1', 'Q5'), 'CS5': ('Q1',), 'DRAFT': ('Q0',), **{case: ('Q0',) for case in PF_CASES}}
+               'SN2': ('Q1', 'Q2'), 'U1': ('Q1', 'Q2'), 'U1X': ('Q1', 'Q5'), 'CS5': ('Q1',),
+               **{case: ('Q0',) for case in ('DRAFT', 'MCPAPP', *PF_CASES)}}
 ANSWER_KEYS = ('Q0', 'Q1', 'Q2', 'Q3', 'Q4', 'Q5')
 ISO = re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})')
 TIMEOUT_TEXT = re.compile(r'timed out|시한을 초과')
@@ -80,6 +82,10 @@ TIMEOUT_TEXT = re.compile(r'timed out|시한을 초과')
 
 class Unavailable(RuntimeError):
     """A precondition outside the harness's authority is missing: the case ends NOT_RUN with evidence."""
+
+
+def mcp_app_run(flow, cases, answers):
+    return flow == 'fresh' and tuple(cases) == MCP_APP_CASES and answers.get('Q0') is True
 
 
 def reason(code):
@@ -184,6 +190,12 @@ def record(matrix, case, status, evidence=(), reason=None, failure=None, partial
             raise ValueError('PASS requires the provenance/identity/fixture gates and evidence')
         if any(matrix['answers'].get(q) is not True for q in TRUST_GATED.get(case, ())):
             raise ValueError('PASS requires the recorded user answer (trust_answer)')
+        if case == 'MCPAPP':
+            rows = matrix['cases']
+            if (not mcp_app_run(flow, matrix['selectedCases'], matrix['answers'])
+                    or any(rows[key]['status'] != 'PASS' for key in ('A1', 'A2'))
+                    or rows['A2'].get('measurement', {}).get('instrumented') is not False):
+                raise ValueError('MCPAPP requires its own installed run after a verified uninstrumented launch')
         if case not in ('G1', 'G2'):
             surface = details.get('surface')
             if surface not in ('installed-native', 'wsl-artifact'):
@@ -334,7 +346,7 @@ def artifact_digest(artifact_dir):
 
 # Code only: data the approval binds separately (answers, source binding, test binding) stays out,
 # so a new candidate, run or answer changes only the approval's `binding` part (changes §1.3).
-HELPER_DATA = ('matrix-text.json', 'draft-steps.js')
+HELPER_DATA = ('matrix-text.json', 'draft-steps.js', 'mcp-strings.json')
 
 
 def helper_hashes(base):

@@ -1,3 +1,4 @@
+import { bucket } from "../features/agents/inbox";
 import type { AgentTask } from "../features/agents/model";
 import type { Session } from "../features/terminal/useSessions";
 import type { TargetOf } from "./target";
@@ -14,16 +15,37 @@ const taskItem = (task: AgentTask, atMs: number): FirstItem => ({ target: { kind
  * `waiting`: the tasks that wait for input, the longest waiting first.
  * `recent`: the other open tasks and the live shells, the newest first. A task's own shell is not one.
  */
-export function firstItems(tasks: AgentTask[], sessions: Session[]): { waiting: FirstItem[]; recent: FirstItem[] } {
+export function firstItems(
+  tasks: AgentTask[],
+  sessions: Session[],
+): { waiting: FirstItem[]; results: FirstItem[]; failed: FirstItem[]; snoozed: FirstItem[]; recent: FirstItem[] } {
   const waiting = tasks
-    .filter((task) => task.state === "waiting")
-    .map((task) => taskItem(task, task.attention?.atMs ?? task.updatedMs))
+    .filter((task) => bucket(task) === "attention")
+    .map((task) => taskItem(task, task.inbox?.atMs ?? task.attention?.atMs ?? task.updatedMs))
+    .sort((a, b) => a.atMs - b.atMs);
+  const results = tasks
+    .filter((task) => bucket(task) === "result")
+    .map((task) => taskItem(task, task.inbox?.atMs ?? task.updatedMs))
+    .sort((a, b) => b.atMs - a.atMs);
+  const failed = tasks
+    .filter((task) => bucket(task) === "failed")
+    .map((task) => taskItem(task, task.inbox?.atMs ?? task.updatedMs))
+    .sort((a, b) => b.atMs - a.atMs);
+  const snoozed = tasks
+    .filter((task) => bucket(task) === "snoozed")
+    .map((task) => taskItem(task, task.inbox!.untilMs!))
     .sort((a, b) => a.atMs - b.atMs);
   const others = tasks
-    .filter((task) => task.state !== "waiting" && task.state !== "closed")
+    .filter((task) => !["attention", "snoozed", "result", "failed", "closed"].includes(bucket(task)))
     .map((task) => taskItem(task, task.updatedMs));
   const shells = sessions
     .filter((session) => session.alive && session.kind !== "agent")
     .map((session): FirstItem => ({ target: { kind: "terminal", id: session.id }, atMs: session.createdMs, session }));
-  return { waiting, recent: [...others, ...shells].sort((a, b) => b.atMs - a.atMs).slice(0, RECENT) };
+  return {
+    waiting,
+    results,
+    failed,
+    snoozed,
+    recent: [...others, ...shells].sort((a, b) => b.atMs - a.atMs).slice(0, RECENT),
+  };
 }

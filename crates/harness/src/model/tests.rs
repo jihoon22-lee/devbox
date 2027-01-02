@@ -2,6 +2,7 @@
 
 mod answers;
 mod limits;
+mod plan_progress;
 mod text;
 
 use crate::model::*;
@@ -63,6 +64,7 @@ pub(super) fn option(value: &str) -> FieldOption {
 pub(super) fn permission(files: Vec<ChatFile>) -> ChatRequest {
     ChatRequest {
         id: "r1".into(),
+        requester: None,
         about: Some("i1".into()),
         ask: ChatAsk::Permission {
             action: PermissionAction::Files,
@@ -224,11 +226,14 @@ fn every_item_body_has_its_kind_and_comes_back() {
             json!({"kind": "tool", "name": "n", "server": "s", "input": "i", "output": out, "status": "done"}),
         ),
         (
-            ChatItemBody::Plan { text: "p".into() },
+            ChatItemBody::Plan {
+                text: "p".into(),
+                steps: None,
+            },
             json!({"kind": "plan", "text": "p"}),
         ),
         (
-            ChatItemBody::Request(permission(Vec::new())),
+            ChatItemBody::Request(Box::new(permission(Vec::new()))),
             json!({"kind": "request", "id": "r1", "about": "i1",
                 "ask": {"type": "permission", "action": "files", "subject": "edit", "folder": "/w", "files": []},
                 "answers": ["allowOnce", "allowChat", "refuse"], "complete": true, "state": {"type": "open"}}),
@@ -270,6 +275,18 @@ fn every_item_body_has_its_kind_and_comes_back() {
     ] {
         wire(change.0, json!({"type": change.1}));
     }
+}
+
+#[test]
+fn request_item_with_requester_keeps_the_flat_wire_shape() {
+    let mut request = permission(Vec::new());
+    request.requester = Some("worker".into());
+    wire(
+        ChatItemBody::Request(Box::new(request)),
+        json!({"kind": "request", "id": "r1", "about": "i1", "requester": "worker",
+            "ask": {"type": "permission", "action": "files", "subject": "edit", "folder": "/w", "files": []},
+            "answers": ["allowOnce", "allowChat", "refuse"], "complete": true, "state": {"type": "open"}}),
+    );
 }
 
 #[test]

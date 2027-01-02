@@ -137,7 +137,7 @@ async fn dependent_service_waits_for_readiness_then_times_out() {
     define(&runs, &project, final_task).await;
     let before = Instant::now();
     assert!(
-        matches!(runs.start(StartRun { owner: None, project_id: Some(project.clone()), id: "after-timeout".into(), worktree: None }).await, Err(Fail::Domain(RuntimeError::NotReady { id })) if id == "unready")
+        matches!(runs.start(StartRun { owner: None, project_id: Some(project.clone()), id: "after-timeout".into(), worktree: None }).await, Err(Fail::Domain(RuntimeError::NotReady { id, .. })) if id == "unready")
     );
     assert!(
         before.elapsed() >= Duration::from_secs(2) && before.elapsed() < Duration::from_secs(4)

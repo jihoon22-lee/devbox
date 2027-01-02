@@ -56,7 +56,12 @@ pub(super) async fn step(f: &Fixture, changes: Vec<Change>) -> &'static str {
 pub(super) async fn shown(f: &Fixture) -> (AgentState, Option<(u64, String)>) {
     let task = f.task("a").await;
     let told = task.attention.map(|told| {
-        assert_eq!((told.kind.as_str(), told.at_ms), ("idle", 7));
+        let expected = if told.message == QUESTION {
+            "input"
+        } else {
+            "idle"
+        };
+        assert_eq!((told.kind.as_str(), told.at_ms), (expected, 7));
         (told.seq.expect("numbered"), told.message)
     });
     (task.state, told)
@@ -497,9 +502,13 @@ async fn a_question_about_the_folder_outlives_a_turn_of_the_tool() {
         by: TurnBy::Tool,
         quiet: false,
     });
-    step(&f, vec![begins, completed("t5")]).await;
+    step(
+        &f,
+        vec![begins, said("last", "t5", false, "done"), completed("t5")],
+    )
+    .await;
     let (_, notice) = shown(&f).await;
-    assert_ne!(notice.expect("the end of the turn").1, QUESTION);
+    assert_eq!(notice.expect("the end of the turn").1, "done");
     assert!(first > 0);
 }
 

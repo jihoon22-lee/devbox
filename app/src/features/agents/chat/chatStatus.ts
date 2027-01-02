@@ -50,8 +50,8 @@ export const holdsBack = (queue: ChatQueue): boolean =>
   queue.paused === "trust" || (queue.paused !== null && (queue.reopening === true || reservedOf(queue).length > 0));
 
 /** Whether the queue has [계속]: nothing else has to be settled first. */
-export function resumable({ queue }: ChatConversation, failed: boolean): boolean {
-  return holdsBack(queue) && queue.paused !== "unknown" && queue.paused !== "setting" && !failed;
+export function resumable({ queue, needsNewTask }: ChatConversation, failed: boolean): boolean {
+  return !needsNewTask && !failed && holdsBack(queue) && queue.paused !== "unknown" && queue.paused !== "setting";
 }
 
 /**
@@ -77,9 +77,9 @@ export function chatStatus({
     primary: actions.length ? "status" : "compose",
   });
   if (!chat) return read === "error" ? locked(3, "retry") : locked(2);
+  if (chat.needsNewTask || (failed && chat.generation === 0)) return locked(4, "newTask");
   const { process, turn, sending, compacting, requests, queue } = chat;
   if (failed) {
-    if (chat.generation === 0) return locked(4, "newTask");
     if (!chat.failure || !startAgain(chat.failure)) return locked(5, "reopen");
     const why = chat.failure.type === "open" ? chat.failure.why.type : undefined;
     // The tool would say the same again.

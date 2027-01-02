@@ -380,6 +380,27 @@ pub(super) async fn idle(f: &Fixture, id: &str) {
 }
 
 #[tokio::test]
+async fn a_rejected_first_start_cannot_save_a_setting_for_a_new_generation() {
+    let f = Fixture::new();
+    idle(&f, "a").await;
+    f.write("a", |_, chat, _| {
+        chat.record.bound_start_pending = true;
+        chat.record.process = ChatProcess::Off;
+        Ok(())
+    })
+    .await;
+    let mut p = request("a", 0, set(Permission, "wide"));
+    p.widen = true;
+    assert!(matches!(
+        configure(&f, "a", p, false).await,
+        Err(AgentsError::ResumeUnavailable)
+    ));
+    let record = f.row("a").await.record;
+    assert_eq!(record.settings_version, 0);
+    assert!(record.pending.is_empty());
+}
+
+#[tokio::test]
 async fn a_change_is_checked_in_this_order() {
     let f = Fixture::new();
     idle(&f, "a").await;

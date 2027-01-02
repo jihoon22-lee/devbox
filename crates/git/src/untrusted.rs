@@ -6,7 +6,11 @@
 #[path = "checked_out.rs"]
 pub mod checked_out;
 mod command;
+#[path = "compare.rs"]
+pub mod compare;
 mod status;
+#[path = "verification.rs"]
+pub mod verification;
 
 use crate::{GitError, run::PATCH_DIFF};
 use command::View;

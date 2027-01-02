@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import type { ChatTool } from "./chatTools";
 import { startChat } from "./measure";
-import type { Stack } from "./support";
+import { expect, type Stack } from "./support";
 
 export const log = (page: Page) => page.getByRole("log", { name: "대화" });
 export const composer = (page: Page) => page.getByRole("textbox", { name: "에이전트에게 보낼 지시" });
@@ -65,13 +65,46 @@ export async function pressAllow(button: Locator, press = () => button.click()) 
   await press();
 }
 
+const taskList = (page: Page) =>
+  page.getByRole("complementary", { name: "목록", exact: true }).locator("[data-agent-list]");
+
 /** The row of a task in the list beside the panes. */
 export const taskRow = (page: Page, title: string) =>
-  page
-    .getByRole("complementary", { name: "목록" })
+  taskList(page)
+    .locator("section > [data-state]")
     .getByRole("button")
-    .filter({ has: page.getByText(title, { exact: true }) })
-    .first();
+    .filter({ has: page.getByText(title, { exact: true }) });
+
+/** An RPC start in another client leaves the current task selected. Reveal the arrival before choosing it. */
+export async function incomingChat(
+  page: Page,
+  current: string,
+  title: string,
+  start: (title: string) => Promise<string>,
+) {
+  const list = taskList(page);
+  const status = (hasText: RegExp) => list.getByRole("status").filter({ hasText });
+  const selected = taskRow(page, current);
+  const incoming = taskRow(page, title);
+  await expect(selected).toHaveAttribute("aria-current", "true");
+  await expect(status(/^순서 고정 중$/)).toBeVisible();
+  const id = await start(title);
+  await expect(status(/^새 항목 1개$/)).toBeVisible();
+  await expect(incoming).toHaveCount(0);
+  await expect(selected).toHaveAttribute("aria-current", "true");
+  await list.getByRole("button", { name: "정렬 재개", exact: true }).click();
+  await expect(status(/^자동 정렬 중$/)).toBeVisible();
+  await expect(incoming).toBeVisible();
+  await expect(selected).toHaveAttribute("aria-current", "true");
+  return {
+    id,
+    async select() {
+      await incoming.click();
+      await expect(incoming).toHaveAttribute("aria-current", "true");
+      await expect(page.locator(`[data-pane-target="agent:${id}"][data-active]`)).toBeVisible();
+    },
+  };
+}
 
 /** Every turn that ends well says at last what it was asked for. */
 export const answered = (page: Page, text: string) => log(page).getByText(`echo: ${text}`, { exact: true }).waitFor();

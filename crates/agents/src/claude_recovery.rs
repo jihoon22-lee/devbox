@@ -140,7 +140,7 @@ pub(crate) fn session_start(
         && (source == Some("resume") || (task.session_id.is_none() && source == Some("startup")))
     {
         binding.resumed_session = false;
-        events.push(AgentEvent::TurnComplete { message: None });
+        events.push(AgentEvent::Standby);
     }
     Ok(path_changed || confirmed)
 }

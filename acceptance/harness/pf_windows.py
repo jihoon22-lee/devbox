@@ -197,19 +197,49 @@ def owned_chat(session, project):
     return task
 
 
-def record_chat(session, project):
+def record_chat(session, project, *, mcp_owner=None):
     """Only the single synthetic project task just opened by the view belongs in ordinary teardown."""
+    if mcp_owner is not None:
+        # An agents.list reply can itself update the manifest, even on the
+        # final observation after a helper timeout.
+        session.mcp_owner.read(session.ownership)
     task = owned_chat(session, project)
     if not task:
+        if mcp_owner is not None:
+            session.mcp_owner.read(session.ownership)
         return None
 
     def record(owned):
+        if mcp_owner is not None:
+            # A pending UI operation may be observed before the host opens.
+            # Only the same task may later supply its generation for cleanup.
+            fixture.validate_plan(owned)
+            detail = task.get('chat') or {}
+            generation = detail.get('generation')
+            if (type(generation) is int and generation == 0 and task.get('state') == 'preparing'
+                    and detail.get('process') == 'starting'):
+                generation = None  # reservation only, no socket yet
+            if (owned.get('mcpApps') is not True or owned['token'] != mcp_owner
+                    or owned['projectIdByName'] != {'P-TOOLS': project['id']}
+                    or owned['projectIds'] != [project['id']] or owned['projectPaths']['P-TOOLS'] != project['path']
+                    or owned['agentIds'] not in ([], [task['id']])
+                    or task.get('delegatedBy') is not None or task.get('imported') or task.get('wasChat')
+                    or generation is not None and (type(generation) is not int or generation != 1)
+                    or owned.get('chatGeneration') not in (None, generation)):
+                raise ValueError('Unexpected MCP Apps chat ownership')
+            owned['agentIds'] = [task['id']]
+            if generation is not None:
+                owned['chatGeneration'] = generation
+            return
         if (owned.get('pfCase') != 'chatView' or owned['projectIdByName'].get('P-TOOLS') != project['id']
                 or owned['projectPaths']['P-TOOLS'] != project['path'] or owned['agentIds']):
             raise ValueError('Unexpected chat ownership')
         owned['agentIds'].append(task['id'])
         owned['chatGeneration'] = (task.get('chat') or {}).get('generation')
-    update_manifest(session.ownership, record)
+    if mcp_owner is not None:
+        session.mcp_owner.record_chat(session.ownership, record)
+    else:
+        update_manifest(session.ownership, record)
     return task
 
 

@@ -10,6 +10,7 @@ import type { Place } from "./places";
 import { ReadingLine } from "./readingLine";
 import { answersIn, childrenOf, insideOf, placeInChunk, positionOf, rowAt, topIn } from "./rowPlace";
 import { sourcePending } from "./sourcePlace";
+import { tailPlace } from "./toolGroups";
 import type { SelectedRows } from "./useSelectedRows";
 
 type Virtual = Virtualizer<HTMLDivElement, HTMLDivElement>;
@@ -73,7 +74,15 @@ export class ListScroll implements ListHandle {
   left: Left = { last: 0 };
   /** The first held row when older ones were asked for. */
   asked?: number;
-
+  displayed?: readonly number[];
+  manual = false;
+  get destination() {
+    return this.aim?.back ? undefined : this.aim?.position;
+  }
+  get readingAt() {
+    const back = this.wanted === "end" ? undefined : this.wanted;
+    return back?.position ?? this.aim?.back?.position ?? (this.following ? undefined : this.line?.position);
+  }
   private box?: HTMLElement;
   private virtual?: Virtual;
   private report?: (top: number) => void;
@@ -90,10 +99,7 @@ export class ListScroll implements ListHandle {
   private failed = false;
   private aim?: Aim;
   private frame = 0;
-  /**
-   * The rows of a jump, or of the end, are being read. That may put another window in place of the held
-   * one, so it is neither given up nor is the reader's place told meanwhile.
-   */
+  /** The held window can change during a jump. Do not give it up or report a new place meanwhile. */
   private reading = false;
   /** Counts the jumps and the ways to the end: only the last one goes on once it was read. */
   private turn = 0;
@@ -133,10 +139,7 @@ export class ListScroll implements ListHandle {
     return observeElementOffset(instance, tell);
   };
 
-  /**
-   * Whether the list goes along with a row that got another height: with those above the line that is
-   * read. Of the row of the line itself only a part is above it, which `step` finds out.
-   */
+  /** Go along with height changes above the reading line. `step` handles its own row. */
   adjusts: NonNullable<Virtual["shouldAdjustScrollPositionOnItemSizeChange"]> = (item, _delta, virtual) => {
     const line = this.line?.position;
     const top = virtual.scrollOffset ?? 0;
@@ -199,11 +202,8 @@ export class ListScroll implements ListHandle {
     return true;
   }
 
-  /**
-   * Reads what is wanted. It is called again after a lost connection, a hidden window and an error. Once it
-   * failed it waits until no error stands: a read that always fails would be repeated without pause. An
-   * error of before may be another one: the rows can often be read when the state around them cannot.
-   */
+  /** Retry on return, reconnect or an error clearing. Wait while a failed read's error still stands.
+   * An earlier error may be unrelated: the conversation can load when its state cannot. */
   read = () => {
     const { feed, wanted } = this;
     if (!feed.status().error) this.failed = false;
@@ -433,7 +433,7 @@ export class ListScroll implements ListHandle {
   }
 
   private at(position: number) {
-    return this.virtual?.measurementsCache[this.feed.positions().indexOf(position)];
+    return this.virtual?.measurementsCache[(this.displayed ?? this.feed.positions()).indexOf(position)];
   }
 
   /** The oldest open card that was not read past. */
@@ -577,13 +577,15 @@ export class ListScroll implements ListHandle {
   /** Tells the feed where the reader is, and reads on near an edge. True: older rows were asked for. */
   private tell(): boolean {
     const { feed, seen } = this;
-    const positions = feed.positions();
+    const held = feed.positions();
+    const positions = this.displayed ?? held;
     const item = this.aim || this.reading ? undefined : this.virtual?.getVirtualItemForOffset(seen.top);
     if (!item || !positions.length) return false;
     // At the end fewer rows are held: not all of a long selection.
     const selects = this.selected.ends.current.length > 0;
-    feed.place(this.following && atEnd(seen) && !selects ? "end" : (item.key as number));
-    if (feed.status().error) return false;
+    const tail = this.following && atEnd(seen) && !selects;
+    feed.place(tail ? tailPlace(held, positions, item.index, NEAR) : (item.key as number));
+    if (feed.status().error || this.manual) return false;
     const { older, newer } = feed.edges();
     const last = this.virtual!.getVirtualItemForOffset(seen.top + seen.view)!;
     if (newer && last.index >= positions.length - NEAR) feed.loadNewer();

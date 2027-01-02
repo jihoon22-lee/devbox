@@ -29,7 +29,7 @@ fn ask(drive: &mut Drive, id: u64, method: &str, mut params: Value) -> Step {
 fn card(step: &Step) -> ChatRequest {
     let found = step.events.iter().find_map(|event| match event {
         Event::Item(update) => match &update.body {
-            ChatItemBody::Request(request) => Some(request.clone()),
+            ChatItemBody::Request(request) => Some(request.as_ref().clone()),
             _ => None,
         },
         _ => None,
@@ -96,6 +96,7 @@ fn a_command_is_asked_and_answered() {
         assert!(step.writes.is_empty());
         let request = ChatRequest {
             id: format!("g1-{at}"),
+            requester: None,
             about: Some("u/c".into()),
             ask: ChatAsk::Permission {
                 action: PermissionAction::Command,

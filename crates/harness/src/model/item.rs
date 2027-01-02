@@ -1,5 +1,6 @@
 //! The items a conversation is made of, and how large each may be.
 
+use super::plan::{self, ChatPlanStep};
 use super::request::{ChatField, ChatRequest, bound_fields};
 use super::text::{MARK, cut_end, middle, middle_counted};
 use serde::{Deserialize, Serialize};
@@ -98,8 +99,16 @@ pub enum ChatItemBody {
     Plan {
         #[serde(default)]
         text: String,
+        /// Only an explicitly empty plan resets progress. Missing steps leave it untouched.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "plan::read_steps"
+        )]
+        #[ts(optional)]
+        steps: Option<Vec<ChatPlanStep>>,
     },
-    Request(ChatRequest),
+    Request(Box<ChatRequest>),
     Compaction {
         #[serde(default)]
         status: ItemStatus,
@@ -236,8 +245,17 @@ impl ChatItemBody {
     /// Brings the item within its limits. A request that loses anything can only be refused.
     pub fn bound(&mut self) {
         match self {
-            Self::User { text, .. } | Self::Thinking { text } | Self::Plan { text } => {
+            Self::User { text, .. } | Self::Thinking { text } => {
                 bound_middle(text, MAX_TEXT);
+            }
+            Self::Plan { text, steps } => {
+                bound_middle(text, MAX_TEXT);
+                if steps
+                    .as_ref()
+                    .is_some_and(|steps| !plan::matches(text, steps))
+                {
+                    *steps = None;
+                }
             }
             Self::Answer { text, questions } => {
                 bound_middle(text, MAX_TEXT);
@@ -295,7 +313,7 @@ impl ChatItemBody {
     /// for a kind that has no text to add to.
     pub fn append(&mut self, more: &str) -> bool {
         match self {
-            Self::Answer { text, .. } | Self::Thinking { text } | Self::Plan { text } => {
+            Self::Answer { text, .. } | Self::Thinking { text } | Self::Plan { text, .. } => {
                 text.push_str(more);
                 bound_middle(text, MAX_TEXT);
             }
@@ -307,11 +325,23 @@ impl ChatItemBody {
             }
             _ => return false,
         }
+        if !more.is_empty()
+            && let Self::Plan { steps, .. } = self
+        {
+            *steps = None;
+        }
         true
     }
 
     /// Changes the status of a kind that has one. The text stays.
     pub fn end(&mut self, end: ItemStatus) {
+        if matches!(
+            end,
+            ItemStatus::Failed | ItemStatus::Stopped | ItemStatus::Refused
+        ) && let Self::Plan { steps, .. } = self
+        {
+            *steps = None;
+        }
         if let Self::Command { status, .. }
         | Self::Files { status, .. }
         | Self::Tool { status, .. }

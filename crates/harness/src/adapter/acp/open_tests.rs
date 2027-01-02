@@ -344,12 +344,16 @@ fn every_trace_keeps_the_contract() {
 fn the_first_line_says_what_devbox_can_do() {
     let elicitation = json!({"form": {}});
     let parts: [(&'static dyn Part, Value); 3] = [
-        (&Plain, json!({"elicitation": elicitation})),
-        (&Antigravity, json!({"elicitation": elicitation})),
+        (&Plain, json!({"elicitation": elicitation, "subagents": {}})),
+        (
+            &Antigravity,
+            json!({"elicitation": elicitation, "subagents": {}}),
+        ),
         (
             &OpenCode,
             json!({
                 "elicitation": elicitation,
+                "subagents": {},
                 "session": {"compaction": {}},
                 "_meta": {"opencode/child-session-updates": true},
             }),

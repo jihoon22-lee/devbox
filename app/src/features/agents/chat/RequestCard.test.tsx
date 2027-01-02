@@ -554,3 +554,15 @@ describe("a_row_that_throws_leaves_the_others", () => {
     ]);
   });
 });
+
+test("simultaneous child questions carry the selected child card and generation", async () => {
+  const chat = await mount([card(1, { requester: "검토 A" }), card(2, { requester: "검토 B" })], { generation: 8 });
+  const first = screen.getByText("검토 A").closest<HTMLElement>("[data-request]");
+  const second = screen.getByText("검토 B").closest<HTMLElement>("[data-request]");
+  expect(first).toHaveAttribute("data-request", "r1");
+  expect(second).toHaveAttribute("data-request", "r2");
+  await later(600);
+  await act(async () => fireEvent.click(within(second!).getByRole("button", { name: "이번만 허용" })));
+  expect(chat.sent()).toHaveLength(1);
+  expect(chat.sent()[0]).toMatchObject({ params: { id: "c", generation: 8, request: "r2", shown: "shown-2" } });
+});

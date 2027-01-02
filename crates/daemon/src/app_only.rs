@@ -3,6 +3,64 @@ use devbox_core::Instance;
 use devbox_protocol::message::ClientKind;
 
 pub(crate) const APP_ONLY: &[&str] = &[
+    "workflows.list",
+    "workflows.save",
+    "workflows.definition",
+    "workflows.revision",
+    "workflows.preview",
+    "workflows.start",
+    "workflows.run",
+    "workflows.pause",
+    "workflows.resume",
+    "workflows.cancel",
+    "workflows.confirm",
+    "workflows.automation_preview",
+    "workflows.grant",
+    "workflows.grants",
+    "workflows.revoke",
+    "workflows.automation_status",
+    "api.mcp_apps_connect",
+    "connections.list",
+    "connections.save",
+    "connections.remove",
+    "connections.probe",
+    "connections.history",
+    "connections.task",
+    "connections.remote",
+    "connections.fetch",
+    "connections.preview",
+    "connections.send",
+    "connections.cancel",
+    "connections.replay",
+    "workspaces.list",
+    "workspaces.status",
+    "workspaces.save",
+    "workspaces.prepare",
+    "workspaces.remove",
+    "agents.compare",
+    "lsp.semantic",
+    "observe.task_resources",
+    "observe.termination_status",
+    "agents.bundles",
+    "agents.bundle",
+    "agents.save_bundle",
+    "agents.delete_bundle",
+    "agents.link_task",
+    "agents.task_links",
+    "agents.plan",
+    "agents.set_plan",
+    "agents.outline",
+    "agents.criteria",
+    "agents.set_criteria",
+    "runtime.evidence",
+    "runtime.lineage",
+    "runtime.recheck",
+    "agents.pins",
+    "agents.pin_detail",
+    "agents.change_pin",
+    "agents.attention",
+    "agents.snooze",
+    "agents.mark_read",
     "agents.attach",
     "agents.attachment",
     "agents.attachments",
@@ -65,7 +123,15 @@ pub(crate) const APP_ONLY: &[&str] = &[
 ];
 
 /// Topics whose events carry the text of a conversation or say which past tasks were deleted.
-pub(crate) const APP_ONLY_TOPICS: &[&str] = &["agents.history_deleted", "agents.timeline_changed"];
+pub(crate) const APP_ONLY_TOPICS: &[&str] = &[
+    "workflows.changed",
+    "connections.changed",
+    "agents.bundles_changed",
+    "agents.history_deleted",
+    "agents.timeline_changed",
+    "workspaces.changed",
+    "agents.pins_changed",
+];
 
 /// Every method outside `APP_ONLY` is true. A listed one needs the app: its renderer (channel 0 is
 /// the native side), the browser development screen, or a test client.
@@ -88,7 +154,7 @@ pub(crate) fn subscribes(
     !APP_ONLY_TOPICS.contains(&topic) || is_app(channel, client, instance)
 }
 
-fn is_app(channel: u32, client: Option<ClientKind>, instance: &Instance) -> bool {
+pub(crate) fn is_app(channel: u32, client: Option<ClientKind>, instance: &Instance) -> bool {
     match client {
         Some(ClientKind::App) => channel != 0,
         Some(ClientKind::Dev) => instance.as_str() == "dev" || instance.is_test(),
@@ -133,6 +199,73 @@ mod tests {
     ];
 
     #[test]
+    fn mcp_app_approvals_require_the_private_app_channel() {
+        let instance = Instance::parse("prod").expect("instance");
+        for kind in [
+            ClientKind::Cli,
+            ClientKind::Mcp,
+            ClientKind::Test,
+            ClientKind::Dev,
+        ] {
+            assert!(!allowed("api.mcp_apps_connect", 1, Some(kind), &instance));
+        }
+        assert!(!allowed(
+            "api.mcp_apps_connect",
+            0,
+            Some(ClientKind::App),
+            &instance
+        ));
+        assert!(allowed(
+            "api.mcp_apps_connect",
+            1,
+            Some(ClientKind::App),
+            &instance
+        ));
+        assert!(allowed(
+            "api.mcp_connect",
+            1,
+            Some(ClientKind::Cli),
+            &instance
+        ));
+    }
+
+    #[test]
+    fn bundles_and_task_links_stay_on_the_app_channel() {
+        let names = [
+            "agents.bundles",
+            "agents.bundle",
+            "agents.save_bundle",
+            "agents.delete_bundle",
+            "agents.link_task",
+            "agents.task_links",
+        ];
+        let instance = Instance::parse("prod").expect("instance");
+        for client in [ClientKind::Cli, ClientKind::Mcp] {
+            for name in names {
+                assert!(!allowed(name, 1, Some(client), &instance));
+            }
+            assert!(!subscribes(
+                "agents.bundles_changed",
+                1,
+                Some(client),
+                &instance
+            ));
+        }
+    }
+
+    #[test]
+    fn observation_details_stay_in_the_app() {
+        for method in [
+            "agents.compare",
+            "lsp.semantic",
+            "observe.task_resources",
+            "observe.termination_status",
+        ] {
+            assert!(APP_ONLY.contains(&method));
+        }
+    }
+
+    #[test]
     fn handover_queries_are_private() {
         for name in ["agents.started", "agents.handover_changes"] {
             assert!(APP_ONLY.contains(&name));
@@ -142,9 +275,17 @@ mod tests {
     #[test]
     fn every_agent_folder_and_schedule_method_is_listed_once() {
         let declared = crate::routes::declared().methods;
-        let areas = ["agents.", "folders.", "runtime.schedule_"];
+        let areas = [
+            "agents.",
+            "folders.",
+            "runtime.schedule_",
+            "workspaces.",
+            "workflows.",
+            "connections.",
+        ];
         let decided = declared.iter().filter(|method| {
-            **method == "secrets.mask" || areas.iter().any(|area| method.starts_with(area))
+            matches!(**method, "api.mcp_apps_connect" | "secrets.mask")
+                || areas.iter().any(|area| method.starts_with(area))
         });
         for method in decided {
             let listed = APP_ONLY.iter().chain(SHARED).filter(|m| *m == method);
@@ -163,7 +304,12 @@ mod tests {
         let declared: Vec<&str> = crate::routes::declared()
             .topics
             .into_iter()
-            .filter(|topic| topic.starts_with("agents."))
+            .filter(|topic| {
+                topic.starts_with("agents.")
+                    || topic.starts_with("workspaces.")
+                    || topic.starts_with("workflows.")
+                    || topic.starts_with("connections.")
+            })
             .collect();
         for topic in &declared {
             let listed = APP_ONLY_TOPICS

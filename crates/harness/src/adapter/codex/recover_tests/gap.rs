@@ -111,7 +111,7 @@ fn file_item() -> Value {
 fn card(events: &[Event], key: &str) -> Option<ChatRequest> {
     events.iter().rev().find_map(|event| match event {
         Event::Item(update) if update.key == key => match &update.body {
-            ChatItemBody::Request(request) => Some(request.clone()),
+            ChatItemBody::Request(request) => Some(request.as_ref().clone()),
             _ => None,
         },
         _ => None,

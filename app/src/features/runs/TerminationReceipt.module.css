@@ -1,0 +1,27 @@
+.receipt {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  padding: var(--space-3);
+  margin-block: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.line,
+.ports {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+.ports {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.ports li {
+  border-inline-start: 1px solid var(--border-strong);
+  padding-inline-start: var(--space-2);
+}

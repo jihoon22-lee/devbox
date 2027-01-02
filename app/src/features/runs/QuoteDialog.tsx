@@ -6,6 +6,8 @@ import { useRpc } from "../../rpc/RpcProvider";
 import { Button, Dialog, useToasts } from "../../ui";
 import { openTarget } from "../../workbench/open";
 import { useAgentSummary } from "../agents/AgentData";
+import { CollectButton } from "../agents/context/ContextButton";
+import { capture } from "../agents/context/sources";
 import { QueryError } from "../agents/detail/QueryError";
 import { addQuote, useQuoteInsertion } from "../agents/detail/quotes";
 import { type AgentTask, ownerProject, taskPlace } from "../agents/model";
@@ -126,6 +128,30 @@ export function QuoteDialog({
       footer={
         <>
           <Button onClick={close}>닫기</Button>
+          {quote && (
+            <CollectButton
+              disabled={busy}
+              after={close}
+              read={(client) => {
+                const origin = picked.lines[0]?.src;
+                const target =
+                  origin?.kind === "run" &&
+                  picked.lines.every((line) => line.src.kind === "run" && line.src.runId === origin.runId)
+                    ? origin.runId
+                    : "선택한 로그";
+                return capture(client, {
+                  kind: "log",
+                  target,
+                  projectId: sourceProject ?? projectId,
+                  start: 1,
+                  end: Math.max(1, quote.lines),
+                  excerpt: quote.text,
+                  masked: quote.masked,
+                  revision: "unknown",
+                });
+              }}
+            />
+          )}
           {quote && (
             <Button
               variant="primary"

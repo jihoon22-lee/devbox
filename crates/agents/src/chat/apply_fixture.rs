@@ -83,7 +83,7 @@ pub(super) fn approval(id: &str, turn: Option<&str>, subject: &str) -> Change {
         state: RequestState::Open,
         ..Default::default()
     };
-    item(id, turn, true, ChatItemBody::Request(request))
+    item(id, turn, true, ChatItemBody::Request(Box::new(request)))
 }
 
 pub(super) fn closed_request(id: &str) -> Change {

@@ -10,7 +10,7 @@ mod store;
 use devbox_protocol::{Exporter, method};
 pub use model::*;
 pub use service::SecretsService;
-pub use store::MIGRATIONS;
+pub use store::{MIGRATIONS, sealed_revision};
 method!(pub Status = "secrets.status", query, Empty => PublicKeyStatus, SecretsError);
 method!(pub Reset = "secrets.reset", mutation(always), Empty => devbox_protocol::Done, SecretsError);
 method!(pub List = "secrets.list", query, Empty => Vec<SecretInfo>, SecretsError);

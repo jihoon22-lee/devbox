@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { decodeFrame } from "../src/rpc/frame";
-import { answered, begin, composer, log, openChat, popOut, taskRow, toEnd, wheelTo } from "./chatScreen";
+import { answered, begin, composer, incomingChat, log, openChat, popOut, toEnd, wheelTo } from "./chatScreen";
 import { CHAT_TOOLS } from "./chatTools";
 import { placeOf } from "./frames";
 import { submit } from "./measure-chat-fixtures";
@@ -34,8 +34,10 @@ test("restart after a send keeps a request, the reading place and an unsaved not
   await composer(popup).fill("보내지 않은 초안");
 
   const initial = "many: 80";
-  const id = await begin(stack, tool, reading, "reading", initial);
-  await taskRow(page, "reading").click();
+  const { id, select } = await incomingChat(page, "asking", "reading", (title) =>
+    begin(stack, tool, reading, title, initial),
+  );
+  await select();
   await answered(page, initial);
   await page.getByRole("navigation", { name: "섹션" }).getByRole("button", { name: "노트", exact: true }).click();
   await page.getByRole("button", { name: "beside 메뉴", exact: true }).click();

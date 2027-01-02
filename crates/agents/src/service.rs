@@ -1,11 +1,12 @@
 pub(crate) use crate::events::{apply_event, changed};
-use crate::tracker::Binding;
 use crate::{
+    events::Announcement,
     first_instruction,
     model::*,
     profile::ToolProfile,
     state::{AgentEvent, AgentState},
     store,
+    tracker::Binding,
 };
 use devbox_core::{Db, Hub, Paths};
 use devbox_projects::ProjectsService;
@@ -50,8 +51,7 @@ pub struct AgentsService {
     pub(crate) approvals: Arc<crate::approvals::Approvals>,
     /// opencode usage already exported, per task.
     pub(crate) exports: Arc<crate::usage_plugins::ExportCache>,
-    /// Compiled waiting patterns by profile id, published once by the output watcher so a send
-    /// reads the pane with the same patterns. Unset while no watcher runs.
+    /// Shared by the output watcher and sends. Unset while no watcher runs.
     pub(crate) waiting_patterns: OnceLock<Arc<HashMap<String, crate::watch::WaitingPatterns>>>,
     /// What this daemon has seen of each task's latest pi launch (see `ready`).
     pub(crate) launches: Arc<crate::ready::Launches>,
@@ -74,6 +74,7 @@ pub struct AgentsService {
     /// change of the clock moves a task to either side.
     pub(crate) created: std::sync::Mutex<std::collections::HashSet<String>>,
     /// The index of past tasks. Unset while it is not open: they are listed but not searched.
+    pub(crate) pin_index: OnceLock<crate::pins::PinIndex>,
     pub(crate) history: OnceLock<crate::history::HistoryIndex>,
 }
 pub(crate) fn now_ms() -> i64 {
@@ -163,6 +164,7 @@ impl AgentsService {
             unobserved: Default::default(),
             created: Default::default(),
             history: OnceLock::new(),
+            pin_index: OnceLock::new(),
         }
     }
     pub fn profiles(&self) -> AgentProfiles {
@@ -195,19 +197,19 @@ impl AgentsService {
         F: FnOnce(&mut AgentTask) -> bool + Send + 'static,
     {
         let (done, _) = self
-            .update_bound(id, None, false, move |task, _| f(task))
+            .update_bound(id, None, Announcement::Normal, move |task, _| f(task))
             .await?;
         Ok(done)
     }
     /// `launch`, when given, must be the task's current launch: `f` then also gets that launch's
-    /// binding, which is saved with the task when `f` changes it. `announce_later` holds back the
-    /// notice of a wait the update enters (see `announce_later`); the task still changes at once.
+    /// binding, which is saved with the task when `f` changes it. Deferring a notice of a wait
+    /// (see `announce_later`) still changes the task at once.
     /// Also says whether the update turned the task idle: one of its turns ended.
     pub(crate) async fn update_bound<F>(
         &self,
         id: &str,
         launch: Option<String>,
-        announce_later: bool,
+        notice: Announcement,
         f: F,
     ) -> Result<(Done, bool)>
     where
@@ -217,6 +219,7 @@ impl AgentsService {
         let hub = self.hub.clone();
         let approvals = self.approvals.clone();
         let hook = launch.is_some();
+        let announce_later = notice == Announcement::Deferred;
         let result = self
             .db
             .write_checked_with_commit(
@@ -238,6 +241,7 @@ impl AgentsService {
                     let was_recovering =
                         task.reason.as_deref() == Some(crate::claude_recovery::REASON);
                     let previous_state = task.state;
+                    let previous_notice = crate::inbox::notice_seq(&task);
                     let previous_session = task.session_id.clone();
                     if !f(&mut task, binding.as_mut()) {
                         return Ok(Err(None));
@@ -252,20 +256,19 @@ impl AgentsService {
                         approvals.forget(&task.id);
                     }
                     store::put(tx, &task)?;
+                    crate::inbox::terminal_result(tx, &task)?;
                     let entered_recovery = task.reason.as_deref()
                         == Some(crate::claude_recovery::REASON)
                         && !was_recovering;
-                    Ok(Ok((task, previous_state, queued, entered_recovery)))
+                    let announce = task.state != previous_state
+                        || entered_recovery
+                        || notice.renewed(&task, previous_notice);
+                    Ok(Ok((task, previous_state, queued, announce)))
                 },
-                move |(task, previous, queued, entered_recovery), rev| {
+                move |(task, _, queued, announce), rev| {
                     let why = first_instruction::why(task, hook);
                     first_instruction::log_cancelled(*queued, task, why);
-                    changed(
-                        &hub,
-                        task,
-                        rev,
-                        !announce_later && (task.state != *previous || *entered_recovery),
-                    )
+                    changed(&hub, task, rev, !announce_later && *announce)
                 },
             )
             .await
@@ -434,14 +437,9 @@ impl AgentsService {
             crate::hooks::HookSource::Opencode | crate::hooks::HookSource::Pi
         ) && events
             .iter()
-            .any(|event| matches!(event, AgentEvent::TurnComplete { .. }));
+            .any(|event| matches!(event, AgentEvent::TurnComplete { .. } | AgentEvent::Standby));
         let exports = turn_done.then(|| self.exports.clone());
-        // pi asks about trust even in a folder whose trust is decided, and goes on at once.
-        let trust = p.source == crate::hooks::HookSource::Pi
-            && events.iter().any(|event| {
-                matches!(event, AgentEvent::NeedsInput { message }
-                    if message == crate::plugin_event::PI_TRUST_COPY)
-            });
+        let notice = Announcement::for_hook(p.source, &events);
         // A report changes the task only while the launch it names is current: a plugin's
         // report can arrive after a resume. Only Claude's go through `approvals`; the plugins
         // pair their own requests and replies. A plugin report naming no launch applies as
@@ -458,7 +456,7 @@ impl AgentsService {
             .as_ref()
             .and_then(|_| crate::hooks::claude_session_source(&p.payload));
         let approvals = self.approvals.clone();
-        let update = self.update_bound(&p.agent_id, bound, trust, move |t, binding| {
+        let update = self.update_bound(&p.agent_id, bound, notice, move |t, binding| {
             if let Some(exports) = exports {
                 exports.turn_completed(&t.id);
             }
@@ -551,16 +549,13 @@ impl AgentsService {
                                 return Ok(Err(None));
                             }
                             store::put_binding(tx, &id, &binding)?;
-                            if !apply_event(
-                                &mut task,
-                                &AgentEvent::TurnComplete { message: None },
-                                now_ms(),
-                            ) {
+                            if !apply_event(&mut task, &AgentEvent::ScreenIdle, now_ms()) {
                                 return Ok(Err(None));
                             }
                         }
                     }
                     store::put(tx, &task)?;
+                    crate::inbox::terminal_result(tx, &task)?;
                     Ok(Ok(Some(task)))
                 },
                 move |task, rev| {

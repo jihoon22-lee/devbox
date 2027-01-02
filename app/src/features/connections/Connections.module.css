@@ -1,0 +1,78 @@
+.stack,
+.card,
+.grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  align-items: start;
+}
+.card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  gap: var(--space-2);
+}
+.stack :is(p, h2, h3, pre) {
+  margin: 0;
+}
+.stack h2 {
+  font-size: var(--text-lg);
+}
+.stack h3 {
+  font-size: var(--text-md);
+}
+.stack :is(p, h2, h3, label, span) {
+  unicode-bidi: plaintext;
+}
+.stack pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  max-height: 45vh;
+  unicode-bidi: plaintext;
+  background: var(--bg-0);
+  border-radius: var(--radius-md);
+  padding: var(--space-2);
+}
+.line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.hint {
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+.card label:has(textarea),
+.line label:has(input:not([type="checkbox"])) {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.card textarea,
+.line input:not([type="checkbox"]) {
+  font: inherit;
+  background: var(--bg-0);
+  color: inherit;
+  border: 1px solid var(--border);
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  min-width: 0;
+}
+.card textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 4rem;
+}
+.card button {
+  justify-self: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+}

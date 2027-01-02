@@ -451,6 +451,7 @@ impl Session {
             command: task.command.clone(),
             turn: task.turn.clone(),
             process: task.process,
+            can_cancel: None,
             subagent: task.subagent,
         });
         let crons = crons.iter().map(|cron| ChatWork {
@@ -458,6 +459,7 @@ impl Session {
             command: cron.command.clone(),
             turn: None,
             process: false,
+            can_cancel: None,
             subagent: false,
         });
         Some(tasks.chain(crons).collect())

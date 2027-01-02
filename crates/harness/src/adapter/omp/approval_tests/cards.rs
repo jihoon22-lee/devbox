@@ -51,7 +51,7 @@ fn select(id: &str, call: &str, title: &str, options: &[String]) -> Value {
 fn request(step: &Step) -> (&ItemUpdate, &ChatRequest) {
     let found = step.events.iter().find_map(|event| match event {
         Event::Item(update) => match &update.body {
-            ChatItemBody::Request(request) => Some((update, request)),
+            ChatItemBody::Request(request) => Some((update, request.as_ref())),
             _ => None,
         },
         _ => None,

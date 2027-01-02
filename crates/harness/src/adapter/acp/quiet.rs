@@ -341,6 +341,14 @@ impl Session {
         self.state.quiet.reopen.is_some()
     }
 
+    pub(super) fn resuming_parent(&self) -> bool {
+        self.state
+            .quiet
+            .reopen
+            .as_ref()
+            .is_some_and(|reopen| reopen.resuming)
+    }
+
     /// The `session/close` written as `write` did not arrive.
     pub(super) fn close_lost(&mut self, write: u64) {
         let reopen = &mut self.state.quiet.reopen;
@@ -363,6 +371,10 @@ impl Session {
             return false;
         }
         self.state.quiet.reopen = None;
+        // A confirmed close removes the old tree. A failed resume discards the new one.
+        if reply.is_ok() && !reopen.resuming || reply.is_err() && reopen.resuming {
+            self.closed_subagents(step);
+        }
         match reply {
             Err(_) => self.cannot_stop(step),
             // After `Close` it is not opened again: the turn only ends.
@@ -382,6 +394,9 @@ impl Session {
                 self.state.quiet.reopen = Some(reopen);
             }
             Ok(result) => {
+                if !self.state.work.sessions.is_empty() {
+                    self.tell_work(step);
+                }
                 if let Some(options) = SessionReply::read(result).config_options {
                     self.options_changed(step, options);
                 }

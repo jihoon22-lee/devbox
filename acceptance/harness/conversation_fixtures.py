@@ -11,12 +11,14 @@ from unittest.mock import Mock, patch
 
 import conversation_box as boxes
 import conversation_use as use
+# Keep the original factory when ScriptedRun patches use.new_box. The box mounts over /tmp.
+from conversation_use import new_box as private_box
 
 
 @unittest.skipUnless(os.environ.get('CONVERSATION_TEST_BIN'), 'local fixture daemon not built')
 class ScriptedClaude(unittest.TestCase):
     def test_fake_login_then_synthetic_turn(self):
-        box = use.Box(Path(tempfile.gettempdir()) / use.new_box().name)
+        box = private_box()
         try:
             box.prepare()
             home = box.root / 'fake'
@@ -100,6 +102,35 @@ class Isolation(unittest.TestCase):
             self.assertFalse({'PROVIDER_TOKEN', 'OPENCODE_CONFIG_CONTENT', 'NODE_OPTIONS', 'DEVBOX_NO_SCOPE'} & env.keys())
             self.assertEqual(env['LC_TIME'], 'C')
             self.assertEqual(env['XDG_DATA_HOME'], str(self.box.root / 'data'))
+
+    def test_only_watch_passes_the_checkout_app_as_one_supervisor_argument(self):
+        base = self.box.root.parent
+        checkout = base / 'source tree'
+        supervisor = base / 'common-dir/s7/harness/conversation_box.py'
+        binary = base / 'candidate cli'
+        for watch in (False, True):
+            box = boxes.Box(self.box.root)
+            private = dict(HOME=str(box.root), S7_WORKTREE=str(checkout), CONVERSATION_TEST_BIN=str(binary))
+            with self.subTest(watch=watch), patch.dict(os.environ, private, clear=True), \
+                    patch.object(boxes, 'REPO', checkout), patch.object(boxes, '__file__', str(supervisor)), \
+                    patch.object(Path, 'read_text', return_value='{"version":"1.2.0"}'), \
+                    patch.object(boxes, 'units', side_effect=[[], [box.scope]]), \
+                    patch.object(boxes.sp, 'check_output', return_value='b' * 40), \
+                    patch.object(boxes.sp, 'Popen') as start, patch.object(boxes.select, 'select') as ready:
+                box.env = boxes.environment() | dict(DEVBOX_INSTANCE=box.name)
+                stream = start.return_value.stdout
+                stream.readline.return_value = b'123\n'
+                ready.return_value = ([stream], [], [])
+                box.start(binary, watch)
+                argv = list(map(os.fspath, start.call_args.args[0]))
+                end = argv.index('--', argv.index('bwrap'))
+                tail = [boxes.sys.executable, '-B', str(supervisor.resolve()), str(binary), str(int(watch))]
+                self.assertEqual(argv[end + 1:], tail + ([str(checkout / 'app')] if watch else []))
+                self.assertNotIn(str(checkout), argv[:end])
+                env = start.call_args.kwargs['env']
+                self.assertEqual(env['HOME'], str(box.root))
+                self.assertFalse({'S7_WORKTREE', 'CONVERSATION_TEST_BIN'} & env.keys())
+                self.assertNotIn(str(checkout / 'app'), env.values())
 
     def test_stop_all_even_on_error_and_ctrl_c(self):
         box = self.box
@@ -229,7 +260,7 @@ class Checklist(unittest.TestCase):
 class ScriptedRun(unittest.TestCase):
     # Real boxes, watch services and command loop. Script only the RPC and task evidence.
     def box(self):
-        box = use.Box(Path(tempfile.gettempdir()) / ('test-' + use.secrets.token_hex(6)))
+        box = private_box()
         self.boxes.append(box)
         prepare = box.prepare
         def private():

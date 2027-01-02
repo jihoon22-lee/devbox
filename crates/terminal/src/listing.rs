@@ -4,6 +4,55 @@ use devbox_core::current_rev;
 use devbox_protocol::{Fail, Internal};
 use std::collections::HashMap;
 
+// Keep a dead pane distinct from an unreadable reply or a different session.
+fn pane_pid(id: &str, line: &str) -> Option<Option<(u32, u32, u32)>> {
+    let line = line.strip_suffix('\n').unwrap_or(line);
+    if line == "||||" {
+        return Some(None);
+    }
+    let mut fields = line.split('|');
+    if fields.next()? != id {
+        return None;
+    }
+    let dead = fields.next()?;
+    let pid = fields.next()?;
+    let session = fields.next()?.strip_prefix('$')?.parse().ok()?;
+    let pane = fields.next()?.strip_prefix('%')?.parse().ok()?;
+    if fields.next().is_some() {
+        return None;
+    }
+    match dead {
+        "0" => pid
+            .parse::<u32>()
+            .ok()
+            .filter(|pid| *pid > 1 && *pid <= i32::MAX as u32)
+            .map(|pid| Some((pid, session, pane))),
+        "1" => Some(None),
+        _ => None,
+    }
+}
+
+#[test]
+fn task_resources_require_the_exact_live_pane() {
+    assert_eq!(pane_pid("a", "a|0|123|$2|%5\n"), Some(Some((123, 2, 5))));
+    assert_ne!(
+        pane_pid("a", "a|0|123|$2|%5"),
+        pane_pid("a", "a|0|123|$2|%6")
+    );
+    assert_eq!(pane_pid("a", "a|1|123|$2|%5\n"), Some(None));
+    assert_eq!(pane_pid("a", "||||\n"), Some(None));
+    for malformed in [
+        "b|0|123|$2|%5",
+        "a|0|0|$2|%5",
+        "a|0|-7|$2|%5",
+        "a|0|12|$2|%5\nb|0|15|$2|%5",
+        "a||123|$2|%5",
+        "a|0|123|2|%5",
+    ] {
+        assert_eq!(pane_pid("a", malformed), None);
+    }
+}
+
 fn cursor(session: &TerminalSession) -> String {
     format!("{}:{}", session.created_ms, session.id)
 }
@@ -49,6 +98,38 @@ fn bytes<T: serde::Serialize>(value: &T) -> Result<usize> {
 }
 
 impl TerminalService {
+    /// Internal observation only. A shell and an agent can never claim the same session.
+    /// Return the PID, tmux session number and pane number so all three can be checked again.
+    pub async fn resource_pane(
+        &self,
+        id: &str,
+        kind: crate::SessionKind,
+    ) -> Result<Option<(u32, u32, u32)>> {
+        let target = crate::tmux::Tmux::target(id).map_err(tmux_error)?;
+        let key = id.to_owned();
+        let owner = self
+            .db
+            .read(move |tx| store::get(tx, &key))
+            .await
+            .internal("read terminal owner")?
+            .ok_or_else(|| TerminalError::NotFound { id: id.into() })?;
+        if owner.kind != kind {
+            return Err(TerminalError::AgentOwned.into());
+        }
+        let line = self
+            .tmux
+            .run(&[
+                "display-message",
+                "-p",
+                "-t",
+                &target,
+                "#{session_name}|#{pane_dead}|#{pane_pid}|#{session_id}|#{pane_id}",
+            ])
+            .await
+            .map_err(tmux_error)?;
+        pane_pid(id, &line).ok_or_else(|| Fail::Internal("unreadable terminal identity".into()))
+    }
+
     async fn live_sessions(&self) -> Result<HashMap<String, Live>> {
         let mut live = HashMap::new();
         for session in self.tmux.list().await.map_err(tmux_error)? {

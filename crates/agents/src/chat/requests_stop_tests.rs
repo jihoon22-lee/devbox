@@ -108,7 +108,7 @@ fn stoppable(id: &str, turn: Option<&str>) -> Change {
         state: RequestState::Open,
         ..Default::default()
     };
-    item(id, turn, true, ChatItemBody::Request(card))
+    item(id, turn, true, ChatItemBody::Request(Box::new(card)))
 }
 
 #[tokio::test]
@@ -279,7 +279,7 @@ async fn a_refusal_in_the_tools_own_words_still_goes_out_during_a_stop() {
         state: RequestState::Open,
         ..Default::default()
     };
-    let card = item("r", Some("t1"), true, ChatItemBody::Request(card));
+    let card = item("r", Some("t1"), true, ChatItemBody::Request(Box::new(card)));
     f.apply("a", vec![started("t1"), card]).await;
     stop(&f, "a", turn("t1")).await.expect("stop");
     let pick = |value: &str| ChatAnswer::Fields {

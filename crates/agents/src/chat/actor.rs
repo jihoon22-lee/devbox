@@ -34,6 +34,9 @@ mod wake;
 #[cfg(test)]
 mod wake_tests;
 mod watch;
+mod workflow;
+#[cfg(test)]
+mod workflow_tests;
 
 pub(super) use attach::runs;
 pub(super) use end_host::gone;
@@ -44,7 +47,7 @@ use super::{
     alone::Turn,
     apply::{Change, apply},
     conversation::features_of,
-    launch::{LaunchError, TAKE_OVER},
+    launch::{Admission, LaunchError, TAKE_OVER},
     model::*,
     reopen::ReopenFor,
     restore::Found,
@@ -83,6 +86,7 @@ const OPEN_WAITING: Duration = Duration::from_secs(180);
 const END: Duration = Duration::from_secs(10);
 
 pub(crate) enum ActorMessage {
+    Workflow(Box<super::workflow::Request>),
     Grant(u32),
     Tell {
         call: String,
@@ -92,7 +96,7 @@ pub(crate) enum ActorMessage {
         reply: oneshot::Sender<Result<QueuedInstruction>>,
     },
     Launch {
-        tool: Option<crate::command_path::ResolvedCommand>,
+        plan: Admission,
         once: Option<super::wire::TrustAnswer>,
         reply: oneshot::Sender<Result<()>>,
     },
@@ -210,7 +214,7 @@ pub(super) struct Actor {
     turn: Option<Turn>,
     /// An ask of this actor stored an instruction that a tool which is off has to get.
     open_wanted: bool,
-    admitted: Option<crate::command_path::ResolvedCommand>,
+    admitted: Option<Admission>,
     /// An answer for the last look of this opening only. Never read back from storage.
     once: Option<super::wire::TrustAnswer>,
     wake: Option<wake::Wake>,
@@ -318,7 +322,11 @@ impl Actor {
     }
 
     async fn handle(&mut self, message: ActorMessage) {
-        self.rest.used = Instant::now();
+        if !matches!(message, ActorMessage::Workflow(_)) {
+            self.rest.used = Instant::now();
+        } else if self.unstopped {
+            return refuse(message, AgentsError::ChatOff {}.into());
+        }
         if self.unstopped {
             let found = match self.watch.take() {
                 Some(Watch::Arrive(_, found)) => found,
@@ -340,10 +348,11 @@ impl Actor {
     fn for_message(&mut self, message: ActorMessage) -> futures::future::BoxFuture<'_, ()> {
         match message {
             ActorMessage::Grant(version) => Box::pin(self.refresh_grant(version)),
+            ActorMessage::Workflow(request) => Box::pin(self.workflow(*request)),
             ActorMessage::Tell { call } => Box::pin(self.tell_calls(Some(call))),
             ActorMessage::Delegate { ask, reply } => Box::pin(self.ask_to_send(*ask, reply)),
-            ActorMessage::Launch { reply, once, tool } => Box::pin(async move {
-                self.admitted = tool;
+            ActorMessage::Launch { reply, once, plan } => Box::pin(async move {
+                self.admitted = Some(plan);
                 self.once = once;
                 self.start(reply).await;
             }),

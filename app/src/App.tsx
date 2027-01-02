@@ -7,9 +7,11 @@ import { RpcClient, type Transport } from "./rpc/client";
 import { RpcProvider } from "./rpc/RpcProvider";
 import { tauriTransport } from "./rpc/transport-tauri";
 import { wsTransport } from "./rpc/transport-ws";
+import { readAutomation } from "./shell/automationStatus";
 import { ConnectionGate } from "./shell/ConnectionGate";
 import { NativeMainController } from "./shell/NativeMainController";
 import { NativeQuitPreparation } from "./shell/NativeQuitPreparation";
+import { useNativeRuntime } from "./shell/nativeRuntime";
 import { Shell } from "./shell/Shell";
 import type { MainStartup } from "./startup";
 import { Button, ErrorState, TooltipProvider } from "./ui";
@@ -135,6 +137,14 @@ function ConnectedApp({
 }
 
 function ConnectedShell({ client }: { client: RpcClient }) {
+  useEffect(() => {
+    if (!("__TAURI_INTERNALS__" in window)) return;
+    const query = () => readAutomation(client);
+    useNativeRuntime.setState({ readAutomation: query });
+    return () => {
+      if (useNativeRuntime.getState().readAutomation === query) useNativeRuntime.setState({ readAutomation: null });
+    };
+  }, [client]);
   return (
     <TooltipProvider>
       <RpcProvider client={client}>

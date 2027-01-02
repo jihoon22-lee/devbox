@@ -164,3 +164,22 @@ test("who is not signed in to a tool the user registered is told in words that f
   });
   expect(failed("codex")!.next).toBe("새 터미널에서 로그인한 뒤 [재연결]을 누르세요.");
 });
+
+test("a popout cannot assume a host without a reply never started", () => {
+  const chat = conversation("c", {
+    process: "unknown",
+    needsNewTask: true,
+    failure: { type: "start", text: "도구의 응답을 기다리다 시간이 지났습니다." },
+  });
+  const status: Parameters<typeof statusText>[0] = {
+    row: 4,
+    actions: ["newTask"],
+    primary: "status",
+    compose: { state: "locked", how: "send" },
+  };
+  const words = statusText(status, { chat, reason: "start_failed", tool: "Codex", preparing: false, popout: true });
+  expect(words?.title).toBe("대화가 시작됐는지 확인할 수 없습니다");
+  expect(words?.text).toBe("도구의 응답을 기다리다 시간이 지났습니다.");
+  expect(words?.next).toContain("먼저 작업 상태를 확인하세요. [주 창에서 열기]");
+  expect(words?.next).not.toContain("재연결");
+});

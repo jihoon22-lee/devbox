@@ -269,7 +269,7 @@ impl Session {
             key,
             turn,
             open: true,
-            body: ChatItemBody::Request(card),
+            body: ChatItemBody::Request(Box::new(card)),
         }));
     }
 
@@ -292,7 +292,7 @@ impl Session {
                 key: asked.key.clone(),
                 turn: None,
                 open: true,
-                body: ChatItemBody::Request(card),
+                body: ChatItemBody::Request(Box::new(card)),
             }));
         }
     }
@@ -541,10 +541,10 @@ impl Session {
 
 /// The card within the limits of an item.
 fn bounded(card: ChatRequest) -> ChatRequest {
-    let mut body = ChatItemBody::Request(card);
+    let mut body = ChatItemBody::Request(Box::new(card));
     body.bound();
     match body {
-        ChatItemBody::Request(card) => card,
+        ChatItemBody::Request(card) => *card,
         _ => ChatRequest::default(),
     }
 }

@@ -1,5 +1,5 @@
 import { queryOptions, useQueries } from "@tanstack/react-query";
-import { useAgentSummary } from "../features/agents/AgentData";
+import { taskQuery, useAgentSummary } from "../features/agents/AgentData";
 import { useDeleted } from "../features/agents/history/deleted";
 import { inOneLine } from "../features/agents/history/historyText";
 import { folderOf, stem } from "../features/notes/notePaths";
@@ -8,8 +8,7 @@ import { ownerOf, projectOf } from "../features/runs/owner";
 import { useBells } from "../features/terminal/focus";
 import { linkName } from "../features/terminal/linkName";
 import { type Session, useSessionItems } from "../features/terminal/useSessions";
-import type { RpcClient, RpcError } from "../rpc/client";
-import type { AgentTask } from "../rpc/gen/rpc";
+import type { RpcClient } from "../rpc/client";
 import { useRpcSession } from "../rpc/RpcProvider";
 import { type Tab, targetsIn } from "./layout";
 import { shellOf, type Target, type TargetOf, targetKey } from "./target";
@@ -48,18 +47,6 @@ export const nameQuery = (client: RpcClient, target: TargetOf<"run" | "container
       return found ? { title: found.name } : null;
     },
     staleTime: Number.POSITIVE_INFINITY,
-    networkMode: "always",
-    retry: false,
-  });
-
-/**
- * A task that the list does not have. The question is the one of its pane, so that a new title and a deleted record
- * change its tab too.
- */
-const taskQuery = (client: RpcClient, id: string) =>
-  queryOptions<AgentTask, RpcError>({
-    queryKey: ["agents.get", { id }],
-    queryFn: ({ signal }) => client.call("agents.get", { id }, { signal }),
     networkMode: "always",
     retry: false,
   });
@@ -110,7 +97,8 @@ function shellLabel(session: Session, projects: Parameters<typeof linkName>[0], 
 }
 
 export function useLabels(targets: Target[]): Map<string, Label> {
-  const { client, state } = useRpcSession();
+  const session = useRpcSession();
+  const { client, state } = session;
   const read = targets.filter(
     (target): target is TargetOf<"run" | "container"> => target.kind === "run" || target.kind === "container",
   );
@@ -133,7 +121,7 @@ export function useLabels(targets: Target[]): Map<string, Label> {
     ? [...new Set(targets.flatMap((target) => taskOf(target) ?? []))].filter((id) => !known.has(id))
     : [];
   const past = useQueries({
-    queries: unlisted.map((id) => ({ ...taskQuery(client, id), enabled: state === "ready" })),
+    queries: unlisted.map((id) => taskQuery(session, id)),
   });
   unlisted.forEach((id, index) => {
     const { data, error } = past[index]!;

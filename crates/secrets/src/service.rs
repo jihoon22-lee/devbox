@@ -327,8 +327,20 @@ impl SecretsService {
         })
     }
     pub async fn resolve(&self, names: &[String]) -> R<BTreeMap<String, Zeroizing<Vec<u8>>>> {
+        self.resolve_checked(names, |_| Ok(true))
+            .await?
+            .ok_or_else(|| SecretsError::Unavailable.into())
+    }
+
+    /// The check and the ciphertexts must come from one database snapshot. A
+    /// revoked consumer receives no rows, even if the same names still exist.
+    pub async fn resolve_checked(
+        &self,
+        names: &[String],
+        check: impl FnOnce(&rusqlite::Transaction<'_>) -> rusqlite::Result<bool> + Send + 'static,
+    ) -> R<Option<BTreeMap<String, Zeroizing<Vec<u8>>>>> {
         if names.is_empty() {
-            return Ok(BTreeMap::new());
+            return Ok(Some(BTreeMap::new()));
         }
         if names.iter().any(|n| !valid_name(n)) {
             return Err(SecretsError::InvalidInput.into());
@@ -337,16 +349,23 @@ impl SecretsService {
         let key = key.as_ref().ok_or_else(|| self.locked_error())?;
         let id = key.id();
         let requested = names.to_vec();
-        let rows = self
+        let Some(rows) = self
             .db
             .read(move |tx| {
+                if !check(tx)? {
+                    return Ok(None);
+                }
                 requested
                     .into_iter()
                     .map(|name| Ok((name.clone(), store::get(tx, &name)?)))
                     .collect::<rusqlite::Result<Vec<_>>>()
+                    .map(Some)
             })
             .await
-            .internal("read encrypted secrets")?;
+            .internal("read encrypted secrets")?
+        else {
+            return Ok(None);
+        };
         let missing = rows
             .iter()
             .filter(|(_, v)| v.is_none())
@@ -360,7 +379,7 @@ impl SecretsService {
             let plain = Self::unseal(key, &id, &name, value.expect("present"))?;
             values.insert(name, plain);
         }
-        Ok(values)
+        Ok(Some(values))
     }
     /// Every stored value. Without one there is nothing to open, so a locked store answers too.
     pub(crate) async fn stored_values(&self) -> R<Vec<Zeroizing<Vec<u8>>>> {

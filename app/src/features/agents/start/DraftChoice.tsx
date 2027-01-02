@@ -22,7 +22,11 @@ export function DraftChoice({
   const conflicts =
     !!asked.filled &&
     !!asked.stored &&
-    (!!asked.filled.past || !!asked.filled.handover || !!asked.stored.prompt.trim());
+    (!!asked.filled.past ||
+      !!asked.filled.handover ||
+      !!asked.filled.context ||
+      !!asked.stored.context ||
+      !!asked.stored.prompt.trim());
   const [choice, setChoice] = useState<"keep" | "replace">();
   if (conflicts && !choice)
     return open ? (

@@ -76,6 +76,8 @@ pub(super) enum Message {
 
 /// What one `session/update` says, as far as it is acted on.
 pub(super) enum Update {
+    Subagent(Fields),
+    SessionMessage(Fields),
     Chunk {
         voice: Voice,
         message: Option<String>,
@@ -83,7 +85,7 @@ pub(super) enum Update {
     },
     /// `tool_call` and `tool_call_update`.
     Call(Box<ToolCall>),
-    Plan(Vec<(String, StepState)>),
+    Plan(Vec<(String, StepState)>, bool),
     Compaction {
         status: Option<String>,
         error: Option<String>,
@@ -198,19 +200,25 @@ fn update(mut fields: Fields) -> Option<Update> {
         })
     };
     match kind.as_str() {
+        "subagent_update" => Some(Update::Subagent(fields)),
+        "session_message" | "session_message_chunk" => Some(Update::SessionMessage(fields)),
         "agent_message_chunk" => chunk(Voice::Answer),
         "agent_thought_chunk" => chunk(Voice::Thinking),
         "tool_call" => Some(Update::Call(Box::new(call(&fields, true)?))),
         "tool_call_update" => Some(Update::Call(Box::new(call(&fields, false)?))),
         "plan" => {
-            let entries: Vec<Box<RawValue>> = field(&fields, "entries")?;
-            let entries = entries.iter().filter_map(|entry| {
-                let entry: Fields = read(entry)?;
-                let status: Option<String> = field(&entry, "status");
-                let state = StepState::of(status.as_deref());
-                Some((field(&entry, "content")?, state))
-            });
-            Some(Update::Plan(entries.collect()))
+            let raw: Vec<Box<RawValue>> = field(&fields, "entries")?;
+            let entries: Vec<_> = raw
+                .iter()
+                .filter_map(|entry| {
+                    let entry: Fields = read(entry)?;
+                    let status: Option<String> = field(&entry, "status");
+                    let state = StepState::of(status.as_deref());
+                    Some((field(&entry, "content")?, state))
+                })
+                .collect();
+            let intact = entries.len() == raw.len();
+            Some(Update::Plan(entries, intact))
         }
         "compaction_update" => Some(Update::Compaction {
             status: field(&fields, "status"),

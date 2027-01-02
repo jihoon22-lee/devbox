@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 import uuid
-from contextlib import nullcontext, suppress
+from contextlib import ExitStack, suppress
 from pathlib import Path
 
 
@@ -65,6 +65,58 @@ def available_memory_mb() -> int:
                 return int(parts[1]) // 1024
             raise ValueError(f'Unrecognized MemAvailable entry in {path}')
     raise ValueError(f'MemAvailable not found in {path}')
+
+def checked_memory(enforced):
+    available = available_memory_mb()
+    if not enforced and available < 2048:
+        raise ValueError(f'Memory cgroup limit unavailable and MemAvailable ({available} MiB) is below 2 GiB')
+    return available
+
+def psi(path, kind):
+    try:
+        row = next(line for line in path.read_text().splitlines() if line.startswith(kind + ' '))
+        value = float(next(field[6:] for field in row.split() if field.startswith('avg10=')))
+        return value if 0 <= value <= 100 else None
+    except (OSError, StopIteration, ValueError):
+        return None
+
+def pressure_gate(budget):
+    samples = budget['pressure'] = []
+    root = Path('/proc/pressure')
+    for index in range(2):
+        if index:
+            time.sleep(2)
+        samples.append({
+            'mem_available_mb': checked_memory(budget['memory_enforced']),
+            'cpu_some_avg10': psi(root / 'cpu', 'some'),
+            'memory_full_avg10': psi(root / 'memory', 'full'),
+            'io_full_avg10': psi(root / 'io', 'full'),
+        })
+    reasons = ['mem_available_mb'] if all(s['mem_available_mb'] < 4096 for s in samples) else []
+    for key, limit in [('memory_full_avg10', 2), ('io_full_avg10', 10)]:
+        if all(s[key] is not None and s[key] >= limit for s in samples):
+            reasons.append(key)
+    return reasons
+
+def defer(report, budget, reasons):
+    # Even contenders that could not take the verification lock share this counter.
+    state = report.parent
+    with (state / 'deferrals.json.lock').open('a+') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        path = state / 'deferrals.json'
+        counts = json.loads(path.read_text()) if path.exists() else {}
+        for key in ['total', *reasons]:
+            counts[key] = counts.get(key, 0) + 1
+        temporary = path.with_suffix('.tmp')
+        temporary.write_text(json.dumps(counts) + '\n')
+        temporary.replace(path)
+    result = {'exit_code': 75, 'budget': budget, 'deferred': reasons}
+    report.write_text(json.dumps(result) + '\n')
+    if report.name.startswith('run-'):
+        prune_run_reports(state, preserve=report)
+    print('Verification deferred: ' + ', '.join(reasons), file=sys.stderr)
+    print(f'Verification report: {report}', flush=True)
+    return 75
 
 def prune_run_reports(state: Path, keep: int = 20, preserve: Path | None = None) -> None:
     entries = []
@@ -120,7 +172,7 @@ def measure(command: list[str], report: Path, budget: dict) -> int:
     print('Verification resources: ' + json.dumps(result), flush=True)
     return result['exit_code']
 
-def supervise(command: list[str], wait=False, lock_name="lock", no_lock=False) -> int:
+def supervise(command: list[str], wait=False, lock_name="lock", no_lock=False, local=False) -> int:
     budget = {
         'packages': number('DEVBOX_VERIFY_PACKAGES', 1),
         'workers': number('DEVBOX_VERIFY_WORKERS', 2),
@@ -131,6 +183,11 @@ def supervise(command: list[str], wait=False, lock_name="lock", no_lock=False) -
         'memory_max_mb': number('DEVBOX_VERIFY_MEMORY_MAX_MB', 8192),
         'swap_max_mb': number('DEVBOX_VERIFY_SWAP_MAX_MB', 1024),
     }
+    if local:
+        budget.update(local=True, packages=1, workers=1, build_jobs=1, test_threads=1,
+                      cpus=min(2, budget['cpus']))
+        for key, cap in [('memory_high_mb', 6144), ('memory_max_mb', 8192), ('swap_max_mb', 1024)]:
+            budget[key] = min(cap, budget[key])
     if budget['memory_high_mb'] > budget['memory_max_mb']:
         raise ValueError('memory high must not exceed memory max')
     mode = os.environ.get('DEVBOX_VERIFY_CGROUP', 'auto')
@@ -143,15 +200,27 @@ def supervise(command: list[str], wait=False, lock_name="lock", no_lock=False) -
     timeout = float(os.environ.get('DEVBOX_VERIFY_WAIT_SECONDS', '3600'))
     if not 0 < timeout <= 3600:
         raise ValueError('wait deadline must be positive and at most 3600 seconds')
-    with nullcontext() if no_lock else (state / lock_name).open('a+') as lock:
+    pair = ('lock', 'windows-acceptance.lock')
+    # A local parent holds both locks, even if a nested command requests only one.
+    group = pair if lock_name in pair else (lock_name,)
+    names = group if local else (lock_name,)
+    with ExitStack() as locks:
         deadline = time.monotonic() + timeout
-        while lock is not None:
+        while not no_lock:
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                for name in names:
+                    lock = locks.enter_context((state / name).open('a+'))
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
+                locks.close()  # Never hold a partial set while waiting or reporting contention.
+                if any(os.environ.get('DEVBOX_VERIFY_PARENT_LOCK') == str(state / name) for name in group):
+                    print("Refusing a nested verification lock", file=sys.stderr)
+                    return 75
                 if not wait or time.monotonic() >= deadline:
                     print('검사 대기 초과' if wait else 'Another verification is running for this repository (including linked worktrees).', file=sys.stderr)
+                    if local:
+                        return defer(state / f'run-{uuid.uuid4().hex}.json', budget, ['lock'])
                     return 75
                 time.sleep(min(0.1, max(0, deadline - time.monotonic())))
         report = state / ('latest.json' if lock_name == 'lock' and not no_lock else f'run-{uuid.uuid4().hex}.json')
@@ -172,13 +241,21 @@ def supervise(command: list[str], wait=False, lock_name="lock", no_lock=False) -
             if not enforced and mode == 'required':
                 raise ValueError('systemd user scope unavailable; required memory limits cannot be applied')
         budget['memory_enforced'] = enforced
+        if local and not no_lock:
+            reasons = pressure_gate(budget)
+            if reasons:
+                return defer(report, budget, reasons)
+        elif not enforced:
+            checked_memory(False)
         print('Local verification budget: ' + json.dumps(budget), flush=True)
         if not enforced:
-            available = available_memory_mb()
-            if available < 2048:
-                raise ValueError(f'Memory cgroup limit unavailable and MemAvailable ({available} MiB) is below 2 GiB')
             print('Memory cgroup limit unavailable/disabled; worker, CPU affinity and priority limits remain active.', flush=True)
         environment = os.environ.copy()
+        if local:
+            environment['DEVBOX_VERIFY_LOCAL'] = '1'
+            if not no_lock:
+                environment['DEVBOX_VERIFY_PARENT_LOCK'] = str(state / lock_name)
+            environment.update({'DEVBOX_VERIFY_' + k.upper(): str(v) for k, v in budget.items() if type(v) is int})
         environment.update({
             'DEVBOX_VERIFY_MEMORY_ENFORCED': '1' if enforced else '0',
             'DEVBOX_VERIFY_WORKSPACE_CONCURRENCY': str(budget['packages']),
@@ -233,11 +310,12 @@ def main() -> int:
     if args[:1] == ['--measure']:
         return measure(args[4:], Path(args[1]), json.loads(args[2]))
     parser = argparse.ArgumentParser()
+    parser.add_argument('--local', action='store_true')
     parser.add_argument('--wait', action='store_true')
     parser.add_argument('--lock')
     parser.add_argument('--no-lock', action='store_true')
     if '--' not in args:
-        raise ValueError('usage: verify-resources.py [--wait] [--lock name | --no-lock] -- command [args...]')
+        raise ValueError('usage: verify-resources.py [--local] [--wait] [--lock name | --no-lock] -- command [args...]')
     split = args.index('--')
     options = parser.parse_args(args[:split])
     if not args[split + 1:] or (options.no_lock and (options.wait or options.lock is not None)):
@@ -245,7 +323,7 @@ def main() -> int:
     if options.lock is not None and not re.fullmatch(r'[a-z][a-z0-9-]{0,63}', options.lock):
         raise ValueError('invalid lock name')
     name = 'lock' if options.lock in (None, 'verification') else options.lock + '.lock'
-    return supervise(args[split + 1:], options.wait, name, options.no_lock)
+    return supervise(args[split + 1:], options.wait, name, options.no_lock, options.local)
 
 if __name__ == '__main__':
     try:

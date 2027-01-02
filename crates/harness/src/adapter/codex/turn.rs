@@ -1,5 +1,7 @@
 //! Turns: instructions, their start and end, failures, warnings, usage and the skills.
 
+mod quota;
+
 use super::wire::{self, ErrorInfo};
 use super::{MAX_MESSAGE, OpenItem, Pending, Phase, Session, message};
 use crate::adapter::{
@@ -49,18 +51,17 @@ fn failure(info: Option<&RawValue>) -> FailReason {
 impl wire::Turn {
     /// How it ended; `None` while it runs.
     pub(super) fn end(&self) -> Option<TurnEnd> {
-        Some(match self.status.as_str() {
-            "failed" => {
-                let error = self.error.as_ref();
-                let info = error.and_then(|error| error.codex_error_info.as_deref());
-                TurnEnd::Failed {
-                    reason: failure(info),
-                    message: error.map_or_else(String::new, |error| message(&error.message)),
-                }
-            }
-            "interrupted" => TurnEnd::Interrupted,
-            "inProgress" => return None,
-            _ => TurnEnd::Completed,
+        Some(match (self.status.as_str(), self.error.as_ref()) {
+            ("completed", None) => TurnEnd::Completed,
+            ("failed", Some(error)) => TurnEnd::Failed {
+                reason: failure(error.codex_error_info.as_deref()),
+                message: message(&error.message),
+            },
+            ("interrupted", None) => TurnEnd::Interrupted,
+            ("inProgress", _) => return None,
+            // A future status or a contradictory payload cannot certify
+            // completion, even when it came in a turn/completed envelope.
+            _ => TurnEnd::Quiet,
         })
     }
 }
@@ -254,8 +255,22 @@ impl Session {
         if self.0.turn.as_ref() != Some(&turn) {
             return;
         }
+        // Generic rate errors, spend controls and session budgets share
+        // user-facing error groups. Only this exact server code is evidence.
+        if notice.turn.status == "failed"
+            && notice
+                .turn
+                .error
+                .as_ref()
+                .and_then(|error| error.codex_error_info.as_deref())
+                .and_then(wire::read::<String>)
+                .as_deref()
+                == Some("usageLimitExceeded")
+        {
+            step.quota = Some(crate::adapter::QuotaSignal::Reached { turn: turn.clone() });
+        }
         let interrupted = notice.turn.status == "interrupted";
-        let end = notice.turn.end().unwrap_or(TurnEnd::Completed);
+        let end = notice.turn.end().unwrap_or(TurnEnd::Quiet);
         self.end_turn(step, turn, end, interrupted);
     }
 

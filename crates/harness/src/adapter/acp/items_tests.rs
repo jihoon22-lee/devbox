@@ -2,6 +2,7 @@
 
 mod ends;
 mod made;
+mod plan_progress;
 mod recorded;
 
 use super::Part;
@@ -71,7 +72,10 @@ fn files(files: Vec<ChatFile>, status: ItemStatus) -> ChatItemBody {
 }
 
 fn plan(text: &str) -> ChatItemBody {
-    ChatItemBody::Plan { text: text.into() }
+    ChatItemBody::Plan {
+        text: text.into(),
+        steps: None,
+    }
 }
 
 /// A `tool_call` that is under way.

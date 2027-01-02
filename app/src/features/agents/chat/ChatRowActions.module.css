@@ -1,0 +1,59 @@
+/* On the line above the row, so that it covers no button and hardly any text. */
+.copy {
+  display: flex;
+  gap: var(--space-1);
+  position: absolute;
+  top: calc(var(--control-sm) / -2);
+  right: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+/* The very first row has no preceding margin for the controls. Reserve
+   this space before the turn completes so that later actions don't move it. */
+[data-index="0"] > [data-row]:not([data-card]):has(> .copy) {
+  padding-block-start: calc(var(--control-sm) + 2 * var(--space-2));
+}
+[data-index="0"] > [data-row]:not([data-card]) > .copy {
+  top: var(--space-1);
+}
+/* In the corner of a card, beside its title. */
+[data-row][data-card] > .copy {
+  top: var(--space-1);
+  right: var(--space-2);
+}
+[data-row][data-card="waiting"] > .copy {
+  top: var(--space-3);
+  right: var(--space-4);
+}
+[data-row]:hover > .copy,
+[data-row]:focus-within > .copy {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  [data-row] > .copy {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+/* Replay and the other row actions must never change a virtual row's height.
+   In a narrow split, keep one line with room for the focus ring and let the
+   controls scroll horizontally without widening the log. */
+.copy:has(> button + button) {
+  width: max-content;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scroll-padding-inline: var(--space-1);
+  padding: var(--space-1);
+  margin-block-start: calc(-1 * var(--space-1));
+}
+.copy > button {
+  flex: none;
+}
+@container (width < 440px) {
+  .copy > button {
+    padding-inline: var(--space-1);
+  }
+}

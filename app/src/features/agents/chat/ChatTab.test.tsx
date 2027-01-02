@@ -232,6 +232,8 @@ describe("an_opened_conversation_can_be_written_in_at_once", () => {
   });
 
   test("a requested card keeps the focus", async () => {
+    // jsdom has no hit testing. Exercise the real permission card, not the row's error state.
+    fakeLayout();
     resetWorkbench();
     localStorage.clear();
     const { wire } = await renderAgents([chatTask("c")]);
@@ -249,6 +251,8 @@ describe("an_opened_conversation_can_be_written_in_at_once", () => {
     expect(pane()).toHaveFocus();
     await act(async () => wire.reply("agents.conversation", conversation("c", { requests: [1] })));
     await waitFor(() => expect(document.querySelector("[data-row='1']")).toHaveFocus());
+    expect(document.querySelector("[data-row='1'] [data-allow]")).toBeInTheDocument();
+    expect(screen.queryByText("이 항목을 그리지 못했습니다")).toBeNull();
     useNotifications.getState().clear();
   });
 

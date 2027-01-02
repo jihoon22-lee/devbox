@@ -10,6 +10,12 @@ import { ApiQuitDialog, useQuitGuard } from "../features/tools/api/quitGuard";
 import { useApiTabs } from "../features/tools/api/store";
 import { FakeBackend } from "../features/tools/api/test-backend";
 import { editRequest } from "../features/tools/api/test-draft";
+import { AutomationDialog } from "../features/workflows/AutomationDialog";
+import { currentId, WorkflowWire } from "../features/workflows/fixtures";
+import { WorkflowDialog } from "../features/workflows/WorkflowDialog";
+import { WorkspaceWire } from "../features/workspaces/fixtures";
+import { WorkspaceDialog } from "../features/workspaces/WorkspaceDialog";
+import { RpcProvider } from "../rpc/RpcProvider";
 import { NativeQuitPreparation } from "./NativeQuitPreparation";
 
 const mocks = vi.hoisted(() => ({
@@ -362,4 +368,198 @@ test("an untouched Save As dialog stays locked on native approval and remains us
   await cancel(7);
   expect(name).toHaveValue(original);
   expect(name).toBeEnabled();
+});
+
+const discardInput = () => screen.getByRole("button", { name: "입력 버리고 종료" });
+const change = (input: HTMLElement, value: string) => fireEvent.change(input, { target: { value } });
+
+async function workflowEditor(automatic = false) {
+  const wire = new WorkflowWire();
+  render(
+    <>
+      <NativeQuitPreparation />
+      <ApiQuitDialog />
+      <RpcProvider client={wire.client}>
+        {automatic ? (
+          <AutomationDialog task="owned" onClose={vi.fn()} />
+        ) : (
+          <WorkflowDialog close={vi.fn()} definition={currentId} />
+        )}
+      </RpcProvider>
+    </>,
+  );
+  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("quit_window_ready"));
+  const input = await screen.findByLabelText(automatic ? "보낼 고정 지시" : "워크플로 이름");
+  return { wire, input };
+}
+
+test("main asks before discarding a workflow and refuses an edit made during that review", async () => {
+  const { wire, input } = await workflowEditor();
+  change(input, "보존할 입력");
+  await prepare(7);
+  expect(mocks.prepare).not.toHaveBeenCalled();
+  expect(acknowledgements()).toEqual([]);
+  const discard = discardInput();
+  expect(screen.getByRole("button", { name: "취소" })).toHaveFocus();
+  change(input, "바뀐 입력");
+  fireEvent.click(discard);
+  await act(async () => {});
+  expect(acknowledgements()).toEqual([{ round: 7, lease: 42, safe: false }]);
+  await cancel(7);
+  expect(input).toHaveValue("바뀐 입력");
+  expect(wire.requests("workflows.save")).toHaveLength(0);
+  expect(JSON.stringify(mocks.invoke.mock.calls)).not.toContain("입력");
+});
+
+test("a scheduled time alone is an unsaved automation input on native quit", async () => {
+  const { wire } = await workflowEditor(true);
+  const time = screen.getByLabelText("이 시각부터");
+  change(time, "2030-04-15T11:20");
+  await prepare(7);
+  expect(mocks.prepare).not.toHaveBeenCalled();
+  expect(discardInput()).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "취소" }));
+  await act(async () => {});
+  expect(acknowledgements()).toEqual([{ round: 7, lease: 42, safe: false }]);
+  await cancel(7);
+  expect(time).toHaveValue("2030-04-15T11:20");
+  expect(wire.requests("workflows.grant")).toHaveLength(0);
+});
+
+test.each([false, true])("workflow input stays frozen until its own rollback, edited=%s", async (edited) => {
+  const { wire, input } = await workflowEditor();
+  const name = edited ? "보존할 입력" : wire.definition.name;
+  if (edited) change(input, name);
+  const save = screen.getByRole("button", { name: "저장 내용 확인" });
+  let finish!: (result: boolean) => void;
+  mocks.prepare.mockImplementationOnce(
+    () =>
+      new Promise<boolean>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await prepare(7);
+  if (edited) fireEvent.click(discardInput());
+  await waitFor(() => expect(mocks.prepare).toHaveBeenCalledOnce());
+  expect(acknowledgements()).toEqual([]);
+  expect(input.closest("[inert]")).not.toBeNull();
+  change(input, "늦게 도착한 입력");
+  fireEvent.click(save);
+  expect(screen.queryByRole("button", { name: "확인하고 저장" })).toBeNull();
+  await act(async () => finish(true));
+  expect(acknowledgements()).toEqual([{ round: 7, lease: 42, safe: true }]);
+  await cancel(6);
+  expect(input.closest("[inert]")).not.toBeNull();
+  change(input, "이전 요청");
+  await cancel(7);
+  expect(input.closest("[inert]")).toBeNull();
+  expect(input).toHaveValue(name);
+  change(input, "계속 편집");
+  expect(input).toHaveValue("계속 편집");
+  expect(wire.requests("workflows.save")).toHaveLength(0);
+});
+
+test("cancelling in API or document review keeps a fixed instruction available for the next attempt", async () => {
+  editRequest();
+  const { wire, input } = await workflowEditor(true);
+  change(input, "전송하지 않을 지시");
+  for (const round of [7, 8]) {
+    await prepare(round);
+    fireEvent.click(discardInput());
+    const next = await screen.findByRole("button", { name: "변경 버리고 종료" });
+    expect(input.closest("[inert]")).not.toBeNull();
+    if (round === 7) fireEvent.click(screen.getByRole("button", { name: "취소" }));
+    else {
+      mocks.prepare.mockResolvedValueOnce(false);
+      fireEvent.click(next);
+    }
+    await waitFor(() => expect(acknowledgements().at(-1)).toEqual({ round, lease: 42, safe: false }));
+    await cancel(round);
+    expect(input.closest("[inert]")).toBeNull();
+    expect(input).toHaveValue("전송하지 않을 지시");
+  }
+  expect(mocks.prepare).toHaveBeenCalledOnce();
+  expect(wire.requests("workflows.grant")).toHaveLength(0);
+  expect(JSON.stringify(mocks.invoke.mock.calls)).not.toContain("지시");
+});
+
+test("native preparation does not steal a composing input or its delayed final change", async () => {
+  const { input } = await workflowEditor(true);
+  fireEvent.compositionStart(input);
+  await prepare(7);
+  expect(acknowledgements()).toEqual([{ round: 7, lease: 42, safe: false }]);
+  await cancel(7);
+  fireEvent.compositionEnd(input);
+  await prepare(8);
+  expect(acknowledgements().at(-1)).toEqual({ round: 8, lease: 42, safe: false });
+  change(input, "한글");
+  await cancel(8);
+  await prepare(9);
+  expect(discardInput()).toBeEnabled();
+  await cancel(9);
+  expect(input).toHaveValue("한글");
+  expect(mocks.prepare).not.toHaveBeenCalled();
+});
+
+test("native quit cannot accept a pending workflow save", async () => {
+  const { wire, input } = await workflowEditor();
+  wire.hold.add("workflows.save");
+  change(input, "저장 중");
+  const review = screen.getByRole("button", { name: "저장 내용 확인" });
+  await waitFor(() => expect(review).toBeEnabled());
+  fireEvent.click(review);
+  fireEvent.click(screen.getByRole("button", { name: "확인하고 저장" }));
+  await waitFor(() => expect(wire.requests("workflows.save")).toHaveLength(1));
+  await prepare(7);
+  expect(acknowledgements()).toEqual([{ round: 7, lease: 42, safe: false }]);
+  expect(mocks.prepare).not.toHaveBeenCalled();
+  await cancel(7);
+  await act(async () => wire.close());
+  expect(input).toHaveValue("저장 중");
+  expect(wire.requests("workflows.save")).toHaveLength(1);
+});
+
+test("a manually selected workflow step requires discard even without a typed instruction", async () => {
+  const wire = new WorkflowWire();
+  wire.run.definition.steps[0]!.action = { type: "check", projectId: "a", definition: "check", agentStep: null };
+  render(
+    <>
+      <NativeQuitPreparation />
+      <RpcProvider client={wire.client}>
+        <AutomationDialog run={wire.run} onClose={vi.fn()} />
+      </RpcProvider>
+    </>,
+  );
+  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("quit_window_ready"));
+  const step = await screen.findByRole("checkbox", { name: "1. 검토 자동 실행" });
+  fireEvent.click(step);
+  await prepare(7);
+  expect(discardInput()).toBeEnabled();
+  await cancel(7);
+  expect(step).toBeChecked();
+  expect(mocks.prepare).not.toHaveBeenCalled();
+  expect(wire.requests("workflows.grant")).toHaveLength(0);
+});
+
+test("workspace edits are reviewed and kept when a later native round is cancelled", async () => {
+  const wire = new WorkspaceWire();
+  render(
+    <>
+      <NativeQuitPreparation />
+      <RpcProvider client={wire.client}>
+        <WorkspaceDialog close={vi.fn()} />
+      </RpcProvider>
+    </>,
+  );
+  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("quit_window_ready"));
+  fireEvent.click(screen.getByRole("button", { name: "새 공간" }));
+  const input = await screen.findByLabelText("공간 이름");
+  change(input, "편집하는 공간");
+  await prepare(7);
+  fireEvent.click(discardInput());
+  await waitFor(() => expect(acknowledgements()).toEqual([{ round: 7, lease: 42, safe: true }]));
+  change(input, "잠긴 동안 무시");
+  await cancel(7);
+  expect(input).toHaveValue("편집하는 공간");
+  expect(wire.requests("workspaces.save")).toHaveLength(0);
 });

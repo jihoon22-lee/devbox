@@ -66,7 +66,8 @@ time.sleep(30)"#,
         );
         let store = DpapiKeyStore::new(t.path()).with_executable(executable(t.path(), &body));
         let task = tokio::spawn(async move { store.seal(&Key::from_bytes([8; 32])).await });
-        tokio::time::timeout(Duration::from_secs(2), async {
+        // Give the interpreter the exchange budget to publish its PID under load.
+        tokio::time::timeout(Duration::from_secs(10), async {
             while !pid.is_file() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }

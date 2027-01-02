@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useInterestItems } from "../features/pins/Interests";
 import { popupOpen } from "../shell/keymap";
 import { SectionBoundary } from "../shell/SectionBoundary";
 import { Menu } from "../ui";
@@ -47,6 +48,7 @@ function FocusTaker({ version, frame }: { version?: number; frame: RefObject<HTM
 
 /** The head's own menu button. Its items follow the layout while it is open. */
 function MenuButton({ paneKey, title, kinds }: { paneKey: string; title: string; kinds: PaneKinds }) {
+  const interest = useInterestItems();
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   useWorkbench((state) => (open ? state.layout : undefined));
@@ -54,7 +56,7 @@ function MenuButton({ paneKey, title, kinds }: { paneKey: string; title: string;
     <Menu
       open={open}
       onOpenChange={setOpen}
-      items={open ? paneMenu(paneKey, kinds) : []}
+      items={open ? paneMenu(paneKey, kinds, interest) : []}
       // Back to the button. It goes with its pane, and then the active tab takes the focus.
       onCloseFocus={() => (button.current ? button.current.focus({ preventScroll: true }) : focusActiveTab())}
       trigger={
@@ -117,7 +119,8 @@ export function PaneFrame({
     () => (kind ? <Content kind={kind} target={target} /> : <CannotOpen onClose={close} />),
     [kind, target, close],
   );
-  const menu = useContextMenu((key) => paneMenu(key, kinds));
+  const interest = useInterestItems();
+  const menu = useContextMenu((key) => paneMenu(key, kinds, interest));
   useLayoutEffect(() => {
     const node = frame.current;
     return () => {

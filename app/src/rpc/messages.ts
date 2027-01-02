@@ -7,6 +7,7 @@ import { KNOWLEDGE_MESSAGES } from "./knowledgeMessages";
 import type { Entry, Message } from "./messageDetail";
 import { SOURCE_MESSAGES } from "./sourceMessages";
 import { SYSTEM_MESSAGES } from "./systemMessages";
+import { WORK_MESSAGES } from "./workMessages";
 
 export type { Message } from "./messageDetail";
 
@@ -37,6 +38,7 @@ const TABLE: Record<RpcErrorCode, Entry> = {
   ...KNOWLEDGE_MESSAGES,
   ...SOURCE_MESSAGES,
   ...SYSTEM_MESSAGES,
+  ...WORK_MESSAGES,
 };
 /**
  * A code's message as the one sentence a plain error line shows: what happened, then what to do,

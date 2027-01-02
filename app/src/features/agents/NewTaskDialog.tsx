@@ -10,6 +10,7 @@ import { usePreferences } from "../settings/preferences";
 import s from "./Agents.module.css";
 import { useBranchName } from "./BranchName";
 import { shown } from "./chat/unseen";
+import { StartReferences } from "./context/StartReferences";
 import { DelegationDialog } from "./delegation/DelegationDialog";
 import { delegationState } from "./delegation/delegationText";
 import { supportsDelegation } from "./delegation/pairs";
@@ -251,6 +252,7 @@ function NewTaskForm(props: Props & { opening: Opening; replacing: boolean }) {
                 )}
               </>
             )}
+            <StartReferences draft={draft} disabled={sending || locked} change={change} />
             <NoteNotice draft={draft} onShowEnd={showEnd} />
             <div className={s.field}>
               <label htmlFor={`${uid}-prompt`}>지시문</label>
@@ -285,7 +287,7 @@ function NewTaskForm(props: Props & { opening: Opening; replacing: boolean }) {
               sending={sending}
               missing={!!way.missing || !!wrong}
             />
-            {handover && (
+            {(handover || draft.context) && (
               <ConfirmReceiver
                 receiver={start.receiver}
                 disabled={sending || start.asking || way.asking || way.blocked || !prompt.trim()}

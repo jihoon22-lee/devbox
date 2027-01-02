@@ -3,6 +3,8 @@ use devbox_harness::{
     wire::{read_frame, write_frame},
 };
 use serde_json::{Value, json};
+#[path = "mcp_cases/delegated.rs"]
+mod modern;
 use std::{path::Path, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines},
@@ -92,7 +94,7 @@ impl Server {
         assert_eq!(reply["id"], 2);
         self.send(json!({"jsonrpc":"2.0","method":"server/discover","id":3}))
             .await;
-        assert_eq!(self.read().await["error"]["code"], -32601);
+        assert_eq!(self.read().await["error"]["code"], -32602);
         reply["result"]["tools"].as_array().expect("tools").clone()
     }
 

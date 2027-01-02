@@ -84,6 +84,7 @@ fn an_answer_can_change_a_setting() {
         },
     }));
     let work = |id: &str, command: &str, process| ChatWork {
+        can_cancel: None,
         subagent: false,
         id: id.into(),
         command: command.into(),

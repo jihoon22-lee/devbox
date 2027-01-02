@@ -1,0 +1,174 @@
+.stack,
+.grid,
+.card,
+.fields,
+.stepList,
+.editor,
+.group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  min-width: 0;
+  gap: var(--space-3);
+  overflow-wrap: anywhere;
+}
+.stack {
+  container-type: inline-size;
+  flex: none;
+}
+.stack :is(h2, h3, p, pre, ul, ol, dl, dd),
+.fields {
+  margin: 0;
+}
+.stack h2 {
+  font-size: var(--text-lg);
+}
+.stack h3 {
+  font-size: var(--text-md);
+}
+.stack small,
+.muted {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.stack [role="alert"],
+.bad {
+  color: var(--danger);
+}
+.notice {
+  color: var(--warn);
+}
+.stack pre,
+.text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+  unicode-bidi: plaintext;
+}
+.stack pre {
+  border-radius: var(--radius-sm);
+  padding: var(--space-2);
+  background: var(--bg-0);
+  font-family: inherit;
+}
+.grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+}
+.grid,
+.editor {
+  align-items: start;
+}
+.card,
+.group {
+  gap: var(--space-2);
+}
+.card {
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.card[data-pending="true"] {
+  border-inline-start: 3px solid var(--accent);
+}
+.line,
+.spread {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: var(--space-2);
+}
+.spread {
+  justify-content: space-between;
+}
+.line > *,
+.spread > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.stack button {
+  height: auto;
+  min-height: var(--control-sm);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-block: var(--space-1);
+}
+.stepList {
+  max-height: 30vh;
+  overflow-y: auto;
+  gap: var(--space-1);
+  padding: var(--space-1);
+}
+.stepList button {
+  display: grid;
+  gap: var(--space-1);
+  text-align: start;
+  justify-items: start;
+  padding: var(--space-2);
+}
+.stepList button[aria-current="step"] {
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.stack :is(label.line, summary) {
+  cursor: pointer;
+}
+.stack :is(summary, h2, h3, strong) {
+  word-break: keep-all;
+}
+.fields {
+  border: 0;
+  padding: 0;
+}
+.fields label:not(.line) {
+  display: grid;
+  gap: var(--space-1);
+}
+.fields :is(input:not([type="checkbox"]), textarea, select) {
+  background: var(--bg-0);
+  color: var(--fg);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  padding: var(--space-1) var(--space-2);
+  font: inherit;
+  min-width: 0;
+  min-height: var(--control-md);
+  max-width: 100%;
+  width: 100%;
+}
+.fields .line select {
+  flex: 1 1 10rem;
+}
+.fields textarea {
+  resize: vertical;
+}
+.fields :is(input, textarea, select):disabled {
+  opacity: 0.7;
+}
+.fields input[type="checkbox"] {
+  flex: none;
+}
+.stack details[open] > summary {
+  margin-block-end: var(--space-2);
+}
+.stack dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--text-sm);
+}
+.stack dt {
+  color: var(--fg-muted);
+}
+.stack dd {
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
+}
+@container (min-width: 44rem) {
+  .editor {
+    grid-template-columns: minmax(14rem, 1fr) minmax(0, 2fr);
+  }
+  .stepList {
+    max-height: 49vh;
+  }
+}

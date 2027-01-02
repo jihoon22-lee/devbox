@@ -137,23 +137,11 @@ impl Chat {
     }
 
     fn database(&self) -> devbox_core::Db {
-        let migrations: Vec<_> = devbox_projects::MIGRATIONS
-            .iter()
-            .chain(devbox_terminal::MIGRATIONS)
-            .chain(devbox_agents::MIGRATIONS)
-            .chain(devbox_runtime::MIGRATIONS)
-            .chain(devbox_secrets::MIGRATIONS)
-            .chain(devbox_api::MIGRATIONS)
-            .chain(devbox_webhooks::MIGRATIONS)
-            .chain(devbox_search::MIGRATIONS)
-            .chain(devbox_activity::MIGRATIONS)
-            .copied()
-            .collect();
         devbox_core::Db::open(
             &self.daemon.paths.db_path,
             &self.daemon.paths.backups_dir,
             env!("CARGO_PKG_VERSION"),
-            &migrations,
+            &devbox_daemon::migrations(),
         )
         .expect("owned DB")
     }

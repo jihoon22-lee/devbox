@@ -58,7 +58,8 @@ afterEach(() => {
 
 test("shared badges and global waiting navigation work outside agents and preserve connection search", async () => {
   const { wire, view } = await setup("/notes?gateway=ws%3A%2F%2Ffixture&renderer=dom");
-  expect(await screen.findByLabelText("주의가 필요한 에이전트 작업 3개")).toHaveAttribute("data-tone", "danger");
+  // An idle task alone adds no badge. The failure and real request both count.
+  expect(await screen.findByLabelText("주의가 필요한 에이전트 작업 2개")).toHaveAttribute("data-tone", "danger");
   expect(screen.getByRole("button", { name: "에이전트 3(입력 대기 1)" })).toBeInTheDocument();
   expect(wire.requests("agents.resources")).toHaveLength(0);
   const subscription = wire.sent.find((message) => message.topic === "agents.changed")!;
@@ -73,7 +74,7 @@ test("shared badges and global waiting navigation work outside agents and preser
     }),
   );
   expect(await screen.findByRole("button", { name: "에이전트 4(입력 대기 2)" })).toBeInTheDocument();
-  expect(screen.getByLabelText("주의가 필요한 에이전트 작업 4개")).toBeInTheDocument();
+  expect(screen.getByLabelText("주의가 필요한 에이전트 작업 3개")).toBeInTheDocument();
   fireEvent.keyDown(window, { code: "KeyJ", ctrlKey: true, shiftKey: true });
   await waitFor(() => expect(shownTask()).toBe("w"));
   // The list on the left is still the notes'.
@@ -83,8 +84,37 @@ test("shared badges and global waiting navigation work outside agents and preser
   act(() => useCommands.getState().items.get("agents.nextWaiting")!.run());
   await waitFor(() => expect(shownTask()).toBe("new-waiting"));
   act(() => useCommands.getState().items.get("agents.nextWaiting")!.run());
+  await waitFor(() => expect(shownTask()).toBe("w"));
+  await act(async () =>
+    wire.deliver({ type: "event", subId: subscription.id, rev: "3", payload: { rev: "3", id: "i" } }),
+  );
+  await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(3));
+  await act(async () =>
+    wire.reply("agents.list", {
+      rev: "3",
+      items: [task("w", "idle", 5), task("i", "idle", 6), task("f", "failed", 3), task("new-waiting", "idle", 7)],
+      inbox: [
+        {
+          id: "i",
+          parentId: null,
+          mark: "response",
+          kind: "result",
+          atMs: 6,
+          seq: null,
+          request: null,
+          requester: null,
+          untilMs: null,
+          unread: true,
+          newsId: null,
+        },
+      ],
+    }),
+  );
+  expect(await screen.findByRole("button", { name: "에이전트 4(입력 대기 0)" })).toBeInTheDocument();
+  expect(screen.getByLabelText("주의가 필요한 에이전트 작업 2개")).toBeInTheDocument();
+  act(() => useCommands.getState().items.get("agents.nextWaiting")!.run());
   await waitFor(() => expect(shownTask()).toBe("i"));
-  expect(wire.requests("agents.list")).toHaveLength(2);
+  expect(wire.requests("agents.list")).toHaveLength(3);
   expect(wire.sent.filter((m) => m.topic === "agents.changed")).toHaveLength(1);
   view.unmount();
   expect(useCommands.getState().items.has("agents.new")).toBe(false);
@@ -411,7 +441,7 @@ test("hook connection banner opens agent settings while shared data and attentio
 
 test("the attention count has its own row below the agent icon", async () => {
   await setup("/notes?renderer=dom");
-  const badge = await screen.findByLabelText("주의가 필요한 에이전트 작업 3개");
+  const badge = await screen.findByLabelText("주의가 필요한 에이전트 작업 2개");
   expect(badge.previousElementSibling).toHaveRole("button");
   expect(getComputedStyle(badge).position).not.toBe("absolute");
 });

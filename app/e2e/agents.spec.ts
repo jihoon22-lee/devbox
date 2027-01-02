@@ -41,7 +41,8 @@ test("new task → approval in terminal → idle → instruct → diff → squas
   const arrival = await page.evaluateHandle(() => ({
     at: window
       .seen(() => {
-        const task = [...document.querySelectorAll('section[aria-label="입력·지시 대기"] button')].find(
+        // Selection may hold the preparation section. The row's state and hook text stay live.
+        const task = [...document.querySelectorAll('[data-agent-list] section > [data-state="waiting"] button')].find(
           (node) => node.querySelector("strong")?.textContent === "Fix login",
         );
         return task && { root: task, text: "needs Bash", control: task };
@@ -50,10 +51,13 @@ test("new task → approval in terminal → idle → instruct → diff → squas
   }));
   const createdAt = Date.now();
   await page.getByRole("button", { name: "시작", exact: true }).click();
-  const group = page.getByRole("region", { name: "입력·지시 대기", exact: true });
-  const taskButton = group.getByRole("button").filter({ has: page.getByText("Fix login", { exact: true }) });
+  const list = page.locator("[data-agent-list]");
+  const taskButton = list
+    .locator('section > [data-state="waiting"]')
+    .getByRole("button")
+    .filter({ has: page.getByText("Fix login", { exact: true }) });
   await expect(taskButton).toBeVisible({ timeout: 10_000 });
-  await expect(group.getByText("needs Bash", { exact: true })).toBeVisible({ timeout: 2000 });
+  await expect(taskButton.getByText("needs Bash", { exact: true })).toBeVisible({ timeout: 2000 });
   const listAt = await arrival.evaluate(({ at }) => at);
   await arrival.dispose();
   if (listAt === null) throw new Error("The waiting task and its hook text did not reach the screen");
@@ -105,7 +109,15 @@ test("new task → approval in terminal → idle → instruct → diff → squas
     )
     .toEqual([{ text: "yes", delivery: "delivered" }]);
   await expect(idle).toBeVisible({ timeout: 10_000 });
-  await page.getByRole("tab", { name: "변경", exact: true }).click();
+  await detail.getByRole("button", { name: "결과 비교", exact: true }).click();
+  const comparison = page.getByRole("dialog", { name: "작업 결과 비교" });
+  await comparison.getByRole("button", { name: "선택한 작업 비교" }).click();
+  await expect(comparison.getByRole("button", { name: "Fix login 기여 기록" })).toBeVisible({ timeout: 15_000 });
+  await comparison.getByText("변경 파일", { exact: true }).click();
+  await expect(comparison.getByRole("table")).toContainText("agent.txt");
+  await comparison.getByRole("button", { name: "변경 검토" }).click();
+  await expect(comparison).toBeHidden();
+  await expect(page.getByRole("tab", { name: "변경", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("tabpanel", { name: "변경" })).toContainText("agent.txt");
   await page.getByRole("button", { name: "병합", exact: true }).click();
   await page.getByRole("menuitem", { name: "커밋 하나로 합쳐 병합", exact: true }).click();
@@ -113,8 +125,12 @@ test("new task → approval in terminal → idle → instruct → diff → squas
   const confirmation = page.getByRole("dialog", { name: "main에 병합 · 커밋 하나로 합치기 · Fix login", exact: true });
   await expect(confirmation).toContainText("HEAD");
   await confirmation.getByRole("button", { name: "main에 병합 · 커밋 하나로 합치기", exact: true }).click();
+  await expect(list.locator('section > [data-state="closed"]').getByText("Fix login", { exact: true })).toBeVisible({
+    timeout: 10_000,
+  });
+  await list.getByRole("button", { name: "정렬 재개", exact: true }).click();
   await expect(
-    page
+    list
       .getByRole("region", { name: "닫힘(24시간)", exact: true })
       .getByRole("button")
       .filter({ has: page.getByText("Fix login", { exact: true }) }),
@@ -155,4 +171,34 @@ test("grid previews select detail and the independent popout grid streams read-o
   await expect(page.locator('[data-pane-target^="agent:"][data-active]')).toContainText("Waiting one");
   expect(page.url()).toContain("gateway=");
   expect(page.url()).toContain("renderer=dom");
+});
+
+test("snooze survives reload without accepting the pending request", async ({ page, stack }) => {
+  const id = await stack.waitingAgent();
+  await page.goto(`/agents?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom`);
+  const list = page.locator("[data-agent-list]");
+  const current = list
+    .locator('section > [data-state="waiting"]')
+    .filter({ has: page.getByText("Waiting one", { exact: true }) });
+  const menu = current.getByRole("button", { name: "Waiting one 메뉴", exact: true });
+  const resume = list.getByRole("button", { name: "정렬 재개", exact: true });
+  await menu.click();
+  await page.getByRole("menuitem", { name: "30분 미루기", exact: true }).click();
+  await expect(current).toContainText("까지 미룸");
+  await resume.click();
+  const deferred = list.locator('section[aria-label="미룬 작업"]').getByRole("button", { name: "Waiting one 메뉴" });
+  await expect(deferred).toBeVisible();
+  await page.reload();
+  await expect(deferred).toBeVisible();
+  expect((await stack.rpc("agents.get", { id })).state).toBe("waiting");
+  await deferred.click();
+  await page.getByRole("menuitem", { name: "미루기 해제", exact: true }).click();
+  await expect(current).toBeVisible();
+  await expect(current).not.toContainText("까지 미룸");
+  await resume.click();
+  await expect(
+    list.locator('section[aria-label="답할 일"]').getByRole("button", { name: "Waiting one 메뉴" }),
+  ).toBeVisible();
+  await page.keyboard.press("Control+Shift+J");
+  await expect(page.locator(`[data-pane-target="agent:${id}"][data-active]`)).toBeVisible();
 });

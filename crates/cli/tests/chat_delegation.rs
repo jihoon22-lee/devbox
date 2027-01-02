@@ -1,7 +1,13 @@
 //! Only an app connection can inspect or change a conversation's delegation.
+#[path = "chat_delegation/again.rs"]
+mod again;
 #[path = "mcp_cases/support.rs"]
 mod mcp_support;
+#[path = "chat_delegation/pairs.rs"]
+mod pairs;
 mod support;
+#[path = "chat_delegation/workflow.rs"]
+mod workflow;
 
 use devbox_cli::client::Client;
 use devbox_protocol::message::ClientKind;

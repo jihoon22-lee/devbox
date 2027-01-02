@@ -61,6 +61,7 @@ export function McpPanel({ roots }: { roots: RootChoice[] }) {
   const [headers, setHeaders] = useKept<Row[]>("mcp.headers", []);
   const [verify, setVerify] = useKept("mcp.verify", true);
   const [notice, setNotice] = useState<string>();
+  const [loading, setLoading] = useState(false);
   const [confirm, setConfirm] = useState<{ params: McpConnect; cwd: string } | null>(null);
 
   const file = profile.file;
@@ -86,7 +87,7 @@ export function McpPanel({ roots }: { roots: RootChoice[] }) {
   const empty = !transport || (transport.kind === "stdio" ? !transport.command || noCwd : !transport.url);
 
   function request() {
-    if (!transport || blocked || empty) return;
+    if (!transport || blocked || empty || loading || live || confirm) return;
     const p = variables(transport);
     if ("blocked" in p) return setNotice(p.blocked);
     setNotice(undefined);
@@ -99,9 +100,16 @@ export function McpPanel({ roots }: { roots: RootChoice[] }) {
     else void mcp.connect(params);
   }
 
-  async function open(root: CollectionRoot, path: string) {
+  async function loadProfile(read: () => Promise<unknown>) {
+    if (loading || confirm) return;
     mcp.close();
-    await profile.load(root, path);
+    setNotice(undefined);
+    setLoading(true);
+    try {
+      await read();
+    } finally {
+      setLoading(false);
+    }
   }
 
   const state = mcp.state;
@@ -109,19 +117,37 @@ export function McpPanel({ roots }: { roots: RootChoice[] }) {
   return (
     <section className={s.pane} aria-label="MCP" data-live={live || undefined}>
       <p>외부 MCP 서버에 연결해 도구·리소스·프롬프트를 시험합니다.</p>
-      <ProfileFiles roots={roots} suffix={MCP_FILE_SUFFIX} label="MCP 파일" onOpen={(r, p) => void open(r, p)} />
-      {file && transport && (
+      <fieldset className={s.mcpFields} disabled={loading || confirm !== null}>
+        <ProfileFiles
+          roots={roots}
+          suffix={MCP_FILE_SUFFIX}
+          label="MCP 파일"
+          onOpen={(r, p) => void loadProfile(() => profile.load(r, p))}
+        />
+      </fieldset>
+      {file && (
         <div>
           <p className={s.muted}>
             {file.path}
-            <Button size="sm" variant="ghost" onClick={profile.clear}>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={loading || confirm !== null}
+              onClick={() => {
+                mcp.close();
+                profile.clear();
+                setNotice(undefined);
+              }}
+            >
               파일 닫기
             </Button>
           </p>
-          <pre className={s.mono} aria-label={transport.kind === "stdio" ? "실행할 명령" : "연결 주소"}>
-            {commandLine(transport)}
-          </pre>
-          {transport.kind === "stdio" && <RunDetails transport={transport} cwd={cwdShown} />}
+          {transport && (
+            <pre className={s.mono} aria-label={transport.kind === "stdio" ? "실행할 명령" : "연결 주소"}>
+              {commandLine(transport)}
+            </pre>
+          )}
+          {transport?.kind === "stdio" && <RunDetails transport={transport} cwd={cwdShown} />}
         </div>
       )}
       {file && noCwd && (
@@ -133,7 +159,7 @@ export function McpPanel({ roots }: { roots: RootChoice[] }) {
         <Banner
           tone="warn"
           actions={
-            <Button size="sm" onClick={() => void profile.review()}>
+            <Button size="sm" disabled={loading} onClick={() => void loadProfile(profile.review)}>
               검토하고 사용
             </Button>
           }
@@ -142,15 +168,17 @@ export function McpPanel({ roots }: { roots: RootChoice[] }) {
         </Banner>
       )}
       {!file && (
-        <McpDraftForm
-          kind={kind}
-          onKind={setKind}
-          stdio={{ command, setCommand, argsText, setArgsText, cwd, setCwd, env, setEnv }}
-          http={{ url, setUrl, headers, setHeaders, verify, setVerify }}
-        />
+        <fieldset className={s.mcpFields} disabled={live || loading || confirm !== null} aria-label="MCP 연결 설정">
+          <McpDraftForm
+            kind={kind}
+            onKind={setKind}
+            stdio={{ command, setCommand, argsText, setArgsText, cwd, setCwd, env, setEnv }}
+            http={{ url, setUrl, headers, setHeaders, verify, setVerify }}
+          />
+        </fieldset>
       )}
       <div className={s.bar}>
-        <Button variant="primary" disabled={blocked || empty || live} onClick={request}>
+        <Button variant="primary" disabled={blocked || empty || live || loading || confirm !== null} onClick={request}>
           연결 열기
         </Button>
         {live && <Button onClick={mcp.close}>연결 닫기</Button>}
@@ -179,13 +207,28 @@ export function McpPanel({ roots }: { roots: RootChoice[] }) {
           {state.status === "connecting" && "연결 중…"}
           {state.status === "ready" &&
             state.server &&
-            `연결됨: ${state.server.name} ${state.server.version} (MCP ${state.server.protocol})`}
+            `연결됨: ${state.server.name} ${state.server.version} (MCP ${state.server.protocol} · ${state.server.protocol === "2026-07-28" ? "요청별 협상" : "연결 시 초기화"})`}
           {state.status === "closed" && "연결이 끝났습니다."}
         </p>
       )}
       {state?.failure && <Banner tone="danger">{failureText(state.failure)}</Banner>}
       {/* Once ready, what was listed and answered stays readable after the connection ends. */}
-      {state?.server && <McpCatalog key={mcp.connection} scope={mcp.connection} state={state} send={mcp.send} />}
+      {state && state.interrupted.length > 0 && (
+        <Banner tone="warn">
+          이전 연결에서 실행 여부 확인 필요 · {state.interrupted.join(", ")}. 서버에서 결과를 먼저 확인하세요.
+        </Banner>
+      )}
+      {state?.server && (
+        <McpCatalog
+          views={mcp.views}
+          target={mcp.target}
+          key={mcp.connection}
+          scope={mcp.connection}
+          state={state}
+          send={mcp.send}
+          cancel={mcp.cancel}
+        />
+      )}
       <ConfirmDialog
         open={confirm !== null}
         title="MCP 서버 실행"
@@ -231,10 +274,10 @@ function ConfirmBody({ params, cwd }: { params: McpConnect; cwd: string }) {
   return (
     <div>
       <pre className={s.mono}>{commandLine(shown)}</pre>
-      <p>작업 폴더: {cwd}</p>
+      <p>{`작업 폴더: ${cwd}`}</p>
       <p>환경 변수:</p>
       <pre className={s.mono}>{env.length ? env.join("\n") : "(없음)"}</pre>
-      <p>출처: {params.source.kind === "file" ? `파일 ${params.source.path}` : "직접 입력"}</p>
+      <p>{`출처: ${params.source.kind === "file" ? `파일 ${params.source.path}` : "직접 입력"}`}</p>
     </div>
   );
 }

@@ -18,6 +18,10 @@ import type { ChatStatus } from "./chatStatus";
 import { towardValue } from "./settingView";
 import { toolText } from "./toolText";
 
+export function completeAnswer(body: Extract<ChatItemBody, { kind: "answer" }>) {
+  return [body.text, ...body.questions.map((asked) => asked.label || asked.name)].filter(Boolean).join("\n");
+}
+
 /** Code units of an open text that are drawn. */
 export const TAIL = 64 * 1024;
 
@@ -183,6 +187,16 @@ export function statusText(
       title: `${SETTING[key]}을 ${towardValue(chat, key, value)} 바꾸지 못했습니다${message ? `: ${message}` : ""}`,
       // The daemon sends nothing until then.
       next: "보내려면 다른 값을 고르거나 [변경 취소]를 누르세요.",
+    };
+  }
+  if (row === 4 && chat?.needsNewTask) {
+    const failure = chat.failure ? failureText(chat.failure, at.tool) : { title: failureLabel(at.reason, true) };
+    const uncertain = chat.process === "unknown" && (!chat.failure || chat.failure.type === "start");
+    const main = at.popout ? "[주 창에서 열기]를 누른 뒤 " : "";
+    return {
+      ...failure,
+      title: uncertain ? "대화가 시작됐는지 확인할 수 없습니다" : failure.title,
+      next: `먼저 작업 상태를 확인하세요. ${main}[같은 지시로 새 작업]을 눌러 작업 폴더와 설정을 다시 검토하고 승인하세요.`,
     };
   }
   if (row === 4)

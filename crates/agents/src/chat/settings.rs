@@ -119,7 +119,7 @@ pub(super) fn held(record: &ChatRecord) -> bool {
 }
 
 /// Whether a change waits for the user's answer about the folder.
-pub(super) fn asks_trust(record: &ChatRecord) -> bool {
+pub(crate) fn asks_trust(record: &ChatRecord) -> bool {
     record.pending.iter().any(|row| row.asks_trust)
 }
 
@@ -432,6 +432,9 @@ pub(super) fn configure(
 ) -> std::result::Result<(), Refusal> {
     same_generation(chat, p.generation)?;
     let record = &mut chat.record;
+    if record.needs_new_task() {
+        return Err(AgentsError::ResumeUnavailable.into());
+    }
     if record.process == ChatProcess::Unknown {
         return Err(AgentsError::OldProcess {}.into());
     }

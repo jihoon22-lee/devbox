@@ -8,23 +8,11 @@ use std::{
 impl TestDaemon {
     /// Read only this fixture's persisted launch, never bypass hook correlation.
     pub async fn agent_launch(&self, id: &str) -> String {
-        let migrations = devbox_projects::MIGRATIONS
-            .iter()
-            .chain(devbox_terminal::MIGRATIONS)
-            .chain(devbox_agents::MIGRATIONS)
-            .chain(devbox_runtime::MIGRATIONS)
-            .chain(devbox_secrets::MIGRATIONS)
-            .chain(devbox_api::MIGRATIONS)
-            .chain(devbox_webhooks::MIGRATIONS)
-            .chain(devbox_search::MIGRATIONS)
-            .chain(devbox_activity::MIGRATIONS)
-            .copied()
-            .collect::<Vec<_>>();
         let db = devbox_core::Db::open(
             &self.paths.db_path,
             &self.paths.backups_dir,
             env!("CARGO_PKG_VERSION"),
-            &migrations,
+            &devbox_daemon::migrations(),
         )
         .expect("owned DB");
         let id = id.to_owned();

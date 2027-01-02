@@ -7,6 +7,7 @@ import {
   begin,
   chatUrl,
   composer,
+  incomingChat,
   log,
   openChat,
   popOut,
@@ -28,7 +29,6 @@ import { losing, pressEnter, pressTooSoon } from "./twoWindows";
 
 // Each is one long way through the screen, with a stack of its own.
 test.describe.configure({ mode: "parallel" });
-
 const { step } = test;
 /** What nobody sees: the browser puts text on whole pixels. */
 const PIXEL = 1;
@@ -323,17 +323,17 @@ for (const tool of CHAT_TOOLS) {
 
     const asked = [first, second, "ask"];
     await step("another task in the middle of a syllable", async () => {
-      await begin(stack, tool, other, "two", "hello");
-      await taskRow(page, "two").waitFor();
+      const two = await incomingChat(page, "one", "two", (title) => begin(stack, tool, other, title, "hello"));
       const ime = new Ime(page, await page.context().newCDPSession(page));
       await composer(page).focus();
       await ime.type("한글 지시 ");
       await ime.type("끝", { finish: false });
       await ime.enter("passes", { ctrl: true });
-      await taskRow(page, "two").click();
+      await two.select();
       await answered(page, "hello");
       expect(await composerText(page)).toBe("");
       await taskRow(page, "one").click();
+      await expect(taskRow(page, "one")).toHaveAttribute("aria-current", "true");
       await log(page).getByText("echo: ask", { exact: true }).waitFor();
       const whole = "한글 지시 끝";
       const outcome = async () => {

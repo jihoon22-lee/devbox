@@ -371,9 +371,24 @@ test("a deletion strips cached history before refresh and invalidates open clean
     pageParams: [null],
   });
   client.setQueryData(cleanupKey, { branches: ["old"] });
+  const detailKeys = (id: string) => [
+    ["agents.plan", { id, source: "user", version: null }],
+    ["agents.plan", { id, source: "tool", version: 7 }],
+    ["agents.outline", { id, before: 77 }],
+    ["agents.outline", { id, before: null }],
+    ["agents.criteria", { id }],
+    ["agents.pin_detail", { kind: "task", id }],
+  ];
+  for (const queryKey of [...detailKeys("purge"), ...detailKeys("keep")])
+    client.setQueryData(queryKey, { label: "selected" });
+  const pin = ["agents.pin_detail", { kind: "run", id: "purge" }];
+  client.setQueryData(pin, { label: "different owner" });
   await tell(wire, ["purge"]);
   expect(client.getQueryData(key)).toMatchObject({ pages: [{ items: [{ id: "keep" }] }] });
   expect(client.getQueryState(cleanupKey)?.isInvalidated).toBe(true);
+  for (const queryKey of detailKeys("purge")) expect(client.getQueryData(queryKey)).toBeUndefined();
+  for (const queryKey of detailKeys("keep")) expect(client.getQueryData(queryKey)).toEqual({ label: "selected" });
+  expect(client.getQueryData(pin)).toEqual({ label: "different owner" });
 });
 
 test("notice-only tasks are checked on reconnect and deleted notices stay gone after late deliveries", async () => {

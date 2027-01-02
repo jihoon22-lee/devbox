@@ -330,6 +330,10 @@ export const AGENT_MESSAGES: Messages<Domain> = {
   },
   "agents.preset_name_taken": { title: "같은 이름의 시작 프로필이 있습니다", action: "다른 이름을 쓰세요." },
   "agents.preset_changed": { title: "다른 창에서 이 시작 프로필을 바꿨습니다", action: "다시 열어 확인하세요." },
+  "agents.pin_limit": {
+    title: "관심 대상은 32개까지 고정할 수 있습니다.",
+    action: "더 이상 보지 않는 대상의 고정을 해제하세요.",
+  },
   "agents.preset_limit": {
     title: "시작 프로필은 50개까지 저장할 수 있습니다",
     action: "쓰지 않는 것을 지우세요.",
@@ -342,6 +346,10 @@ export const AGENT_MESSAGES: Messages<Domain> = {
   "agents.not_chat": { title: "대화로 시작한 작업이 아닙니다", action: "터미널에서 이어 가세요." },
   "agents.not_in_project": { title: "프로젝트에서 시작한 작업이 아니라 이 동작을 쓸 수 없습니다." },
   "agents.no_base_branch": { title: "기준 브랜치가 없는 작업이라 이 동작을 쓸 수 없습니다." },
+  "agents.secrets_locked": {
+    title: "참고 자료에서 비밀 값을 확인하지 못했습니다.",
+    action: "설정의 [비밀]에서 잠금을 풀고 다시 시도하세요.",
+  },
   "agents.list_changed": { title: "목록을 읽는 동안 작업이 바뀌었습니다.", action: "목록을 다시 확인해 주세요." },
   "agents.project_trust_required": {
     title: "프로젝트 명령 실행 승인이 필요합니다.",

@@ -33,6 +33,9 @@ while True:
     if mid is None:
         continue
     params = msg.get("params") or {}
+    if method == "server/discover":
+        out({"jsonrpc":"2.0","id":mid,"error":{"code":-32602,"message":"initialize first"}})
+        continue
     if method == "initialize":
         res = {"protocolVersion": os.environ.get("FIXTURE_PROTOCOL", "2025-06-18"), "capabilities": {"tools": {}},
                "serverInfo": {"name": os.environ.get("FIXTURE_NAME", "fixture"), "version": "1.0"}}
@@ -193,6 +196,11 @@ async fn handle(
     let auth = header(&req, "authorization");
     let session = header(&req, "mcp-session-id");
     let protocol = header(&req, "mcp-protocol-version");
+    let routing = serde_json::json!({
+        "method":header(&req,"mcp-method"),"name":header(&req,"mcp-name"),
+        "tenant":header(&req,"mcp-param-tenant"),"count":header(&req,"mcp-param-count"),
+        "flag":header(&req,"mcp-param-flag"),"optional":header(&req,"mcp-param-optional"),
+    });
     let body = req
         .into_body()
         .collect()
@@ -294,6 +302,13 @@ async fn handle(
             let Some(id) = msg.get("id").cloned() else {
                 return reply(202, "", String::new());
             };
+            if query.starts_with("modern") {
+                return modern(&query,msg,routing).await;
+            }
+            if msg["method"]=="server/discover" {
+                return reply(400,"application/json",serde_json::json!({"jsonrpc":"2.0","id":id,
+                    "error":{"code":-32601,"message":"not initialized"}}).to_string());
+            }
             let mut result = match msg["method"].as_str() {
                 Some("initialize") => serde_json::json!({
                     "protocolVersion": "2025-06-18",
@@ -334,6 +349,70 @@ async fn handle(
         }
         _ => reply(404, "", String::new()),
     }
+}
+
+async fn modern(
+    query: &str,
+    msg: serde_json::Value,
+    routing: serde_json::Value,
+) -> hyper::Response<Full<Bytes>> {
+    use serde_json::json;
+    let id = &msg["id"];
+    let method = msg["method"].as_str().unwrap_or("");
+    let name = msg["params"]["name"].as_str().unwrap_or("");
+    let mut rpc = json!({"jsonrpc":"2.0","id":id});
+    let cached = json!({"ttlMs":0,"cacheScope":"private","resultType":"complete"});
+    if method == "server/discover" && query == "modern-error" {
+        rpc["error"] =
+            json!({"code":-32022,"message":"version","data":{"supported":["2099-01-01"]}});
+        return reply(400, "application/json", rpc.to_string());
+    }
+    if method != routing["method"].as_str().unwrap_or("")
+        || !msg["params"]["_meta"]["io.modelcontextprotocol/clientCapabilities"].is_object()
+    {
+        return reply(400, "", String::new());
+    }
+    let result = match method {
+        "server/discover" => {
+            let mut info = cached;
+            info["supportedVersions"] = json!(["2026-07-28"]);
+            info["capabilities"] = json!({"tools":{}});
+            info
+        }
+        "tools/list" => {
+            let mut tools = cached;
+            tools["tools"] = json!([
+                {"name":"echo","inputSchema":{"type":"object","properties":{
+                    "scope":{"type":"object","properties":{"tenant.id":{"type":"string","x-mcp-header":"Tenant"}}},
+                    "count":{"type":"integer","x-mcp-header":"Count"},
+                    "flag":{"type":"boolean","x-mcp-header":"Flag"},
+                    "opt":{"type":"string","x-mcp-header":"Optional"}}}},
+                {"name":"forged","inputSchema":{"type":"object","properties":{"n":{"type":"number","x-mcp-header":"Count"}}}}
+            ]);
+            tools
+        }
+        "tools/call" => {
+            match query {
+                "modern-wait" if name == "echo" => {
+                    tokio::time::sleep(std::time::Duration::from_secs(20)).await
+                }
+                "modern-auth" => return reply(401, "", String::new()),
+                "modern-lost" => return reply(200, "text/event-stream", ": heartbeat\n\n".into()),
+                "modern-partial" | "modern-sse" => {
+                    rpc["result"] = json!({"resultType":"complete","content":[]});
+                    let end = if query == "modern-sse" { "\n" } else { "" };
+                    return reply(200, "text/event-stream", format!("data: {rpc}\n{end}"));
+                }
+                "modern-empty" => return reply(200, "application/json", String::new()),
+                "modern-id" => rpc["id"] = json!(id.as_i64().unwrap_or(1) + 1),
+                _ => {}
+            }
+            json!({"resultType":"complete","content":[],"headers":routing})
+        }
+        _ => return reply(404, "", String::new()),
+    };
+    rpc["result"] = result;
+    reply(200, "application/json", rpc.to_string())
 }
 
 impl McpHttp {

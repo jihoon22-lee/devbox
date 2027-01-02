@@ -4,6 +4,7 @@ import { useRpcSession } from "../../../rpc/RpcProvider";
 import type { StartSource } from "../../../shell/startSource";
 import { scopeOf, useCurrentProject } from "../../projects/store";
 import { useParts, wasDeleted } from "../chat/parts/parts";
+import { forNewTask } from "../criteria/model";
 import type { AgentDraft } from "../ui";
 import {
   acceptStoredStart,
@@ -14,6 +15,7 @@ import {
   type StartDraft,
   sameStart,
   saveStart,
+  startOrigin,
   useStartDraft,
 } from "./startDraft";
 import { defaultPlace, placeWithoutShell, unknownFolder } from "./startPlace";
@@ -41,6 +43,7 @@ function firstDraft({ stored, filled, source }: Opening) {
     branch: null,
     ...(filled?.kind ? { path: "", projectId: null } : {}),
     ...filled,
+    ...(filled?.criteria && { criteria: forNewTask(filled.criteria) }),
     ...(filled?.mode ? { modeFilled: true } : {}),
     prompt: filled?.prompt ?? "",
   };
@@ -57,13 +60,13 @@ export function useStartForm(opening: Opening, replacing: boolean) {
   const stored = useRef(!!opening.stored);
   const base = useRef(opening.base);
   const [conflict, setConflict] = useState<StartDraft>();
-  const id = draft.past?.task ?? "";
+  const id = startOrigin(draft) ?? "";
   const deleted = useParts(() => !!id && wasDeleted(id));
-  const source = useRpcQuery("agents.get", { id }, { enabled: !!id && !deleted });
+  const source = useRpcQuery("agents.get", { id }, { enabled: !!draft.past && !!id && !deleted });
   const gone = deleted || source.error?.code === "agents.not_found" || source.error?.code === "agents.task_deleted";
   const ownsDraft = (ask = true) => {
-    const { past } = latest.current;
-    if (past && wasDeleted(past.task)) return false;
+    const origin = startOrigin(latest.current);
+    if (origin && wasDeleted(origin)) return false;
     const saved = readStart();
     if (!saved || sameStart(saved, base.current)) return true;
     if (ask) setConflict(saved);
@@ -155,7 +158,7 @@ export function useStartForm(opening: Opening, replacing: boolean) {
   );
   // biome-ignore lint/correctness/useExhaustiveDependencies: The new draft belongs to the user even if its source was deleted elsewhere.
   useLayoutEffect(() => {
-    if (!id || !gone || latest.current.past?.task !== id) return;
+    if (!id || !gone || startOrigin(latest.current) !== id) return;
     forgetStart(new Set([id]));
     lookup.current++;
     setAsking(0);

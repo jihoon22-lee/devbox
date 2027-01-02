@@ -343,6 +343,114 @@ async fn what_the_user_reads_is_a_use() {
 }
 
 #[tokio::test]
+async fn an_approved_future_follow_up_keeps_the_idle_actor_open_only_until_revoked() {
+    future_follow_up(true).await;
+}
+
+#[tokio::test]
+async fn an_unconnected_actor_does_not_inherit_another_daemons_future_follow_up() {
+    future_follow_up(false).await;
+}
+
+async fn future_follow_up(connected: bool) {
+    use devbox_workflows::*;
+    let f = Fixture::new();
+    let (mut actor, _sender, _) = conversation(&f, |_| ()).await;
+    let mut host = hosted(&f, &mut actor, true, true).await;
+    f.svc
+        .db
+        .write(|tx| tx.execute_batch(MIGRATIONS[0].sql))
+        .await
+        .expect("workflow schema");
+    let store = WorkflowStore::new(f.svc.db.clone(), f.svc.hub.clone());
+    let now = crate::service::now_ms();
+    let at = now + 2 * 60 * 60 * 1000;
+    let id = uuid::Uuid::new_v4().to_string();
+    let definition = WorkflowDefinition {
+        id: id.clone(),
+        version: 1,
+        name: "fixture".into(),
+        steps: vec![WorkflowStep {
+            id: "follow".into(),
+            label: "owned".into(),
+            needs: vec![],
+            action: WorkflowAction::FollowUp {
+                task: "a".into(),
+                instruction: "review".into(),
+                share: vec![],
+            },
+        }],
+    };
+    let binding = WorkflowBinding {
+        step: "follow".into(),
+        marker: "a".repeat(64),
+        project_id: None,
+        path: None,
+        branch: None,
+        profile: None,
+        model: None,
+        permission: None,
+        detail: "fixture".into(),
+    };
+    let preview = AutomationPreview {
+        run: new_run(id.clone(), definition, vec![binding], now),
+        request: AutomationRequest {
+            id,
+            scope: AutomationScope::Task {
+                task: "a".into(),
+                instruction: "review".into(),
+                trigger: AutomationTrigger::AtTime {},
+            },
+            expires_ms: at + 60 * 60 * 1000,
+            not_before_ms: Some(at),
+            max_calls: 1,
+            allow_transfer: false,
+        },
+        observation: AutomationObservation {
+            key: "b".repeat(64),
+            point: at,
+            detail: "future".into(),
+        },
+        expect: "c".repeat(64),
+        now_ms: now,
+    };
+    let grant = store
+        .approve(preview, "daemon".into(), now)
+        .await
+        .expect("approved");
+    if !connected {
+        actor.rest().await;
+        assert_eq!(stands(&f).await, (ChatProcess::Off, true));
+        return;
+    }
+    assert!(f.svc.connect_workflow_daemon("daemon"));
+    assert!(!f.svc.connect_workflow_daemon("another"));
+    assert!(actor.rests_at().is_some_and(|at| at <= Instant::now()));
+    actor.rest().await;
+    assert_eq!(stands(&f).await, (ChatProcess::On, false));
+    assert!(
+        host.lines.try_recv().is_err(),
+        "no close and no early instruction"
+    );
+    store
+        .revoke(
+            RevokeAutomation {
+                id: grant.id,
+                expect: grant.version,
+            },
+            crate::service::now_ms(),
+        )
+        .await
+        .expect("revoked");
+    actor.rest().await;
+    let line = soon(host.lines.recv())
+        .await
+        .expect("close after revocation");
+    assert!(line.contains("\"close\""), "{line}");
+    assert_eq!(stands(&f).await, (ChatProcess::Off, true));
+}
+
+#[tokio::test]
 async fn without_one_the_same_tool_is_ended() {
     let f = Fixture::new();
     let (mut actor, _sender, _) = conversation(&f, |_| ()).await;

@@ -11,6 +11,7 @@ import { resetWorkbench, useWorkbench } from "../../workbench/store";
 import { ProjectWire } from "../projects/test-wire";
 import { AgentCommands } from "./AgentCommands";
 import { feedOf } from "./chat/feed";
+import { useRequested } from "./chat/requested";
 import { StatusLine } from "./chat/StatusLine";
 import { offerStop } from "./chat/stop";
 import type { AgentTask, ToolProfile } from "./model";
@@ -100,7 +101,7 @@ test("commands_are_the_same_in_three_places", () => {
   render(commands());
   const stop = receiveMainNavigation(vi.fn(), vi.fn());
   try {
-    expect(labels()).toEqual(["새 에이전트 작업", "다음 입력 대기"]);
+    expect(labels()).toEqual(["새 에이전트 작업", "다음 요청이나 새 결과"]);
     expect(inPopout).toEqual(labels());
     named.forEach((id, index) => {
       const sent = requests.slice(index * 2, index * 2 + 2);
@@ -157,7 +158,13 @@ test("switching to a popout removes task commands atomically and returning resto
     view.rerender(commands(forward));
     expect(published).toEqual([globals]);
     view.rerender(commands());
-    expect(published).toEqual([globals, [...globals, "agents.open.a"]]);
+    expect(published).toEqual([
+      globals,
+      [...globals, "agents.workspaces", "agents.workflows", "agents.connections", "agents.open.a"],
+    ]);
+    expect(items().get("agents.workspaces")?.label).toBe("공동 작업 공간");
+    expect(items().get("agents.workflows")?.label).toBe("워크플로");
+    expect(items().get("agents.connections")?.label).toBe("외부 에이전트");
     expect(items().get("agents.open.a")?.label).toBe("작업으로 이동: 변경 · Codex · 입력 대기");
     items().get("agents.open.a")!.run();
     expect(opened()).toBe("a");
@@ -183,7 +190,7 @@ test.each([500, 1000])("one task change publishes one complete list of %i and re
     data.tasks = [task("0", "running", 2), ...data.tasks.slice(1)];
     view.rerender(commands());
     expect(published).toHaveLength(1);
-    expect(published[0]).toBe(count + 35);
+    expect(published[0]).toBe(count + 38);
     expect(before.get("agents.open.0")?.label).toContain("다음 지시 대기");
     expect(items().get("agents.open.0")?.label).toContain("실행 중");
     for (const [id, command] of before) {
@@ -194,7 +201,7 @@ test.each([500, 1000])("one task change publishes one complete list of %i and re
     items().get("agents.open.1")?.run();
     expect(opened()).toBe("1");
     view.unmount();
-    expect(published).toEqual([count + 35, 30]);
+    expect(published).toEqual([count + 38, 30]);
   } finally {
     off();
   }
@@ -248,6 +255,9 @@ test("task order drives keyboard selection, keeping unrelated commands on either
     "chat.stop",
     "agents.history",
     "agents.import",
+    "agents.workspaces",
+    "agents.workflows",
+    "agents.connections",
     "agents.open.c",
     "agents.open.a",
     "agents.open.d",
@@ -271,6 +281,9 @@ test("StrictMode keeps the last duplicate and never replaces or removes a newer 
     "chat.stop",
     "agents.history",
     "agents.import",
+    "agents.workspaces",
+    "agents.workflows",
+    "agents.connections",
     "agents.open.a",
     "agents.open.b",
   ]);
@@ -346,7 +359,9 @@ test("a new task before the selected terminal action does not change what Enter 
   useCommands.getState().register({ id: "term.new", label: "새 터미널", run: create });
   useCommands.getState().register({ id: "term.popout", label: "터미널을 새 창으로", run: popout });
   const { select, selected } = palette();
-  for (let i = 0; i < 6; i++) select("ArrowDown");
+  const position = ids().indexOf("term.popout");
+  expect(position).toBeGreaterThan(0);
+  for (let i = 0; i < position; i++) select("ArrowDown");
   expect(selected()).toHaveTextContent("터미널을 새 창으로");
   data.tasks = [task("a")];
   view.rerender(commands());
@@ -545,4 +560,26 @@ describe("[중단] by its key and from the palette", () => {
     expect(key(shell)).toBe(true);
     expect(stop).not.toHaveBeenCalled();
   });
+});
+
+test("the shortcut targets the live request position even when another sibling was notified", () => {
+  data.tasks = [
+    {
+      ...chatTask("a", "waiting"),
+      attention: { kind: "input", atMs: 4, seq: 1, request: 21, message: "새 권한 확인" },
+    },
+  ];
+  function Position() {
+    const row = useRequested("a");
+    return <output>{row?.position}</output>;
+  }
+  render(
+    <>
+      {commands()}
+      <Position />
+    </>,
+  );
+  fireEvent.keyDown(window, { code: "KeyJ", ctrlKey: true, shiftKey: true });
+  expect(screen.getByText("21")).toBeInTheDocument();
+  act(() => resetWorkbench());
 });

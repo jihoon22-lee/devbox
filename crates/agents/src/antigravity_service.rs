@@ -2,6 +2,7 @@
 //! its hooks, and the folder's removal with the work folder.
 use crate::{
     antigravity::{self, HookEvent},
+    events::Announcement,
     model::{AgentEventParams, AgentTask, AgentsError},
     profile::{Hooks, ToolProfile},
     service::{AgentsService, Result, apply_event, now_ms},
@@ -107,6 +108,7 @@ impl AgentsService {
             return Ok(unchanged());
         };
         let report = antigravity::report(&p.payload);
+        let notice = Announcement::Normal;
         let refused = report
             .as_ref()
             .and_then(|report| crate::limits::identity(&report.conversation).err());
@@ -115,7 +117,7 @@ impl AgentsService {
                 crate::first_instruction::cancel(task, now_ms())
             };
             let (done, _) = self
-                .update_bound(&p.agent_id, Some(launch), false, cancel)
+                .update_bound(&p.agent_id, Some(launch), notice, cancel)
                 .await?;
             return refused.map_or(Ok(done), Err);
         };
@@ -129,7 +131,7 @@ impl AgentsService {
         // What the report did to the task's session, for the log once the write is in.
         let session = Arc::new(std::sync::Mutex::new(None));
         let said = session.clone();
-        let update = self.update_bound(&p.agent_id, Some(launch), false, move |task, binding| {
+        let update = self.update_bound(&p.agent_id, Some(launch), notice, move |task, binding| {
             let say = |what: &'static str, changed: bool| {
                 if changed {
                     *said.lock().unwrap_or_else(|e| e.into_inner()) = Some(what);

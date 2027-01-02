@@ -1,9 +1,32 @@
+import type { RpcError } from "../../rpc/client";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
+import { useStartSource } from "../../shell/startSource";
 import { usePageVisible } from "../../shell/visibility";
+import { usePane } from "../../workbench/pane";
 import { useAgentData } from "./AgentData";
+import { useDeleted } from "./history/deleted";
+import type { AgentTask } from "./model";
 import { useAgentsUi } from "./ui";
 
 const STATS_MS = 10_000;
+
+/** The loading pane and the detail must offer the same folder to a new task or terminal. */
+export function useTaskSource(
+  id: string,
+  tasks: readonly AgentTask[],
+  detail?: { data: AgentTask | undefined; error: RpcError | null },
+) {
+  const { active } = usePane();
+  const listed = tasks.find((t) => t.id === id);
+  const deleted = useDeleted((state) => state.has(id)) || detail?.error?.code === "agents.task_deleted";
+  const task = deleted || detail?.error?.code === "agents.not_found" ? undefined : (detail?.data ?? listed);
+  // Either read can finish first. An older snapshot cannot restore a removed worktree.
+  const folderGone = [listed, detail?.data].some(
+    (row) => row?.location === "worktree" && row.state === "closed" && row.closedHow !== "archived",
+  );
+  useStartSource("page", active && task && !folderGone ? { kind: "folder", path: task.workdir } : undefined);
+  return { deleted, task, folderGone };
+}
 
 function byTask<T extends { id: string }>(items: T[] | undefined, open: Set<string> | null) {
   const visible = new Map<string, T>();

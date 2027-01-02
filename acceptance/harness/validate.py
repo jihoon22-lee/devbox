@@ -20,7 +20,7 @@ import sys
 import tomllib
 
 from common import BASE, PS, dump, probe_script, redact_text, run_checked, run_repeating, verification_root
-from evidence import helper_hashes
+from evidence import MCP_APP_CASES, helper_hashes
 from fixture import BINDING_FILE, fixture_plan, fixture_root, source_config, validate_plan, verify_source
 
 # S6 validate.py:18-20 plus the changes §13 additions. A raw substring scan of each .py/.ps1 helper (tests
@@ -57,6 +57,17 @@ WINDOW_CALL = re.compile(r'\[S7OwnedWindow\]::(Close|Minimize|Restore)\b', re.I)
 USER32_ALLOWED = {'EnumWindows', 'IsWindow', 'IsWindowVisible', 'IsIconic', 'GetWindowThreadProcessId', 'GetClassName', 'GetWindowText',
                   'GetWindowLong', 'GetWindow', 'GetLastInputInfo', 'PostMessage'}
 USER32_ENTRY_POINTS = {'GetWindowLongW'}
+# The MCP Apps helper can look up accessibility objects only below its
+# verified HWND. Keep these exact declarations out of every other helper.
+MCP_READER_LINES = (
+    '[DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr root, Visit handler, IntPtr context);',
+    '[DllImport("user32.dll")] static extern bool IsChild(IntPtr root,IntPtr node);',
+    '[DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr hwnd,uint id,ref Guid iid,[MarshalAs(UnmanagedType.Interface)]out Accessibility.IAccessible client);',
+    '[DllImport("oleacc.dll")] static extern int WindowFromAccessibleObject([MarshalAs(UnmanagedType.Interface)] Accessibility.IAccessible obj,out IntPtr handle);',
+    '[DllImport("oleacc.dll")] static extern int AccessibleChildren([MarshalAs(UnmanagedType.Interface)] Accessibility.IAccessible parent,int start,int count,[Out,MarshalAs(UnmanagedType.LPArray,SizeParamIndex=2)] object[] children,out int actual);',
+)
+OLEACC_ANY = re.compile(r'DllImport\s*\(\s*@?"oleacc(?:\.dll)?"', re.I)
+MCP_TARGET_SHA256 = '2456e06bb8653392fa33c2c51e7bbfeb8ad365b05d733512218d829e1997368c'
 USER32_IMPORT = re.compile(r'\[DllImport\("user32(?:\.dll)?"([^\]]*)\)\]\s*(?:(?:public|private|internal)\s+)?static\s+extern\s+[\w\[\]]+\s+(\w+)\s*\(', re.I)
 # Any import of user32, however it is spelt ("user32", "USER32.DLL", a line break before the name): each must be one
 # USER32_IMPORT reads.
@@ -69,7 +80,7 @@ TRUST_PROBE = ('agent_pane.py', 'trust_probe')
 # The separate real-use run binds existing tool state and starts its own foreground tmux.
 # Pin the entire supervisor, including the mount arguments, private instance and socket checks.
 CONVERSATION_BOX = 'conversation_box.py'
-CONVERSATION_BOX_SHA256 = '482e38f27d8ece1019d1069729dcfe16453783e4af8d425b3e60cf700e710d8e'
+CONVERSATION_BOX_SHA256 = 'f92069a1dcebc3133a3bec6f132ea4fa58d1d90dd2cea3b9e00ef05ddb1a1c23'
 WRITES = {'write_text', 'write_bytes', 'unlink', 'rmtree', 'rename', 'replace', 'touch', 'symlink_to', 'chmod', 'mkdir', 'copyfile', 'copy', 'move'}
 TMUX_SUBCOMMANDS = {'capture-pane', 'has-session', 'list-buffers', 'display-message', 'show-options',
                     'send-keys', 'set-buffer', 'paste-buffer', 'resize-window', 'delete-buffer'}
@@ -82,7 +93,8 @@ DRIVER_MODULES = ('driver.py', 'driver_support.py', 'driver_cleanup.py', 'driver
 NATIVE_NAMES = {'ps_command', 'PS', 'native', 'run_probe', 'stop_exact', 'identity_states', 'LineProcess', 'native_class_source',
                 'interop_probe', 'IDENTITY_TYPE', 'STOP_TYPE', 'NativeOps', 'windows_flow', 'native_teardown', 'native_absent',
                 'native_command', 'console_watch', 'console_windows', 'window_agent'}
-NATIVE_MODULES = {'a4_windows_service', 'w1_windows', 'g1_live_member', 'g2_probe_timing', 'update_flow', 'a8_window', 'w1_observe', 'driver_windows', 'draft_probe', 'pf_windows'}
+NATIVE_MODULES = {'a4_windows_service', 'w1_windows', 'g1_live_member', 'g2_probe_timing', 'update_flow', 'a8_window', 'w1_observe', 'driver_windows', 'draft_probe', 'pf_windows',
+                  'mcp_app_probe'}
 UTF8_BOM = b'\xef\xbb\xbf'
 NATIVE_TEXT = re.compile(r'(?i)\.ps1\b|powershell\.exe|/mnt/c/Windows')
 # The driver's WSL-only paths (changes §13): reachable from these Session methods, with `if native_flow:`
@@ -118,6 +130,11 @@ def scan_forbidden(sources):
     for name, text in sources.items():
         powershell = name.endswith('.ps1')
         haystack = text.casefold() if powershell else text
+        if name == 'mcp-msaa.ps1':
+            if hashlib.sha256(text.encode('utf-8')).hexdigest() != MCP_TARGET_SHA256:
+                findings.append('%s: changed accessibility action or guard' % name)
+        elif re.search(r'\b(?:accdodefaultaction|set_accvalue)\b', text, re.I):
+            findings.append('%s: accessibility action outside the reviewed helper' % name)
         for needle in FORBIDDEN + [SCRATCH]:
             if (needle.casefold() if powershell else needle) in haystack:
                 findings.append('%s: %s' % (name, needle))
@@ -158,10 +175,17 @@ def scan_window_posts(sources):
 
 
 def scan_user32(sources):
-    """Every user32 import of a helper is one of USER32_ALLOWED, with no EntryPoint but USER32_ENTRY_POINTS, and the scan
-    reads every one of them."""
+    """Read every window import. Only the owned WebView helper gets the five extra lookups."""
     findings = []
     for name, text in sources.items():
+        if name == 'mcp-msaa.ps1':
+            lines = [line.strip() for line in text.splitlines()]
+            for line in MCP_READER_LINES:
+                if lines.count(line) != 1:
+                    findings.append('%s: changed or repeated accessibility import' % name)
+            text = '\n'.join(line for line in lines if line not in MCP_READER_LINES)
+        if OLEACC_ANY.search(text) or 'oleacc.dll' in text.lower():
+            findings.append('%s: unreviewed accessibility library' % name)
         imports = USER32_IMPORT.findall(text)
         findings += ['%s: user32 %s is not allowed' % (name, function) for _, function in imports if function not in USER32_ALLOWED]
         findings += ['%s: user32 EntryPoint %s is not allowed' % (name, entry) for attributes, _ in imports
@@ -396,6 +420,11 @@ def check_fixture():
     for case in ('idle16', 'chatView', 'noteView', 'runView'):
         plan = fixture_plan('a' * 40, 'owned-123456abcdef', 'windows', r'C:\dev\devbox-s7-accept-test', pf_case=case)
         validate_plan(dict(plan, flow='fresh', answers={'Q0': True}))
+    plan = fixture_plan('a' * 40, 'owned-123456abcdef', 'windows', r'C:\dev\devbox-s7-accept-test', mcp_apps=True)
+    validate_plan(dict(plan, flow='fresh', answers={'Q0': True}, mcpCases=list(MCP_APP_CASES)))
+    rows['MCPAPP'] = sorted(plan['projectPaths'])
+    if rows['MCPAPP'] != ['P-TOOLS']:
+        raise ValueError('Unexpected project in the isolated view fixture')
     if fixture_root('owned-123456abcdef').exists():
         raise ValueError('fixture_plan wrote to disk')
     return rows

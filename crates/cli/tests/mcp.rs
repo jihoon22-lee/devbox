@@ -5,6 +5,8 @@ use std::time::Duration;
 use support::TestDaemon;
 #[path = "mcp_cases/support.rs"]
 mod mcp_support;
+#[path = "mcp_cases/modern.rs"]
+mod modern;
 use mcp_support::{Mcp, body, names};
 #[test]
 fn offline_initialize_notifications_and_eof_keep_stdout_protocol_only() {
@@ -12,7 +14,7 @@ fn offline_initialize_notifications_and_eof_keep_stdout_protocol_only() {
     let mut m = Mcp::start(&d);
     let init = m.call(json!({"jsonrpc":"2.0","id":"client-id","method":"initialize","params":{"protocolVersion":"custom-client-version","capabilities":{},"clientInfo":{"name":"owned-test","version":"1"}}}));
     assert_eq!(init["id"], "client-id");
-    assert_eq!(init["result"]["protocolVersion"], "custom-client-version");
+    assert_eq!(init["result"]["protocolVersion"], "2025-11-25");
     assert_eq!(init["result"]["capabilities"]["tools"], json!({}));
     assert_eq!(init["result"]["serverInfo"]["name"], "devbox");
     assert_eq!(init["result"]["serverInfo"]["version"], devbox_cli::VERSION);
@@ -214,23 +216,11 @@ async fn read_tools_return_projects_and_only_open_tasks_and_denied_send_has_no_e
     closed.id = "owned-closed".into();
     closed.state = devbox_agents::state::AgentState::Closed;
     closed.closed_ms = Some(i64::MAX);
-    let migrations: Vec<_> = [
-        devbox_projects::MIGRATIONS,
-        devbox_terminal::MIGRATIONS,
-        devbox_agents::MIGRATIONS,
-        devbox_runtime::MIGRATIONS,
-        devbox_secrets::MIGRATIONS,
-        devbox_api::MIGRATIONS,
-        devbox_webhooks::MIGRATIONS,
-        devbox_search::MIGRATIONS,
-        devbox_activity::MIGRATIONS,
-    ]
-    .concat();
     let db = devbox_core::Db::open(
         &d.paths.db_path,
         &d.paths.backups_dir,
         devbox_cli::VERSION,
-        &migrations,
+        &devbox_daemon::migrations(),
     )
     .expect("owned fixture");
     db.write(move |tx| devbox_agents::store::put(tx, &closed))

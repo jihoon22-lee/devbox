@@ -6,11 +6,13 @@ import { useFirstDataPaint } from "../../shell/paintTrace";
 import { Button, EmptyState, ErrorState } from "../../ui";
 import { useProjectData } from "../projects/ProjectData";
 import { scopeOf, useCurrentProject } from "../projects/store";
+import { useGroupedOrder } from "../rowOrder";
 import { agentTaskKeys } from "./AgentData";
 import { AgentFilterBar } from "./AgentFilterBar";
 import { AgentRow, FocusLeftContext } from "./AgentRow";
 import s from "./Agents.module.css";
 import type { useAgentsData } from "./hooks";
+import { bucket } from "./inbox";
 import { type AgentTask, filterTasks, groupByUrgency, isAgentFilterActive, taskPlace, toolLabel } from "./model";
 import { useTerminalResume } from "./past/ResumeTerminal";
 import { useAgentsUi } from "./ui";
@@ -51,7 +53,27 @@ export function AgentList({
   const error = data.list.error && messageFor(data.list.error.code, data.list.error.detail);
   const metricsError = data.statsError ?? data.resourcesError;
   const filterActive = isAgentFilterActive(filter, scope);
-  const groups = filterActive ? groupByUrgency(filterTasks(data.tasks, filter, scope), data.now) : data.groups;
+  const matches = filterActive ? groupByUrgency(filterTasks(data.tasks, filter, scope), data.now) : data.groups;
+  const order = useGroupedOrder(
+    matches,
+    (task) => task.id,
+    JSON.stringify([filter, filter.place === "current" && scope]),
+    selected,
+  );
+  // A keyboard shortcut or another pane can select a task without touching the row.
+  const lastSelection = useRef<string>(undefined);
+  useLayoutEffect(() => {
+    if (!selected) lastSelection.current = undefined;
+    else if (lastSelection.current !== selected && matches.some((g) => g.items.some((task) => task.id === selected))) {
+      lastSelection.current = selected;
+      order.hold();
+    }
+  });
+  // A held section describes where tasks started, not which actions they support now.
+  const lost = order.groups.flatMap((group) =>
+    group.items.filter((task) => bucket(task) === "failed" && task.reason === "session_lost" && task.sessionId),
+  );
+  const lostSection = lost.length ? order.groups.find((group) => group.items.includes(lost[0]!)) : undefined;
   const showFilters = data.tasks.length > 0 || filterActive;
   // SC2 cold start ends when the default first screen shows its list or empty state, not at transport readiness.
   useFirstDataPaint(Boolean(data.list.data && !error));
@@ -82,7 +104,7 @@ export function AgentList({
     }
   };
   return (
-    <div className={s.list}>
+    <div className={s.list} data-agent-list="">
       <div className={s.header}>{header}</div>
       {showFilters && <AgentFilterBar tasks={data.tasks} profiles={data.profiles.data?.items} />}
       {resume.dialog}
@@ -108,7 +130,7 @@ export function AgentList({
       {bulkError && <p role="alert">{bulkError}</p>}
       {data.list.data &&
         !error &&
-        groups.length === 0 &&
+        matches.length === 0 &&
         (filterActive && data.groups.length > 0 ? (
           <EmptyState
             title="조건에 맞는 에이전트 작업이 없습니다"
@@ -122,18 +144,25 @@ export function AgentList({
           <EmptyState title="에이전트 작업이 없습니다" body="새 에이전트 작업으로 도구와 지시문을 선택하세요." />
         ))}
       <FocusLeftContext value={focusLeft}>
-        {groups.map((group) => {
-          const lost =
-            group.key === "failed"
-              ? group.items.filter((task) => task.reason === "session_lost" && task.sessionId)
-              : [];
+        {order.groups.map((group) => {
+          const moved = group.items.some((task) => bucket(task) !== group.key);
+          const label = moved ? `고정 당시 ${group.label}` : group.label;
           return (
-            <section key={group.key} aria-label={group.label} className={s.group}>
+            <section
+              {...order.handlers}
+              onFocusCapture={() => {
+                // Restoring a moved row's focus on resume is not a new interaction.
+                if (!focusLeft.current) order.hold();
+              }}
+              key={group.key}
+              aria-label={label}
+              className={s.group}
+            >
               <div className={s.groupHeader}>
                 <h2>
-                  {group.label} · {group.items.length}
+                  {label} · {group.items.length}
                 </h2>
-                {lost.length > 0 && (
+                {group === lostSection && (
                   <Button size="sm" disabled={resumingLost} onClick={() => void resumeAllLost(lost)}>
                     {resumingLost ? "재개 중…" : `끊긴 작업 재개 (${lost.length})`}
                   </Button>
@@ -155,6 +184,7 @@ export function AgentList({
           );
         })}
       </FocusLeftContext>
+      {order.controls}
     </div>
   );
 }

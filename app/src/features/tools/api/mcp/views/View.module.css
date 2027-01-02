@@ -1,0 +1,43 @@
+.stack,
+.review,
+.info {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.info,
+.review {
+  padding: var(--space-3);
+  background: var(--bg-0);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+}
+.stack :is(h2, h3, p, pre) {
+  margin: 0;
+  unicode-bidi: plaintext;
+}
+.stack h2,
+.stack h3 {
+  font-size: var(--text-md);
+}
+.review pre {
+  max-height: 32vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-family: var(--font-mono);
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+}
+.controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.recipient {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+}

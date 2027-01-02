@@ -10,6 +10,26 @@ use tauri::Manager;
 #[cfg(all(windows, debug_assertions))]
 use tauri_plugin_deep_link::DeepLinkExt;
 
+#[cfg(windows)]
+fn app_invocations<F>(
+    commands: F,
+) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static
+where
+    F: Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static,
+{
+    move |call| {
+        if !core::mcp_document::caller_allowed(
+            call.message.webview_ref().label(),
+            call.message.command(),
+        ) {
+            call.resolver
+                .reject("이 창에서는 사용할 수 없는 명령입니다.");
+            return true;
+        }
+        commands(call)
+    }
+}
+
 pub fn run() {
     // SC2 cold start begins here; OS loader time before Rust `main` is excluded.
     #[cfg(windows)]
@@ -54,7 +74,10 @@ pub fn run() {
         .manage(platform::capture::Capture::default())
         .manage(platform::paint_trace::PaintTrace::new(started))
         .manage(platform::presence::Presence::default())
-        .invoke_handler(tauri::generate_handler![
+        .manage(platform::mcp_window::Windows::default())
+        .invoke_handler(app_invocations(tauri::generate_handler![
+            platform::mcp_window::mcp_window_open,
+            platform::mcp_window::mcp_window_action,
             connection::gate_status,
             connection::gate_retry,
             connection::rpc_attach,
@@ -108,7 +131,7 @@ pub fn run() {
             platform::popout::agent_popout_close,
             platform::popout::popout_set_title,
             platform::presence::window_shown
-        ])
+        ]))
         .setup(|app| {
             #[cfg(devbox_update_fixture)]
             platform::draft_input::register(app.handle())?;
@@ -146,6 +169,13 @@ pub fn run() {
             startup.disarm();
             Ok(())
         })
+        .on_page_load(|webview, load| {
+            if webview.label() == "main"
+                && matches!(load.event(), tauri::webview::PageLoadEvent::Started)
+            {
+                platform::mcp_window::hide_main(webview.app_handle());
+            }
+        })
         .on_window_event(|window, event| {
             platform::presence::window_event(window, event);
             // Keep note buffers alive even before the renderer's listener is ready.
@@ -171,6 +201,7 @@ pub fn run() {
                 if platform::tray::available(window.app_handle(), window.label()) {
                     match window.hide() {
                         Ok(()) => {
+                            platform::mcp_window::hide_main(window.app_handle());
                             platform::presence::report(
                                 window.app_handle(),
                                 window.label(),
@@ -190,6 +221,7 @@ pub fn run() {
             if let tauri::WindowEvent::Destroyed = event {
                 platform::quit::destroyed(window.app_handle(), window.label());
                 if window.label() == "main" {
+                    platform::mcp_window::shutdown(window.app_handle());
                     platform::intents::disconnect(window.app_handle());
                 }
                 window
@@ -202,6 +234,7 @@ pub fn run() {
         .expect("devbox app failed to start")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
+                platform::mcp_window::shutdown(app);
                 platform::paint_trace::finish();
             } else if let tauri::RunEvent::ExitRequested { api, .. } = event {
                 if !platform::quit::approved(app) {

@@ -110,7 +110,14 @@ pub(super) fn put(
         part: earlier.map_or(0, |earlier| earlier.part),
         item,
     };
-    chats::put_item(tx, chat, key, open, &stored)?;
+    let position = chats::put_item(tx, chat, key, open, &stored)?;
+    if !open
+        && let ChatItemBody::Plan {
+            steps: Some(steps), ..
+        } = &stored.item
+    {
+        crate::plans::reported(tx, &chat.id, chat.generation, position, at_ms, steps)?;
+    }
     Ok(())
 }
 
@@ -267,6 +274,7 @@ pub(super) fn move_instruction(
         return Ok(None);
     }
     let before = row.state;
+    let state = crate::chat::workflow::delivery_state(tx, id, state)?;
     row.state = state;
     if let Some(stored) = &mut row.stored {
         // One given back is in no line of the tool any more.

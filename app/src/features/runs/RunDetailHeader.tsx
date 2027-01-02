@@ -1,11 +1,13 @@
 import type { ContainerInfo, Run, RunOwner } from "../../rpc/gen/rpc";
 import { Banner } from "../../ui";
+import { CheckEvidence } from "./CheckEvidence";
 import type { LogEditorTarget } from "./openLogLocation";
 import { PastRunPicker } from "./PastRunPicker";
 import { RunChips } from "./RunChips";
 import { RunFailureTaskAction } from "./RunFailureTaskAction";
 import s from "./RunsPage.module.css";
 import { failedRun, resultLabel, runStateLabel } from "./runPresentation";
+import { ResourceButton } from "./TaskResources";
 
 export function RunDetailHeader({
   owner,
@@ -57,7 +59,11 @@ export function RunDetailHeader({
           {failedRun(run) && (
             <RunFailureTaskAction key={`fix-${run.id}`} run={run} cwd={cwd} onOpenAgent={onOpenAgent} />
           )}
+          {!run.windows && (
+            <ResourceButton key={`stats-${run.id}`} target={{ kind: "run", id: run.id }} label={run.defId} />
+          )}
           <RunChips key={run.id} run={run} />
+          <CheckEvidence key={`proof-${run.id}`} run={run} cwd={cwd} />
           {run.windows && (
             <Banner tone="info">
               {run.windows.notice}

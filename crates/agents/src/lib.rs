@@ -1,6 +1,9 @@
+pub mod bundles;
 pub mod chat;
 mod close;
 pub mod command_path;
+pub mod compare;
+pub mod criteria;
 pub mod delegation;
 pub use delegation::news::{ChildNews, NewsKind, TakeNews};
 pub use delegation::result::ChildState;
@@ -10,10 +13,13 @@ mod error;
 mod history;
 pub mod hooks;
 mod import;
+mod inbox;
 pub mod model;
 pub mod opencode_config;
 mod past;
+pub mod pins;
 pub mod plan;
+pub mod plans;
 pub mod plugin_event;
 mod presets;
 pub mod profile;
@@ -23,6 +29,7 @@ pub mod start;
 mod start_task;
 pub mod state;
 pub mod store;
+pub mod task_info;
 mod title;
 pub mod tracker;
 pub use actions::AgentTestSpec;
@@ -34,8 +41,10 @@ pub use chat::model::*;
 pub use chat::to_terminal::{MovedToTerminal, TerminalPlan, ToTerminal};
 pub use chat::turn_changes::{GetTurnChanges, TurnChanges, TurnFile, TurnStep};
 pub use chat::wire::*;
+pub use chat::workflow;
 pub use close::CloseAgent;
 use devbox_core::Migration;
+pub use devbox_harness::model::ItemStatus;
 use devbox_protocol::{Exporter, method, topic};
 pub use history::{
     DeleteHistory, DeletedHistory, DeletedIds, GetDeleted, GetHistory, GetKeep, HistoryEntry,
@@ -53,7 +62,7 @@ pub use model::*;
 pub use past::{CarryOn, PastLeaves, PastReason, PastTask, TaskRef};
 pub use presets::{AgentPreset, AgentPresets, DeletePreset, NoParams, SavePreset};
 pub use service::{AgentRuntime, AgentsService};
-pub use start_task::{StartAgentTask, StartTarget, StartedTask};
+pub use start_task::{StartAgentTask, StartBinding, StartTarget, StartedTask};
 pub use title::{SetAgentTitle, TitleExpect};
 pub const MIGRATIONS: &[Migration] = &[
     Migration {
@@ -96,7 +105,30 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 8,
         sql: store::MIGRATION_8,
     },
+    Migration {
+        domain: "agents",
+        version: 9,
+        sql: include_str!("agents_9.sql"),
+    },
 ];
+method!(pub AgentsCompare = "agents.compare", query, compare::CompareTasks => compare::Comparison, AgentsError);
+method!(pub AgentsBundles = "agents.bundles", query, NoParams => bundles::BundleList, AgentsError);
+method!(pub AgentsBundle = "agents.bundle", query, GetAgent => task_info::ContextBundle, AgentsError);
+method!(pub AgentsSaveBundle = "agents.save_bundle", mutation, task_info::ContextBundle => bundles::BundleHeader, AgentsError);
+method!(pub AgentsDeleteBundle = "agents.delete_bundle", mutation(always), bundles::DeleteBundle => devbox_protocol::Done, AgentsError);
+method!(pub AgentsLinkTask = "agents.link_task", mutation, bundles::TaskLink => devbox_protocol::Done, AgentsError);
+method!(pub AgentsTaskLinks = "agents.task_links", query, GetAgent => bundles::TaskLinks, AgentsError);
+method!(pub AgentsPlan = "agents.plan", query, plans::GetPlan => plans::PlanView, AgentsError);
+method!(pub AgentsSetPlan = "agents.set_plan", mutation, plans::EditPlan => devbox_protocol::Done, AgentsError);
+method!(pub AgentsOutline = "agents.outline", query, plans::GetOutline => plans::Outline, AgentsError);
+method!(pub AgentsCriteria = "agents.criteria", query, GetAgent => criteria::CriteriaView, AgentsError);
+method!(pub AgentsSetCriteria = "agents.set_criteria", mutation, task_info::TaskCriteria => devbox_protocol::Done, AgentsError);
+method!(pub AgentsPins = "agents.pins", query, NoParams => pins::PinsPage, AgentsError);
+method!(pub AgentsPinDetail = "agents.pin_detail", query, pins::PinTarget => pins::PinRow, AgentsError);
+method!(pub AgentsChangePin = "agents.change_pin", mutation, pins::ChangePin => devbox_protocol::Done, AgentsError);
+method!(pub TaskAttention = "agents.attention", query, ListAgents => task_info::TaskInbox, AgentsError);
+method!(pub AgentsSnooze = "agents.snooze", mutation, task_info::SnoozeTask => devbox_protocol::Done, AgentsError);
+method!(pub AgentsMarkRead = "agents.mark_read", mutation, task_info::MarkRead => devbox_protocol::Done, AgentsError);
 method!(pub AgentsPresets = "agents.presets", query, NoParams => AgentPresets, AgentsError);
 method!(pub AgentsPresetSave = "agents.preset_save", mutation, SavePreset => AgentPreset, AgentsError);
 method!(pub AgentsPresetDelete = "agents.preset_delete", mutation(reversible), DeletePreset => devbox_protocol::Done, AgentsError);
@@ -161,11 +193,33 @@ method!(pub AgentsAttach = "agents.attach", mutation, AttachPiece => AttachState
 method!(pub AgentsAttachment = "agents.attachment", query, GetAttachment => AttachmentData, AgentsError);
 method!(pub AgentsAttachments = "agents.attachments", query, GetAgent => WaitingImages, AgentsError);
 method!(pub AgentsAttachmentRemove = "agents.attachment_remove", mutation, GetAttachment => devbox_protocol::Done, AgentsError);
+topic!(pub BundlesChangedTopic = "agents.bundles_changed", devbox_protocol::Done);
+topic!(pub PinsChangedTopic = "agents.pins_changed", devbox_protocol::Done);
 topic!(pub AgentsTimelineChangedTopic = "agents.timeline_changed", TimelineChanged);
 topic!(pub AgentsHistoryDeletedTopic = "agents.history_deleted", DeletedIds);
 topic!(pub AgentsChangedTopic = "agents.changed", AgentsChanged);
 topic!(pub AgentsAttentionTopic = "agents.attention", AgentsAttention);
 pub fn export<X: Exporter>(e: &mut X) {
+    e.method::<AgentsCompare>();
+    e.method::<AgentsBundles>();
+    e.method::<AgentsBundle>();
+    e.method::<AgentsSaveBundle>();
+    e.method::<AgentsDeleteBundle>();
+    e.method::<AgentsLinkTask>();
+    e.method::<AgentsTaskLinks>();
+    e.topic::<BundlesChangedTopic>();
+    e.method::<AgentsPlan>();
+    e.method::<AgentsSetPlan>();
+    e.method::<AgentsOutline>();
+    e.method::<AgentsCriteria>();
+    e.method::<AgentsSetCriteria>();
+    e.method::<AgentsPins>();
+    e.method::<AgentsPinDetail>();
+    e.method::<AgentsChangePin>();
+    e.topic::<PinsChangedTopic>();
+    e.method::<TaskAttention>();
+    e.method::<AgentsSnooze>();
+    e.method::<AgentsMarkRead>();
     e.method::<AgentsPresets>();
     e.method::<AgentsPresetSave>();
     e.method::<AgentsPresetDelete>();
@@ -280,6 +334,7 @@ mod listing;
 mod metrics;
 mod owner;
 mod resources;
+pub use resources::AgentResourceTarget;
 mod send;
 mod watch;
 

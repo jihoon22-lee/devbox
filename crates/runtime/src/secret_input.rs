@@ -6,6 +6,15 @@ use std::{
     sync::Arc,
 };
 use zeroize::Zeroizing;
+
+/// Existing direct runs keep their exact RunDef JSON, including on upgrade.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub(crate) enum SecretDefinition {
+    Workflow(crate::execution::workflow::NodeReview),
+    Direct(RunDef),
+}
+
 fn parts(def: &RunDef) -> (&[String], &BTreeMap<String, String>) {
     match def {
         RunDef::Task(d) => (&d.secrets, &d.env),
@@ -62,6 +71,13 @@ impl RuntimeService {
         self
     }
     pub(crate) async fn secret_payload(&self, def: &RunDef) -> R<Zeroizing<Vec<u8>>> {
+        self.checked_payload(def, |_| Ok(true)).await
+    }
+    pub(crate) async fn checked_payload(
+        &self,
+        def: &RunDef,
+        check: impl FnOnce(&rusqlite::Transaction<'_>) -> rusqlite::Result<bool> + Send + 'static,
+    ) -> R<Zeroizing<Vec<u8>>> {
         let (explicit, env) = parts(def);
         let mut names: BTreeSet<String> = explicit.iter().cloned().collect();
         for value in env.values() {
@@ -72,9 +88,10 @@ impl RuntimeService {
         }
         let service = self.secrets.as_ref().ok_or(RuntimeError::SecretsLocked)?;
         let values = service
-            .resolve(&names.into_iter().collect::<Vec<_>>())
+            .resolve_checked(&names.into_iter().collect::<Vec<_>>(), check)
             .await
-            .map_err(mapped)?;
+            .map_err(mapped)?
+            .ok_or(RuntimeError::StateChanged)?;
         let mut result = Zeroizing::new(Vec::new());
         // Redaction records carry original values independently of composed environment values.
         for value in values.values() {
@@ -118,6 +135,9 @@ impl RuntimeService {
             .secret_definition
             .as_ref()
             .ok_or_else(|| invalid("run has no secret references"))?;
-        self.secret_payload(def).await
+        match def {
+            SecretDefinition::Workflow(review) => review.resolve(self, &value).await,
+            SecretDefinition::Direct(def) => self.secret_payload(def).await,
+        }
     }
 }

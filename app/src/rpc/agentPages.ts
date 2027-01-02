@@ -1,25 +1,43 @@
 import { type RpcClient, RpcError } from "./client";
 import type { Methods } from "./gen/rpc";
 
-/** Publish a single list snapshot only when every bounded page has the same revision. */
-export async function readAgentList(client: RpcClient, params: Methods["agents.list"]["params"], signal: AbortSignal) {
+type Page<T> = { rev: string; items: T[]; inbox?: import("./gen/rpc").AttentionItem[]; nextAfterId?: string | null };
+
+/** A second page at another revision cannot be joined to the first. */
+async function allPages<T>(read: (afterId?: string) => Promise<Page<T>>) {
   for (let attempt = 0; attempt <= 2; attempt++) {
-    const first = await client.call("agents.list", params, { signal });
+    const first = await read();
     const items = [...first.items];
+    const inbox = first.inbox && [...first.inbox];
     const cursors = new Set<string>();
     let page = first;
     let drift = false;
     while (page.nextAfterId) {
       if (cursors.has(page.nextAfterId)) throw new RpcError("agents.list_changed");
       cursors.add(page.nextAfterId);
-      page = await client.call("agents.list", { ...params, afterId: page.nextAfterId }, { signal });
+      page = await read(page.nextAfterId);
       if (page.rev !== first.rev) {
         drift = true;
         break;
       }
       items.push(...page.items);
+      inbox?.push(...(page.inbox ?? []));
     }
-    if (!drift) return { ...first, items, nextAfterId: undefined };
+    if (!drift) return { rev: first.rev, items, ...(inbox ? { inbox } : {}) };
   }
   throw new RpcError("agents.list_changed");
+}
+
+export async function readAgentList(client: RpcClient, params: Methods["agents.list"]["params"], signal: AbortSignal) {
+  return allPages((afterId) => client.call("agents.list", afterId ? { ...params, afterId } : params, { signal }));
+}
+export async function readAttention(
+  client: RpcClient,
+  params: Methods["agents.attention"]["params"],
+  signal: AbortSignal,
+) {
+  const result = await allPages((afterId) =>
+    client.call("agents.attention", afterId ? { ...params, afterId } : params, { signal }),
+  );
+  return { ...result, nextAfterId: null };
 }

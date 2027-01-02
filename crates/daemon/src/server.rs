@@ -103,6 +103,7 @@ pub async fn serve(
             }
         })
     };
+    let workflows = super::workflows::launch(services.clone(), shutdown.clone());
     let daemon = Arc::new(Daemon {
         router: routes::router(services.clone()),
         topics: routes::declared().topics.into_iter().collect(),
@@ -134,10 +135,13 @@ pub async fn serve(
         }
     };
     shutdown.cancel();
+    daemon.services.workflows.stop();
     daemon.services.runs.begin_shutdown();
     while connections.join_next().await.is_some() {}
     daemon.dedupe.tracker.close();
     daemon.dedupe.tracker.wait().await;
+    let _ = workflows.await;
+    daemon.services.workflows.finish().await;
     let _ = runs_init.await;
     if let Some(retry) = agents_retry {
         let _ = retry.await;
@@ -500,7 +504,11 @@ async fn handle(
             let older = state.older;
             let receipt_errors = state.receipt_errors;
             let tracker = d.dedupe.tracker.clone();
-            tracker.spawn(crate::older_client::OLDER.scope(older, async move {
+            let viewer = crate::older_client::Viewer {
+                older,
+                app: crate::app_only::is_app(ch, state.client, &d.services.paths.instance),
+            };
+            tracker.spawn(crate::older_client::VIEWER.scope(viewer, async move {
                 let result = d
                     .dedupe
                     .dispatch(

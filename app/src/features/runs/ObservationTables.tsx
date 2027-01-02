@@ -1,6 +1,8 @@
 import type { PortInfo, ProcessInfo } from "../../rpc/gen/rpc";
 import { openExternal } from "../../shell/external";
 import { Badge, Button, useToasts } from "../../ui";
+import { shown } from "../agents/chat/unseen";
+import { useRowOrder } from "../rowOrder";
 import { focusTableOnRemoval, OwnerLink, useOwnerMenu } from "./OwnerLink";
 import { type ProcessTarget, TerminateButton } from "./ProcessTermination";
 import { portOwner } from "./portOwner";
@@ -47,8 +49,18 @@ export function PortsTable({ ports, actions, projectId }: { ports: PortInfo[]; a
             const url = portBrowserUrl(port);
             const owner = portOwner(port);
             const target =
-              port.pid && port.pid > 1 && port.startTimeMs != null && !port.containerId && !port.publishedBy
-                ? { pid: port.pid, name: port.process ?? "이름 없음", startTimeMs: port.startTimeMs }
+              port.proto === "tcp" &&
+              port.pid &&
+              port.pid > 1 &&
+              port.startTimeMs != null &&
+              !port.containerId &&
+              !port.publishedBy
+                ? {
+                    pid: port.pid,
+                    name: port.process ?? "이름 없음",
+                    startTimeMs: port.startTimeMs,
+                    listener: { addr: port.addr, port: port.port },
+                  }
                 : undefined;
             return (
               <tr
@@ -74,8 +86,12 @@ export function PortsTable({ ports, actions, projectId }: { ports: PortInfo[]; a
                   )}
                 </td>
                 <td>{port.proto}</td>
-                <td>{port.addr}</td>
-                <td>{port.process ?? "—"}</td>
+                <td>
+                  <bdi>{shown(port.addr)}</bdi>
+                </td>
+                <td>
+                  <bdi>{shown(port.process ?? "—")}</bdi>
+                </td>
                 <td>{port.pid ?? "—"}</td>
                 <td>
                   {owner ? (
@@ -109,8 +125,10 @@ export function PortsTable({ ports, actions, projectId }: { ports: PortInfo[]; a
     </>
   );
 }
+const processKey = (process: ProcessInfo) => `${process.pid}:${process.startTimeMs}`;
 export function ProcessesTable({ processes, actions }: { processes: ProcessInfo[]; actions: Actions }) {
   const menu = useOwnerMenu();
+  const order = useRowOrder(processes, processKey);
   return (
     <>
       <table ref={focusSectionOnRemoval} tabIndex={-1}>
@@ -126,12 +144,14 @@ export function ProcessesTable({ processes, actions }: { processes: ProcessInfo[
             <th>동작</th>
           </tr>
         </thead>
-        <tbody>
-          {processes.map((process) => {
+        <tbody {...order.handlers}>
+          {order.rows.map((process) => {
             const owner = portOwner(process);
             return (
-              <tr ref={focusTableOnRemoval} key={`${process.pid}:${process.startTimeMs}`}>
-                <td>{process.name}</td>
+              <tr ref={focusTableOnRemoval} key={processKey(process)}>
+                <td>
+                  <bdi>{shown(process.name)}</bdi>
+                </td>
                 <td>{process.pid}</td>
                 <td>{process.cwd ?? "—"}</td>
                 <td>{process.projectId ?? (process.runId ? "개인" : "—")}</td>
@@ -150,6 +170,7 @@ export function ProcessesTable({ processes, actions }: { processes: ProcessInfo[
           })}
         </tbody>
       </table>
+      {order.controls}
       {menu.element}
     </>
   );

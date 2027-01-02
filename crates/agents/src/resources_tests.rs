@@ -9,6 +9,33 @@ const SCOPE: &str = "devbox-test-agent-a0123456789abcdef0123456789abcdef-1.scope
 const TASK: &str = "a0123456789abcdef0123456789abcdef";
 const INVOCATION: &str = "11111111111111111111111111111111";
 
+#[cfg(unix)]
+#[test]
+fn task_resources_are_bound_to_the_current_scope_generation() {
+    let mut task = crate::chat::test_fixture::task(TASK, "chat", crate::state::AgentState::Running);
+    task.chat = Some(ChatSummary {
+        generation: 4,
+        process: ChatProcess::On,
+        waiting: 0,
+        unknown: false,
+    });
+    let mut binding = crate::tracker::Binding::new(1);
+    binding.generation = 9;
+    binding.resources = crate::tracker::Resources::Owned;
+    let active = target::eligible("test", &task, &binding);
+    assert_eq!(active, Some(AgentScope::unit("test", TASK, 4)));
+    task.chat.as_mut().expect("chat").process = ChatProcess::Off;
+    assert!(target::eligible("test", &task, &binding).is_none());
+    task.chat = None;
+    task.terminal_id = Some("term".into());
+    assert_eq!(
+        target::eligible("test", &task, &binding),
+        Some(AgentScope::unit("test", TASK, 9))
+    );
+    task.tool_exited = true;
+    assert!(target::eligible("test", &task, &binding).is_none());
+}
+
 fn accounting(cpu: Option<u64>) -> Accounting {
     Accounting {
         invocation: Some(INVOCATION.into()),

@@ -303,6 +303,18 @@ async fn recovery_reopens_only_its_turn_and_invalidates_earlier_receipts() {
             f.apply("p", vec![completed("parent")]).await;
             assert_eq!(result(&f).await.as_deref(), Some("recovered"));
             let rows = news(&f).await;
+            let items = f
+                .svc
+                .attention(crate::ListAgents::default())
+                .await
+                .expect("recovered inbox")
+                .items;
+            let item = items
+                .iter()
+                .find(|item| item.id == "b")
+                .expect("current answer");
+            assert!(item.unread);
+            assert_eq!(item.news_id, Some(rows[0].id.to_string()));
             assert_eq!(rows.len(), 1);
             assert_eq!(
                 original(&f, 2, rows[0].id)

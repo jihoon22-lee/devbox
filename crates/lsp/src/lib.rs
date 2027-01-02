@@ -1,4 +1,6 @@
 pub mod framing;
+pub mod semantic;
+pub use semantic::{SemanticQuery, SemanticReason, SemanticReport};
 
 pub mod supervisor;
 pub mod uri;
@@ -29,11 +31,13 @@ method!(pub LspOpen = "lsp.open", stream, OpenLsp => devbox_protocol::StreamOpen
 method!(pub LspServers = "lsp.servers", query, ServersQuery => ServersResult, LspError);
 method!(pub LspRestart = "lsp.restart", mutation, OpenLsp => devbox_protocol::Done, LspError);
 method!(pub LspInstall = "lsp.install", mutation, InstallLsp => Installed, LspError);
+method!(pub LspSemantic = "lsp.semantic", query, SemanticQuery => SemanticReport, LspError);
 topic!(pub LspRestarted = "lsp.restarted", Restarted);
 pub fn export<X: Exporter>(x: &mut X) {
     x.method::<LspOpen>();
     x.method::<LspServers>();
     x.method::<LspRestart>();
     x.method::<LspInstall>();
+    x.method::<LspSemantic>();
     x.topic::<LspRestarted>();
 }

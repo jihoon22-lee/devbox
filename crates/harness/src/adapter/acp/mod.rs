@@ -16,6 +16,7 @@ mod quiet;
 mod requests;
 mod retold;
 mod settings;
+mod subagents;
 mod turn;
 mod wire;
 mod work;
@@ -48,6 +49,8 @@ mod replay;
 mod requests_tests;
 #[cfg(test)]
 mod settings_tests;
+#[cfg(test)]
+mod subagent_tests;
 #[cfg(test)]
 mod traces_tests;
 #[cfg(test)]
@@ -193,6 +196,8 @@ fn message(text: &str) -> String {
 pub(in crate::adapter) struct Session {
     part: &'static dyn Part,
     state: State,
+    /// Overrides relative path display for the current child event only.
+    child_folder: Option<std::path::PathBuf>,
 }
 
 impl Session {
@@ -223,7 +228,11 @@ impl Session {
             work: work::Work::default(),
             compact: None,
         };
-        Self { part, state }
+        Self {
+            part,
+            state,
+            child_folder: None,
+        }
     }
 
     /// `None` for another version or a state that cannot be read.
@@ -232,7 +241,11 @@ impl Session {
             return None;
         }
         let state = serde_json::from_str(&saved.state).ok()?;
-        Some(Self { part, state })
+        Some(Self {
+            part,
+            state,
+            child_folder: None,
+        })
     }
 
     fn request(&mut self, step: &mut Step, pending: Pending, method: &str, params: Value) {
@@ -278,21 +291,30 @@ impl Session {
             } => {
                 self.number_used(step, &id);
                 let session = wire::session_of(params.as_deref());
-                let ours = self.state.phase == Phase::Opened
-                    && session.as_deref() == Some(self.state.conversation.as_str());
                 let asks = method == wire::PERMISSION || method == wire::ELICITATION;
-                if asks && ours && !long {
-                    self.user_request(step, &id, &method, params.as_deref(), mended);
+                if asks
+                    && !long
+                    && let Some(session) = session.as_deref()
+                    // Replayed history cannot contain a request. An announced child's
+                    // request is live, even while the parent load or resume is pending.
+                    && (self.state.phase == Phase::Opened && session == self.state.conversation
+                        || self.state.work.child(session).is_some())
+                {
+                    let child = (session != self.state.conversation).then_some(session);
+                    self.child_folder = child.and_then(|id| self.state.work.child_folder(id));
+                    self.user_request(step, &id, &method, params.as_deref(), mended, child);
+                    self.child_folder = None;
                 } else {
                     self.refuse(step, &id, &method);
                 }
             }
             Message::Cancel { id } => self.withdrawn(step, &id),
             Message::Reply { id, result } => self.reply(step, id, result),
-            Message::Update { session, update }
-                if session.as_deref() == Some(self.state.conversation.as_str()) =>
-            {
-                self.update(step, update);
+            Message::Update {
+                session: Some(session),
+                update,
+            } => {
+                self.session_update(step, session, update);
             }
             Message::Notification { method, params } => {
                 self.child_news(step, &method, &params);
@@ -324,23 +346,24 @@ impl Session {
 
     /// An item of its own that belongs to no turn.
     fn notice(&mut self, step: &mut Step, code: NoticeCode, text: String) {
+        self.notice_at(step, NoticeLevel::Info, code, text);
+    }
+
+    fn notice_at(&mut self, step: &mut Step, level: NoticeLevel, code: NoticeCode, text: String) {
         self.state.last_item += 1;
         let key = format!("g{}-x{}", self.state.open.generation, self.state.last_item);
         step.events.push(Event::Item(ItemUpdate {
             key,
             turn: None,
             open: false,
-            body: ChatItemBody::Notice {
-                level: NoticeLevel::Info,
-                code,
-                text,
-            },
+            body: ChatItemBody::Notice { level, code, text },
         }));
     }
 
     /// Only the first outcome of the opening counts.
     fn fail(&mut self, step: &mut Step, failure: OpenFailure) {
         if self.state.phase == Phase::Opening {
+            self.closed_subagents(step);
             self.state.phase = Phase::Failed;
             self.state.stderr = String::new();
             step.events.push(Event::OpenFailed(failure));
@@ -369,7 +392,7 @@ impl Session {
                     && (self.asking() || self.tool_turn()))
                 && !(self.compacting() && self.state.turns.turn.is_some()),
             compact: known.compact && self.state.compact.unwrap_or(true),
-            work: self.state.works,
+            work: self.state.works || !self.state.work.sessions.is_empty(),
             images: self.state.images,
             ..known
         };
@@ -428,8 +451,8 @@ impl Adapter for Session {
             }
             Input::Ended { .. } => {
                 let message = message(&self.state.stderr);
-                self.fail(&mut step, OpenFailure::Tool { message });
                 self.state.quiet.over = true;
+                self.fail(&mut step, OpenFailure::Tool { message });
             }
             Input::Lost
             | Input::TooLong {

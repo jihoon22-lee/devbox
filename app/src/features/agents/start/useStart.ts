@@ -3,16 +3,18 @@ import { createElement, Fragment, type ReactNode, useEffect, useRef, useState } 
 import { RpcError } from "../../../rpc/client";
 import { useRpcMutation, useRpcQuery } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
-import { useToasts } from "../../../ui";
 import { composing } from "../../../workbench/input";
 import { isRegisteredProject, useProjectData } from "../../projects/ProjectData";
 import { useProjectTrust } from "../../projects/useProjectTrust";
 import { agentTaskKeys } from "../AgentData";
-import { wasDeleted } from "../chat/parts/parts";
 import { useAskFirst } from "../chat/useAskFirst";
+import { bytes as contextBytes, formatInstruction, parseContext } from "../context/model";
+import { useReferenceReview } from "../context/useReferenceReview";
+import { criteriaProblem } from "../criteria/model";
+import { useStartCriteria } from "../criteria/useStartCriteria";
 import { choiceFor } from "../delegation/pairs";
-import { continueInDraft } from "../detail/drafts";
 import { terminalTakesPrompt, useReceiver } from "../handover/ConfirmReceiver";
+import { wasDeleted } from "../history/deleted";
 import { rememberProfile } from "../lastProfile";
 import { AloneDialog } from "../past/AloneDialog";
 import { useEarlier } from "../past/CarryOn";
@@ -51,12 +53,14 @@ export function useStart(
   const projects = useProjectData();
   const profiles = useRpcQuery("agents.profiles", {});
   const create = useRpcMutation("agents.start");
+  const criteria = useStartCriteria(onStarted, clearSent);
   const { kind } = draft;
   const rules = inProject(kind);
   const project = projects.data?.items.find((p) => p.id === draft.projectId);
   // Only a list that was read can say so.
   const removed = !!projects.data && !projects.isError && !project;
-  const blocked = draft.handover ? profiles.data?.handoverBlocked : undefined;
+  const protect = !!(draft.handover || draft.context);
+  const blocked = protect ? profiles.data?.handoverBlocked : undefined;
   const tools = profiles.data?.items ?? [];
   const options = blocked ? tools.filter((tool) => !blocked.includes(tool.id)) : tools;
   const excluded = blocked ? tools.filter((tool) => blocked.includes(tool.id)) : [];
@@ -66,17 +70,26 @@ export function useStart(
   const target = `${kind}:${draft.projectId}`;
   const trust = useProjectTrust(target);
   const ask = useAskFirst();
-  const terminalUnavailable = !!(draft.handover && profile && !draft.sent && !terminalTakesPrompt(profile, draft.kind));
+  const reference = useReferenceReview();
+  const terminalUnavailable = !!(protect && profile && !draft.sent && !terminalTakesPrompt(profile, draft.kind));
   const way = useStartMode(profile, draft, terminalUnavailable);
   const projectId = !rules && !draft.sent && removed ? null : draft.projectId;
   const refreshing = session.restoring || profiles.isFetching;
   const warning = !!(
-    draft.handover &&
+    protect &&
     profile &&
     way.mode === "cli" &&
     profiles.data?.terminalFolderWarning?.includes(profile.id)
   );
-  const receiver = useReceiver({ ...draft, projectId }, profile, project, way, update, refreshing, warning);
+  const receiver = useReceiver(
+    { ...draft, projectId, profile: profile?.id ?? draft.profile },
+    profile,
+    project,
+    way,
+    update,
+    refreshing,
+    warning,
+  );
   const [lookupFailed, setLookupFailed] = useState(false);
   const [found, setFound] = useState<{ requestId: string; id: string }>();
   const previousStart = found?.requestId === draft.requestId ? found.id : undefined;
@@ -102,7 +115,14 @@ export function useStart(
       : kind !== "directory" || draft.path !== "";
   const ready =
     !previousStart &&
-    (!draft.handover ||
+    !criteria.problem &&
+    !criteriaProblem(draft.criteria) &&
+    !draft.invalidContext &&
+    (!draft.context ||
+      (!!parseContext(draft.context) &&
+        !!draft.prompt.trim() &&
+        contextBytes(formatInstruction(draft.prompt, draft.context)) <= 65536)) &&
+    (!protect ||
       (receiver.agreed &&
         (!receiver.warning || receiver.confirmed) &&
         !refreshing &&
@@ -132,6 +152,10 @@ export function useStart(
     draft.branch,
     draft.title,
     draft.prompt,
+    draft.criteria,
+    draft.context,
+    draft.context && project?.path,
+    draft.context && session.client.welcomeCount,
     profile?.id,
     way.mode,
     way.settings,
@@ -143,7 +167,7 @@ export function useStart(
     if (inFlight.current || !ready || !profile) return;
     const { mode, settings } = way;
     if (way.asking || !mode) return waiting.hold();
-    if (((draft.past || draft.handover) && composing()) || !ownsDraft()) return;
+    if (((draft.past || draft.handover || draft.context) && composing()) || !ownsDraft()) return;
     if (draft.past && (draft.past.alone || source.data?.imported) && !alone) return setConfirm(draft.past.task);
     inFlight.current = true;
     setSubmitting(true);
@@ -162,9 +186,9 @@ export function useStart(
         target: targetOfStart,
         title: sent.title.trim() || null,
         profile: sent.profile,
-        prompt: sent.prompt,
+        prompt: formatInstruction(sent.prompt, sent.context),
         mode,
-        ...(sent.handover && { handover: true }),
+        ...(protect && { handover: true }),
         ...(warning && { confirmFolderSettings: true }),
         ...(settings && { settings }),
         ...(delegation.pairs && {
@@ -187,8 +211,11 @@ export function useStart(
             setFound({ requestId: sent.requestId, id: existing.id });
             return;
           }
-          clearSent(sent);
-          onStarted(existing.id);
+          await criteria.complete(existing.id, sent);
+          return;
+        }
+        if (sent.context?.origin && wasDeleted(sent.context.origin)) {
+          record({ sent: undefined, sentSettings: undefined }, sent.requestId);
           return;
         }
         // A lookup needs no new consent. A miss is a new start, subject to current checks.
@@ -196,9 +223,9 @@ export function useStart(
           record({ sent: undefined, sentSettings: undefined }, sent.requestId);
           return;
         }
-        if (sent.handover && !receiver.matches()) return;
+        if (protect && !receiver.matches()) return;
         if (
-          sent.handover &&
+          protect &&
           (mode === "cli"
             ? !terminalTakesPrompt(profile, sent.kind)
             : way.support?.state !== "ready" || gone(way.choice, way.support))
@@ -208,7 +235,7 @@ export function useStart(
         }
       }
       const chosen = { profile: sent.profile, projectId: sent.projectId };
-      if (!sent.handover) record(chosen);
+      if (!protect) record(chosen);
       // Persist handover text only after the final mask, including after a trust question.
       if (rules && project) {
         const id = sent.projectId!;
@@ -216,7 +243,7 @@ export function useStart(
         if (
           !(await trust.ensure(
             { id, operation: "create", agentId: null, worktrees: [], worktree },
-            sent.handover ? receiver.acceptPath : undefined,
+            protect ? receiver.acceptPath : undefined,
           ))
         )
           return;
@@ -227,9 +254,40 @@ export function useStart(
         "시작",
         async (answers) => {
           if (!mounted.current || current.current !== intent) return;
-          if (sent.handover) {
+          if (protect) {
             if (!ownsDraft() || !(await receiver.check()) || !receiver.matches() || !ownsDraft()) return;
             record(chosen, sent.requestId);
+          }
+          if (sent.context) {
+            const place =
+              sent.kind === "worktree"
+                ? `별도 작업 폴더 · ${project?.path ?? sent.projectId}`
+                : sent.kind === "project"
+                  ? project?.path
+                  : sent.kind === "directory"
+                    ? sent.path
+                    : "Devbox 관리 폴더";
+            const agreed = await reference.check({
+              context: sent.context,
+              text: request.prompt,
+              target: {
+                tool: profile.label,
+                permission: settings?.permission ?? "도구 설정대로",
+                model: settings?.model,
+                projectId,
+                projectName: project?.name,
+                place: place ?? "확인 불가",
+              },
+            });
+            if (
+              !agreed ||
+              !mounted.current ||
+              current.current !== intent ||
+              !ownsDraft() ||
+              composing() ||
+              !receiver.matches()
+            )
+              return;
           }
           return sendAs(
             (patch) => record(patch, sent.requestId),
@@ -246,12 +304,11 @@ export function useStart(
         rememberProfile(placeOf(sent), sent.profile);
         rememberStart(sent, sent.profile, mode, settings);
       }
-      clearSent(sent);
       // A mutation result has no list revision. Cache only its own detail, then
       // refresh the authoritative list without treating refresh failure as create failure.
       qc.setQueryData(["agents.get", { id: task.id }], task);
       for (const queryKey of agentTaskKeys(task.id)) void qc.invalidateQueries({ queryKey }).catch(() => {});
-      onStarted(task.id);
+      await criteria.complete(task.id, sent);
     } catch (error) {
       if (sent.past && error instanceof RpcError) {
         if (error.code === "agents.confirm_alone") {
@@ -261,19 +318,7 @@ export function useStart(
         }
         if (error.code === "agents.conversation_held") {
           const { task } = error.detail as { task: string };
-          if (wasDeleted(task)) return;
-          if (sent.prompt && !(await continueInDraft(task, sent.prompt))) {
-            useToasts.getState().push({
-              tone: "danger",
-              title: "다른 창의 작업에 지시문을 저장하지 못했습니다.",
-              body: "이 창에 지시문을 보관했습니다. 입력 중인 글과 저장 공간을 확인하세요.",
-            });
-            return;
-          }
-          if (wasDeleted(task)) return;
-          clearSent(sent);
-          useToasts.getState().push({ tone: "info", title: "다른 창에서 먼저 이어서 하고 있어 그 작업을 열었습니다." });
-          onStarted(task);
+          await criteria.held(task, sent);
         }
       }
       if (error instanceof RpcError && error.code === "agents.pair_invalid" && delegation.pairs)
@@ -298,7 +343,15 @@ export function useStart(
         if (yes) void submit(true);
       },
     });
-  const dialogs: ReactNode = createElement(Fragment, null, trust.dialog, ask.dialogs, question);
+  const dialogs: ReactNode = createElement(
+    Fragment,
+    null,
+    trust.dialog,
+    ask.dialogs,
+    question,
+    criteria.problem,
+    reference.dialog,
+  );
   return {
     start,
     previousStart,
@@ -323,7 +376,7 @@ export function useStart(
     canDelegate,
     ready: ready && !submitting,
     /** The request is on its way: nothing in the form changes, and it stays open. */
-    sending: submitting || waiting.held || !!confirm,
+    sending: submitting || waiting.held || !!confirm || !!criteria.problem,
     /** A question before the start is open. */
     asking: trust.pending || ask.asking || !!confirm,
     notice: lookupFailed && draft.sent ? "시작한 작업을 확인하지 못했습니다. 다시 시도하세요." : trust.notice,

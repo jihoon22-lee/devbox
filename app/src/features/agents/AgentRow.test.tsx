@@ -85,7 +85,7 @@ test("restated_attention_messages_leave_only_the_state", async () => {
   );
   await waitFor(() => expect(wire.client.state).toBe("ready"));
   for (const { id, message, shown, name } of cases) {
-    const row = screen.getByRole("button", { name: new RegExp(`작업 ${id}(?! 메뉴)`) });
+    const row = screen.getByRole("button", { name: new RegExp(`^작업 ${id} .*devbox`) });
     const header = screen.getByRole("heading", { name: `작업 ${id}` }).closest("header")!;
     for (const surface of [row, header]) {
       expect(within(surface).getByText(name, { exact: true })).toBeInTheDocument();
@@ -301,12 +301,13 @@ test("row renders diff counts and fetches its own latest test only when visible"
           kind: "agentTest",
           agentId: "m",
           state: "exited",
+          attemptId: "att-1",
           exit: { attemptId: "att-1", code: 0, endedMs: 2000, by: "wrapper" },
         },
       ],
     }),
   );
-  expect(await screen.findByText("테스트 통과")).toBeInTheDocument();
+  expect(await screen.findByText("지난 검사 성공 · 현재 코드 확인 필요")).toBeInTheDocument();
   expect(screen.getByText("+18 −4")).toBeInTheDocument();
   expect(screen.getByText("커밋 2")).toBeInTheDocument();
 });

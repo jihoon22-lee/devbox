@@ -78,6 +78,31 @@ test("tiles retain title and state without a session and observe cell width", as
   vi.unstubAllGlobals();
 });
 
+test("a focused grid tile remains live while closed tiles disappear and arrivals wait for resume", async () => {
+  const open = vi.fn();
+  const a = chatTask("a");
+  const b = chatTask("b");
+  const c = chatTask("c");
+  const view = render(<AgentGrid tasks={[a, b, c]} onOpen={open} />);
+  const grid = within(screen.getByRole("region", { name: "에이전트 터미널 격자" }));
+  const focused = grid.getByRole("button", { name: "작업 a 대화 열기" });
+  act(() => focused.focus());
+  view.rerender(
+    <AgentGrid tasks={[c, chatTask("new"), chatTask("a", "waiting"), chatTask("b", "closed")]} onOpen={open} />,
+  );
+  expect(grid.getAllByRole("button")[0]).toBe(focused);
+  expect(focused).toHaveFocus();
+  expect(focused).toHaveTextContent("입력 대기");
+  expect(grid.queryByText("작업 b")).toBeNull();
+  expect(grid.queryByText("작업 new")).toBeNull();
+  expect(screen.getByText("새 항목 1개")).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  expect(open).toHaveBeenCalledWith("a");
+  await userEvent.click(screen.getByRole("button", { name: "정렬 재개" }));
+  expect(grid.getAllByRole("button")[0]).toHaveTextContent("작업 c");
+  expect(grid.getByText("작업 new")).toBeVisible();
+});
+
 test("closed work never appears in grid previews or column counts", () => {
   const tasks = [task("a"), task("b"), task("c"), task("d"), task("closed", "closed")];
   render(<AgentGrid tasks={tasks} onOpen={() => {}} />);
@@ -113,7 +138,7 @@ test("agent_state_mark_matches_across_list_header_and_grid", async () => {
   } as const;
   for (const [id, want] of Object.entries(expected)) {
     const surfaces = {
-      row: screen.getByRole("button", { name: new RegExp(`작업 ${id}(?! 터미널 미리보기| 메뉴)`) }),
+      row: screen.getByRole("button", { name: new RegExp(`^작업 ${id} .*devbox`) }),
       header: screen.getByRole("heading", { name: `작업 ${id}` }).closest("header")!,
       grid: screen.getByRole("button", { name: `작업 ${id} 터미널 미리보기` }),
     };

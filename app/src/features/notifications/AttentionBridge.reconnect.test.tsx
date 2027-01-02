@@ -55,14 +55,14 @@ async function mount(chat = false) {
     await waitFor(() => expect(wire.requests("agents.list").length).toBeGreaterThan(requests));
     await snapshot(atMs, "작업 a", seq, state);
   }
-  async function event(atMs?: number, seq?: number, state = "waiting", id = "a") {
+  async function event(atMs?: number, seq?: number, state = "waiting", id = "a", kind?: string) {
     const sub = wire.sent.filter((m) => m.topic === "agents.attention").at(-1)!;
     await act(async () =>
       wire.deliver({
         type: "event",
         subId: sub.id,
         rev: String(++revision),
-        payload: { id, state, message, atMs, seq },
+        payload: { id, state, message, atMs, seq, kind },
       }),
     );
   }
@@ -518,4 +518,31 @@ test("a resting conversation's missed notice waits out the snooze", async () => 
   useNotifications.setState({ idleSnoozeUntilMs: 0 });
   await event(7000, 3, "idle");
   expect(nativeAttention).not.toHaveBeenCalled();
+});
+
+test("idle do-not-disturb does not silence an idle task's failure or a folder confirmation", async () => {
+  const { snapshot, event } = await mount(true);
+  await snapshot();
+  useNotifications.setState({ idleSnoozeUntilMs: Date.now() + 60000 });
+  try {
+    await event(8000, 4, "idle", "a", "failed");
+    await event(9000, 5, "idle", "a", "input");
+    expect(nativeAttention).toHaveBeenCalledTimes(2);
+    expect(nativeAttention).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: expect.stringContaining("입력 대기") }),
+    );
+  } finally {
+    useNotifications.setState({ idleSnoozeUntilMs: 0 });
+  }
+});
+
+test("a terminal prompt observation never raises a completion notification", async () => {
+  const { snapshot, event } = await mount();
+  await snapshot();
+  await event(7100, 1, "idle", "a", "standby");
+  await event(7200, 2, "idle", "a", "estimatedIdle");
+  expect(useNotifications.getState().items).toHaveLength(0);
+  expect(nativeAttention).not.toHaveBeenCalled();
+  await event(7300, 3, "idle", "a", "idle");
+  expect(nativeAttention).toHaveBeenCalledTimes(1);
 });

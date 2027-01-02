@@ -95,3 +95,53 @@ it("mcp_state_follows_ready_lists_and_results", () => {
   expect(applyMcp(state, { type: "closed" }).status).toBe("failed");
   expect(applyMcp(initialMcp(), { type: "closed" }).status).toBe("closed");
 });
+
+it("settles only matching live requests once, even for inherited property names", () => {
+  const before: McpState = { ...initialMcp(), status: "ready", pending: { m1: { kind: "call", label: "render" } } };
+  for (const id of ["m2", "constructor", "toString", "__proto__"]) {
+    expect(applyMcp(before, { type: "result", id, json: "{}" })).toBe(before);
+    expect(applyMcp(before, { type: "error", id, code: -32600, message: "invalid" })).toBe(before);
+  }
+  const after = applyMcp(before, { type: "cancelled", id: "m1" });
+  expect(after.results).toEqual([{ id: "m1", label: "render", cancelled: true, uncertain: true }]);
+  expect(applyMcp(after, { type: "result", id: "m1", json: "{}" })).toBe(after);
+});
+
+it("leaves calls unconfirmed when a stream fails and drops the login prompt", () => {
+  const before: McpState = {
+    ...initialMcp(),
+    status: "ready",
+    authorizeUrl: "https://login.test",
+    pending: {
+      m1: { kind: "call", label: "run" },
+      m2: { kind: "list", what: "prompts" },
+    },
+  };
+  const failed = applyMcp(before, { type: "failed", error: { code: "api.mcp", detail: { reason: "transport" } } });
+  expect(failed).toMatchObject({
+    status: "failed",
+    authorizeUrl: null,
+    pending: {},
+    results: [{ id: "m1", label: "run", uncertain: true }],
+  });
+  expect(applyMcp(failed, { type: "closed" })).toBe(failed);
+  expect(
+    applyMcp(failed, {
+      type: "ready",
+      serverName: "other",
+      serverVersion: "1",
+      protocolVersion: "2026-07-28",
+      capabilitiesJson: "{}",
+    }),
+  ).toBe(failed);
+});
+
+it("retains every interrupted call in a full window and excludes cancelled discovery", () => {
+  const state: McpState = { ...initialMcp(), status: "ready", pending: { m0: { kind: "list", what: "tools" } } };
+  const cancelled = applyMcp(state, { type: "cancelled", id: "m0" });
+  expect(initialMcp(cancelled).interrupted).toEqual([]);
+  for (let n = 1; n <= 64; n++) cancelled.pending["m" + n] = { kind: "call", label: "tool-" + n };
+  const closed = applyMcp(cancelled, { type: "closed" });
+  expect(closed.results.filter((r) => r.uncertain)).toHaveLength(64);
+  expect(initialMcp(closed).interrupted).toHaveLength(64);
+});

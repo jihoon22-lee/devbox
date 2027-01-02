@@ -41,6 +41,9 @@ pub enum AgentEvent {
     TurnComplete {
         message: Option<String>,
     },
+    /// A prompt is available, without a confirmed answer.
+    Standby,
+    ScreenIdle,
     OutputWaiting {
         reason: Option<String>,
     },
@@ -76,6 +79,7 @@ pub fn next(s: AgentState, e: &AgentEvent) -> Option<AgentState> {
         E::PromptSubmitted if live => S::Running,
         E::NeedsInput { .. } if live => S::Waiting,
         E::TurnComplete { .. } if live => S::Idle,
+        E::ScreenIdle | E::Standby if s == S::Running || s == S::Waiting => S::Idle,
         E::OutputWaiting { .. } if matches!(s, S::Running | S::Idle) => S::Waiting,
         E::OutputResumed if s == S::Waiting => S::Running,
         E::IdleDialogDismissed if s == S::Waiting => S::Idle,

@@ -512,7 +512,7 @@ fn follow_lines(
                 if let Event::Item(item) = event
                     && let ChatItemBody::Request(card) = &item.body
                 {
-                    cards.insert(msg["id"].to_string(), (at, card.clone()));
+                    cards.insert(msg["id"].to_string(), (at, card.as_ref().clone()));
                 }
             }
         }

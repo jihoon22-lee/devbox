@@ -1,0 +1,163 @@
+.open {
+  margin-block: var(--space-2);
+}
+.stack,
+.field,
+.review,
+.content {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.stack > *,
+.content :is(div, fieldset, label) {
+  min-width: 0;
+}
+.stack :is(p, h3, h4, ul, pre) {
+  margin: 0;
+}
+.content {
+  border: 1px solid var(--border);
+  background: var(--bg-0);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  gap: var(--space-3);
+}
+.content :is(p, h3, h4, strong, td) {
+  white-space: pre-wrap;
+}
+.content button {
+  height: auto;
+  min-height: var(--control-md);
+  white-space: normal;
+  text-align: start;
+  max-width: 100%;
+}
+.group,
+.options {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.row,
+.actions,
+.check,
+.include,
+.result {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.row {
+  align-items: flex-start;
+}
+.row > div {
+  flex: 1 1 11rem;
+}
+.actions {
+  justify-content: flex-end;
+}
+.field,
+.review {
+  border-top: 1px solid var(--border);
+  padding-top: var(--space-2);
+}
+.field input[type="text"],
+.field textarea {
+  display: block;
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg-1);
+  border: 1px solid var(--border-strong);
+  margin-top: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  width: 100%;
+}
+.field textarea {
+  resize: vertical;
+}
+.include,
+.muted,
+.stack summary {
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+.check,
+.include,
+.stack summary {
+  cursor: pointer;
+}
+.stack pre {
+  font: var(--text-sm) var(--font-mono);
+  white-space: pre-wrap;
+  background: var(--bg-0);
+  max-height: 40vh;
+  overflow: auto;
+  padding: var(--space-2);
+}
+.list {
+  padding-inline-start: var(--space-4);
+}
+.table {
+  max-height: 48vh;
+  overflow: auto;
+}
+.table table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: start;
+}
+.table caption {
+  text-align: start;
+  font-weight: 600;
+  padding-bottom: var(--space-1);
+}
+.table th,
+.table td {
+  border-bottom: 1px solid var(--border);
+  padding: var(--space-2);
+  min-width: 6rem;
+  text-align: start;
+}
+.table th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-1);
+}
+.callout {
+  border-inline-start: 3px solid var(--border-strong);
+  background: var(--bg-1);
+  padding: var(--space-2) var(--space-3);
+}
+.callout[data-level="success"] {
+  border-color: var(--ok);
+}
+.callout[data-level="accent"] {
+  border-color: var(--info);
+}
+.callout[data-level="warning"] {
+  border-color: var(--warn);
+}
+.callout[data-level="danger"] {
+  border-color: var(--danger);
+}
+.error {
+  color: var(--danger);
+}
+.text {
+  color: var(--fg);
+}
+.progress progress {
+  display: block;
+  width: 100%;
+  height: var(--space-2);
+}
+.progress span {
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted);
+}

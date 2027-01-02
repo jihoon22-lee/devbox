@@ -397,6 +397,26 @@ if ($Action -eq 'upgrade') {
 }
 if ($Action -eq 'launch') {
   $launchArgs=''
+  if ($m.PSObject.Properties['mcpApps']) {
+    # The isolated browser is tested only with an ordinary accepted installation.
+    # Never remove an inherited override to make this run appear unmodified.
+    $review=Get-Content -LiteralPath (Join-Path (Split-Path $Ownership) 'review-approval-used.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($m.mcpApps -isnot [bool] -or !$m.mcpApps -or $m.mode -cne 'windows' -or $m.flow -cne 'fresh' -or
+        ($m.mcpCases -join ',') -cne 'A1,A2,MCPAPP,A6,A7,M4' -or $m.mcpCases.Count -ne 6 -or
+        $m.upgrade -or $m.baselineSha -or $m.phase -or $m.draftProbe -or $m.pfCase -or $CdpPort -or $UpdateFixture -or
+        $m.answers.Q0 -isnot [bool] -or !$m.answers.Q0 -or $review.status -cne 'APPROVE' -or
+        $review.binding.flow -cne 'fresh' -or $review.binding.baseline -or $review.binding.candidate.sha -cne $m.sourceSha -or
+        $review.binding.cases.Count -ne 6 -or ($review.binding.cases -join ',') -cne 'A1,A2,MCPAPP,A6,A7,M4' -or
+        $native.state -cne 'installed' -or $native.installedSelfCheck -cne 'PASS' -or $native.update -or
+        $native.autoStarted.Count -or @($native.processes | Where-Object {$_.stdout -or $_.cdpPort}).Count) {
+      throw 'Expected an exclusive MCP Apps acceptance launch'
+    }
+    foreach ($key in @('DEVBOX_UPDATE_FIXTURE','WEBVIEW2_BROWSER_EXECUTABLE_FOLDER','WEBVIEW2_USER_DATA_FOLDER',
+        'WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS','WEBVIEW2_CHANNEL_SEARCH_KIND','WEBVIEW2_RELEASE_CHANNELS',
+        'WEBVIEW2_WAIT_FOR_SCRIPT_DEBUGGER','WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER','WEBVIEW2_RELEASE_CHANNEL_PREFERENCE')) {
+      if (Test-Path -LiteralPath ('Env:'+$key)) {throw 'Unexpected MCP Apps browser environment'}
+    }
+  }
   $view=if ($m.pfCase -cin @('chatView','noteView','runView')) {$m.pfCase} else {$null}
   if ($view -or $m.PSObject.Properties['draftProbe']) {
     # The candidate phase is recorded only after this first launch. No other launch is instrumented.

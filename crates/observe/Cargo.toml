@@ -30,4 +30,5 @@ devbox-test-support.workspace = true
 bytes.workspace = true
 
 [target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["process"] }
 nix = { version = "0.30", features = ["fs", "signal", "process", "user", "feature", "time"] }

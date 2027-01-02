@@ -212,3 +212,30 @@ fn output_resumed_leaves_every_non_waiting_task_state_byte_identical() {
         assert_eq!((t.activity_seq, t.updated_ms), (1, 2));
     }
 }
+
+#[test]
+fn a_prompt_alone_neither_completes_a_second_turn_nor_dismisses_a_live_question() {
+    let mut t = task();
+    t.state = AgentState::Running;
+    assert!(apply_event(&mut t, &AgentEvent::Standby, 2));
+    assert_eq!(t.attention.as_ref().expect("ready").kind, "standby");
+    assert!(apply_event(
+        &mut t,
+        &AgentEvent::NeedsInput {
+            message: "approve".into()
+        },
+        3
+    ));
+    assert!(!apply_event(&mut t, &AgentEvent::Standby, 4));
+    assert_eq!(t.state, AgentState::Waiting);
+    assert!(apply_event(
+        &mut t,
+        &AgentEvent::TurnComplete {
+            message: Some("done".into())
+        },
+        5
+    ));
+    let old = t.attention.clone();
+    assert!(!apply_event(&mut t, &AgentEvent::Standby, 6));
+    assert_eq!(t.attention, old);
+}

@@ -1,0 +1,117 @@
+.stack {
+  display: grid;
+  gap: var(--space-2);
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.stack :is(dl, dd, h4, pre, p) {
+  margin: 0;
+}
+
+.ids {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--space-2);
+}
+
+.ids dt,
+.hint,
+.index,
+.heading code,
+.actions {
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+
+.ids dd,
+.heading code {
+  font-family: var(--font-mono);
+  unicode-bidi: plaintext;
+}
+
+.entry {
+  display: grid;
+  justify-items: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+  border: 1px solid var(--border);
+  border-inline-start: 3px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-0);
+  padding: var(--space-2) var(--space-3);
+}
+
+.entry[data-kind="answer"] {
+  border-inline-start-color: var(--info);
+}
+
+.entry[data-kind="user"] {
+  margin-inline-start: var(--space-4);
+  background: var(--bg-2);
+}
+
+.entry[data-kind="error"] {
+  border-inline-start-color: var(--danger);
+}
+
+.entry[data-selected="true"] {
+  border-color: var(--accent);
+}
+
+.heading,
+.heading label,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.heading {
+  width: 100%;
+}
+
+.heading > * {
+  min-width: 0;
+}
+
+.heading label {
+  margin-inline-start: auto;
+  cursor: pointer;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  min-height: var(--control-sm);
+}
+
+.heading input {
+  accent-color: var(--accent);
+}
+
+.entry pre {
+  width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+  user-select: text;
+  font: inherit;
+}
+
+.entry:is([data-kind="tool"], [data-kind="toolResult"], [data-kind="state"], [data-kind="artifact"]) pre {
+  font: var(--text-sm) var(--font-mono);
+}
+
+.actions {
+  border-top: 1px solid var(--border);
+  padding-block: var(--space-2);
+  font-variant-numeric: tabular-nums;
+  justify-content: flex-end;
+}
+
+.actions p {
+  flex: 1 1 15rem;
+}

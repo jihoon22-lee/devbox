@@ -114,20 +114,22 @@ export function useReceiver(
       : project?.path;
   const { mode, settings, support } = way;
   const folder = draft.kind === "directory" ? draft.path : draft.kind === "managed" ? "독립 폴더" : (projectPath ?? "");
-  const line = draft.handover && mode === "chat" ? settingsLine(settings ?? {}, support) : "";
-  const key =
-    draft.handover &&
-    JSON.stringify([
-      receiverKey(draft, { mode, ...settings }, folder),
-      draft.requestId,
-      profile?.command,
-      profile?.acp,
-      profile?.promptArg,
-      profile?.hooks,
-      profile?.label,
-      warning,
-      line,
-    ]);
+  const protectedInput = !!(draft.handover || draft.context);
+  const line = protectedInput && mode === "chat" ? settingsLine(settings ?? {}, support) : "";
+  const key = protectedInput
+    ? JSON.stringify([
+        draft.context,
+        receiverKey(draft, { mode, ...settings }, folder),
+        draft.requestId,
+        profile?.command,
+        profile?.acp,
+        profile?.promptArg,
+        profile?.hooks,
+        profile?.label,
+        warning,
+        line,
+      ])
+    : undefined;
   // New consent gets a new identity, even if the fields have returned to their old values.
   const [yes, setYes] = useState<{ key: string }>();
   if (yes !== undefined && yes.key !== key) setYes(undefined);
@@ -237,7 +239,7 @@ export function useReceiver(
     failed,
     tooLong,
     summary,
-    files: draft.handover && profile?.hooks === "claude" ? claudeFiles(draft.prompt) : undefined,
+    files: protectedInput && profile?.hooks === "claude" ? claudeFiles(draft.prompt) : undefined,
     choose: (value: boolean) => setYes(value && key ? { key } : undefined),
   };
 }

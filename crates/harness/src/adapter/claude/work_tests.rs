@@ -90,6 +90,7 @@ fn result() -> Value {
 
 fn work(id: &str, command: &str, turn: Option<&str>, process: bool) -> ChatWork {
     ChatWork {
+        can_cancel: None,
         subagent: false,
         id: id.into(),
         command: command.into(),

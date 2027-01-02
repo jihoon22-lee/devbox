@@ -6,7 +6,8 @@ use crate::{ApiError, Pair};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, BufReader};
+mod outbox;
 
 const MAX_ARGS: usize = 64;
 const MAX_ARG_BYTES: usize = 8 * 1024;
@@ -194,6 +195,7 @@ pub(crate) struct Plan {
 pub(crate) struct Child {
     child: tokio::process::Child,
     stdin: Option<tokio::process::ChildStdin>,
+    outbox: outbox::Outbox,
     stdout: BufReader<tokio::process::ChildStdout>,
     line: Vec<u8>,
     /// 프로세스 그룹 id(= 시작한 자식 pid). 회수 뒤에도 그룹에 신호를 보내려고 둔다.
@@ -220,6 +222,7 @@ pub(crate) fn spawn(plan: &Plan) -> Result<Child, ApiError> {
     Ok(Child {
         child,
         stdin,
+        outbox: outbox::Outbox::default(),
         stdout: BufReader::new(stdout),
         line: vec![],
         pid,
@@ -227,26 +230,31 @@ pub(crate) fn spawn(plan: &Plan) -> Result<Child, ApiError> {
 }
 
 impl Child {
-    pub(crate) async fn send(&mut self, message: &[u8]) -> Result<(), ApiError> {
-        let stdin = self.stdin.as_mut().ok_or_else(|| ApiError::mcp("closed"))?;
-        let mut line = message.to_vec();
-        line.push(b'\n');
-        stdin
-            .write_all(&line)
-            .await
-            .map_err(|_| ApiError::mcp("closed"))?;
-        stdin.flush().await.map_err(|_| ApiError::mcp("closed"))
+    pub(super) fn send(&mut self, message: &serde_json::Value) -> Result<(), ApiError> {
+        self.outbox.push(message)
+    }
+
+    pub(super) fn withdraw(&mut self, rpc: i64) -> Result<bool, ApiError> {
+        self.outbox.withdraw(rpc)
+    }
+
+    pub(super) fn pending(&self, rpc: i64) -> bool {
+        self.outbox.pending(rpc)
     }
 
     /// 줄 하나(줄바꿈 제외). 끝나면 `None`. 한 줄이 상한을 넘으면 오류(메모리 증가 없음).
     pub(crate) async fn recv(&mut self) -> Result<Option<Vec<u8>>, ApiError> {
         loop {
-            let available = self
-                .stdout
-                .fill_buf()
-                .await
-                .map_err(|_| ApiError::mcp("closed"))?;
+            let stdin = self.stdin.as_mut().ok_or_else(|| ApiError::mcp("closed"))?;
+            let available = tokio::select! {
+                biased;
+                sent=self.outbox.write(stdin)=>{sent?;continue;},
+                read=self.stdout.fill_buf()=>read.map_err(|_|ApiError::mcp("closed"))?,
+            };
             if available.is_empty() {
+                if !self.line.is_empty() {
+                    return Err(ApiError::mcp("protocol"));
+                }
                 return Ok(None);
             }
             let (take, newline) = match available.iter().position(|b| *b == b'\n') {

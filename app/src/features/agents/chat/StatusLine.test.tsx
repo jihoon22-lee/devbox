@@ -149,6 +149,11 @@ test("a reopen that asks about the folder names the task's work folder", async (
     }),
   );
   expect(screen.getByText("이 작업의 작업 폴더: /fixture/worktree")).toBeInTheDocument();
+  wire.show({ head: 2, process: "unknown", needsNewTask: true });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(button("재연결")).toBeNull();
+  expect(button("같은 지시로 새 작업")).toBeInTheDocument();
+  expect(wire.requests("agents.reopen")).toHaveLength(1);
 });
 
 test("a refused reopen is said", async () => {
@@ -217,6 +222,19 @@ test("a conversation that never had a tool can only be started as a new task", a
 test("a resting conversation offers nothing", async () => {
   await mount({ process: "off" });
   expect(screen.queryByRole("button")).toBeNull();
+});
+
+test("a failed first launch keeps the reason and offers a fresh review without retrying", async () => {
+  const failure = { type: "start", text: "승인한 작업 폴더가 바뀌었습니다." } as const;
+  const wire = await mount({ process: "off", needsNewTask: true, failure }, failed());
+  expect(screen.getByRole("status")).toHaveTextContent(failure.text);
+  expect(screen.getByRole("status")).toHaveTextContent("작업 폴더와 설정을 다시 검토하고 승인하세요.");
+  expect(screen.queryByText(/재연결/)).toBeNull();
+  expect(button("터미널에서 새로 시작")).toBeNull();
+  fireEvent.click(button("같은 지시로 새 작업")!);
+  expect(useAgentsUi.getState().draft).toEqual({ prompt: "고쳐 줘", kind: "worktree", projectId: "a", mode: "chat" });
+  expect(wire.requests("agents.reopen")).toHaveLength(0);
+  expect(wire.requests("agents.start")).toHaveLength(0);
 });
 
 test.each<[OpenFailure, string]>([

@@ -1,10 +1,11 @@
-import type { Methods } from "../../rpc/gen/rpc";
+import type { AttentionItem, Methods } from "../../rpc/gen/rpc";
 import { shortFolder } from "../../shell/homePath";
 import type { Scope } from "../projects/store";
 import { hold } from "./chat/markdown/hold";
 import { plainText } from "./chat/markdown/plain";
+import { bucket } from "./inbox";
 
-export type AgentTask = Methods["agents.get"]["result"];
+export type AgentTask = Methods["agents.get"]["result"] & { inbox?: AttentionItem };
 export type ToolProfile = Methods["agents.profiles"]["result"]["items"][number];
 const inProject = (location: AgentTask["location"]) => location === "project" || location === "worktree";
 /** The project whose rules apply to the task. A folder task, linked or not, has none. */
@@ -50,29 +51,40 @@ export function taskFolder(task: AgentTask, home?: string) {
   return inProject(task.location) ? undefined : shortFolder(task.workdir, home);
 }
 const GROUPS = [
-  { key: "attention", label: "입력·지시 대기", states: ["waiting", "idle"], oldestFirst: true },
-  { key: "failed", label: "실패", states: ["failed"], oldestFirst: false },
-  { key: "review", label: "검토 대기", states: ["review"], oldestFirst: false },
-  { key: "running", label: "실행 중", states: ["running"], oldestFirst: false },
-  { key: "preparing", label: "준비 중", states: ["preparing"], oldestFirst: false },
-  { key: "closed", label: "닫힘(24시간)", states: ["closed"], oldestFirst: false },
+  { key: "attention", label: "답할 일" },
+  { key: "result", label: "새 결과" },
+  { key: "estimated", label: "입력 대기 추정" },
+  { key: "failed", label: "실패" },
+  { key: "review", label: "검토 대기" },
+  { key: "running", label: "실행 중" },
+  { key: "preparing", label: "준비 중" },
+  { key: "idle", label: "다음 지시 대기" },
+  { key: "snoozed", label: "미룬 작업" },
+  { key: "closed", label: "닫힘(24시간)" },
 ] as const;
+type GroupKey = (typeof GROUPS)[number]["key"];
 export function groupByUrgency(tasks: AgentTask[], nowMs: number) {
-  return GROUPS.map((g) => ({
-    key: g.key,
-    label: g.label,
-    items: tasks
-      .filter((t) => (g.states as readonly string[]).includes(t.state))
-      .filter((t) => t.state !== "closed" || nowMs - (t.closedMs ?? t.updatedMs) < 24 * 3600_000)
-      .sort(
-        (a, b) =>
-          (g.key === "attention" ? (a.state === "waiting" ? 0 : 1) - (b.state === "waiting" ? 0 : 1) : 0) ||
-          (g.oldestFirst ? 1 : -1) * (a.updatedMs - b.updatedMs) ||
-          a.id.localeCompare(b.id),
-      ),
-  })).filter((g) => g.items.length > 0);
+  // Read each sort key once. Comparisons touch only these small records, never the RPC rows.
+  const groups = new Map<GroupKey, { task: AgentTask; id: string; at: number }[]>();
+  for (const task of tasks) {
+    const updated = task.updatedMs;
+    if (task.state === "closed" && nowMs - (task.closedMs ?? updated) >= 24 * 3600_000) continue;
+    const key = bucket(task);
+    const at = key === "snoozed" ? (task.inbox?.untilMs ?? 0) : (task.inbox?.atMs ?? task.attention?.atMs ?? updated);
+    const row = { task, id: task.id, at };
+    const rows = groups.get(key);
+    if (rows) rows.push(row);
+    else groups.set(key, [row]);
+  }
+  return GROUPS.flatMap((group) => {
+    const rows = groups.get(group.key);
+    if (!rows) return [];
+    const order = group.key === "attention" || group.key === "snoozed" ? 1 : -1;
+    rows.sort((a, b) => order * (a.at - b.at) || a.id.localeCompare(b.id));
+    return [{ ...group, items: rows.map((row) => row.task) }];
+  });
 }
-export type AgentStateFilter = "all" | "attention" | "running" | "review" | "failed" | "closed";
+export type AgentStateFilter = "all" | Exclude<GroupKey, "preparing">;
 /** "": everywhere. "current": the scope of the lists, whatever it is now. */
 export type AgentPlace = "" | "current" | "unlinked" | `project:${string}`;
 export interface AgentFilter {
@@ -115,18 +127,21 @@ export function filterTasks(tasks: AgentTask[], filter: AgentFilter, scope: Scop
   return tasks.filter((task) => {
     if (!inPlace(task, filter.place, scope)) return false;
     if (filter.profile && task.profile !== filter.profile) return false;
-    if (filter.state === "attention") return task.state === "waiting" || task.state === "idle";
-    if (filter.state === "running") return task.state === "running" || task.state === "preparing";
-    if (filter.state !== "all" && task.state !== filter.state) return false;
+    const group = bucket(task);
+    if (filter.state === "running") return group === "running" || group === "preparing";
+    if (filter.state !== "all" && group !== filter.state) return false;
     return true;
   });
 }
 export function nextWaiting(groups: ReturnType<typeof groupByUrgency>, current?: string): string | undefined {
-  const items = groups.find((g) => g.key === "attention")?.items ?? [];
+  const items = groups.find((g) => g.key === "attention")?.items ?? groups.find((g) => g.key === "result")?.items ?? [];
   return items[(items.findIndex((t) => t.id === current) + 1) % items.length]?.id;
 }
 export function attentionCount(tasks: AgentTask[]) {
-  return tasks.filter((t) => t.state === "waiting" || t.state === "idle" || t.state === "failed").length;
+  return tasks.filter((t) => {
+    const group = bucket(t);
+    return group === "attention" || group === "result" || (group === "failed" && t.inbox?.unread !== false);
+  }).length;
 }
 /** A task that reports nothing: of omp, which has no hooks in a terminal, or an Antigravity one without a work
  * folder, since devbox keeps its hooks beside one. */

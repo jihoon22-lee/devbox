@@ -3,7 +3,7 @@
  * 데몬 MCP 이벤트 → 화면 상태. 파일 형식 `{ version: 1, kind: "mcp", name, transport }`의 `transport`는 데몬
  * `profile::matches`가 찾는 모양과 같다(stdio `command`·`args`·`cwd`·`env`, HTTP `url`·`headers`).
  */
-import type { McpEvent, McpList, McpTransport, TlsOptions } from "../../../../rpc/gen/rpc";
+import type { McpEvent, McpInput, McpList, McpTransport, TlsOptions } from "../../../../rpc/gen/rpc";
 
 export const MCP_FILE_SUFFIX = ".mcp.json";
 
@@ -110,18 +110,26 @@ export function effectiveCwd(t: FileTransport, project: { label: string } | null
 }
 
 export interface McpItem {
+  viewUri?: string;
   /** 도구·프롬프트 이름 또는 리소스 URI. */
   name: string;
   description: string;
 }
 export interface McpResult {
+  viewUri?: string;
   id: string;
   label: string;
   json?: string;
   error?: string;
   cancelled?: boolean;
+  uncertain?: boolean;
 }
-export type Pending = { kind: "list"; what: McpList; append?: boolean } | { kind: "call"; label: string };
+export type Pending = (
+  | { kind: "list"; what: McpList; append?: boolean }
+  | { kind: "call"; label: string; viewUri?: string; view?: string; toolName?: string }
+) & {
+  cancelling?: boolean;
+};
 export interface McpState {
   status: "connecting" | "ready" | "failed" | "closed";
   server: { name: string; version: string; protocol: string } | null;
@@ -134,13 +142,16 @@ export interface McpState {
   pending: Record<string, Pending>;
   /** 최근 것이 앞. */
   results: McpResult[];
+  /** Earlier connections' interrupted calls. Do not carry payloads, login URLs or catalog selections across. */
+  interrupted: string[];
   failure: { code: string; detail?: unknown; diagnosticId?: string } | null;
 }
 
-const MAX_RESULTS = 50;
+// At least the full set of in-flight requests must fit after a disconnect.
+const MAX_RESULTS = 64;
 const MAX_ITEMS = 1_000;
 
-export function initialMcp(): McpState {
+export function initialMcp(previous?: McpState | null): McpState {
   return {
     status: "connecting",
     server: null,
@@ -151,8 +162,39 @@ export function initialMcp(): McpState {
     next: {},
     pending: {},
     results: [],
+    interrupted: previous
+      ? [
+          ...previous.results
+            .filter((r) => r.uncertain)
+            .map((r) => [previous.server?.name, r.id, r.label].filter(Boolean).join(" · ")),
+          ...previous.interrupted,
+        ].slice(0, MAX_RESULTS)
+      : [],
     failure: null,
   };
+}
+
+function view(item: Record<string, unknown>) {
+  const meta = item._meta;
+  if (!isObject(meta)) return {};
+  const legacy = meta["ui/resourceUri"];
+  const modern = isObject(meta.ui) ? meta.ui.resourceUri : undefined;
+  if (modern !== undefined && legacy !== undefined && modern !== legacy) return {};
+  const uri = modern ?? legacy;
+  return typeof uri === "string" && uri.length <= 2048 && /^ui:\/\/[^\s]+$/.test(uri) ? { viewUri: uri } : {};
+}
+function successful(json: string) {
+  try {
+    const result: unknown = JSON.parse(json);
+    return (
+      isObject(result) &&
+      (result.isError === undefined || result.isError === false) &&
+      Array.isArray(result.content) &&
+      result.content.every(isObject)
+    );
+  } catch {
+    return false;
+  }
 }
 
 function items(json: string, what: McpList): { items: McpItem[]; next?: string } {
@@ -167,15 +209,28 @@ function items(json: string, what: McpList): { items: McpItem[]; next?: string }
   const key = what === "resources" ? "uri" : "name";
   const out = list.flatMap((item) =>
     isObject(item) && typeof item[key] === "string"
-      ? [{ name: item[key], description: typeof item.description === "string" ? item.description : "" }]
+      ? [
+          {
+            ...(what === "tools" ? view(item) : {}),
+            name: item[key],
+            description: typeof item.description === "string" ? item.description : "",
+          },
+        ]
       : [],
   );
   return { items: out, ...(typeof value.nextCursor === "string" ? { next: value.nextCursor } : {}) };
 }
 
-function settle(state: McpState, id: string): [McpState, Pending | undefined] {
-  const { [id]: pending, ...rest } = state.pending;
-  return [{ ...state, pending: rest }, pending];
+export function busy(state: McpState, pending: Pending) {
+  const entries = Object.values(state.pending);
+  return (
+    entries.length >= MAX_RESULTS ||
+    entries.some((p) =>
+      p.kind === "list"
+        ? pending.kind === "list" && pending.what === p.what
+        : pending.kind === "call" && (pending.toolName ?? pending.label) === (p.toolName ?? p.label),
+    )
+  );
 }
 
 const pushResult = (state: McpState, result: McpResult) => ({
@@ -184,37 +239,75 @@ const pushResult = (state: McpState, result: McpResult) => ({
 });
 
 /**
- * The connection ends because the screen leaves: a waiting call is recorded as cancelled and a login
- * that cannot be continued is no longer asked for. A failed connection stays as it is.
+ * Closing the local stream stops waiting. The remote server may already have executed the call.
  */
 export function leaveMcp(state: McpState): McpState {
   if (state.status === "failed" || state.status === "closed") return state;
-  const cancelled = Object.entries(state.pending).flatMap(([id, pending]) =>
-    pending.kind === "call" ? [{ id, label: pending.label, cancelled: true }] : [],
+  const interrupted = Object.entries(state.pending).flatMap(([id, pending]) =>
+    pending.kind === "call" ? [{ id, label: pending.label, uncertain: true }] : [],
   );
   return {
     ...state,
     status: "closed",
     authorizeUrl: null,
     pending: {},
-    results: [...cancelled.reverse(), ...state.results].slice(0, MAX_RESULTS),
+    results: [...interrupted.reverse(), ...state.results].slice(0, MAX_RESULTS),
   };
 }
 
+// Record only the tool name and the immutable local IDs. The webview never
+// sees an approval token again, and the pane never retains its arguments.
+export function noteViewCall(state: McpState, input: McpInput): McpState | null {
+  if (input.type === "cancel") {
+    const pending = state.pending[input.id];
+    return pending?.kind === "call" && pending.view ? applyMcp(state, { type: "cancelled", id: input.id }) : state;
+  }
+  if (input.type !== "view" || (input.action.type !== "approve" && input.action.type !== "prepare")) return state;
+  const { name, view } = input.action;
+  const call: Pending = { kind: "call", label: "MCP 앱 · " + name, toolName: name, view };
+  if (state.status !== "ready" || busy(state, call) || state.pending[input.id]) return null;
+  if (input.action.type === "prepare") return state;
+  return { ...state, pending: { ...state.pending, [input.id]: call } };
+}
+
 export function applyMcp(state: McpState, event: McpEvent): McpState {
+  if (state.status === "closed" || state.status === "failed") return state;
   switch (event.type) {
+    case "view": {
+      const pending = state.pending[event.id];
+      if (pending?.kind !== "call" || !pending.view) return state;
+      if (pending.view !== event.event.view || event.event.type !== "result")
+        return applyMcp(state, { id: event.id, type: "cancelled" });
+      return applyMcp(state, { id: event.id, type: "result", json: event.event.json });
+    }
     case "authorize":
-      return { ...state, authorizeUrl: event.url };
+      return state.status === "connecting" ? { ...state, authorizeUrl: event.url } : state;
     case "ready":
+      if (state.status !== "connecting") return state;
       return {
         ...state,
         status: "ready",
         authorizeUrl: null,
         server: { name: event.serverName, version: event.serverVersion, protocol: event.protocolVersion },
       };
+    case "cancelled":
+    case "error":
     case "result": {
-      const [next, pending] = settle(state, event.id);
-      if (pending?.kind === "list") {
+      if (!Object.hasOwn(state.pending, event.id)) return state;
+      const { [event.id]: pending, ...rest } = state.pending;
+      if (!pending) return state;
+      const next = { ...state, pending: rest };
+      const label = pending.kind === "call" ? pending.label : `${pending.what} 목록`;
+      if (event.type === "cancelled")
+        return pushResult(next, { id: event.id, label, cancelled: true, uncertain: pending.kind === "call" });
+      if (event.type === "error")
+        return pushResult(next, {
+          id: event.id,
+          label,
+          error: `${event.code} ${event.message}`,
+          uncertain: pending.kind === "call" && event.code === -32001,
+        });
+      if (pending.kind === "list") {
         const page = items(event.json, pending.what);
         const { [pending.what]: _, ...cursors } = next.next;
         return {
@@ -223,16 +316,16 @@ export function applyMcp(state: McpState, event: McpEvent): McpState {
           next: page.next ? { ...cursors, [pending.what]: page.next } : cursors,
         };
       }
-      return pushResult(next, { id: event.id, label: pending?.label ?? event.id, json: event.json });
-    }
-    case "error": {
-      const [next, pending] = settle(state, event.id);
-      const label = pending?.kind === "call" ? pending.label : pending ? `${pending.what} 목록` : event.id;
-      return pushResult(next, { id: event.id, label, error: `${event.code} ${event.message}` });
+      return pushResult(next, {
+        id: event.id,
+        label,
+        json: event.json,
+        ...(pending.viewUri && successful(event.json) ? { viewUri: pending.viewUri } : {}),
+      });
     }
     case "failed":
-      return { ...state, status: "failed", failure: { code: event.error.code, detail: event.error.detail } };
+      return { ...leaveMcp(state), status: "failed", failure: { code: event.error.code, detail: event.error.detail } };
     case "closed":
-      return state.status === "failed" ? state : { ...state, status: "closed" };
+      return leaveMcp(state);
   }
 }

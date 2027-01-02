@@ -8,6 +8,7 @@ import { Button, EmptyState, Tooltip } from "../../../ui";
 import { deferredScreen } from "../../../ui/deferredScreen";
 import { useKept } from "../../../workbench/kept";
 import { useProjectTrust } from "../../projects/useProjectTrust";
+import { CheckEvidence } from "../../runs/CheckEvidence";
 import { useLogLocationOpener } from "../../runs/openLogLocation";
 import { resultLabel } from "../../runs/runPresentation";
 import { type AgentTask, isChat, ownerProject } from "../model";
@@ -141,7 +142,7 @@ export function RunTab({
           disabled={!hasTest || state !== "ready" || test.isPending || trust.pending || busy}
           onClick={() => void run()}
         >
-          {id ? "테스트 다시 실행" : "테스트 실행"}
+          {id ? "새 테스트 실행" : "테스트 실행"}
         </Button>
       </span>
     </Tooltip>
@@ -177,6 +178,15 @@ export function RunTab({
             )}
           </div>
           <QueryError query={detail} />
+          {detail.data?.run.id === id && (
+            <CheckEvidence
+              key={id}
+              run={detail.data.run}
+              cwd={detail.data.cwd}
+              readOnly={task.state === "closed"}
+              onRetry={(next) => useAgentRuns.getState().set(task.id, next.id)}
+            />
+          )}
           {button}
           {detail.data?.run.state === "failed" && task.state !== "closed" && (
             <Button

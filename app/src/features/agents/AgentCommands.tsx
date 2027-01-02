@@ -1,15 +1,20 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Command, createCommandGroup } from "../../shell/commands";
 import { type Binding, useKeymap } from "../../shell/keymap";
+import { mainWindow } from "../../shell/mainWindow";
 import { activeSource, type StartSource } from "../../shell/startSource";
 import { useToasts } from "../../ui";
 import { composing } from "../../workbench/input";
 import { activePane } from "../../workbench/layout";
 import { openTarget } from "../../workbench/open";
 import { useWorkbench } from "../../workbench/store";
+import { ConnectionsHost, connectionsCommand } from "../connections/ConnectionsHost";
+import { WorkflowHost, workflowCommand } from "../workflows/WorkflowHost";
+import { WorkspaceHost, workspaceCommand } from "../workspaces/WorkspaceHost";
 import { useAgentData } from "./AgentData";
 import { askForRequest } from "./chat/requested";
 import { canStop, stopHere } from "./chat/stop";
+import { displayedState } from "./inbox";
 import { IMPORT } from "./limits";
 import { nextWaiting, stateLabel, type ToolProfile, toolLabel } from "./model";
 import { NewTaskDialog } from "./NewTaskDialog";
@@ -50,7 +55,12 @@ export function AgentCommands({
       const active = activePane(useWorkbench.getState().layout);
       return nextWaiting(groups.current, active?.kind === "agent" ? active.id : undefined);
     };
+    agentCursor.position = (id) => {
+      const row = groups.current.find((g) => g.key === "attention")?.items.find((t) => t.id === id);
+      return row ? (row.inbox?.request ?? row.attention?.request) : null;
+    };
     return () => {
+      agentCursor.position = undefined;
       agentCursor.next = undefined;
     };
   }, [forward]);
@@ -72,13 +82,14 @@ export function AgentCommands({
         ctrl: true,
         shift: true,
         scope: "app",
-        label: "다음 입력 대기",
+        label: "다음 요청이나 새 결과",
         run: () => {
           if (forward) return forward("agents.nextWaiting");
           const id = agentCursor.next?.();
           if (!id) return;
           look(id);
-          askForRequest(id);
+          const request = agentCursor.position?.(id);
+          if (request !== null) askForRequest(id, request);
         },
       },
       {
@@ -131,11 +142,12 @@ export function AgentCommands({
     }));
     commands.push(past);
     if (allowImport) commands.push(bring);
+    if (!forward && mainWindow()) commands.push(workspaceCommand, workflowCommand, connectionsCommand);
     let index = 0;
     for (const task of forward ? [] : data.tasks) {
       if (task.state === "closed") continue;
       const { id: taskId, title, profile } = task;
-      const state = stateLabel(task.state, task.firstInstruction);
+      const state = stateLabel(displayedState(task), task.firstInstruction);
       const cached = cache.current[index];
       if (
         cached?.taskId === taskId &&
@@ -164,6 +176,9 @@ export function AgentCommands({
   return (
     <>
       <MoveNotices />
+      {!forward && mainWindow() && <WorkspaceHost />}
+      {!forward && mainWindow() && <WorkflowHost />}
+      {!forward && mainWindow() && <ConnectionsHost />}
       {allowImport && importing && <ImportDialog onClose={() => setImporting(false)} onOpen={started} />}
       <NewTaskDialog open={creating} onOpenChange={setCreating} onCreated={started} />
     </>

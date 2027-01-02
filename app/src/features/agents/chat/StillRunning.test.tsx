@@ -134,3 +134,22 @@ test("a refusal is said and can be tried again", async () => {
   expect(screen.getByRole("alert")).not.toBeEmptyDOMElement();
   expect(end()).toBeInTheDocument();
 });
+
+test("only a supported ACP child has an individual cancel action", async () => {
+  const { wire } = await mount({
+    generation: 2,
+    work: [
+      { ...work("a"), subagent: true, canCancel: false },
+      { ...work("b"), subagent: true, canCancel: true },
+    ],
+  });
+  expect(screen.getByText("개별 중단 미지원")).toBeInTheDocument();
+  const cancel = screen.getByRole("button", { name: "하위 작업 중단" });
+  fireEvent.click(cancel);
+  await waitFor(() => expect(wire.requests("agents.interrupt")).toHaveLength(1));
+  expect(wire.request("agents.interrupt").params).toEqual({
+    id: "c",
+    generation: 2,
+    what: { type: "work", work: "b" },
+  });
+});

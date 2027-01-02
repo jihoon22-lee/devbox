@@ -189,7 +189,7 @@ impl Live {
     fn card(&mut self) -> ChatRequest {
         self.until("a request", |event| match event {
             Event::Item(update) => match &update.body {
-                ChatItemBody::Request(card) => Some(card.clone()),
+                ChatItemBody::Request(card) => Some(card.as_ref().clone()),
                 _ => None,
             },
             _ => None,

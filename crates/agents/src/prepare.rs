@@ -1,3 +1,4 @@
+mod lookup;
 mod resources;
 use crate::{
     command_path::ResolvedCommand,
@@ -95,62 +96,8 @@ impl PreparationFailure {
     }
 }
 type PreparationResult = std::result::Result<(), PreparationFailure>;
+type LaunchContext<'a> = (&'a str, u32, bool, Option<&'a crate::StartBinding>);
 impl AgentsService {
-    /// The profile's CLI, found the way the user's terminal finds it, before anything is created.
-    /// `None` when shell syntax comes before the program: that command runs as written.
-    pub(crate) async fn resolve_tool(
-        &self,
-        profile: &ToolProfile,
-    ) -> Result<Option<ResolvedCommand>> {
-        self.resolve_program(profile.lookup_program(), false).await
-    }
-
-    /// The same decision for a start and for an explicit, fresh capabilities check.
-    pub(crate) async fn resolve_chat_tool(
-        &self,
-        profile: &ToolProfile,
-    ) -> Result<Option<ResolvedCommand>> {
-        self.resolve_chat_tool_with(profile, false).await
-    }
-
-    pub(crate) async fn resolve_chat_tool_with(
-        &self,
-        profile: &ToolProfile,
-        fresh: bool,
-    ) -> Result<Option<ResolvedCommand>> {
-        let program = match profile.acp.as_deref() {
-            Some(own) => own
-                .first()
-                .map(|program| crate::acp_command::program(program, &self.paths.home)),
-            None => profile.lookup_program(),
-        };
-        self.resolve_program(program, fresh).await
-    }
-
-    async fn resolve_program(
-        &self,
-        program: Option<String>,
-        fresh: bool,
-    ) -> Result<Option<ResolvedCommand>> {
-        let Some(program) = program else {
-            return Ok(None);
-        };
-        // systemd gives the daemon the settings env file's PATH, which new panes start with.
-        let service_path = std::env::var_os("PATH").unwrap_or_default();
-        let found = if fresh {
-            self.lookups
-                .lookup(&program, &service_path, &self.shell)
-                .await
-        } else {
-            self.lookups
-                .for_start(&program, &service_path, &self.shell)
-                .await
-        };
-        found
-            .map_err(|_| AgentsError::ToolUnavailable)?
-            .map(Some)
-            .ok_or_else(|| AgentsError::ToolMissing { command: program }.into())
-    }
     /// What a session loads devbox's connection from: the Claude settings or the pi extension, or
     /// the folder whose `index.ts` is the opencode plugin (opencode 2 loads no plugin file),
     /// content-addressed under `agent-hooks/`. Codex takes an argument instead.
@@ -192,15 +139,6 @@ impl AgentsService {
         .map_err(|e| internal("agent hooks", e))?;
         Ok(Some(path.to_string_lossy().into_owned()))
     }
-    /// The program of profile `id` when its CLI cannot be found the way a start looks for it.
-    /// A composite launch checks each of its agents this way before it starts anything.
-    pub async fn missing_tool(&self, id: &str) -> Option<String> {
-        let profile = crate::profile::resolve(&self.profiles, id)?;
-        match self.resolve_tool(&profile).await {
-            Err(Fail::Domain(AgentsError::ToolMissing { command })) => Some(command),
-            _ => None,
-        }
-    }
     pub(crate) async fn prepare(
         &self,
         task: &AgentTask,
@@ -209,6 +147,7 @@ impl AgentsService {
         // `None` for a task outside a project: nothing is copied and no setup command runs.
         project: Option<(&Project, &SetupSnapshot)>,
         once: Option<crate::chat::wire::TrustAnswer>,
+        guard: Option<&crate::StartBinding>,
     ) -> PreparationResult {
         // Capture correlation before asynchronous preparation or terminal creation.
         let binding = self.launch_binding(&task.id).await?;
@@ -225,6 +164,7 @@ impl AgentsService {
                 &launch_id,
                 binding.generation,
                 binding.handover_profile.is_some(),
+                guard,
             ),
         )
         .await
@@ -243,8 +183,21 @@ impl AgentsService {
         tool: Option<&ResolvedCommand>,
         project: Option<(&Project, &SetupSnapshot)>,
         once: Option<crate::chat::wire::TrustAnswer>,
-        (launch_id, scope_generation, handover): (&str, u32, bool),
+        (launch_id, scope_generation, handover, guard): LaunchContext<'_>,
     ) -> PreparationResult {
+        let verify = async |checkout: Option<&str>| {
+            if let Some(guard) = guard {
+                let (_, config) = project.ok_or(Fail::Domain(AgentsError::UnsafeWorktree))?;
+                guard.validate(self, profile, config).await?;
+                if let Some(id) = checkout {
+                    guard.confirm_folder(self, task, id).await?;
+                }
+            }
+            Ok::<(), Fail<AgentsError>>(())
+        };
+        verify(None).await?;
+        let mut checkout = None;
+        let approved_base = guard.map(crate::StartBinding::base);
         if let (Some((project, config)), Some(path), Some(branch)) =
             (project, &task.worktree_path, &task.branch)
         {
@@ -255,9 +208,14 @@ impl AgentsService {
             // ordinary starts may also name a revision outside refs/heads.
             let base = match devbox_git::checked_out::branch_commit(repo, base_branch).await {
                 Ok(commit) => commit,
-                Err(_) if task.delegated_by.is_none() => base_branch.to_owned(),
+                Err(_) if task.delegated_by.is_none() && approved_base.is_none() => {
+                    base_branch.to_owned()
+                }
                 Err(error) => return Err(crate::model::git_failure(error).into()),
             };
+            if approved_base.is_some_and(|commit| commit != base) {
+                return Err(Fail::Domain(AgentsError::UnsafeWorktree).into());
+            }
             if let Err(error) =
                 devbox_git::mutate::worktree_add(repo, Path::new(path), branch, &base).await
             {
@@ -285,6 +243,12 @@ impl AgentsService {
                 return Err(crate::model::git_failure(error).into());
             }
             self.record_checkout(task, path).await?;
+            if guard.is_some() {
+                checkout = Some(crate::StartBinding::checkout(task)?);
+                #[cfg(test)]
+                self.at(crate::chat::fault::Fault::BoundCheckout).await;
+                verify(checkout.as_deref()).await?;
+            }
             self.check_bound_project(task, repo).await?;
             devbox_projects::config::copy_files(repo, Path::new(path), config.copy())
                 .map_err(|error| crate::copy_error::copy_failure(repo, Path::new(path), error))?;
@@ -296,9 +260,24 @@ impl AgentsService {
         std::fs::create_dir(&data).map_err(|e| internal("reserve agent data", e))?;
         private_dir(&data).map_err(|e| internal("agent data permissions", e))?;
         if task.mode == AgentMode::Chat {
+            verify(checkout.as_deref()).await?;
+            let bound = if let Some(guard) = guard {
+                let (_, setup) = project.ok_or(Fail::Domain(AgentsError::UnsafeWorktree))?;
+                Some(Box::new(crate::chat::launch::BoundOpening {
+                    guard: guard.clone(),
+                    setup: setup.clone(),
+                    checkout,
+                }))
+            } else {
+                None
+            };
+            let admitted = crate::chat::launch::Admission {
+                tool: tool.cloned(),
+                bound,
+            };
             // The actor starts the host, which runs the preparation commands.
             return self
-                .launch_prepared(&task.id, once, tool.cloned())
+                .launch_prepared(&task.id, once, admitted)
                 .await
                 .map_err(Into::into);
         }
@@ -361,6 +340,7 @@ impl AgentsService {
         // Keep the exact fresh identity even if tmux replies ambiguously or DB publication fails.
         let terminal_uuid = uuid::Uuid::new_v4();
         let terminal_id = format!("t{}", terminal_uuid.simple());
+        verify(checkout.as_deref()).await?;
         let launched = self
             .terminal
             .create_internal_with_id(

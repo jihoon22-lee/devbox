@@ -1,6 +1,21 @@
 import * as D from "@radix-ui/react-dialog";
-import { type ComponentPropsWithoutRef, type ReactNode, type RefObject, useEffect, useRef } from "react";
+import {
+  type ComponentPropsWithoutRef,
+  createContext,
+  type ReactNode,
+  type RefObject,
+  useContext,
+  useEffect,
+  useRef,
+} from "react";
 import s from "./Dialog.module.css";
+
+// Portals are outside their parent in the DOM. Nested reviews must inherit
+// the same input lock as the editor that opened them.
+export const DialogInputGuard = createContext<Pick<
+  ComponentPropsWithoutRef<typeof D.Content>,
+  "inert" | "onClickCapture" | "onChangeCapture" | "onCompositionStartCapture" | "onCompositionEndCapture"
+> | null>(null);
 
 function restoreDialogFocus(
   previousFocus: RefObject<HTMLElement | null>,
@@ -37,6 +52,7 @@ export function Dialog(props: {
   onCloseAutoFocus?: ComponentPropsWithoutRef<typeof D.Content>["onCloseAutoFocus"];
   onEscapeKeyDown?: ComponentPropsWithoutRef<typeof D.Content>["onEscapeKeyDown"];
 }) {
+  const guard = useContext(DialogInputGuard);
   const previousFocus = useRef<HTMLElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const openRef = useRef(props.open);
@@ -55,10 +71,11 @@ export function Dialog(props: {
   }, []);
 
   return (
-    <D.Root open={props.open} onOpenChange={props.onOpenChange}>
+    <D.Root open={props.open} onOpenChange={guard?.inert ? undefined : props.onOpenChange}>
       <D.Portal>
         <D.Overlay data-dialog-overlay="" className={s.overlay} />
         <D.Content
+          {...guard}
           ref={contentRef}
           data-dialog-content=""
           {...(props.contentId ? { id: props.contentId } : {})}

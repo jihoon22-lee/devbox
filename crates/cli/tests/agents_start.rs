@@ -445,23 +445,11 @@ fn rollout(d: &TestDaemon, cwd: &str, thread: &str, turn: &str) {
 
 /// A task row whose body no reader can parse. Closed with no close time, so no list reads it.
 async fn insert_broken_row(d: &TestDaemon) {
-    let migrations: Vec<devbox_core::Migration> = devbox_projects::MIGRATIONS
-        .iter()
-        .chain(devbox_terminal::MIGRATIONS)
-        .chain(devbox_agents::MIGRATIONS)
-        .chain(devbox_runtime::MIGRATIONS)
-        .chain(devbox_secrets::MIGRATIONS)
-        .chain(devbox_api::MIGRATIONS)
-        .chain(devbox_webhooks::MIGRATIONS)
-        .chain(devbox_search::MIGRATIONS)
-        .chain(devbox_activity::MIGRATIONS)
-        .copied()
-        .collect();
     let db = devbox_core::Db::open(
         &d.paths.db_path,
         &d.paths.backups_dir,
         env!("CARGO_PKG_VERSION"),
-        &migrations,
+        &devbox_daemon::migrations(),
     )
     .expect("owned DB");
     db.write(|tx| {

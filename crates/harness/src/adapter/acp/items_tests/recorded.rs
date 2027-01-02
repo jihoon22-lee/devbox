@@ -145,14 +145,24 @@ fn every_recorded_call_gives_its_events() {
     let replayed = replay(&OPENCODE, "13-edits");
     assert!(replayed.events[&69].contains(&tokens(18342, 360, 0, 0)));
 
-    let steps = "[~] First step\n[ ] Second step";
+    use crate::model::{ChatPlanProgress, ChatPlanStep};
+    let steps = ChatItemBody::Plan {
+        text: "[~] First step\n[ ] Second step".into(),
+        steps: Some(vec![
+            ChatPlanStep {
+                text: "First step".into(),
+                status: ChatPlanProgress::InProgress,
+            },
+            ChatPlanStep {
+                text: "Second step".into(),
+                status: ChatPlanProgress::Pending,
+            },
+        ]),
+    };
     check(
         &ANTIGRAVITY,
         "03-plan-subagent",
-        vec![(
-            9,
-            vec![accepted("line-5"), item("g1-t1/1", false, plan(steps))],
-        )],
+        vec![(9, vec![accepted("line-5"), item("g1-t1/1", false, steps)])],
     );
     let subagent = |status| {
         let ChatItemBody::Tool {

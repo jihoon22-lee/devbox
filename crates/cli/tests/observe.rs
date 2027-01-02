@@ -116,6 +116,7 @@ async fn typed_observe_routes_report_owned_listener_process_system_and_guard_kil
         pid: child.0.id(),
         signal: KillSignal::Term,
         expect: ProcessExpectation {
+            listener: None,
             start_time_ms: process.start_time_ms + 1,
         },
     }))
@@ -127,6 +128,7 @@ async fn typed_observe_routes_report_owned_listener_process_system_and_guard_kil
         pid: child.0.id(),
         signal: KillSignal::Term,
         expect: ProcessExpectation {
+            listener: None,
             start_time_ms: process.start_time_ms,
         },
     }))

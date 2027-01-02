@@ -2,6 +2,87 @@
 
 [Harness preparation and running a flow](README.md)
 
+## Installed MCP Apps
+
+Use the reviewed Windows `fresh` procedure in §2.4 with Q0 and exactly
+`--cases A1,A2,MCPAPP,A6,A7,M4`. Use a separate binding and a desktop that has been idle for
+30 seconds. Any new input ends the probe. This run opens no debugging port and accepts no WebView2
+launch overrides. It is excluded from the usual fresh, update and performance lists.
+
+Review the helper hashes and the pinned copy of [the stdio fixture](../../crates/api/tests/support/mcp_window.py).
+The driver registers only P-TOOLS. The native helper matches the approved install, PID, start time,
+top-level window and owned window before interacting with either surface. It finds
+[UI Automation elements](https://learn.microsoft.com/en-us/dotnet/framework/ui-automation/obtaining-ui-automation-elements)
+under those windows. It uses [control patterns](https://learn.microsoft.com/en-us/dotnet/framework/ui-automation/ui-automation-control-patterns-for-clients)
+to read values, check the expected action and scroll a target into view. In the separate WebView2 fixture,
+invoking a button or toggling it through UI Automation completed the action but the input guard then stopped
+the probe.
+
+For a main-window action, the helper looks up the [native accessible object](https://learn.microsoft.com/en-us/windows/win32/api/oleacc/nf-oleacc-accessibleobjectfromwindow)
+twice under the same owned rendering window. Both lookups must agree on the identity of that object.
+Its role, name, document and bounds must match the UI Automation target. The helper checks the original
+window and input time again before sending a single [default action](https://learn.microsoft.com/en-us/windows/win32/api/oleacc/nf-oleacc-iaccessible-accdodefaultaction)
+or [setting an empty field](https://learn.microsoft.com/en-us/windows/win32/api/oleacc/nf-oleacc-iaccessible-put_accvalue).
+It never clicks by screen position, changes the clipboard or sends keystrokes. A main UI approval must
+belong to its own document. A missing or ambiguous control stops the sequence. Never try a second
+action or another provider after dispatch.
+
+The isolated page issues its own requests. The native helper only reads that page. Its actions are confined
+to the main Devbox document. The manual page and its buttons are exercised separately by
+[`mcp-apps.spec.ts`](../../app/e2e/mcp-apps.spec.ts). Report manual button operation on Windows separately.
+
+The harness adds `--exercise` and the private run's `mcp-exercise` directory to the reviewed stdio command.
+Only this mode lists the additional fixture resource `ui://devbox-demo/step`. A request for it waits for
+one of five signals, in order. The server writes a fresh challenge to a new `.wait` file. The native helper
+checks the expected on-screen status, the pinned browser and window, and the original input time before
+creating the matching `.go` file. The server records `.seen` before returning that single step. A missing
+reply, incorrect order or changed ownership stops the exercise. Never reconstruct the files or repeat a
+step. Keep this evidence private. A released signal permits the fixture to make a request. Only the main
+Devbox window can approve it. The actual result must still be observed.
+
+1. Call `show_demo` with an empty object. Check the original result and the isolated app's receipt of input
+   and result. Read the declared UI resource. Decline the draft and the extra call. Verify absence of both markers.
+2. Return to the result and reopen the app. Approve only the displayed `confirm_demo` with value 17.
+   Verify the single marker, close the view and disconnect. The JSON result must remain available.
+3. Start the pinned synthetic chat and leave its permission request unanswered. Reconnect and open the app
+   again. Review the draft recipient and text. After accepting, return to the same tab and verify the composer
+   and exactly one original instruction. No live account or additional model turn is used.
+
+`mcp-app-attempt.json` reserves one attempt before the native call. Keep this file even after a timeout.
+Each `mcp-view-*-attempt.json` marks a proposed opening. A corresponding `mcp-view-*-browser.json`
+records the owned browser identity and the temporary directory's leaf name for independent inspection
+after interruption. Neither file authorizes cleanup or establishes that the browser closed.
+The helper records each distinct browser and temporary profile as soon as the owned window and its browser
+are visible, then verifies the same window, process and profile when the view reports ready.
+`cases/MCPAPP.json` records the ordered checks, the script hash and receipts. The `releasedSignals`
+field records complete signal exchanges separately from the observed steps. A valid interruption records
+the first unfinished step, its phase and a reason from fixed lists. The record omits control text, input
+times and exception messages. A changed [session input time](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getlastinputinfo)
+does not identify its source. Stop even if a window just took focus. Never reset the initial value, issue the
+action again or assume that the person at the keyboard caused the change. A desktop input stop or unavailable
+UI Automation yields NOT_RUN only with valid evidence. Failed steps, missing receipts and contradictory
+markers yield FAIL. A phase retained with an invalid result cannot prove that a call succeeded or a view closed.
+
+`teardown-mcp-app-profiles.json` records `not-opened` when the validated sequence stopped before requesting
+the first view, or `verified-closed` after checking that all three browsers, profiles and windows are gone.
+Otherwise it records `unverified`. A6 and M4 fail and `retainedResources` flags the MCP Apps WebView2 resources
+for review, even if the probe itself was NOT_RUN. Normal uninstall and WSL cleanup still require their usual
+ownership and stop checks. The production comparisons still run. Never infer ownership from a temporary
+folder name, search for other browsers or retry desktop input to complete this proof.
+
+From the first exclusive ownership record, the driver keeps each staging write in memory. This includes
+which parent folders were absent and the identities of the socket directory, inputs and configuration.
+It checks the phase and seal against what this run wrote before candidate registration and before cleanup.
+An interrupted stage can still clean up its proven WSL resources. The interrupted Windows run remains
+failed. A probe also checks the candidate, preflight and seal between cleanup operations.
+Missing, linked or changed ownership stops all remaining changes. Keep the installation, installer stage,
+fixtures and any attempt file for review. The driver still reads the WSL and Windows production fingerprints,
+marks A6 and M4 as FAIL and leaves A7 as NOT_RUN. If a probe was attempted, it records the profiles as
+`unverified`. A declined probe alone does not prevent cleanup of an unchanged installation.
+
+Keep the run directory and follow §5 if interrupted. Inspect any retained fixture paths before taking action.
+Never discard a changed fixture tree. Last-input checks and visibility checks are independent of control matching.
+
 ## Installed performance
 
 Use the approved Windows `fresh` procedure in §2.4 with Q0 and exactly one of the following case lists per run.
@@ -33,7 +114,13 @@ and case records `failure.step` and `failure.reason`, also in the case's `viewFa
 uses `chatReturn` in the error and stays under `chatView`. Only known step and reason codes are saved.
 An unrecognized reply or a transport error gives a generic failure without page text.
 When running the unit tests from the separate harness copy, set `S7_WORKTREE` to the checkout as in the
-[preparation instructions](README.md) so the conversation tests can read that revision's tmux configuration.
+[preparation instructions](README.md). The conversation tests use that revision's tmux configuration.
+To include both optional scripted daemon tests, set `CONVERSATION_TEST_BIN` to the absolute path of the
+matching WSL debug CLI with `dev-gateway` support. Check that loopback ports 1450 and 1451 are free first.
+The sandbox replaces `/tmp`. Keep the checkout, harness copy and CLI outside that directory. The tests
+create private homes under `/var/tmp`. Only the watch supervisor receives the checkout's app directory,
+as the working directory for its Vite process.
+The scripted tests use synthetic tools. Leave the real-use conversation run out of unit verification.
 
 ## 3. W1 (라): a controller step, not a harness case
 
@@ -83,7 +170,10 @@ Each run writes to `$S7/runs/<sha8>-<hex8>/` (mode 0700):
 After a Windows flow, `teardown-wsl-worktree-orphans.json` checks for live processes of the current WSL user
 whose parent is PID 1, whose kernel start tick is newer than the run's start tick, and whose cwd has the exact
 device and inode of the acceptance checkout. A match fails teardown and records only its PID and start tick.
-The scan sends no signals. The controller can review the retained process.
+The scan sends no signals. After an access denial it reads the process owner, state, parent, start tick and
+working directory again, once, within the original ten-second limit. Persistent denial, uncertain identity
+after the denial or a missed deadline fails the check. Keep the original verdict when a later read succeeds.
+The controller can review the retained process.
 
 The driver prints `{status, evidenceDirectory, cases}` at the end.
 
@@ -120,9 +210,10 @@ The driver prints `{status, evidenceDirectory, cases}` at the end.
   very short gap remains: when the fourth connection completes just after WSL's last wait ended, the program starts and
   is not reliably ended. After a WSL update, read the source again. The harness repeats at most 5 times, after 2, 4, 8, 8
   and 8 s, then fails as for any other command. Any other result, a timeout included, is never repeated.
-  - Repeated: the calls through `run_checked`, the interop probe and `validate.py`'s parser check. Not repeated:
-    `run_probe` and the long-lived `LineProcess` helpers, so one such failure can still end G1 or G2 (both use both), A4
-    (its unrelated listener), A8 (the window agent) or W1-F (the console watcher).
+  - Calls through `run_checked`, the interop probe and `validate.py`'s parser check can repeat.
+    `native-mcp-app.ps1` runs at most once per reserved attempt, including on this bridge error.
+    `run_probe` and the long-lived `LineProcess` helpers also stop after one failed start. Such a failure
+    can end G1 or G2 (both use both), A4 (its unrelated listener), A8 (the window agent) or W1-F (the console watcher).
   - **Wait; do not kill the driver.** With a dead bridge each call takes 90 s and nothing is printed: the clean-up takes
     about 6 min (about 18 min in the update flow). Killing the driver then leaves the test build installed.
   - `bridgeRepeats` in `driver-result.json` lists each repeat (UTC time, helper script and action where the call names

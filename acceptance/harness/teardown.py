@@ -85,25 +85,50 @@ def worktree_orphans(worktree_stat, start_tick, proc=Path('/proc')):
     uid = os.getuid()
     retained = []
     deadline = time.monotonic() + 10
+
+    def check_limit(index=None):
+        if time.monotonic() >= deadline or (index is not None and index >= ORPHAN_SCAN_LIMIT):
+            raise RuntimeError('WSL worktree orphan scan exceeded its limit')
+
+    def inspect(directory):
+        # DirEntry.stat() caches the owner. A retry must also handle a reused PID.
+        if directory.stat().st_uid != uid:
+            return None
+        # /proc stat field 2 is parenthesized and may itself contain spaces or ')'.
+        fields = (directory / 'stat').read_bytes().rsplit(b')', 1)[1].split()
+        started = int(fields[19])
+        if fields[1] != b'1' or fields[0] == b'Z' or started <= start_tick:
+            return None
+        return started if os.path.samestat(worktree_stat, (directory / 'cwd').stat()) else None
+
     with os.scandir(proc) as entries:
         for index, entry in enumerate(entries):
-            if index >= ORPHAN_SCAN_LIMIT or time.monotonic() >= deadline:
-                raise RuntimeError('WSL worktree orphan scan exceeded its limit')
+            check_limit(index)
             if not entry.name.isdecimal():
                 continue
             directory = Path(entry.path)
             try:
-                if entry.stat().st_uid != uid:
-                    continue
-                # /proc stat field 2 is parenthesized and may itself contain spaces or ')'.
-                fields = (directory / 'stat').read_bytes().rsplit(b')', 1)[1].split()
-                started = int(fields[19])
-                if fields[1] != b'1' or fields[0] == b'Z' or started <= start_tick:
-                    continue
-                if os.path.samestat(worktree_stat, (directory / 'cwd').stat()):
-                    retained.append(f'WSL PID {entry.name} (start tick {started})')
+                started = inspect(directory)
             except (FileNotFoundError, ProcessLookupError):
                 continue  # A process can exit between any two of the reads.
+            except PermissionError:
+                # During exit or an owner change, cwd can briefly deny access.
+                # Recheck this PID once under the original deadline. A second denial escapes.
+                check_limit(index)
+                try:
+                    started = inspect(directory)
+                except (FileNotFoundError, ProcessLookupError):
+                    try:
+                        owner = directory.stat().st_uid
+                    except (FileNotFoundError, ProcessLookupError):
+                        continue
+                    if owner == uid:
+                        raise RuntimeError('WSL worktree orphan scan could not confirm process state') from None
+                    continue
+            if started is not None:
+                retained.append(f'WSL PID {entry.name} (start tick {started})')
+    # The last stat (including a retry) may itself consume the remaining time.
+    check_limit()
     return {'status': 'FAIL' if retained else 'PASS', 'retainedResources': sorted(retained)}
 
 
@@ -164,18 +189,38 @@ def finalize(outcome, context, before, operations, save):
     outcome.setdefault('evidenceErrors', [])
     sides = tuple(context.get('sides', ('wsl', 'windows')))
     native = 'windows' in sides
+    mcp_attempt = 'mcp_app_profiles' in operations
+    mcp_run = mcp_attempt or 'mcp_owner_unchanged' in operations or outcome.get('mcpOwnershipLost')
     after = {}
+
+    def error_detail(error):
+        return 'MCP Apps teardown operation failed' if mcp_run else str(error)
 
     def write(name, value):
         try:
             save(name, value)
         except Exception as error:
-            outcome['evidenceErrors'].append({'artifact': name, 'error': str(error)})
+            outcome['evidenceErrors'].append({'artifact': name, 'error': error_detail(error)})
 
     def retain(resources):
         for resource in resources:
             if resource not in outcome['retainedResources']:
                 outcome['retainedResources'].append(resource)
+
+    def owned():
+        # Once staging completed, a changed record cannot grant cleanup
+        # authority, even if a subsequent read succeeds.
+        if not mcp_run:
+            return True
+        if not outcome.get('mcpOwnershipLost'):
+            try:
+                if operations['mcp_owner_unchanged']() is True:
+                    return True
+            except Exception:
+                pass
+        outcome['mcpOwnershipLost'] = True
+        retain(['MCP Apps installation and fixtures (ownership unconfirmed)'])
+        return False
 
     def skip(name, reason, resources=()):
         outcome['cleanup'].append({'action': name, 'status': 'NOT_RUN', 'exit': None, 'reason': reason})
@@ -191,19 +236,23 @@ def finalize(outcome, context, before, operations, save):
                 retain(value.get('retainedResources', []))
         except Exception as error:
             value = None
-            row = {'action': name, 'status': 'FAIL', 'exit': None, 'error': str(error), 'errorType': type(error).__name__}
+            row = {'action': name, 'status': 'FAIL', 'exit': None, 'error': error_detail(error), 'errorType': type(error).__name__}
             retain(resources)
         outcome['cleanup'].append(row)
         write('teardown-' + name, row)
         return row['status'] == 'PASS', value
     try:
         retained = context.get('retainedResources', [])
-        if native and context.get('launched'):
+        if not owned():
+            skip('quit', 'MCP Apps ownership is unconfirmed', retained)
+        elif native and context.get('launched'):
             attempt('quit', 'quit')
         else:
             skip('quit', 'No owned native launch recorded' if native else 'WSL-only flow: no native app')
-        safe = True
-        if native and context.get('installed'):
+        safe = owned()
+        if not safe:
+            skip('native-stopped-precondition', 'MCP Apps ownership is unconfirmed')
+        elif native and context.get('installed'):
             safe, stopped = attempt('native-stopped-precondition', 'assert_stopped', retained)
             if safe and (not isinstance(stopped, dict) or stopped.get('stopped') is not True):
                 safe = False
@@ -211,10 +260,12 @@ def finalize(outcome, context, before, operations, save):
                 retain(retained)
         else:
             skip('native-stopped-precondition', 'No installation attempted' if native else 'WSL-only flow: no native app')
+        safe = safe and owned()
         if context.get('ownership') and safe:
             attempt('wsl', 'wsl_cleanup', context.get('wslResources', retained))
         else:
             skip('wsl', 'Missing ownership or native stop/identity is uncertain', retained)
+        safe = safe and owned()
         if native and context.get('installed') and safe:
             attempt('windows', 'windows_cleanup', context.get('windowsResources', retained))
         else:
@@ -233,6 +284,7 @@ def finalize(outcome, context, before, operations, save):
                                      **(compared or {})}
         outcome['prodUnchanged'] = bool(equal) if known else None
         outcome['legacyExternalWriterChanged'] = compared['legacyExternalWriterChanged'] if known else None
+        safe = safe and owned()
         if context.get('staged') and not safe:
             # 1.0.1: no proven stop, no stage cleanup. A running owned app may hold the staged installer open, and a
             # removal that fails halfway would leave a stage that no longer matches its record. Retained whole: FAIL.
@@ -246,18 +298,23 @@ def finalize(outcome, context, before, operations, save):
             skip('stage', 'Installer stage was not created')
             outcome['stageCleanup'] = {'status': 'NOT_RUN', 'removed': False, 'reason': 'Installer stage was not created'}
         # C5 (changes §5): after every cleanup step, a fresh accept-absent proof (native when interop was usable, and WSL).
-        if 'worktree_orphans' in operations:
+        if owned() and 'worktree_orphans' in operations:
             attempt('wsl-worktree-orphans', 'worktree_orphans')
-        if 'absent_after' in operations:
+        if owned() and 'absent_after' in operations:
             ok, value = attempt('accept-absent-after', 'absent_after')
             outcome['acceptAbsentAfter'] = value if ok else {'status': 'FAIL'}
         else:
-            skip('accept-absent-after', 'No accept resource was staged')
+            skip('accept-absent-after', 'MCP Apps ownership is unconfirmed' if outcome.get('mcpOwnershipLost') else 'No accept resource was staged')
     except Exception as error:
         # Protect the final record even if a bookkeeping assumption itself is wrong.
-        outcome['cleanup'].append({'action': 'teardown-internal', 'status': 'FAIL', 'exit': None, 'error': str(error)})
+        outcome['cleanup'].append({'action': 'teardown-internal', 'status': 'FAIL', 'exit': None, 'error': error_detail(error)})
         retain(context.get('retainedResources', []))
     finally:
+        if mcp_run:
+            owned()
+        if mcp_attempt:
+            attempt('mcp-app-profiles', 'mcp_app_profiles',
+                    ['MCP Apps WebView2 temporary profiles and browsers (verification required)'])
         if (any(x.get('status') == 'FAIL' for x in outcome['cleanup']) or outcome['retainedResources'] or
                 outcome.get('prodComparison', {}).get('status') != 'PASS' or outcome['evidenceErrors'] or
                 outcome.get('status') == 'RUNNING'):

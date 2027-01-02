@@ -1,7 +1,11 @@
 //! Conversations with OpenCode and Antigravity, with a real daemon, real hosts and `fake-acp.py`.
 //! What a file in the folder does to an open conversation is in `chat_acp_folder.rs`.
 
+#[path = "chat_acp/capabilities.rs"]
+mod capabilities;
 mod support;
+#[path = "chat_acp/walk.rs"]
+mod walk;
 
 use devbox_cli::client::Client;
 use nix::{

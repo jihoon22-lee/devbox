@@ -1,6 +1,6 @@
 import { PopoutAgentGrid } from "../features/agents/AgentGrid";
+import { PopoutAgent } from "../features/agents/AgentPane";
 import { AgentsRoute, agentsSearch } from "../features/agents/AgentsRoute";
-import { PopoutAgent } from "../features/agents/detail/AgentDetail";
 import { CaptureWindow } from "../features/capture/CaptureWindow";
 import { NotesRoute, notesSearch } from "../features/notes/NotesRoute";
 import { PopoutNote } from "../features/notes/PopoutNote";

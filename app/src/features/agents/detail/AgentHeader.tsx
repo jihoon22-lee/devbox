@@ -2,13 +2,24 @@ import { useLayoutEffect, useRef, useState } from "react";
 import type { Methods } from "../../../rpc/gen/rpc";
 import { useRpcQuery } from "../../../rpc/query";
 import { useVisibleClock } from "../../../shell/visibility";
-import { Button } from "../../../ui";
+import { Button, Menu } from "../../../ui";
+import { openConnections } from "../../connections/ConnectionsHost";
+import { ResourceButton } from "../../runs/TaskResources";
+import { useAgentSummary } from "../AgentData";
 import { AgentStateMark } from "../AgentStateMark";
+import { CompareButton } from "../compare/CompareButton";
+import { ContextButton } from "../context/ContextButton";
+import { CriteriaButton } from "../criteria/Criteria";
 import { DeleteMenu } from "../history/DeleteHistory";
+import { useInboxMenu } from "../InboxMenu";
+import { displayedState, inboxLabel } from "../inbox";
 import type { AgentTask } from "../model";
 import { attentionNote, elapsed, failureLabel, isChat, ownerProject } from "../model";
+import { PlanButton } from "../plans/WorkPlan";
+import { Records } from "../records/Records";
 import { TokenMetrics } from "../TokenMetrics";
 import { repeatDraft, useAgentsUi } from "../ui";
+import { AutomationButton } from "./AutomationButton";
 import { CleanupNotice } from "./CleanupNotice";
 import s from "./Detail.module.css";
 import { openAgentPr } from "./links";
@@ -57,6 +68,9 @@ export function AgentHeader({
   /** Shown in a popout window, where [같은 지시로 새 작업] is left out. */
   popout?: boolean;
 }) {
+  const listed = useAgentSummary()?.tasks.find((row) => row.id === task.id);
+  const shown = listed ?? task;
+  const menu = useInboxMenu(shown.inbox);
   const usage = useRpcQuery("agents.usage", { id: task.id });
   const tokens = usage.data ? usage.data.tokens : task.tokens;
   // A failed conversation's attention says the same as why it failed.
@@ -80,7 +94,30 @@ export function AgentHeader({
         )}
       </div>
       <div className={s.identity}>
-        <AgentStateMark state={task.state} firstInstruction={task.firstInstruction} />
+        <AgentStateMark state={displayedState(shown)} firstInstruction={task.firstInstruction} />
+        {!isChat(task) && <PlanButton key={`plan-${task.id}`} id={task.id} closed={shown.state === "closed"} />}
+        <CriteriaButton key={task.id} id={task.id} closed={shown.state === "closed"} projectId={ownerProject(task)} />
+        <ContextButton key={`context-${task.id}`} task={task} />
+        <Records key={`records-${task.id}`} task={task} />
+        <CompareButton ids={[task.id]} />
+        {!popout && <AutomationButton key={`automatic-${task.id}`} task={task} />}
+        {!popout && (
+          <Button size="sm" onClick={() => openConnections(task.id)}>
+            외부 에이전트
+          </Button>
+        )}
+        {shown.inbox && (
+          <Menu
+            trigger={
+              <Button size="sm" aria-label="작업 알림 메뉴">
+                {inboxLabel(shown) ?? "작업 알림"}
+              </Button>
+            }
+            items={menu.items}
+            onOpenChange={menu.onOpenChange}
+          />
+        )}
+        {menu.dialog}
         <span title={task.workdir}>{place}</span>
         {folder && folder !== place && <span title={task.workdir}>{folder}</span>}
         {(task.branch ?? task.baseBranch) && <span>{task.branch ?? task.baseBranch}</span>}
@@ -90,6 +127,7 @@ export function AgentHeader({
         {task.closedMs === null ? <OpenElapsed task={task} /> : <span>{elapsedText(task)}</span>}
         {resource?.cpuPercent != null && <span>CPU {resource.cpuPercent.toFixed(1)}%</span>}
         {resource?.memoryBytes != null && <span>메모리 {(resource.memoryBytes / 1048576).toFixed(0)} MB</span>}
+        {task.closedMs === null && <ResourceButton target={{ kind: "agent", id: task.id }} label={task.title} />}
         <TokenMetrics tokens={tokens} truncated={usage.data?.truncated ?? task.tokensTruncated} />
         {behind !== undefined && behind > 0 && <span>뒤처짐 {behind}</span>}
       </div>

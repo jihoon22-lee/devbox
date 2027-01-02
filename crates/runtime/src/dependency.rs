@@ -76,6 +76,8 @@ impl RuntimeService {
             if !final_node && (!run.state.is_live() || !run.ready) {
                 return Err(RuntimeError::DependencyFailed {
                     id: def.id().into(),
+                    run_id: run.id.clone(),
+                    attempt_id: run.attempt_id.clone(),
                 }
                 .into());
             }
@@ -91,6 +93,8 @@ impl RuntimeService {
             if run.state != RunState::Exited || run.exit.as_ref().and_then(|e| e.code) != Some(0) {
                 return Err(RuntimeError::DependencyFailed {
                     id: def.id().into(),
+                    run_id: run.id.clone(),
+                    attempt_id: run.attempt_id.clone(),
                 }
                 .into());
             }

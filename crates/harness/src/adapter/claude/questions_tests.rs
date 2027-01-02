@@ -36,7 +36,7 @@ fn result() -> Value {
 fn card(step: &Step) -> ChatRequest {
     let card = step.events.iter().find_map(|event| match event {
         Event::Item(update) => match &update.body {
-            ChatItemBody::Request(request) => Some(request.clone()),
+            ChatItemBody::Request(request) => Some(request.as_ref().clone()),
             _ => None,
         },
         _ => None,
@@ -437,7 +437,10 @@ fn the_recorded_questions_and_plan() {
         key: "g1-t1/toolu_2_0".into(),
         turn: Some("g1-t1".into()),
         open: false,
-        body: ChatItemBody::Plan { text: shown.into() },
+        body: ChatItemBody::Plan {
+            text: shown.into(),
+            steps: None,
+        },
     });
     assert!(plan.at(21).contains(&item), "{:?}", plan.at(21));
     let card = card_of(plan.at(22));

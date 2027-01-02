@@ -25,7 +25,7 @@ fn carded(replay: &Replay, line: usize) -> Card {
             ChatItemBody::Request(request) => Card {
                 key: update.key.clone(),
                 turn: update.turn.clone(),
-                request: request.clone(),
+                request: request.as_ref().clone(),
             },
             other => panic!("line {line}: {other:?}"),
         },
@@ -63,6 +63,7 @@ fn a_refused_command() {
     assert_eq!(card.turn.as_deref(), Some("g1-t1"));
     let wanted = ChatRequest {
         id: card.key.clone(),
+        requester: None,
         about: Some("g1-t1/toolu_1_0".into()),
         ask: ChatAsk::Permission {
             action: PermissionAction::Command,

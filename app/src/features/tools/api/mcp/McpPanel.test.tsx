@@ -1,12 +1,13 @@
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import type { CollectionRoot, McpInput } from "../../../../rpc/gen/rpc";
+import type { CollectionRoot, McpConnect, McpInput } from "../../../../rpc/gen/rpc";
 import { ApiBackendProvider } from "../backend";
 import { useApiTabs } from "../store";
 import { FakeBackend } from "../test-backend";
 import { ENV_REVIEW_BLOCK } from "../useSend";
 import { McpPanel } from "./McpPanel";
+import { useMcpSession } from "./useMcpSession";
 
 const mocks = vi.hoisted(() => ({ open: vi.fn(async (_url: string) => {}) }));
 vi.mock("../../../../shell/external", () => ({ openExternal: mocks.open }));
@@ -46,6 +47,14 @@ function setup(backend = new FakeBackend()) {
 }
 const connect = () => screen.getByRole("button", { name: "연결 열기" });
 
+function expectApprovalLines(dialog: HTMLElement, cwd: string, source: string) {
+  // WebView2 exposes adjacent DOM text nodes separately to screen readers.
+  for (const line of ["작업 폴더: " + cwd, "출처: " + source]) {
+    const paragraph = within(dialog).getByText(line, { selector: "p" });
+    expect(Array.from(paragraph.childNodes, (node) => node.nodeValue)).toEqual([line]);
+  }
+}
+
 it("project_stdio_profile_requires_review", async () => {
   const user = userEvent.setup();
   const backend = new FakeBackend();
@@ -70,6 +79,7 @@ it("project_stdio_profile_requires_review", async () => {
   expect(dialog).toHaveTextContent("TOKEN={{secret:TOKEN}}");
   expect(dialog).toHaveTextContent("작업 폴더: /p");
   expect(backend.openMcp).not.toHaveBeenCalled();
+  expectApprovalLines(dialog, "/p", "파일 srv.mcp.json");
   await user.click(within(dialog).getByRole("button", { name: "실행" }));
   await waitFor(() => expect(backend.openMcp).toHaveBeenCalledOnce());
   expect(backend.openMcp.mock.calls[0]![0]).toMatchObject({
@@ -112,6 +122,9 @@ it("draft_stdio_connect_needs_confirmation", async () => {
   const dialog = await screen.findByRole("dialog");
   expect(dialog).toHaveTextContent("node server.js '--port 1'");
   expect(dialog).toHaveTextContent("작업 폴더: /home/u/proj");
+  expect(dialog).toHaveTextContent("(없음)");
+  expect(backend.openMcp).not.toHaveBeenCalled();
+  expectApprovalLines(dialog, "/home/u/proj", "직접 입력");
   await user.click(within(dialog).getByRole("button", { name: "취소" }));
   expect(backend.openMcp).not.toHaveBeenCalled();
   await user.click(connect());
@@ -178,8 +191,15 @@ it("tool_calls_wait_for_ready_and_send_arguments_verbatim", async () => {
   await user.click(screen.getByRole("button", { name: "도구 호출" }));
   const call = session.sent[1] as Extract<McpInput, { type: "call" }>;
   expect(call).toMatchObject({ type: "call", name: "echo", argumentsJson: '{"text":  "hi",  "n":1}' });
-  act(() => session.emit({ type: "result", id: call.id, json: '{"content":[{"type":"text","text":"echoed"}]}' }));
+  act(() =>
+    session.emit({
+      type: "result",
+      id: call.id,
+      json: '{"content":[{"type":"text","text":"echoed"}],"structuredContent":{"ticketId":9007199254740993}}',
+    }),
+  );
   expect(await screen.findByRole("region", { name: "MCP 결과" })).toHaveTextContent("echoed");
+  expect(screen.getByRole("region", { name: "MCP 결과" })).toHaveTextContent("9007199254740993");
   await user.click(screen.getByRole("button", { name: "연결 닫기" }));
   expect(session.closed).toBe(true);
   expect(document.querySelector("[data-live]")).toBeNull();
@@ -222,4 +242,124 @@ it("empty_cwd_means_the_project_root_and_personal_files_need_one", async () => {
   expect(screen.getByText(/작업 폴더\(cwd\)를 적어야/)).toBeInTheDocument();
   expect(connect()).toBeDisabled();
   expect(backend.openMcp).not.toHaveBeenCalled();
+});
+
+it("cancels the selected request once and never replays an unconfirmed tool call on reconnect", async () => {
+  const user = userEvent.setup();
+  const { backend } = setup();
+  await httpDraft(user);
+  const openModern = async (index: number) => {
+    await user.click(connect());
+    await waitFor(() => expect(backend.openMcp).toHaveBeenCalledTimes(index + 1));
+    const session = backend.mcp[index]!;
+    act(() =>
+      session.emit({
+        type: "ready",
+        serverName: "local",
+        serverVersion: "1",
+        protocolVersion: "2026-07-28",
+        capabilitiesJson: '{"tools":{}}',
+      }),
+    );
+    await screen.findByText(/요청별 협상/);
+    await waitFor(() => expect(session.sent).toHaveLength(1));
+    act(() =>
+      session.emit({
+        type: "result",
+        id: session.sent[0]!.id,
+        json: '{"resultType":"complete","tools":[{"name":"render"},{"name":"ping"}]}',
+      }),
+    );
+    return session;
+  };
+  const session = await openModern(0);
+  await user.click(screen.getByRole("option", { name: /render/ }));
+  await user.dblClick(screen.getByRole("button", { name: "도구 호출" }));
+  await user.click(screen.getByRole("option", { name: /ping/ }));
+  await user.click(screen.getByRole("button", { name: "도구 호출" }));
+  const renderId = session.sent[1]!.id;
+  await user.dblClick(screen.getByRole("button", { name: "render 요청 취소" }));
+  expect(session.sent.map((s) => s.type)).toEqual(["list", "call", "call", "cancel"]);
+  expect(session.sent[3]).toEqual({ type: "cancel", id: renderId });
+  act(() => session.emit({ type: "cancelled", id: renderId }));
+  expect(screen.getByRole("region", { name: "MCP 결과" })).toHaveTextContent("응답 대기 중단");
+  act(() => session.emit({ type: "closed" }));
+  expect(screen.getByRole("region", { name: "MCP 결과" })).toHaveTextContent(/ping.*실행 여부 확인 필요/);
+  const next = await openModern(1);
+  act(() => session.emit({ type: "result", id: session.sent[2]!.id, json: '{"body":"late-result"}' }));
+  expect(screen.queryByText(/late-result/)).toBeNull();
+  expect(next.sent.map((s) => s.type)).toEqual(["list"]);
+  expect(screen.getByText(/이전 연결.*ping/)).toBeInTheDocument();
+});
+
+it("rejects delayed actions after reconnecting to a server with the same name and avoids replay on timeout", async () => {
+  const backend = new FakeBackend();
+  const { result } = renderHook(() => useMcpSession(), {
+    wrapper: ({ children }) => <ApiBackendProvider backend={backend}>{children}</ApiBackendProvider>,
+  });
+  const params: McpConnect = {
+    transport: { kind: "stdio", command: "owned", cwd: "/owned", args: [], env: [] },
+    source: { kind: "draft" },
+    env: { variables: [] },
+  };
+  const open = async (index: number) => {
+    await act(async () => await result.current.connect(params));
+    const stream = backend.mcp[index]!;
+    act(() =>
+      stream.emit({
+        type: "ready",
+        serverName: "owned",
+        serverVersion: "1",
+        protocolVersion: "2025-11-25",
+        capabilitiesJson: "{}",
+      }),
+    );
+    expect(stream.sent.map((s) => s.type)).toEqual(["list"]);
+    return stream;
+  };
+  await open(0);
+  const old = result.current.send;
+  const stream = await open(1);
+  const call = { type: "call", name: "write", argumentsJson: '{"text":"private-payload"}' } as const;
+  const pending = { kind: "call", label: "write" } as const;
+  act(() => {
+    expect(old(call, pending)).toBeUndefined();
+  });
+  expect(stream.sent).toHaveLength(1);
+  act(() => {
+    result.current.send(call, pending);
+  });
+  const id = stream.sent[1]!.id;
+  act(() => stream.emit({ type: "error", id, code: -32001, message: "timeout" }));
+  act(() => stream.emit({ type: "result", id, json: "late reply" }));
+  expect(result.current.state?.results).toEqual([{ id, label: "write", error: "-32001 timeout", uncertain: true }]);
+  await open(2);
+  expect(result.current.state?.interrupted.join(" ")).toContain("write");
+  expect(JSON.stringify(result.current.state)).not.toContain("private-payload");
+});
+
+it("locks the reviewed endpoint and ends a file connection before restoring the draft", async () => {
+  const user = userEvent.setup();
+  const backend = new FakeBackend();
+  const root = { kind: "personal" } as const;
+  backend.seed(
+    root,
+    "owned.mcp.json",
+    JSON.stringify({ version: 1, kind: "mcp", transport: { kind: "http", url: "https://file.test/mcp" } }),
+  );
+  setup(backend);
+  await httpDraft(user);
+  await user.click(connect());
+  await waitFor(() => expect(backend.openMcp).toHaveBeenCalledOnce());
+  expect(screen.getByLabelText("연결 방식")).toBeDisabled();
+  expect(screen.getByLabelText("MCP 주소")).toBeDisabled();
+  await user.click(await screen.findByRole("button", { name: "owned.mcp.json" }));
+  expect(backend.mcp[0]!.closed).toBe(true);
+  await screen.findByText("https://file.test/mcp");
+  await user.click(connect());
+  await waitFor(() => expect(backend.openMcp).toHaveBeenCalledTimes(2));
+  await user.click(screen.getByRole("button", { name: "파일 닫기" }));
+  expect(backend.mcp[1]!.closed).toBe(true);
+  expect(screen.getByLabelText("MCP 주소")).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "연결 닫기" })).toBeNull();
 });

@@ -1,6 +1,8 @@
 // What is picked somewhere and goes along with an instruction: where it is from and its text, in which the stored
 // secrets are masked. Pure.
+import type { ContextSource } from "../../../rpc/gen/rpc";
 import { shown } from "../chat/unseen";
+import { formatInstruction, nameOf } from "../context/model";
 import { fenced, quoteForPrompt, showControls } from "../detail/quote";
 
 /** Claude can expand a file word even inside copied text. Never rewrite the instruction. */
@@ -37,6 +39,7 @@ export type QuoteSource =
   | { kind: "turn"; path: string; turn: string; task: string; side?: "old" | "new"; from?: number; to?: number }
   | { kind: "note"; root: string; path: string; from: number; to: number; startColumn?: number; endColumn?: number }
   | { kind: "child"; title: string; number: number }
+  | { kind: "reference"; title: string }
   | { kind: "terminal"; title: string }
   | { kind: "log"; title: string };
 
@@ -58,6 +61,8 @@ export function sameFile(a: QuoteSource, b: QuoteSource): boolean {
 export interface Quote {
   id: string;
   source: QuoteSource;
+  /** A selected reference is re-read from its original project and revision. Its only copy of the excerpt is text. */
+  reference?: Omit<ContextSource, "excerpt">;
   /** The masked text. */
   text: string;
   /** The places in it that were masked. */
@@ -71,6 +76,13 @@ export interface Quote {
   atMs: number;
   /** `unknown`: the lines can change, but there is no safe comparison with the original. */
   changed?: "changed" | "gone" | "unknown";
+}
+
+export function referenceFields({ excerpt, ...metadata }: ContextSource) {
+  const reference = metadata.masked ? { ...metadata, revision: "unknown" } : metadata;
+  const scope = reference.projectId ? ` · 프로젝트 ${shown(reference.projectId)}` : "";
+  const source = { kind: "reference" as const, title: nameOf({ ...reference, excerpt }) + scope };
+  return { reference, source, text: excerpt, masked: reference.masked ?? 0 };
 }
 
 const lines = (from: number, to = from) => (from === to ? `${from}줄` : `${from}–${to}줄`);
@@ -90,6 +102,8 @@ export function sourceText(source: QuoteSource): string {
       return `노트 ${shown(source.path)} ${lines(source.from, source.to)}`;
     case "child":
       return "맡긴 작업 ‘" + shown(source.title) + "’의 답";
+    case "reference":
+      return shown(source.title);
     case "terminal":
       return `터미널 ${shown(source.title)}`;
     case "log":
@@ -117,11 +131,33 @@ export function instructionOf(text: string, quotes: Quote[], confirmed: boolean 
     if (confirmed === "terminal" && changed !== "changed") return " (인용한 때의 내용. 지금 내용과 견주지 못했음)";
     return " (인용한 때의 내용. 지금은 바뀌었음)";
   };
-  const parts = quotes.map(({ source, text, note, changed }, at) => {
+  const parts: string[] = [];
+  const refs: ContextSource[] = [];
+  const comments: string[] = [];
+  const flush = () => {
+    if (!refs.length) return;
+    parts.push(formatInstruction("", { kind: "new", sources: refs }), ...comments);
+    refs.length = 0;
+    comments.length = 0;
+  };
+  quotes.forEach(({ source, text, note, changed, reference }, at) => {
+    if (reference) {
+      // The annotation is for display in the outgoing block. Keep the original lookup key unchanged.
+      const notice = confirmed && changed ? statusForReference(changed) : "";
+      refs.push({ ...reference, target: reference.target + notice, excerpt: text });
+      if (note.trim()) comments.push(`[참고 ${refs.length} 의견] ${note.trim()}`);
+      return;
+    }
+    flush();
     const { where, body } = quoted(source, text);
-    return [`[인용 ${at + 1}] ${where}${status(changed)}`, body, note.trim()].filter(Boolean).join("\n");
+    parts.push([`[인용 ${at + 1}] ${where}${status(changed)}`, body, note.trim()].filter(Boolean).join("\n"));
   });
+  flush();
   return [text.trimEnd(), ...parts].filter(Boolean).join("\n\n");
+}
+
+function statusForReference(changed: Quote["changed"]) {
+  return changed === "changed" ? " (저장된 인용 · 원본 변경됨)" : " (저장된 인용 · 원본 확인 불가)";
 }
 
 /** Quotes alone say nothing: a word of the user goes with them. */

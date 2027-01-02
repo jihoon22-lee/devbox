@@ -33,6 +33,7 @@ function useFolderPart(feed: Feed) {
   const held = useRef<ReturnType<typeof part>>(undefined);
   const part = (chat: NonNullable<ReturnType<Feed["conversation"]>>) => ({
     settings: chat.folderSettings,
+    needsNewTask: chat.needsNewTask,
     known: toolText(chat.tool).folder,
     canReopen: chat.process !== "unknown" && chat.generation > 0,
     blocked: changeBlocked(chat),
@@ -45,9 +46,16 @@ function useFolderPart(feed: Feed) {
   });
 }
 
+type Props = { feed: Feed; task: AgentTask; popout?: boolean };
+
+/** Changing to a new task cancels any open question about reopening this folder. */
+export function FolderLine(props: Props): ReactNode {
+  const view = useFolderPart(props.feed);
+  return <Folder key={view?.needsNewTask ? "newTask" : "current"} {...props} view={view} />;
+}
+
 /** The folder the tool really works in, and what it does with the folder's own settings. */
-export function FolderLine({ feed, task, popout }: { feed: Feed; task: AgentTask; popout?: boolean }): ReactNode {
-  const view = useFolderPart(feed);
+function Folder({ feed, task, popout, view }: Props & { view: ReturnType<typeof useFolderPart> }): ReactNode {
   const home = useRpcQuery("system.info", {}).data?.homeDir;
   const { state } = useRpcSession();
   const reopen = useRpcMutation("agents.reopen");
@@ -61,6 +69,7 @@ export function FolderLine({ feed, task, popout }: { feed: Feed; task: AgentTask
   const { settings, known, generation, blocked } = view;
   const waiting = reopen.isPending || ask.asking;
   const off = !!blocked || waiting || state !== "ready";
+  const canChange = !view.needsNewTask && (settings !== "notAsked" || waiting || (view.canReopen && !off));
   const [name, busyName] =
     settings === "notAsked" ? ["폴더 설정 다시 확인", "다시 확인하는 중…"] : ["바꾸기", "바꾸는 중…"];
   /** Ends the tool and opens the same conversation again; nothing is sent to it. */
@@ -70,7 +79,10 @@ export function FolderLine({ feed, task, popout }: { feed: Feed; task: AgentTask
     void said.attempt(async () => {
       const reopened = await ask.run(
         AGAIN,
-        (answers) => reopen.mutateAsync({ id: task.id, generation, askAgain: true, ...answers }),
+        async (answers) => {
+          if (feed.conversation()?.needsNewTask) return;
+          return reopen.mutateAsync({ id: task.id, generation, askAgain: true, ...answers });
+        },
         ownWorktree(task),
       );
       if (!reopened) return;
@@ -86,7 +98,7 @@ export function FolderLine({ feed, task, popout }: { feed: Feed; task: AgentTask
           {branch && ` · ${branch}`}
         </span>
         {settings && settings !== "notAsked" && <span>{known ? SETTINGS[settings] : USED}</span>}
-        {settings && !closed && (settings !== "notAsked" || waiting || (view.canReopen && !off)) && (
+        {settings && !closed && canChange && (
           <Button size="sm" variant="ghost" aria-disabled={off || undefined} onKeyDown={ignoreHeld} onClick={change}>
             {reopen.isPending ? busyName : name}
           </Button>

@@ -22,6 +22,24 @@ class Checks(unittest.TestCase):
         self.chat = use.Journey(self.box, 'claude', self.counts)
         self.chat.work.mkdir(parents=True)
 
+    def test_watch_uses_the_checkout_only_as_vites_working_directory(self):
+        root = self.root / 'test-12345678'
+        app = self.root / 'source tree/app'
+        binary = str(self.root / 'candidate cli')
+        with patch.object(Path, 'cwd', return_value=root), patch.object(boxes, 'REPO', self.root / 'run copy'), \
+                patch.dict(os.environ, dict(HOME=str(root)), clear=True), patch.object(boxes.sp, 'Popen') as start, \
+                patch.object(boxes, 'until'), patch.object(os, 'wait'), patch('builtins.print'):
+            boxes.serve(binary, app)
+        calls = start.call_args_list
+        self.assertEqual([call.args[0][0] for call in calls], ['tmux', binary, binary, 'node'])
+        self.assertEqual([call.kwargs['cwd'] for call in calls], [root, root, root, app])
+        for call in calls:
+            self.assertNotIn(str(app), list(map(os.fspath, call.args[0])))
+            env = call.kwargs['env']
+            self.assertEqual(env['HOME'], str(root))
+            self.assertNotIn('S7_WORKTREE', env)
+            self.assertNotIn(str(app), env.values())
+
     def test_four_never_starts_or_reserves_anything(self):
         for tool in use.LIMIT:
             for args in ((), ('skip',)):

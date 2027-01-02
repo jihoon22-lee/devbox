@@ -171,6 +171,7 @@ impl Held {
             message: candidate
                 .message
                 .as_deref()
+                .filter(|text| !text.trim().is_empty())
                 .map(crate::limits::attention_message),
         }
     }

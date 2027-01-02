@@ -48,7 +48,7 @@ fn ask(talk: &mut Talk, id: u64, call: Value) -> Step {
 fn card(events: &[Event]) -> ChatRequest {
     let mut cards = events.iter().filter_map(|event| match event {
         Event::Item(item) => match &item.body {
-            ChatItemBody::Request(request) => Some(request.clone()),
+            ChatItemBody::Request(request) => Some(request.as_ref().clone()),
             _ => None,
         },
         _ => None,

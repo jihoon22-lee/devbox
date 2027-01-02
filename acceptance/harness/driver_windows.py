@@ -4,9 +4,10 @@ import daemon_rows
 import evidence as ev
 import json
 import shutil
+import subprocess
 import time
 from common import BASE, PS, dump, git, interop_probe, redact_text
-from driver_support import DaemonOps, NativeOps, command, merge_manifest, native_command, probe_marker, wsl_owned
+from driver_support import DaemonOps, NativeOps, command, merge_manifest, native_command, probe_marker, seal_owned, wsl_owned
 from evidence import Unavailable, wait_sc2
 from fixture import MARKER, inspect_accept_absent
 from pathlib import Path
@@ -23,7 +24,20 @@ class WindowsFlows:
         cold = script == 'native-lifecycle.ps1' and params.get('Action') in ('launch', 'stop-owned') and 'firstView' in self.cases
         if cold and getattr(self, 'cold_refused', False):
             raise Unavailable('Cold sequence stopped after desktop activity or missing input evidence')
-        result = json.loads(command(args, timeout=timeout).stdout.lstrip('\ufeff'))
+        if 'Ownership' in params and hasattr(self, 'mcp_stage'):
+            self.load()  # A lost stage still permits the read-only production fingerprint.
+        if script == 'native-mcp-app.ps1':
+            # One attempt receipt can authorize just one native UI sequence.
+            # Even a lost interop connection can race a late PowerShell start.
+            try:
+                completed = command(args, timeout=timeout, check=False)
+            except (OSError, subprocess.TimeoutExpired, UnicodeError):
+                raise RuntimeError('MCP Apps native delivery was not confirmed') from None
+            if completed.returncode:
+                raise RuntimeError('MCP Apps native helper did not complete')
+        else:
+            completed = command(args, timeout=timeout)
+        result = json.loads(completed.stdout.lstrip('\ufeff'))
         if cold and result == {'status': 'NOT_RUN', 'reason': 'desktop-input'}:
             self.cold_refused = True
             raise Unavailable('Desktop input changed or could not be checked')
@@ -86,6 +100,8 @@ class WindowsFlows:
         self.stage_dir, self.windows_stage = target, windows_stage
         self.outcome['stageDirectory'] = str(target)
         self.save()
+        if hasattr(self, 'mcp_stage'):
+            self.load()
         target.mkdir(mode=0o700)
         m = self.load()
         # Same owned token as the fixture manifest: native-lifecycle Check-Owner compares the stage root marker.
@@ -143,14 +159,19 @@ class WindowsFlows:
                 if reseal:
                     self.observed('reseal-owned-resources', lambda: wsl_owned.reseal(self.ownership, self.load()))
                 else:
-                    self.observed('seal-owned-resources', lambda: wsl_owned.seal(self.ownership, self.load()))
+                    self.observed('seal-owned-resources', lambda: seal_owned(self, wsl_owned.seal))
                 break
             except Exception:
+                if hasattr(self, 'mcp_stage') and self.mcp_stage.lost:
+                    raise
                 if time.monotonic() >= deadline:
                     raise
                 time.sleep(2)
 
     def fresh_flow(self, a4_windows_service, w1_windows):
+        mcp_app = 'MCPAPP' in self.cases
+        if mcp_app and not ev.mcp_app_run(self.flow_name, self.cases, self.answers):
+            raise Unavailable('MCP Apps requires its own approved fresh run')
         identity, comparison = self.install('candidate')
         self.case_result('A1', 'PASS', ['artifact-chain-candidate.json', 'verified-workflow-candidate.json', 'native-install-candidate.json',
                                         'installed-identity-candidate.json', 'prod-after-install-candidate.json'], surface='installed-native',
@@ -170,12 +191,21 @@ class WindowsFlows:
         first = sc2['firstDataPainted']
         launch = json.loads((self.evidence / 'native-launch-candidate.json').read_text())
         painted = ev.visible_paint(launch.get('pid'), first)
+        plain = type(launch.get('cdpPort')) is int and launch['cdpPort'] == 0 and launch.get('updateFixture') in (None, '')
         self.case_result('A2', 'PASS' if painted else 'FAIL', ['native-launch-candidate.json', 'instance-proof-candidate.json', 'sc2-candidate.json'],
                          None if painted else 'Expected one visible first-data-painted line for the owned PID', surface='installed-native',
-                         measurement={'firstDataPainted': first, 'startPhases': sc2['startPhases'], 'instrumented': 'CdpPort' in launch_params,
+                         measurement={'firstDataPainted': first, 'startPhases': sc2['startPhases'], 'instrumented': 'CdpPort' in launch_params or (mcp_app and not plain),
                                       'condition': 'cold app process, WSL running, accept daemon first start after setup'})
         self.sc2 = (self.binding['candidate']['version'], first)
         if not painted:
+            return
+        if mcp_app:
+            if not plain:
+                self.case_result('MCPAPP', 'NOT_RUN', ['native-launch-candidate.json'],
+                                 'A normal launch without instrumentation could not be verified', surface='installed-native')
+                return
+            import mcp_app_probe
+            self.run_case('MCPAPP', lambda: mcp_app_probe.run(self))
             return
         if view:
             import pf_windows

@@ -165,7 +165,7 @@ async fn a_launch_is_not_answered_before_the_arrival() {
         .handle(ActorMessage::Launch {
             reply,
             once: None,
-            tool: None,
+            plan: Default::default(),
         })
         .await;
     assert!(answered.await.expect("answer").is_err());
@@ -277,6 +277,38 @@ async fn stopped_for_trust(f: &Fixture) -> tempfile::TempDir {
     })
     .await;
     folder
+}
+
+#[tokio::test]
+async fn a_pending_bound_start_cannot_be_replaced_by_an_automatic_opening() {
+    let f = Fixture::new();
+    let _folder = stopped_for_trust(&f).await;
+    f.write("a", |_, chat, _| {
+        chat.record.process = ChatProcess::Unknown;
+        chat.record.bound_start_pending = true;
+        Ok(())
+    })
+    .await;
+    let mut a = actor(&f);
+    for why in [ReopenFor::Instruction, ReopenFor::Setting, ReopenFor::Trust] {
+        assert!(matches!(
+            a.clear_for(why, None).await,
+            Err(Fail::Domain(AgentsError::ResumeUnavailable))
+        ));
+        assert!(matches!(
+            a.raise(Some(why), None).await,
+            Err(Fail::Domain(AgentsError::ResumeUnavailable))
+        ));
+    }
+    assert_eq!(f.row("a").await.generation, 1);
+    f.apply(
+        "a",
+        vec![crate::chat::apply::Change::Tool { process: None }],
+    )
+    .await;
+    a.may_reopen(Some(1), ReopenFor::Trust)
+        .await
+        .expect("started tool may reopen");
 }
 
 /// Reserves an instruction as the window that saw generation 1.

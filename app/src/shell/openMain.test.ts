@@ -161,10 +161,13 @@ test("main accepts only the selected text in memory, never a supplied tool or ex
     window.dispatchEvent(new CustomEvent("devbox://open-main", { detail, cancelable: true }));
   try {
     request({ agent: "../../invalid" });
+    request({ run: "../../not-a-run" });
     request({ source: "clipboard", text: "abc" });
     expect(agent).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
     expect(useWorkbench.getState().layout.tabs).toHaveLength(0);
+    request({ run: "run-1" });
+    expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "run", id: "run-1" });
     request({ agent: "created" });
     expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "agent", id: "created" });
     const text = '{"password":"fixture-private"}';
@@ -479,6 +482,27 @@ test("the next waiting task asked for by a popout leads to its request, another 
     stop();
     agentCursor.next = undefined;
     useNotifications.getState().clear();
+    resetWorkbench();
+  }
+});
+
+test("a popout can open the changes of exactly one task, with no generic tab override", () => {
+  resetWorkbench();
+  const stop = receiveMainNavigation(vi.fn(), vi.fn());
+  const previous = useAgentsUi.getState().detailTabs;
+  try {
+    useAgentsUi.getState().setDetailTab("chosen", "chat");
+    openMainEvent({ agent: "chosen", view: "terminal" });
+    expect(useAgentsUi.getState().detailTabs.chosen).toBe("chat");
+    openMainEvent({ agent: "chosen", request: 13, view: "changes" });
+    expect(useAgentsUi.getState().detailTabs.chosen).toBe("chat");
+    openMainEvent({ agent: "chosen", view: "changes" });
+    expect(useAgentsUi.getState().detailTabs.chosen).toBe("changes");
+    openMainEvent({ agent: "../other", view: "changes" });
+    expect(useAgentsUi.getState().detailTabs["../other"]).toBeUndefined();
+  } finally {
+    stop();
+    useAgentsUi.setState({ detailTabs: previous });
     resetWorkbench();
   }
 });

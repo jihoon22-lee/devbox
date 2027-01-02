@@ -345,8 +345,24 @@ pub enum Input<'a> {
     Wake,
 }
 
+/// Private to the live adapter and its actor. Neither the host wire, the
+/// persisted adapter state nor the public event log carries account details.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QuotaSignal {
+    Clear,
+    Window {
+        turn: String,
+        earliest_ms: i64,
+        reset_ms: i64,
+    },
+    Reached {
+        turn: String,
+    },
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Step {
+    pub quota: Option<QuotaSignal>,
     pub events: Vec<Event>,
     pub writes: Vec<Write>,
     /// May be asked for without `Close` too, when the process behind the tool died or only ending

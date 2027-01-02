@@ -21,6 +21,7 @@ devbox-observe.workspace = true
 devbox-projects.workspace = true
 devbox-protocol.workspace = true
 devbox-runtime.workspace = true
+devbox-workflows.workspace = true
 devbox-search.workspace = true
 devbox-secrets.workspace = true
 devbox-terminal.workspace = true

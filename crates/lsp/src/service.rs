@@ -165,6 +165,13 @@ impl LspService {
     pub fn selected(&self, language: Language) -> Option<servers::ServerSpec> {
         servers::detect_in(&self.specs, language, Some(&self.path)).map(|(spec, _)| spec)
     }
+    pub(crate) fn semantic_engine(
+        &self,
+        language: Language,
+    ) -> Option<(servers::ServerSpec, PathBuf, CancellationToken)> {
+        let (spec, executable) = servers::detect_in(&self.specs, language, Some(&self.path))?;
+        Some((spec, executable?, self.stop.child_token()))
+    }
     pub async fn servers(&self, project: &str) -> ServersResult {
         let handles = self.handles.lock().await;
         let mut pids = vec![std::process::id()];

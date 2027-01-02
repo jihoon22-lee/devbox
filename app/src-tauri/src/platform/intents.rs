@@ -89,6 +89,7 @@ pub fn hide_main(app: AppHandle, window: WebviewWindow) -> Result<(), IpcError> 
         .ok_or_else(|| IpcError::new("메인 창 없음"))?;
     main.hide()
         .map_err(|error| IpcError::new(error.to_string()))?;
+    super::mcp_window::hide_main(&app);
     super::presence::report(&app, "main", Signal::Hidden);
     Ok(())
 }

@@ -42,7 +42,40 @@ pub(crate) struct Process {
 }
 impl Process {
     pub fn spawn(executable: &Path, spec: &ServerSpec, root: &Path) -> Result<Self, LspError> {
+        Self::launch(executable, spec, root, false)
+    }
+    pub(crate) fn isolated(
+        executable: &Path,
+        spec: &ServerSpec,
+        root: &Path,
+    ) -> Result<Self, LspError> {
+        Self::launch(executable, spec, root, true)
+    }
+    fn launch(
+        executable: &Path,
+        spec: &ServerSpec,
+        root: &Path,
+        isolated: bool,
+    ) -> Result<Self, LspError> {
         let mut command = Command::new(executable);
+        if isolated {
+            // Only the fixed comparison server receives these overrides. Never
+            // install a toolchain, fetch a package or update a module lock.
+            command
+                .env("RUSTUP_AUTO_INSTALL", "0")
+                .env("CARGO_NET_OFFLINE", "true")
+                .env("CARGO_BUILD_JOBS", "1")
+                .env("RAYON_NUM_THREADS", "1")
+                .env("GOTOOLCHAIN", "local")
+                .env("GOPROXY", "off")
+                .env("GOSUMDB", "off")
+                .env("GOFLAGS", "-mod=readonly")
+                .env("GOMAXPROCS", "1")
+                .env("CGO_ENABLED", "0")
+                .env("npm_config_offline", "true")
+                .env("npm_config_ignore_scripts", "true")
+                .env("PYTHONDONTWRITEBYTECODE", "1");
+        }
         command
             .args(&spec.args)
             .current_dir(root)

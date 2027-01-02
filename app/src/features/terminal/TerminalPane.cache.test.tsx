@@ -92,6 +92,10 @@ async function setup(agent = false) {
     ).length;
   const choose = async (name: string) => {
     fireEvent.click(screen.getByRole("tab", { name }));
+    if (name === "작업 task") {
+      // The detail imports on first selection. Keep the simulated polling clock still while it loads.
+      await act(async () => vi.dynamicImportSettled());
+    }
     await advance();
   };
   return { wire, count, updates, choose, reply };

@@ -194,7 +194,7 @@ test("a pane filled while its shell is made keeps the choice, and the shell goes
   wire.handlers["terminal.create"] = () => new Promise<Session>((resolve) => (answer = resolve));
   show();
   act(() => newTab());
-  const waiting = await screen.findByRole("region", { name: "입력 대기" });
+  const waiting = await screen.findByRole("region", { name: "답할 일" });
   await userEvent.click(button(starts[1]!));
   await waitFor(() => expect(wire.requests("terminal.create")).toHaveLength(1));
   await userEvent.click(within(waiting).getByRole("button"));
@@ -246,7 +246,7 @@ test("a note made after its pane was filled opens behind and leaves the focus", 
   wire.handlers["notes.create"] = () => new Promise<typeof made>((resolve) => (answer = resolve));
   show();
   act(() => newTab());
-  const waiting = await screen.findByRole("region", { name: "입력 대기" });
+  const waiting = await screen.findByRole("region", { name: "답할 일" });
   await userEvent.click(button(starts[2]!));
   await waitFor(() => expect(wire.requests("notes.create")).toHaveLength(1));
   await userEvent.click(within(waiting).getByRole("button"));
@@ -272,7 +272,7 @@ test("a last shell that ends by itself puts the focus on no button, so a typed E
 test("five waiting tasks at most, and the rest are left to the agent list", async () => {
   tasks = Array.from({ length: 6 }, (_, index) => task(`w${index}`, { state: "waiting", updatedMs: index }));
   show();
-  const waiting = await screen.findByRole("region", { name: "입력 대기" });
+  const waiting = await screen.findByRole("region", { name: "답할 일" });
   expect(within(waiting).getAllByRole("listitem")).toHaveLength(5);
   expect(screen.queryByRole("region", { name: "최근 작업" })).toBeNull();
   await userEvent.click(within(waiting).getByRole("button", { name: "에이전트 목록 보기" }));
@@ -287,7 +287,7 @@ test("recent work holds every project and names it, whatever the scope", async (
   const recent = await screen.findByRole("region", { name: "최근 작업" });
   await waitFor(() => expect(within(recent).getByRole("button", { name: /build.*alpha.*3분 전/ })).toBeVisible());
   expect(within(recent).getByRole("button", { name: /다음 지시 대기/ })).toBeVisible();
-  expect(screen.queryByRole("region", { name: "입력 대기" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "답할 일" })).toBeNull();
 });
 
 test("closing the last tab leaves the focus on the first button, and a second new tab adds none", async () => {

@@ -18,7 +18,7 @@ pub(crate) struct StoredRun {
     pub source_cwd: Option<String>,
     pub run: Run,
     #[serde(default)]
-    pub secret_definition: Option<crate::RunDef>,
+    pub secret_definition: Option<crate::secret_input::SecretDefinition>,
     #[serde(default)]
     pub windows: Option<crate::windows::WindowsDefinition>,
     #[serde(default)]

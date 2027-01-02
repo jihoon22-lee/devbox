@@ -12,17 +12,32 @@ pub(crate) struct Fixture {
     pub(crate) runs: Arc<RuntimeService>,
 }
 impl Fixture {
+    fn open_db(root: &tempfile::TempDir) -> Db {
+        Db::open(
+            &root.path().join("index.db"),
+            &root.path().join("backups"),
+            "1.0.0",
+            &[
+                devbox_projects::MIGRATIONS,
+                devbox_secrets::MIGRATIONS,
+                MIGRATIONS,
+                devbox_workflows::MIGRATIONS,
+            ]
+            .concat(),
+        )
+        .expect("open fixture DB")
+    }
+    pub(crate) fn reopen_runtime(&self, config: ExecutionConfig) -> (Db, RuntimeService) {
+        let db = Self::open_db(&self.root);
+        let runs = RuntimeService::new(db.clone(), self.hub.clone(), self.projects.clone())
+            .with_execution(config);
+        (db, runs)
+    }
     pub(crate) async fn new() -> Self {
         let root = tempfile::tempdir().expect("owned fixture");
         let repo = root.path().join("repo");
         std::fs::create_dir(&repo).expect("owned project");
-        let db = Db::open(
-            &root.path().join("index.db"),
-            &root.path().join("backups"),
-            "1.0.0",
-            &[devbox_projects::MIGRATIONS, MIGRATIONS].concat(),
-        )
-        .expect("owned db");
+        let db = Self::open_db(&root);
         let hub = Arc::new(Hub::new());
         let projects = Arc::new(ProjectsService::new(
             db.clone(),

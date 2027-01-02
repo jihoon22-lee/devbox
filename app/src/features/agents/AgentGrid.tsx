@@ -5,6 +5,7 @@ import { Banner, Button, EmptyState, useToasts } from "../../ui";
 import { openTarget } from "../../workbench/open";
 import { useOptionalProjectData } from "../projects/ProjectData";
 import { scopeOf, useCurrentProject } from "../projects/store";
+import { useRowOrder } from "../rowOrder";
 import { TerminalView } from "../terminal/deferredTerminal";
 import { openPopout } from "../terminal/popout";
 import { usePopoutTitle } from "../terminal/usePopoutTitle";
@@ -15,6 +16,7 @@ import s from "./AgentGrid.module.css";
 import { AgentStateMark } from "./AgentStateMark";
 import { QueryError } from "./detail/QueryError";
 import { useAgentsData } from "./hooks";
+import { displayedState, inboxLabel } from "./inbox";
 import { type AgentTask, attentionNote, filterTasks, isAgentFilterActive, isChat, taskPlace, toolLabel } from "./model";
 import { useAgentsUi } from "./ui";
 
@@ -49,7 +51,7 @@ function Tile({
     resize.observe(el);
     return () => resize.disconnect();
   }, []);
-  const note = attentionNote(task);
+  const note = [inboxLabel(task), attentionNote(task)].filter(Boolean).join(" · ");
   const statParts: string[] = [];
   if (stat && stat.ahead > 0) statParts.push(`커밋 ${stat.ahead}`);
   if (stat && (stat.added > 0 || stat.removed > 0)) statParts.push(`+${stat.added} −${stat.removed}`);
@@ -76,7 +78,7 @@ function Tile({
         <span className={s.caption}>
           <span className={s.heading}>
             <strong>{task.title}</strong>
-            <AgentStateMark id={`${id}-state`} state={task.state} firstInstruction={task.firstInstruction} />
+            <AgentStateMark id={`${id}-state`} state={displayedState(task)} firstInstruction={task.firstInstruction} />
           </span>
           {note && (
             <span id={`${id}-note`} className={s.note} title={note}>
@@ -112,7 +114,9 @@ export function AgentGrid({
   const resetFilter = useAgentsUi((state) => state.resetFilter);
   const openTasks = tasks.filter((task) => task.state !== "closed");
   const filterActive = isAgentFilterActive(filter, scope);
-  const visibleTasks = filterActive ? filterTasks(openTasks, filter, scope) : openTasks;
+  const matches = filterActive ? filterTasks(openTasks, filter, scope) : openTasks;
+  const order = useRowOrder(matches, (task) => task.id, JSON.stringify([filter, filter.place === "current" && scope]));
+  const visibleTasks = order.rows;
   const previews = visibleTasks.some((task) => !isChat(task) && !!task.terminalId);
   const { View: Preview, retry } = TerminalView.useScreen(previews);
   const columns = visibleTasks.length < 5 ? 2 : visibleTasks.length < 10 ? 3 : 4;
@@ -149,7 +153,7 @@ export function AgentGrid({
       {!openTasks.length ? (
         // It reads the shared lists, so only an empty grid needs them.
         <AgentEmpty />
-      ) : !visibleTasks.length ? (
+      ) : !matches.length ? (
         <EmptyState
           title="조건에 맞는 에이전트 작업이 없습니다"
           action={
@@ -160,6 +164,7 @@ export function AgentGrid({
         />
       ) : (
         <section
+          {...order.handlers}
           aria-label="에이전트 터미널 격자"
           className={s.grid}
           style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
@@ -177,6 +182,7 @@ export function AgentGrid({
           ))}
         </section>
       )}
+      {order.controls}
     </div>
   );
 }

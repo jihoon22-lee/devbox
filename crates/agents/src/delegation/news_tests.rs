@@ -343,6 +343,19 @@ async fn failures_interruptions_and_empty_answers_have_distinct_marks() {
     .await;
     f.apply("c", vec![started("c"), over(false)]).await;
     let all = news(&f).await;
+    let inbox = f
+        .svc
+        .attention(crate::ListAgents::default())
+        .await
+        .expect("failures")
+        .items;
+    for row in all.iter().filter(|n| n.what == NewsKind::Failed) {
+        let item = inbox
+            .iter()
+            .find(|i| i.id == row.task)
+            .expect("child failure");
+        assert_eq!(item.news_id, Some(row.id.to_string()));
+    }
     assert_eq!(
         all.iter().map(|n| n.what).collect::<Vec<_>>(),
         [NewsKind::Stopped, NewsKind::Failed, NewsKind::Failed]
@@ -474,4 +487,42 @@ async fn an_unreadable_reply_never_takes_news_or_blocks_its_neighbors() {
         told(&f, "good").await;
         assert!(news(&f).await.is_empty());
     }
+}
+
+#[tokio::test]
+async fn inbox_receipts_are_per_answer_even_if_turns_share_a_timestamp() {
+    let f = family().await;
+    finish(&f, "b", "one").await;
+    finish(&f, "b", "two").await;
+    let before = news(&f).await;
+    assert_eq!(before.len(), 2);
+    let current = f
+        .svc
+        .attention(crate::ListAgents::default())
+        .await
+        .expect("items")
+        .items
+        .into_iter()
+        .find(|i| i.id == "b")
+        .expect("child");
+    assert_eq!(current.mark, format!("news:{}", before[1].id));
+    assert_eq!(current.parent_id.as_deref(), Some("p"));
+    assert!(current.unread);
+    let read = crate::task_info::MarkRead {
+        id: "b".into(),
+        mark: current.mark,
+    };
+    f.svc.mark_read(read.clone()).await.expect("first read");
+    f.svc.mark_read(read).await.expect("second window");
+    assert_eq!(news(&f).await, vec![before[0].clone()]);
+    finish(&f, "b", "three").await;
+    let receipt = news(&f).await[1].id;
+    take(&f, vec![receipt]).await;
+    let items = f
+        .svc
+        .attention(crate::ListAgents::default())
+        .await
+        .expect("items")
+        .items;
+    assert!(items.iter().any(|item| item.id == "b" && !item.unread));
 }

@@ -1,4 +1,5 @@
 //! Read-only, bounded accounting for the exact scopes owned by live agent tasks.
+mod target;
 use devbox_core::agent_scope::AgentScope;
 use std::{
     collections::HashMap,
@@ -6,6 +7,7 @@ use std::{
     process::Stdio,
     time::{Duration, Instant},
 };
+pub use target::AgentResourceTarget;
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Command,
@@ -139,6 +141,17 @@ impl ResourceSampler {
     }
 
     async fn query(&self, scope: &str) -> Result<Accounting, ResourceError> {
+        self.accounting(scope, false)
+            .await
+            .map(|(sample, _)| sample)
+    }
+
+    /// Include the group and accounting in a single response for the detail screen.
+    async fn accounting(
+        &self,
+        scope: &str,
+        group: bool,
+    ) -> Result<(Accounting, Option<String>), ResourceError> {
         // No shell/option injection, and never query a foreign service/slice name.
         if !scope.starts_with("devbox-")
             || !scope.ends_with(".scope")
@@ -148,7 +161,7 @@ impl ResourceSampler {
         {
             return Err(ResourceError::InvalidScope);
         }
-        let args = [
+        let mut args = vec![
             "--user",
             "show",
             "--no-pager",
@@ -162,11 +175,18 @@ impl ResourceSampler {
             "ActiveState",
             "-p",
             "InvocationID",
-            "--",
-            scope,
         ];
+        if group {
+            args.extend(["-p", "ControlGroup"]);
+        }
+        args.extend(["--", scope]);
         let stdout = run_bounded(&self.program, &args, self.timeout, MAX_OUTPUT).await?;
-        parse(std::str::from_utf8(&stdout).map_err(|_| ResourceError::InvalidOutput)?)
+        let output = std::str::from_utf8(&stdout).map_err(|_| ResourceError::InvalidOutput)?;
+        let accounting = parse(output)?;
+        let group = output
+            .lines()
+            .find_map(|line| line.strip_prefix("ControlGroup="));
+        Ok((accounting, group.map(str::to_owned)))
     }
 
     pub(crate) async fn list(&self, pattern: &str) -> Result<Vec<ListedScope>, ResourceError> {

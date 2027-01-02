@@ -10,8 +10,7 @@ use devbox_harness::{
     adapter::{Event, FolderSettings, Input, OpenFailure, Stream, TurnEnd},
     client::Received,
     model::{
-        ChatAnswer, ChatChoice, ChatItemBody, ChatOutput, ChatRequest, ItemStatus, NoticeCode,
-        RequestState,
+        ChatAnswer, ChatChoice, ChatItemBody, ChatOutput, ItemStatus, NoticeCode, RequestState,
     },
     wire::Entry,
 };
@@ -36,7 +35,7 @@ fn kinds(items: &[TimelineItem]) -> Vec<&'static str> {
 
 fn request_state(item: &TimelineItem) -> &RequestState {
     match &item.body {
-        ChatItemBody::Request(ChatRequest { state, .. }) => state,
+        ChatItemBody::Request(request) => &request.state,
         other => panic!("not a request: {}", other.kind()),
     }
 }
@@ -105,6 +104,63 @@ fn script(steps: Vec<(Entry, &str, Vec<Change>)>) -> Vec<(Received, Vec<Change>)
         .zip(steps)
         .map(|(seq, (entry, body, changes))| (record(seq, entry, body), changes))
         .collect()
+}
+
+#[tokio::test]
+async fn a_bound_opening_requires_the_hosts_started_entry_even_after_setup_succeeds() {
+    let f = Fixture::new();
+    f.starting("a").await;
+    f.write("a", |_, chat, _| {
+        chat.record.bound_start_pending = true;
+        chat.record.prepare = vec!["true".into()];
+        Ok(())
+    })
+    .await;
+    let end = Entry::PrepEnd {
+        code: Some(0),
+        signal: None,
+    };
+    let steps = script(vec![
+        (
+            Entry::Prep,
+            "setup",
+            vec![Change::Entry(record(1, Entry::Prep, "setup"))],
+        ),
+        (end.clone(), "", vec![Change::Entry(record(2, end, ""))]),
+        (STARTED, "", vec![Change::Tool { process: None }]),
+    ]);
+    f.feed("a", &steps[..2]).await;
+    let record = f.row("a").await.record;
+    assert!(record.prepare.is_empty());
+    assert!(record.check_reopen().is_err());
+    let get = || crate::GetAgent { id: "a".into() };
+    let restarted = f.again();
+    let starting = restarted.conversation(get()).await.expect("preparing");
+    assert!(!starting.needs_new_task);
+    f.write("a", |_, chat, _| {
+        chat.record.process = ChatProcess::Unknown;
+        Ok(())
+    })
+    .await;
+    let uncertain = restarted.conversation(get()).await.expect("unknown");
+    assert!(uncertain.needs_new_task);
+    // Attaching to the same host can recover Started even without a known pid.
+    f.feed("a", &steps).await;
+    let record = f.row("a").await.record;
+    assert!(record.started);
+    record.check_reopen().expect("reopening allowed");
+    let saved = serde_json::to_value(record).expect("stored");
+    assert!(saved.get("boundStartPending").is_none());
+    let old: ChatRecord = serde_json::from_value(saved).expect("older record");
+    old.check_reopen().expect("ordinary chat");
+    let chat = restarted.conversation(get()).await.expect("reconnected");
+    assert!(!chat.needs_new_task);
+    assert!(
+        serde_json::to_value(chat)
+            .expect("wire")
+            .get("needsNewTask")
+            .is_none()
+    );
 }
 
 #[tokio::test]
