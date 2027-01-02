@@ -47,6 +47,14 @@ function setup(backend = new FakeBackend()) {
 }
 const connect = () => screen.getByRole("button", { name: "연결 열기" });
 
+function expectApprovalLines(dialog: HTMLElement, cwd: string, source: string) {
+  // WebView2 exposes adjacent DOM text nodes separately to screen readers.
+  for (const line of ["작업 폴더: " + cwd, "출처: " + source]) {
+    const paragraph = within(dialog).getByText(line, { selector: "p" });
+    expect(Array.from(paragraph.childNodes, (node) => node.nodeValue)).toEqual([line]);
+  }
+}
+
 it("project_stdio_profile_requires_review", async () => {
   const user = userEvent.setup();
   const backend = new FakeBackend();
@@ -71,6 +79,7 @@ it("project_stdio_profile_requires_review", async () => {
   expect(dialog).toHaveTextContent("TOKEN={{secret:TOKEN}}");
   expect(dialog).toHaveTextContent("작업 폴더: /p");
   expect(backend.openMcp).not.toHaveBeenCalled();
+  expectApprovalLines(dialog, "/p", "파일 srv.mcp.json");
   await user.click(within(dialog).getByRole("button", { name: "실행" }));
   await waitFor(() => expect(backend.openMcp).toHaveBeenCalledOnce());
   expect(backend.openMcp.mock.calls[0]![0]).toMatchObject({
@@ -113,6 +122,9 @@ it("draft_stdio_connect_needs_confirmation", async () => {
   const dialog = await screen.findByRole("dialog");
   expect(dialog).toHaveTextContent("node server.js '--port 1'");
   expect(dialog).toHaveTextContent("작업 폴더: /home/u/proj");
+  expect(dialog).toHaveTextContent("(없음)");
+  expect(backend.openMcp).not.toHaveBeenCalled();
+  expectApprovalLines(dialog, "/home/u/proj", "직접 입력");
   await user.click(within(dialog).getByRole("button", { name: "취소" }));
   expect(backend.openMcp).not.toHaveBeenCalled();
   await user.click(connect());

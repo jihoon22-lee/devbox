@@ -274,10 +274,10 @@ function ConfirmBody({ params, cwd }: { params: McpConnect; cwd: string }) {
   return (
     <div>
       <pre className={s.mono}>{commandLine(shown)}</pre>
-      <p>작업 폴더: {cwd}</p>
+      <p>{`작업 폴더: ${cwd}`}</p>
       <p>환경 변수:</p>
       <pre className={s.mono}>{env.length ? env.join("\n") : "(없음)"}</pre>
-      <p>출처: {params.source.kind === "file" ? `파일 ${params.source.path}` : "직접 입력"}</p>
+      <p>{`출처: ${params.source.kind === "file" ? `파일 ${params.source.path}` : "직접 입력"}`}</p>
     </div>
   );
 }
