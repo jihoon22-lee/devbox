@@ -132,6 +132,84 @@ pub(super) async fn tick(s: &Services) -> R<Option<Duration>> {
     Ok(delay)
 }
 
+/// A failed start may link to a prerequisite for its logs. Only the requested
+/// final node can supply a result. None means a confirmed manual replacement.
+pub(super) async fn original_check(
+    s: &Services,
+    run: &WorkflowRun,
+    index: usize,
+) -> R<Option<Run>> {
+    let row = &run.steps[index];
+    let A::Check {
+        project_id,
+        definition,
+        agent_step,
+    } = &run.definition.steps[index].action
+    else {
+        return Err(WorkflowError::InvalidInput.into());
+    };
+    let request = row
+        .request_id
+        .as_deref()
+        .ok_or(WorkflowError::Unconfirmed)?;
+    let id = Uuid::parse_str(request)
+        .map_err(|_| WorkflowError::Unconfirmed)?
+        .simple()
+        .to_string();
+    if row.run_id.as_ref().is_some_and(|seen| *seen != id) {
+        return Err(WorkflowError::Unconfirmed.into());
+    }
+    let value = execution(s, &id).await?;
+    let task = match agent_step {
+        Some(source) => {
+            let first = run
+                .steps
+                .iter()
+                .find(|p| p.step == *source && p.state == S::Success)
+                .and_then(|p| p.task.as_ref())
+                .ok_or(WorkflowError::Unconfirmed)?;
+            if value.kind != RunKind::AgentTest {
+                return Err(WorkflowError::Unconfirmed.into());
+            }
+            Some(first)
+        }
+        None if value.kind == RunKind::Task => None,
+        None => return Err(WorkflowError::Unconfirmed.into()),
+    };
+    if value.id != id
+        || value.def_id != *definition
+        || value.agent_id.as_ref() != task
+        || row.task.as_ref().is_some_and(|id| Some(id) != task)
+        || value.project_id.as_ref() != Some(project_id)
+    {
+        return Err(WorkflowError::Unconfirmed.into());
+    }
+    let lineage = s
+        .runs
+        .lineage(RunId { run_id: id.clone() })
+        .await
+        .map_err(|_| WorkflowError::Unconfirmed)?;
+    if lineage.run_id != id || lineage.started_ms != value.started_ms {
+        return Err(WorkflowError::Unconfirmed.into());
+    }
+    // A manual restart replaces both the attempt and its lineage. Only
+    // an already acknowledged check can retire its original receipt.
+    if lineage.origin == RunOrigin::Direct
+        && row.run_id.as_ref() == Some(&id)
+        && row.task.as_ref() == task
+        && let (Some(old), Some(new)) = (&row.attempt_id, &value.attempt_id)
+        && !old.is_empty()
+        && !new.is_empty()
+        && old != new
+    {
+        return Ok(None);
+    }
+    if lineage.origin != RunOrigin::Workflow {
+        return Err(WorkflowError::Unconfirmed.into());
+    }
+    Ok(Some(value))
+}
+
 async fn observe(
     s: &Services,
     run: &WorkflowRun,
@@ -140,73 +218,15 @@ async fn observe(
 ) -> R<()> {
     let step = &run.definition.steps[index];
     match &step.action {
-        A::Check {
-            project_id,
-            definition,
-            agent_step,
-        } => {
-            let request = row
-                .request_id
-                .as_deref()
-                .ok_or(WorkflowError::Unconfirmed)?;
-            let id = Uuid::parse_str(request)
-                .map_err(|_| WorkflowError::Unconfirmed)?
-                .simple()
-                .to_string();
-            let value = execution(s, &id).await?;
-            let task = match agent_step {
-                Some(source) => {
-                    let first = run
-                        .steps
-                        .iter()
-                        .find(|p| p.step == *source && p.state == S::Success)
-                        .and_then(|p| p.task.as_ref())
-                        .ok_or(WorkflowError::Unconfirmed)?;
-                    if value.kind != RunKind::AgentTest {
-                        return Err(WorkflowError::Unconfirmed.into());
-                    }
-                    Some(first)
-                }
-                None if value.kind == RunKind::Task => None,
-                None => return Err(WorkflowError::Unconfirmed.into()),
-            };
-            if value.id != id
-                || value.def_id != *definition
-                || value.agent_id.as_ref() != task
-                || row.task.as_ref().is_some_and(|id| Some(id) != task)
-                || value.project_id.as_ref() != Some(project_id)
-                || row.run_id.as_ref().is_some_and(|seen| *seen != id)
-            {
-                return Err(WorkflowError::Unconfirmed.into());
-            }
-            let lineage = s
-                .runs
-                .lineage(RunId { run_id: id.clone() })
-                .await
-                .map_err(|_| WorkflowError::Unconfirmed)?;
-            if lineage.run_id != id || lineage.started_ms != value.started_ms {
-                return Err(WorkflowError::Unconfirmed.into());
-            }
-            // A manual restart replaces both the attempt and its lineage. Only
-            // an already acknowledged check can retire its original receipt.
-            if lineage.origin == RunOrigin::Direct
-                && row.run_id.as_ref() == Some(&id)
-                && row.task.as_ref() == task
-                && let (Some(old), Some(new)) = (&row.attempt_id, &value.attempt_id)
-                && !old.is_empty()
-                && !new.is_empty()
-                && old != new
-            {
+        A::Check { .. } => {
+            let Some(value) = original_check(s, run, index).await? else {
                 row.state = S::Unknown;
                 row.detail =
                     Some("검사가 다시 시작되어 원래 시도의 결과를 확인할 수 없습니다.".into());
                 return Ok(());
-            }
-            if lineage.origin != RunOrigin::Workflow {
-                return Err(WorkflowError::Unconfirmed.into());
-            }
-            row.run_id = Some(id);
-            row.task = task.cloned();
+            };
+            row.run_id = Some(value.id.clone());
+            row.task = value.agent_id.clone();
             observe_run(s, row, &value, true).await?;
         }
         A::Wait {

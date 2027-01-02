@@ -16,6 +16,7 @@ devbox의 진행 상태를 적는 **유일한 원장**이다. 계획 문서의 �
 
 - 2027-01-01 사용자가 A·B·C 전체 29개, 로컬 영향 검사와 GitHub Actions 분담, 등록한 외부 연결, 격리 양방향 화면과 제한된 자동 실행을 승인했다. 기준 main `30e20712f`. 공개와 운영 업데이트는 별도 승인이다.
 - 개발 위치 · [PR #805](https://github.com/jihoon22-lee/devbox/pull/805)의 CI·독립 검토 결과를 반영하고 최종 소스 검증. 검증 근거는 Git common-dir의 `devbox-verification/v120/`에 둔다. 로컬 전체 검사 NOT_RUN(필수 CI 분담). 최신 **제품** 소스가 바뀌면 설치본 수용을 다시 한다.
+- S20x · [PR #805](https://github.com/jihoon22-lee/devbox/pull/805)에서 10분 내 자동 리뷰 요약 없음(NOT_RUN). 독립 PR 검토 1회에서 실행 승인 2건과 입력 보존 1건을 확인했다. C2·C8 첫 지적은 선행 실행만 실패해도 자동 발송 조건이 충족되던 문제다. 실패한 선행 실행의 로그를 보존하고 본 검사의 요청·대상·정의·시도·출처를 대조한다. 실패 재현 후 워크플로 30건 PASS, 별도 검토에서 보류 이유도 추가해 3건 재확인(s20-x-green·held).
 - S20w · A1 CLI에서 본문 없는 완료에도 알림을 기대하던 재개방 시험과 폴더 신뢰 확인을 단순 대기로 보던 시험의 실패 3건을 재현했다. 실제 답변·알림 순서와 빈 종료·권한 확인 중 미전송을 각각 대조한다. 독립 검토 및 변경 후 25건 PASS(s20-w-chat-resumed). 첫 재검증은 메모리 압력으로 컴파일 전 보류했다.
 - S20v · Windows 작업 사본의 시험 DB를 다시 열 때 새 workflows 도메인을 누락해 두 건 FAIL을 재현했다. 생성과 재시작에서 동일한 도메인 구성을 사용하고 매번 새 연결과 서비스를 만든다. 공용 import 정리 중 누락된 하위 시험의 타입 import를 추가한 뒤 관련 40건 PASS(s20-v-durable-verified). 별도 검토 완료. 제품 DB의 미지원 도메인 거절 규칙은 유지한다.
 - S20u · [첫 PR CI](https://github.com/jihoon22-lee/devbox/actions/runs/53252971529)에서 앱 시험 4건, CLI 대화 알림 3건, Windows 사본 재시작 2건 FAIL. E2E 4묶음과 Clippy·생성물, [Windows](https://github.com/jihoon22-lee/devbox/actions/runs/53252971598) PASS. 앱 시험을 재현해 상세를 불러오는 동안 가상 시각을 유지하고 자원 메뉴의 조회 대상과 작업 입력란에 붙은 초안을 확인한다. 별도 검토 뒤 영향 시험 32건·관련 타입 8개 파일 PASS(s20u-green·types).

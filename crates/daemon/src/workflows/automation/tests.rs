@@ -1,3 +1,5 @@
+mod checks;
+
 use super::*;
 use devbox_runtime::{DefineRun, RunDef, SaveTo, TaskDef};
 

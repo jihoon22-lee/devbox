@@ -106,9 +106,18 @@ async fn execution(
     dest: &str,
 ) -> R<String> {
     let id = row.run_id.as_ref().ok_or(WorkflowError::NotReady)?;
-    let value = condition::execution(s, id).await?;
-    let marker = preview::wait_run(&value)?;
     let waiting = matches!(run.definition.steps[i].action, A::Wait { .. });
+    let value = if waiting {
+        condition::execution(s, id).await?
+    } else {
+        // Recovery can fill in a missing agent ID. A settled receipt must
+        // already identify the same task before it can authorize another step.
+        background::original_check(s, run, i)
+            .await?
+            .filter(|value| value.agent_id == row.task)
+            .ok_or(WorkflowError::Changed)?
+    };
+    let marker = preview::wait_run(&value)?;
     if (waiting && !preview::same_wait(run, i, &marker)?)
         || row.attempt_id.is_none()
         || row.attempt_id != value.attempt_id
