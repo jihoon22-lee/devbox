@@ -187,7 +187,8 @@ function Get-McpValue($Node) {
   if ($field) {return ($field.Current.Value -replace "\r\n?",([string][char]10))}
   $pick=Get-McpPattern $Node ([System.Windows.Automation.SelectionPattern]::Pattern)
   if ($pick) {
-    $current=$pick.GetCurrentSelection()
+    $current=$pick.Current.GetSelection()
+    if ($current.Count -gt 1) {throw 'ambiguous'}
     if ($current.Count -eq 1) {return $current[0].Current.Name}
   }
   $text=Get-McpPattern $Node ([System.Windows.Automation.TextPattern]::Pattern)
@@ -236,7 +237,7 @@ function Get-McpComboValue($Node) {
   if ($field) {$values.Add($field.Current.Value)}
   $pick=Get-McpPattern $Node ([System.Windows.Automation.SelectionPattern]::Pattern)
   if ($pick) {
-    $current=$pick.GetCurrentSelection()
+    $current=$pick.Current.GetSelection()
     if ($current.Count -gt 1) {throw 'ambiguous'}
     if ($current.Count -eq 1) {$values.Add($current[0].Current.Name)}
   }

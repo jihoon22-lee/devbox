@@ -36,8 +36,8 @@ class Requests(unittest.TestCase):
         self.path = self.ledger.directory
         self.all = dict.fromkeys(('result', 'isolated', 'returned', 'chat', *OBSERVED), True)
 
-    def send(self, index):
-        for suffix in PROOF:
+    def send(self, index, suffixes=PROOF):
+        for suffix in suffixes:
             p = self.path / (REQUESTS[index] + '.' + suffix)
             with p.open('xb') as stream:
                 os.fchmod(stream.fileno(), 0o644 if suffix == 'go' else 0o600)
@@ -76,6 +76,18 @@ class Requests(unittest.TestCase):
         (self.path / 'draft-1.seen').unlink()
         (self.path / 'draft-1.go').unlink()
         self.assertEqual(self.ledger.verify(flags), ['read'])
+
+    def test_final_draft_can_wait_during_opening_but_not_reconnection(self):
+        for i in range(4):
+            self.send(i)
+        flags = dict(self.all, draftAdded=False)
+        self.send(4, ('wait',))
+        with self.assertRaisesRegex(ValueError, 'Requested before the last view was opened'):
+            self.ledger.verify(flags, reconnecting=True)
+        self.assertEqual(self.ledger.verify(flags, opening=True), ['read', 'draft-1', 'call-1', 'call-2'])
+        self.send(4, ('go',))
+        with self.assertRaisesRegex(ValueError, 'Released before the browser was verified'):
+            self.ledger.verify(flags, opening=True)
 
     def test_rewriting_the_same_bytes_after_the_last_observation_is_not_the_original_sequence(self):
         for i in range(5):

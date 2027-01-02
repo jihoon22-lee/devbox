@@ -183,10 +183,21 @@ class McpOwner(unittest.TestCase):
         positions = [action.index(part) for part in ordered]
         self.assertEqual(positions, sorted(positions))
 
+    def test_uia_reads_the_current_selection_and_rejects_multiple_items_before_fallback(self):
+        uia = Path(__file__).with_name('mcp-uia.ps1').read_text(encoding='ascii')
+        for name in ('Get-McpValue', 'Get-McpComboValue'):
+            with self.subTest(name=name):
+                body = uia.split('function ' + name + '(', 1)[1].split('\n}', 1)[0]
+                selection = body.split('[System.Windows.Automation.SelectionPattern]::Pattern)', 1)[1]
+                self.assertNotIn('GetCurrentSelection(', selection)
+                self.assertRegex(selection, r'if \(\$pick\) \{\s+\$current=\$pick\.Current\.GetSelection\(\)\s+'
+                                            r"if \(\$current\.Count -gt 1\) \{throw 'ambiguous'\}\s+"
+                                            r'if \(\$current\.Count -eq 1\) \{[^\n]*\$current\[0\]\.Current\.Name')
+
     def test_radix_selection_confirms_the_chosen_label_without_trusting_the_field_name(self):
         uia = Path(__file__).with_name('mcp-uia.ps1').read_text(encoding='ascii')
         value = uia.split('function Get-McpComboValue(', 1)[1].split('\n}', 1)[0]
-        for field in ('Current.Value', 'GetCurrentSelection()', 'ControlType]::Text', 'Current.HelpText',
+        for field in ('Current.Value', 'ControlType]::Text', 'Current.HelpText',
                       'IsNullOrWhiteSpace', 'Current.Name', 'StringComparison]::Ordinal', "throw 'selection'"):
             self.assertIn(field, value)
         combo = uia.split('function Select-McpCombo(', 1)[1].split('\n}', 1)[0]
