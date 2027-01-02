@@ -344,14 +344,18 @@ class ProfileCleanup(ProbeFixture):
         self.assertFalse((self.evidence / 'teardown-mcp-app-profiles.json').exists())
 
     def test_a_clean_first_close_does_not_certify_the_second_opening(self):
-        self.session.native.side_effect = lambda *a, **kw: native('approved', 'desktop-input')
+        def second(*args, **kwargs):
+            self.receipts(3)
+            return native('approved', 'desktop-input')
+        self.session.native.side_effect = second
         probe.run(self.session)
         self.assertEqual(self.session.case_result.call_args.args[:2], ('MCPAPP', 'NOT_RUN'))
         self.needs_review()
 
     def test_disconnecting_the_first_session_does_not_certify_the_third_opening(self):
         def third(*args, **kwargs):
-            self.complete()
+            self.receipts(4)
+            self.finished_chat()
             return native('draftAdded', 'desktop-input')
         self.session.native.side_effect = third
         probe.run(self.session)

@@ -23,7 +23,8 @@ STEPS = ('connected', 'result', 'isolated', 'resource', 'draftDenied', 'callDeni
 FIRST_PHASES = ('prepare', 'select-tool', 'open-view', 'read-resource', 'propose-draft', 'request-call',
                 'return-result', 'open-view', 'wait-confirmation', 'return-result', 'agents', 'tools',
                 'return-result', 'verify-disconnect', 'cleanup')
-DIGEST = '56a2c07d31ab7d22a33b10bbfa8142a13591a00c6f7880c4a8433a4ec9966001'
+DIGEST = 'be891c61a02148baf1f93050d40bca60e8be4c4b1412dc538a22c92e169e3608'
+EXERCISE = ('read', 'draft-1', 'call-1', 'call-2', 'draft-3')
 
 
 def native(step=None, reason='script'):
@@ -50,7 +51,8 @@ class Evidence(unittest.TestCase):
                 if mark:
                     phase = mark[1]
                     phases.add(phase)
-                if line.lstrip().startswith(('Invoke-McpControl ', 'Set-McpField ', 'Select-McpItem ', 'Select-McpCombo ')):
+                if line.lstrip().startswith(('Invoke-McpControl ', 'Set-McpField ', 'Select-McpItem ', 'Select-McpCombo ',
+                                              'Release-McpRequest ')):
                     self.assertIsNotNone(phase)
                     phases.add(phase + '-after')
         self.assertEqual(tuple(probe.PHASES), STEPS)
@@ -165,10 +167,23 @@ class ProbeFixture(unittest.TestCase):
         return self.project
 
     def complete(self, *args, **kwargs):
+        self.receipts()
+        self.finished_chat()
+        return native()
+
+    def receipts(self, count=5):
+        folder = self.evidence / 'mcp-exercise'
+        for i, step in enumerate(EXERCISE[:count]):
+            for kind in ('wait', 'go', 'seen'):
+                target = folder / (step + '.' + kind)
+                with target.open('x') as f:
+                    target.chmod(0o644 if kind == 'go' else 0o600)
+                    f.write('%032x' % (i+1))
+
+    def finished_chat(self):
         self.tasks.append(self.task)
         self.marker.write_bytes(b'17')
         self.sent.write_bytes(b'I')
-        return native()
 
 
 class Installed(ProbeFixture):
@@ -299,8 +314,98 @@ class Installed(ProbeFixture):
         self.assertEqual(report['checks'],native()['checks'])
         self.assertEqual(report['instructions'],1)
         self.assertTrue(report['confirmedOnce'])
+        self.assertEqual(report['releasedSignals'], list(EXERCISE))
+        self.assertNotIn('issued', report)
         fixture.remove_agent_sockets(m)
         self.assertFalse(fixture.AGENT_SOCKETS.exists())
+
+    def test_receipts_do_not_substitute_for_the_observed_call(self):
+        def claims_all(*args, **kwargs):
+            self.receipts()
+            return native()
+        self.session.native.side_effect = claims_all
+        probe.run(self.session)
+        self.assertEqual(self.session.case_result.call_args.args[:2], ('MCPAPP', 'FAIL'))
+
+    def test_observed_checks_without_the_reviewed_prompts_cannot_pass(self):
+        def skips_confirmation(*args, **kwargs):
+            self.finished_chat()
+            return native()
+        self.session.native.side_effect = skips_confirmation
+        probe.run(self.session)
+        self.assertEqual(self.session.case_result.call_args.args[:2], ('MCPAPP', 'FAIL'))
+
+    def test_preexisting_signal_directory_is_never_adopted(self):
+        folder = self.evidence / 'mcp-exercise'
+        folder.mkdir(mode=0o700)
+        (folder / 'owner').write_text('stale')
+        probe.run(self.session)
+        self.session.native.assert_not_called()
+        self.assertEqual(self.session.case_result.call_args.args[:2], ('MCPAPP', 'FAIL'))
+        self.assertEqual((folder / 'owner').read_text(), 'stale')
+
+    def test_extra_signal_before_connected_is_an_error_even_on_idle_stop(self):
+        def early(*args, **kwargs):
+            self.receipts(1)
+            return native('connected', 'desktop-input')
+        self.session.native.side_effect = early
+        probe.run(self.session)
+        self.assertEqual(self.session.case_result.call_args.args[:2], ('MCPAPP', 'FAIL'))
+
+    def test_a_released_signal_is_not_an_observed_application_request(self):
+        def lost(*args, **kwargs):
+            self.receipts(1)
+            return native('resource', 'desktop-input')
+        self.session.native.side_effect = lost
+        probe.run(self.session)
+        report = json.loads((self.evidence / 'cases/MCPAPP.json').read_text())
+        self.assertEqual(self.session.case_result.call_args.args[:2], ('MCPAPP', 'NOT_RUN'))
+        self.assertEqual(report['releasedSignals'], ['read'])
+        self.assertNotIn('issued', report)
+        self.assertFalse(report['checks']['resource'])
+        self.assertEqual(self.session.mcp_profile_state, 'unverified')
+
+    def test_the_second_call_cannot_be_released_while_the_view_is_still_opening(self):
+        def before_open(*args, **kwargs):
+            self.receipts(4)
+            return native('approved', 'desktop-input')
+        self.session.native.side_effect = before_open
+        probe.run(self.session)
+        self.assertEqual(self.session.case_result.call_args.args[:2], ('MCPAPP', 'FAIL'))
+
+    def test_the_last_draft_requires_its_own_ready_browser(self):
+        def before_ready(*args, **kwargs):
+            self.complete()
+            row = native('draftAdded', 'desktop-input')
+            row['failure']['phase'] = 'check-browser'
+            return row
+        self.session.native.side_effect = before_ready
+        probe.run(self.session)
+        self.assertEqual(self.session.case_result.call_args.args[:2], ('MCPAPP', 'FAIL'))
+
+    def final_wait(self, phase):
+        def pending(*args, **kwargs):
+            self.receipts(4)
+            self.finished_chat()
+            path = self.evidence / 'mcp-exercise' / 'draft-3.wait'
+            with path.open('x') as f:
+                path.chmod(0o600)
+                f.write('5' * 32)
+            row = native('draftAdded', 'desktop-input')
+            row['failure']['phase'] = phase
+            return row
+        self.session.native.side_effect = pending
+        probe.run(self.session)
+        self.assertEqual(self.session.mcp_profile_state, 'unverified')
+        return self.session.case_result.call_args.args[:2]
+
+    def test_last_wait_cannot_be_requested_before_reconnecting(self):
+        self.assertEqual(self.final_wait('tools'), ('MCPAPP', 'FAIL'))
+
+    def test_last_wait_can_start_before_the_last_browser_check(self):
+        self.assertEqual(self.final_wait('check-browser'), ('MCPAPP', 'NOT_RUN'))
+        report = json.loads((self.evidence / 'cases/MCPAPP.json').read_text())
+        self.assertEqual(report['releasedSignals'], list(EXERCISE[:4]))
 
     def test_never_turn_an_unavailable_step_into_a_pass(self):
         self.session.native.side_effect = lambda *a, **kw: native('isolated','desktop-input')

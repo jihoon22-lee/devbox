@@ -90,7 +90,7 @@ function Get-McpProject($m) {
       $m.mcpWindowFile.path -isnot [string] -or ![string]::Equals($m.mcpWindowFile.path,($project+'/mcp_window.py'),[StringComparison]::Ordinal) -or
       ($m.mcpWindowFile.mode -isnot [int] -and $m.mcpWindowFile.mode -isnot [long]) -or $m.mcpWindowFile.mode -ne 384 -or
       $m.mcpWindowFile.sha256 -isnot [string] -or
-      $m.mcpWindowFile.sha256 -cne '56a2c07d31ab7d22a33b10bbfa8142a13591a00c6f7880c4a8433a4ec9966001') {
+      $m.mcpWindowFile.sha256 -cne 'be891c61a02148baf1f93050d40bca60e8be4c4b1412dc538a22c92e169e3608') {
     throw 'owner-project'
   }
   return $project

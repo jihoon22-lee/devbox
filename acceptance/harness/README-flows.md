@@ -18,7 +18,7 @@ to read values, check the expected action and scroll a target into view. In the 
 invoking a button or toggling it through UI Automation completed the action but the input guard then stopped
 the probe.
 
-For an action, the helper looks up the [native accessible object](https://learn.microsoft.com/en-us/windows/win32/api/oleacc/nf-oleacc-accessibleobjectfromwindow)
+For a main-window action, the helper looks up the [native accessible object](https://learn.microsoft.com/en-us/windows/win32/api/oleacc/nf-oleacc-accessibleobjectfromwindow)
 twice under the same owned rendering window. Both lookups must agree on the identity of that object.
 Its role, name, document and bounds must match the UI Automation target. The helper checks the original
 window and input time again before sending a single [default action](https://learn.microsoft.com/en-us/windows/win32/api/oleacc/nf-oleacc-iaccessible-accdodefaultaction)
@@ -26,6 +26,19 @@ or [setting an empty field](https://learn.microsoft.com/en-us/windows/win32/api/
 It never clicks by screen position, changes the clipboard or sends keystrokes. A main UI approval must
 belong to its own document. A missing or ambiguous control stops the sequence. Never try a second
 action or another provider after dispatch.
+
+The isolated page issues its own requests. The native helper only reads that page. Its actions are confined
+to the main Devbox document. The manual page and its buttons are exercised separately by
+[`mcp-apps.spec.ts`](../../app/e2e/mcp-apps.spec.ts). Report manual button operation on Windows separately.
+
+The harness adds `--exercise` and the private run's `mcp-exercise` directory to the reviewed stdio command.
+Only this mode lists the additional fixture resource `ui://devbox-demo/step`. A request for it waits for
+one of five signals, in order. The server writes a fresh challenge to a new `.wait` file. The native helper
+checks the expected on-screen status, the pinned browser and window, and the original input time before
+creating the matching `.go` file. The server records `.seen` before returning that single step. A missing
+reply, incorrect order or changed ownership stops the exercise. Never reconstruct the files or repeat a
+step. Keep this evidence private. A released signal permits the fixture to make a request. Only the main
+Devbox window can approve it. The actual result must still be observed.
 
 1. Call `show_demo` with an empty object. Check the original result and the isolated app's receipt of input
    and result. Read the declared UI resource. Decline the draft and the extra call. Verify absence of both markers.
@@ -36,9 +49,13 @@ action or another provider after dispatch.
    and exactly one original instruction. No live account or additional model turn is used.
 
 `mcp-app-attempt.json` reserves one attempt before the native call. Keep this file even after a timeout.
+Each `mcp-view-*-attempt.json` marks a proposed opening. A corresponding `mcp-view-*-browser.json`
+records the owned browser identity and the temporary directory's leaf name for independent inspection
+after interruption. Neither file authorizes cleanup or establishes that the browser closed.
 The helper records each distinct browser and temporary profile as soon as the owned window and its browser
 are visible, then verifies the same window, process and profile when the view reports ready.
-`cases/MCPAPP.json` records the ordered checks, the script hash and receipts. A valid interruption records
+`cases/MCPAPP.json` records the ordered checks, the script hash and receipts. The `releasedSignals`
+field records complete signal exchanges separately from the observed steps. A valid interruption records
 the first unfinished step, its phase and a reason from fixed lists. The record omits control text, input
 times and exception messages. A changed [session input time](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getlastinputinfo)
 does not identify its source. Stop even if a window just took focus. Never reset the initial value, issue the

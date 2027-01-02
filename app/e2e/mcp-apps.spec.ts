@@ -1,6 +1,7 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 
 const here = resolve("src-tauri/src/core");
 const host = "https://host.devbox.invalid/";
@@ -29,9 +30,7 @@ interface Port {
   send: (data: unknown) => void;
 }
 type Shell = typeof window & { port: Port };
-test("isolated MCP documents exchange messages across two nested frames without external resources", async ({
-  page,
-}) => {
+async function openHost(page: Page) {
   const resources: string[] = [];
   const errors: string[] = [];
   const documents = new Map([
@@ -66,6 +65,13 @@ test("isolated MCP documents exchange messages across two nested frames without 
   const messages = () => page.evaluate(() => (window as Shell).port.messages);
   const post = (message: unknown) => page.evaluate((data) => (window as Shell).port.send(data), message);
   await expect.poll(messages).toEqual([expect.objectContaining({ method: "ui/notifications/sandbox-proxy-ready" })]);
+  return { messages, post, errors, resources };
+}
+
+test("isolated MCP documents exchange messages across two nested frames without external resources", async ({
+  page,
+}) => {
+  const { messages, post, errors, resources } = await openHost(page);
   // Exercise the same resource used by the stdio server and the installed acceptance app.
   const source = readFileSync(resolve("../crates/api/tests/support/mcp_window.py"), "utf8");
   const html = source.split('HTML = """')[1]!.split('"""')[0]!;
@@ -126,4 +132,119 @@ test("isolated MCP documents exchange messages across two nested frames without 
   await expect.poll(async () => (await messages()).at(-1)).toEqual({ jsonrpc: "2.0", id: 6, result: {} });
   expect(errors).toEqual([]);
   expect(resources).toEqual([]);
+});
+
+function exercisePage(index: 0 | 3 | 4) {
+  // Use the installed test's exact resource. run_path never starts the
+  // server, opens a connection or grants access to a trial's signal files.
+  return execFileSync(
+    "python3",
+    [
+      "-I",
+      "-B",
+      "-c",
+      "import runpy,sys; sys.stdout.buffer.write(runpy.run_path(sys.argv[1])['exercise_page'](int(sys.argv[2])).encode())",
+      resolve("../crates/api/tests/support/mcp_window.py"),
+      String(index),
+    ],
+    { encoding: "utf8", timeout: 5000 },
+  );
+}
+
+const demo = "ui://devbox-demo/result";
+const gate = "ui://devbox-demo/step";
+const mimeType = "text/html;profile=mcp-app";
+const body = (text: string) => ({ content: [{ type: "text", text }] });
+const content = (uri: string, text: string) => ({ contents: [{ uri, mimeType, text }] });
+const declined = { error: { code: -32000, message: "Declined" } };
+const refused = { error: { code: -32000, message: "Operation could not be confirmed" } };
+
+async function exercise(page: Page, index: 0 | 3 | 4) {
+  const { messages, post, errors, resources } = await openHost(page);
+  const html = exercisePage(index);
+  const jsonrpc = "2.0";
+  await post({ jsonrpc, method: "ui/notifications/sandbox-resource-ready", params: { html } });
+  const seen = new Set<number>();
+  let position = 1;
+  async function request(method: string, expected?: unknown) {
+    const slot = position++;
+    await expect.poll(async () => (await messages())[slot]?.method).toBe(method);
+    const { id, params } = (await messages())[slot]!;
+    if (expected) expect(params).toEqual(expected);
+    if (typeof id !== "number" || seen.has(id)) throw new Error("Missing or repeated request ID");
+    seen.add(id);
+    return (response: Record<string, unknown>) => post({ jsonrpc, id, ...response });
+  }
+  const initialize = await request("ui/initialize");
+  await initialize({ result: { protocolVersion: "2026-01-26", hostInfo: { name: "Devbox", version: "1.2.0" } } });
+  for (const kind of ["initialized", "size-changed"]) {
+    const slot = position++;
+    await expect.poll(async () => (await messages())[slot]?.method).toBe("ui/notifications/" + kind);
+  }
+  await post({ jsonrpc, method: "ui/notifications/tool-input", params: { arguments: {} } });
+  await post({ jsonrpc, method: "ui/notifications/tool-result", params: body("Demo result") });
+  const list = await request("resources/list");
+  await list({
+    result: {
+      resources: [
+        { uri: demo, name: "Demo", mimeType },
+        { uri: gate, name: "Step", mimeType },
+      ],
+    },
+  });
+  const view = page.frames().find((frame) => frame.url() === "about:srcdoc")!;
+  const status = view.locator("#status");
+  await expect(status).toHaveText("입력 및 결과 수신");
+  async function step(name: string) {
+    const release = await request("resources/read", { uri: gate });
+    expect(await messages()).toHaveLength(position);
+    await release({ result: content(gate, name) });
+  }
+  const draft = () => request("ui/message", { role: "user", content: { type: "text", text: "Devbox draft demo" } });
+  const follow = () => request("tools/call", { name: "confirm_demo", arguments: { value: 17 } });
+  async function finish(text: string) {
+    await expect(status).toHaveText(text);
+    await post({ jsonrpc, id: 900, method: "ui/resource-teardown", params: {} });
+    await expect.poll(async () => (await messages())[position]).toEqual({ jsonrpc, id: 900, result: {} });
+    expect(await messages()).toHaveLength(position + 1);
+    expect(errors).toEqual([]);
+    expect(resources).toEqual([]);
+  }
+  return { html, status, request, step, draft, follow, finish };
+}
+
+test("the first view reads the resource and waits for each explicit refusal", async ({ page }) => {
+  const app = await exercise(page, 0);
+  await app.step("read");
+  const read = await app.request("resources/read", { uri: demo });
+  await read({ result: content(demo, app.html) });
+  await expect(app.status).toHaveText("자료 확인 완료");
+  await app.step("draft-1");
+  await (await app.draft())(declined);
+  await expect(app.status).toHaveText("초안 거절");
+  await app.step("call-1");
+  await (await app.follow())(declined);
+  await app.finish("추가 호출 거절");
+});
+
+test("a second view sees a single tool result and a new connection only asks for a draft", async ({ page }) => {
+  const second = await exercise(page, 3);
+  await second.step("call-2");
+  await (await second.follow())({ result: body("Confirmed once") });
+  await second.finish("추가 호출 완료");
+  const thirdPage = await page.context().newPage();
+  const last = await exercise(thirdPage, 4);
+  await last.step("draft-3");
+  await (await last.draft())({ result: {} });
+  await last.finish("초안 추가 완료");
+});
+
+test("an uncertain reply never starts the next request or reports a refusal", async ({ page }) => {
+  const app = await exercise(page, 0);
+  await app.step("read");
+  const read = await app.request("resources/read", { uri: demo });
+  await read({ result: content(demo, app.html) });
+  await app.step("draft-1");
+  await (await app.draft())(refused);
+  await app.finish("격리 미확인");
 });

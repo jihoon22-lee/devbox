@@ -8,6 +8,7 @@ import re
 from common import dump, require_lock
 import evidence
 import fixture
+from mcp_requests import Exercise
 import pf_windows
 import view_fixture
 
@@ -18,7 +19,7 @@ REASONS = {'ownership', 'desktop-input', 'window', 'unavailable', 'timeout', 'am
 
 
 def _actions(*phases):
-    """Only actual UIA actions have a post-action owner check."""
+    """A main-window action or a release of a fixture request has an owner check."""
     return {phase + suffix for phase in phases for suffix in ('', '-after')}
 
 
@@ -247,11 +248,16 @@ def run(session):
             json.dump({'appPid': pid, 'status': 'NOT_PROVEN'}, receipt)
             receipt.flush()
             os.fsync(receipt.fileno())
+        exercise = Exercise(session.evidence, m['token'])
         row, task = _operate(session, project, m['token'])
         if not valid_evidence(row, pid):
             raise ValueError('Invalid native result')
         failure = row.get('failure')
         report, status, reason = _check(session, m, project, row, task)
+        phase = failure.get('phase') if failure else None
+        report['releasedSignals'] = exercise.verify(
+            row['checks'], opening=phase in _OPEN,
+            reconnecting=row['checks']['chat'] and phase in (_CONNECT | _RESULT))
     except Exception:
         report, status, reason = {'invalidEvidence': True}, 'FAIL', 'MCP Apps operation or receipt check failed'
         # A marker can arrive before its UI acknowledgement. Keep only the

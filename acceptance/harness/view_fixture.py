@@ -104,7 +104,8 @@ def run_definitions(m):
 # Unlike performance cases, this run uses an uninstrumented native window.
 # The helper approval pins the hash. Never infer it from an unreviewed tree.
 MCP_SOURCE = 'crates/api/tests/support/mcp_window.py'
-MCP_SHA256 = '56a2c07d31ab7d22a33b10bbfa8142a13591a00c6f7880c4a8433a4ec9966001'
+MCP_SOURCE_BYTES = 32768
+MCP_SHA256 = 'be891c61a02148baf1f93050d40bca60e8be4c4b1412dc538a22c92e169e3608'
 MCP_MARKER = 'mcp-confirmed-once'
 
 
@@ -201,7 +202,7 @@ def update_mcp_manifest(path, before, change):
 def mcp_source(worktree, sha):
     if worktree is None or not SHA_RE.fullmatch(sha):
         raise ValueError('MCP Apps requires the bound candidate')
-    data, _ = _regular(Path(worktree).resolve(strict=True) / MCP_SOURCE, 16384)
+    data, _ = _regular(Path(worktree).resolve(strict=True) / MCP_SOURCE, MCP_SOURCE_BYTES)
     if hashlib.sha256(data).hexdigest() != MCP_SHA256 or git(worktree, 'show', sha + ':' + MCP_SOURCE) != data:
         raise ValueError('Unreviewed MCP Apps source')
     return data.decode('utf-8')
@@ -231,7 +232,8 @@ def mcp_inputs(m, owner_marker):
             or note != m['markerText'].encode()):
         raise ValueError('Changed MCP Apps marker')
     for name, pin in pins.items():
-        data, ids[name] = _regular(Path(pin['path']), 16384, pin['mode'])
+        limit = MCP_SOURCE_BYTES if name == 'mcp_window.py' else 16384
+        data, ids[name] = _regular(Path(pin['path']), limit, pin['mode'])
         if hashlib.sha256(data).hexdigest() != pin['sha256']:
             raise ValueError('Changed MCP Apps fixture input')
     return ids

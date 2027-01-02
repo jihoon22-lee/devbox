@@ -34,7 +34,8 @@ class McpOwner(unittest.TestCase):
         for scan in (validate.scan_forbidden, validate.scan_window_posts, validate.scan_user32):
             self.assertEqual(scan({'mcp-msaa.ps1': source}), [])
         self.assertNotRegex(source.lower(), r'frompoint|hittest|focus\(|referenceequals|sendkeys|clipboard|start-process')
-        for guard in ('mainHandle(pid)!=main', 'appHandle(pid,main,false)!=window.ToInt64()',
+        self.assertNotIn('appHandle', source)
+        for guard in ('mainHandle(pid)!=main', 'window=new IntPtr(host)',
                       'EnumChildWindows(window,', 'Chrome_RenderWidgetHostHWND', 'found!=IntPtr.Zero',
                       'IsChild(window,frame)', 'FrameProcess()!=framePid', 'root.Current.ProcessId!=pid',
                       'AccessibleObjectFromWindow(frame,', 'WindowFromAccessibleObject(node,out handle)',
@@ -48,7 +49,7 @@ class McpOwner(unittest.TestCase):
                       'SameId(original.Id,current.Id)', 'SameId(verified.Id,ProxyId(verified.Node))',
                       'Automation.Compare(original.DocumentRoot,current.DocumentRoot)',
                       'match.Node!=null', 'node.get_accName(0)==under', 'node.get_accName(0)!=name',
-                      'node.get_accRole(0)!=role', 'expected>(app ? 3 : 1)', 'expected==0 && document!=null',
+                      'node.get_accRole(0)!=role', 'expected!=1', 'expected==0 && document!=null',
                       'Unavailable|Protected|Invisible|Offscreen', 'control.Current.IsPassword',
                       'control.Current.IsOffscreen', 'Current.IsReadOnly', 'Current.Value!=""',
                       'get_accValue(0)', 'x!=rect.X', 'y!=rect.Y', 'w!=rect.Width', 'h!=rect.Height',
@@ -177,7 +178,7 @@ class McpOwner(unittest.TestCase):
             self.assertLess(fn.index('Get-McpActionNode'), fn.index('Invoke-McpMsaa '))
         action = uia.split('function Invoke-McpMsaa(', 1)[1].split('\n}', 1)[0]
         self.assertEqual(action.count('$target.Dispatch('), 1)
-        ordered = ('Assert-McpOwner', 'Assert-McpViewIdentity', '[S7McpTarget]::new', '$target.Recheck()',
+        ordered = ('Assert-McpOwner', '[S7McpTarget]::new', '$target.Recheck()',
                    '& $Before', 'Confirm-McpElement', '$target.Dispatch(', 'Confirm-McpAction')
         positions = [action.index(part) for part in ordered]
         self.assertEqual(positions, sorted(positions))

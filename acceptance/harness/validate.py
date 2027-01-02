@@ -67,7 +67,7 @@ MCP_READER_LINES = (
     '[DllImport("oleacc.dll")] static extern int AccessibleChildren([MarshalAs(UnmanagedType.Interface)] Accessibility.IAccessible parent,int start,int count,[Out,MarshalAs(UnmanagedType.LPArray,SizeParamIndex=2)] object[] children,out int actual);',
 )
 OLEACC_ANY = re.compile(r'DllImport\s*\(\s*@?"oleacc(?:\.dll)?"', re.I)
-MCP_TARGET_SHA256 = '30572e04b8e67d3d07abd05384ea97ddc43bb8948b74e96ebf07ae012d30bdbc'
+MCP_TARGET_SHA256 = '2456e06bb8653392fa33c2c51e7bbfeb8ad365b05d733512218d829e1997368c'
 USER32_IMPORT = re.compile(r'\[DllImport\("user32(?:\.dll)?"([^\]]*)\)\]\s*(?:(?:public|private|internal)\s+)?static\s+extern\s+[\w\[\]]+\s+(\w+)\s*\(', re.I)
 # Any import of user32, however it is spelt ("user32", "USER32.DLL", a line break before the name): each must be one
 # USER32_IMPORT reads.

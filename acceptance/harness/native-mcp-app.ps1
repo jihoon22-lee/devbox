@@ -15,6 +15,7 @@ $McpVerified=[ordered]@{appPid=0;checks=$McpChecks}
 # Only literal phase names and the fixed post-action suffix are permitted.
 $McpProgress=@{Phase='prepare'}
 $McpProfiles=New-Object System.Collections.ArrayList
+$McpReleased=New-Object System.Collections.ArrayList
 
 function Read-McpHelper([string]$Name) {
   if ($Name -cnotin 'native-mcp-app.ps1','mcp-owner.ps1','mcp-uia.ps1','mcp-msaa.ps1','mcp-steps.ps1','mcp-strings.json') {
@@ -61,7 +62,7 @@ function Assert-McpFixture {
     throw 'ownership'
   }
   if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -cne
-      '56a2c07d31ab7d22a33b10bbfa8142a13591a00c6f7880c4a8433a4ec9966001') {throw 'ownership'}
+      'be891c61a02148baf1f93050d40bca60e8be4c4b1412dc538a22c92e169e3608') {throw 'ownership'}
 }
 
 function Test-McpMarker([string]$Name,[string]$Expected) {
@@ -98,11 +99,29 @@ function Get-McpBrowser {
   return $browser
 }
 
+function Save-McpDiagnostic ([string]$Action,[int]$Index,$Details) {
+  # A private note for reviewing an interruption. Never a grant, success
+  # marker, cleanup decision, or instruction to remove a folder.
+  if ($Action -cnotin 'attempt','browser' -or $Index -lt 1 -or $Index -gt 3) {throw 'script'}
+  Assert-McpPath $McpDirectory $true
+  $record=[ordered]@{AppPid=$McpOwner.Pid; StartedUtc=$McpOwner.StartedUtc; Index=$Index; Details=$Details}
+  $file=Join-Path $McpDirectory ('mcp-view-'+$Index+'-'+$Action+'.json')
+  $bytes=[Text.Encoding]::ASCII.GetBytes(($record|ConvertTo-Json -Depth 3 -Compress))
+  Assert-McpOwner $McpOwner
+  $stream=[IO.File]::Open($file,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+  try {$stream.Write($bytes,0,$bytes.Length)} finally {$stream.Dispose()}
+}
+
 function Record-McpBrowser {
   $browser=Get-McpBrowser
   if (!$browser) {return $false}
   foreach ($prior in $McpProfiles) {
     if ($prior.Folder -ieq $browser.Folder -or ($prior.Id -eq $browser.Id -and $prior.Started -eq $browser.Started)) {throw 'profile'}
+  }
+  $leaf=[IO.Path]::GetFileName($browser.Folder)
+  if ($leaf -cnotmatch '\ADevbox-MCP-[A-Za-z0-9]{20}\z') {throw 'profile'}
+  Save-McpDiagnostic 'browser' ($McpProfiles.Count+1) @{
+    BrowserId=$browser.Id; StartedFileTime=$browser.Started.ToFileTimeUtc().ToString(); ProfileLeaf=$leaf
   }
   [void]$McpProfiles.Add($browser)
   return $true

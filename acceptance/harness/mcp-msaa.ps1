@@ -74,7 +74,6 @@ public sealed class S7McpTarget {
   const int ActionMask=Selected|Pressed|Checked|Mixed|Expanded|Collapsed|Busy;
   readonly AutomationElement control, root;
   readonly string name, under;
-  readonly bool app;
   readonly int role;
   readonly uint pid;
   readonly IntPtr window, frame;
@@ -84,7 +83,6 @@ public sealed class S7McpTarget {
   readonly long started;
   readonly Func<long> idle;
   readonly Func<uint,long> mainHandle;
-  readonly Func<uint,long,bool,long> appHandle;
   readonly BridgeMatch original;
   BridgeMatch verified;
   int consumed;
@@ -108,20 +106,18 @@ public sealed class S7McpTarget {
   }
 
   public S7McpTarget(AutomationElement node, string kind, string label, string ancestor,
-                     int process, long host, long view, Stopwatch budget, long baseline, Type reader) {
-    if (process<=0 || host<=0 || view<0 || baseline<0 || !budget.IsRunning || String.IsNullOrEmpty(label))
+                     int process, long host, Stopwatch budget, long baseline, Type reader) {
+    if (process<=0 || host<=0 || baseline<0 || !budget.IsRunning || String.IsNullOrEmpty(label))
       throw new S7McpRefused("window");
     // Reuse the owner helper's exact input and top-level HWND checks.
     idle=(Func<long>)Delegate.CreateDelegate(typeof(Func<long>),reader.GetMethod("IdleTick"));
     mainHandle=(Func<uint,long>)Delegate.CreateDelegate(typeof(Func<uint,long>),reader.GetMethod("MainHandle"));
-    appHandle=(Func<uint,long,bool,long>)Delegate.CreateDelegate(typeof(Func<uint,long,bool,long>),reader.GetMethod("AppHandle"));
     clock=budget;
     started=clock.ElapsedMilliseconds;
     epoch=baseline;
     pid=(uint)process;
     main=host;
-    app=view!=0;
-    window=new IntPtr(app ? view : host);
+    window=new IntPtr(host);
     control=node;
     name=label;
     under=ancestor;
@@ -140,7 +136,7 @@ public sealed class S7McpTarget {
   }
   void CheckWindow() {
     CheckInput();
-    if (mainHandle(pid)!=main || (app && appHandle(pid,main,false)!=window.ToInt64()))
+    if (mainHandle(pid)!=main)
       throw new S7McpRefused("window");
     CheckInput();
   }
@@ -200,7 +196,7 @@ public sealed class S7McpTarget {
   }
 
   AutomationElement DocumentOfControl(int expected) {
-    if (expected<1 || expected>(app ? 3 : 1)) throw new S7McpRefused("window");
+    if (expected!=1) throw new S7McpRefused("window");
     AutomationElement parent=control, document=null;
     for (int i=0;i<96;i++) {
       parent=TreeWalker.RawViewWalker.GetParent(parent);

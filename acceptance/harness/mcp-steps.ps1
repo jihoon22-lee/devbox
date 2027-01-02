@@ -27,7 +27,7 @@ function Assert-McpFollow {
 function Connect-McpExample {
   $McpProgress.Phase='tools'
   Assert-McpNoView
-  Invoke-McpControl $McpNames.Tools $false $McpNames.Sections
+  Invoke-McpControl $McpNames.Tools $McpNames.Sections
   $McpProgress.Phase='tools-panel'
   Wait-McpCondition {
     (Find-McpNode Button $McpNames.Connect) -or (Find-McpNode Button $McpNames.Inspector)
@@ -38,20 +38,23 @@ function Connect-McpExample {
   }
   $work=$McpOwner.Project
   $file=$work+'/mcp_window.py'
+  $exercise=Get-McpExercise
   $McpProgress.Phase='command'
   Set-McpField $McpNames.Command 'python3'
   $McpProgress.Phase='arguments'
-  Set-McpField $McpNames.Arguments ('-I'+[char]10+$file)
+  Set-McpField $McpNames.Arguments (@('-I',$file,'--exercise',$exercise.Wsl) -join [char]10)
   $McpProgress.Phase='folder'
   Set-McpField $McpNames.Folder $work
   $McpProgress.Phase='connect'
   Invoke-McpControl $McpNames.Connect
   $McpProgress.Phase='approve-command'
-  Invoke-McpControl $McpNames.Run $false $McpNames.CheckCommand {
+  Invoke-McpControl $McpNames.Run $McpNames.CheckCommand {
     Assert-McpNoView
     Assert-McpFixture
     $context=$McpNames.CheckCommand
-    foreach ($expected in @(('python3 -I '+$file),($McpNames.WorkAt+': '+$work),$McpNames.Source,$McpNames.Empty)) {
+    if ((Get-McpExercise).Wsl -cne $exercise.Wsl) {throw 'ownership'}
+    $argv='python3 -I '+$file+' --exercise '+$exercise.Wsl
+    foreach ($expected in @($argv,($McpNames.WorkAt+': '+$work),$McpNames.Source,$McpNames.Empty)) {
       if (!(Find-McpNode Text $expected $false $context)) {throw 'approval'}
     }
   }
@@ -66,7 +69,7 @@ function Get-McpExample {
   $params=Wait-McpNode Edit $McpNames.Input
   if ((Get-McpValue $params) -cne '{}') {throw 'input'}
   $McpProgress.Phase='call-tool'
-  Invoke-McpControl $McpNames.Call $false '' {
+  Invoke-McpControl $McpNames.Call '' {
     Assert-McpNoView
     if ((Get-McpValue (Find-McpNode Edit $McpNames.Input)) -cne '{}') {throw 'input'}
     $item=Find-McpNode Option 'show_demo Local fixture'
@@ -90,10 +93,83 @@ function Assert-McpViewIdentity([long]$Handle) {
   if ((Get-McpAppHandle $McpOwner) -ne $Handle) {throw 'window'}
 }
 
+# Private run evidence, outside the project. No path or release file name
+# comes from the document. Access the same marked WSL directory throughout.
+function Get-McpExercise {
+  if (!$McpDirectory.StartsWith($McpWslShare+'\',[StringComparison]::Ordinal)) {throw 'ownership'}
+  $dir=Join-Path $McpDirectory 'mcp-exercise'
+  $wsl=$dir.Substring($McpWslShare.Length).Replace('\','/')
+  if ($wsl -cnotmatch '\A/(?:[A-Za-z0-9_.-]+/)+devbox-verification/s7/runs/[a-f0-9]{8}-[a-f0-9]{8}/mcp-exercise\z' -or
+      $wsl.Split('/') -ccontains '..' -or $wsl.Split('/') -ccontains '.') {throw 'ownership'}
+  if ($McpOwner.Project -cnotmatch '\A/tmp/devbox-s7-fixture-(owned-[a-f0-9]{12})/P-TOOLS\z') {throw 'ownership'}
+  $expected=$Matches[1]
+  Assert-McpPath $McpDirectory $true
+  Assert-McpPath $dir $true
+  $pin=Join-Path $dir 'owner'
+  Assert-McpPath $pin $false
+  if ((Get-Item -LiteralPath $pin -Force).Length -ne $expected.Length -or
+      [IO.File]::ReadAllText($pin) -cne $expected) {throw 'ownership'}
+  return [PSCustomObject]@{Root=$dir; Wsl=$wsl}
+}
+
+function Read-McpChallenge([string]$Directory,[string]$Stage,[string]$Suffix) {
+  if ($Stage -cnotin 'read','draft-1','call-1','call-2','draft-3' -or $Suffix -cnotin 'wait','go','seen') {
+    throw 'script'
+  }
+  $file=Join-Path $Directory ($Stage+'.'+$Suffix)
+  if (!(Test-Path -LiteralPath $file -ErrorAction Stop)) {return $null}
+  Assert-McpPath $file $false
+  $size=(Get-Item -LiteralPath $file -Force).Length
+  if ($size -eq 0) {return $null}
+  if ($size -ne 32) {throw 'marker'}
+  $text=[IO.File]::ReadAllText($file)
+  if ($text -cnotmatch '\A[0-9a-f]{32}\z') {throw 'marker'}
+  return $text
+}
+
+# A request is not a decision. The guest may only issue the predetermined
+# request after its previous status is visible in this same owned view.
+function Release-McpRequest ([string]$Stage) {
+  $i=$McpReleased.Count
+  $steps=@('read','draft-1','call-1','call-2','draft-3')
+  $shown=@($McpNames.Ready,$McpNames.Resource,$McpNames.DraftDenied,$McpNames.Ready,$McpNames.Ready)
+  if ($i -ge 5 -or $Stage -cne $steps[$i] -or $McpProfiles.Count -ne @(1,1,1,2,3)[$i]) {throw 'script'}
+  Assert-McpViewIdentity $McpActiveView
+  $directory=(Get-McpExercise).Root
+  Wait-McpCondition { $null -ne (Read-McpChallenge $directory $Stage 'wait') }
+  $code=Read-McpChallenge $directory $Stage 'wait'
+  if (!$code -or $McpReleased -ccontains $code) {throw 'marker'}
+  for ($j=0;$j -lt $i;$j++) {
+    foreach ($suffix in 'wait','go','seen') {
+      if ((Read-McpChallenge $directory $steps[$j] $suffix) -cne $McpReleased[$j]) {throw 'marker'}
+    }
+  }
+  if ((Get-McpExercise).Root -cne $directory -or
+      (Read-McpChallenge $directory $Stage 'wait') -cne $code -or
+      (Test-Path -LiteralPath (Join-Path $directory ($Stage+'.seen')) -ErrorAction Stop)) {throw 'marker'}
+  if (!(Find-McpNode Text $shown[$i] $true)) {throw 'unexpected'}
+  Assert-McpViewIdentity $McpActiveView
+  $dest=Join-Path $directory ($Stage+'.go')
+  $bytes=[Text.Encoding]::ASCII.GetBytes($code)
+  Assert-McpOwner $McpOwner
+  $writer=[IO.File]::Open($dest,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+  try {$writer.Write($bytes,0,$bytes.Length)} finally {$writer.Dispose()}
+  Confirm-McpAction {
+    Wait-McpCondition { $null -ne (Read-McpChallenge $directory $Stage 'seen') }
+    if ((Get-McpExercise).Root -cne $directory -or
+        (Read-McpChallenge $directory $Stage 'seen') -cne $code -or
+        (Read-McpChallenge $directory $Stage 'go') -cne $code) {throw 'marker'}
+  }
+  [void]$McpReleased.Add($code)
+}
+
 function Open-McpExample {
   $McpProgress.Phase='open-view'
   Assert-McpNoView
-  Invoke-McpControl $McpNames.View
+  Invoke-McpControl $McpNames.View '' {
+    Assert-McpNoView
+    Save-McpDiagnostic 'attempt' ($McpProfiles.Count+1) $null
+  }
   $McpProgress.Phase='wait-view'
   # Keep the first visible owned handle while its browser starts. Never
   # repeat the action or substitute a different window during initialization.
@@ -154,11 +230,11 @@ function Start-McpChat {
   # The first connection is closed before anything can start a conversation.
   $McpProgress.Phase='agents'
   Assert-McpNoView
-  Invoke-McpControl $McpNames.Agents $false $McpNames.Sections
+  Invoke-McpControl $McpNames.Agents $McpNames.Sections
   # Merely choosing a profile can probe its capabilities.
   $McpProgress.Phase='new-task'
   Assert-McpChatFixture
-  Invoke-McpControl $McpNames.New $false $McpNames.List {Assert-McpChatFixture}
+  Invoke-McpControl $McpNames.New $McpNames.List {Assert-McpChatFixture}
   $McpProgress.Phase='chat-profile'
   Select-McpCombo $McpNames.Tools 's7 chat' {Assert-McpChatFixture}
   $McpProgress.Phase='chat-location'
@@ -171,7 +247,7 @@ function Start-McpChat {
   $McpProgress.Phase='chat-prompt'
   Set-McpField $McpNames.Prompt 's7-instruction'
   $McpProgress.Phase='start-chat'
-  Invoke-McpControl $McpNames.Start $false $McpNames.NewTitle {
+  Invoke-McpControl $McpNames.Start $McpNames.NewTitle {
     Assert-McpChatFixture
     if ((Get-McpValue (Find-McpNode Combo $McpNames.Tools)) -cne 's7 chat' -or
         (Get-McpValue (Find-McpNode Combo $McpNames.Project)) -cne 'P-TOOLS' -or
@@ -186,7 +262,7 @@ function Start-McpChat {
 
 function Add-McpDraft {
   $McpProgress.Phase='propose-draft'
-  Invoke-McpControl $McpNames.Propose $true
+  Release-McpRequest 'draft-3'
   Wait-McpText $McpNames.Proposed
   Assert-McpReview
   $recipient='s7-instruction'+$McpNames.Dot+'s7-chat'+$McpNames.Dot+$McpOwner.Project
@@ -196,7 +272,7 @@ function Add-McpDraft {
   Invoke-McpControl $McpNames.Review
   Wait-McpText 'Devbox draft demo' $false $McpNames.McpMessage $true
   $McpProgress.Phase='approve-draft'
-  Invoke-McpControl $McpNames.DraftApprove $false $McpNames.McpMessage {
+  Invoke-McpControl $McpNames.DraftApprove $McpNames.McpMessage {
     Assert-McpReview
     foreach ($text in @('s7-instruction','s7-chat',$McpOwner.Project,'Devbox draft demo',$McpNames.DraftLabel)) {
       if (!(Find-McpNode Text $text $false $McpNames.McpMessage $true)) {throw 'approval'}
@@ -226,21 +302,21 @@ function Invoke-McpSequence {
   $McpActiveView=Open-McpExample
   $McpChecks.isolated=$true
   $McpProgress.Phase='read-resource'
-  Invoke-McpControl $McpNames.Read $true
+  Release-McpRequest 'read'
   Wait-McpText $McpNames.Resource $true
   $McpChecks.resource=$true
   $McpProgress.Phase='propose-draft'
-  Invoke-McpControl $McpNames.Propose $true
+  Release-McpRequest 'draft-1'
   Wait-McpText $McpNames.Proposed
   $McpProgress.Phase='refuse-draft'
-  Invoke-McpControl $McpNames.Refuse $false $McpNames.McpMessage {Assert-McpReview}
+  Invoke-McpControl $McpNames.Refuse $McpNames.McpMessage {Assert-McpReview}
   Wait-McpText $McpNames.DraftDenied $true
   Assert-McpInitial
   $McpChecks.draftDenied=$true
   $McpProgress.Phase='request-call'
-  Invoke-McpControl $McpNames.Follow $true
+  Release-McpRequest 'call-1'
   $McpProgress.Phase='refuse-call'
-  Invoke-McpControl $McpNames.Refuse $false $McpNames.ConfirmTool {Assert-McpFollow}
+  Invoke-McpControl $McpNames.Refuse $McpNames.ConfirmTool {Assert-McpFollow}
   Wait-McpText $McpNames.Denied $true
   Assert-McpInitial
   $McpChecks.callDenied=$true
@@ -248,9 +324,9 @@ function Invoke-McpSequence {
   $McpChecks.returned=$true
   $McpActiveView=Open-McpExample
   $McpProgress.Phase='request-call'
-  Invoke-McpControl $McpNames.Follow $true
+  Release-McpRequest 'call-2'
   $McpProgress.Phase='approve-call'
-  Invoke-McpControl $McpNames.Permit $false $McpNames.ConfirmTool {Assert-McpFollow}
+  Invoke-McpControl $McpNames.Permit $McpNames.ConfirmTool {Assert-McpFollow}
   $McpChecks.approved=$true
   $McpProgress.Phase='wait-confirmation'
   Wait-McpText $McpNames.Confirmed $true
@@ -271,7 +347,7 @@ function Invoke-McpSequence {
   Close-McpExample
   Disconnect-McpExample
   $McpProgress.Phase='agents'
-  Invoke-McpControl $McpNames.Agents $false $McpNames.Sections
+  Invoke-McpControl $McpNames.Agents $McpNames.Sections
   $McpProgress.Phase='draft-tab'
   Select-McpItem 's7-instruction' 'Tab' $McpNames.Tabs
   Wait-McpCondition {
@@ -287,7 +363,7 @@ function Invoke-McpSequence {
   if (!(Test-McpMarker 'mcp-confirmed-once' '17')) {throw 'marker'}
   $McpChecks.disconnected=$true
   $McpProgress.Phase='cleanup'
-  if ($McpProfiles.Count -ne 3 -or !(Test-McpCleanup)) {throw 'profile'}
+  if ($McpProfiles.Count -ne 3 -or $McpReleased.Count -ne 5 -or !(Test-McpCleanup)) {throw 'profile'}
   Assert-McpOwner $McpOwner
   $McpChecks.cleanup=$true
 }
